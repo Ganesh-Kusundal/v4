@@ -39,7 +39,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -191,6 +191,10 @@ class PaperBookFillSource:
         #: Filled-quantity seen per broker order id, so re-reading an order never
         #: double-counts a walk.
         self._last_seen_filled: dict[str, Decimal] = {}
+        # Timestamp fallback for fills: prefer request.reference_timestamp, then
+        # the injected clock. No silent wall-clock fallback in the composed paper
+        # path — startup injects SystemClock when no explicit clock is supplied.
+        self._clock = clock
 
     @property
     def audit(self) -> BookAudit:
@@ -273,6 +277,27 @@ class PaperBookFillSource:
             ask=Price(value=mid.value + half),
         )
 
+    def _resolve_fill_timestamp(self, request: OrderRequest) -> datetime:
+        """Fill timestamp: reference timestamp, then injected clock.
+
+        No silent wall-clock fallback. The paper-composed path injects
+        SystemClock at startup; a direct caller must supply either a
+        reference timestamp or a clock.
+        """
+        if request.reference_timestamp is not None:
+            return request.reference_timestamp
+        clock = self._clock
+        if clock is not None:
+            now = getattr(clock, "now", None)
+            if callable(now):
+                return now()
+            if callable(clock):
+                return clock()
+        raise ValueError(
+            "paper book fill requires OrderRequest.reference_timestamp "
+            "or an injected clock"
+        )
+
     def submit(self, request: OrderRequest) -> tuple[Order, Fill | None]:
         instrument = request.instrument
         mid = self._mid_for(request)
@@ -320,11 +345,7 @@ class PaperBookFillSource:
             side=order.side,
             quantity=Quantity(value=filled_now),
             price=price,
-            timestamp=(
-                request.reference_timestamp
-                if request.reference_timestamp is not None
-                else datetime.now(UTC)
-            ),
+            timestamp=self._resolve_fill_timestamp(request),
             product_type=order.product_type,
         )
         # How many price levels the walk touched, inferred from the fill's own

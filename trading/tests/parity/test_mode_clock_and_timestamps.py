@@ -126,6 +126,57 @@ class TestDeterministicFillTimestamp:
         with pytest.raises(ValueError, match="reference_timestamp|deterministic|clock"):
             model.fill_timestamp(request)
 
+    def test_paper_book_fill_source_uses_injected_clock(self) -> None:
+        from tradex_runtime.paper_book_fill_source import PaperBookFillSource
+
+        fixed = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
+        source = PaperBookFillSource(clock=lambda: fixed)
+        request = OrderRequest(
+            instrument=INSTRUMENT,
+            side=OrderSide.BUY,
+            quantity=Quantity(value=Decimal("1")),
+            order_type=OrderType.MARKET,
+            price=Price(value=Decimal("100")),
+            # reference_timestamp intentionally omitted
+        )
+        _order, fill = source.submit(request)
+        assert fill is not None
+        assert fill.timestamp == fixed
+
+    def test_paper_book_fill_source_prefers_reference_timestamp_over_clock(self) -> None:
+        from tradex_runtime.paper_book_fill_source import PaperBookFillSource
+
+        ref = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
+        source = PaperBookFillSource(clock=lambda: datetime(2026, 8, 5, 9, 20, tzinfo=UTC))
+        request = OrderRequest(
+            instrument=INSTRUMENT,
+            side=OrderSide.BUY,
+            quantity=Quantity(value=Decimal("1")),
+            order_type=OrderType.MARKET,
+            price=Price(value=Decimal("100")),
+            reference_timestamp=ref,
+        )
+        _order, fill = source.submit(request)
+        assert fill is not None
+        assert fill.timestamp == ref
+
+    def test_paper_book_fill_source_rejects_missing_timestamp_and_clock(self) -> None:
+        from tradex_runtime.paper_book_fill_source import PaperBookFillSource
+
+        # In-session clock lets the broker fill; clearing the source clock
+        # exercises the no-silent-wall-clock-fallback timestamp contract.
+        source = PaperBookFillSource(clock=lambda: datetime(2026, 8, 5, 9, 15, tzinfo=UTC))
+        source._clock = None
+        request = OrderRequest(
+            instrument=INSTRUMENT,
+            side=OrderSide.BUY,
+            quantity=Quantity(value=Decimal("1")),
+            order_type=OrderType.MARKET,
+            price=Price(value=Decimal("100")),
+        )
+        with pytest.raises(ValueError, match="reference_timestamp|clock"):
+            source.submit(request)
+
 
 # ---------------------------------------------------------------------------
 # Risk 2: traded-bar freeze (mark_filled) gap

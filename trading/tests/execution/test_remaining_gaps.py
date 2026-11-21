@@ -47,7 +47,8 @@ def _make_request(**overrides):
         time_in_force="DAY",
     )
     defaults.update(overrides)
-    return OrderRequest(**defaults, reference_timestamp=_TS)
+    defaults.setdefault("reference_timestamp", _TS)
+    return OrderRequest(**defaults)
 
 
 def _make_fill(order_id: OrderId, price_value: str = "100"):

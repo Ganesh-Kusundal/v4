@@ -239,15 +239,15 @@ def _compose_fill_source(
     if cfg.mode == Mode.PAPER:
         from tradex_runtime.paper_book_fill_source import PaperBookFillSource
 
-        if cfg.execution.fill_path == BOOK_MATCHING:
-            return PaperBookFillSource(
-                spread_bps=cfg.execution.book_spread_bps,
-                clock=paper_clock,
-            )
         clock = paper_clock
         if clock is None:
             from tradex_domain import SystemClock
             clock = SystemClock()
+        if cfg.execution.fill_path == BOOK_MATCHING:
+            return PaperBookFillSource(
+                spread_bps=cfg.execution.book_spread_bps,
+                clock=clock,
+            )
         return PaperFillSource(slippage_model=slippage_model, clock=clock)
     if cfg.mode == Mode.BACKTEST:
         return SimulatedFillSource(slippage_model=slippage_model)
