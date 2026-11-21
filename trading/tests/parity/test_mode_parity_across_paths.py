@@ -12,6 +12,7 @@ This covers the two paths that can drift:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from tradex_domain.enums import OrderSide, OrderType, TimeInForce
@@ -35,6 +36,9 @@ def _bus() -> ReactiveBus:
     return ReactiveBus()
 
 
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
+
+
 def _request(side: OrderSide, quantity: str, price: str, cid: str) -> OrderRequest:
     return OrderRequest(
         instrument=INSTRUMENT,
@@ -44,6 +48,7 @@ def _request(side: OrderSide, quantity: str, price: str, cid: str) -> OrderReque
         price=Price(value=Decimal(price)),
         time_in_force=TimeInForce.DAY,
         correlation_id=CorrelationId(value=cid),
+        reference_timestamp=_TS,
     )
 
 

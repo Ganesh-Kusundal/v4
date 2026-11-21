@@ -8,6 +8,7 @@ compares — Decimal values as exact strings, never floats.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -21,6 +22,7 @@ from tradex_execution.projection import execution_projection
 from tradex_reactive.bus import ReactiveBus
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 
 
 def _bus_with_fills(cash: str = "100000") -> tuple[ReactiveBus, ExecutionEngine, list]:
@@ -45,6 +47,7 @@ def _bus_with_fills(cash: str = "100000") -> tuple[ReactiveBus, ExecutionEngine,
             # apart, and the test would pass for the wrong reason.
             price=Price(value=Decimal("100.10")),
             time_in_force=TimeInForce.DAY,
+            reference_timestamp=_TS,
         ),
     )
     return bus, engine, fills

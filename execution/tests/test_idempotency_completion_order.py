@@ -18,6 +18,7 @@ half-applied and the correlation id is released so the request can be retried.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -31,6 +32,7 @@ from tradex_reactive.bus import ReactiveBus
 
 _INSTRUMENT = Equity.of("NSE", "RELIANCE")
 _CID = CorrelationId("m3-torn-fill")
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 
 
 def _request(cid: CorrelationId, qty: str = "10", price: str = "2500") -> OrderRequest:
@@ -41,6 +43,7 @@ def _request(cid: CorrelationId, qty: str = "10", price: str = "2500") -> OrderR
         order_type=OrderType.MARKET,
         price=Price(Decimal(price)),
         correlation_id=cid,
+        reference_timestamp=_TS,
     )
 
 

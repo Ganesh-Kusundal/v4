@@ -9,6 +9,7 @@ full, exactly as before.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from tradex_domain.enums import OrderSide, OrderType
@@ -18,6 +19,7 @@ from tradex_domain.value_objects import Price, Quantity
 from tradex_execution.fill_sources import SimulatedFillSource
 
 _INST = Equity.of("NSE", "RELIANCE")
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 
 
 def _request(qty: str = "100") -> OrderRequest:
@@ -27,6 +29,7 @@ def _request(qty: str = "100") -> OrderRequest:
         order_type=OrderType.MARKET,
         quantity=Quantity(Decimal(qty)),
         price=Price(Decimal("2500")),
+        reference_timestamp=_TS,
     )
 
 

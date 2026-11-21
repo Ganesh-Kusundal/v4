@@ -144,7 +144,7 @@ class SimulatedFillSource(FillModel):
         slippage_model: object | None = None,
         *,
         clock: object | None = None,
-        require_reference_timestamp: bool = False,
+        require_reference_timestamp: bool = True,
         max_fill_fraction: Decimal | float | str = Decimal("1"),
         volume_provider: Any | None = None,
     ) -> None:

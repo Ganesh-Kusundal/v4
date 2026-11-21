@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from decimal import Decimal
 
 import pytest
@@ -30,6 +32,8 @@ from tradex_execution.idempotency import MemoryIdempotencyGuard
 from tradex_execution.recovery import InMemoryEventStore
 from tradex_reactive.bus import ReactiveBus
 
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 CID = CorrelationId(value="fail-closed-1")
 
 
@@ -41,6 +45,8 @@ def _request() -> OrderRequest:
         quantity=Quantity(value=Decimal("1")),
         price=Price(value=Decimal("100")),
         correlation_id=CID,
+    
+        reference_timestamp=_TS,
     )
 
 

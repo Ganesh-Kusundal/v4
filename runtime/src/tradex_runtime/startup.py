@@ -244,7 +244,11 @@ def _compose_fill_source(
                 spread_bps=cfg.execution.book_spread_bps,
                 clock=paper_clock,
             )
-        return PaperFillSource(slippage_model=slippage_model)
+        clock = paper_clock
+        if clock is None:
+            from tradex_domain import SystemClock
+            clock = SystemClock()
+        return PaperFillSource(slippage_model=slippage_model, clock=clock)
     if cfg.mode == Mode.BACKTEST:
         return SimulatedFillSource(slippage_model=slippage_model)
     if cfg.mode == Mode.LIVE:
@@ -1103,6 +1107,7 @@ def _boot_tail(
                     # Stamp the AC-12 order-stream liveness clock on every
                     # frame so a silently dead order socket is detectable.
                     on_frame=order_watchdog.record_frame,
+                    clock=SystemClock(),
                 )
             except Exception as exc:
                 raise RuntimeError("live fill bridge unavailable at boot") from exc

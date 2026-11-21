@@ -11,6 +11,8 @@ Covers:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -24,6 +26,8 @@ from tradex_domain.value_objects import (
     Price,
     Quantity,
 )
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -43,7 +47,7 @@ def _make_request(**overrides):
         time_in_force="DAY",
     )
     defaults.update(overrides)
-    return OrderRequest(**defaults)
+    return OrderRequest(**defaults, reference_timestamp=_TS)
 
 
 def _make_fill(order_id: OrderId, price_value: str = "100"):

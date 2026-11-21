@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from decimal import Decimal
 
 import pytest
@@ -20,6 +22,8 @@ from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
 from tradex_reactive.bus import ReactiveBus
 
 
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 def _make_request(cid: str | None = None) -> OrderRequest:
     return OrderRequest(
         instrument=Equity.of("NSE", "RELIANCE"),
@@ -30,6 +34,8 @@ def _make_request(cid: str | None = None) -> OrderRequest:
         time_in_force=TimeInForce.DAY,
         product_type=ProductType.INTRADAY,
         correlation_id=CorrelationId(value=cid) if cid else None,
+    
+        reference_timestamp=_TS,
     )
 
 

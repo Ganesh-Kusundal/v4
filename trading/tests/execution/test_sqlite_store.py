@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from decimal import Decimal
 
 from tradex_domain import (
@@ -15,6 +17,8 @@ from tradex_domain import (
     Quantity,
     TimeInForce,
 )
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 
 
 class TestSQLiteIdempotencyGuardCrossEngine:
@@ -40,6 +44,8 @@ class TestSQLiteIdempotencyGuardCrossEngine:
             quantity=Quantity(value=Decimal("2")),
             price=Price(value=Decimal("2500")),
             correlation_id=CorrelationId(value="cid-42"),
+        
+            reference_timestamp=_TS,
         )
 
         engine1 = ExecutionEngine(

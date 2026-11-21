@@ -72,25 +72,18 @@ def _bars(n: int = 100) -> list[Candle]:
 
 # ---------------------------------------------------------------------------
 # Risk 1: no datetime.now() fallback in deterministic fill path
-# DIVERGENCE.md: "Fill timestamps — ..." (Task 6 owns the fix).
+# Fixed in Task 6: deterministic fill sources require reference_timestamp or an
+# injected clock; wall-clock fallback is no longer silent.
 # ---------------------------------------------------------------------------
 
 
 class TestDeterministicFillTimestamp:
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Task 6: deterministic fill sources must not fall back to wall-clock "
-            "datetime.now(); require reference_timestamp or injected clock. "
-            "See DIVERGENCE.md 'Fill timestamps — ...' and plan Task 6."
-        ),
-    )
     def test_simulated_fill_source_rejects_missing_reference_timestamp(self) -> None:
         """A deterministic fill must not silently stamp wall-clock time.
 
         Backtest/replay construct SimulatedFillSource with defaults; a request
-        missing reference_timestamp currently gets datetime.now(UTC). That makes
-        fills non-reproducible and breaks deterministic replay.
+        missing reference_timestamp must fail loudly rather than falling back to
+        wall clock.
         """
         source = SimulatedFillSource()  # deterministic default construction
         request = OrderRequest(
@@ -119,18 +112,10 @@ class TestDeterministicFillTimestamp:
         assert fill is not None
         assert fill.timestamp == ref
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Task 6: deterministic fill path must not fall back to datetime.now(). "
-            "FillModel.fill_timestamp currently returns wall clock when "
-            "reference_timestamp is absent and require_reference_timestamp is False."
-        ),
-    )
     def test_fill_model_deterministic_path_has_no_wall_clock_fallback(self) -> None:
         from tradex_execution.fill_model import FillModel
 
-        model = FillModel()  # default: no clock, require_reference_timestamp False
+        model = FillModel()  # deterministic default: no silent wall-clock fallback
         request = OrderRequest(
             instrument=INSTRUMENT,
             side=OrderSide.BUY,

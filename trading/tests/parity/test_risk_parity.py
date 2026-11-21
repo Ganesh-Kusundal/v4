@@ -67,6 +67,9 @@ def _intraday_candles(prices: list[float]) -> list[Candle]:
     return out
 
 
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
+
+
 def _request(price: str = "105", qty: str = "100") -> OrderRequest:
     return OrderRequest(
         instrument=INSTRUMENT,
@@ -74,6 +77,7 @@ def _request(price: str = "105", qty: str = "100") -> OrderRequest:
         order_type=OrderType.MARKET,
         quantity=Quantity(Decimal(qty)),
         price=Price(Decimal(price)),
+        reference_timestamp=_TS,
     )
 
 

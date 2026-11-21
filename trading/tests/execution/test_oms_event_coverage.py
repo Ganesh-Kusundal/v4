@@ -21,6 +21,8 @@ Lifecycle points under test:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from decimal import Decimal
 from typing import Any
 
@@ -44,6 +46,8 @@ from tradex_execution.recovery import InMemoryEventStore
 from tradex_execution.risk import RiskManager
 from tradex_reactive.bus import ReactiveBus
 
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -60,6 +64,8 @@ def _request(correlation_id: CorrelationId | None = None) -> OrderRequest:
         quantity=Quantity(Decimal("10")),
         price=Price(Decimal("2500")),
         correlation_id=correlation_id,
+    
+        reference_timestamp=_TS,
     )
 
 

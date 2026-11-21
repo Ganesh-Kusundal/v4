@@ -7,6 +7,7 @@ FillSource.submit() → tuple[Order, Fill | None].
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -27,6 +28,8 @@ from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
 
 
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 def _eq() -> Equity:
     return Equity.of("NSE", "RELIANCE")
 
@@ -43,6 +46,8 @@ def _request(correlation_id: CorrelationId | None = None) -> OrderRequest:
         quantity=Quantity(value=Decimal("10")),
         price=Price(value=Decimal("100")),
         correlation_id=correlation_id,
+    
+        reference_timestamp=_TS,
     )
 
 

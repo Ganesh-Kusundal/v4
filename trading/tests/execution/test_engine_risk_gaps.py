@@ -22,6 +22,8 @@ from tradex_execution.idempotency import MemoryIdempotencyGuard
 from tradex_reactive.bus import ReactiveBus
 from trading.tests.risk_support import FrozenClock
 
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 #: One clock instant shared by the risk managers and the pinned mark below, so
 #: the stale-mark guard sees ~zero age regardless of how long the suite ran.
 _CLOCK = FrozenClock()
@@ -46,6 +48,8 @@ def _make_request(
         quantity=Quantity(value=Decimal(quantity)),
         price=Price(value=Decimal(price)),
         time_in_force=TimeInForce.DAY,
+    
+        reference_timestamp=_TS,
     )
 
 
@@ -97,6 +101,8 @@ def _market_request(
         quantity=Quantity(value=Decimal(quantity)),
         price=Price(value=Decimal(price)) if price is not None else None,
         time_in_force=TimeInForce.DAY,
+    
+        reference_timestamp=_TS,
     )
 
 
@@ -183,6 +189,8 @@ def test_risk_manager_daily_loss_denies_open_allows_reduce() -> None:
         quantity=Quantity(Decimal("5")),
         price=Price(Decimal("100")),
         time_in_force=TimeInForce.DAY,
+    
+        reference_timestamp=_TS,
     )
 
     holder[0] = Decimal("0")   # baseline day start
@@ -215,6 +223,8 @@ def test_risk_manager_drawdown_denies_open_allows_reduce() -> None:
         quantity=Quantity(Decimal("5")),
         price=Price(Decimal("100")),
         time_in_force=TimeInForce.DAY,
+    
+        reference_timestamp=_TS,
     )
     holder[0] = Decimal("0")       # baseline
     assert rm.check(buy) is True
@@ -392,6 +402,8 @@ def test_risk_manager_rejected_count_increments() -> None:
         order_type=OrderType.MARKET,
         quantity=Quantity(Decimal("10")),
         price=Price(Decimal("100")),
+    
+        reference_timestamp=_TS,
     )
     assert rm.check(req) is False
     assert rm.check(req) is False
@@ -457,6 +469,8 @@ def _sell_request(price: str | None = None, quantity: str = "10") -> OrderReques
         quantity=Quantity(Decimal(quantity)),
         price=Price(Decimal(price)) if price is not None else None,
         time_in_force=TimeInForce.DAY,
+    
+        reference_timestamp=_TS,
     )
 
 
@@ -501,6 +515,8 @@ def test_buy_notional_unchanged_limit_first() -> None:
         quantity=Quantity(Decimal("10")),
         price=Price(Decimal("100")),
         time_in_force=TimeInForce.DAY,
+    
+        reference_timestamp=_TS,
     )
     assert rm._incoming_exposure(req) == Decimal("1000")
     assert rm.check(req) is True

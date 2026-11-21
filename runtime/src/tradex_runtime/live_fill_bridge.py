@@ -277,6 +277,7 @@ class LiveFillBridge:
         unsubscribe: Callable[[object], None] | None = None,
         metrics: Any | None = None,
         on_frame: Callable[[], None] | None = None,
+        clock: Any | None = None,
     ) -> None:
         """``subscribe_orders`` is the broker stream backend's subscribe method
         (``backend.subscribe_orders(handler)``); the bridge owns the returned
@@ -289,7 +290,11 @@ class LiveFillBridge:
         exactly (see :class:`TradeBookFillIdResolver`). ``metrics``, when
         provided, is a ``MetricsRegistry`` counting
         :data:`AVG_PRICE_FALLBACK_METRIC`. ``on_frame``, when provided, is
-        called on every order-stream frame (AC-12 order-stream liveness)."""
+        called on every order-stream frame (AC-12 order-stream liveness).
+        ``clock``, when provided, must expose ``now() -> datetime`` and is used
+        for fallback fill timestamps when the venue trade time is unavailable;
+        when omitted, live fills fall back to wall clock (deliberate live-only
+        exception)."""
         self._bus = bus
         self._engine = engine
         self._resolver = trade_id_resolver
@@ -300,6 +305,7 @@ class LiveFillBridge:
         # too: the question it answers is "is the socket answering at all",
         # and a status frame is an answer.
         self._on_frame = on_frame
+        self._clock = clock
         self._avg_price_fallback_fills = 0
         # O(1) correlation-id -> engine order id index (H6).  Populated from
         # ``OrderPlaced`` and pruned by ``OrderCancelled`` so a stream update
@@ -320,6 +326,16 @@ class LiveFillBridge:
                 of_type(OrderCancelled).subscribe(self._on_order_cancelled),
             )
         self._subscription = subscribe_orders(self._on_order)
+
+    def _fallback_now(self) -> datetime:
+        """Fallback timestamp for live fills with no venue trade time.
+
+        Live-only: uses injected clock when provided, otherwise wall clock.
+        """
+        clock = self._clock
+        if clock is not None and hasattr(clock, "now"):
+            return clock.now()
+        return datetime.now(UTC)
 
     @property
     def order_index(self) -> Mapping[CorrelationId, str]:
@@ -393,7 +409,7 @@ class LiveFillBridge:
                     quantity=Quantity(value=trade.quantity),
                     price=Price(value=trade.price),
                     fill_id=trade.trade_id,
-                    timestamp=trade.timestamp or datetime.now(UTC),
+                    timestamp=trade.timestamp or self._fallback_now(),
                 )
             return
 
@@ -414,7 +430,7 @@ class LiveFillBridge:
             quantity=Quantity(value=delta),
             price=price,
             fill_id=f"{AVG_PRICE_FALLBACK_PREFIX}{order.order_id.value}:{total}",
-            timestamp=datetime.now(UTC),
+            timestamp=self._fallback_now(),
         )
 
     def _publish(

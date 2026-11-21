@@ -7,6 +7,7 @@ restore orders and positions before trading resumes.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -25,6 +26,9 @@ from tradex_runtime.startup import _recover_oms_from_events
 from trading.tests.risk_support import permissive_risk
 
 
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
+
+
 def _market_buy() -> OrderRequest:
     return OrderRequest(
         instrument=Equity.of("NSE", "RELIANCE"),
@@ -32,6 +36,7 @@ def _market_buy() -> OrderRequest:
         order_type=OrderType.MARKET,
         quantity=Quantity(value=Decimal("10")),
         price=Price(value=Decimal("2500")),
+        reference_timestamp=_TS,
     )
 
 

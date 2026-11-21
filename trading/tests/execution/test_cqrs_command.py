@@ -22,6 +22,8 @@ suite would catch the door being re-opened from either side.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from decimal import Decimal
 
 from tradex_domain import Equity
@@ -34,6 +36,8 @@ from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_reactive.bus import ReactiveBus
 
 
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 def _eq() -> Equity:
     return Equity.of("NSE", "RELIANCE")
 
@@ -45,6 +49,8 @@ def _request() -> OrderRequest:
         order_type=OrderType.LIMIT,
         quantity=Quantity(value=Decimal("10")),
         price=Price(value=Decimal("100")),
+    
+        reference_timestamp=_TS,
     )
 
 

@@ -11,6 +11,8 @@ but no test pins it. This test pins it.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -24,6 +26,8 @@ from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_reactive.bus import ReactiveBus
 
 
+
+_TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 def _request() -> OrderRequest:
     return OrderRequest(
         instrument=Equity.of("NSE", "TEST"),
@@ -32,6 +36,8 @@ def _request() -> OrderRequest:
         quantity=Quantity(value=Decimal("1")),
         price=Price(value=Decimal("100")),
         time_in_force=TimeInForce.DAY,
+    
+        reference_timestamp=_TS,
     )
 
 

@@ -29,7 +29,7 @@ class FillModel:
         slippage_model: object | None = None,
         *,
         clock: object | None = None,
-        require_reference_timestamp: bool = False,
+        require_reference_timestamp: bool = True,
     ) -> None:
         self._slippage_model = slippage_model
         self._clock = clock
@@ -84,17 +84,23 @@ class FillModel:
     def fill_timestamp(self, request: OrderRequest) -> datetime:
         """Resolve the fill timestamp.
 
-        Deterministic simulation may require the market-data reference time;
-        live receipt paths intentionally retain a clock fallback.
+        Deterministic simulation requires the market-data reference time or an
+        explicitly injected clock. Silent wall-clock fallback is not allowed in
+        deterministic paths.
         """
         if request.reference_timestamp is not None:
             return request.reference_timestamp
+        if self._clock is not None:
+            now = getattr(self._clock, "now", None)
+            if callable(now):
+                return now()
+            if callable(self._clock):
+                return self._clock()
         if self._require_reference_timestamp:
             raise ValueError(
-                "deterministic fill requires OrderRequest.reference_timestamp"
+                "deterministic fill requires OrderRequest.reference_timestamp "
+                "or an injected clock"
             )
-        if self._clock is not None and hasattr(self._clock, "now"):
-            return self._clock.now()
         return datetime.now(UTC)
 
     def make_fill(
