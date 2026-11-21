@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
 from tradex_domain.enums import Timeframe
@@ -31,7 +31,6 @@ from tradex_execution.projection import execution_projection
 from tradex_interfaces.auth.deps import require_csrf_if_session
 from tradex_interfaces.contracts import (
     BacktestRequest,
-    BacktestResponse,
     BookResponse,
     ChartAccountResponse,
     HistoryResponse,
@@ -41,16 +40,12 @@ from tradex_interfaces.contracts import (
     ProfileResponse,
     SafetyWireResponse,
     ScannerRunRequest,
-    ScannerRunResponse,
     SeasonalityRequest,
     SeasonalityResponse,
     SeriesComputeRequest,
     SeriesTransformResponse,
     StrategiesResponse,
     SymbolsResponse,
-    WorkspaceDetail,
-    WorkspacePutResponse,
-    WorkspaceSummary,
 )
 from tradex_interfaces.safety import build_safety_report
 
@@ -1152,7 +1147,11 @@ def create_chart_router(
             "updated_at": workspace.get(layout_id)["updated_at"],  # type: ignore[index]
         }
 
-    @router.delete("/workspace/{layout_id}", status_code=204, dependencies=[Depends(require_csrf_if_session)])
+    @router.delete(
+        "/workspace/{layout_id}",
+        status_code=204,
+        dependencies=[Depends(require_csrf_if_session)],
+    )
     async def delete_workspace(layout_id: str) -> None:
         _validate_layout_id(layout_id)
         workspace.delete(layout_id)

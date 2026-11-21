@@ -28,8 +28,6 @@ from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fill_sources import BrokerFillSource, SimulatedFillSource
 from tradex_reactive.bus import ReactiveBus
 
-
-
 _TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 def _instrument() -> Equity:
     return Equity.of("NSE", "RELIANCE")
@@ -44,7 +42,7 @@ def _request(correlation_id: str | None = None) -> OrderRequest:
         price=Price(value=Decimal("2500")),
         time_in_force=TimeInForce.DAY,
         correlation_id=correlation_id,
-    
+
         reference_timestamp=_TS,
     )
 

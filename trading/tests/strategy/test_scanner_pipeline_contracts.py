@@ -10,21 +10,18 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import pytest
-
 from tradex_domain import (
+    OHLC,
     Candle,
     Condition,
     Equity,
     HistoricalSeries,
-    OHLC,
     Price,
     Quantity,
     ScannerDefinition,
     ScannerResult,
     Timeframe,
 )
-from tradex_domain.enums import ExchangeId
 from tradex_domain.execution import PortfolioSnapshot, Position
 from tradex_domain.strategy import StrategySpec
 from tradex_domain.value_objects import Money

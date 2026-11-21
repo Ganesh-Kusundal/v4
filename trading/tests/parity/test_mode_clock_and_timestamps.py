@@ -18,11 +18,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-
-from tradex_domain import Candle, Equity, OHLC, Price, Quantity, Quote, Timeframe
+from tradex_domain import OHLC, Candle, Equity, Price, Quantity, Quote, Timeframe
 from tradex_domain.enums import OrderSide, OrderType
 from tradex_domain.execution import OrderRequest
-from tradex_domain.value_objects import Money
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_reactive.bus import ReactiveBus
 from tradex_replay.backtest import BacktestEngine

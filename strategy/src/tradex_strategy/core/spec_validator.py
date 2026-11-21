@@ -140,7 +140,10 @@ def validate_scanner_definition(definition: ScannerDefinition) -> list[str]:
         problems.append(f"scanner definition has invalid mode {mode!r}")
 
     timeframe = getattr(definition, "timeframe", None)
-    tf_value = timeframe.value if isinstance(timeframe, Timeframe) else getattr(timeframe, "value", timeframe)
+    if isinstance(timeframe, Timeframe):
+        tf_value = timeframe.value
+    else:
+        tf_value = getattr(timeframe, "value", timeframe)
     if tf_value not in TIMEFRAMES:
         problems.append(f"scanner definition has invalid timeframe {timeframe!r}")
 

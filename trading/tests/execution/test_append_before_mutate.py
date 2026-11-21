@@ -8,7 +8,6 @@ a restart rebuilds a book that is missing a fill the venue already executed.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -23,8 +22,6 @@ from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.recovery import InMemoryEventStore
 from tradex_execution.trading_cache import TradingCache
-
-
 
 _TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 def _bus() -> MagicMock:
@@ -41,7 +38,7 @@ def _request() -> OrderRequest:
         quantity=Quantity(value=Decimal("10")),
         price=Price(value=Decimal("100")),
         time_in_force=TimeInForce.DAY,
-    
+
         reference_timestamp=_TS,
     )
 

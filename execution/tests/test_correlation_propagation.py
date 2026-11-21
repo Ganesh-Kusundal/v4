@@ -14,10 +14,10 @@ from tradex_domain.events import (
     OrderPlaced,
     RiskDecision,
 )
-from tradex_domain.execution import Fill, Order, OrderRequest
+from tradex_domain.execution import Fill, OrderRequest
 from tradex_domain.instruments import Equity
 from tradex_domain.order_factory import create_order
-from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
+from tradex_domain.value_objects import CorrelationId, Price, Quantity
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.risk import RiskManager
 from tradex_execution.trading_cache import TradingCache
@@ -90,7 +90,13 @@ def test_submit_propagates_correlation_id_to_events_and_receipt() -> None:
     assert receipt.status in {OrderStatus.FILLED, OrderStatus.ACK}
 
     seen = events + appended
-    for cls in (BrokerOrderRequested, RiskDecision, OrderPlaced, BrokerOrderAcknowledged, OrderFilled):
+    for cls in (
+        BrokerOrderRequested,
+        RiskDecision,
+        OrderPlaced,
+        BrokerOrderAcknowledged,
+        OrderFilled,
+    ):
         typed = _typed(seen, cls)
         assert typed, f"missing {cls.__name__}"
         assert all(e.correlation_id == cid for e in typed), cls.__name__

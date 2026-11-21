@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -33,7 +32,7 @@ def _make_request(
         price=Price(value=price) if price else None,
         time_in_force=TimeInForce.DAY,
         product_type=ProductType.INTRADAY,
-    
+
         reference_timestamp=_TS,
     )
 
@@ -68,7 +67,7 @@ class TestSimulatedFillSource:
             trigger_price=Price(value=Decimal("100.50")),
             time_in_force=TimeInForce.DAY,
             product_type=ProductType.INTRADAY,
-        
+
             reference_timestamp=_TS,
         )
         order, fill = fill_source.submit(req)
@@ -149,7 +148,7 @@ class TestBrokerFillSource:
             stop_loss_price=Price(value=Decimal("2450.00")),
             target_price=Price(value=Decimal("2600.00")),
             time_in_force=TimeInForce.DAY,
-        
+
             reference_timestamp=_TS,
         )
         order, fill = fill_source.submit(req)
@@ -179,7 +178,7 @@ class TestBrokerFillSource:
             stop_loss_price=Price(value=Decimal("2450.00")),
             target_price=Price(value=Decimal("2600.00")),
             time_in_force=TimeInForce.DAY,
-        
+
             reference_timestamp=_TS,
         )
         with pytest.raises(AttributeError, match="submit_super_order"):
@@ -200,7 +199,7 @@ class TestBrokerFillSource:
             stop_loss_price=Price(value=Decimal("2450.00")),
             target_price=Price(value=Decimal("2600.00")),
             time_in_force=TimeInForce.DAY,
-        
+
             reference_timestamp=_TS,
         )
         oid = OrderId(value="super-1")

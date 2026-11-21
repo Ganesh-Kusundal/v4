@@ -8,7 +8,6 @@ v3 gateway/adapter patterns are replaced with simpler v4 constructions.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-
 from decimal import Decimal
 
 import pytest
@@ -42,7 +41,7 @@ def _request() -> OrderRequest:
         order_type=OrderType.LIMIT,
         quantity=Quantity(value=Decimal("10")),
         price=Price(value=Decimal("100")),
-    
+
         reference_timestamp=_TS,
     )
 

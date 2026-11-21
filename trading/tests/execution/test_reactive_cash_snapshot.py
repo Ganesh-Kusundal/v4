@@ -11,7 +11,6 @@ from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_reactive.bus import ReactiveBus
 
-
 _TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
@@ -23,7 +22,7 @@ def _request(side: OrderSide) -> OrderRequest:
         order_type=OrderType.MARKET,
         quantity=Quantity(value=Decimal("2")),
         price=Price(value=Decimal("100")),
-    
+
         reference_timestamp=_TS,
     )
 

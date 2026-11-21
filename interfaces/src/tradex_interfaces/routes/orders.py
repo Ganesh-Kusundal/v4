@@ -207,7 +207,8 @@ async def place_order(
     _require_trading_mode(session, _request_replay_guard(request))
     if session is None:
         raise HTTPException(status_code=503, detail=NO_SESSION_BOUND)
-    if str(getattr(session, "mode", "")).strip().lower() == "live" and not _live_orders_enabled(request, session):
+    is_live = str(getattr(session, "mode", "")).strip().lower() == "live"
+    if is_live and not _live_orders_enabled(request, session):
         raise HTTPException(status_code=503, detail="live_orders_disabled")
     try:
         order_request = build_order_request(payload, correlation_id)
@@ -250,7 +251,8 @@ async def place_bracket_order(
     _require_trading_mode(session, _request_replay_guard(request))
     if session is None:
         raise HTTPException(status_code=503, detail=NO_SESSION_BOUND)
-    if str(getattr(session, "mode", "")).strip().lower() == "live" and not _live_orders_enabled(request, session):
+    is_live = str(getattr(session, "mode", "")).strip().lower() == "live"
+    if is_live and not _live_orders_enabled(request, session):
         raise HTTPException(status_code=503, detail="live_orders_disabled")
     broker = getattr(session, "_broker", None) or getattr(session, "broker", None)
     if broker is None:

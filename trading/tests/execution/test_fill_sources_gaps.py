@@ -24,7 +24,6 @@ from tradex_execution.reconciliation import (
 )
 from tradex_execution.trading_cache import TradingCache
 
-
 _TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 # ---------------------------------------------------------------------------
 # Helpers
@@ -44,7 +43,7 @@ def _request(price: Decimal = Decimal("2500")) -> OrderRequest:
         price=Price(value=price),
         time_in_force=TimeInForce.DAY,
         product_type=ProductType.INTRADAY,
-    
+
         reference_timestamp=_TS,
     )
 
@@ -121,7 +120,7 @@ def test_simulated_with_slippage_model_adjusts_price() -> None:
         price=Price(value=Decimal("2500")),
         time_in_force=TimeInForce.DAY,
         product_type=ProductType.INTRADAY,
-    
+
         reference_timestamp=_TS,
     )
     _order, fill = source.submit(req)
@@ -153,7 +152,7 @@ def test_simulated_with_both_params() -> None:
         price=Price(value=Decimal("2500")),
         time_in_force=TimeInForce.DAY,
         product_type=ProductType.INTRADAY,
-    
+
         reference_timestamp=_TS,
     )
     _order, fill = source.submit(req)

@@ -354,7 +354,9 @@ class ExecutionEngine:
         """Append *event* to the durable store when one is configured.
 
         Returns True when the event is durably stored (or no store is
-        configured) and False when the write failed. A caller that must persist before acting treats ``False`` as fatal and raises; no receipt is fabricated for an order the log cannot account for.
+        configured) and False when the write failed. A caller that must persist
+        before acting treats ``False`` as fatal and raises; no receipt is
+        fabricated for an order the log cannot account for.
 
         When ``require_durable_events`` is False (default), failures are logged
         and swallowed so a store write never crashes the pipeline. When True

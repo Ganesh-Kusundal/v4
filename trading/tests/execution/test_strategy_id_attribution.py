@@ -36,7 +36,6 @@ from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_reactive.bus import ReactiveBus
 from tradex_strategy import ReactiveStrategyEngine
 
-
 _TS = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
 INSTRUMENT = Equity.of(ExchangeId.NSE, "RELIANCE")
 SID = "ac9_strategy"
