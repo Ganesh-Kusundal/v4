@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft - 2026-11-21, branch `analysis/top-down-review-2026-11-21` (HEAD `5ca86327`). Requires human review before implementation.
+Draft - 2026-11-21, branch `analysis/top-down-review-2026-11-21` (HEAD moves; baseline anchors recorded in Baseline section). Requires human review before implementation.
 
 ## Context
 
