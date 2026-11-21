@@ -1,0 +1,171 @@
+"""Pure normalization/validation helpers and the read-only MCP allowlist.
+
+This module is the single source of truth for which tools the agent server
+exposes and what arguments they accept. It contains no I/O and no broker/LLM
+imports so it can be used by both the server dispatch and the tool layer.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+from tradex_domain.enums import ExchangeId
+from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
+
+# Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
+ALLOWED_TOOL_NAMES: tuple[str, ...] = ("backtest", "list_strategies")
+
+# Any tool name containing one of these tokens is treated as order-capable and
+# denied at the MCP boundary. Read-only Phase 1/2 must never expose them.
+_ORDER_CAPABLE_SUBSTRINGS: tuple[str, ...] = (
+    "place",
+    "modify",
+    "cancel",
+    "kill",
+)
+_ORDER_CAPABLE_PATTERNS: tuple[re.Pattern[str], ...] = (re.compile(r"(?<![a-z])live(?![a-z])"),)
+
+_SYMBOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._&-]{0,63}$")
+
+
+def is_order_capable_name(name: str) -> bool:
+    """Return True when a tool name looks order/live-capable.
+
+    The check is intentionally conservative: forbidden order tokens are matched
+    as case-insensitive substrings, and live-capable names are matched on word
+    boundaries so we deny enable_live/live_toggle without blocking unrelated
+    words like "deliver".
+    """
+    lowered = str(name or "").strip().lower()
+    if not lowered:
+        return False
+    if any(token in lowered for token in _ORDER_CAPABLE_SUBSTRINGS):
+        return True
+    return any(pattern.search(lowered) is not None for pattern in _ORDER_CAPABLE_PATTERNS)
+
+
+def validate_symbol(value: Any, *, field: str = "symbol") -> str:
+    symbol = str(value or "").strip().upper()
+    if not symbol:
+        raise ValueError(f"invalid {field}: must be non-empty")
+    if not _SYMBOL_RE.fullmatch(symbol):
+        raise ValueError(f"invalid {field}: {value!r}")
+    return symbol
+
+
+def validate_exchange(value: Any, *, field: str = "exchange") -> str:
+    exchange = str(value or "").strip().upper()
+    if not exchange:
+        raise ValueError(f"invalid {field}: must be non-empty")
+    try:
+        ExchangeId(exchange)
+    except Exception as exc:
+        raise ValueError(f"invalid {field}: {value!r}") from exc
+    return exchange
+
+
+def validate_interval(value: Any, *, field: str = "interval") -> str:
+    interval = str(value or "").strip()
+    if not interval:
+        raise ValueError(f"invalid {field}: must be non-empty")
+    if interval not in INTERVAL_TO_TIMEFRAME:
+        raise ValueError(f"invalid {field}: {value!r}")
+    return interval
+
+
+def validate_iso_date(value: Any, *, field: str) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError(f"invalid {field}: must be non-empty")
+    try:
+        datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except Exception as exc:
+        raise ValueError(f"invalid {field}: {value!r}") from exc
+    return raw
+
+
+def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate and normalize backtest tool arguments.
+
+    Returns a new dict with normalized values; does not mutate the input.
+    Unknown extra keys are preserved (tool may ignore them) except they do not
+    bypass validation of required/known fields.
+    """
+    args = dict(arguments or {})
+
+    strategy = str(args.get("strategy") or "").strip()
+    if not strategy:
+        raise ValueError("invalid strategy: must be non-empty")
+
+    normalized: dict[str, Any] = dict(args)
+    normalized["strategy"] = strategy
+    normalized["symbol"] = validate_symbol(args.get("symbol"))
+    normalized["exchange"] = validate_exchange(args.get("exchange", "NSE"))
+    normalized["interval"] = validate_interval(args.get("interval", "1D"))
+    normalized["start"] = validate_iso_date(args.get("start"), field="start")
+    normalized["end"] = validate_iso_date(args.get("end"), field="end")
+
+    params = args.get("params")
+    if params is not None and not isinstance(params, dict):
+        raise ValueError("invalid params: must be an object")
+    if params is not None:
+        normalized["params"] = dict(params)
+
+    if "initial_capital" in args:
+        try:
+            cap = float(args["initial_capital"])
+        except Exception as exc:
+            raise ValueError("invalid initial_capital: must be a number") from exc
+        if cap <= 0:
+            raise ValueError("invalid initial_capital: must be > 0")
+        normalized["initial_capital"] = cap
+
+    config = args.get("config")
+    if config is not None and not isinstance(config, dict):
+        raise ValueError("invalid config: must be an object")
+    if config is not None:
+        normalized["config"] = dict(config)
+
+    return normalized
+
+
+# Tool specs are the public MCP advertisement. Keep in sync with allowlist.
+TOOL_SPECS: list[dict[str, Any]] = [
+    {
+        "name": "backtest",
+        "description": (
+            "Run a deterministic backtest of a registered strategy over a "
+            "datalake window. Returns metrics, the equity curve, and drawdown "
+            "episodes. Costs (fees + slippage) and the cash floor are always on."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "strategy": {"type": "string", "description": "Registered strategy id."},
+                "symbol": {"type": "string"},
+                "exchange": {"type": "string", "default": "NSE"},
+                "interval": {"type": "string", "default": "1D"},
+                "start": {"type": "string", "description": "ISO date/datetime."},
+                "end": {"type": "string", "description": "ISO date/datetime."},
+                "initial_capital": {"type": "number", "default": 100000},
+                "params": {
+                    "type": "object",
+                    "description": "Strategy constructor params (e.g. fast/slow).",
+                },
+            },
+            "required": ["strategy", "symbol", "start", "end"],
+        },
+    },
+    {
+        "name": "list_strategies",
+        "description": "List registered strategy ids.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+def tool_specs() -> list[dict[str, Any]]:
+    """Return allowlisted MCP tool specs (defensive copy)."""
+    return [dict(spec) for spec in TOOL_SPECS]

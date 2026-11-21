@@ -70,9 +70,13 @@ class _BuyAndHold:
         self._done = True
         self.signals.append(
             Signal(
-                instrument=_INST, direction=OrderSide.BUY, strength=1.0,
-                reason="entry", quantity=Quantity(Decimal("10")),
-                metadata={}, timestamp=candle.timestamp,
+                instrument=_INST,
+                direction=OrderSide.BUY,
+                strength=1.0,
+                reason="entry",
+                quantity=Quantity(Decimal("10")),
+                metadata={},
+                timestamp=candle.timestamp,
             )
         )
         return None
@@ -107,10 +111,54 @@ def test_result_to_dict_includes_drawdown_episodes() -> None:
 def test_backtest_rejects_unknown_strategy() -> None:
     with pytest.raises(ValueError, match="unknown strategy"):
         backtest(
-            strategy="does_not_exist", symbol="RELIANCE", start="2026-01-01",
+            strategy="does_not_exist",
+            symbol="RELIANCE",
+            start="2026-01-01",
             end="2026-01-05",
         )
 
 
 def test_list_strategies_returns_list() -> None:
     assert isinstance(list_strategies(), list)
+
+
+def test_backtest_rejects_invalid_exchange() -> None:
+    with pytest.raises(ValueError, match="exchange|invalid"):
+        backtest(
+            strategy="trend_follower",
+            symbol="RELIANCE",
+            exchange="NOPE",
+            start="2026-01-01",
+            end="2026-01-05",
+        )
+
+
+def test_backtest_rejects_invalid_interval() -> None:
+    with pytest.raises(ValueError, match="interval|invalid"):
+        backtest(
+            strategy="trend_follower",
+            symbol="RELIANCE",
+            interval="2m",
+            start="2026-01-01",
+            end="2026-01-05",
+        )
+
+
+def test_backtest_rejects_invalid_date() -> None:
+    with pytest.raises(ValueError, match="start|end|date|invalid"):
+        backtest(
+            strategy="trend_follower",
+            symbol="RELIANCE",
+            start="not-a-date",
+            end="2026-01-05",
+        )
+
+
+def test_backtest_rejects_invalid_symbol() -> None:
+    with pytest.raises(ValueError, match="symbol|invalid"):
+        backtest(
+            strategy="trend_follower",
+            symbol="",
+            start="2026-01-01",
+            end="2026-01-05",
+        )

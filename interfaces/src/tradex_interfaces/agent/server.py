@@ -10,24 +10,51 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from typing import Any, TextIO
 
-from tradex_interfaces.agent.tools import (
-    TOOL_SPECS,
-    backtest,
-    list_strategies,
+from tradex_interfaces.agent.schemas import (
+    ALLOWED_TOOL_NAMES,
+    is_order_capable_name,
+    tool_specs,
+    validate_backtest_args,
 )
+from tradex_interfaces.agent.tools import backtest, list_strategies
 
 _PROTOCOL_VERSION = "2024-11-05"
 _SERVER_INFO = {"name": "tradex-agent", "version": "0.1.0"}
 
 
+def _call_backtest(arguments: dict[str, Any]) -> Any:
+    return backtest(**validate_backtest_args(arguments))
+
+
+def _call_list_strategies(arguments: dict[str, Any]) -> Any:
+    if arguments:
+        # No arguments accepted; ignore empty dict, reject unexpected payloads.
+        raise ValueError("invalid arguments: list_strategies takes no arguments")
+    return list_strategies()
+
+
+# Explicit allowlist map: dispatch is only possible for these read-only tools.
+TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "backtest": _call_backtest,
+    "list_strategies": _call_list_strategies,
+}
+
+# Fail closed if registry/dispatch drift.
+assert set(TOOL_DISPATCH) == set(ALLOWED_TOOL_NAMES)
+assert all(not is_order_capable_name(name) for name in TOOL_DISPATCH)
+
+
 def _dispatch(name: str, arguments: dict[str, Any]) -> Any:
-    if name == "backtest":
-        return backtest(**arguments)
-    if name == "list_strategies":
-        return list_strategies()
-    raise KeyError(name)
+    tool_name = str(name or "").strip()
+    if is_order_capable_name(tool_name):
+        raise PermissionError(f"tool not allowed: {tool_name!r}")
+    handler = TOOL_DISPATCH.get(tool_name)
+    if handler is None:
+        raise KeyError(tool_name)
+    return handler(arguments)
 
 
 def handle_request(request: dict[str, Any]) -> dict[str, Any]:
@@ -44,7 +71,7 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any]:
             "serverInfo": _SERVER_INFO,
         }
     if method == "tools/list":
-        return {"tools": TOOL_SPECS}
+        return {"tools": tool_specs()}
     if method == "tools/call":
         params = request.get("params") or {}
         name = params.get("name")

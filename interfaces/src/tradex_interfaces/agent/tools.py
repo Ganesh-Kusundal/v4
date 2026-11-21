@@ -13,39 +13,8 @@ from typing import Any
 
 from tradex_replay.backtest import BacktestEngine
 
-#: Tool specs advertised over MCP (``tools/list``). Each tool is JSON-in/JSON-out.
-TOOL_SPECS: list[dict[str, Any]] = [
-    {
-        "name": "backtest",
-        "description": (
-            "Run a deterministic backtest of a registered strategy over a "
-            "datalake window. Returns metrics, the equity curve, and drawdown "
-            "episodes. Costs (fees + slippage) and the cash floor are always on."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "strategy": {"type": "string", "description": "Registered strategy id."},
-                "symbol": {"type": "string"},
-                "exchange": {"type": "string", "default": "NSE"},
-                "interval": {"type": "string", "default": "1D"},
-                "start": {"type": "string", "description": "ISO date/datetime."},
-                "end": {"type": "string", "description": "ISO date/datetime."},
-                "initial_capital": {"type": "number", "default": 100000},
-                "params": {
-                    "type": "object",
-                    "description": "Strategy constructor params (e.g. fast/slow).",
-                },
-            },
-            "required": ["strategy", "symbol", "start", "end"],
-        },
-    },
-    {
-        "name": "list_strategies",
-        "description": "List registered strategy ids.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-]
+from tradex_interfaces.agent.schemas import TOOL_SPECS as TOOL_SPECS
+from tradex_interfaces.agent.schemas import validate_backtest_args
 
 
 def bars_to_records(candles: list[Any]) -> list[dict[str, Any]]:
@@ -142,13 +111,36 @@ def backtest(
     from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
     from tradex_strategy.extensions import all_definitions
 
+    raw_args: dict[str, Any] = {
+        "strategy": strategy,
+        "symbol": symbol,
+        "exchange": exchange,
+        "interval": interval,
+        "start": start,
+        "end": end,
+        "initial_capital": initial_capital,
+    }
+    if params is not None:
+        raw_args["params"] = params
+    if config is not None:
+        raw_args["config"] = config
+    args = validate_backtest_args(raw_args)
+
+    strategy = str(args["strategy"])
+    symbol = str(args["symbol"])
+    exchange = str(args["exchange"])
+    interval = str(args["interval"])
+    start = str(args["start"])
+    end = str(args["end"])
+    params = args.get("params")
+    initial_capital = float(args.get("initial_capital", initial_capital))
+    config = args.get("config")
+
     tf_raw = INTERVAL_TO_TIMEFRAME.get(interval, interval)
     timeframe = Timeframe(tf_raw)
     instrument = Equity.of(exchange, symbol)
 
-    definition = next(
-        (d for d in all_definitions if d.spec.id == strategy), None
-    )
+    definition = next((d for d in all_definitions if d.spec.id == strategy), None)
     if definition is None:
         raise ValueError(f"unknown strategy: {strategy!r}")
     strategy_obj = definition.instantiate(instrument, **(params or {}))
@@ -157,9 +149,7 @@ def backtest(
     end_dt = _dt.fromisoformat(str(end).replace("Z", "+00:00"))
     candles = _load_candles(instrument, timeframe, start_dt, end_dt)
     if not candles:
-        raise FileNotFoundError(
-            f"no datalake bars for {exchange}:{symbol} {interval} in window"
-        )
+        raise FileNotFoundError(f"no datalake bars for {exchange}:{symbol} {interval} in window")
 
     merged = dict(config or {})
     merged.setdefault("initial_capital", initial_capital)
