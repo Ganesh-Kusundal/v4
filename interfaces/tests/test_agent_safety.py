@@ -93,6 +93,13 @@ def test_tools_call_rejects_unknown_tool() -> None:
         ({"start": "not-a-date"}, "start"),
         ({"end": "2026-13-01"}, "end"),
         ({"start": ""}, "start"),
+        ({"initial_capital": float("nan")}, "initial_capital"),
+        ({"initial_capital": float("inf")}, "initial_capital"),
+        ({"initial_capital": float("-inf")}, "initial_capital"),
+        ({"initial_capital": True}, "initial_capital"),
+        ({"initial_capital": False}, "initial_capital"),
+        ({"initial_capital": 0}, "initial_capital"),
+        ({"initial_capital": -100}, "initial_capital"),
     ],
 )
 def test_validate_backtest_args_rejects_invalid_inputs(bad: dict, field: str) -> None:
@@ -108,3 +115,18 @@ def test_validate_backtest_args_rejects_invalid_inputs(bad: dict, field: str) ->
     with pytest.raises(ValueError) as exc:
         validate_backtest_args(base)
     assert field in str(exc.value).lower() or "invalid" in str(exc.value).lower()
+
+
+def test_validate_backtest_args_rejects_unknown_keys() -> None:
+    with pytest.raises(ValueError, match="unknown|unexpected|not allowed"):
+        validate_backtest_args(
+            {
+                "strategy": "trend_follower",
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "interval": "1D",
+                "start": "2026-01-01",
+                "end": "2026-01-10",
+                "bogus": 1,
+            }
+        )

@@ -7,6 +7,7 @@ imports so it can be used by both the server dispatch and the tool layer.
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime
 from typing import Any
@@ -86,14 +87,31 @@ def validate_iso_date(value: Any, *, field: str) -> str:
     return raw
 
 
+_BACKTEST_ALLOWED_KEYS: tuple[str, ...] = (
+    "strategy",
+    "symbol",
+    "exchange",
+    "interval",
+    "start",
+    "end",
+    "initial_capital",
+    "params",
+    "config",
+)
+
+
 def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and normalize backtest tool arguments.
 
     Returns a new dict with normalized values; does not mutate the input.
-    Unknown extra keys are preserved (tool may ignore them) except they do not
-    bypass validation of required/known fields.
+    Unknown keys are rejected explicitly so the MCP boundary returns a clear
+    validation error instead of leaking a TypeError from the tool signature.
     """
     args = dict(arguments or {})
+
+    unknown = sorted(set(args) - set(_BACKTEST_ALLOWED_KEYS))
+    if unknown:
+        raise ValueError(f"unknown argument(s): {', '.join(unknown)}")
 
     strategy = str(args.get("strategy") or "").strip()
     if not strategy:
@@ -114,12 +132,15 @@ def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
         normalized["params"] = dict(params)
 
     if "initial_capital" in args:
+        raw_cap = args["initial_capital"]
+        if isinstance(raw_cap, bool):
+            raise ValueError("invalid initial_capital: must be a number")
         try:
-            cap = float(args["initial_capital"])
+            cap = float(raw_cap)
         except Exception as exc:
             raise ValueError("invalid initial_capital: must be a number") from exc
-        if cap <= 0:
-            raise ValueError("invalid initial_capital: must be > 0")
+        if not math.isfinite(cap) or cap <= 0:
+            raise ValueError("invalid initial_capital: must be > 0 and finite")
         normalized["initial_capital"] = cap
 
     config = args.get("config")
