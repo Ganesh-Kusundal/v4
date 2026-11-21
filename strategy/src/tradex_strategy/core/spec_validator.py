@@ -5,13 +5,16 @@ from __future__ import annotations
 from typing import Any
 
 from tradex_analytics.indicators import get_indicator_spec
+from tradex_domain import ScannerDefinition, Timeframe
 from tradex_domain.execution import Fill
 from tradex_domain.market import Candle, Depth, Quote
-from tradex_domain.strategy import StrategySpec
+from tradex_domain.strategy import Condition, StrategySpec
 from tradex_domain.timeframe import TIMEFRAMES
 
 #: Event types a strategy may subscribe to, by class name.
 _KNOWN_SUBSCRIPTIONS = frozenset(cls.__name__ for cls in (Candle, Quote, Depth, Fill))
+#: Comparison operators supported by scanner condition evaluation.
+_KNOWN_CONDITION_OPERATORS = frozenset({">", ">=", "<", "<=", "==", "!="})
 
 
 def validate_strategy_spec(
@@ -82,5 +85,63 @@ def validate_strategy_spec(
                 f"strategy {spec.id!r} declares unknown subscription {name!r} "
                 f"(known: {sorted(_KNOWN_SUBSCRIPTIONS)})"
             )
+
+    return problems
+
+
+def validate_scanner_definition(definition: ScannerDefinition) -> list[str]:
+    """Return problems with a scanner definition (empty = valid).
+
+    Enforces the stable scanner pipeline contract: universe/window inputs are
+    represented by the definition, conditions must have known operators and
+    numeric thresholds, and output shaping fields (rank_by, limit, mode,
+    timeframe) must be valid. This is validation, not execution.
+    """
+    problems: list[str] = []
+
+    universe = getattr(definition, "universe", None)
+    if not isinstance(universe, list):
+        problems.append("scanner definition universe must be a list")
+
+    conditions = getattr(definition, "conditions", None)
+    if not isinstance(conditions, list):
+        problems.append("scanner definition conditions must be a list")
+        conditions = []
+
+    for idx, cond in enumerate(conditions):
+        if not isinstance(cond, Condition):
+            problems.append(f"scanner condition[{idx}] must be a Condition")
+            continue
+        name = getattr(cond, "name", "")
+        if not isinstance(name, str) or not name.strip():
+            problems.append(f"scanner condition[{idx}] has invalid name {name!r}")
+        op = getattr(cond, "operator", None)
+        if op not in _KNOWN_CONDITION_OPERATORS:
+            problems.append(
+                f"scanner condition[{idx}] {name!r} has unknown operator {op!r} "
+                f"(known: {sorted(_KNOWN_CONDITION_OPERATORS)})"
+            )
+        threshold = getattr(cond, "threshold", None)
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+            problems.append(
+                f"scanner condition[{idx}] {name!r} has non-numeric threshold {threshold!r}"
+            )
+
+    rank_by = getattr(definition, "rank_by", None)
+    if not isinstance(rank_by, str) or not rank_by.strip():
+        problems.append(f"scanner definition has invalid rank_by {rank_by!r}")
+
+    limit = getattr(definition, "limit", None)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        problems.append(f"scanner definition has invalid limit {limit!r}")
+
+    mode = getattr(definition, "mode", "scan")
+    if not isinstance(mode, str) or not mode.strip():
+        problems.append(f"scanner definition has invalid mode {mode!r}")
+
+    timeframe = getattr(definition, "timeframe", None)
+    tf_value = timeframe.value if isinstance(timeframe, Timeframe) else getattr(timeframe, "value", timeframe)
+    if tf_value not in TIMEFRAMES:
+        problems.append(f"scanner definition has invalid timeframe {timeframe!r}")
 
     return problems

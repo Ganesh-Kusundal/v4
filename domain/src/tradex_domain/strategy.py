@@ -99,6 +99,9 @@ class ScannerDefinition(Serializable):
     #: engine's historical daily-scan behaviour; an intraday value
     #: (M5/M15) makes ScannerEngine fetch and evaluate that timeframe.
     timeframe: Timeframe = Timeframe.D1
+    #: Pipeline mode label carried through scan outputs for traceability
+    #: (e.g. "scan", "screener", "backtest"). Stable, non-empty string.
+    mode: str = "scan"
 
 
 @dataclass(frozen=True, slots=True)

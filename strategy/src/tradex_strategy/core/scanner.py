@@ -319,7 +319,12 @@ class ScannerEngine:
         """Provider reads the rate limit actually delayed."""
         return self._limiter.throttled_calls
 
-    def run(self, definition: ScannerDefinition) -> list[ScannerResult]:
+    def run(
+        self,
+        definition: ScannerDefinition,
+        *,
+        correlation_id: str | None = None,
+    ) -> list[ScannerResult]:
         """Evaluate all conditions and return the ranked matches.
 
         An instrument that matched nothing is not returned: a scan whose
@@ -330,27 +335,42 @@ class ScannerEngine:
 
         A repeat of the same scan against unchanged state is served from the
         result cache; see :meth:`_cache_key` for what makes a repeat
-        legitimate.
+        legitimate.  Request-specific metadata (``correlation_id``) is stamped
+        on every returned result, including cache hits.
         """
+        from tradex_strategy.core.spec_validator import validate_scanner_definition
+
+        problems = validate_scanner_definition(definition)
+        if problems:
+            raise ValueError(
+                "invalid scanner definition: " + "; ".join(problems)
+            )
+
         key = self._cache_key(definition, definition.timeframe)
         cached = self._cache.get(key)
         if cached is not None:
-            return cached
-        results = self._scan(definition)
+            return [self._with_correlation_id(r, correlation_id) for r in cached]
+        results = self._scan(definition, correlation_id=correlation_id)
         self._cache.set(key, results)
-        return results
+        return [self._with_correlation_id(r, correlation_id) for r in results]
 
-    def _scan(self, definition: ScannerDefinition) -> list[ScannerResult]:
+    def _scan(
+        self,
+        definition: ScannerDefinition,
+        *,
+        correlation_id: str | None = None,
+    ) -> list[ScannerResult]:
         conditions = definition.conditions
         self._size_buffers(warmup_bars(conditions))
-        results: list[ScannerResult] = []
+        results: list[tuple[ScannerResult, str | None]] = []
         for instrument in definition.universe:
             series = self._history(instrument, definition.timeframe)
             result = self._evaluate(instrument, series, conditions)
             if conditions and not result.matched_conditions:
                 continue
-            results.append(result)
-        results.sort(key=lambda r: (-r.score, r.instrument.symbol))
+            as_of = _series_as_of(series)
+            results.append((result, as_of))
+        results.sort(key=lambda item: (-item[0].score, item[0].instrument.symbol))
         ranked = [
             ScannerResult(
                 instrument=r.instrument,
@@ -358,11 +378,51 @@ class ScannerEngine:
                 matched_conditions=r.matched_conditions,
                 indicator_values=r.indicator_values,
                 rank=i + 1,
-                metadata=self._annotate(r),
+                metadata=self._pipeline_metadata(
+                    r,
+                    definition=definition,
+                    as_of=as_of,
+                    correlation_id=correlation_id,
+                ),
             )
-            for i, r in enumerate(results)
+            for i, (r, as_of) in enumerate(results)
         ]
         return ranked
+
+    @staticmethod
+    def _with_correlation_id(
+        result: ScannerResult, correlation_id: str | None
+    ) -> ScannerResult:
+        if correlation_id is None and "correlation_id" in result.metadata:
+            return result
+        if result.metadata.get("correlation_id") == correlation_id:
+            return result
+        return ScannerResult(
+            instrument=result.instrument,
+            score=result.score,
+            matched_conditions=list(result.matched_conditions),
+            indicator_values=dict(result.indicator_values),
+            rank=result.rank,
+            metadata={**result.metadata, "correlation_id": correlation_id},
+        )
+
+    def _pipeline_metadata(
+        self,
+        result: ScannerResult,
+        *,
+        definition: ScannerDefinition,
+        as_of: str | None,
+        correlation_id: str | None,
+    ) -> dict[str, Any]:
+        metadata = self._annotate(result)
+        mode = getattr(definition, "mode", "scan")
+        if not isinstance(mode, str) or not mode.strip():
+            mode = "scan"
+        metadata["as_of"] = as_of
+        metadata["source"] = "scanner_engine"
+        metadata["correlation_id"] = correlation_id
+        metadata["mode"] = mode
+        return metadata
 
     def _cache_key(
         self,
@@ -558,6 +618,13 @@ class ScannerEngine:
         if op is None:
             return False
         return bool(op(value, cond.threshold))
+
+
+def _series_as_of(series: HistoricalSeries) -> str | None:
+    """Deterministic as-of marker derived from data, not wall clock."""
+    if series.candles:
+        return series.candles[-1].timestamp.isoformat()
+    return None
 
 
 def _instrument_key(instrument: Any) -> str:
