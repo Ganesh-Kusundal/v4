@@ -91,7 +91,10 @@ def _run() -> dict:
 def test_run_backtest_is_json_safe_and_has_metrics() -> None:
     result = _run()
     json.dumps(result)  # must not raise
-    assert {"metrics", "equity_curve", "drawdown_episodes"}.issubset(result)
+    required = {"metrics", "equity_curve", "drawdown_episodes", "as_of", "source"}
+    assert required.issubset(result.keys())
+    assert result["source"] == "backtest"
+    assert "correlation_id" not in result  # only echoed when provided
     assert "total_return" in result["metrics"]
     assert "ulcer_index" in result["metrics"]
 
@@ -261,6 +264,12 @@ def test_market_history_echoes_correlation_id(monkeypatch) -> None:
 
 def test_run_backtest_echoes_correlation_id() -> None:
     candles = [_candle(i, p) for i, p in enumerate([100, 101, 102])]
-    result = run_backtest(_BuyAndHold(), candles, config={"initial_capital": 100000}, correlation_id="corr-bt-1")
+    result = run_backtest(
+        _BuyAndHold(),
+        candles,
+        config={"initial_capital": 100000},
+        correlation_id="corr-bt-1",
+    )
     assert result["correlation_id"] == "corr-bt-1"
+    assert result["source"] == "backtest"
     assert "as_of" in result

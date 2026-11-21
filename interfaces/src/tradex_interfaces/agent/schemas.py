@@ -200,8 +200,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "backtest",
         "description": (
             "Run a deterministic backtest of a registered strategy over a "
-            "datalake window. Returns metrics, the equity curve, and drawdown "
-            "episodes. Costs (fees + slippage) and the cash floor are always on."
+            "datalake window. Returns metrics, equity_curve, drawdown_episodes, "
+            "as_of, and source='backtest'; echoes correlation_id when provided. "
+            "Costs (fees + slippage) and the cash floor are always on."
         ),
         "inputSchema": {
             "type": "object",
