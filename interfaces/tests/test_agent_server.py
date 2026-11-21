@@ -89,6 +89,65 @@ def test_tools_call_rejects_invalid_backtest_args() -> None:
     assert "symbol" in msg or "invalid" in msg
 
 
+def test_tools_call_market_history_dispatches(monkeypatch) -> None:
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import OHLC, Candle
+    from tradex_domain.value_objects import Price, Quantity
+    from tradex_market_data.window_loader import MarketSource, MarketWindow
+
+    inst = Equity.of("NSE", "RELIANCE")
+    p = Price(Decimal("100"))
+    candle = Candle(
+        instrument=inst,
+        timeframe=Timeframe.D1,
+        ohlc=OHLC(open=p, high=p, low=p, close=p),
+        volume=Quantity(Decimal("10")),
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    window = MarketWindow(
+        instrument=inst,
+        timeframe=Timeframe.D1,
+        start=datetime(2026, 1, 1, tzinfo=UTC),
+        end=datetime(2026, 1, 2, tzinfo=UTC),
+        candles=(candle,),
+        source=MarketSource.DATALAKE,
+    )
+
+    class _Loader:
+        def load(self, instrument, timeframe, start, end, *, allow_broker=False):
+            return window
+
+    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", lambda: _Loader())
+
+    body = handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "market_history",
+                "arguments": {
+                    "symbol": "RELIANCE",
+                    "exchange": "NSE",
+                    "interval": "1D",
+                    "start": "2026-01-01",
+                    "end": "2026-01-02",
+                },
+            },
+        }
+    )
+    assert body.get("isError") is not True
+    result = json.loads(body["content"][0]["text"])
+    assert result["symbol"] == "RELIANCE"
+    assert result["source"] == "datalake"
+    assert result["count"] == 1
+    assert isinstance(result["bars"], list)
+
+
 def test_tools_call_rejects_order_capable_name() -> None:
     body = handle_request(
         {

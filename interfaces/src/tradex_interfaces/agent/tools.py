@@ -11,10 +11,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_replay.backtest import BacktestEngine
 
 from tradex_interfaces.agent.schemas import TOOL_SPECS as TOOL_SPECS
-from tradex_interfaces.agent.schemas import validate_backtest_args
+from tradex_interfaces.agent.schemas import validate_backtest_args, validate_market_history_args
 
 
 def bars_to_records(candles: list[Any]) -> list[dict[str, Any]]:
@@ -161,3 +162,60 @@ def list_strategies() -> list[str]:
     from tradex_strategy.extensions import all_definitions
 
     return sorted({d.spec.id for d in all_definitions})
+
+
+def market_history(
+    *,
+    symbol: str,
+    exchange: str = "NSE",
+    interval: str = "1D",
+    start: str,
+    end: str,
+) -> dict[str, Any]:
+    """MCP tool: read-only OHLCV history from the datalake.
+
+    Returns JSON-safe window metadata and bars. No broker auth side effects.
+    """
+    from datetime import datetime as _dt
+
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
+
+    args = validate_market_history_args(
+        {
+            "symbol": symbol,
+            "exchange": exchange,
+            "interval": interval,
+            "start": start,
+            "end": end,
+        }
+    )
+    symbol = str(args["symbol"])
+    exchange = str(args["exchange"])
+    interval = str(args["interval"])
+    start = str(args["start"])
+    end = str(args["end"])
+
+    tf_raw = INTERVAL_TO_TIMEFRAME.get(interval, interval)
+    timeframe = Timeframe(tf_raw)
+    instrument = Equity.of(exchange, symbol)
+    start_dt = _dt.fromisoformat(start.replace("Z", "+00:00"))
+    end_dt = _dt.fromisoformat(end.replace("Z", "+00:00"))
+
+    window = MarketWindowLoader().load(
+        instrument, timeframe, start_dt, end_dt, allow_broker=False
+    )
+    bars = bars_to_records(list(window.candles))
+    as_of = bars[-1]["timestamp"] if bars else end
+    return {
+        "symbol": symbol,
+        "exchange": exchange,
+        "interval": interval,
+        "start": start,
+        "end": end,
+        "source": window.source.value,
+        "as_of": as_of,
+        "count": len(bars),
+        "bars": bars,
+    }

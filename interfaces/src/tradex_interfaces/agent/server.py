@@ -18,8 +18,9 @@ from tradex_interfaces.agent.schemas import (
     is_order_capable_name,
     tool_specs,
     validate_backtest_args,
+    validate_market_history_args,
 )
-from tradex_interfaces.agent.tools import backtest, list_strategies
+from tradex_interfaces.agent.tools import backtest, list_strategies, market_history
 
 _PROTOCOL_VERSION = "2024-11-05"
 _SERVER_INFO = {"name": "tradex-agent", "version": "0.1.0"}
@@ -36,10 +37,15 @@ def _call_list_strategies(arguments: dict[str, Any]) -> Any:
     return list_strategies()
 
 
+def _call_market_history(arguments: dict[str, Any]) -> Any:
+    return market_history(**validate_market_history_args(arguments))
+
+
 # Explicit allowlist map: dispatch is only possible for these read-only tools.
 TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "backtest": _call_backtest,
     "list_strategies": _call_list_strategies,
+    "market_history": _call_market_history,
 }
 
 # Fail closed if registry/dispatch drift.

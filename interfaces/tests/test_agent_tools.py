@@ -16,6 +16,7 @@ from tradex_interfaces.agent.tools import (
     backtest,
     bars_to_records,
     list_strategies,
+    market_history,
     run_backtest,
 )
 
@@ -161,4 +162,67 @@ def test_backtest_rejects_invalid_symbol() -> None:
             symbol="",
             start="2026-01-01",
             end="2026-01-05",
+        )
+
+
+def test_market_history_returns_json_safe_shape(monkeypatch) -> None:
+    from tradex_market_data.window_loader import MarketSource, MarketWindow
+
+    candles = [_candle(0, 100), _candle(1, 101)]
+    window = MarketWindow(
+        instrument=_INST,
+        timeframe=Timeframe.M1,
+        start=datetime(2026, 1, 1, tzinfo=UTC),
+        end=datetime(2026, 1, 2, tzinfo=UTC),
+        candles=tuple(candles),
+        source=MarketSource.DATALAKE,
+    )
+
+    class _Loader:
+        def load(self, instrument, timeframe, start, end, *, allow_broker=False):
+            return window
+
+    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", lambda: _Loader())
+
+    result = market_history(
+        symbol="TEST",
+        exchange="NSE",
+        interval="1m",
+        start="2026-01-01T00:00:00+00:00",
+        end="2026-01-02T00:00:00+00:00",
+    )
+    json.dumps(result)
+    assert result["symbol"] == "TEST"
+    assert result["exchange"] == "NSE"
+    assert result["interval"] == "1m"
+    assert result["start"] == "2026-01-01T00:00:00+00:00"
+    assert result["end"] == "2026-01-02T00:00:00+00:00"
+    assert result["source"] == "datalake"
+    assert result["count"] == 2
+    assert isinstance(result["bars"], list)
+    assert len(result["bars"]) == 2
+    assert result["bars"][0]["open"] == 100.0
+    assert "timestamp" in result["bars"][0]
+    assert "as_of" in result
+
+
+def test_market_history_rejects_unknown_interval() -> None:
+    with pytest.raises(ValueError, match="interval|invalid|unknown"):
+        market_history(
+            symbol="RELIANCE",
+            exchange="NSE",
+            interval="bogus",
+            start="2026-01-01",
+            end="2026-01-02",
+        )
+
+
+def test_market_history_rejects_invalid_symbol() -> None:
+    with pytest.raises(ValueError, match="symbol|invalid"):
+        market_history(
+            symbol="",
+            exchange="NSE",
+            interval="1D",
+            start="2026-01-01",
+            end="2026-01-02",
         )

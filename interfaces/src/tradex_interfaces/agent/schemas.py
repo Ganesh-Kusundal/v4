@@ -16,7 +16,7 @@ from tradex_domain.enums import ExchangeId
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 
 # Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
-ALLOWED_TOOL_NAMES: tuple[str, ...] = ("backtest", "list_strategies")
+ALLOWED_TOOL_NAMES: tuple[str, ...] = ("backtest", "list_strategies", "market_history")
 
 # Any tool name containing one of these tokens is treated as order-capable and
 # denied at the MCP boundary. Read-only Phase 1/2 must never expose them.
@@ -152,6 +152,31 @@ def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
+_MARKET_HISTORY_ALLOWED_KEYS: tuple[str, ...] = (
+    "symbol",
+    "exchange",
+    "interval",
+    "start",
+    "end",
+)
+
+
+def validate_market_history_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate and normalize market_history tool arguments."""
+    args = dict(arguments or {})
+    unknown = sorted(set(args) - set(_MARKET_HISTORY_ALLOWED_KEYS))
+    if unknown:
+        raise ValueError(f"unknown argument(s): {', '.join(unknown)}")
+
+    normalized: dict[str, Any] = dict(args)
+    normalized["symbol"] = validate_symbol(args.get("symbol"))
+    normalized["exchange"] = validate_exchange(args.get("exchange", "NSE"))
+    normalized["interval"] = validate_interval(args.get("interval", "1D"))
+    normalized["start"] = validate_iso_date(args.get("start"), field="start")
+    normalized["end"] = validate_iso_date(args.get("end"), field="end")
+    return normalized
+
+
 # Tool specs are the public MCP advertisement. Keep in sync with allowlist.
 TOOL_SPECS: list[dict[str, Any]] = [
     {
@@ -183,6 +208,25 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "list_strategies",
         "description": "List registered strategy ids.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "market_history",
+        "description": (
+            "Load read-only OHLCV history from the datalake for a symbol/interval window. "
+            "Returns symbol, exchange, interval, start, end, source, as_of, count, and bars. "
+            "No broker auth side effects."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "exchange": {"type": "string", "default": "NSE"},
+                "interval": {"type": "string", "default": "1D"},
+                "start": {"type": "string", "description": "ISO date/datetime."},
+                "end": {"type": "string", "description": "ISO date/datetime."},
+            },
+            "required": ["symbol", "start", "end"],
+        },
     },
 ]
 
