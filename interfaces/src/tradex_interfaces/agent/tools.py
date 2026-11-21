@@ -36,9 +36,15 @@ def bars_to_records(candles: list[Any]) -> list[dict[str, Any]]:
     return records
 
 
-def result_to_dict(result: Any) -> dict[str, Any]:
+def result_to_dict(
+    result: Any,
+    *,
+    correlation_id: str | None = None,
+    as_of: str | None = None,
+    source: str | None = None,
+) -> dict[str, Any]:
     """Serialize a ``BacktestResult`` to a JSON-safe dict (metrics + episodes)."""
-    return {
+    out: dict[str, Any] = {
         "metrics": {
             "total_return": result.total_return,
             "sharpe": result.sharpe,
@@ -60,6 +66,13 @@ def result_to_dict(result: Any) -> dict[str, Any]:
         "equity_curve": list(result.equity_curve),
         "drawdown_episodes": [dict(ep) for ep in result.drawdown_episodes],
     }
+    if correlation_id is not None:
+        out["correlation_id"] = str(correlation_id)
+    if as_of is not None:
+        out["as_of"] = as_of
+    if source is not None:
+        out["source"] = source
+    return out
 
 
 def run_backtest(
@@ -67,6 +80,7 @@ def run_backtest(
     candles: list[Any],
     *,
     config: dict[str, Any] | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """Run ``BacktestEngine`` over ``(strategy, candles)`` and serialize the result.
 
@@ -76,7 +90,13 @@ def run_backtest(
     """
     engine = BacktestEngine(**dict(config or {}))
     result = engine.run(strategy, list(candles))
-    return result_to_dict(result)
+    as_of = None
+    if candles:
+        ts = candles[-1].timestamp
+        as_of = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
+    return result_to_dict(
+        result, correlation_id=correlation_id, as_of=as_of, source="backtest"
+    )
 
 
 def _load_candles(instrument: Any, timeframe: Any, start: datetime, end: datetime) -> list[Any]:
@@ -96,6 +116,7 @@ def backtest(
     params: dict[str, Any] | None = None,
     initial_capital: float = 100000,
     config: dict[str, Any] | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """MCP tool: backtest a registered strategy over a datalake window.
 
@@ -125,6 +146,8 @@ def backtest(
         raw_args["params"] = params
     if config is not None:
         raw_args["config"] = config
+    if correlation_id is not None:
+        raw_args["correlation_id"] = correlation_id
     args = validate_backtest_args(raw_args)
 
     strategy = str(args["strategy"])
@@ -136,6 +159,7 @@ def backtest(
     params = args.get("params")
     initial_capital = float(args.get("initial_capital", initial_capital))
     config = args.get("config")
+    correlation_id = args.get("correlation_id")
 
     tf_raw = INTERVAL_TO_TIMEFRAME.get(interval, interval)
     timeframe = Timeframe(tf_raw)
@@ -154,7 +178,9 @@ def backtest(
 
     merged = dict(config or {})
     merged.setdefault("initial_capital", initial_capital)
-    return run_backtest(strategy_obj, candles, config=merged)
+    return run_backtest(
+        strategy_obj, candles, config=merged, correlation_id=correlation_id
+    )
 
 
 def list_strategies() -> list[str]:
@@ -171,6 +197,7 @@ def market_history(
     interval: str = "1D",
     start: str,
     end: str,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """MCP tool: read-only OHLCV history from the datalake.
 
@@ -182,20 +209,22 @@ def market_history(
     from tradex_domain.instruments import Equity
     from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 
-    args = validate_market_history_args(
-        {
-            "symbol": symbol,
-            "exchange": exchange,
-            "interval": interval,
-            "start": start,
-            "end": end,
-        }
-    )
+    raw_args: dict[str, Any] = {
+        "symbol": symbol,
+        "exchange": exchange,
+        "interval": interval,
+        "start": start,
+        "end": end,
+    }
+    if correlation_id is not None:
+        raw_args["correlation_id"] = correlation_id
+    args = validate_market_history_args(raw_args)
     symbol = str(args["symbol"])
     exchange = str(args["exchange"])
     interval = str(args["interval"])
     start = str(args["start"])
     end = str(args["end"])
+    correlation_id = args.get("correlation_id")
 
     tf_raw = INTERVAL_TO_TIMEFRAME.get(interval, interval)
     timeframe = Timeframe(tf_raw)
@@ -208,7 +237,7 @@ def market_history(
     )
     bars = bars_to_records(list(window.candles))
     as_of = bars[-1]["timestamp"] if bars else end
-    return {
+    out: dict[str, Any] = {
         "symbol": symbol,
         "exchange": exchange,
         "interval": interval,
@@ -219,3 +248,6 @@ def market_history(
         "count": len(bars),
         "bars": bars,
     }
+    if correlation_id is not None:
+        out["correlation_id"] = str(correlation_id)
+    return out

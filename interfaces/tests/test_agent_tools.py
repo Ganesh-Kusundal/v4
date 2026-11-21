@@ -91,7 +91,7 @@ def _run() -> dict:
 def test_run_backtest_is_json_safe_and_has_metrics() -> None:
     result = _run()
     json.dumps(result)  # must not raise
-    assert set(result) == {"metrics", "equity_curve", "drawdown_episodes"}
+    assert {"metrics", "equity_curve", "drawdown_episodes"}.issubset(result)
     assert "total_return" in result["metrics"]
     assert "ulcer_index" in result["metrics"]
 
@@ -226,3 +226,41 @@ def test_market_history_rejects_invalid_symbol() -> None:
             start="2026-01-01",
             end="2026-01-02",
         )
+
+
+def test_market_history_echoes_correlation_id(monkeypatch) -> None:
+    from tradex_market_data.window_loader import MarketSource, MarketWindow
+
+    candles = [_candle(0, 100)]
+    window = MarketWindow(
+        instrument=_INST,
+        timeframe=Timeframe.M1,
+        start=datetime(2026, 1, 1, tzinfo=UTC),
+        end=datetime(2026, 1, 2, tzinfo=UTC),
+        candles=tuple(candles),
+        source=MarketSource.DATALAKE,
+    )
+
+    class _Loader:
+        def load(self, instrument, timeframe, start, end, *, allow_broker=False):
+            return window
+
+    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", lambda: _Loader())
+    result = market_history(
+        symbol="TEST",
+        exchange="NSE",
+        interval="1m",
+        start="2026-01-01T00:00:00+00:00",
+        end="2026-01-02T00:00:00+00:00",
+        correlation_id="corr-mh-1",
+    )
+    assert result["correlation_id"] == "corr-mh-1"
+    assert result["source"] == "datalake"
+    assert "as_of" in result
+
+
+def test_run_backtest_echoes_correlation_id() -> None:
+    candles = [_candle(i, p) for i, p in enumerate([100, 101, 102])]
+    result = run_backtest(_BuyAndHold(), candles, config={"initial_capital": 100000}, correlation_id="corr-bt-1")
+    assert result["correlation_id"] == "corr-bt-1"
+    assert "as_of" in result

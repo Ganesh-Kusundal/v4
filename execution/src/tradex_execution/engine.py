@@ -425,7 +425,9 @@ class ExecutionEngine:
                 self._guard.release(reserved_cid)
         order = self._make_order(request, OrderStatus.REJECTED)
         self._order_manager.on_order_created(order)
-        rejected_event = OrderRejected(order=order, reason=reason)
+        rejected_event = OrderRejected(
+            order=order, reason=reason, correlation_id=request.correlation_id,
+        )
         self._bus.publish(rejected_event)
         self._append(rejected_event)
         if self._metrics is not None:
@@ -435,6 +437,7 @@ class ExecutionEngine:
                 order_id=order.order_id,
                 status=OrderStatus.REJECTED,
                 message=reason,
+                correlation_id=request.correlation_id,
             )
         return None
 
@@ -605,6 +608,7 @@ class ExecutionEngine:
                         order_id=OrderId(value="pending"),
                         status=OrderStatus.PENDING,
                         message="idempotency_in_flight",
+                        correlation_id=request.correlation_id,
                     )
                 return None
             if dup is not None:
@@ -648,10 +652,21 @@ class ExecutionEngine:
             # publish/append below: those can raise, and a rejection that
             # fails to publish must not take the key down with it.
             self._release_reservation(reserved_cid)
-            _rejected_event = OrderRejected(order=order, reason="risk_check_failed")
+            _rejected_event = OrderRejected(
+                order=order,
+                reason="risk_check_failed",
+                correlation_id=request.correlation_id,
+            )
             self._bus.publish(_rejected_event)
             # Wave C1: persist risk verdict + rejection to durable store
-            self._append(RiskDecision(request=request, approved=False, reason="risk_check_failed"))
+            self._append(
+                RiskDecision(
+                    request=request,
+                    approved=False,
+                    reason="risk_check_failed",
+                    correlation_id=request.correlation_id,
+                )
+            )
             self._append(_rejected_event)
             if self._metrics is not None:
                 self._metrics.counter("orders.rejected").inc()
@@ -659,7 +674,13 @@ class ExecutionEngine:
         elif self._risk is not None:
             # Risk passed — persist the approval. A failed write means the log
             # cannot account for this order, so it must not reach the venue.
-            if not self._append(RiskDecision(request=request, approved=True)):
+            if not self._append(
+                RiskDecision(
+                    request=request,
+                    approved=True,
+                    correlation_id=request.correlation_id,
+                )
+            ):
                 log.error(
                     "Risk approval not durable for %s; order not sent to venue",
                     request.correlation_id,
@@ -720,7 +741,11 @@ class ExecutionEngine:
         # the venue. If it fails, sending anyway means a crash immediately
         # after leaves an order at the broker that nothing local accounts for,
         # so the pipeline stops here instead.
-        if not self._append(BrokerOrderRequested(request=request)):
+        if not self._append(
+            BrokerOrderRequested(
+                request=request, correlation_id=request.correlation_id,
+            )
+        ):
             log.error(
                 "Dispatch intent not durable for %s; order not sent to venue",
                 request.correlation_id,
@@ -786,12 +811,23 @@ class ExecutionEngine:
                 # must hold the order too: reconciliation compares the local
                 # book with the venue's, and an order that exists only at the
                 # broker reads as unexplained drift.
-                self._append(UnknownSubmission(request=request, detail=str(exc)))
+                self._append(
+                    UnknownSubmission(
+                        request=request,
+                        detail=str(exc),
+                        correlation_id=request.correlation_id,
+                    )
+                )
                 if order is None:
                     order = self._make_order(request, OrderStatus.NEW)
                 unknown_order = order.transition_to(OrderStatus.UNKNOWN)
                 self._order_manager.on_order_created(unknown_order)
-                self._append(OrderPlaced(order=unknown_order))
+                self._append(
+                    OrderPlaced(
+                        order=unknown_order,
+                        correlation_id=request.correlation_id,
+                    )
+                )
                 order = unknown_order
                 # The account may now hold an order nobody can see. Withholding
                 # the reservation blocks a retry of THIS request, but other
@@ -813,7 +849,9 @@ class ExecutionEngine:
             reserved_cid = None
             order = self._make_order(request, OrderStatus.REJECTED)
             self._order_manager.on_order_created(order)
-            _fill_err_event = OrderRejected(order=order, reason=str(exc))
+            _fill_err_event = OrderRejected(
+                order=order, reason=str(exc), correlation_id=request.correlation_id,
+            )
             self._bus.publish(_fill_err_event)
             # Wave C1: persist fill-source rejection
             self._append(_fill_err_event)
@@ -824,6 +862,7 @@ class ExecutionEngine:
                     order_id=order.order_id,
                     status=OrderStatus.REJECTED,
                     message=str(exc),
+                    correlation_id=request.correlation_id,
                 )
                 if sync
                 else None
@@ -831,7 +870,7 @@ class ExecutionEngine:
 
         # 4. OMS update
         self._order_manager.on_order_created(order)
-        _placed_event = OrderPlaced(order=order)
+        _placed_event = OrderPlaced(order=order, correlation_id=request.correlation_id)
         self._bus.publish(_placed_event)
         # Wave C1: persist order placed + broker ack. Both writes GATE the
         # receipt: the venue has already accepted this order, so a failed
@@ -848,7 +887,10 @@ class ExecutionEngine:
                 order.order_id, cid,
             )
             raise RuntimeError("order_placed_not_durable")
-        if not self._append(BrokerOrderAcknowledged(order=order)):
+        _ack_event = BrokerOrderAcknowledged(
+            order=order, correlation_id=request.correlation_id,
+        )
+        if not self._append(_ack_event):
             log.error(
                 "BrokerOrderAcknowledged not durable for %s (cid=%s); receipt withheld",
                 order.order_id, cid,
@@ -873,6 +915,8 @@ class ExecutionEngine:
             # (PaperBroker projects positions itself). Idempotent against
             # _apply_fill: the order is FILLED before OrderFilled is published.
             charged_fee = Decimal(0)
+            if fill.correlation_id is None and cid is not None:
+                fill = replace(fill, correlation_id=cid)
             if not getattr(self._fill, "position_projection_owned", False):
                 charged_fee = self._fee_processor.compute_fee(fill)
             try:
@@ -907,6 +951,7 @@ class ExecutionEngine:
                             order_id=order.order_id,
                             status=order.status,
                             message="submitted",
+                            correlation_id=request.correlation_id,
                         ),
                     )
             if self._metrics is not None:
@@ -918,6 +963,7 @@ class ExecutionEngine:
             order_id=order.order_id,
             status=order.status,
             message="submitted",
+            correlation_id=request.correlation_id,
         )
 
     def _process_request_impl(self, request: OrderRequest) -> None:
@@ -973,7 +1019,10 @@ class ExecutionEngine:
         fill transition (FILLED/PARTIALLY_FILLED) so a sync receipt reports
         the terminal state rather than the pre-fill ACK.
         """
-        _filled_event = OrderFilled(fill=fill, fee_amount=charged_fee)
+        event_cid = fill.correlation_id or cid
+        _filled_event = OrderFilled(
+            fill=fill, fee_amount=charged_fee, correlation_id=event_cid,
+        )
         # Persist BEFORE mutating. The event is authoritative and the cache
         # is a projection: if the write fails after the book has moved, the
         # two disagree permanently and a restart rebuilds a book missing a
@@ -1014,6 +1063,7 @@ class ExecutionEngine:
                     order_id=order.order_id,
                     status=order.status,
                     message="submitted",
+                    correlation_id=cid,
                 ),
             )
         return order
@@ -1269,7 +1319,12 @@ class ExecutionEngine:
             # Persist BEFORE mutating -- same invariant as the sync fill path, and
             # still ahead of the booking. It sits inside the ledger lock so the
             # whole proof->append->book sequence is atomic against other submitters.
-            if not self._append(OrderFilled(fill=fill, fee_amount=charged_fee)):
+            event_cid = fill.correlation_id or getattr(event, "correlation_id", None)
+            if fill.correlation_id is None and event_cid is not None:
+                fill = replace(fill, correlation_id=event_cid)
+            if not self._append(
+                OrderFilled(fill=fill, fee_amount=charged_fee, correlation_id=event_cid)
+            ):
                 log.error(
                     "Inbound fill not durable; leaving the book unchanged for %s",
                     fill.order_id,
@@ -1526,8 +1581,9 @@ class ExecutionEngine:
             # transition_to raises for terminal/illegal states before any
             # venue or OMS write happens.
             cancelled = order.transition_to(OrderStatus.CANCELLED)
+            event_cid = cid or order.correlation_id
             # Wave C1: persist cancel intent before venue dispatch
-            self._append(CancelRequested(order_id=order_id.value))
+            self._append(CancelRequested(order_id=order_id.value, correlation_id=event_cid))
             if _is_bracket_order(order):
                 # A bracket is a composite at the venue: cancel the whole
                 # super order (entry + protective legs) through the fill
@@ -1559,7 +1615,8 @@ class ExecutionEngine:
                 self._guard.release(cid)
             raise
         self._cache.update_order(cancelled)
-        _cancelled_event = OrderCancelled(order=cancelled)
+        event_cid = cid or order.correlation_id
+        _cancelled_event = OrderCancelled(order=cancelled, correlation_id=event_cid)
         self._bus.publish(_cancelled_event)
         # Wave C1: persist cancel ack
         self._append(_cancelled_event)
@@ -1660,7 +1717,8 @@ class ExecutionEngine:
                 trailing_jump=request.trailing_jump,
             )
             self._cache.update_order(modified)
-            _modified_event = OrderModified(order=modified)
+            event_cid = request.correlation_id or order.correlation_id
+            _modified_event = OrderModified(order=modified, correlation_id=event_cid)
             self._bus.publish(_modified_event)
             # Persist: without this a restart rebuilds the order from its
             # pre-modification snapshot, and the process comes back believing a

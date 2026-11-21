@@ -97,6 +97,7 @@ _BACKTEST_ALLOWED_KEYS: tuple[str, ...] = (
     "initial_capital",
     "params",
     "config",
+    "correlation_id",
 )
 
 
@@ -149,6 +150,14 @@ def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
     if config is not None:
         normalized["config"] = dict(config)
 
+    if "correlation_id" in args:
+        cid = args.get("correlation_id")
+        if cid is not None:
+            cid = str(cid).strip()
+            if not cid:
+                raise ValueError("invalid correlation_id: must be non-empty")
+            normalized["correlation_id"] = cid
+
     return normalized
 
 
@@ -158,6 +167,7 @@ _MARKET_HISTORY_ALLOWED_KEYS: tuple[str, ...] = (
     "interval",
     "start",
     "end",
+    "correlation_id",
 )
 
 
@@ -174,6 +184,13 @@ def validate_market_history_args(arguments: dict[str, Any] | None) -> dict[str, 
     normalized["interval"] = validate_interval(args.get("interval", "1D"))
     normalized["start"] = validate_iso_date(args.get("start"), field="start")
     normalized["end"] = validate_iso_date(args.get("end"), field="end")
+    if "correlation_id" in args:
+        cid = args.get("correlation_id")
+        if cid is not None:
+            cid = str(cid).strip()
+            if not cid:
+                raise ValueError("invalid correlation_id: must be non-empty")
+            normalized["correlation_id"] = cid
     return normalized
 
 
@@ -200,6 +217,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "object",
                     "description": "Strategy constructor params (e.g. fast/slow).",
                 },
+                "correlation_id": {
+                    "type": "string",
+                    "description": "Optional correlation id echoed in response.",
+                },
             },
             "required": ["strategy", "symbol", "start", "end"],
         },
@@ -224,6 +245,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "interval": {"type": "string", "default": "1D"},
                 "start": {"type": "string", "description": "ISO date/datetime."},
                 "end": {"type": "string", "description": "ISO date/datetime."},
+                "correlation_id": {
+                    "type": "string",
+                    "description": "Optional correlation id echoed in response.",
+                },
             },
             "required": ["symbol", "start", "end"],
         },

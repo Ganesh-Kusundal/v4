@@ -250,6 +250,7 @@ class OrderReceipt(Serializable):
     order_id: OrderId
     status: OrderStatus = OrderStatus.SUBMITTED
     message: str = "submitted"
+    correlation_id: CorrelationId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +307,8 @@ class Fill(Serializable):
     #: legacy). Copied from the order by the fill source, so per-strategy
     #: PnL is computable without re-joining the order table.
     strategy_id: str | None = None
+    #: Correlation ID propagated from the originating command/order.
+    correlation_id: CorrelationId | None = None
 
 
 @dataclass(frozen=True, slots=True)
