@@ -72,7 +72,7 @@ def _bars(n: int = 100) -> list[Candle]:
 
 # ---------------------------------------------------------------------------
 # Risk 1: no datetime.now() fallback in deterministic fill path
-# DIVERGENCE.md row 17; Task 6 owns the fix.
+# DIVERGENCE.md: "Fill timestamps — ..." (Task 6 owns the fix).
 # ---------------------------------------------------------------------------
 
 
@@ -82,7 +82,7 @@ class TestDeterministicFillTimestamp:
         reason=(
             "Task 6: deterministic fill sources must not fall back to wall-clock "
             "datetime.now(); require reference_timestamp or injected clock. "
-            "See DIVERGENCE.md row 17 and plan Task 6."
+            "See DIVERGENCE.md 'Fill timestamps — ...' and plan Task 6."
         ),
     )
     def test_simulated_fill_source_rejects_missing_reference_timestamp(self) -> None:
@@ -144,7 +144,7 @@ class TestDeterministicFillTimestamp:
 
 # ---------------------------------------------------------------------------
 # Risk 2: traded-bar freeze (mark_filled) gap
-# DIVERGENCE.md row 10; production never calls mark_filled.
+# DIVERGENCE.md: "Traded-bar freeze — ..." production never calls mark_filled.
 # ---------------------------------------------------------------------------
 
 
@@ -152,16 +152,30 @@ class TestTradedBarFreezeGap:
     @pytest.mark.xfail(
         strict=True,
         reason=(
-            "mark_filled is not wired in production composition; a fill booked on a "
-            "bar does not freeze it from late-tick revision. See DIVERGENCE.md row 10, "
-            "audit A4/D-3. Wiring requires composition-root hook from fill to aggregator."
+            "CHARACTERIZATION ONLY — NOT a ready-to-flip wiring test. "
+            "Production never calls mark_filled, so a fill booked on a bar does not "
+            "freeze it from late-tick revision. This test does NOT book a fill and "
+            "does NOT call mark_filled; wiring mark_filled in production alone will "
+            "not turn it green. Task 6/follow-up must replace with a wiring-level "
+            "test that books a fill -> marks/freeze the traded bar -> asserts a late "
+            "tick does not revise it. See DIVERGENCE.md 'Traded-bar freeze' row, "
+            "audit A4/D-3."
         ),
     )
     def test_filled_bar_is_frozen_in_runtime_wiring(self) -> None:
-        """A bar with a booked fill must not be revised by a late tick.
+        """Characterization contract (xfail): traded bar freeze is not wired.
 
-        This characterizes the desired contract. Today nothing in production calls
-        mark_filled, so late ticks can rewrite traded bars.
+        INTENT: name the desired contract — a bar with a booked fill must not be
+        revised by a late tick.
+
+        IMPORTANT: This is NOT a ready-to-flip wiring test. The body deliberately
+        does not book a fill and does not call aggregator.mark_filled(...). It only
+        characterizes the missing production wiring. Making production wire
+        mark_filled will NOT make this test pass by itself.
+
+        Task 6/follow-up replacement: write a wiring-level test that (1) books a
+        fill through the production/runtime path, (2) observes the traded bar being
+        marked frozen, and (3) asserts a late tick does not produce BarRevised.
         """
         bus = ReactiveBus()
         aggregator = wire_bar_aggregation(bus, [INSTRUMENT], now=lambda: 0.0)
@@ -172,11 +186,12 @@ class TestTradedBarFreezeGap:
         bus.of_type(BarRevised).subscribe(revisions.append)
         bus.of_type(Candle).subscribe(bars.append)
 
-        # A strategy that "fills" on the first closed bar by marking it filled.
-        # In production, this mark_filled call is missing - that's the gap.
+        # Characterization placeholder: no fill is booked and no mark_filled call
+        # is made. This hook exists only to make the missing wiring visible.
         def on_bar(candle: Candle) -> None:
             # Production gap: no code path calls aggregator.mark_filled(candle/frame).
             # Desired: the composition root marks the bar when a fill is booked.
+            # Deliberately omitted here — this is not a wiring test.
             pass
 
         bus.of_type(Candle).subscribe(on_bar)
@@ -185,11 +200,14 @@ class TestTradedBarFreezeGap:
             bus.publish(_quote(_stamp("10:16:00"), "101.00"))  # closes 10:15
             assert any(c.ohlc.close.value == Decimal("100.00") for c in bars)
 
-            # Simulate: fill was booked on 10:15 bar in production. The wiring gap
-            # means mark_filled was never called. A late tick arrives.
+            # Characterization only: we describe the desired state ("fill was booked
+            # on 10:15 bar") but do NOT actually book/freeze it. Because mark_filled
+            # is never called, a late tick currently revises the bar; the assertion
+            # below captures the desired contract and therefore xfails.
             bus.publish(_quote(_stamp("10:15:30"), "103.00"))
 
             # Desired contract: traded bar is frozen, no revision.
+            # This fails today because the setup never froze the bar — intentional.
             assert not revisions, (
                 "Traded bar was revised after fill - mark_filled wiring gap. "
                 f"revisions={revisions!r}"
@@ -200,7 +218,7 @@ class TestTradedBarFreezeGap:
 
 # ---------------------------------------------------------------------------
 # Risk 3: analytics path parity across backtest/paper/live
-# DIVERGENCE.md row 9 was indicator path fork; wiring exists for paper.
+# DIVERGENCE.md: "Indicator path fork — ..." wiring exists for paper.
 # This characterizes remaining parity expectations without duplicating
 # test_paper_live_analytics_wiring.py.
 # ---------------------------------------------------------------------------
@@ -244,7 +262,8 @@ class TestAnalyticsPathParity:
             "Analytics path parity across backtest/paper/live is not fully explicit. "
             "Live mode boot wiring and analytics-source parity should be characterized "
             "with the same fixture; live boot requires broker seams not exercised here. "
-            "See DIVERGENCE.md row 9/analytics parity risk in plan Task 5."
+            "See DIVERGENCE.md 'Indicator path fork — ...' / analytics parity risk "
+            "in plan Task 5."
         ),
     )
     def test_live_mode_analytics_wiring_matches_paper(self) -> None:
@@ -277,8 +296,9 @@ class TestConfigExplicitness:
     def test_backtest_allows_immortal_pending_orders_by_default(self) -> None:
         """Characterize current backtest default: pending_max_age_bars effectively 0/disabled.
 
-        DIVERGENCE.md row 12: backtest 0 (immortal) vs paper/live pending_max_age_bars=3.
-        This test documents current behavior; it is not a parity assertion.
+        DIVERGENCE.md 'Pending expiry — backtest 0 (immortal) vs paper/live
+        pending_max_age_bars=3': this test documents current behavior; it is not a
+        parity assertion.
         """
         # BacktestEngine/ReactiveStrategyEngine default pending_max_age_bars is 0.
         bus = ReactiveBus()
@@ -289,17 +309,28 @@ class TestConfigExplicitness:
     @pytest.mark.xfail(
         strict=True,
         reason=(
-            "Pending expiry semantics differ across modes (backtest immortal, "
-            "paper/live configured). Config should make this explicit per mode or "
-            "unify. See DIVERGENCE.md row 12."
+            "SCHEMA TBD — characterization only. Pending expiry semantics differ "
+            "across modes (backtest immortal, paper/live configured). Config should "
+            "make this explicit per mode or unify. The expected field name "
+            "`pending_expiry_policy` is a design placeholder; update it when the "
+            "spec/Task 6 decides the real schema. See DIVERGENCE.md "
+            "'Pending expiry — backtest 0 (immortal) vs paper/live "
+            "pending_max_age_bars=3'."
         ),
     )
     def test_pending_expiry_semantics_are_explicit_across_modes(self) -> None:
-        """Desired: mode config explicitly declares pending expiry policy; no silent divergence."""
-        from tradex_config.schema import AppConfig, ExecutionConfig
+        """Desired contract (schema TBD): pending expiry policy is explicit in config.
+
+        CHARACTERIZATION ONLY: the asserted field name `pending_expiry_policy` is a
+        speculative placeholder, not a committed schema. When the spec/Task 6 picks
+        the real field name/policy shape, update this test to match it. Keep the
+        xfail strict until the chosen contract is implemented.
+        """
+        from tradex_config.schema import AppConfig
 
         # Desired contract: config carries an explicit policy, not just a bar count
         # that means different things in different modes.
+        # SCHEMA TBD: `pending_expiry_policy` is a placeholder field name.
         cfg = AppConfig()
         assert hasattr(cfg.execution, "pending_expiry_policy")
 
@@ -312,16 +343,27 @@ class TestConfigExplicitness:
     @pytest.mark.xfail(
         strict=True,
         reason=(
-            "Cost model parity across modes is not fully explicit. Backtest can run "
-            "without FeeCalculator while paper/live are wired via fees_enabled; "
-            "sizing/cost defaults differ. See DIVERGENCE.md rows 13,14,16."
+            "SCHEMA TBD — characterization only. Cost model parity across modes is "
+            "not fully explicit: backtest can run without FeeCalculator while "
+            "paper/live are wired via fees_enabled; sizing defaults also differ. "
+            "The expected field names `cfg.sizing` and `cfg.execution.cost_model` "
+            "are design placeholders; update them when the spec/Task 6 decides the "
+            "real schema. See DIVERGENCE.md 'Costs — net fees...' and "
+            "'Sizer equity source — ...' (do not map by fragile row numbers)."
         ),
     )
     def test_cost_and_sizing_config_is_mode_explicit(self) -> None:
-        """Desired: cost/sizing defaults are explicit and mode-documented in config."""
+        """Desired contract (schema TBD): cost/sizing defaults are explicit in config.
+
+        CHARACTERIZATION ONLY: `cfg.sizing` and `cfg.execution.cost_model` are
+        speculative placeholder field names, not a committed schema. When the
+        spec/Task 6 picks the real field names/policy shape, update this test to
+        match it. Keep the xfail strict until the chosen contract is implemented.
+        """
         from tradex_config.schema import AppConfig
 
         cfg = AppConfig()
         # Desired: explicit sizing/cost policy fields, not implicit constructor behavior.
+        # SCHEMA TBD: `sizing` and `execution.cost_model` are placeholder field names.
         assert hasattr(cfg, "sizing")
         assert hasattr(cfg.execution, "cost_model")
