@@ -18,6 +18,39 @@ Current review findings (2026-11-21, refreshed after recent commits):
 - Vibe-Trading clone exists as external reference (`vibe-trading/`, ignored locally); integration must be contract-based, read-only first.
 - Prior art: `docs/audit/2026-11-21-top-down-module-analysis.md`, `docs/audit/2026-11-21-principal-review-delta.md`, `docs/superpowers/plans/2026-11-21-top-down-remediation.md`.
 
+## Baseline (2026-11-21)
+
+Recorded on branch `analysis/top-down-review-2026-11-21` (HEAD at capture: `5ca86327`).
+
+### Gate commands
+
+```bash
+uv run --no-sync python -m pytest tests/test_guardrails.py tests/test_packaging_authority.py tests/test_import_boundaries.py tests/test_removed_surfaces.py -q
+uv run --no-sync python scripts/ruff_ratchet.py
+uv run --no-sync python scripts/mypy_ratchet.py
+```
+
+### Results
+
+| Gate | Result | Detail |
+|------|--------|--------|
+| Guardrails/boundaries/packaging/removed-surfaces | **PASS** | `44 passed in 7.53s` |
+| Ruff ratchet | **PASS** | `ruff ratchet: OK — 128 errors, at baseline.` |
+| Mypy ratchet | **FAIL** | `Found 114 errors in 31 files (checked 339 source files)`; ratchet reports `mypy errors grew: 46 -> 114. Fix the new errors; do not raise the baseline.` |
+
+### Mypy error clusters (114 errors, 31 files)
+
+| Cluster | Errors | Files (top) |
+|---------|-------:|-------------|
+| interfaces DTO drift | 58 | `interfaces/routes/chart.py` (34), `routes/stream.py` (15), `routes/orders.py` (5), `safety.py` (1), `queueing.py` (1), `routes/deps.py` (1), `cli.py` (1) |
+| broker adapter typing | 18 | `brokers/upstox/_marketdata.py` (10), `brokers/dhan/_marketdata.py` (3), `brokers/paper/adapter.py` (2), `brokers/upstox/adapter.py` (1), `brokers/common/auth_flow.py` (1), `brokers/dhan/adapter.py` (1) |
+| runtime wiring/types | 17 | `runtime/bar_aggregator.py` (7), `runtime/startup.py` (6), `runtime/session_impl.py` (2), `runtime/feed_recovery.py` (1), `runtime/market_feed.py` (1) |
+| other | 10 | `analytics/cache.py` (2), `domain/timeframe.py` (1), `analytics/views.py` (1), `reactive/bus.py` (1), `config/env.py` (1), `services/duckdb-analytics/src/duck_analytics/patterns.py` (1), `market_data/universe_sync.py` (1), `gateway/brokers.py` (1), `gateway/app.py` (1) |
+| execution/store typing | 7 | `execution/sqlite_event_store.py` (5), `execution/engine.py` (2) |
+| replay/strategy typing | 4 | `strategy/core/scanner_limits.py` (2), `replay/backtest.py` (2) |
+
+Raw capture: `/tmp/mypy.txt` (local triage artifact; reproduce with `uv run --no-sync python scripts/mypy_ratchet.py`).
+
 ## Goals
 
 1. **Real-money safety baseline:** green gates, deterministic behavior, no silent mode divergence.
