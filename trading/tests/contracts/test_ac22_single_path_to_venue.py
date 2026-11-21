@@ -75,6 +75,7 @@ def _unsized_request() -> OrderRequest:
         order_type=OrderType.MARKET,
         quantity=Quantity(value=Decimal("1")),
         price=Price(value=Decimal("2500")),
+        reference_timestamp=datetime(2026, 8, 7, tzinfo=UTC),
     )
 
 

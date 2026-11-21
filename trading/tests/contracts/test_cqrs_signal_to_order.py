@@ -153,6 +153,7 @@ class TestCqrsSignalToOrder:
             order_type=OrderType.MARKET,
             quantity=Quantity(value=Decimal("2")),
             price=Price(value=Decimal("2500")),
+            reference_timestamp=datetime(2026, 8, 7, tzinfo=UTC),
         )
         engine.submit(request)
 
