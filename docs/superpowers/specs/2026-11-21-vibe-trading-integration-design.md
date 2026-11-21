@@ -71,7 +71,12 @@ All tools return JSON-safe dicts, include explicit `source`, `as_of`, and error 
 
 ## Reproducibility
 
-Current clone is local-only (`.git/info/exclude`). Phase 1 should add a documented, pinned bootstrap path (script or submodule decision) without making the clone a workspace dependency.
+Current clone is local-only (`.git/info/exclude`). Phase 1 adds a documented, pinned bootstrap path without making the clone a workspace dependency:
+
+- `scripts/bootstrap_vibe_trading.sh` — idempotent pinned clone/checkout; no workspace coupling; no destructive reset unless `--reset` is explicitly passed.
+- `docs/runbooks/vibe-trading-integration.md` — bootstrap, MCP tool-name mapping, and read-only stdio smoke procedure.
+
+The submodule-vs-bootstrap decision remains open (see Open Questions).
 
 ## Open Questions (needs human decision)
 
@@ -83,8 +88,8 @@ Current clone is local-only (`.git/info/exclude`). Phase 1 should add a document
 
 ## Acceptance Criteria (Phase 1)
 
-- A developer can reproduce the Vibe-Trading reference checkout from repo docs/scripts.
-- TradeX MCP server exposes documented read-only tools with tests.
+- A developer can reproduce the Vibe-Trading reference checkout from repo docs/scripts (`scripts/bootstrap_vibe_trading.sh`, `docs/runbooks/vibe-trading-integration.md`).
+- TradeX MCP server exposes documented read-only tools with tests (`backtest`, `list_strategies`, `market_history`; conceptual spec names mapped in the runbook).
 - A simple external MCP client can call TradeX tools for history/backtest/list strategies without importing Vibe-Trading code.
 - No core TradeX boundary/import-linter guard is weakened.
 - No order-capable agent tool is exposed.
