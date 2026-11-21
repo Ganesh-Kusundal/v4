@@ -10,7 +10,7 @@ TradeX v4 is a uv-workspace Python trading platform for Indian markets with stro
 
 Current review findings (2026-11-21, refreshed after recent commits):
 - Guardrails/boundary/packaging tests pass (27 passed earlier; guardrails 17 passed per delta audit).
-- Ruff ratchet passes at baseline (131).
+- Ruff ratchet passes at baseline (128).
 - **Mypy ratchet fails 46 -> 114** (31 files) - current quality blocker (re-confirm before execution).
 - API boundaries have DTO/dict/type drift (`interfaces/routes/chart.py`, `stream.py`, `orders.py`).
 - **Recently fixed (verify, don’t redo):** 15:30 session close flush (`737c48f3`, `runtime/src/tradex_runtime/session_close.py`); late-tick bar revisions delivered as `BarRevised` without feed-integrity false OUT_OF_ORDER (`5446bba3`); unused durable bus mode/SQLEventLog deleted (`6ad4b689`); LRU/durable fill fingerprint rule pinned (`9408e14a`).
@@ -20,7 +20,7 @@ Current review findings (2026-11-21, refreshed after recent commits):
 
 ## Baseline (2026-11-21)
 
-Recorded on branch `analysis/top-down-review-2026-11-21` (HEAD at capture: `5ca86327`).
+Recorded on branch `analysis/top-down-review-2026-11-21` (baseline captured at `47692931`, the commit before baseline-doc commit `46ed718c`).
 
 ### Gate commands
 
