@@ -224,6 +224,11 @@ _BACKTEST_SLIPPAGE_BPS = Decimal("5")
 def _backtest_engine(initial_capital: Any = None) -> Any:
     """Build the ``BacktestEngine`` the chart backtest runs on.
 
+    ``initial_capital`` accepts a bare capital value, ``None`` (the default), or
+    a request-body dict carrying ``initial_capital`` for backward compatibility
+    with the pre-d9eeeecb call shape. Falsy values fall back to the default, as
+    the old ``body.get("initial_capital") or DEFAULT`` did.
+
     The three things that make a run's numbers mean something, all of them
     non-optional here (AC-2):
 
@@ -258,7 +263,11 @@ def _backtest_engine(initial_capital: Any = None) -> Any:
     # provider is the run's own ledger, so this only bites if that binding is
     # ever lost, and losing it must stop BUYs rather than wave them through.
     risk.fail_closed_cash = True
-    capital = int(DEFAULT_INITIAL_CAPITAL) if initial_capital is None else initial_capital
+    # Backward compat: accept pre-d9eeeecb dict body shape.
+    if isinstance(initial_capital, dict):
+        initial_capital = initial_capital.get("initial_capital")
+    # Preserve old falsy-as-default semantics (`... or DEFAULT`).
+    capital = int(initial_capital) if initial_capital else int(DEFAULT_INITIAL_CAPITAL)
     return BacktestEngine(
         initial_capital=capital,
         risk_manager=risk,

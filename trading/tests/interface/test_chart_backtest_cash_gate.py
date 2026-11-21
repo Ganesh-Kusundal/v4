@@ -143,6 +143,18 @@ class TestTheRouteArmsTheCashGate:
         # floor is never constructed at all.
         assert engine._initial_capital == 100_000
 
+    def test_falsy_initial_capital_falls_back_to_default(self) -> None:
+        """Falsy capital means 'use the default', preserving pre-d9eeeecb semantics."""
+        from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
+        from tradex_interfaces.routes.chart import _backtest_engine
+
+        for falsy in (None, 0, 0.0, "", False):
+            engine = _backtest_engine(falsy)
+            assert engine._initial_capital == int(DEFAULT_INITIAL_CAPITAL)
+        # Backward-compat dict shape: same falsy-as-default rule.
+        engine = _backtest_engine({"initial_capital": 0})
+        assert engine._initial_capital == int(DEFAULT_INITIAL_CAPITAL)
+
     def test_costs_cannot_be_switched_off_by_the_caller(self) -> None:
         """``{"fees": false}`` used to turn the fee calculator off, so a run
         whose output is read as evidence for promoting a strategy could be
