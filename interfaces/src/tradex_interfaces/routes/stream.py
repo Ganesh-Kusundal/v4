@@ -515,12 +515,12 @@ async def ws_stream(
                     await _snapshot(instruments)
             elif msg_type == "unsubscribe":
                 try:
-                    req = WSUnsubscribeRequest.model_validate(msg)
+                    unsub_req = WSUnsubscribeRequest.model_validate(msg)
                 except ValueError as exc:
                     _ack({"type": "error", "message": str(exc)})
                     return
                 try:
-                    instruments = _parse_instruments(req.instruments)
+                    instruments = _parse_instruments(unsub_req.instruments)
                 except ValueError as exc:
                     _ack({"type": "error", "message": str(exc)})
                     return
@@ -540,61 +540,61 @@ async def ws_stream(
                 _ack({"type": "unsubscribed_orders"})
             elif msg_type == WS_SUBSCRIBE_BARS:
                 try:
-                    req = WSSubscribeBarsRequest.model_validate(msg)
+                    bars_req = WSSubscribeBarsRequest.model_validate(msg)
                 except ValueError as exc:
                     _ack({"type": "error", "message": str(exc)})
                     return
-                await _subscribe_bars(req)
+                await _subscribe_bars(bars_req)
             elif msg_type == "unsubscribe_bars":
                 try:
-                    req = WSUnsubscribeBarsRequest.model_validate(msg)
+                    unsub_bars_req = WSUnsubscribeBarsRequest.model_validate(msg)
                 except ValueError as exc:
                     _ack({"type": "error", "message": str(exc)})
                     return
-                _unsubscribe_bars(req)
+                _unsubscribe_bars(unsub_bars_req)
                 _ack({"type": "unsubscribed_bars"})
             elif msg_type == WS_INDICATOR_SUB:
                 try:
-                    req = WSIndicatorSubRequest.model_validate(msg)
+                    ind_sub_req = WSIndicatorSubRequest.model_validate(msg)
                 except ValueError as exc:
                     _ack({"type": "error", "message": str(exc)})
                     return
-                _indicator_sub(req)
+                _indicator_sub(ind_sub_req)
             elif msg_type == WS_INDICATOR_UNSUB:
                 try:
-                    req = WSIndicatorUnsubRequest.model_validate(msg)
+                    ind_unsub_req = WSIndicatorUnsubRequest.model_validate(msg)
                 except ValueError as exc:
                     _ack({"type": "error", "message": str(exc)})
                     return
-                _indicator_unsub(req)
+                _indicator_unsub(ind_unsub_req)
             elif msg_type == WS_REPLAY_START:
                 try:
-                    req = WSReplayStartRequest.model_validate(msg)
+                    replay_req = WSReplayStartRequest.model_validate(msg)
                 except ValueError as exc:
                     _replay_error(str(exc))
                     return
-                await _replay_start(req)
+                await _replay_start(replay_req)
             elif msg_type == WS_REPLAY_PAUSE:
                 await _replay_pause()
             elif msg_type == "replay-resume":
                 await _replay_resume()
             elif msg_type == "replay-speed":
                 try:
-                    req = WSReplaySpeedRequest.model_validate(msg)
+                    speed_req = WSReplaySpeedRequest.model_validate(msg)
                 except ValueError as exc:
                     _replay_error(str(exc), replay_controller.run_id)
                     await _replay_stop()
                     return
-                await _replay_speed(req)
+                await _replay_speed(speed_req)
             elif msg_type == "replay-step":
                 await _replay_step()
             elif msg_type == WS_REPLAY_SEEK:
                 try:
-                    req = WSReplaySeekRequest.model_validate(msg)
+                    seek_req = WSReplaySeekRequest.model_validate(msg)
                 except ValueError as exc:
                     _replay_error(str(exc), replay_controller.run_id)
                     return
-                await _replay_seek(req)
+                await _replay_seek(seek_req)
             elif msg_type == "replay-stop":
                 await _replay_stop()
             elif msg_type == "stats":

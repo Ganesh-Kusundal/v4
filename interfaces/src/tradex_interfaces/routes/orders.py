@@ -202,7 +202,7 @@ async def place_order(
     idempotency_key: str | None = Header(default=None, alias=IDEMPOTENCY_KEY_HEADER),
     request: Request = cast(Request, None),
 ) -> OrderResponse:
-    body = body.model_dump()
+    payload = body.model_dump()
     correlation_id = _require_idempotency_key(idempotency_key)
     _require_trading_mode(session, _request_replay_guard(request))
     if session is None:
@@ -210,7 +210,7 @@ async def place_order(
     if str(getattr(session, "mode", "")).strip().lower() == "live" and not _live_orders_enabled(request, session):
         raise HTTPException(status_code=503, detail="live_orders_disabled")
     try:
-        order_request = build_order_request(body, correlation_id)
+        order_request = build_order_request(payload, correlation_id)
         receipt = app_submit_order(session.engine, order_request)
         return _map_receipt(receipt)
     except HTTPException:
@@ -236,7 +236,7 @@ async def place_bracket_order(
     idempotency_key: str | None = Header(default=None, alias=IDEMPOTENCY_KEY_HEADER),
     request: Request = cast(Request, None),
 ) -> OrderResponse:
-    body = body.model_dump()  # type: ignore[assignment]
+    payload = body.model_dump()
     """Place a bracket (super) order — entry + protective stop/target legs.
 
     Capability-gated like ``/orders`` is session-bound; the submission itself
@@ -256,7 +256,7 @@ async def place_bracket_order(
     if broker is None:
         raise HTTPException(status_code=503, detail=BROKER_UNAVAILABLE_MESSAGE)
     try:
-        order_request = app_build_bracket_request(body, correlation_id)
+        order_request = app_build_bracket_request(payload, correlation_id)
         receipt = app_submit_bracket_order(session.engine, broker, order_request)
         return _map_receipt(receipt)
     except BrokerCapabilityError as exc:
@@ -279,7 +279,7 @@ async def modify_order(
     idempotency_key: str | None = Header(default=None, alias=IDEMPOTENCY_KEY_HEADER),
     request: Request = cast(Request, None),
 ) -> OrderResponse:
-    body = body.model_dump()  # type: ignore[assignment]
+    payload = body.model_dump()
     correlation_id = _require_idempotency_key(idempotency_key)
     _require_trading_mode(session, _request_replay_guard(request))
     if session is None:
@@ -291,14 +291,14 @@ async def modify_order(
         if existing is None:
             raise HTTPException(status_code=422, detail=ORDER_NOT_FOUND_MESSAGE)
 
-        symbol = body.get("symbol")
+        symbol = payload.get("symbol")
         if symbol is not None:
             instrument = session.broker.search(symbol)[0]
         else:
             instrument = existing.instrument
 
         try:
-            order_request = build_modify_request(existing, body, instrument, correlation_id)
+            order_request = build_modify_request(existing, payload, instrument, correlation_id)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         order = app_modify_order(session.engine, oid, order_request)

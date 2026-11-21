@@ -221,7 +221,7 @@ def _backtest_candles(instrument: Any, tf: Timeframe, start: datetime, end: date
 _BACKTEST_SLIPPAGE_BPS = Decimal("5")
 
 
-def _backtest_engine(body: Any) -> Any:
+def _backtest_engine(initial_capital: Any = None) -> Any:
     """Build the ``BacktestEngine`` the chart backtest runs on.
 
     The three things that make a run's numbers mean something, all of them
@@ -258,8 +258,9 @@ def _backtest_engine(body: Any) -> Any:
     # provider is the run's own ledger, so this only bites if that binding is
     # ever lost, and losing it must stop BUYs rather than wave them through.
     risk.fail_closed_cash = True
+    capital = int(DEFAULT_INITIAL_CAPITAL) if initial_capital is None else initial_capital
     return BacktestEngine(
-        initial_capital=body.get("initial_capital") or int(DEFAULT_INITIAL_CAPITAL),
+        initial_capital=capital,
         risk_manager=risk,
         fee_calculator=FeeCalculator(),
         slippage_model=PercentageSlippageModel(
@@ -366,7 +367,7 @@ def create_chart_router(
             results = [
                 m for m in members if not needle or needle in m["symbol"].upper()
             ]
-            return {"symbols": results[:200], "universe": universe, "source": "universe"}
+            return SymbolsResponse(symbols=results[:200], universe=universe, source="universe")
 
         from tradex_market_data.paths import DATALAKE_ROOT
 
@@ -376,14 +377,14 @@ def create_chart_router(
             if not needle or needle in s.upper()
         ]
         if not symbols:
-            return {"symbols": [], "source": "datalake"}
+            return SymbolsResponse(symbols=[], source="datalake")
         metadata = store.read(symbols=symbols)[["symbol", "exchange"]].dropna()
         results = [
             {"symbol": str(symbol), "exchange": str(exchange)}
             for symbol, exchange in metadata.drop_duplicates().itertuples(index=False, name=None)
             if str(exchange)
         ]
-        return {"symbols": results[:500], "source": "datalake"}
+        return SymbolsResponse(symbols=results[:500], source="datalake")
 
     # ---------------------------------------------------------------- history
 
@@ -467,7 +468,7 @@ def create_chart_router(
         """
         from tradex_analytics.indicators import indicator_catalogue
 
-        return {"indicators": indicator_catalogue()}
+        return IndicatorCatalogueResponse(indicators=indicator_catalogue())
 
     @router.post(
         "/indicators/compute",
@@ -511,7 +512,7 @@ def create_chart_router(
 
         bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
         if not bars:
-            return {"id": indicator_id, "points": [], "meta": {"source": "none"}}
+            return IndicatorComputeResponse(id=indicator_id, points=[], meta={"source": "none"})
 
         # Compute over the exact candle list the serialized bars came from,
         # so plot indexes and bar times cannot drift apart.
@@ -538,11 +539,11 @@ def create_chart_router(
                 v = series_values[idx] if 0 <= idx < len(series_values) else None
                 point[key] = None if v is None else round(float(v), 10)
             points.append({"time": bars[i]["time"], **point})
-        return {
-            "id": indicator_id,
-            "points": points,
-            "meta": {"source": "datalake", "params": params},
-        }
+        return IndicatorComputeResponse(
+            id=indicator_id,
+            points=points,
+            meta={"source": "datalake", "params": params},
+        )
 
     @router.post(
         "/transforms/{transform_id}",
@@ -570,7 +571,7 @@ def create_chart_router(
             result = compute_transform(transform_id, bars, params)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"id": transform_id, "bars": result}
+        return SeriesTransformResponse(id=transform_id, bars=result)
 
     @router.post(
         "/profiles/{profile_id}",
@@ -604,7 +605,7 @@ def create_chart_router(
                 result = compute_profile(profile_id, bars, params)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"id": profile_id, "result": result}
+        return ProfileResponse(id=profile_id, result=result)
 
     @router.post(
         "/seasonality",
@@ -665,15 +666,15 @@ def create_chart_router(
 
         bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
         if not bars:
-            return {
-                "table": {"rows": [], "options": {}},
-                "meta": {"source": "none", "params": params},
-            }
+            return SeasonalityResponse(
+                table={"rows": [], "options": {}},
+                meta={"source": "none", "params": params},
+            )
         try:
             table = compute_seasonality(bars, params)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"table": table, "meta": {"source": "datalake", "params": params}}
+        return SeasonalityResponse(table=table, meta={"source": "datalake", "params": params})
 
     # ------------------------------------------------------------------ trading
 
@@ -684,7 +685,7 @@ def create_chart_router(
         through the existing /orders endpoints so they traverse the same
         execution spine as every other client."""
         if session is None:
-            return {"orders": [], "positions": []}
+            return BookResponse(orders=[], positions=[])
         try:
             raw_orders = session.engine.all_orders()
         except Exception as exc:  # noqa: BLE001 — degrade to empty, not 500
@@ -728,7 +729,7 @@ def create_chart_router(
             for p in raw_positions or []
             if float(p.quantity.value) != 0.0
         ]
-        return {"orders": orders, "positions": positions}
+        return BookResponse(orders=orders, positions=positions)
 
     # ---------------------------------------------------------------- account
 
@@ -744,13 +745,13 @@ def create_chart_router(
         an empty snapshot (the panel shows its empty state).
         """
         if session is None:
-            return {
-                "account_id": "",
-                "balance": "0",
-                "margin": "0",
-                "unrealized_pnl": "0",
-                "positions": [],
-            }
+            return ChartAccountResponse(
+                account_id="",
+                balance="0",
+                margin="0",
+                unrealized_pnl="0",
+                positions=[],
+            )
         try:
             acct = session.broker.get_account()
         except Exception as exc:  # noqa: BLE001 — degrade to empty, not 500
@@ -794,13 +795,13 @@ def create_chart_router(
         # zero money; the panel must still render rather than 500.
         balance = getattr(getattr(acct, "balance", None), "amount", None)
         margin = getattr(getattr(acct, "margin", None), "amount", None)
-        return {
-            "account_id": str(getattr(acct.account_id, "value", "")),
-            "balance": str(balance if balance is not None else 0),
-            "margin": str(margin if margin is not None else 0),
-            "unrealized_pnl": str(sum(pos["unrealized_pnl"] for pos in positions)),
-            "positions": positions,
-        }
+        return ChartAccountResponse(
+            account_id=str(getattr(acct.account_id, "value", "")),
+            balance=str(balance if balance is not None else 0),
+            margin=str(margin if margin is not None else 0),
+            unrealized_pnl=str(sum(pos["unrealized_pnl"] for pos in positions)),
+            positions=positions,
+        )
 
     # ---------------------------------------------------------------- strategies
 
@@ -854,11 +855,11 @@ def create_chart_router(
             }
             for sc in all_scanners
         ]
-        return {
-            "strategies": strategies,
-            "scanners": scanners,
-            "backtestable": backtestable,
-        }
+        return StrategiesResponse(
+            strategies=strategies,
+            scanners=scanners,
+            backtestable=backtestable,
+        )
 
     # ----------------------------------------------------------------- safety
 
@@ -879,8 +880,8 @@ def create_chart_router(
         absent — an unbooted server is itself a safety fact, not a 500.
         """
         if session is None:
-            return build_safety_report(None).to_wire()
-        return build_safety_report(session).to_wire()
+            return SafetyWireResponse.model_validate(build_safety_report(None).to_wire())
+        return SafetyWireResponse.model_validate(build_safety_report(session).to_wire())
 
     @router.post("/backtest", dependencies=[Depends(require_csrf_if_session)])
     async def run_backtest(body: BacktestRequest) -> Any:
@@ -905,35 +906,34 @@ def create_chart_router(
         import asyncio
         from datetime import timedelta
 
-        body = body.model_dump()
-        symbol = str(body.get("symbol", ""))
-        exchange = str(body.get("exchange", "NSE"))
+        symbol = body.symbol
+        exchange = body.exchange
         if not symbol:
             raise HTTPException(status_code=422, detail="'symbol' required")
         # One normalization path (domain/timeframe INTERVAL_TO_TIMEFRAME): the
         # table already carries every daily spelling ("1d", "1D", "d", "D"),
         # and Timeframe members compare equal to their string values, so the
         # alias maps straight onto the canonical member — no second lookup.
-        raw_interval = str(body.get("interval", "D"))
+        raw_interval = body.interval
         tf = INTERVAL_TIMEFRAME.get(raw_interval)
         if tf is None:
             raise HTTPException(status_code=422, detail="unsupported interval")
         instrument = _resolve_instrument(exchange, symbol)
-        start, end = _window(body.get("from_utc"), body.get("to_utc"))
+        start, end = _window(body.from_utc, body.to_utc)
 
         # Validate strategy before the empty-lake early return so unknown names
         # always 422 (scanner validates id first for the same reason).
         strategy = _build_strategy(
-            str(body.get("strategy", "sma_cross")),
+            body.strategy,
             instrument,
-            body.get("params") or {},
+            body.params or {},
         )
 
         candles = _backtest_candles(instrument, tf, start - timedelta(days=1), end)
         if not candles:
             return {"metrics": None, "equity_curve": [], "trades": []}
 
-        engine = _backtest_engine(body)
+        engine = _backtest_engine(body.initial_capital)
         try:
             result = await asyncio.to_thread(engine.run, strategy, candles)
         except ValueError as exc:
@@ -1011,12 +1011,11 @@ def create_chart_router(
         """
         import asyncio
 
-        body = body.model_dump()
         from tradex_market_data.market_provider import BulkPrefetchMarketProvider
         from tradex_strategy.core.scanner import ScannerEngine
         from tradex_strategy.extensions import scanners as scanners_pkg
 
-        scanner_id = str(body.get("id", ""))
+        scanner_id = body.id
         definition = next(
             (
                 obj
@@ -1032,10 +1031,7 @@ def create_chart_router(
                 detail=f"unknown scanner {scanner_id!r}; one of "
                 f"{list(getattr(scanners_pkg, '__all__', ()))}",
             )
-        try:
-            window_days = int(body.get("window_days", 30))
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=422, detail="window_days must be an integer")
+        window_days = body.window_days
         if not 5 <= window_days <= 120:
             raise HTTPException(status_code=422, detail="window_days must be 5..120")
         # One multi-symbol read covers every universe partition in a single

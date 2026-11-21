@@ -54,9 +54,8 @@ _TF_BY_VALUE: dict[str, Timeframe] = {
 #: table the chart route used to own, plus every daily spelling the surface
 #: layers type by hand: ``D`` is the chart REST form, ``1d`` the domain/WS
 #: form, and ``1D``/``d`` the common hand-typed variants. Values are
-#: :class:`Timeframe` members, which are strings, so a ``dict[str, str]``
-#: reading stays true for consumers that only want the canonical value.
-INTERVAL_TO_TIMEFRAME: dict[str, str] = {
+#: :class:`Timeframe` members.
+INTERVAL_TO_TIMEFRAME: dict[str, Timeframe] = {
     "1m": Timeframe.M1,
     "5m": Timeframe.M5,
     "15m": Timeframe.M15,
