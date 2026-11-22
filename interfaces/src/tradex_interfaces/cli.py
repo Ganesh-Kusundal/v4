@@ -607,9 +607,9 @@ def _run_sync(args: Any) -> int:
               "tradex_domain.market_calendar first.")
         return 1
 
-    from tradex_brokers import DhanBroker, PaperBroker
+    from tradex_brokers import DhanBroker, PaperBroker, UpstoxBroker
 
-    broker: PaperBroker | DhanBroker
+    broker: PaperBroker | DhanBroker | UpstoxBroker
     if args.dry_run:
         broker = PaperBroker()
         logging.info("connected: paper (dry-run)")

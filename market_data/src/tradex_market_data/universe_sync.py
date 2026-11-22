@@ -91,7 +91,7 @@ class UniverseSyncManager:
         if csv_path is None:
             csv_instruments = load_universe(universe_name, csv_dir=self._csv_dir)
         else:
-            csv_instruments = load_universe(csv_path=csv_path.parent, csv_dir=csv_path.parent)
+            csv_instruments = load_universe(csv_dir=csv_path.parent)
 
         # List datalake directories
         ohlcv_dir = self._datalake_root / "ohlcv"

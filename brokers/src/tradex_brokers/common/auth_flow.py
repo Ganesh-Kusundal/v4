@@ -247,7 +247,10 @@ def authenticate(
             )
     else:
         raise AuthenticationError(f"unknown broker: {broker!r}")
-    return mint()
+    result = mint()
+    if isinstance(result, str):
+        return TokenMintResult(token=result)
+    return result
 
 
 __all__ = [

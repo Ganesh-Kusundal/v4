@@ -13,7 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from tradex_domain import BrokerId
+from tradex_domain import BrokerId, Mode
 from tradex_domain.constants import PAPER_DEFAULT
 from tradex_domain.errors import SDKError
 
@@ -81,7 +81,7 @@ def from_env() -> AppConfig:
     except ValueError as exc:
         raise SDKError(f"invalid TRADEX_BROKER {broker_id_str!r}") from exc
 
-    mode = os.environ.get("TRADEX_MODE", "paper")
+    mode = Mode(os.environ.get("TRADEX_MODE", "paper"))
     runtime_dir = default_runtime_dir_str()
     kill_switch_str = os.environ.get("TRADEX_KILL_SWITCH", "false")
     kill_switch = _parse_bool(kill_switch_str)

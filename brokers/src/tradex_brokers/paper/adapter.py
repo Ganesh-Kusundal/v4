@@ -67,7 +67,7 @@ from tradex_domain.protocols import TradingCacheProtocol
 from tradex_domain.value_objects import AccountId, InstrumentId, Money, OrderId, Price, Quantity
 
 from tradex_brokers.common.base import BaseBroker
-from tradex_brokers.common.capabilities import paper_capabilities
+from tradex_brokers.paper.capabilities import paper_capabilities
 
 log = logging.getLogger(__name__)
 

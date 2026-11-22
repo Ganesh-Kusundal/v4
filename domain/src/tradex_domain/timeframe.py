@@ -20,6 +20,7 @@ One definition, anchored at the session open, that all three call.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import cast
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.market_calendar import MARKET_OPEN, to_ist_naive
@@ -92,7 +93,7 @@ def interval_seconds(interval: str | Timeframe) -> int:
     registry does not support.
     """
     raw, _ = normalize(interval)
-    return int(TIMEFRAMES[raw]["seconds"])
+    return int(cast(int, TIMEFRAMES[raw]["seconds"]))
 
 
 def candle_epoch(ts: datetime) -> int:

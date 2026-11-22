@@ -30,7 +30,7 @@ from tradex_domain.value_objects import InstrumentId, Price
 from tradex_domain.wire import InstrumentRegistry
 
 from tradex_brokers.common.base import BaseBroker
-from tradex_brokers.common.capabilities import dhan_capabilities
+from tradex_brokers.dhan.capabilities import dhan_capabilities
 from tradex_brokers.common.endpoints import DHAN_REST_BASE_URL
 from tradex_brokers.common.instruments import canonical_size_str
 from tradex_brokers.common.mixins import SharedAdminMixin, SharedPortfolioMixin

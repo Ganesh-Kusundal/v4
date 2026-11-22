@@ -154,6 +154,8 @@ class BrokerRuntime:
             return None
 
     def tick_size(self, instrument_id: InstrumentId) -> float | None:
+        if self.broker is None:
+            return None
         try:
             value = float(self.broker.registry.meta(instrument_id)["tick_size"])
         except Exception:  # noqa: BLE001 - metadata is best effort

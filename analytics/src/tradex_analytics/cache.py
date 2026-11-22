@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any, cast
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import Candle, HistoricalSeries
@@ -58,9 +59,11 @@ def _freeze(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return ("__seq__", tuple(_freeze(v) for v in value))
     if isinstance(value, set):
-        return ("__set__", tuple(sorted(_freeze(v) for v in value)))
+        frozen = (cast(Any, _freeze(v)) for v in value)
+        return ("__set__", tuple(sorted(frozen)))
     if isinstance(value, frozenset):
-        return ("__frozenset__", tuple(sorted(_freeze(v) for v in value)))
+        frozen = (cast(Any, _freeze(v)) for v in value)
+        return ("__frozenset__", tuple(sorted(frozen)))
     try:
         hash(value)
         return value

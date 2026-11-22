@@ -392,6 +392,9 @@ class ParquetHistoryProvider:
 
     def __init__(self, store: Any | None = None) -> None:
         self._store = store
+        # Metrics sink for the store auto-built in fetch_bars; ``None`` is
+        # normal — ``ParquetStorage`` treats it as "no metrics".
+        self._metrics: Any | None = None
 
     def fetch_bars(
         self,

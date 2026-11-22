@@ -39,7 +39,10 @@ class _SingleValue:
 def _period(params: dict) -> int:
     # Strategies pass the legacy alias ``period``; the registry's canonical name
     # is ``length``. Accept either.
-    return int(params.get("period", params.get("length")))
+    value = params.get("period", params.get("length"))
+    if value is None:
+        raise ValueError("indicator requires a 'period' or 'length' parameter")
+    return int(value)
 
 
 def _make_sma(params: dict):

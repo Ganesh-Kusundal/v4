@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException, Request
 from tradex_domain.constants import NO_SESSION_BOUND
-from tradex_domain.execution import Account, PortfolioSnapshot, Position
+from tradex_domain.execution import Account, AccountId, PortfolioSnapshot, Position
 
 
 def get_session(request: Request) -> Any | None:
@@ -57,7 +57,7 @@ def _portfolio_from_cache(positions: Any, account: Any) -> PortfolioSnapshot:
         # section" rather than 500ing a position read.
         try:
             account_snapshot = Account(
-                account_id=getattr(account, "account_id", None),
+                account_id=cast(AccountId, getattr(account, "account_id", None)),
                 balance=getattr(account, "balance", None),
                 margin=getattr(account, "margin", None),
                 equity=getattr(account, "equity", None),

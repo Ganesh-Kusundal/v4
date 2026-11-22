@@ -652,7 +652,7 @@ def _rerun_reconciliation(session: Any) -> list[DriftItem]:
     """
     engine = getattr(session, "engine", None)
     reconcile = getattr(engine, "reconcile", None)
-    if not callable(reconcile):
+    if engine is None or not callable(reconcile):
         return []
     try:
         positions = engine.cache.all_positions()

@@ -139,7 +139,7 @@ def find_similar(
     if len(q_dates_all) < window:
         raise ValueError(f"{query_symbol} has {len(q_dates_all)} days < window {window}")
     q_dates = q_dates_all[-window:]
-    query_vec = znorm([px[query_symbol][d] for d in q_dates])
+    query_vec = znorm(np.asarray([px[query_symbol][d] for d in q_dates]))
 
     date_ix = {d: i for i, d in enumerate(dates)}
     rows: list[dict] = []
