@@ -147,7 +147,7 @@ def create_app(
                     # loc + msg only: str(exc) embeds the caller's raw input values.
                     "message": "; ".join(
                         f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
-                        for e in exc.errors(include_input=False)
+                        for e in exc.errors(include_input=False)  # type: ignore[call-arg]
                     ),
                     "broker": None,
                     "retryable": False,

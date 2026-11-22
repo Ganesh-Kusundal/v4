@@ -59,7 +59,7 @@ _TICK_TYPES = frozenset({
 #: control lane (so a subsequent ``replay_done`` cannot overtake them);
 #: the barrier lane remains the transport primitive for that dependency
 #: when a caller needs it without an idle wait.
-_BARRIER_TYPES = frozenset({
+_BARRIER_TYPES: frozenset[str] = frozenset({
     # Reserved for callers that enqueue without awaiting tick-idle first.
 })
 

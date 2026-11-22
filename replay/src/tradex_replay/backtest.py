@@ -450,7 +450,7 @@ class BacktestEngine:
             its rate-limit state belongs to the backtest, not live order flow.
         """
         self._fill_source = fill_source
-        self._clock = clock or FakeClock()
+        self._clock: Any = clock or FakeClock()
         self._fee_calculator = fee_calculator
         self._slippage_model = slippage_model
         self._corporate_actions = corporate_actions

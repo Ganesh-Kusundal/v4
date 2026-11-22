@@ -16,7 +16,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from tradex_domain.enums import (
     OrderSide,
@@ -70,6 +70,7 @@ from tradex_execution.fill_sources import FillSource
 from tradex_execution.idempotency import (
     DurableFillDedup,
     FillDedup,
+    FillDedupStore,
     IdempotencyDuplicate,  # noqa: F401 — re-exported for callers of engine
     IdempotencyGuard,
     IdempotencyInflight,
@@ -231,7 +232,7 @@ class ExecutionEngine:
         require_feed: bool = False,
         require_durable_events: bool = False,
         reconciler: ReconciliationEngine | None = None,
-        fill_dedup: FillDedup | None = None,
+        fill_dedup: FillDedup | DurableFillDedup | None = None,
     ) -> None:
         """
         fee_calculator:
@@ -276,11 +277,12 @@ class ExecutionEngine:
         #: Bounded LRU dedup for applied fill events — re-published broker
         #: fills are skipped, distinct partial fills are each applied in full.
         #: Eviction is observable via the ``bus.applied_fills.evicted`` counter.
+        self._fill_dedup: FillDedup | DurableFillDedup
         if fill_dedup is not None:
             self._fill_dedup = fill_dedup
         elif event_store is not None:
             self._fill_dedup = DurableFillDedup(
-                store=event_store,
+                store=cast(FillDedupStore, event_store),
                 max_size=applied_fills_max,
                 on_evict=lambda: (
                     self._metrics.counter("bus.applied_fills.evicted").inc()

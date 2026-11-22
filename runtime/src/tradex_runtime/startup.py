@@ -239,9 +239,10 @@ def _compose_fill_source(
     if cfg.mode == Mode.PAPER:
         from tradex_runtime.paper_book_fill_source import PaperBookFillSource
 
-        clock = paper_clock
+        clock: Any = paper_clock
         if clock is None:
             from tradex_domain import SystemClock
+
             clock = SystemClock()
         if cfg.execution.fill_path == BOOK_MATCHING:
             return PaperBookFillSource(
@@ -672,12 +673,12 @@ def _boot_tail(
     from tradex_domain import SystemClock
 
     risk_manager = RiskManager(
-        max_order_value=limits["max_order_value"],
-        max_position_value=limits["max_position_value"],
-        max_orders_per_minute=limits["max_orders_per_minute"],
+        max_order_value=cast("Decimal | None", limits["max_order_value"]),
+        max_position_value=cast("Decimal | None", limits["max_position_value"]),
+        max_orders_per_minute=cast("int | None", limits["max_orders_per_minute"]),
         reject_unknown_market_value=cfg.risk.reject_unknown_market_value,
-        max_daily_loss_amt=limits["max_daily_loss_amt"],
-        max_drawdown_pct=limits["max_drawdown_pct"],
+        max_daily_loss_amt=cast("Decimal | None", limits["max_daily_loss_amt"]),
+        max_drawdown_pct=cast("Decimal | None", limits["max_drawdown_pct"]),
         # Optional account-level exposure caps. ``None`` (the default) is
         # "no cap", so these are wired straight from the config rather than
         # through ``effective_limits`` — they are not boot-required limits.
@@ -723,7 +724,7 @@ def _boot_tail(
         from tradex_execution.idempotency import DurableFillDedup
 
         _fill_dedup = DurableFillDedup(
-            event_store,
+            cast(Any, event_store),
             on_evict=lambda: metrics.counter("bus.applied_fills.evicted").inc(),
         )
     engine = ExecutionEngine(

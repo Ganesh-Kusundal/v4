@@ -370,7 +370,13 @@ class ReactiveBus:
             on_next = self._isolate(on_next)
             if max_queue_size is not None:
                 gating_key = id(on_next)
-                on_next = self._gate(on_next, max_queue_size, on_backpressure, subscriber_type, key=gating_key)
+                on_next = self._gate(
+                    on_next,
+                    max_queue_size,
+                    on_backpressure,
+                    subscriber_type,
+                    key=gating_key,
+                )
         d = self._subject.subscribe(
             on_next=on_next, on_error=on_error, on_completed=on_completed,
         )
@@ -401,7 +407,7 @@ class ReactiveBus:
                 def __getattr__(self, name: str) -> Any:
                     return getattr(self._inner, name)
 
-            d = _GatedDisposable(inner, gating_key, self)
+            d = _GatedDisposable(inner, gating_key, self)  # type: ignore[assignment]
 
         self._disposables.add(d)
         return d
