@@ -16,7 +16,7 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
 from tradex_domain.market_calendar import to_ist_naive
-from tradex_runtime.bar_aggregator import BarAggregator, BarFrame
+from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
 
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.config import GatewayConfig
@@ -384,7 +384,10 @@ class LiveHub:
                         self._aggregators[(instrument_id, tf)] = agg
                     agg.on_quote(ts_ist, price, volume)
 
-    def _on_bar_frame(self, frame: BarFrame) -> None:
+    def _on_bar_frame(self, frame: BarFrame | RevisedBar) -> None:
+        # A late tick arrives wrapped in RevisedBar (the corrected frame is
+        # ``frame.frame``); unwrap so the payload reads BarFrame fields.
+        frame = frame.frame if isinstance(frame, RevisedBar) else frame
         payload = _bar_payload(frame)
         with self._lock:
             clients = list(self._clients.values())

@@ -90,7 +90,7 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.market import OHLC, Candle, Quote
 from tradex_domain.market_calendar import IST, to_ist_naive
 from tradex_domain.timeframe import bucket_start, interval_seconds
-from tradex_domain.value_objects import Price, Quantity
+from tradex_domain.value_objects import InstrumentId, Price, Quantity
 
 log = logging.getLogger(__name__)
 
@@ -332,7 +332,7 @@ class BarAggregator:
         instrument_id: str,
         timeframe: Timeframe,
         *,
-        on_frame: Callable[[BarFrame], None],
+        on_frame: Callable[[BarFrame | RevisedBar], None],
         now: Callable[[], float] = time.monotonic,
         run_id: str | None = None,
         provisional: bool = False,
@@ -353,7 +353,7 @@ class BarAggregator:
         self._connection_generation = connection_generation
         self._quality_flags = tuple(quality_flags)
         self._bucket: _Bucket | None = None
-        self._source = BarSource.LIVE
+        self._source: str = BarSource.LIVE.value
         self._disposed = False
         self._provisional_default = bool(provisional)
         self._provisional = bool(provisional)
@@ -534,7 +534,7 @@ class BarAggregator:
         now: float,
         price: float,
         volume: float,
-        source: BarSource | str,
+        source: str,
     ) -> None:
         """Offer a late print that arrived at monotonic *now* to the bar at *start*.
 
@@ -909,7 +909,7 @@ class SessionBarAggregator:
         self._publish_forming = publish_forming
         self._on_bar_frame = on_bar_frame
         self._instruments: dict[str, Any] = {}
-        self._aggregators: dict[str, BarAggregator] = {}
+        self._aggregators: dict[InstrumentId | str, BarAggregator] = {}
 
         for instrument in instruments:
             key = instrument.instrument_id

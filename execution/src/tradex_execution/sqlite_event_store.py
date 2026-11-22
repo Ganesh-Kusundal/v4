@@ -84,8 +84,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 from tradex_domain.events import DomainEvent
+from tradex_domain.execution import Fill
 
 from tradex_execution._sqlite import configure_sqlite
 
@@ -625,11 +627,16 @@ def fill_fingerprint(fill: object) -> tuple:
     fill_id = getattr(fill, "fill_id", None)
     if fill_id is not None:
         return (fill_id,)
+    # The fallback reads the fill's economic identity. The domain type
+    # providing exactly these attributes is ``Fill``; the ``object``
+    # parameter type is what lets ``fill_seen`` / ``record_fill`` accept
+    # anything, so the cast restores the attribute types on this path.
+    content = cast(Fill, fill)
     return (
-        fill.order_id.value,          # type: ignore[union-attr]
-        fill.side.value,              # type: ignore[union-attr]
-        str(fill.quantity.value),     # type: ignore[union-attr]
-        str(fill.price.value),        # type: ignore[union-attr]
+        content.order_id.value,
+        content.side.value,
+        str(content.quantity.value),
+        str(content.price.value),
     )
 
 
@@ -935,6 +942,7 @@ class SQLiteEventStore:
                 (sid, event_type, event_id, corr, payload, created_at, SCHEMA_VERSION),
             )
             sequence = cur.lastrowid
+            assert sequence is not None  # INSERT on a real table yields a rowid
             head = self._conn.execute(
                 "SELECT event_hash FROM events WHERE sequence < ? "
                 "ORDER BY sequence DESC LIMIT 1",
@@ -950,7 +958,7 @@ class SQLiteEventStore:
                 (prev_hash, digest, sequence),
             )
             self._conn.commit()
-            return sequence  # type: ignore[return-value]
+            return sequence
 
     def _verify_chain(
         self,
