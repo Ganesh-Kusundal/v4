@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.errors import CapabilityNotSupportedError, SDKError
@@ -79,12 +79,12 @@ def _upstox_leg(leg: object) -> dict[str, object] | None:
     """Normalized option-chain leg dict (spec: greeks/IV exposure design)."""
     if not isinstance(leg, dict):
         return None
-    market = leg.get("market_data") if isinstance(leg.get("market_data"), dict) else leg
-    greeks = (
-        leg.get("option_greeks")
-        if isinstance(leg.get("option_greeks"), dict)
-        else (leg.get("greeks") if isinstance(leg.get("greeks"), dict) else {})
-    )
+    raw_market = leg.get("market_data")
+    market: dict[str, Any] = raw_market if isinstance(raw_market, dict) else leg
+    raw_greeks = leg.get("option_greeks")
+    if not isinstance(raw_greeks, dict):
+        raw_greeks = leg.get("greeks")
+    greeks: dict[str, Any] = raw_greeks if isinstance(raw_greeks, dict) else {}
     return option_leg(
         "upstox",
         {

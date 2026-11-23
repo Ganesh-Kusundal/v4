@@ -1034,9 +1034,10 @@ class PaperBroker(BaseBroker):
             return
         required = notional * (Decimal("1") + _MARGIN_BUFFER)
         if required > self._cash:
+            price_value = order.price.value if order.price is not None else "n/a"
             raise OrderRejectedError(
                 f"insufficient buying power: {order.side.value} "
-                f"{order.filled_quantity.value} x {order.price.value} needs "
+                f"{order.filled_quantity.value} x {price_value} needs "
                 f"{required} (incl. {_MARGIN_BUFFER:.0%} margin), "
                 f"cash is {self._cash} (order {order.order_id.value})"
             )
