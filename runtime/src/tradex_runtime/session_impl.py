@@ -21,7 +21,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from tradex_config.schema import AppConfig
-from tradex_domain import BrokerId, SessionStateError
+from tradex_domain import BrokerId, Mode, SessionStateError
 from tradex_domain.capabilities import BrokerCapabilities
 from tradex_domain.errors import CapabilityNotSupportedError, OrderRejectedError
 from tradex_domain.instruments import (
@@ -588,7 +588,7 @@ class TradingSession:
         cfg = config or AppConfig()
         cfg = replace(
             cfg,
-            mode="paper",
+            mode=Mode.PAPER,
             broker_id=BrokerId(broker_id) if broker_id else BrokerId.PAPER,
         )
         # Historical minimal component set: no reactive strategy/scanner wiring.
@@ -700,7 +700,7 @@ class TradingSession:
 
         cfg = AppConfig(
             broker_id=broker_id,
-            mode="live",
+            mode=Mode.LIVE,
             live_enabled=True,
         )
         return boot(cfg, bus=bus, wire_strategies=False)

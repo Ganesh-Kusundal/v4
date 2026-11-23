@@ -50,16 +50,15 @@ import logging
 import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from tradex_domain.capabilities import BrokerCapabilities
 from tradex_domain.constants import DEPTH_MODES, RECOVERY_TRIGGERS
 from tradex_domain.errors import SDKError
 from tradex_domain.events import FeedGapDetected, StaleFeed
-from tradex_domain.instruments import Instrument
+from tradex_domain.instruments import Instrument, InstrumentId
 from tradex_domain.market import Depth, Quote, require_depth_supported
 from tradex_domain.protocols import BrokerAdapter
-from tradex_domain.value_objects import InstrumentId
 from tradex_observability.tracing import get_correlation_id
 
 from tradex_runtime.feed_integrity import FeedIntegrityTracker
@@ -220,7 +219,7 @@ class MarketFeed:
         with self._last_tick_lock:
             if instrument is None:
                 return max(self._last_tick.values(), default=None)
-            return self._last_tick.get(iid)
+            return self._last_tick.get(cast(InstrumentId, iid))
 
     def _check_cap(self, instruments: Sequence[Instrument]) -> None:
         """Raise ``ValueError`` when *instruments* would exceed the broker cap.

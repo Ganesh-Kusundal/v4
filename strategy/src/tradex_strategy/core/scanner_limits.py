@@ -111,7 +111,7 @@ class ScanRateLimiter:
 
 @dataclass(slots=True)
 class _CacheEntry[T]:
-    value: T
+    value: list[T]
     expires_at: float
 
 
@@ -159,7 +159,7 @@ class ScanResultCache[T]:
                 self._misses += 1
                 return None
             self._hits += 1
-            return list(entry.value)
+            return entry.value
 
     def set(self, key: str, value: list[T]) -> None:
         if self._ttl <= 0.0:
@@ -168,7 +168,7 @@ class ScanResultCache[T]:
             if key not in self._entries and len(self._entries) >= self._max_entries:
                 del self._entries[min(self._entries, key=self._expires_at)]
             self._entries[key] = _CacheEntry(
-                value=list(value), expires_at=self._clock() + self._ttl,
+                value=value, expires_at=self._clock() + self._ttl,
             )
 
     def invalidate(self) -> int:
