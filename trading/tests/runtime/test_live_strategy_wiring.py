@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import replace
-from decimal import Decimal
 
 import pytest
 from tradex_brokers.paper import PaperBroker
