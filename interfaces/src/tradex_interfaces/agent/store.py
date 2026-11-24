@@ -75,10 +75,20 @@ CREATE TABLE IF NOT EXISTS agent_events (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS agent_reports (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    run_ids_json TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_agent_messages_session ON agent_messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_session ON agent_tool_calls(session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_events_session ON agent_events(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_agent_reports_session ON agent_reports(session_id, created_at);
 """
 
 
@@ -307,6 +317,62 @@ class AgentStore:
                 (session_id,),
             ).fetchall()
         return [self._run_row(row) for row in rows]
+
+    # -- reports ----------------------------------------------------------
+    def save_report(
+        self,
+        session_id: str,
+        title: str,
+        run_ids: list[str],
+        markdown: str,
+    ) -> str:
+        """Store a rendered report. The markdown is the record, not a cache."""
+        report_id = uuid.uuid4().hex
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO agent_reports"
+                " (id, session_id, title, run_ids_json, markdown, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    report_id,
+                    session_id,
+                    str(title or ""),
+                    _dumps([str(run_id) for run_id in run_ids]),
+                    markdown,
+                    _now(),
+                ),
+            )
+            self._conn.commit()
+        return report_id
+
+    @staticmethod
+    def _report_row(row: sqlite3.Row) -> dict[str, Any]:
+        out = dict(row)
+        out["report_id"] = out.pop("id")
+        out["run_ids"] = _loads(out.pop("run_ids_json")) or []
+        return out
+
+    def get_report(self, report_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM agent_reports WHERE id = ?", (report_id,)
+            ).fetchone()
+        return self._report_row(row) if row is not None else None
+
+    def list_reports(self, session_id: str | None = None) -> list[dict[str, Any]]:
+        """Reports newest-first; every session's when ``session_id`` is None."""
+        with self._lock:
+            if session_id is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM agent_reports ORDER BY created_at DESC, rowid DESC"
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM agent_reports WHERE session_id = ?"
+                    " ORDER BY created_at DESC, rowid DESC",
+                    (session_id,),
+                ).fetchall()
+        return [self._report_row(row) for row in rows]
 
     # -- events -----------------------------------------------------------
     def append_event(self, session_id: str, event: Event) -> Event:

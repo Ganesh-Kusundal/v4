@@ -32,6 +32,7 @@ from tradex_interfaces.agent.llm import (
     get_chat_model,
 )
 from tradex_interfaces.agent.loop import run_turn
+from tradex_interfaces.agent.reports import render_report
 from tradex_interfaces.agent.schemas import tool_specs
 from tradex_interfaces.agent.store import AgentStore, default_db_path
 from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
@@ -275,3 +276,44 @@ def get_run(run_id: str, store: AgentStore = Depends(get_agent_store)) -> dict[s
     if run is None:
         raise HTTPException(status_code=404, detail="unknown run")
     return run
+
+
+class ReportIn(BaseModel):
+    session_id: str
+    title: str = ""
+    run_ids: list[str] = []
+
+
+@router.post("/reports", dependencies=[Depends(require_csrf_if_session)])
+def create_report(
+    body: ReportIn, store: AgentStore = Depends(get_agent_store)
+) -> dict[str, Any]:
+    """Render a report from the stored run rows and persist it.
+
+    Deliberately no model call: the markdown is a transcription of rows this
+    same store holds, so a report cannot contradict the run it cites. An
+    unknown run is refused rather than silently omitted — a report that drops
+    a run it was asked about is a report about different runs.
+    """
+    _require_session(store, body.session_id)
+    if not body.run_ids:
+        raise HTTPException(status_code=422, detail="run_ids must not be empty")
+    runs: list[dict[str, Any]] = []
+    for run_id in body.run_ids:
+        run = store.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail=f"unknown run: {run_id}")
+        runs.append(run)
+    markdown = render_report(runs, title=body.title)
+    report_id = store.save_report(body.session_id, body.title, list(body.run_ids), markdown)
+    return {"report_id": report_id, "markdown": markdown}
+
+
+@router.get("/reports")
+def list_reports(
+    session_id: str | None = None, store: AgentStore = Depends(get_agent_store)
+) -> list[dict[str, Any]]:
+    """Stored reports, newest first; every session's when ``session_id`` is absent."""
+    if session_id is not None:
+        _require_session(store, session_id)
+    return store.list_reports(session_id)
