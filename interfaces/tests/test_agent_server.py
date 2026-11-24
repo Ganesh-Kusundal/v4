@@ -11,13 +11,14 @@ from tradex_interfaces.agent.tools import TOOL_SPECS
 
 def test_initialize_reports_server_info() -> None:
     body = handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-    assert body["serverInfo"]["name"] == "tradex-agent"
-    assert "protocolVersion" in body
+    result = body["result"]
+    assert result["serverInfo"]["name"] == "tradex-agent"
+    assert "protocolVersion" in result
 
 
 def test_tools_list_advertises_specs() -> None:
     body = handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-    names = {t["name"] for t in body["tools"]}
+    names = {t["name"] for t in body["result"]["tools"]}
     assert names == {spec["name"] for spec in TOOL_SPECS}
 
 
@@ -30,8 +31,9 @@ def test_tools_call_list_strategies() -> None:
             "params": {"name": "list_strategies", "arguments": {}},
         }
     )
-    assert body["content"][0]["type"] == "text"
-    assert isinstance(json.loads(body["content"][0]["text"]), list)
+    result = body["result"]
+    assert result["content"][0]["type"] == "text"
+    assert isinstance(json.loads(result["content"][0]["text"]), list)
 
 
 def test_tools_call_unknown_returns_iserror() -> None:
@@ -43,7 +45,7 @@ def test_tools_call_unknown_returns_iserror() -> None:
             "params": {"name": "nope", "arguments": {}},
         }
     )
-    assert body.get("isError") is True
+    assert body["result"].get("isError") is True
 
 
 def test_unknown_method_is_error() -> None:
@@ -65,6 +67,7 @@ def test_serve_writes_response_for_request_not_notification() -> None:
     response = json.loads(lines[0])
     assert response["id"] == 1
     assert response["jsonrpc"] == "2.0"
+    assert "result" in response
 
 
 def test_tools_call_rejects_invalid_backtest_args() -> None:
@@ -84,8 +87,9 @@ def test_tools_call_rejects_invalid_backtest_args() -> None:
             },
         }
     )
-    assert body.get("isError") is True
-    msg = body["content"][0]["text"].lower()
+    result = body["result"]
+    assert result.get("isError") is True
+    msg = result["content"][0]["text"].lower()
     assert "symbol" in msg or "invalid" in msg
 
 
@@ -140,12 +144,13 @@ def test_tools_call_market_history_dispatches(monkeypatch) -> None:
             },
         }
     )
-    assert body.get("isError") is not True
-    result = json.loads(body["content"][0]["text"])
-    assert result["symbol"] == "RELIANCE"
-    assert result["source"] == "datalake"
-    assert result["count"] == 1
-    assert isinstance(result["bars"], list)
+    result = body["result"]
+    assert result.get("isError") is not True
+    out = json.loads(result["content"][0]["text"])
+    assert out["symbol"] == "RELIANCE"
+    assert out["source"] == "datalake"
+    assert out["count"] == 1
+    assert isinstance(out["bars"], list)
 
 
 def test_tools_call_rejects_order_capable_name() -> None:
@@ -157,4 +162,4 @@ def test_tools_call_rejects_order_capable_name() -> None:
             "params": {"name": "place_order", "arguments": {}},
         }
     )
-    assert body.get("isError") is True
+    assert body["result"].get("isError") is True

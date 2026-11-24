@@ -71,13 +71,13 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any]:
     """
     method = request.get("method")
     if method == "initialize":
-        return {
+        return {"result": {
             "protocolVersion": _PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
             "serverInfo": _SERVER_INFO,
-        }
+        }}
     if method == "tools/list":
-        return {"tools": tool_specs()}
+        return {"result": {"tools": tool_specs()}}
     if method == "tools/call":
         params = request.get("params") or {}
         name = params.get("name")
@@ -85,8 +85,8 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any]:
         try:
             result = _dispatch(str(name), dict(arguments))
         except Exception as exc:  # tool errors are reported, not raised to the client
-            return {"content": [{"type": "text", "text": f"error: {exc}"}], "isError": True}
-        return {"content": [{"type": "text", "text": json.dumps(result)}]}
+            return {"result": {"content": [{"type": "text", "text": f"error: {exc}"}], "isError": True}}
+        return {"result": {"content": [{"type": "text", "text": json.dumps(result)}]}}
     return {"error": {"code": -32601, "message": f"unknown method: {method!r}"}}
 
 

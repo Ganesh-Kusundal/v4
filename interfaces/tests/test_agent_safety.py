@@ -46,7 +46,7 @@ def test_allowlist_contains_only_read_only_tools() -> None:
 
 def test_tools_list_is_sourced_from_allowlist() -> None:
     body = handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    names = {t["name"] for t in body["tools"]}
+    names = {t["name"] for t in body["result"]["tools"]}
     assert names == set(ALLOWED_TOOL_NAMES)
 
 
@@ -63,8 +63,9 @@ def test_tools_call_rejects_order_capable_names(name: str) -> None:
             "params": {"name": name, "arguments": {}},
         }
     )
-    assert body.get("isError") is True
-    text = body["content"][0]["text"].lower()
+    result = body["result"]
+    assert result.get("isError") is True
+    text = result["content"][0]["text"].lower()
     assert "not allowed" in text or "unknown" in text or "denied" in text
 
 
@@ -77,7 +78,7 @@ def test_tools_call_rejects_unknown_tool() -> None:
             "params": {"name": "totally_unknown_tool", "arguments": {}},
         }
     )
-    assert body.get("isError") is True
+    assert body["result"].get("isError") is True
 
 
 @pytest.mark.parametrize(
