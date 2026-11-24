@@ -76,15 +76,64 @@ def validate_interval(value: Any, *, field: str = "interval") -> str:
     return interval
 
 
-def validate_iso_date(value: Any, *, field: str) -> str:
-    raw = str(value or "").strip()
-    if not raw:
-        raise ValueError(f"invalid {field}: must be non-empty")
-    try:
-        datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except Exception as exc:
-        raise ValueError(f"invalid {field}: {value!r}") from exc
-    return raw
+#: Bars a single ``market_history`` call returns when no ``limit`` is given.
+DEFAULT_HISTORY_LIMIT: int = 2000
+
+#: Hard ceiling on bars per call. A year of 1-minute bars is ~94k, which is
+#: more than any consumer needs in one tool result and enough to exhaust a
+#: model's context long before the user sees an answer.
+MAX_HISTORY_LIMIT: int = 5000
+
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def validate_iso_date(value: Any, *, field: str, end_of_day: bool = False) -> datetime:
+    """Parse an ISO date/datetime into a ``datetime``.
+
+    A **date-only** value names a whole day, not an instant: as a ``start`` it
+    is that day's open, and as an ``end`` it is that day's last bar. Returning
+    midnight for ``end`` would silently drop the final session, because the
+    store masks ``timestamp <= end``.
+    """
+    if isinstance(value, datetime):
+        parsed = value
+        raw = parsed.isoformat()
+    else:
+        raw = str(value or "").strip()
+        if not raw:
+            raise ValueError(f"invalid {field}: must be non-empty")
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except Exception as exc:
+            raise ValueError(f"invalid {field}: {value!r}") from exc
+    if end_of_day and _DATE_ONLY_RE.match(raw):
+        parsed = parsed.replace(hour=23, minute=59, second=59, microsecond=999999)
+    return parsed
+
+
+def _comparable(moment: datetime) -> datetime:
+    """Drop tzinfo for ordering only; the platform's wall clock is IST either way."""
+    return moment.replace(tzinfo=None) if moment.tzinfo is not None else moment
+
+
+def validate_window(start: datetime, end: datetime) -> None:
+    """Refuse an inverted window before any I/O happens.
+
+    An inverted window used to return an empty series, which is
+    indistinguishable from "the lake has no bars here" — the exact confusion
+    the coverage tool and the prompt rules exist to prevent.
+    """
+    if _comparable(start) > _comparable(end):
+        raise ValueError("invalid window: start is after end")
+
+
+def validate_limit(value: Any) -> int:
+    """Validate the per-call bar cap. ``True`` is not an int here."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"invalid limit: {value!r}")
+    if value < 1 or value > MAX_HISTORY_LIMIT:
+        raise ValueError(f"invalid limit: must be between 1 and {MAX_HISTORY_LIMIT}")
+    return value
 
 
 _BACKTEST_ALLOWED_KEYS: tuple[str, ...] = (
@@ -124,7 +173,8 @@ def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
     normalized["exchange"] = validate_exchange(args.get("exchange", "NSE"))
     normalized["interval"] = validate_interval(args.get("interval", "1D"))
     normalized["start"] = validate_iso_date(args.get("start"), field="start")
-    normalized["end"] = validate_iso_date(args.get("end"), field="end")
+    normalized["end"] = validate_iso_date(args.get("end"), field="end", end_of_day=True)
+    validate_window(normalized["start"], normalized["end"])
 
     params = args.get("params")
     if params is not None and not isinstance(params, dict):
@@ -167,6 +217,7 @@ _MARKET_HISTORY_ALLOWED_KEYS: tuple[str, ...] = (
     "interval",
     "start",
     "end",
+    "limit",
     "correlation_id",
 )
 
@@ -183,7 +234,9 @@ def validate_market_history_args(arguments: dict[str, Any] | None) -> dict[str, 
     normalized["exchange"] = validate_exchange(args.get("exchange", "NSE"))
     normalized["interval"] = validate_interval(args.get("interval", "1D"))
     normalized["start"] = validate_iso_date(args.get("start"), field="start")
-    normalized["end"] = validate_iso_date(args.get("end"), field="end")
+    normalized["end"] = validate_iso_date(args.get("end"), field="end", end_of_day=True)
+    validate_window(normalized["start"], normalized["end"])
+    normalized["limit"] = validate_limit(args.get("limit", DEFAULT_HISTORY_LIMIT))
     if "correlation_id" in args:
         cid = args.get("correlation_id")
         if cid is not None:
@@ -218,6 +271,13 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "object",
                     "description": "Strategy constructor params (e.g. fast/slow).",
                 },
+                "config": {
+                    "type": "object",
+                    "description": (
+                        "BacktestEngine config (initial_capital, slippage_model, "
+                        "partial_fills). Costs and the cash floor are always on."
+                    ),
+                },
                 "correlation_id": {
                     "type": "string",
                     "description": "Optional correlation id echoed in response.",
@@ -235,8 +295,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "market_history",
         "description": (
             "Load read-only OHLCV history from the datalake for a symbol/interval window. "
-            "Returns symbol, exchange, interval, start, end, source, as_of, count, and bars. "
-            "No broker auth side effects."
+            "Returns symbol, exchange, interval, start, end, source, count, total, "
+            "truncated, and bars; as_of is the last bar returned and is absent when "
+            "the window is empty. No broker auth side effects."
         ),
         "inputSchema": {
             "type": "object",
@@ -246,6 +307,16 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "interval": {"type": "string", "default": "1D"},
                 "start": {"type": "string", "description": "ISO date/datetime."},
                 "end": {"type": "string", "description": "ISO date/datetime."},
+                "limit": {
+                    "type": "integer",
+                    "default": DEFAULT_HISTORY_LIMIT,
+                    "minimum": 1,
+                    "maximum": MAX_HISTORY_LIMIT,
+                    "description": (
+                        "Maximum bars to return. When the window holds more, "
+                        "the response sets truncated=true and total>count."
+                    ),
+                },
                 "correlation_id": {
                     "type": "string",
                     "description": "Optional correlation id echoed in response.",

@@ -11,11 +11,40 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from tradex_analytics import ValidationReportError, round_trips_from_fills
 from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_replay.backtest import BacktestEngine
 
+from tradex_interfaces.agent.schemas import (
+    DEFAULT_HISTORY_LIMIT,
+    validate_backtest_args,
+    validate_market_history_args,
+)
 from tradex_interfaces.agent.schemas import TOOL_SPECS as TOOL_SPECS
-from tradex_interfaces.agent.schemas import validate_backtest_args, validate_market_history_args
+
+
+def _as_datetime(value: str | datetime) -> datetime:
+    """Accept what the validators now hand back, and still accept raw ISO text."""
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _pair_round_trips(
+    fills: list[Any], candles: list[Any]
+) -> tuple[int | None, list[dict[str, Any]]]:
+    """Count closed round trips beside the fill count.
+
+    ``num_trades`` counts fills; a scale-in closed by one order is one round
+    trip and three fills. Returning ``None`` rather than a number when the
+    pairing is ambiguous (a multi-symbol run without instruments on the
+    records) keeps the tool from inventing a trade count.
+    """
+    try:
+        trips = round_trips_from_fills(fills, bars=candles)
+    except ValidationReportError:
+        return None, []
+    return len(trips), [trip.to_dict() for trip in trips]
 
 
 def bars_to_records(candles: list[Any]) -> list[dict[str, Any]]:
@@ -42,8 +71,15 @@ def result_to_dict(
     correlation_id: str | None = None,
     as_of: str | None = None,
     source: str | None = None,
+    num_round_trips: int | None = None,
+    trades: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Serialize a ``BacktestResult`` to a JSON-safe dict (metrics + episodes)."""
+    """Serialize a ``BacktestResult`` to a JSON-safe dict (metrics + episodes).
+
+    ``num_trades`` is a **fill** count. ``num_round_trips`` is the number of
+    closed positions, and it is the number a person means by "trades"; both
+    are published so no consumer has to guess which one it is reading.
+    """
     out: dict[str, Any] = {
         "metrics": {
             "total_return": result.total_return,
@@ -59,12 +95,14 @@ def result_to_dict(
             "ulcer_index": result.ulcer_index,
             "pain_index": result.pain_index,
             "num_trades": result.num_trades,
+            "num_round_trips": num_round_trips,
             "num_rejected": result.num_rejected,
             "num_unfilled": result.num_unfilled,
             "total_fees": result.total_fees,
         },
         "equity_curve": list(result.equity_curve),
         "drawdown_episodes": [dict(ep) for ep in result.drawdown_episodes],
+        "trades": list(trades or []),
     }
     if correlation_id is not None:
         out["correlation_id"] = str(correlation_id)
@@ -94,14 +132,18 @@ def run_backtest(
     if candles:
         ts = candles[-1].timestamp
         as_of = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
+    num_round_trips, trades = _pair_round_trips(result.fills, candles)
     return result_to_dict(
-        result, correlation_id=correlation_id, as_of=as_of, source="backtest"
+        result,
+        correlation_id=correlation_id,
+        as_of=as_of,
+        source="backtest",
+        num_round_trips=num_round_trips,
+        trades=trades,
     )
 
 
 def _load_candles(instrument: Any, timeframe: Any, start: datetime, end: datetime) -> list[Any]:
-    from tradex_market_data.window_loader import MarketWindowLoader
-
     return list(MarketWindowLoader().load(instrument, timeframe, start, end).candles)
 
 
@@ -111,8 +153,8 @@ def backtest(
     symbol: str,
     exchange: str = "NSE",
     interval: str = "1D",
-    start: str,
-    end: str,
+    start: str | datetime,
+    end: str | datetime,
     params: dict[str, Any] | None = None,
     initial_capital: float = 100000,
     config: dict[str, Any] | None = None,
@@ -126,8 +168,6 @@ def backtest(
     unknown strategy or interval, and ``FileNotFoundError`` when the lake has no
     data.
     """
-    from datetime import datetime as _dt
-
     from tradex_domain.enums import Timeframe
     from tradex_domain.instruments import Equity
     from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
@@ -154,8 +194,6 @@ def backtest(
     symbol = str(args["symbol"])
     exchange = str(args["exchange"])
     interval = str(args["interval"])
-    start = str(args["start"])
-    end = str(args["end"])
     params = args.get("params")
     initial_capital = float(args.get("initial_capital", initial_capital))
     config = args.get("config")
@@ -170,17 +208,15 @@ def backtest(
         raise ValueError(f"unknown strategy: {strategy!r}")
     strategy_obj = definition.instantiate(instrument, **(params or {}))
 
-    start_dt = _dt.fromisoformat(str(start).replace("Z", "+00:00"))
-    end_dt = _dt.fromisoformat(str(end).replace("Z", "+00:00"))
+    start_dt = _as_datetime(args["start"])
+    end_dt = _as_datetime(args["end"])
     candles = _load_candles(instrument, timeframe, start_dt, end_dt)
     if not candles:
         raise FileNotFoundError(f"no datalake bars for {exchange}:{symbol} {interval} in window")
 
     merged = dict(config or {})
     merged.setdefault("initial_capital", initial_capital)
-    return run_backtest(
-        strategy_obj, candles, config=merged, correlation_id=correlation_id
-    )
+    return run_backtest(strategy_obj, candles, config=merged, correlation_id=correlation_id)
 
 
 def list_strategies() -> list[str]:
@@ -195,16 +231,17 @@ def market_history(
     symbol: str,
     exchange: str = "NSE",
     interval: str = "1D",
-    start: str,
-    end: str,
+    start: str | datetime,
+    end: str | datetime,
+    limit: int = DEFAULT_HISTORY_LIMIT,
     correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """MCP tool: read-only OHLCV history from the datalake.
 
     Returns JSON-safe window metadata and bars. No broker auth side effects.
+    A window larger than ``limit`` is truncated explicitly: ``count`` is what
+    came back, ``total`` is what the window held, ``truncated`` says so.
     """
-    from datetime import datetime as _dt
-
     from tradex_domain.enums import Timeframe
     from tradex_domain.instruments import Equity
     from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
@@ -215,6 +252,7 @@ def market_history(
         "interval": interval,
         "start": start,
         "end": end,
+        "limit": limit,
     }
     if correlation_id is not None:
         raw_args["correlation_id"] = correlation_id
@@ -222,32 +260,34 @@ def market_history(
     symbol = str(args["symbol"])
     exchange = str(args["exchange"])
     interval = str(args["interval"])
-    start = str(args["start"])
-    end = str(args["end"])
+    limit = int(args["limit"])
     correlation_id = args.get("correlation_id")
 
     tf_raw = INTERVAL_TO_TIMEFRAME.get(interval, interval)
     timeframe = Timeframe(tf_raw)
     instrument = Equity.of(exchange, symbol)
-    start_dt = _dt.fromisoformat(start.replace("Z", "+00:00"))
-    end_dt = _dt.fromisoformat(end.replace("Z", "+00:00"))
+    start_dt = _as_datetime(args["start"])
+    end_dt = _as_datetime(args["end"])
 
-    window = MarketWindowLoader().load(
-        instrument, timeframe, start_dt, end_dt, allow_broker=False
-    )
-    bars = bars_to_records(list(window.candles))
-    as_of = bars[-1]["timestamp"] if bars else end
+    window = MarketWindowLoader().load(instrument, timeframe, start_dt, end_dt, allow_broker=False)
+    every_bar = bars_to_records(list(window.candles))
+    bars = every_bar[:limit]
     out: dict[str, Any] = {
         "symbol": symbol,
         "exchange": exchange,
         "interval": interval,
-        "start": start,
-        "end": end,
+        "start": start_dt.isoformat(),
+        "end": end_dt.isoformat(),
         "source": window.source.value,
-        "as_of": as_of,
         "count": len(bars),
+        "total": len(every_bar),
+        "truncated": len(every_bar) > len(bars),
         "bars": bars,
     }
+    if bars:
+        # The last bar actually returned — never a window edge the tool did
+        # not read, which is what made an empty window look current.
+        out["as_of"] = bars[-1]["timestamp"]
     if correlation_id is not None:
         out["correlation_id"] = str(correlation_id)
     return out

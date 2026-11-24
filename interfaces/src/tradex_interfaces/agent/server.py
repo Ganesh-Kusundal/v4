@@ -48,9 +48,26 @@ TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "market_history": _call_market_history,
 }
 
-# Fail closed if registry/dispatch drift.
-assert set(TOOL_DISPATCH) == set(ALLOWED_TOOL_NAMES)
-assert all(not is_order_capable_name(name) for name in TOOL_DISPATCH)
+
+def _enforce_read_only_registry() -> None:
+    """Fail closed if the registry and the allowlist drift.
+
+    This used to be a pair of module-level ``assert`` statements, which
+    ``python -O`` strips — leaving an order-capable name dispatchable in
+    exactly the deployment that was supposed to be safest.
+    """
+    missing = sorted(set(ALLOWED_TOOL_NAMES) - set(TOOL_DISPATCH))
+    extra = sorted(set(TOOL_DISPATCH) - set(ALLOWED_TOOL_NAMES))
+    if missing or extra:
+        raise RuntimeError(
+            f"agent tool registry disagrees with the allowlist: missing={missing} extra={extra}"
+        )
+    forbidden = sorted(name for name in TOOL_DISPATCH if is_order_capable_name(name))
+    if forbidden:
+        raise RuntimeError(f"order-capable tool in the read-only registry: {forbidden}")
+
+
+_enforce_read_only_registry()
 
 
 def _dispatch(name: str, arguments: dict[str, Any]) -> Any:
@@ -71,27 +88,52 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any]:
     """
     method = request.get("method")
     if method == "initialize":
-        return {"result": {
-            "protocolVersion": _PROTOCOL_VERSION,
-            "capabilities": {"tools": {}},
-            "serverInfo": _SERVER_INFO,
-        }}
+        return {
+            "result": {
+                "protocolVersion": _PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": _SERVER_INFO,
+            }
+        }
+    if method == "ping":
+        return {"result": {}}
     if method == "tools/list":
         return {"result": {"tools": tool_specs()}}
     if method == "tools/call":
-        params = request.get("params") or {}
+        # A client that sends a non-object `params` is making a bad request,
+        # not killing the server. Both shapes become a tool error below.
+        params = request.get("params")
+        if not isinstance(params, dict):
+            return {
+                "result": {
+                    "content": [{"type": "text", "text": "error: params must be an object"}],
+                    "isError": True,
+                }
+            }
         name = params.get("name")
         arguments = params.get("arguments") or {}
         try:
             result = _dispatch(str(name), dict(arguments))
         except Exception as exc:  # tool errors are reported, not raised to the client
-            return {"result": {"content": [{"type": "text", "text": f"error: {exc}"}], "isError": True}}
+            return {
+                "result": {
+                    "content": [{"type": "text", "text": f"error: {exc}"}],
+                    "isError": True,
+                }
+            }
         return {"result": {"content": [{"type": "text", "text": json.dumps(result)}]}}
     return {"error": {"code": -32601, "message": f"unknown method: {method!r}"}}
 
 
 def serve(stdin: TextIO, stdout: TextIO) -> None:
-    """Run the stdio loop: read one JSON-RPC message per line, write responses."""
+    """Run the stdio loop: read one JSON-RPC message per line, write responses.
+
+    Every line is forgiven. A line that is not JSON is skipped; a line that is
+    JSON but not an object gets ``-32600`` and the loop continues. The previous
+    loop indexed the parsed value, so ``null`` (or ``[]``, or ``"hi"``) ended
+    the session with an ``AttributeError`` — one malformed line from any client
+    and the conversation was over.
+    """
     for line in stdin:
         line = line.strip()
         if not line:
@@ -99,6 +141,15 @@ def serve(stdin: TextIO, stdout: TextIO) -> None:
         try:
             request = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if not isinstance(request, dict):
+            invalid = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "invalid request"},
+            }
+            stdout.write(json.dumps(invalid) + "\n")
+            stdout.flush()
             continue
         is_request = request.get("id") is not None
         if not is_request:

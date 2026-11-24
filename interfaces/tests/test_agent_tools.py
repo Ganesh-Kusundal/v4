@@ -262,6 +262,122 @@ def test_market_history_echoes_correlation_id(monkeypatch) -> None:
     assert "as_of" in result
 
 
+class _BuyThenSell:
+    """One entry at the first bar, one exit at the third: two fills, one trip.
+
+    Exists because ``num_trades`` counts fills and the round-trip count is a
+    different number; a tool that prints only the first invites the model to
+    report double the trades.
+    """
+
+    strategy_id = "buy_then_sell"
+    version = "1.0.0"
+
+    def __init__(self) -> None:
+        self._calls = 0
+
+    @property
+    def instruments(self):
+        return [_INST.instrument_id]
+
+    def on_start(self, context) -> None:
+        return None
+
+    def on_stop(self, context) -> None:
+        return None
+
+    def on_quote(self, context, quote):
+        return None
+
+    def on_depth(self, context, depth):
+        return None
+
+    def on_fill(self, context, fill) -> None:
+        return None
+
+    def on_event(self, event) -> None:
+        return None
+
+    def on_bar(self, context, candle):
+        self._calls += 1
+        if self._calls == 1:
+            side = OrderSide.BUY
+        elif self._calls == 3:
+            side = OrderSide.SELL
+        else:
+            return None
+        return Signal(
+            instrument=_INST,
+            direction=side,
+            strength=1.0,
+            reason="scripted",
+            quantity=Quantity(Decimal("10")),
+            metadata={},
+            timestamp=candle.timestamp,
+        )
+
+
+def test_a_single_symbol_backtest_names_round_trips_beside_fills() -> None:
+    candles = [_candle(i, p) for i, p in enumerate([100, 100, 100, 120, 120, 130])]
+    result = run_backtest(_BuyThenSell(), candles, config={"initial_capital": 100000})
+    assert result["metrics"]["num_trades"] == 2
+    assert result["metrics"]["num_round_trips"] == 1
+    assert len(result["trades"]) == 1
+    assert result["trades"][0]["side"] == "LONG"
+    json.dumps(result)
+
+
+def _loader_with(n: int):
+    from tradex_market_data.window_loader import MarketSource, MarketWindow
+
+    candles = [_candle(i, 100 + i) for i in range(n)]
+    window = MarketWindow(
+        instrument=_INST,
+        timeframe=Timeframe.M1,
+        start=datetime(2026, 1, 1, tzinfo=UTC),
+        end=datetime(2026, 1, 2, tzinfo=UTC),
+        candles=tuple(candles),
+        source=MarketSource.DATALAKE,
+    )
+
+    class _Loader:
+        def load(self, instrument, timeframe, start, end, *, allow_broker=False):
+            return window
+
+    return lambda: _Loader()
+
+
+def test_market_history_reports_truncation_instead_of_silently_cutting(monkeypatch) -> None:
+    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", _loader_with(300))
+    out = market_history(
+        symbol="TEST",
+        exchange="NSE",
+        interval="1m",
+        start="2026-01-01",
+        end="2026-01-02",
+        limit=100,
+    )
+    assert out["count"] == 100
+    assert out["total"] == 300
+    assert out["truncated"] is True
+    # as_of is the last bar RETURNED, not the last one available
+    assert out["as_of"] == out["bars"][-1]["timestamp"]
+
+
+def test_an_empty_window_reports_no_as_of(monkeypatch) -> None:
+    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", _loader_with(0))
+    out = market_history(
+        symbol="TEST",
+        exchange="NSE",
+        interval="1m",
+        start="2026-01-01",
+        end="2026-01-02",
+    )
+    assert out["count"] == 0
+    assert out["truncated"] is False
+    assert "as_of" not in out
+
+
 def test_run_backtest_echoes_correlation_id() -> None:
     candles = [_candle(i, p) for i, p in enumerate([100, 101, 102])]
     result = run_backtest(

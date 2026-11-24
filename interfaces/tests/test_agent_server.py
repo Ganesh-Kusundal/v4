@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 
+import pytest
 from tradex_interfaces.agent.server import handle_request, serve
 from tradex_interfaces.agent.tools import TOOL_SPECS
 
@@ -51,6 +52,32 @@ def test_tools_call_unknown_returns_iserror() -> None:
 def test_unknown_method_is_error() -> None:
     body = handle_request({"jsonrpc": "2.0", "id": 5, "method": "bogus"})
     assert "error" in body
+
+
+def test_ping_is_answered() -> None:
+    assert handle_request({"jsonrpc": "2.0", "id": 6, "method": "ping"})["result"] == {}
+
+
+@pytest.mark.parametrize("payload", ["null", "[]", '"hi"', "5"])
+def test_a_valid_json_non_object_does_not_end_the_loop(payload: str) -> None:
+    """One malformed line must not take the session down with it."""
+    ping = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"})
+    stdout = io.StringIO()
+    serve(io.StringIO(payload + "\n" + ping + "\n"), stdout)
+    lines = [json.loads(ln) for ln in stdout.getvalue().splitlines() if ln.strip()]
+    assert lines[-1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
+
+
+def test_a_non_object_envelope_is_reported_as_invalid_request() -> None:
+    stdout = io.StringIO()
+    serve(io.StringIO("[]\n"), stdout)
+    response = json.loads(stdout.getvalue().strip())
+    assert response["error"]["code"] == -32600
+
+
+def test_non_object_params_is_a_tool_error_not_a_crash() -> None:
+    body = handle_request({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": [1]})
+    assert body["result"].get("isError") is True
 
 
 def test_serve_writes_response_for_request_not_notification() -> None:
