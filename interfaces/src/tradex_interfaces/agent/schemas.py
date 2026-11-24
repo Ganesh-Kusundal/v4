@@ -16,7 +16,12 @@ from tradex_domain.enums import ExchangeId
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 
 # Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
-ALLOWED_TOOL_NAMES: tuple[str, ...] = ("backtest", "list_strategies", "market_history")
+ALLOWED_TOOL_NAMES: tuple[str, ...] = (
+    "backtest",
+    "data_coverage",
+    "list_strategies",
+    "market_history",
+)
 
 # Any tool name containing one of these tokens is treated as order-capable and
 # denied at the MCP boundary. Read-only Phase 1/2 must never expose them.
@@ -247,6 +252,28 @@ def validate_market_history_args(arguments: dict[str, Any] | None) -> dict[str, 
     return normalized
 
 
+_DATA_COVERAGE_ALLOWED_KEYS: tuple[str, ...] = ("symbol", "exchange")
+
+
+def validate_data_coverage_args(arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Normalize ``data_coverage`` arguments; ``symbol`` is optional.
+
+    No symbol asks a different question — how many symbols the store holds — so
+    it is omitted from the result rather than defaulted to a symbol name.
+    """
+    args = dict(arguments or {})
+    unknown = sorted(set(args) - set(_DATA_COVERAGE_ALLOWED_KEYS))
+    if unknown:
+        raise ValueError(f"unknown argument(s): {', '.join(unknown)}")
+    # The default has to be applied here, not only in the tool signature: a
+    # client that omits `exchange` sends no key at all, and passing None to the
+    # validator made every dispatched coverage call fail as "must be non-empty".
+    out: dict[str, Any] = {"exchange": validate_exchange(args.get("exchange", "NSE"))}
+    if args.get("symbol") is not None:
+        out["symbol"] = validate_symbol(args.get("symbol"))
+    return out
+
+
 # Tool specs are the public MCP advertisement. Keep in sync with allowlist.
 TOOL_SPECS: list[dict[str, Any]] = [
     {
@@ -323,6 +350,27 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 },
             },
             "required": ["symbol", "start", "end"],
+        },
+    },
+    {
+        "name": "data_coverage",
+        "description": (
+            "Where the datalake's coverage for a symbol begins and ends, read "
+            "from the store rather than from a window. Returns symbol, "
+            "exchange, first, last, sessions and source='datalake'; first and "
+            "last are null and sessions 0 when the symbol has no stored bars "
+            "at all. Omit symbol to count the symbols in the store. Call this "
+            "before reporting that a symbol or a window has no data."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "type": "string",
+                    "description": "Trading symbol; omit to count stored symbols.",
+                },
+                "exchange": {"type": "string", "default": "NSE"},
+            },
         },
     },
 ]

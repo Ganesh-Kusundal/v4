@@ -15,6 +15,7 @@ from tradex_domain.value_objects import Price, Quantity
 from tradex_interfaces.agent.tools import (
     backtest,
     bars_to_records,
+    data_coverage,
     list_strategies,
     market_history,
     run_backtest,
@@ -389,3 +390,121 @@ def test_run_backtest_echoes_correlation_id() -> None:
     assert result["correlation_id"] == "corr-bt-1"
     assert result["source"] == "backtest"
     assert "as_of" in result
+
+
+def _bare_store(monkeypatch, frame) -> None:
+    """Patch the store the tool reads, so coverage is checked against known data."""
+
+    class _Store:
+        def __init__(self, base, **kwargs) -> None:
+            self.base = base
+
+        def symbols(self) -> list[str]:
+            return ["AAA", "BBB"]
+
+        def read(self, symbols=None, **kwargs):
+            return frame
+
+    monkeypatch.setattr("tradex_market_data.parquet_storage.ParquetStorage", _Store)
+
+
+def test_coverage_names_the_stores_first_and_last_bar_and_its_sessions(monkeypatch) -> None:
+    import pandas as pd
+
+    _bare_store(
+        monkeypatch,
+        pd.DataFrame(
+            {
+                "timestamp": pd.to_datetime(
+                    ["2026-10-01 09:15", "2026-10-01 15:14", "2026-10-02 09:15"]
+                )
+            }
+        ),
+    )
+    out = data_coverage(symbol="RELIANCE")
+    assert out["first"] == "2026-10-01T09:15:00"
+    assert out["last"] == "2026-10-02T09:15:00"
+    # Sessions are days present, not the calendar span between the edges.
+    assert out["sessions"] == 2
+    assert out["source"] == "datalake"
+    json.dumps(out)
+
+
+def test_a_symbol_with_no_stored_bars_reads_as_null_not_as_a_date(monkeypatch) -> None:
+    import pandas as pd
+
+    _bare_store(monkeypatch, pd.DataFrame({"timestamp": pd.Series([], dtype="datetime64[ns]")}))
+    out = data_coverage(symbol="EMPTY")
+    assert out["first"] is None
+    assert out["last"] is None
+    assert out["sessions"] == 0
+    assert out["source"] == "datalake"
+
+
+def test_without_a_symbol_it_counts_the_store(monkeypatch) -> None:
+    import pandas as pd
+
+    _bare_store(monkeypatch, pd.DataFrame({"timestamp": pd.Series([], dtype="datetime64[ns]")}))
+    out = data_coverage()
+    assert out["symbol"] is None
+    assert out["symbols"] == 2
+    assert out["last"] is None
+
+
+def test_the_coverage_validator_defaults_the_exchange_when_it_is_omitted() -> None:
+    from tradex_interfaces.agent.schemas import validate_data_coverage_args
+
+    assert validate_data_coverage_args({}) == {"exchange": "NSE"}
+    assert validate_data_coverage_args({"symbol": "reliance"}) == {
+        "exchange": "NSE",
+        "symbol": "RELIANCE",
+    }
+    with pytest.raises(ValueError, match="unknown"):
+        validate_data_coverage_args({"symbols": "RELIANCE"})
+
+
+def test_the_mcp_dispatch_reaches_data_coverage_with_no_exchange(monkeypatch) -> None:
+    import pandas as pd
+
+    from tradex_interfaces.agent.server import handle_request
+
+    _bare_store(monkeypatch, pd.DataFrame({"timestamp": pd.Series([], dtype="datetime64[ns]")}))
+    body = handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "data_coverage", "arguments": {"symbol": "RELIANCE"}},
+        }
+    )
+    text = body["result"]["content"][0]["text"]
+    assert not text.startswith("error")
+    payload = json.loads(text)
+    assert payload["exchange"] == "NSE"
+    assert payload["symbol"] == "RELIANCE"
+
+    counted = json.loads(
+        handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "data_coverage", "arguments": {}},
+            }
+        )["result"]["content"][0]["text"]
+    )
+    assert counted["symbols"] == 2
+
+
+def test_coverage_matches_the_store_it_reads_when_the_lake_is_present() -> None:
+    from tradex_market_data.parquet_storage import ParquetStorage
+    from tradex_market_data.paths import datalake_root
+
+    store = ParquetStorage(datalake_root())
+    if "RELIANCE" not in store.symbols():
+        pytest.skip("no local datalake")
+    first, last = store.date_range("RELIANCE")
+    out = data_coverage(symbol="RELIANCE")
+    assert out["first"] == first.isoformat()
+    assert out["last"] == last.isoformat()
+    assert out["source"] == "datalake"

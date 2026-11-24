@@ -33,7 +33,9 @@ def test_order_capable_names_are_denied(name: str) -> None:
     assert is_order_capable_name(name) is True
 
 
-@pytest.mark.parametrize("name", ["backtest", "list_strategies", "market_history"])
+@pytest.mark.parametrize(
+    "name", ["backtest", "data_coverage", "list_strategies", "market_history"]
+)
 def test_read_only_names_are_not_order_capable(name: str) -> None:
     assert is_order_capable_name(name) is False
 

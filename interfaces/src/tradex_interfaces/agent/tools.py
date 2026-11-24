@@ -18,6 +18,7 @@ from tradex_replay.backtest import BacktestEngine
 from tradex_interfaces.agent.schemas import (
     DEFAULT_HISTORY_LIMIT,
     validate_backtest_args,
+    validate_data_coverage_args,
     validate_market_history_args,
 )
 from tradex_interfaces.agent.schemas import TOOL_SPECS as TOOL_SPECS
@@ -290,4 +291,50 @@ def market_history(
         out["as_of"] = bars[-1]["timestamp"]
     if correlation_id is not None:
         out["correlation_id"] = str(correlation_id)
+    return out
+
+
+def data_coverage(*, symbol: str | None = None, exchange: str = "NSE") -> dict[str, Any]:
+    """MCP tool: where the datalake's coverage for a symbol begins and ends.
+
+    This answers the question ``market_history`` cannot: an empty window is a
+    statement about the dates asked for, because the lake ends at its last
+    backfill. Reading the store instead of a window means the answer names the
+    real first and last stored bar — and a symbol with **no** stored bars at
+    all (usually a symbol resolving to the wrong security) is distinguishable
+    from a window the lake has not reached yet.
+
+    ``sessions`` counts the distinct trading days actually present, not the
+    calendar span between ``first`` and ``last``: a broken two-year range and a
+    complete one look identical otherwise, and the difference is the whole
+    point of asking.
+    """
+    from tradex_market_data.parquet_storage import ParquetStorage
+    from tradex_market_data.paths import datalake_root
+
+    raw: dict[str, Any] = {"exchange": exchange}
+    if symbol is not None:
+        raw["symbol"] = symbol
+    args = validate_data_coverage_args(raw)
+
+    store = ParquetStorage(datalake_root())
+    out: dict[str, Any] = {
+        "symbol": args.get("symbol"),
+        "exchange": str(args["exchange"]),
+        "first": None,
+        "last": None,
+        "sessions": 0,
+        "source": "datalake",
+    }
+    if "symbol" not in args:
+        out["symbols"] = len(store.symbols())
+        return out
+
+    frame = store.read(symbols=[args["symbol"]])
+    if frame.empty:
+        return out
+    stamps = frame["timestamp"]
+    out["first"] = stamps.min().isoformat()
+    out["last"] = stamps.max().isoformat()
+    out["sessions"] = int(stamps.dt.normalize().nunique())
     return out

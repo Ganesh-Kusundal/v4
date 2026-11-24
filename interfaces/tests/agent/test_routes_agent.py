@@ -135,7 +135,7 @@ def test_tools_are_the_read_only_specs(client) -> None:
     body = client.get("/api/agent/tools").json()
     assert body["tools"] == TOOL_SPECS
     names = {spec["name"] for spec in body["tools"]}
-    assert names == {"backtest", "list_strategies", "market_history"}
+    assert names == {"backtest", "data_coverage", "list_strategies", "market_history"}
 
 
 def test_models_are_static_and_defaulted(client, monkeypatch) -> None:
