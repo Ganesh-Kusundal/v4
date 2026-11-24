@@ -37,6 +37,40 @@ def _new_session(client: TestClient) -> str:
     return client.post("/api/agent/sessions", json={"title": "t"}).json()["session_id"]
 
 
+def test_the_coverage_route_reads_the_store_not_a_window(client, monkeypatch) -> None:
+    import pandas as pd
+
+    class _Store:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def symbols(self) -> list[str]:
+            return ["RELIANCE"]
+
+        def read(self, symbols=None, **kwargs) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"timestamp": pd.to_datetime(["2026-11-05 09:15", "2026-11-06 15:14"])}
+            )
+
+    monkeypatch.setattr("tradex_market_data.parquet_storage.ParquetStorage", _Store)
+
+    r = client.get("/api/agent/coverage", params={"symbol": "RELIANCE"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["last"] == "2026-11-06T15:14:00"
+    assert body["sessions"] == 2
+    assert body["source"] == "datalake"
+
+    counted = client.get("/api/agent/coverage").json()
+    assert counted["symbol"] is None
+    assert counted["symbols"] == 1
+
+
+def test_the_coverage_route_rejects_an_empty_exchange(client) -> None:
+    r = client.get("/api/agent/coverage", params={"symbol": "RELIANCE", "exchange": ""})
+    assert r.status_code == 422
+
+
 def test_a_turn_streams_tool_events_then_done(client, app, scripted) -> None:
     app.state.agent_model = scripted([ToolCall("list_strategies", {})], "here they are")
     sid = _new_session(client)

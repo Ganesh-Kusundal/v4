@@ -80,6 +80,20 @@ class RunSaved(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class UiFrame(Event):
+    """A generated-pane frame, composed from a tool result.
+
+    The payload is OpenUI Lang whose props are references only (a symbol, an
+    interval, a run id); the cockpit resolves them against its own read-only
+    routes. The model never authors one, so the pane cannot show a number that
+    no tool produced.
+    """
+
+    lang: str
+    kind: ClassVar[str] = "ui.frame"
+
+
+@dataclass(frozen=True, kw_only=True)
 class Usage(Event):
     input_tokens: int = 0
     output_tokens: int = 0
@@ -107,6 +121,7 @@ EVENT_TYPES: dict[str, type[Event]] = {
         ToolCallStarted,
         ToolCallFinished,
         RunSaved,
+        UiFrame,
         Usage,
         TurnDone,
         TurnError,

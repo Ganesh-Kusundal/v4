@@ -127,6 +127,21 @@ def list_tools() -> dict[str, Any]:
     return {"tools": tool_specs()}
 
 
+@router.get("/coverage")
+def get_coverage(symbol: str | None = None, exchange: str = "NSE") -> dict[str, Any]:
+    """Where the lake's coverage for a symbol begins and ends.
+
+    The same function the agent's ``data_coverage`` tool calls, so a coverage
+    card and a model's answer cannot disagree about where the lake ends.
+    """
+    from tradex_interfaces.agent.tools import data_coverage
+
+    try:
+        return data_coverage(symbol=symbol, exchange=exchange)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/models")
 def list_models() -> dict[str, Any]:
     provider = configured_provider()

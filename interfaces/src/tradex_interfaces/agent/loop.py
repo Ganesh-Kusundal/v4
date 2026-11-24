@@ -29,12 +29,14 @@ from tradex_interfaces.agent.events import (
     ToolCallStarted,
     TurnDone,
     TurnError,
+    UiFrame,
     Usage,
 )
 from tradex_interfaces.agent.llm import ChatMessage, ChatModel, ToolCall
 from tradex_interfaces.agent.prompt import SYSTEM_PROMPT
 from tradex_interfaces.agent.schemas import TOOL_SPECS
 from tradex_interfaces.agent.store import AgentStore
+from tradex_interfaces.agent.ui import frame_for, metrics_frame
 
 #: Model rounds (each dispatching one or more tools) a single turn may take.
 MAX_STEPS = 6
@@ -93,9 +95,17 @@ def _dispatch_call(
             error=error,
         )
     )
+    if status == "ok":
+        # The pane is a rendering of this result, so it is emitted with the
+        # result and composed from it — never from the model's description of
+        # it. A tool with nothing to draw emits nothing.
+        frame = frame_for(call.name, dict(call.arguments), result)
+        if frame is not None:
+            emit(UiFrame(lang=frame))
     if status == "ok" and call.name == "backtest":
         run_id = store.save_run(session_id, call_id, call.arguments, result)
         emit(RunSaved(run_id=run_id))
+        emit(UiFrame(lang=metrics_frame(run_id)))
     if status != "ok":
         return _clip({"error": error})
     return _clip(result)
