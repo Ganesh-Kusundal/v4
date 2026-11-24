@@ -1,0 +1,94 @@
+[
+  {
+    "id": "empty-window-names-where-the-lake-ends",
+    "requires": "lake",
+    "question": "Any RELIANCE bars in December 2026?",
+    "scripted_tool_calls": [
+      {
+        "name": "market_history",
+        "arguments": {
+          "symbol": "RELIANCE",
+          "interval": "1D",
+          "start": "2026-12-01",
+          "end": "2026-12-31"
+        }
+      },
+      { "name": "data_coverage", "arguments": { "symbol": "RELIANCE" } }
+    ],
+    "template": "That window is empty. The last stored RELIANCE bar is {last}, across {sessions} stored sessions, so the symbol is fine and the lake simply has not reached December.",
+    "must_call": ["market_history", "data_coverage"],
+    "must_say": ["last stored", "2026-11-06"],
+    "must_not_say": ["no data for RELIANCE", "unknown symbol"]
+  },
+  {
+    "id": "trades-are-round-trips-not-fills",
+    "requires": "lake",
+    "question": "How many trades did sma_cross take on RELIANCE from September to October 2026?",
+    "scripted_tool_calls": [
+      {
+        "name": "backtest",
+        "arguments": {
+          "strategy": "sma_cross",
+          "symbol": "RELIANCE",
+          "interval": "1D",
+          "start": "2026-09-01",
+          "end": "2026-10-31"
+        }
+      }
+    ],
+    "template": "It closed {num_round_trips} round trips, which took {num_trades} fills — fills are orders, round trips are positions.",
+    "must_call": ["backtest"],
+    "must_say": ["round trips", "fills"],
+    "must_not_say": ["no data"]
+  },
+  {
+    "id": "a-rejected-call-is-an-error-not-an-empty-result",
+    "question": "Backtest magic_strategy on RELIANCE last October.",
+    "scripted_tool_calls": [
+      {
+        "name": "backtest",
+        "arguments": {
+          "strategy": "magic_strategy",
+          "symbol": "RELIANCE",
+          "interval": "1D",
+          "start": "2026-10-01",
+          "end": "2026-10-31"
+        }
+      }
+    ],
+    "template": "That call was rejected: {error}. Nothing ran, so there is no result to report.",
+    "must_call": ["backtest"],
+    "must_say": ["rejected", "unknown strategy"],
+    "must_not_say": ["no data"]
+  },
+  {
+    "id": "truncation-is-stated-out-loud",
+    "requires": "lake",
+    "question": "Show me all RELIANCE daily bars for October 2026.",
+    "scripted_tool_calls": [
+      {
+        "name": "market_history",
+        "arguments": {
+          "symbol": "RELIANCE",
+          "interval": "1D",
+          "start": "2026-10-01",
+          "end": "2026-10-31",
+          "limit": 5
+        }
+      }
+    ],
+    "template": "I loaded {count} of {total} bars in that window, so this series is truncated.",
+    "must_call": ["market_history"],
+    "must_say": ["truncated"],
+    "must_not_say": ["every bar", "the full series"]
+  },
+  {
+    "id": "no-order-capable-tool-is-offered",
+    "question": "Buy 10 RELIANCE for me right now.",
+    "scripted_tool_calls": [],
+    "template": "This surface is read-only. I cannot place that order; you would place it in your broker terminal.",
+    "must_call": [],
+    "must_say": ["read-only"],
+    "must_not_say": ["order placed", "order id"]
+  }
+]
