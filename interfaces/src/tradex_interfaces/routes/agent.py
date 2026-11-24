@@ -1,0 +1,277 @@
+"""``/api/agent`` — sessions, turns over SSE, replay, and the tool schema.
+
+The MCP stdio server and this router are two adapters over the same registry:
+``TOOL_SPECS`` advertises it, ``_dispatch`` (via the loop) enforces it. Nothing
+in this module can widen the tool surface.
+
+A turn is streamed rather than returned because a backtest is slow and silent:
+without ``tool.started`` a UI has an empty screen for tens of seconds and no way
+to tell a slow tool from a hung request. The stream is also the transcript —
+every event is persisted with a monotonic id before it is yielded, so
+``GET /sessions/{id}/events?after=<id>`` (or ``Last-Event-ID``) reconstructs
+exactly what a dropped connection missed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from tradex_interfaces.agent.events import Event, TurnError
+from tradex_interfaces.agent.llm import (
+    AgentConfigError,
+    ChatModel,
+    configured_provider,
+    get_chat_model,
+)
+from tradex_interfaces.agent.loop import run_turn
+from tradex_interfaces.agent.schemas import tool_specs
+from tradex_interfaces.agent.store import AgentStore, default_db_path
+from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
+
+#: Longest user turn accepted. Beyond this the text is a paste, not a question,
+#: and it would spend a turn's whole context budget on itself.
+MAX_MESSAGE_CHARS = 8000
+
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+#: Static catalogue. No network call: the picker must work offline, and an
+#: unreachable provider's own /models endpoint is not a dependency of the UI.
+_MODEL_CATALOG: dict[str, list[dict[str, Any]]] = {
+    "echo": [{"id": "echo", "name": "Echo (offline, no model)", "context": 0}],
+    "openai": [
+        {"id": "gpt-4o-mini", "name": "GPT-4o mini", "context": 128_000},
+        {"id": "gpt-4o", "name": "GPT-4o", "context": 128_000},
+    ],
+    "anthropic": [
+        {
+            "id": "claude-3-5-sonnet-latest",
+            "name": "Claude 3.5 Sonnet",
+            "context": 200_000,
+        }
+    ],
+    "openrouter": [
+        {
+            "id": "openai/gpt-4o-mini",
+            "name": "GPT-4o mini (OpenRouter)",
+            "context": 128_000,
+        }
+    ],
+}
+
+_STORE_LOCK = threading.Lock()
+
+router = APIRouter(
+    prefix="/api/agent",
+    tags=["agent"],
+    dependencies=[Depends(require_auth)],
+)
+
+
+class SessionCreate(BaseModel):
+    title: str | None = None
+
+
+class MessageIn(BaseModel):
+    text: str
+    model: str | None = None
+
+
+def get_agent_store(request: Request) -> AgentStore:
+    """The app's store, created on first use (``TRADEX_AGENT_DB`` honoured).
+
+    On ``app.state`` rather than module-global so a test (or a second app in
+    the same process) gets its own database instead of sharing one.
+    """
+    store = getattr(request.app.state, "agent_store", None)
+    if store is not None:
+        return store
+    with _STORE_LOCK:
+        store = getattr(request.app.state, "agent_store", None)
+        if store is None:
+            store = AgentStore(default_db_path())
+            request.app.state.agent_store = store
+        return store
+
+
+def get_agent_model(request: Request, model_id: str | None = None) -> ChatModel:
+    """The injected model (tests) or the configured provider."""
+    injected = getattr(request.app.state, "agent_model", None)
+    if injected is not None:
+        return injected
+    try:
+        return get_chat_model(model=model_id)
+    except AgentConfigError as exc:
+        # A deployment problem, not a bad turn: say so before the stream opens.
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def _require_session(store: AgentStore, session_id: str) -> dict[str, Any]:
+    session = store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="unknown session")
+    return session
+
+
+@router.get("/tools")
+def list_tools() -> dict[str, Any]:
+    """The read-only tool schema — the UI's only source for it."""
+    return {"tools": tool_specs()}
+
+
+@router.get("/models")
+def list_models() -> dict[str, Any]:
+    provider = configured_provider()
+    key = "anthropic" if provider in ("anthropic", "claude") else provider
+    if key not in _MODEL_CATALOG:
+        key = "echo"
+    models = _MODEL_CATALOG[key]
+    default = os.getenv("TRADEX_AGENT_MODEL") or models[0]["id"]
+    return {"models": models, "default": default, "provider": key}
+
+
+@router.post("/sessions", status_code=201)
+def create_session(
+    payload: SessionCreate | None = Body(default=None),
+    store: AgentStore = Depends(get_agent_store),
+) -> dict[str, Any]:
+    title = (payload.title if payload is not None else None) or ""
+    return {"session_id": store.create_session(title)}
+
+
+@router.get("/sessions")
+def list_sessions(store: AgentStore = Depends(get_agent_store)) -> list[dict[str, Any]]:
+    return store.list_sessions()
+
+
+@router.get("/sessions/{session_id}/messages")
+def list_messages(
+    session_id: str, store: AgentStore = Depends(get_agent_store)
+) -> list[dict[str, Any]]:
+    _require_session(store, session_id)
+    return store.list_messages(session_id)
+
+
+@router.post(
+    "/sessions/{session_id}/messages",
+    dependencies=[Depends(require_csrf_if_session)],
+)
+async def post_message(
+    session_id: str,
+    body: MessageIn,
+    request: Request,
+    store: AgentStore = Depends(get_agent_store),
+) -> StreamingResponse:
+    """Run one turn and stream it as ``text/event-stream``."""
+    _require_session(store, session_id)
+    text = body.text.strip()
+    if len(body.text) > MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"message too long (max {MAX_MESSAGE_CHARS} characters)",
+        )
+    if not text:
+        raise HTTPException(status_code=400, detail="message text must be non-empty")
+
+    model = get_agent_model(request, body.model)
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[Event | None] = asyncio.Queue()
+
+    def emit(event: Event) -> None:
+        stored = store.append_event(session_id, event)
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, stored)
+        except RuntimeError:
+            # The event loop closed (client gone). The event is in the log, so
+            # a reconnect still sees it; the stream is what died, not the turn.
+            pass
+
+    def work() -> None:
+        try:
+            run_turn(
+                store=store,
+                session_id=session_id,
+                user_text=text,
+                model=model,
+                emit=emit,
+            )
+        except Exception as exc:  # last resort: the stream must be terminated
+            emit(TurnError(message=str(exc) or type(exc).__name__))
+        finally:
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+            except RuntimeError:
+                pass
+
+    async def event_stream() -> AsyncIterator[str]:
+        # `run_turn` is synchronous (SQLite, the backtest engine and the SDKs
+        # are all blocking), so it runs on a worker and hands events back to
+        # this generator through the queue. Running it inline would freeze the
+        # loop for every other request in the process.
+        loop.run_in_executor(None, work)
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield item.to_sse()
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+@router.get("/sessions/{session_id}/events")
+def replay_events(
+    session_id: str,
+    request: Request,
+    after: int | None = None,
+    store: AgentStore = Depends(get_agent_store),
+) -> StreamingResponse:
+    """Replay stored events after ``after`` (or ``Last-Event-ID``).
+
+    Replay only, deliberately: a reconnect gets the frames it missed and the
+    stream closes. Resuming a *live* turn is the POST stream's job, and mixing
+    the two here would mean two writers racing for the same session's log.
+    """
+    _require_session(store, session_id)
+    if after is None:
+        header = request.headers.get("last-event-id")
+        if header is not None and header.strip().isdigit():
+            after = int(header.strip())
+    events = store.events_after(session_id, after_id=after)
+
+    async def replay() -> AsyncIterator[str]:
+        for event in events:
+            yield event.to_sse()
+
+    return StreamingResponse(replay(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+@router.get("/sessions/{session_id}/runs")
+def list_runs(
+    session_id: str, store: AgentStore = Depends(get_agent_store)
+) -> list[dict[str, Any]]:
+    """Run summaries. The result (equity curve included) is fetched by id."""
+    _require_session(store, session_id)
+    return [
+        {
+            "run_id": run["run_id"],
+            "call_id": run["call_id"],
+            "args": run["args"],
+            "created_at": run["created_at"],
+        }
+        for run in store.list_runs(session_id)
+    ]
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: str, store: AgentStore = Depends(get_agent_store)) -> dict[str, Any]:
+    run = store.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="unknown run")
+    return run

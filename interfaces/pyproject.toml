@@ -26,6 +26,13 @@ dependencies = [
     "websockets>=12,<18",
 ]
 
+[project.optional-dependencies]
+# Real chat providers for the agent loop. Optional on purpose: the MCP stdio
+# server and the deterministic tools must import without either SDK, and
+# `echo` (the offline model) must never be the silent fallback for a provider
+# that is merely misconfigured.
+agent = ["openai>=1,<3", "anthropic>=0.40,<1"]
+
 [project.scripts]
 # The `tradex` console script is declared here and nowhere else. The retired
 # duplicate claim was removed because two wheels owning `bin/tradex` made

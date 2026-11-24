@@ -1,0 +1,201 @@
+"""``/api/agent`` — sessions, SSE turns, replay, runs and the schema routes."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from tradex_interfaces.agent import server as agent_server
+from tradex_interfaces.agent.events import parse_sse_block
+from tradex_interfaces.agent.llm import AgentConfigError, ToolCall
+from tradex_interfaces.agent.schemas import TOOL_SPECS
+from tradex_interfaces.agent.store import AgentStore
+from tradex_interfaces.routes.agent import MAX_MESSAGE_CHARS, router
+
+
+def _sse(text: str) -> list[dict]:
+    blocks = [block.strip() for block in text.split("\n\n") if block.strip()]
+    return [parse_sse_block(block) for block in blocks]
+
+
+@pytest.fixture
+def app(tmp_path) -> FastAPI:
+    app = FastAPI()
+    app.include_router(router)
+    app.state.api_key = None
+    app.state.session_store = None
+    app.state.agent_store = AgentStore(tmp_path / "agent.db")
+    return app
+
+
+@pytest.fixture
+def client(app) -> TestClient:
+    return TestClient(app)
+
+
+def _new_session(client: TestClient) -> str:
+    return client.post("/api/agent/sessions", json={"title": "t"}).json()["session_id"]
+
+
+def test_a_turn_streams_tool_events_then_done(client, app, scripted) -> None:
+    app.state.agent_model = scripted([ToolCall("list_strategies", {})], "here they are")
+    sid = _new_session(client)
+    r = client.post(
+        f"/api/agent/sessions/{sid}/messages",
+        json={"text": "list strategies"},
+        headers={"accept": "text/event-stream"},
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "no-cache"
+    kinds = [b["event"] for b in _sse(r.text)]
+    assert kinds[-1] == "turn.done" and "tool.finished" in kinds
+    assert _sse(r.text)[-1]["data"]["text"] == "here they are"
+
+
+def test_the_streamed_ids_are_the_stored_ones(client, app, scripted) -> None:
+    app.state.agent_model = scripted(text="hello")
+    sid = _new_session(client)
+    streamed = _sse(client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "hi"}).text)
+    replayed = _sse(client.get(f"/api/agent/sessions/{sid}/events").text)
+    assert [b["id"] for b in replayed] == [b["id"] for b in streamed]
+
+
+def test_replay_after_an_event_id_does_not_duplicate(client, app, scripted) -> None:
+    app.state.agent_model = scripted(text="hello")
+    sid = _new_session(client)
+    first = _sse(client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "list"}).text)
+    last_id = first[-1]["id"]
+    replayed = _sse(client.get(f"/api/agent/sessions/{sid}/events?after={last_id}").text)
+    assert replayed == []
+
+
+def test_last_event_id_header_replays_the_same_way(client, app, scripted) -> None:
+    app.state.agent_model = scripted(text="hello")
+    sid = _new_session(client)
+    first = _sse(client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "one"}).text)
+    second = _sse(
+        client.get(
+            f"/api/agent/sessions/{sid}/events",
+            headers={"last-event-id": str(first[0]["id"])},
+        ).text
+    )
+    assert [b["id"] for b in second] == [b["id"] for b in first[1:]]
+
+
+def test_an_oversized_message_is_refused_before_any_model_call(client, app, scripted) -> None:
+    model = scripted(text="never")
+    app.state.agent_model = model
+    sid = _new_session(client)
+    r = client.post(
+        f"/api/agent/sessions/{sid}/messages", json={"text": "x" * (MAX_MESSAGE_CHARS + 1)}
+    )
+    assert r.status_code == 413
+    assert model.calls == 0
+
+
+def test_an_empty_message_is_a_client_error(client, app, scripted) -> None:
+    app.state.agent_model = scripted(text="never")
+    sid = _new_session(client)
+    assert (
+        client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "   "}).status_code == 400
+    )
+
+
+def test_a_malformed_body_is_a_client_error(client) -> None:
+    sid = _new_session(client)
+    r = client.post(
+        f"/api/agent/sessions/{sid}/messages",
+        content=b"not json",
+        headers={"content-type": "application/json"},
+    )
+    assert r.status_code == 422
+
+
+def test_an_unknown_session_is_a_404(client) -> None:
+    assert client.get("/api/agent/sessions/nope/messages").status_code == 404
+    assert client.post("/api/agent/sessions/nope/messages", json={"text": "hi"}).status_code == 404
+    assert client.get("/api/agent/sessions/nope/events").status_code == 404
+
+
+def test_the_transcript_is_listable_after_a_turn(client, app, scripted) -> None:
+    app.state.agent_model = scripted(text="an answer")
+    sid = _new_session(client)
+    client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "a question"})
+    messages = client.get(f"/api/agent/sessions/{sid}/messages").json()
+    assert [(m["role"], m["content"]) for m in messages] == [
+        ("user", "a question"),
+        ("assistant", "an answer"),
+    ]
+    sessions = client.get("/api/agent/sessions").json()
+    assert [s["id"] for s in sessions] == [sid]
+
+
+def test_tools_are_the_read_only_specs(client) -> None:
+    body = client.get("/api/agent/tools").json()
+    assert body["tools"] == TOOL_SPECS
+    names = {spec["name"] for spec in body["tools"]}
+    assert names == {"backtest", "list_strategies", "market_history"}
+
+
+def test_models_are_static_and_defaulted(client, monkeypatch) -> None:
+    monkeypatch.delenv("TRADEX_AGENT_PROVIDER", raising=False)
+    monkeypatch.delenv("TRADEX_AGENT_MODEL", raising=False)
+    body = client.get("/api/agent/models").json()
+    assert body["provider"] == "echo"
+    assert body["default"] == body["models"][0]["id"]
+
+
+def test_a_provider_failure_is_streamed_as_a_turn_error(client, app, broken) -> None:
+    app.state.agent_model = broken(AgentConfigError("provider 'openai' is not configured"))
+    sid = _new_session(client)
+    r = client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "hi"})
+    assert r.status_code == 200
+    assert [b["event"] for b in _sse(r.text)][-1] == "turn.error"
+    assert "not configured" in _sse(r.text)[-1]["data"]["message"]
+
+
+def test_a_run_is_listed_and_fetchable(client, app, scripted, monkeypatch) -> None:
+    monkeypatch.setitem(
+        agent_server.TOOL_DISPATCH,
+        "backtest",
+        lambda args: {"metrics": {"sharpe": 0.9}, "source": "backtest"},
+    )
+    app.state.agent_model = scripted(
+        [ToolCall("backtest", {"strategy": "sma_cross", "symbol": "RELIANCE"})], "done"
+    )
+    sid = _new_session(client)
+    client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "backtest it"})
+
+    runs = client.get(f"/api/agent/sessions/{sid}/runs").json()
+    assert len(runs) == 1
+    assert "result" not in runs[0]
+
+    detail = client.get(f"/api/agent/runs/{runs[0]['run_id']}").json()
+    assert detail["result"]["metrics"]["sharpe"] == 0.9
+    assert client.get("/api/agent/runs/nope").status_code == 404
+
+
+def test_a_configured_key_gates_every_agent_route(client, app, scripted) -> None:
+    app.state.api_key = "secret"
+    app.state.agent_model = scripted(text="hello")
+    assert client.get("/api/agent/tools").status_code == 401
+    sid = _new_session_auth(client)
+    r = client.post(
+        f"/api/agent/sessions/{sid}/messages",
+        json={"text": "hi"},
+        headers={"x-api-key": "secret"},
+    )
+    assert r.status_code == 200
+
+
+def _new_session_auth(client: TestClient) -> str:
+    r = client.post("/api/agent/sessions", json={}, headers={"x-api-key": "secret"})
+    return r.json()["session_id"]
+
+
+def test_the_real_app_mounts_the_agent_router(tmp_path, monkeypatch) -> None:
+    from tradex_interfaces.fastapi_app import create_app
+
+    client = TestClient(create_app(session=None))
+    assert client.get("/api/agent/tools").status_code == 200
