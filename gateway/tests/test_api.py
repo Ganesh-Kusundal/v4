@@ -520,3 +520,34 @@ def test_non_ascii_api_key_is_401_not_500():
     with TestClient(app, raise_server_exceptions=False) as client:
         r = client.get("/v1/metrics", headers={"X-API-Key": "é".encode("latin-1")})
     assert r.status_code == 401
+
+
+def test_news_route_dedupes_and_fails_over_past_broker_without_news():
+    from tradex_domain.value_objects import InstrumentId
+
+    app, _, upstox = _app()  # dhan is primary and has no get_news
+    tcs, hdfc = (InstrumentId.equity("NSE", s) for s in ("TCS", "HDFCBANK"))
+    upstox.get_news = lambda **kw: [
+        {"article_link": "a", "heading": "h", "published_time": 1, "instrument_id": tcs},
+        {"article_link": "a", "heading": "h", "published_time": 1, "instrument_id": hdfc},
+    ]
+    with TestClient(app) as client:
+        body = client.get("/v1/news", params={"instruments": "NSE:TCS, NSE:HDFCBANK"}).json()
+    assert body["broker"] == "upstox"
+    assert len(body["items"]) == 1
+    assert set(body["items"][0]["instruments"]) == {"NSE:TCS", "NSE:HDFCBANK"}
+
+
+def test_news_route_requires_instruments():
+    app, _, _ = _app()
+    with TestClient(app) as client:
+        assert client.get("/v1/news").status_code == 400
+        assert client.get("/v1/news", params={"instruments": " , "}).status_code == 400
+
+
+def test_news_route_unsupported_when_no_broker_has_news():
+    app, _, _ = _app()
+    with TestClient(app) as client:
+        resp = client.get("/v1/news", params={"instruments": "NSE:TCS"})
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "capability_not_supported"

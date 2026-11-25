@@ -22,6 +22,7 @@ from tradex_gateway.expired import ExpiredService
 from tradex_gateway.history import HistoryService
 from tradex_gateway.live import LiveHub
 from tradex_gateway.market import ChainService, DepthService, QuoteService
+from tradex_gateway.news import NewsService
 from tradex_gateway.router import MarketDataRouter
 from tradex_gateway.routes import (
     chains,
@@ -31,6 +32,7 @@ from tradex_gateway.routes import (
     history,
     instruments,
     metrics,
+    news,
     quotes,
     stream,
 )
@@ -182,6 +184,7 @@ def create_app(
     app.include_router(metrics.router)
     app.include_router(stream.router)
     app.include_router(expired.router)
+    app.include_router(news.router)
 
     return app
 
@@ -205,6 +208,7 @@ def _wire(app: FastAPI) -> None:
     app.state.depth = DepthService(directory, router, live_depth=hub.latest_depth)
     app.state.chains = ChainService(directory, router, quotes)
     app.state.expired = ExpiredService(directory, router)
+    app.state.news = NewsService(directory, router)
     app.state.hub = hub
 
 
