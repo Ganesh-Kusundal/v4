@@ -324,20 +324,33 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
 
     def get_news(
         self,
-        category: str,
+        category: str = "instrument_keys",
         instrument_keys: list[str] | None = None,
         page_number: int | None = None,
         page_size: int | None = None,
+        instruments: Iterable[Instrument] | None = None,
     ) -> list[dict[str, object]]:
+        """News items; ``instruments`` are mapped to provider keys, and each
+        item gains ``instrument_id`` (canonical) when its key is registered."""
         require_capability(self.capabilities, "supports_news")
-        return list(
-            self._require().get_news(
-                category,
-                instrument_keys=instrument_keys,
-                page_number=page_number,
-                page_size=page_size,
-            )
+        if instruments is not None:
+            instrument_keys = [
+                provider_key(self._registry, i.instrument_id) for i in instruments
+            ]
+        rows = self._require().get_news(
+            category,
+            instrument_keys=instrument_keys,
+            page_number=page_number,
+            page_size=page_size,
         )
+        out = []
+        for row in rows:
+            item = dict(row)
+            iid = self._registry.resolve(str(item.get("instrument_key", "")))
+            if iid is not None:
+                item["instrument_id"] = iid
+            out.append(item)
+        return out
 
     def get_ohlc(
         self, instruments: Iterable[Instrument], interval: str = "1d"

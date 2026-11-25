@@ -671,6 +671,19 @@ class TestNewsExtras:
         assert len(result) == 1
         assert result[0]["heading"] == "Market update"
 
+    def test_get_news_keeps_instrument_key(self):
+        response = {"data": {
+            "NSE_EQ|INE002A01018": [{"heading": "a"}],
+            "NSE_EQ|INE467B01029": [{"heading": "b"}],
+        }}
+        client, _, _ = _make_client([response])
+        result = client.get_news(
+            "instrument_keys",
+            instrument_keys=["NSE_EQ|INE002A01018", "NSE_EQ|INE467B01029"],
+        )
+        assert {r["instrument_key"] for r in result} == {
+            "NSE_EQ|INE002A01018", "NSE_EQ|INE467B01029"}
+
     def test_get_news_accepts_list_envelope(self):
         response = {"data": [{"heading": "Market update"}]}
         client, _, _ = _make_client([response])

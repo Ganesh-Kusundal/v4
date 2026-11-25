@@ -441,9 +441,10 @@ class MarketDataMixin(Protocol):
         # The unwrapped payload is therefore a dict of key -> item arrays;
         # flatten the arrays into one list. A bare list is accepted too.
         if isinstance(rows, dict):
+            # Keep the grouping key on each item, or the owner is lost.
             return [
-                item
-                for group in rows.values()
+                {**item, "instrument_key": key}
+                for key, group in rows.items()
                 if isinstance(group, list)
                 for item in group
                 if isinstance(item, dict)

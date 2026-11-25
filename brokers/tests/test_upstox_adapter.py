@@ -564,6 +564,19 @@ class TestUpstoxSpecificExtensions:
             "positions", instrument_keys=None, page_number=None, page_size=None
         )
 
+    def test_get_news_maps_instruments_both_ways(self):
+        broker, transport = _make_broker()
+        eq = _equity()
+        key = broker.registry.provider_key(eq.instrument_id)
+        transport.get_news.return_value = [
+            {"heading": "h", "instrument_key": key},
+            {"heading": "other", "instrument_key": "NSE_EQ|UNKNOWN"},
+        ]
+        result = broker.get_news(instruments=[eq])
+        assert transport.get_news.call_args.kwargs["instrument_keys"] == [key]
+        assert result[0]["instrument_id"] == eq.instrument_id
+        assert "instrument_id" not in result[1]
+
 
 class TestExtendedEndpoints:
     """New Upstox V2/V3 endpoints, thin pass-throughs to the client."""
