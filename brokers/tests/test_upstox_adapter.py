@@ -577,6 +577,13 @@ class TestUpstoxSpecificExtensions:
         assert result[0]["instrument_id"] == eq.instrument_id
         assert "instrument_id" not in result[1]
 
+    def test_get_news_warns_when_response_key_is_not_registered(self, caplog):
+        broker, transport = _make_broker()
+        transport.get_news.return_value = [{"heading": "x", "instrument_key": "NSE_EQ|NOPE"}]
+        with caplog.at_level("WARNING"):
+            broker.get_news(instruments=[_equity()])
+        assert "NSE_EQ|NOPE" in caplog.text
+
 
 class TestExtendedEndpoints:
     """New Upstox V2/V3 endpoints, thin pass-throughs to the client."""

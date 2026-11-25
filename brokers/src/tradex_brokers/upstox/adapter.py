@@ -349,6 +349,9 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             iid = self._registry.resolve(str(item.get("instrument_key", "")))
             if iid is not None:
                 item["instrument_id"] = iid
+            elif instrument_keys:
+                # An unmapped key means the response keys differ from the request's.
+                log.warning("news key %r not in registry", item.get("instrument_key"))
             out.append(item)
         return out
 

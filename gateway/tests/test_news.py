@@ -85,3 +85,9 @@ def test_unknown_instrument_is_not_found_even_when_upstox_is_tried_before_dhan()
     )
     with pytest.raises(InstrumentNotFound):
         service.news(["NSE:NOSUCH"], broker="upstox")  # upstox first, dhan last
+
+
+def test_item_with_neither_link_nor_heading_is_dropped_not_merged():
+    rows = [{"published_time": 1}, {"published_time": 2}, _item("a", 3, "TCS")]
+    items = _service(_broker(rows)).news(["NSE:TCS"])["items"]
+    assert [i["article_link"] for i in items] == ["a"]

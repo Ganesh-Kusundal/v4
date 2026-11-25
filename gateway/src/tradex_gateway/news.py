@@ -61,7 +61,10 @@ class NewsService:
         owners: dict[str, set[str]] = {}
         for row in rows:
             # Without a link two distinct stories would collapse; fall back to the heading.
-            ident = str(row.get("article_link") or row.get("heading"))
+            ident = row.get("article_link") or row.get("heading")
+            if not ident:
+                continue  # nothing to show or dedupe on
+            ident = str(ident)
             articles.setdefault(ident, {k: v for k, v in row.items() if k not in _INTERNAL})
             owners.setdefault(ident, set())
             if row.get("instrument_id") is not None:
