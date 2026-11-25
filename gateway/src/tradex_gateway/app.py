@@ -146,10 +146,10 @@ def create_app(
             {
                 "error": {
                     "code": "invalid_request",
-                    # loc + msg only: str(exc) embeds the caller's raw input values.
+                    # loc + msg only: str(exc) and each error's 'input' carry raw caller values.
                     "message": "; ".join(
                         f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
-                        for e in exc.errors(include_input=False)  # type: ignore[call-arg]
+                        for e in exc.errors()
                     ),
                     "broker": None,
                     "retryable": False,

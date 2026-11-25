@@ -71,3 +71,17 @@ def test_unknown_instrument_maps_to_not_found():
 def test_broker_without_news_is_capability_unsupported():
     with pytest.raises(CapabilityUnsupported):
         _service(FakeBroker("dhan")).news(["NSE:TCS"])
+
+
+def test_unknown_instrument_is_not_found_even_when_upstox_is_tried_before_dhan():
+    def boom(**kw):
+        raise InstrumentNotFoundError("x")
+
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")  # dhan has no news
+    upstox.get_news = boom
+    runtimes = {b.name: BrokerRuntime(b.name, b) for b in (dhan, upstox)}
+    service = NewsService(
+        InstrumentDirectory(runtimes), MarketDataRouter(gateway_config(), runtimes)
+    )
+    with pytest.raises(InstrumentNotFound):
+        service.news(["NSE:NOSUCH"], broker="upstox")  # upstox first, dhan last

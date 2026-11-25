@@ -551,3 +551,12 @@ def test_news_route_unsupported_when_no_broker_has_news():
         resp = client.get("/v1/news", params={"instruments": "NSE:TCS"})
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "capability_not_supported"
+
+
+def test_news_route_rejects_out_of_range_page_size():
+    app, _, _ = _app()
+    with TestClient(app) as client:
+        for size in (0, -1, 1000):
+            resp = client.get("/v1/news", params={"instruments": "NSE:TCS", "page_size": size})
+            assert resp.status_code == 400
+            assert resp.json()["error"]["code"] == "invalid_request"

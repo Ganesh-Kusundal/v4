@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from tradex_domain.errors import CapabilityNotSupportedError
+from tradex_domain.errors import CapabilityNotSupportedError, InstrumentNotFoundError
 
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.errors import BadRequest
+from tradex_gateway.errors import BadRequest, CapabilityUnsupported, InstrumentNotFound
 from tradex_gateway.router import MarketDataRouter
 
 MAX_INSTRUMENTS = 30  # Upstox /news per-request key limit
@@ -36,13 +36,27 @@ class NewsService:
             raise BadRequest(f"at most {MAX_INSTRUMENTS} instruments per request")
         resolved = [self._directory.resolve(text).instrument for text in instruments]
 
+        unknown = False
+
         def fn(adapter: Any) -> Any:
+            nonlocal unknown
             method = getattr(adapter, "get_news", None)
             if method is None:
                 raise CapabilityNotSupportedError("news is not supported by this broker")
-            return method(instruments=resolved, page_size=page_size)
+            try:
+                return method(instruments=resolved, page_size=page_size)
+            except InstrumentNotFoundError:
+                unknown = True
+                raise
 
-        rows, name = self._router.call("news", fn, preferred=broker)
+        try:
+            rows, name = self._router.call("news", fn, preferred=broker)
+        except CapabilityUnsupported:
+            # The router keeps only the last broker's error; a newsless broker tried
+            # after the one that rejected the symbol must not turn 404 into 422.
+            if unknown:
+                raise InstrumentNotFound("unknown instrument") from None
+            raise
         articles: dict[str, dict[str, Any]] = {}
         owners: dict[str, set[str]] = {}
         for row in rows:
