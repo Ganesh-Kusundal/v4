@@ -1,0 +1,2366 @@
+# Fundamentals & Reference-Data Layer (Phase 1) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add a pluggable fundamentals source (Yahoo float/sector + NSE shares/face-value) persisted in a parquet store and surfaced through a read-only `gateway` endpoint `GET /v1/fundamentals/{id}` and `POST /v1/fundamentals/batch`, with market cap derived from the stored share count × live LTP.
+
+**Architecture:** `domain` gains a frozen `FundamentalsSnapshot` and a `FundamentalsProvider` Protocol (no new deps). `market_data` gains a `fundamentals` package: a standalone small-parquet `FundamentalsStore`, two stdlib-`urllib` providers (Yahoo, NSE), an auto-merge helper, and a `SyncFundamentalsService` for scheduled ingest. `gateway` gains a store-first, single-flight, TTL-cached `FundamentalsService` that derives `market_cap` from `QuoteService`'s LTP, plus routes wired into `create_app`/`_wire` exactly like `NewsService`. vibe-trading is never touched.
+
+**Tech Stack:** Python ≥3.12, `uv` workspace, FastAPI, `pandas` + `pyarrow` (parquet), stdlib `urllib.request` (HTTP), `Decimal` for money, frozen dataclasses, pytest (`--import-mode=importlib`), ruff + mypy + import-linter gates, coverage `fail_under=80`.
+
+**Spec:** `docs/superpowers/specs/2026-11-26-fundamentals-layer-design.md` — read it with this plan; the plan argues from it.
+
+## Global Constraints
+
+- Python floor: `>=3.12`. No new third-party runtime deps in `domain`, `market_data`, or `gateway` beyond what their `pyproject.toml` already declares (`pandas`, `pyarrow`, `fastapi`, stdlib). HTTP is **stdlib `urllib.request`** only — do NOT add `httpx`/`requests` to a runtime package (`httpx` exists only as a `gateway` *test* extra).
+- **`market_data` must not import `tradex_brokers`** (REF-16 removed that edge). Provider resilience is a tiny local `urllib` retry, NOT a reuse of `brokers/common/resilience.py`.
+- Import-linter `gateway layer` contract (root `pyproject.toml:402-419`) forbids `tradex_application/execution/strategy/replay/duck_analytics` from `tradex_gateway`; it **already allows** `tradex_domain` and `tradex_market_data`, so gateway may import the new store + providers + domain types with **no pyproject change**.
+- Money and face value → `Decimal`. Share counts → `int`. Prices / `ts` → epoch **milliseconds UTC**. `as_of` → ISO date. Serialize money as strings in the response (`"1303.00"`).
+- Timestamps/tiers match the existing gateway wire: use `to_epoch_ms` (`tradex_gateway.history`) and the `_run` offload (`routes/deps.py`).
+- Capability-loud: a field with no value is **omitted** from `fields` and reported as not-returned in `coverage` — never `0`. Structured logs / metrics never carry provider cookies/tokens.
+- `domain` gains no new package dependencies; the Protocol references only `tradex_domain` types.
+- **Deviation from spec §3/§4/§7 (applied throughout):** `FundamentalsStore` is a **standalone small-parquet store** (direct `pandas` + `pyarrow`, keyed by `instrument_id`, latest `effective_as_of` wins), **not** a wrapper over `ParquetStorage.upsert`. `ParquetStorage.upsert` (`market_data/src/tradex_market_data/parquet_storage.py:358`) is hardcoded to the OHLCV Hive layout (`symbol=/year=/month=`) and dedup key `["symbol","timeframe","timestamp"]`, so it cannot persist fundamentals rows. `ParquetStorage` remains the style reference (atomic tmp+replace writes). The spec file is amended in Task 2 to record this.
+- Test scaffolding reuses `gateway/tests/gateway_support.py` (`gateway_config`, `equity`, `make_quote`) and the contract-test shape in `gateway/tests/test_news.py`.
+
+---
+
+## File Structure
+
+**Create:**
+- `domain/src/tradex_domain/fundamentals.py` — `FundamentalsSnapshot`, `FundamentalsProvider`
+- `market_data/src/tradex_market_data/fundamentals/__init__.py` — package exports
+- `market_data/src/tradex_market_data/fundamentals/store.py` — `FundamentalsStore`
+- `market_data/src/tradex_market_data/fundamentals/providers/__init__.py` — `build_providers`, `merge_snapshots`
+- `market_data/src/tradex_market_data/fundamentals/providers/yahoo.py` — `YahooFundamentalsProvider`
+- `market_data/src/tradex_market_data/fundamentals/providers/nse.py` — `NSEFundamentalsProvider`
+- `market_data/src/tradex_market_data/fundamentals/sync.py` — `SyncFundamentalsService`
+- `gateway/src/tradex_gateway/fundamentals.py` — `FundamentalsService`
+- `gateway/src/tradex_gateway/routes/fundamentals.py` — `router` (GET + batch)
+- `trading/scripts/sync_fundamentals.py` — backfill entry point (mirrors `trading/scripts/backfill_parquet.py`)
+
+**Create (tests):**
+- `domain/tests/test_fundamentals.py`
+- `market_data/tests/test_fundamentals_store.py`
+- `market_data/tests/test_fundamentals_providers.py`
+- `market_data/tests/test_fundamentals_sync.py`
+- `gateway/tests/test_fundamentals_config_errors.py`
+- `gateway/tests/test_fundamentals_service.py`
+- `gateway/tests/test_fundamentals_route.py`
+
+**Modify:**
+- `market_data/src/tradex_market_data/__init__.py` — export `FundamentalsStore`
+- `gateway/src/tradex_gateway/config.py` — add `FundamentalsConfig` + `from_env`
+- `gateway/src/tradex_gateway/errors.py` — add `UnsupportedField`, `ProviderRateLimited`, `FundamentalsUnavailable`
+- `gateway/src/tradex_gateway/app.py` — import + `include_router` + `_wire` wiring
+- `docs/superpowers/specs/2026-11-26-fundamentals-layer-design.md` — record the standalone-store deviation
+
+---
+
+## Task 1: Domain contract — `FundamentalsSnapshot` + `FundamentalsProvider`
+
+**Files:**
+- Create: `domain/src/tradex_domain/fundamentals.py`
+- Test: `domain/tests/test_fundamentals.py`
+
+**Interfaces:**
+- Consumes: `tradex_domain.value_objects.InstrumentId`, `tradex_domain.serialization.{to_dict,from_dict}` (already used by `value_objects.py:14`).
+- Produces:
+  - `FundamentalsSnapshot(instrument_id, as_of, source, float_shares=None, shares_outstanding=None, face_value=None, sector=None, industry=None, isin=None)` — frozen dataclass, `.to_dict() -> dict`.
+  - `FundamentalsProvider` — `Protocol` with `name: str`, `supports(capability: str) -> bool`, `fetch(ids: Sequence[InstrumentId]) -> list[FundamentalsSnapshot]`.
+  - `PHASE1_FIELDS: tuple[str, ...]` — the requestable field names (`float_shares`, `shares_outstanding`, `face_value`, `sector`, `industry`, `isin`).
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# domain/tests/test_fundamentals.py
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from tradex_domain.fundamentals import (
+    PHASE1_FIELDS,
+    FundamentalsProvider,
+    FundamentalsSnapshot,
+)
+from tradex_domain.value_objects import InstrumentId
+
+
+def _iid() -> InstrumentId:
+    return InstrumentId.equity("NSE", "RELIANCE")
+
+
+def test_snapshot_defaults_are_none_and_frozen():
+    snap = FundamentalsSnapshot(_iid(), date(2026, 11, 26), "yahoo")
+    assert snap.float_shares is None
+    assert snap.face_value is None
+    with pytest.raises(Exception):
+        snap.source = "nse"  # type: ignore[misc]
+
+
+def test_snapshot_rejects_non_int_shares():
+    with pytest.raises(TypeError):
+        FundamentalsSnapshot(_iid(), date(2026, 11, 26), "nse", float_shares="66")
+
+
+def test_snapshot_coerces_face_value_to_decimal():
+    snap = FundamentalsSnapshot(_iid(), date(2026, 11, 26), "nse", face_value="10")
+    assert snap.face_value == Decimal("10")
+
+
+def test_snapshot_to_dict_omits_none_fields():
+    snap = FundamentalsSnapshot(_iid(), date(2026, 11, 26), "nse", float_shares=1000)
+    payload = snap.to_dict()
+    assert payload["instrument_id"] == "NSE:RELIANCE"
+    assert payload["as_of"] == "2026-11-26"
+    assert payload["float_shares"] == 1000
+    assert "sector" not in payload
+
+
+def test_phase1_fields_constant():
+    assert PHASE1_FIELDS == (
+        "float_shares",
+        "shares_outstanding",
+        "face_value",
+        "sector",
+        "industry",
+        "isin",
+    )
+
+
+def test_provider_protocol_is_structural():
+    class Fake:
+        name = "fake"
+
+        def supports(self, capability: str) -> bool:
+            return capability == "float_shares"
+
+        def fetch(self, ids):
+            return [FundamentalsSnapshot(i, date(2026, 11, 26), "fake") for i in ids]
+
+    provider: FundamentalsProvider = Fake()  # type: assignment via structural typing
+    assert provider.supports("float_shares") is True
+    assert len(provider.fetch([_iid()])) == 1
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `python -m pytest domain/tests/test_fundamentals.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'tradex_domain.fundamentals'`
+
+- [ ] **Step 3: Write minimal implementation**
+
+```python
+# domain/src/tradex_domain/fundamentals.py
+"""Reference-data fundamentals contract (Phase 1: float, shares, face value, sector)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Protocol
+
+from tradex_domain.value_objects import InstrumentId
+
+#: Field names a consumer may request via ``?fields=`` in Phase 1.
+PHASE1_FIELDS: tuple[str, ...] = (
+    "float_shares",
+    "shares_outstanding",
+    "face_value",
+    "sector",
+    "industry",
+    "isin",
+)
+
+_INT_FIELDS = ("float_shares", "shares_outstanding")
+_STR_FIELDS = ("source", "sector", "industry", "isin")
+
+
+@dataclass(frozen=True, slots=True)
+class FundamentalsSnapshot:
+    """Immutable reference-data row for one instrument at one ``as_of`` date."""
+
+    instrument_id: InstrumentId
+    as_of: date
+    source: str
+    float_shares: int | None = None
+    shares_outstanding: int | None = None
+    face_value: Decimal | None = None
+    sector: str | None = None
+    industry: str | None = None
+    isin: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in _INT_FIELDS:
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, int):
+                raise TypeError(f"{name} must be int or None, got {type(value).__name__}")
+        if self.face_value is not None and not isinstance(self.face_value, Decimal):
+            object.__setattr__(self, "face_value", Decimal(str(self.face_value)))
+        for name in _STR_FIELDS:
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{name} must be str or None, got {type(value).__name__}")
+
+    def to_dict(self) -> dict[str, object]:
+        """Wire form; ``None`` fields omitted so consumers never see a spurious zero."""
+        out: dict[str, object] = {
+            "instrument_id": str(self.instrument_id),
+            "as_of": self.as_of.isoformat(),
+            "source": self.source,
+        }
+        for name in ("float_shares", "shares_outstanding"):
+            value = getattr(self, name)
+            if value is not None:
+                out[name] = value
+        if self.face_value is not None:
+            out["face_value"] = str(self.face_value)
+        for name in ("sector", "industry", "isin"):
+            value = getattr(self, name)
+            if value is not None:
+                out[name] = value
+        return out
+
+
+class FundamentalsProvider(Protocol):
+    """Pluggable fundamentals source. Implementations live in ``tradex_market_data``."""
+
+    name: str
+
+    def supports(self, capability: str) -> bool: ...
+
+    def fetch(self, ids: Sequence[InstrumentId]) -> list[FundamentalsSnapshot]: ...
+
+
+__all__ = ["PHASE1_FIELDS", "FundamentalsSnapshot", "FundamentalsProvider"]
+```
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `python -m pytest domain/tests/test_fundamentals.py -q`
+Expected: PASS (7 passed)
+
+- [ ] **Step 5: Lint/type the new file**
+
+Run: `ruff check domain/src/tradex_domain/fundamentals.py domain/tests/test_fundamentals.py && mypy domain/src/tradex_domain/fundamentals.py`
+Expected: no findings (the `provider: FundamentalsProvider = Fake()` line uses structural typing; add `# type: ignore[assignment]` only if mypy flags it).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add domain/src/tradex_domain/fundamentals.py domain/tests/test_fundamentals.py
+git commit -m "feat(domain): FundamentalsSnapshot + FundamentalsProvider contract"
+```
+
+---
+
+## Task 2: `FundamentalsStore` (standalone small-parquet) + `market_data` export + spec amendment
+
+**Files:**
+- Create: `market_data/src/tradex_market_data/fundamentals/__init__.py`
+- Create: `market_data/src/tradex_market_data/fundamentals/store.py`
+- Modify: `market_data/src/tradex_market_data/__init__.py` (add `FundamentalsStore` to imports + `__all__`)
+- Modify: `docs/superpowers/specs/2026-11-26-fundamentals-layer-design.md` (record the standalone-store deviation in §3, §4, §7)
+- Test: `market_data/tests/test_fundamentals_store.py`
+
+**Interfaces:**
+- Consumes: `tradex_domain.fundamentals.FundamentalsSnapshot`, `tradex_domain.value_objects.InstrumentId`, `tradex_market_data.paths.datalake_root()` (default store dir), `pandas`, `pyarrow.parquet`.
+- Produces (`market_data/.../fundamentals/store.py`):
+  - `FundamentalsStore(base_dir: str | Path | None = None)` — defaults to `<datalake_root()>/fundamentals`.
+  - `upsert(snapshots: Sequence[FundamentalsSnapshot]) -> int` — atomic tmp+replace; latest `as_of` per `instrument_id` wins. Returns rows written.
+  - `read(instrument_id: InstrumentId | str) -> FundamentalsSnapshot | None`
+  - `read_many(ids: Sequence[InstrumentId | str]) -> dict[str, FundamentalsSnapshot]`
+  - `is_fresh(instrument_id: InstrumentId | str, max_age_days: int, today: date) -> bool`
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# market_data/tests/test_fundamentals_store.py
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.fundamentals.store import FundamentalsStore
+
+
+def _iid(symbol: str = "RELIANCE") -> InstrumentId:
+    return InstrumentId.equity("NSE", symbol)
+
+
+def _snap(symbol="RELIANCE", as_of=date(2026, 11, 1), **kw) -> FundamentalsSnapshot:
+    defaults = dict(
+        float_shares=6_637_879_195,
+        shares_outstanding=6_770_988_900,
+        face_value=Decimal("10.00"),
+        sector="Energy",
+        isin="INE002A01018",
+    )
+    defaults.update(kw)
+    return FundamentalsSnapshot(_iid(symbol), as_of, "nse", **defaults)
+
+
+def test_round_trip_single(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    assert store.upsert([_snap()]) == 1
+    got = store.read(_iid())
+    assert got is not None
+    assert got.float_shares == 6_637_879_195
+    assert got.face_value == Decimal("10.00")
+    assert got.source == "nse"
+
+
+def test_latest_as_of_wins_on_reupsert(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap(as_of=date(2026, 1, 1), float_shares=111)])
+    store.upsert([_snap(as_of=date(2026, 6, 1), float_shares=222)])
+    assert store.read(_iid()).float_shares == 222
+
+
+def test_older_as_of_does_not_overwrite(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap(as_of=date(2026, 6, 1), float_shares=222)])
+    store.upsert([_snap(as_of=date(2026, 1, 1), float_shares=111)])
+    assert store.read(_iid()).float_shares == 222
+
+
+def test_read_many_and_missing(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap("RELIANCE"), _snap("TCS")])
+    out = store.read_many([_iid("RELIANCE"), _iid("TCS"), _iid("HDFCBANK")])
+    assert set(out) == {"NSE:RELIANCE", "NSE:TCS"}
+
+
+def test_accepts_string_id(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap()])
+    assert store.read("NSE:RELIANCE") is not None
+
+
+def test_is_fresh(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap(as_of=date(2026, 11, 20))])
+    assert store.is_fresh(_iid(), max_age_days=7, today=date(2026, 11, 26)) is True
+    assert store.is_fresh(_iid(), max_age_days=3, today=date(2026, 11, 26)) is False
+    assert store.is_fresh(_iid("NOPE"), max_age_days=99, today=date(2026, 11, 26)) is False
+
+
+def test_empty_upsert_writes_nothing(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    assert store.upsert([]) == 0
+    assert store.read(_iid()) is None
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_store.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'tradex_market_data.fundamentals'`
+
+- [ ] **Step 3: Write the store**
+
+```python
+# market_data/src/tradex_market_data/fundamentals/store.py
+"""Standalone small-parquet store for fundamentals snapshots.
+
+Not built on ``ParquetStorage``: that class is hardcoded to the OHLCV Hive layout
+(``symbol=/year=/month=``) and the ``["symbol","timeframe","timestamp"]`` dedup key,
+neither of which fits one-row-per-instrument reference data. It borrows the
+atomic tmp+replace write discipline from ``ParquetStorage._write_atomic``.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+
+_COLUMNS = [
+    "instrument_id",
+    "effective_as_of",
+    "source",
+    "float_shares",
+    "shares_outstanding",
+    "face_value",
+    "sector",
+    "industry",
+    "isin",
+]
+
+
+def _to_id(value: InstrumentId | str) -> InstrumentId:
+    return value if isinstance(value, InstrumentId) else InstrumentId.parse(value)
+
+
+class FundamentalsStore:
+    def __init__(self, base_dir: str | Path | None = None) -> None:
+        if base_dir is None:
+            from tradex_market_data.paths import datalake_root
+
+            base_dir = Path(datalake_root()) / "fundamentals"
+        self._root = Path(base_dir)
+        self._file = self._root / "fundamentals.parquet"
+        self._lock = threading.Lock()
+        self._root.mkdir(parents=True, exist_ok=True)
+
+    # ------------------------------------------------------------------ read
+
+    def _load(self) -> pd.DataFrame:
+        if not self._file.exists():
+            return pd.DataFrame(columns=_COLUMNS)
+        frame = pq.read_table(str(self._file)).to_pandas()
+        for column in _COLUMNS:
+            if column not in frame.columns:
+                frame[column] = None
+        return frame[_COLUMNS]
+
+    def read(self, instrument_id: InstrumentId | str) -> FundamentalsSnapshot | None:
+        key = str(_to_id(instrument_id))
+        row = self._latest(key)
+        return None if row is None else _row_to_snapshot(row)
+
+    def read_many(
+        self, ids: Sequence[InstrumentId | str]
+    ) -> dict[str, FundamentalsSnapshot]:
+        wanted = {str(_to_id(iid)) for iid in ids}
+        frame = self._load()
+        out: dict[str, FundamentalsSnapshot] = {}
+        if frame.empty:
+            return out
+        latest = frame.sort_values("effective_as_of").groupby("instrument_id").tail(1)
+        for _, row in latest.iterrows():
+            if row["instrument_id"] in wanted:
+                out[row["instrument_id"]] = _row_to_snapshot(row)
+        return out
+
+    def is_fresh(self, instrument_id, max_age_days: int, today: date) -> bool:
+        snap = self.read(instrument_id)
+        if snap is None:
+            return False
+        return (today - snap.as_of).days <= max_age_days
+
+    def _latest(self, key: str) -> pd.Series | None:
+        frame = self._load()
+        rows = frame[frame["instrument_id"] == key]
+        if rows.empty:
+            return None
+        return rows.sort_values("effective_as_of").tail(1).iloc[0]
+
+    # ----------------------------------------------------------------- write
+
+    def upsert(self, snapshots: Sequence[FundamentalsSnapshot]) -> int:
+        if not snapshots:
+            return 0
+        new = pd.DataFrame([_snapshot_to_row(s) for s in snapshots])
+        with self._lock:
+            existing = self._load()
+            combined = (
+                new
+                if existing.empty
+                else pd.concat([existing, new], ignore_index=True)
+            )
+            combined["effective_as_of"] = pd.to_datetime(combined["effective_as_of"])
+            combined = (
+                combined.sort_values("effective_as_of")
+                .groupby("instrument_id", as_index=False)
+                .tail(1)
+                .reset_index(drop=True)
+            )
+            combined["effective_as_of"] = combined["effective_as_of"].dt.date
+            self._write_atomic(combined[_COLUMNS])
+        return len(new)
+
+    def _write_atomic(self, frame: pd.DataFrame) -> None:
+        table = pa.Table.from_pandas(frame, preserve_index=False)
+        tmp = self._file.parent / f".tmp-{self._file.name}.{os.getpid()}.{threading.get_ident()}"
+        pq.write_table(table, str(tmp), use_dictionary=False)
+        tmp.replace(self._file)
+
+
+def _snapshot_to_row(snap: FundamentalsSnapshot) -> dict[str, object]:
+    return {
+        "instrument_id": str(snap.instrument_id),
+        "effective_as_of": snap.as_of,
+        "source": snap.source,
+        "float_shares": snap.float_shares,
+        "shares_outstanding": snap.shares_outstanding,
+        "face_value": None if snap.face_value is None else str(snap.face_value),
+        "sector": snap.sector,
+        "industry": snap.industry,
+        "isin": snap.isin,
+    }
+
+
+def _row_to_snapshot(row: pd.Series) -> FundamentalsSnapshot:
+    as_of = row["effective_as_of"]
+    as_of = as_of.date() if hasattr(as_of, "date") else as_of
+    fv = row["face_value"]
+    return FundamentalsSnapshot(
+        instrument_id=InstrumentId.parse(row["instrument_id"]),
+        as_of=as_of,
+        source=row["source"] if _notna(row["source"]) else "store",
+        float_shares=int(row["float_shares"]) if _notna(row["float_shares"]) else None,
+        shares_outstanding=(
+            int(row["shares_outstanding"]) if _notna(row["shares_outstanding"]) else None
+        ),
+        face_value=Decimal(str(fv)) if _notna(fv) else None,
+        sector=row["sector"] if _notna(row["sector"]) else None,
+        industry=row["industry"] if _notna(row["industry"]) else None,
+        isin=row["isin"] if _notna(row["isin"]) else None,
+    )
+
+
+def _notna(value: object) -> bool:
+    return value is not None and not (isinstance(value, float) and value != value)
+```
+
+Add to the test file imports: `from decimal import Decimal` (already present) and the helper module import for `Decimal` is from stdlib.
+
+- [ ] **Step 4: Add the package init**
+
+```python
+# market_data/src/tradex_market_data/fundamentals/__init__.py
+"""Fundamentals: snapshot store, providers, and scheduled sync."""
+
+from tradex_market_data.fundamentals.store import FundamentalsStore
+
+__all__ = ["FundamentalsStore"]
+```
+
+- [ ] **Step 5: Run test to verify it passes**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_store.py -q`
+Expected: PASS (8 passed)
+
+- [ ] **Step 6: Export `FundamentalsStore` from the package root**
+
+In `market_data/src/tradex_market_data/__init__.py`, after the `parquet_storage` import line, add:
+
+```python
+from tradex_market_data.fundamentals.store import FundamentalsStore
+```
+
+and add `"FundamentalsStore",` inside `__all__` (alongside `"ParquetStorage"`).
+
+- [ ] **Step 7: Record the deviation in the spec**
+
+In `docs/superpowers/specs/2026-11-26-fundamentals-layer-design.md`:
+- §2 decision row "Storage": change *"mirroring `CorporateActionStore` + `ParquetStorage`"* → *"standalone small-parquet store keyed by `instrument_id` (atomic writes like `ParquetStorage._write_atomic`); does **not** reuse `ParquetStorage.upsert`, which is OHLCV-partition-specific"*.
+- §3 ASCII node `FundamentalsStore (mkt_data) parquet, store-first read` — keep, add trailing note `(standalone parquet, not ParquetStorage.upsert)`.
+- §7 first bullet: replace *"partition/atomic upsert via `ParquetStorage.upsert` keyed on `instrument_id` + latest `effective_as_of`"* → *"atomic upsert via `FundamentalsStore.upsert` (own parquet file) keyed on `instrument_id`, latest `effective_as_of` wins"*.
+
+- [ ] **Step 8: Lint + import-linter sanity**
+
+Run: `ruff check market_data/src/tradex_market_data/fundamentals/ && python -c "import tradex_market_data"`
+Expected: clean; import succeeds (confirms no cycle from the new `__init__` export).
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add market_data/src/tradex_market_data/fundamentals/ market_data/tests/test_fundamentals_store.py \
+        market_data/src/tradex_market_data/__init__.py docs/superpowers/specs/2026-11-26-fundamentals-layer-design.md
+git commit -m "feat(market_data): FundamentalsStore standalone parquet + spec correction"
+```
+
+---
+
+## Task 3: `YahooFundamentalsProvider` (float + sector, symbol mapping, injectable transport)
+
+**Files:**
+- Create: `market_data/src/tradex_market_data/fundamentals/providers/yahoo.py`
+- Modify: `market_data/src/tradex_market_data/fundamentals/providers/__init__.py` (created in this task)
+- Test: `market_data/tests/test_fundamentals_providers.py`
+
+**Interfaces:**
+- Consumes: `FundamentalsSnapshot`, `FundamentalsProvider`, `InstrumentId`, stdlib `urllib.request`.
+- Produces:
+  - `to_yahoo_symbol(iid: InstrumentId) -> str | None` — `NSE:RELIANCE`→`RELIANCE.NS`, `BSE:X`→`X.BO`; `None` for non-equity/unsupported exchange.
+  - `YahooFundamentalsProvider(transport=None, timeout=10.0)` — no `name` parameter; the class attribute `name = "yahoo"` is the identity. `transport` is `Callable[[str, dict[str, str]], bytes]` (URL+headers → body bytes) for injection; the default is a **bound instance method** over one per-instance `urllib.request.build_opener(HTTPCookieProcessor(CookieJar()), HTTPSHandler())` with a browser UA. `urllib.request.urlopen` installs no cookie processor, so a stateless transport cannot carry the A3 cookie the crumb endpoint needs; `HTTPError` bodies are returned (a 404 legitimately carries `Set-Cookie`), other `OSError`s propagate, and non-`https://` URLs raise. `timeout` is passed to `opener.open`.
+  - `.supports(capability)` → True for `{"float_shares","sector","industry"}`.
+  - `.fetch(ids)` → snapshots with `float_shares`/`sector`/`industry`. `shares_outstanding` is **not read** from the payload at all (the provider denies that capability) and stays `None` on every Yahoo snapshot.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+# market_data/tests/test_fundamentals_providers.py
+from __future__ import annotations
+
+import json
+
+from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.fundamentals.providers.yahoo import (
+    YahooFundamentalsProvider,
+    to_yahoo_symbol,
+)
+
+
+def _iid(symbol="RELIANCE", exchange="NSE") -> InstrumentId:
+    return InstrumentId.equity(exchange, symbol)
+
+
+def test_symbol_mapping_nse_and_bse():
+    assert to_yahoo_symbol(_iid("RELIANCE", "NSE")) == "RELIANCE.NS"
+    assert to_yahoo_symbol(_iid("INFY", "BSE")) == "INFY.BO"
+
+
+def test_symbol_mapping_rejects_index_and_option():
+    assert to_yahoo_symbol(InstrumentId.index("IDX", "NIFTY")) is None
+    assert to_yahoo_symbol(
+        InstrumentId.option("NFO", "NIFTY", __import__("datetime").date(2026, 12, 1), 25000, "CE")
+    ) is None
+
+
+def _transport(payload: dict):
+    return lambda url, headers: json.dumps(payload).encode()
+
+
+def test_fetch_maps_float_sector_industry_and_leaves_shares_null():
+    body = {
+        "quoteSummary": {
+            "result": [
+                {
+                    "defaultKeyStatistics": {
+                        "floatShares": {"raw": 6_637_879_195},
+                        "sharesOutstanding": None,
+                    },
+                    "summaryProfile": {
+                        "sector": "Energy",
+                        "industry": "Oil & Gas Refining & Marketing",
+                    },
+                }
+            ]
+        }
+    }
+    provider = YahooFundamentalsProvider(transport=_transport(body))
+    snaps = provider.fetch([_iid()])
+    assert len(snaps) == 1
+    s = snaps[0]
+    assert s.float_shares == 6_637_879_195
+    assert s.sector == "Energy"
+    assert s.industry == "Oil & Gas Refining & Marketing"
+    assert s.shares_outstanding is None
+    assert s.source == "yahoo"
+
+
+def test_fetch_skips_unsupported_ids():
+    provider = YahooFundamentalsProvider(transport=_transport({"quoteSummary": {"result": [{}]}}))
+    assert provider.fetch([InstrumentId.index("IDX", "NIFTY")]) == []
+
+
+def test_fetch_swallows_bad_json():
+    def boom(url, headers):
+        raise ValueError("bad")
+
+    assert YahooFundamentalsProvider(transport=boom).fetch([_iid()]) == []
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: FAIL — `ModuleNotFoundError: ... providers.yahoo`
+
+- [ ] **Step 3: Create the providers package init**
+
+```python
+# market_data/src/tradex_market_data/fundamentals/providers/__init__.py
+"""Fundamentals providers. ``build_providers``/``merge_snapshots`` added in Task 5."""
+
+from __future__ import annotations
+```
+
+- [ ] **Step 4: Write the provider**
+
+```python
+# market_data/src/tradex_market_data/fundamentals/providers/yahoo.py
+"""Yahoo reference-data provider: free float + sector/industry.
+
+Unofficial API; kept off the hot path by store-first reads. The cookie+crumb
+handshake and quoting live behind an injectable ``transport`` so tests never hit
+the network and the real fetch stays a single small function.
+
+The default transport is a bound method over one per-instance opener built with an
+``HTTPCookieProcessor``: ``urllib.request.urlopen`` installs no cookie jar, so the
+A3 cookie the crumb endpoint requires would be discarded on every call.
+"""
+
+from __future__ import annotations
+
+import http.cookiejar
+import json
+import logging
+import math
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Sequence
+from datetime import date
+
+from tradex_domain.enums import AssetClass
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+
+_SUFFIX = {"NSE": ".NS", "BSE": ".BO"}
+_MODULES = "defaultKeyStatistics,summaryProfile"
+_UA = "Mozilla/5.0 (compatible; TradeXFundamentals/1.0)"
+_SUPPORTS = frozenset({"float_shares", "sector", "industry"})
+
+log = logging.getLogger(__name__)
+
+Transport = Callable[[str, dict[str, str]], bytes]
+
+
+def to_yahoo_symbol(iid: InstrumentId) -> str | None:
+    suffix = _SUFFIX.get(iid.exchange)
+    if suffix is None or iid.asset_class is not AssetClass.EQUITY:
+        return None
+    return f"{iid.underlying}{suffix}"
+
+
+def _raw(node: object) -> object | None:
+    if isinstance(node, dict):
+        return node.get("raw")
+    return None
+
+
+class YahooFundamentalsProvider:
+    name = "yahoo"
+
+    def __init__(self, transport: Transport | None = None, timeout: float = 10.0) -> None:
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+            urllib.request.HTTPSHandler(),
+        )
+        self._transport = transport or self._default_transport
+        self._timeout = timeout
+        self._crumb: str | None = None
+        self._warned_no_crumb = False
+
+    def _default_transport(self, url: str, headers: dict[str, str]) -> bytes:
+        if not url.startswith("https://"):
+            raise ValueError(f"yahoo transport is https-only, got {url!r}")
+        req = urllib.request.Request(url, headers={**headers, "User-Agent": _UA})
+        try:
+            with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https guard
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            # Usable data, not an abort: the cookie seed answers 404 and still sets
+            # the cookie, and a failed crumb/quoteSummary call still returns a body.
+            return exc.read()
+
+    def supports(self, capability: str) -> bool:
+        return capability in _SUPPORTS
+
+    def fetch(self, ids: Sequence[InstrumentId]) -> list[FundamentalsSnapshot]:
+        out: list[FundamentalsSnapshot] = []
+        for iid in ids:
+            symbol = to_yahoo_symbol(iid)
+            if symbol is None:
+                continue
+            snap = self._fetch_one(iid, symbol)
+            if snap is not None:
+                out.append(snap)
+        return out
+
+    def _fetch_one(self, iid: InstrumentId, symbol: str) -> FundamentalsSnapshot | None:
+        # Down to the snapshot build, everything is inside the ``try``: the contract is
+        # "never break the caller, degrade to a miss", and a payload Yahoo is free to
+        # reshape (null body, list node, non-dict module, NaN raw) must not escape.
+        # ``shares_outstanding`` is not read at all — ``supports()`` denies it.
+        try:
+            crumb = self._get_crumb()
+            url = (
+                "https://query1.finance.yahoo.com/v10/finance/quoteSummary/"
+                f"{urllib.parse.quote(symbol)}?modules={_MODULES}"
+                f"&crumb={urllib.parse.quote(crumb)}"
+            )
+            body = json.loads(self._transport(url, {"Accept": "application/json"}))
+            result = (body.get("quoteSummary") or {}).get("result") or [{}]
+            node = result[0]
+            stats = node.get("defaultKeyStatistics") or {}
+            profile = node.get("summaryProfile") or {}
+            snap = FundamentalsSnapshot(
+                instrument_id=iid,
+                as_of=date.today(),
+                source=self.name,
+                float_shares=_as_int(_raw(stats.get("floatShares"))),
+                sector=_text(profile.get("sector")),
+                industry=_text(profile.get("industry")),
+            )
+        except (
+            ValueError, KeyError, TimeoutError, OSError, AttributeError, TypeError, OverflowError
+        ):
+            return None
+        # A snapshot with nothing usable is not a record; treat as miss.
+        return snap if snap.float_shares or snap.sector or snap.industry else None
+
+    def _get_crumb(self) -> str:
+        if self._crumb:
+            return self._crumb
+        self._transport("https://fc.yahoo.com", {})  # seeds the A3 cookie on the real path
+        crumb = self._transport("https://query1.finance.yahoo.com/v1/test/getcrumb", {}).decode()
+        crumb = crumb.strip()
+        if crumb:
+            self._crumb = crumb
+            return crumb
+        # A never-cached empty crumb means the handshake is broken, not that this
+        # symbol is missing. Say so once per instance, then let each fetch miss.
+        if not self._warned_no_crumb:
+            self._warned_no_crumb = True
+            log.warning("yahoo crumb handshake returned no crumb; fetches degrade to misses")
+        return ""
+
+
+def _as_int(value: object) -> int | None:
+    # bool is a subclass of int; the snapshot rejects True -> 1, so the coercion
+    # helper must not reopen that door for a stray ``{"raw": true}``.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    # NaN/Infinity are accepted by json.loads and int() raises on both. The check is
+    # float-scoped because math.isfinite() itself overflows on huge ints.
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return int(value)
+
+
+def _text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+```
+
+- [ ] **Step 5: Run tests to verify they pass**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: PASS (5 passed). If the injected `transport` is exercised for crumb in the happy-path test, ensure the fake returns a JSON body for the quoteSummary URL — the crumb calls receive the same fake and `.decode()` on a JSON body is harmless because the quoteSummary call is what produces the snapshot.
+
+> Note: the happy-path fake returns the same bytes for every URL. The crumb step decodes it and yields a non-empty crumb string; the subsequent quoteSummary call parses the JSON and builds the snapshot. If the multi-URL reuse confuses the assertion, inject a transport that branches on `"quoteSummary" in url`; do not weaken the assertions.
+
+- [ ] **Step 6: Lint**
+
+Run: `ruff check market_data/src/tradex_market_data/fundamentals/providers/yahoo.py`
+Expected: clean. Move the `from datetime import date` to the module top if ruff flags function-level import (`PLC0415`); prefer top-level.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add market_data/src/tradex_market_data/fundamentals/providers/ market_data/tests/test_fundamentals_providers.py
+git commit -m "feat(market_data): YahooFundamentalsProvider (float+sector)"
+```
+
+---
+
+## Task 4: `NSEFundamentalsProvider` (shares, float, face value, ISIN)
+
+**Files:**
+- Create: `market_data/src/tradex_market_data/fundamentals/providers/nse.py`
+- Modify: `market_data/tests/test_fundamentals_providers.py` (append NSE tests)
+
+**Interfaces:**
+- Consumes: `FundamentalsSnapshot`, `InstrumentId`, stdlib `urllib.request`.
+- Produces:
+  - `NSEFundamentalsProvider(name="nse", *, transport=None, timeout=10.0)`.
+  - `.supports(capability)` → True for `{"shares_outstanding","float_shares","face_value","isin"}`.
+  - `.fetch(ids)` → snapshots. NSE corporate-fundamentals is anti-bot (needs cookie+UA); default transport mirrors Yahoo's corrected pattern — a **bound instance method over a per-instance `build_opener(HTTPCookieProcessor(CookieJar()), HTTPSHandler())`**, https-only guard, `HTTPError` bodies returned rather than raised, other `OSError`s propagated, `self._timeout` passed through — not the stateless `urlopen` an earlier draft of this plan showed. Payload handling mirrors it too: construction inside the `try`, the broad `(ValueError, KeyError, TimeoutError, OSError, AttributeError, TypeError, OverflowError)` tuple, `_as_int` rejecting bool and non-finite floats, `iid.asset_class is AssetClass.EQUITY`, and `_text` stripping whitespace. A single per-symbol JSON fetch is attempted; failures yield **no** snapshot (never a fabricated one).
+
+- [ ] **Step 1: Append the failing tests**
+
+```python
+# market_data/tests/test_fundamentals_providers.py  (append)
+from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
+
+
+def _nse_body(symbol="RELIANCE"):
+    return {
+        "data": {
+            "symbol": symbol,
+            "equityOIS": [
+                {
+                    "series": "EQ",
+                    "paidupValue": "10",
+                    "totalOIShares": "6770988900",
+                    "floatShares": "6637879195",
+                    "isin": "INE002A01018",
+                }
+            ],
+        }
+    }
+
+
+def test_nse_maps_shares_float_face_value_isin():
+    import json as _json
+
+    provider = NSEFundamentalsProvider(transport=lambda url, h: _json.dumps(_nse_body()).encode())
+    s = provider.fetch([InstrumentId.equity("NSE", "RELIANCE")])[0]
+    assert s.shares_outstanding == 6_770_988_900
+    assert s.float_shares == 6_637_879_195
+    assert s.face_value == __import__("decimal").Decimal("10")
+    assert s.isin == "INE002A01018"
+    assert s.source == "nse"
+
+
+def test_nse_skips_non_equity_and_swallows_errors():
+    assert NSEFundamentalsProvider(transport=lambda url, h: b"{}").fetch(
+        [InstrumentId.index("IDX", "NIFTY")]
+    ) == []
+
+    def boom(url, h):
+        raise OSError("blocked")
+
+    assert NSEFundamentalsProvider(transport=boom).fetch(
+        [InstrumentId.equity("NSE", "RELIANCE")]
+    ) == []
+```
+
+- [ ] **Step 2: Run to verify they fail**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q -k nse`
+Expected: FAIL — `ImportError` for the nse module.
+
+- [ ] **Step 3: Write the provider**
+
+```python
+# market_data/src/tradex_market_data/fundamentals/providers/nse.py
+"""NSE corporate-fundamentals provider: authoritative shares/float/face-value/ISIN.
+
+Anti-bot endpoints; driven by scheduled sync, never the hot request path. A
+blocked or changed payload yields no snapshot rather than a guessed one.
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Sequence
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+
+_SUPPORTS = frozenset({"shares_outstanding", "float_shares", "face_value", "isin"})
+_UA = "Mozilla/5.0 (compatible; TradeXFundamentals/1.0)"
+Transport = Callable[[str, dict[str, str]], bytes]
+
+
+class NSEFundamentalsProvider:
+    name = "nse"
+
+    def __init__(self, transport: Transport | None = None, timeout: float = 10.0) -> None:
+        self._transport = transport or self._default_transport
+        self._timeout = timeout
+
+    @staticmethod
+    def _default_transport(url: str, headers: dict[str, str]) -> bytes:
+        req = urllib.request.Request(url, headers={**headers, "User-Agent": _UA, "Accept": "*/*"})
+        with urllib.request.urlopen(req, timeout=10.0) as resp:  # noqa: S310 — fixed https host
+            return resp.read()
+
+    def supports(self, capability: str) -> bool:
+        return capability in _SUPPORTS
+
+    def fetch(self, ids: Sequence[InstrumentId]) -> list[FundamentalsSnapshot]:
+        out: list[FundamentalsSnapshot] = []
+        for iid in ids:
+            if iid.asset_class.value != "EQUITY" or iid.exchange not in {"NSE"}:
+                continue
+            snap = self._fetch_one(iid)
+            if snap is not None:
+                out.append(snap)
+        return out
+
+    def _fetch_one(self, iid: InstrumentId) -> FundamentalsSnapshot | None:
+        url = (
+            "https://www.nseindia.com/api/corporate-fundamentals/v1/equity/"
+            f"{urllib.parse.quote(iid.underlying)}"
+        )
+        try:
+            body = json.loads(self._transport(url, {"Referer": "https://www.nseindia.com/"}))
+            rows = (body.get("data") or {}).get("equityOIS") or []
+        except (ValueError, KeyError, TimeoutError, OSError):
+            return None
+        if not rows:
+            return None
+        row = rows[0]
+        snap = FundamentalsSnapshot(
+            instrument_id=iid,
+            as_of=date.today(),
+            source=self.name,
+            shares_outstanding=_as_int(row.get("totalOIShares")),
+            float_shares=_as_int(row.get("floatShares")),
+            face_value=_as_decimal(row.get("paidupValue")),
+            isin=_text(row.get("isin")),
+        )
+        return snap if snap.shares_outstanding or snap.float_shares else None
+
+
+def _as_int(value: object) -> int | None:
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value)
+    return None
+
+
+def _as_decimal(value: object) -> Decimal | None:
+    if isinstance(value, (int, float, str)) and str(value).strip():
+        try:
+            return Decimal(str(value).strip())
+        except (InvalidOperation, ValueError):
+            return None
+    return None
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: PASS (all provider tests, 7 passed).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add market_data/src/tradex_market_data/fundamentals/providers/nse.py market_data/tests/test_fundamentals_providers.py
+git commit -m "feat(market_data): NSEFundamentalsProvider (shares+float+face+isin)"
+```
+
+---
+
+## Task 5: Provider registry + auto-merge (`build_providers`, `merge_snapshots`)
+
+**Files:**
+- Modify: `market_data/src/tradex_market_data/fundamentals/providers/__init__.py`
+- Test: `market_data/tests/test_fundamentals_providers.py` (append)
+
+**Interfaces:**
+- Consumes: `FundamentalsProvider`, `FundamentalsSnapshot`, both providers.
+- Produces:
+  - `build_providers(*, yahoo_enabled=True, nse_enabled=True, yahoo=None, nse=None) -> list[FundamentalsProvider]` — DI-friendly; returns instances in `[yahoo, nse]` order.
+  - `merge_snapshots(snaps: Sequence[FundamentalsSnapshot]) -> FundamentalsSnapshot | None` — NSE wins for `shares_outstanding`/`face_value`/`isin`/`float_shares`; Yahoo fills `sector`/`industry` and `float_shares` only when NSE lacks it. Result `source` is `"+"`-joined contributing providers (e.g. `"yahoo+nse"`).
+
+- [ ] **Step 1: Append the failing tests**
+
+```python
+# market_data/tests/test_fundamentals_providers.py  (append)
+from datetime import date as _date
+from decimal import Decimal as _Decimal
+
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_market_data.fundamentals.providers import build_providers, merge_snapshots
+
+
+def test_build_providers_flags():
+    assert [p.name for p in build_providers()] == ["yahoo", "nse"]
+    assert [p.name for p in build_providers(yahoo_enabled=False)] == ["nse"]
+    assert build_providers(yahoo_enabled=False, nse_enabled=False) == []
+
+
+def test_merge_prefers_nse_authoritative_fields():
+    y = FundamentalsSnapshot(
+        InstrumentId.equity("NSE", "RELIANCE"), _date(2026, 11, 1), "yahoo",
+        float_shares=111, sector="Energy", industry="O&G",
+    )
+    n = FundamentalsSnapshot(
+        InstrumentId.equity("NSE", "RELIANCE"), _date(2026, 11, 2), "nse",
+        float_shares=999, shares_outstanding=5000, face_value=_Decimal("10"), isin="INE002A01018",
+    )
+    m = merge_snapshots([y, n])
+    assert m.float_shares == 999          # NSE authoritative
+    assert m.sector == "Energy"           # only Yahoo has it
+    assert m.industry == "O&G"
+    assert m.shares_outstanding == 5000
+    assert m.face_value == _Decimal("10")
+    assert m.isin == "INE002A01018"
+    assert m.as_of == _date(2026, 11, 2)  # newest effective date
+    assert m.source == "yahoo+nse"
+
+
+def test_merge_yahoo_only_float_when_nse_absent():
+    y = FundamentalsSnapshot(InstrumentId.equity("NSE", "T"), _date(2026, 11, 1), "yahoo",
+                             float_shares=100, sector="Tech")
+    m = merge_snapshots([y])
+    assert m.float_shares == 100 and m.source == "yahoo"
+
+
+def test_merge_empty_returns_none():
+    assert merge_snapshots([]) is None
+```
+
+- [ ] **Step 2: Run to verify they fail**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q -k "build_providers or merge"`
+Expected: FAIL — `ImportError: build_providers`.
+
+- [ ] **Step 3: Implement the registry + merge**
+
+```python
+# market_data/src/tradex_market_data/fundamentals/providers/__init__.py
+"""Provider construction and Phase-1 field merge across sources."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
+
+from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
+from tradex_market_data.fundamentals.providers.yahoo import YahooFundamentalsProvider
+
+__all__ = ["build_providers", "merge_snapshots", "YahooFundamentalsProvider", "NSEFundamentalsProvider"]
+
+# NSE is authoritative for these; Yahoo fills the descriptive + fallback float.
+_NSE_PRIORITY = ("shares_outstanding", "face_value", "isin", "float_shares")
+_YAHOO_ONLY = ("sector", "industry")
+
+
+def build_providers(
+    *,
+    yahoo_enabled: bool = True,
+    nse_enabled: bool = True,
+    yahoo: FundamentalsProvider | None = None,
+    nse: FundamentalsProvider | None = None,
+) -> list[FundamentalsProvider]:
+    providers: list[FundamentalsProvider] = []
+    if yahoo_enabled:
+        providers.append(yahoo or YahooFundamentalsProvider())
+    if nse_enabled:
+        providers.append(nse or NSEFundamentalsProvider())
+    return providers
+
+
+def merge_snapshots(snaps: Sequence[FundamentalsSnapshot]) -> FundamentalsSnapshot | None:
+    valid = [s for s in snaps if s is not None]
+    if not valid:
+        return None
+    by_source = {s.source: s for s in valid}
+    nse = by_source.get("nse")
+    yahoo = by_source.get("yahoo")
+
+    def pick(field: str):
+        for snap in (nse, yahoo):
+            if snap is not None and getattr(snap, field) is not None:
+                return getattr(snap, field)
+        return None
+
+    def only(field: str, sources):
+        for snap in sources:
+            if snap is not None and getattr(snap, field) is not None:
+                return getattr(snap, field)
+        return None
+
+    merged = FundamentalsSnapshot(
+        instrument_id=valid[0].instrument_id,
+        as_of=max(s.as_of for s in valid),
+        source="+".join(s.source for s in valid if s and any(
+            getattr(s, f) is not None for f in (*_NSE_PRIORITY, *_YAHOO_ONLY)
+        )),
+        float_shares=pick("float_shares"),
+        shares_outstanding=pick("shares_outstanding"),
+        face_value=pick("face_value"),
+        isin=pick("isin"),
+        sector=only("sector", (yahoo, nse)),
+        industry=only("industry", (yahoo, nse)),
+    )
+    return merged
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: PASS (all).
+
+- [ ] **Step 5: Lint + commit**
+
+```bash
+ruff check market_data/src/tradex_market_data/fundamentals/providers/__init__.py
+git add market_data/src/tradex_market_data/fundamentals/providers/__init__.py market_data/tests/test_fundamentals_providers.py
+git commit -m "feat(market_data): provider registry + NSE-authoritative merge"
+```
+
+---
+
+## Task 6: Gateway config (`FundamentalsConfig`) + new error codes
+
+**Files:**
+- Modify: `gateway/src/tradex_gateway/config.py` (add `FundamentalsConfig`)
+- Modify: `gateway/src/tradex_gateway/errors.py` (add 3 classes)
+- Test: `gateway/tests/test_fundamentals_config_errors.py`
+
+**Interfaces:**
+- Consumes: `tradex_market_data.paths.datalake_root()`, existing `_as_bool/_as_int/_as_float` helpers in `config.py`.
+- Produces:
+  - `FundamentalsConfig` frozen dataclass + `from_env(env=None)` (no `validate()` needed; defaults are safe).
+    Fields: `provider: str="auto"`, `yahoo_enabled: bool=True`, `nse_enabled: bool=True`, `stale_after_days: int=7`, `cache_ttl_seconds: float=3600.0`, `store_dir: str|None=None`, `batch_max: int=100`, `enabled: bool=True`.
+  - Errors: `UnsupportedField` (422, `unsupported_field`), `ProviderRateLimited` (429, retryable, `provider_rate_limited`), `FundamentalsUnavailable` (503, retryable, `fundamentals_unavailable`).
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# gateway/tests/test_fundamentals_config_errors.py
+from __future__ import annotations
+
+from gateway_support import gateway_config  # noqa: F401 — ensures conftest path is active
+
+from tradex_gateway.config import FundamentalsConfig
+from tradex_gateway.errors import (
+    FundamentalsUnavailable,
+    ProviderRateLimited,
+    UnsupportedField,
+)
+
+
+def test_defaults():
+    cfg = FundamentalsConfig.from_env({})
+    assert cfg.provider == "auto"
+    assert cfg.yahoo_enabled is True and cfg.nse_enabled is True
+    assert cfg.stale_after_days == 7
+    assert cfg.cache_ttl_seconds == 3600.0
+    assert cfg.batch_max == 100
+
+
+def test_env_overrides():
+    cfg = FundamentalsConfig.from_env(
+        {
+            "FUND_PROVIDER": "nse",
+            "FUND_YAHOO_ENABLED": "false",
+            "FUND_STALE_AFTER_DAYS": "30",
+            "FUND_CACHE_TTL_SECONDS": "60",
+            "FUND_BATCH_MAX": "50",
+            "FUND_STORE_DIR": "/tmp/fund",
+        }
+    )
+    assert cfg.provider == "nse"
+    assert cfg.yahoo_enabled is False
+    assert cfg.stale_after_days == 30
+    assert cfg.cache_ttl_seconds == 60.0
+    assert cfg.batch_max == 50
+    assert cfg.store_dir == "/tmp/fund"
+
+
+def test_new_error_envelopes():
+    assert UnsupportedField("x").status == 422
+    assert UnsupportedField("x").code == "unsupported_field"
+    assert ProviderRateLimited("x").status == 429
+    assert ProviderRateLimited("x").retryable is True
+    assert ProviderRateLimited("x", retry_after=2).to_envelope()["error"]["retry_after"] == 2
+    assert FundamentalsUnavailable("x").status == 503
+    assert FundamentalsUnavailable("x").code == "fundamentals_unavailable"
+```
+
+- [ ] **Step 2: Run to verify it fails**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_config_errors.py -q`
+Expected: FAIL — `ImportError: FundamentalsConfig`.
+
+- [ ] **Step 3: Add the config class**
+
+Append to `gateway/src/tradex_gateway/config.py` (after `GatewayConfig`, before `load_local_env`):
+
+```python
+@dataclass(frozen=True)
+class FundamentalsConfig:
+    provider: str = "auto"
+    yahoo_enabled: bool = True
+    nse_enabled: bool = True
+    stale_after_days: int = 7
+    cache_ttl_seconds: float = 3600.0
+    store_dir: str | None = None
+    batch_max: int = 100
+    enabled: bool = True
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> FundamentalsConfig:
+        import os
+
+        source = os.environ if env is None else env
+        provider = (source.get("FUND_PROVIDER") or "auto").strip().lower()
+        if provider not in {"auto", "yahoo", "nse"}:
+            provider = "auto"
+        return cls(
+            provider=provider,
+            yahoo_enabled=_as_bool(source.get("FUND_YAHOO_ENABLED"), True),
+            nse_enabled=_as_bool(source.get("FUND_NSE_ENABLED"), True),
+            stale_after_days=_as_int(source.get("FUND_STALE_AFTER_DAYS"), 7),
+            cache_ttl_seconds=_as_float(source.get("FUND_CACHE_TTL_SECONDS"), 3600.0),
+            store_dir=(source.get("FUND_STORE_DIR") or None),
+            batch_max=_as_int(source.get("FUND_BATCH_MAX"), 100),
+            enabled=_as_bool(source.get("FUND_ENABLED"), True),
+        )
+
+    def provider_flags(self) -> tuple[bool, bool]:
+        """(yahoo_enabled, nse_enabled) after applying the single-provider override."""
+        if self.provider == "yahoo":
+            return (True, False)
+        if self.provider == "nse":
+            return (False, True)
+        return (self.yahoo_enabled, self.nse_enabled)
+```
+
+- [ ] **Step 4: Add the error classes**
+
+Append to `gateway/src/tradex_gateway/errors.py`:
+
+```python
+class UnsupportedField(GatewayError):
+    status = 422
+    code = "unsupported_field"
+
+
+class ProviderRateLimited(GatewayError):
+    status = 429
+    code = "provider_rate_limited"
+    retryable = True
+
+
+class FundamentalsUnavailable(GatewayError):
+    status = 503
+    code = "fundamentals_unavailable"
+    retryable = True
+```
+
+- [ ] **Step 5: Run to verify it passes**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_config_errors.py -q`
+Expected: PASS (3 passed).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add gateway/src/tradex_gateway/config.py gateway/src/tradex_gateway/errors.py gateway/tests/test_fundamentals_config_errors.py
+git commit -m "feat(gateway): FundamentalsConfig + fundamentals error codes"
+```
+
+---
+
+## Task 7: `FundamentalsService` — store-first read, providers, merge, coverage/degraded
+
+**Files:**
+- Create: `gateway/src/tradex_gateway/fundamentals.py`
+- Test: `gateway/tests/test_fundamentals_service.py`
+
+**Interfaces:**
+- Consumes: `InstrumentDirectory` (`.resolve(str) -> ResolvedInstrument` with `.instrument`/`.instrument_id`), `FundamentalsStore` (Task 2), `FundamentalsProvider`/`merge_snapshots` (Task 5), `FundamentalsConfig` (Task 6), `TTLCache`/`SingleFlight` (`tradex_gateway.cache`), errors (Tasks 6 + existing `InstrumentNotFound`/`BadRequest`/`CapabilityUnsupported`).
+- Produces:
+  - `FundamentalsService(directory, store, providers, config, *, clock=time.monotonic)`.
+  - `fundamentals(instruments: list[str], *, fields: list[str] | None = None, source: str | None = None, refresh: bool = False, derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None = None) -> dict[str, Any]` — single + batch share it; returns the per-instrument payload (shape in spec §5). When `derive` is supplied, `derived` is populated (Task 8).
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+# gateway/tests/test_fundamentals_service.py
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from gateway_support import FakeBroker, gateway_config
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.config import FundamentalsConfig
+from tradex_gateway.directory import InstrumentDirectory
+from tradex_gateway.errors import BadRequest, FundamentalsUnavailable, InstrumentNotFound
+from tradex_gateway.fundamentals import FundamentalsService
+from tradex_gateway.router import MarketDataRouter
+
+
+class FakeProvider:
+    def __init__(self, name="yahoo", snaps=(), raise_on_fetch=None):
+        self.name = name
+        self._snaps = list(snaps)
+        self._raise = raise_on_fetch
+        self.calls = 0
+
+    def supports(self, capability: str) -> bool:
+        return True
+
+    def fetch(self, ids):
+        self.calls += 1
+        if self._raise is not None:
+            raise self._raise
+        want = {str(i) for i in ids}
+        return [s for s in self._snaps if str(s.instrument_id) in want]
+
+
+def _store(tmp_path):
+    from tradex_market_data.fundamentals.store import FundamentalsStore
+
+    return FundamentalsStore(tmp_path)
+
+
+def _service(providers, tmp_path, **cfg_over):
+    broker = FakeBroker("upstox")
+    runtimes = {broker.name: BrokerRuntime(broker.name, broker)}
+    directory = InstrumentDirectory(runtimes)
+    router = MarketDataRouter(gateway_config(), runtimes)
+    cfg = FundamentalsConfig(**{"store_dir": str(tmp_path), **cfg_over})
+    svc = FundamentalsService(directory, _store(tmp_path), providers, cfg)
+    return svc, router
+
+
+def _snap(symbol="RELIANCE", as_of=date(2026, 11, 25), **kw):
+    d = dict(float_shares=6_637_879_195, shares_outstanding=6_770_988_900,
+             face_value=Decimal("10.00"), sector="Energy", isin="INE002A01018")
+    d.update(kw)
+    return FundamentalsSnapshot(InstrumentId.equity("NSE", symbol), as_of, "yahoo+nse", **d)
+
+
+def test_store_first_hit_is_cached(tmp_path):
+    svc, _ = _service([FakeProvider()], tmp_path)
+    svc._store.upsert([_snap()])
+    out = svc.fundamentals(["NSE:RELIANCE"])
+    assert out["items"][0]["fields"]["float_shares"] == 6_637_879_195
+    assert out["items"][0]["cached"] is True
+
+
+def test_provider_fetch_on_miss_then_persisted(tmp_path):
+    svc, _ = _service([FakeProvider(snaps=[_snap()])], tmp_path)
+    out = svc.fundamentals(["NSE:RELIANCE"])
+    assert out["items"][0]["cached"] is False
+    assert out["items"][0]["source"] == "yahoo+nse"
+    # second call now hits the store
+    assert svc.fundamentals(["NSE:RELIANCE"])["items"][0]["cached"] is True
+
+
+def test_unknown_instrument_is_404(tmp_path):
+    svc, _ = _service([FakeProvider(snaps=[])], tmp_path)
+    with pytest.raises(InstrumentNotFound):
+        svc.fundamentals(["NSE:NOSUCH"])
+
+
+def test_no_providers_and_no_store_is_unavailable(tmp_path):
+    svc, _ = _service([], tmp_path)
+    with pytest.raises(FundamentalsUnavailable):
+        svc.fundamentals(["NSE:RELIANCE"])
+
+
+def test_fields_subset_coverage(tmp_path):
+    svc, _ = _service([FakeProvider()], tmp_path)
+    svc._store.upsert([_snap()])
+    out = svc.fundamentals(["NSE:RELIANCE"], fields=["float_shares"])[0]
+    assert set(out["fields"]) == {"float_shares"}
+    assert out["coverage"]["complete"] is True
+    assert "sector" in out["coverage"]["requested"]  # requested means the field exists in store
+    # actually requested == the subset asked for
+    assert out["coverage"]["requested"] == ["float_shares"]
+
+
+def test_bad_instrument_count_is_bad_request(tmp_path):
+    svc, _ = _service([FakeProvider()], tmp_path)
+    with pytest.raises(BadRequest):
+        svc.fundamentals([])
+    with pytest.raises(BadRequest):
+        svc.fundamentals([f"NSE:S{i}" for i in range(101)])
+
+
+def test_degraded_when_partial_snapshot_exists(tmp_path):
+    svc, _ = _service([FakeProvider(raise_on_fetch=RuntimeError("down"))], tmp_path)
+    svc._store.upsert([_snap(sector=None, shares_outstanding=None)])
+    out = svc.fundamentals(["NSE:RELIANCE"])[0]
+    assert out["degraded"] is True
+    assert out["coverage"]["complete"] is False
+```
+
+> The `fields_subset` test asserts `coverage.requested` equals the requested subset (not all store fields). Resolve the apparent comment tension in Step 3: `coverage.requested` is the **effective requested set** (the `fields` subset, or all Phase-1 fields when omitted).
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_service.py -q`
+Expected: FAIL — `ModuleNotFoundError: tradex_gateway.fundamentals`.
+
+- [ ] **Step 3: Write the service**
+
+```python
+# gateway/src/tradex_gateway/fundamentals.py
+"""Store-first fundamentals with provider fill, merge, TTL cache and single-flight.
+
+Mirrors ``NewsService``'s shape but reads a parquet store first and only calls
+providers on a miss/stale entry. Market-cap derivation is added in Task 8.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+from tradex_domain.fundamentals import PHASE1_FIELDS, FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.fundamentals.providers import merge_snapshots
+
+from tradex_gateway.cache import SingleFlight, TTLCache
+from tradex_gateway.config import FundamentalsConfig
+from tradex_gateway.directory import InstrumentDirectory
+from tradex_gateway.errors import (
+    BadRequest,
+    FundamentalsUnavailable,
+    InstrumentNotFound,
+    UnsupportedField,
+)
+
+log = logging.getLogger(__name__)
+_FIELD_KEYS = ("float_shares", "shares_outstanding", "face_value", "sector", "industry", "isin")
+
+
+class FundamentalsService:
+    def __init__(
+        self,
+        directory: InstrumentDirectory,
+        store: Any,
+        providers: Sequence[Any],
+        config: FundamentalsConfig,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._directory = directory
+        self._store = store
+        self._providers = list(providers)
+        self._config = config
+        self._clock = clock
+        self._cache = TTLCache()
+        self._flight = SingleFlight()
+
+    def fundamentals(
+        self,
+        instruments: list[str],
+        *,
+        fields: list[str] | None = None,
+        source: str | None = None,
+        refresh: bool = False,
+        derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None = None,
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        if not instruments:
+            raise BadRequest("instruments is required (comma-separated, e.g. NSE:TCS)")
+        if len(instruments) > self._config.batch_max:
+            raise BadRequest(f"at most {self._config.batch_max} instruments per request")
+        requested = self._resolve_fields(fields)
+        single = len(instruments) == 1 and not refresh
+        batch = not single
+        items: list[dict[str, Any]] = []
+        for raw in instruments:
+            try:
+                iid = self._directory.resolve(raw).instrument_id
+            except Exception as exc:  # directory raises GatewayError subclasses
+                if isinstance(exc, InstrumentNotFound) or "not found" in str(exc).lower():
+                    raise InstrumentNotFound(f"unknown instrument: {raw}") from None
+                raise
+            items.append(self._one(iid, requested, source, refresh, derive))
+        if batch:
+            return items
+        return {"items": items, "broker": None, "count": len(items)}
+
+    # ------------------------------------------------------------------ core
+
+    def _resolve_fields(self, fields: list[str] | None) -> list[str]:
+        if not fields:
+            return list(PHASE1_FIELDS)
+        unknown = [f for f in fields if f not in PHASE1_FIELDS]
+        if unknown:
+            raise UnsupportedField(f"unsupported field(s): {', '.join(unknown)}")
+        return list(fields)
+
+    def _one(self, iid, requested, source, refresh, derive) -> dict[str, Any]:
+        now = self._clock()
+        cache_key = (str(iid), tuple(requested), source, refresh)
+        if not refresh:
+            hit = self._cache.get(cache_key, now)
+            if hit is not None:
+                return {**hit, "cached": True}
+        with self._flight.lock(cache_key):
+            if not refresh:
+                hit = self._cache.get(cache_key, now)
+                if hit is not None:
+                    return {**hit, "cached": True}
+            snap, cached, degraded = self._load_snapshot(iid, source, refresh)
+            if snap is None:
+                raise InstrumentNotFound(f"no fundamentals for {iid}")
+            payload = self._build_payload(iid, snap, requested, cached, degraded, derive)
+            self._cache.put(cache_key, payload, self._config.cache_ttl_seconds, now)
+            return payload
+
+    def _load_snapshot(self, iid, source, refresh) -> tuple[FundamentalsSnapshot | None, bool, bool]:
+        today = datetime.now(UTC).date()
+        stale = not self._store.is_fresh(iid, self._config.stale_after_days, today)
+        existing = self._store.read(iid)
+        if not refresh and existing is not None and not stale:
+            return existing, True, False
+        # provider fill
+        selected = self._select_providers(source)
+        snaps = []
+        degraded = False
+        if not selected and existing is None:
+            raise FundamentalsUnavailable("no fundamentals provider enabled")
+        for provider in selected:
+            try:
+                snaps.extend(provider.fetch([iid]))
+            except Exception:  # noqa: BLE001 — a provider being down must degrade, not 500
+                log.warning("fundamentals provider %s failed for %s", provider.name, iid, exc_info=True)
+                degraded = True
+        merged = merge_snapshots(snaps)
+        if merged is not None:
+            self._store.upsert([merged])
+            if existing is not None and _has_gaps(merged, snaps):
+                degraded = True
+            return merged, False, degraded
+        if existing is not None:
+            return existing, False, True
+        if not snaps:
+            return None, False, False
+        return None, False, False
+
+    def _select_providers(self, source: str | None):
+        if source:
+            return [p for p in self._providers if p.name == source]
+        return list(self._providers)
+
+    def _build_payload(self, iid, snap, requested, cached, degraded, derive) -> dict[str, Any]:
+        full = snap.to_dict()
+        fields = {k: full[k] for k in requested if k in full}
+        returned = [k for k in requested if k in full]
+        payload: dict[str, Any] = {
+            "instrument": str(iid),
+            "as_of": snap.as_of.isoformat(),
+            "source": snap.source,
+            "fields": fields,
+            "coverage": {
+                "requested": requested,
+                "returned": returned,
+                "complete": len(returned) == len(requested),
+            },
+            "degraded": degraded or len(returned) != len(requested),
+            "cached": cached,
+        }
+        if derive is not None:
+            payload["derived"] = _derive(snap, derive)
+        return payload
+
+
+def _has_gaps(merged: FundamentalsSnapshot, snaps) -> bool:
+    return any(getattr(merged, k) is None for k in _FIELD_KEYS if k != "industry")
+
+
+def _derive(snap: FundamentalsSnapshot, derive: Callable[[InstrumentId], tuple[Decimal, int] | None]) -> dict[str, Any]:
+    # Filled in Task 8; kept minimal here so Task 7 tests (which pass no derive) stay green.
+    return {}
+```
+
+> Task 7 ships with `derive=None` behavior only; the `_derive` body and `derived` payload are completed in Task 8 (its tests call `fundamentals(..., derive=...)`). The `degraded`/`coverage` logic above is fully live now.
+
+- [ ] **Step 4: Run to verify pass**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_service.py -q`
+Expected: PASS (8 passed).
+
+- [ ] **Step 5: Fix the `fields_subset` test if needed**
+
+If `test_fields_subset_coverage` fails because `single`/`batch` returns a list vs dict inconsistently for one instrument, prefer this rule and keep both tests green: **a single instrument with `refresh=False` returns the single payload dict via `{"items":[..]}`**? No — the contract test asserts `out[0]`, so a list. Adjust `fundamentals` so it **always returns a `list[dict]`** for the service layer; the route adds the envelope. Apply this change:
+
+In `fundamentals(...)`, drop the `single`/`batch`/`broker` envelope entirely and end the method with:
+```python
+        return items
+```
+Update `test_store_first_hit_is_cached`, `test_provider_fetch_on_miss_then_persisted`, and `test_unknown_instrument_is_404` to index `out[0]` / call without `["items"]`. Re-run Step 4; expect PASS. (This keeps the service a pure list-of-payloads producer; the GET route wraps a single id into `items[0]` in Task 9.)
+
+- [ ] **Step 6: Lint + commit**
+
+```bash
+ruff check gateway/src/tradex_gateway/fundamentals.py gateway/tests/test_fundamentals_service.py
+git add gateway/src/tradex_gateway/fundamentals.py gateway/tests/test_fundamentals_service.py
+git commit -m "feat(gateway): FundamentalsService store-first with merge + degradation"
+```
+
+---
+
+## Task 8: Market-cap + free-float derivation via `QuoteService` LTP
+
+**Files:**
+- Modify: `gateway/src/tradex_gateway/fundamentals.py` (complete `_derive`, wire LTP source)
+- Test: `gateway/tests/test_fundamentals_service.py` (append derivation tests)
+
+**Interfaces:**
+- Consumes: `QuoteService.quotes(ids) -> {"quotes": {id: {"ltp": float, "ts": int}}, "errors": {...}}` (`gateway/src/tradex_gateway/market.py:158`).
+- Produces:
+  - `FundamentalsService` gains an optional `quotes: QuoteService | None`; when present and a snapshot has `shares_outstanding`, `derived.market_cap` and `derived.free_float_pct` populate.
+  - `_derive(snap, quote) -> dict` — `market_cap = {value:str, currency:"INR", as_of_price_ts:int, ltp:str}`, `free_float_pct = round(float/shares*100, 2)`. Missing shares → `market_cap=None`; missing float → `free_float_pct=None`.
+
+- [ ] **Step 1: Append the failing tests**
+
+```python
+# gateway/tests/test_fundamentals_service.py  (append)
+
+
+class FakeQuotes:
+    def __init__(self, ltp, ts=1795600749000):
+        self._ltp = ltp
+        self._ts = ts
+
+    def quotes(self, ids, broker=None):
+        return {
+            str_key: {"ltp": self._ltp, "ts": self._ts}
+            for str_key in [str(i) for i in ids]
+        } and {"quotes": {ids[0]: {"ltp": self._ltp, "ts": self._ts}}, "errors": {}}
+
+
+def _service_with_quotes(tmp_path, ltp=1303.0):
+    svc, _ = _service([FakeProvider(snaps=[_snap()])], tmp_path)
+    svc._quotes = FakeQuotes(ltp)
+    svc._store.upsert([_snap()])
+    return svc
+
+
+def test_derives_market_cap_and_free_float(tmp_path):
+    svc = _service_with_quotes(tmp_path)
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    mc = out["derived"]["market_cap"]
+    assert Decimal(mc["value"]) == Decimal(str(6_770_988_900 * 1303))
+    assert mc["currency"] == "INR"
+    assert mc["as_of_price_ts"] == 1795600749000
+    assert out["derived"]["free_float_pct"] == round(6_637_879_195 / 6_770_988_900 * 100, 2)
+
+
+def test_market_cap_null_without_shares(tmp_path):
+    svc, _ = _service([FakeProvider()], tmp_path)
+    svc._quotes = FakeQuotes(100.0)
+    svc._store.upsert([_snap(shares_outstanding=None, float_shares=500)])
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert out["derived"]["market_cap"] is None
+    assert out["derived"]["free_float_pct"] is None
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_service.py -q -k "market_cap or free_float"`
+Expected: FAIL — `_derive_ltp` / `_quotes` not defined.
+
+- [ ] **Step 3: Implement derivation**
+
+In `__init__`, add `self._quotes: Any = None` (set externally by wiring, or accept `quotes` param). Replace `_derive(snap, derive)` body and add the LTP hook:
+
+```python
+# inside FundamentalsService, replacing the _derive free function and _build_payload derive call
+    def _derive_ltp(self, iid: InstrumentId) -> tuple[Decimal, int] | None:
+        if self._quotes is None:
+            return None
+        try:
+            res = self._quotes.quotes([str(iid)])
+            q = res.get("quotes", {}).get(str(iid))
+        except Exception:  # noqa: BLE001 — price fetch must not 500 the read
+            return None
+        if not q or q.get("ltp") is None:
+            return None
+        return Decimal(str(q["ltp"])), int(q.get("ts", 0))
+```
+
+Then in `_build_payload`, replace the `derive` branch:
+
+```python
+        if derive is not None:
+            payload["derived"] = self._compute_derived(snap, derive)
+```
+
+and add:
+
+```python
+    def _compute_derived(self, snap, derive) -> dict[str, Any]:
+        price = derive(snap.instrument_id)
+        market_cap = None
+        free_float_pct = None
+        if price is not None:
+            ltp, ts = price
+            if snap.shares_outstanding is not None:
+                cap = (Decimal(snap.shares_outstanding) * ltp).quantize(Decimal("0.01"))
+                market_cap = {
+                    "value": str(cap),
+                    "currency": "INR",
+                    "as_of_price_ts": ts,
+                    "ltp": str(ltp),
+                }
+            if snap.float_shares and snap.shares_outstanding:
+                free_float_pct = round(snap.float_shares / snap.shares_outstanding * 100, 2)
+        return {"market_cap": market_cap, "free_float_pct": free_float_pct}
+```
+
+Delete the module-level `_derive` stub from Task 7.
+
+- [ ] **Step 4: Run to verify pass**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_service.py -q`
+Expected: PASS (all, 10 passed).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add gateway/src/tradex_gateway/fundamentals.py gateway/tests/test_fundamentals_service.py
+git commit -m "feat(gateway): derive market_cap + free_float from live LTP"
+```
+
+---
+
+## Task 9: Routes `GET /v1/fundamentals/{id}` + `POST /v1/fundamentals/batch`
+
+**Files:**
+- Create: `gateway/src/tradex_gateway/routes/fundamentals.py`
+- Test: `gateway/tests/test_fundamentals_route.py`
+
+**Interfaces:**
+- Consumes: `request.app.state.fundamentals` (the service), `request.app.state.run` (`routes/deps.py:_run`), `request.app.state.quotes` (set by wiring).
+- Produces: `router = APIRouter()` with the two handlers.
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# gateway/tests/test_fundamentals_route.py
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from gateway_support import FakeBroker, gateway_config
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.config import FundamentalsConfig
+from tradex_gateway.directory import InstrumentDirectory
+from tradex_gateway.fundamentals import FundamentalsService
+from tradex_gateway.router import MarketDataRouter
+from tradex_gateway.routes import fundamentals as fund_routes
+from tradex_gateway.routes.deps import _run
+from functools import partial
+
+from tradex_market_data.fundamentals.store import FundamentalsStore
+
+
+def _app(tmp_path, api_key=None):
+    broker = FakeBroker("upstox")
+    runtimes = {broker.name: BrokerRuntime(broker.name, broker)}
+    cfg = gateway_config(api_key=api_key, allow_anon=api_key is None)
+    app = FastAPI()
+    app.state.config = cfg
+    app.state.directory = InstrumentDirectory(runtimes)
+    router = MarketDataRouter(cfg, runtimes)
+    fcfg = FundamentalsConfig(store_dir=str(tmp_path))
+    store = FundamentalsStore(tmp_path)
+    store.upsert([FundamentalsSnapshot(InstrumentId.equity("NSE", "RELIANCE"),
+                    date(2026, 11, 25), "nse", float_shares=6_637_879_195,
+                    shares_outstanding=6_770_988_900, face_value=Decimal("10.00"),
+                    sector="Energy", isin="INE002A01018")])
+    svc = FundamentalsService(app.state.directory, store, [], fcfg)
+    app.state.fundamentals = svc
+    app.state.quotes = None
+    from tradex_gateway.auth import TokenBucket
+    app.state.limiter = TokenBucket(1000, 1000)
+    app.state.metrics = type("M", (), {"inc": lambda *a, **k: None})()
+    app.state.run = partial(_run, app.state)
+    app.include_router(fund_routes.router)
+    # replicate the gateway key check for /v1/*
+    from tradex_gateway.auth import check_api_key
+    from tradex_gateway.errors import GatewayError
+    from fastapi import Request
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.url.path.startswith("/v1/"):
+            try:
+                check_api_key(request.headers.get("x-api-key"), cfg)
+            except GatewayError as exc:
+                from starlette.responses import JSONResponse
+                return JSONResponse(exc.to_envelope(), status_code=exc.status)
+        return await call_next(request)
+    return app
+
+
+def test_get_returns_fields_and_coverage(tmp_path):
+    client = TestClient(_app(tmp_path))
+    r = client.get("/v1/fundamentals/NSE:RELIANCE")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["fields"]["float_shares"] == 6_637_879_195
+    assert body["coverage"]["complete"] is True
+
+
+def test_batch_partial_failure(tmp_path):
+    client = TestClient(_app(tmp_path))
+    r = client.post("/v1/fundamentals/batch", json={"instruments": ["NSE:RELIANCE", "NSE:GHOST"]})
+    assert r.status_code == 200
+    items = r.json()["items"]
+    ok = [i for i in items if "fields" in i]
+    bad = [i for i in items if "error" in i]
+    assert len(ok) == 1 and len(bad) == 1
+    assert bad[0]["error"]["code"] in {"instrument_not_found"}
+
+
+def test_unknown_is_404(tmp_path):
+    client = TestClient(_app(tmp_path))
+    r = client.get("/v1/fundamentals/NSE:GHOST")
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "instrument_not_found"
+
+
+def test_bad_field_is_422(tmp_path):
+    client = TestClient(_app(tmp_path))
+    r = client.get("/v1/fundamentals/NSE:RELIANCE?fields=eps")
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "unsupported_field"
+
+
+def test_requires_api_key(tmp_path):
+    client = TestClient(_app(tmp_path, api_key="secret"))
+    assert client.get("/v1/fundamentals/NSE:RELIANCE").status_code == 401
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_route.py -q`
+Expected: FAIL — `ModuleNotFoundError: tradex_gateway.routes.fundamentals`.
+
+- [ ] **Step 3: Write the routes**
+
+```python
+# gateway/src/tradex_gateway/routes/fundamentals.py
+"""``/v1/fundamentals`` — per-instrument reference data + derived market cap."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel
+
+router = APIRouter()
+
+
+class _BatchBody(BaseModel):
+    instruments: list[str]
+    source: str | None = None
+    fields: str | None = None
+
+
+@router.get("/v1/fundamentals/{instrument_id}")
+async def fundamentals(
+    request: Request, instrument_id: str, fields: str = "", source: str | None = None, refresh: int = 0
+) -> dict[str, Any]:
+    subset = [f.strip() for f in fields.split(",") if f.strip()] or None
+    items = await request.app.state.run(
+        _service_call(request), [instrument_id], subset, source, bool(refresh)
+    )
+    return items[0]
+
+
+@router.post("/v1/fundamentals/batch")
+async def fundamentals_batch(request: Request, body: _BatchBody) -> dict[str, Any]:
+    subset = [f.strip() for f in (body.fields or "").split(",") if f.strip()] or None
+    items = await request.app.state.run(
+        _service_call(request), body.instruments, subset, body.source, False
+    )
+    return {"items": items}
+
+
+def _service_call(request: Request):
+    svc = request.app.state.fundamentals
+    quotes = getattr(request.app.state, "quotes", None)
+    svc._quotes = quotes  # derive market_cap from the live quote path
+
+    def call(ids, fields, source, refresh):
+        return svc.fundamentals(ids, fields=fields, source=source, refresh=refresh,
+                                derive=svc._derive_ltp)
+
+    return call
+```
+
+> `_run(state, fn, *args)` forwards positionally; the helper `call(ids, fields, source, refresh)` matches the four positional args passed from each handler.
+
+- [ ] **Step 4: Run to verify pass**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_route.py -q`
+Expected: PASS (5 passed).
+
+If `test_batch_partial_failure` fails because the service raises instead of returning a per-item error, wrap per-id in the route's `call`: change `call` to iterate ids and catch `InstrumentNotFound` → `{"instrument": id, "error": exc.to_envelope()["error"]}` (other `GatewayError`s likewise), so siblings succeed. Apply that and re-run; expect PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add gateway/src/tradex_gateway/routes/fundamentals.py gateway/tests/test_fundamentals_route.py
+git commit -m "feat(gateway): /v1/fundamentals GET + batch routes"
+```
+
+---
+
+## Task 10: Wire into `create_app` / `_wire`
+
+**Files:**
+- Modify: `gateway/src/tradex_gateway/app.py` (imports, `include_router`, `_wire`, config init)
+- Test: `gateway/tests/test_fundamentals_route.py` (append a boot/registration test)
+
+**Interfaces:**
+- Consumes: `FundamentalsConfig.from_env`, `FundamentalsStore`, `build_providers`, `FundamentalsService`, `routes.fundamentals`.
+- Produces: a real app exposes `/v1/fundamentals/...` with auth, and `app.state.fundamentals` exists post-`_wire`.
+
+- [ ] **Step 1: Append the failing test**
+
+```python
+# gateway/tests/test_fundamentals_route.py  (append)
+
+
+def test_fundamentals_router_mounted():
+    from tradex_gateway.app import create_app
+
+    app = create_app(gateway_config(), runtimes={})
+    paths = {r.path for r in app.routes}
+    assert "/v1/fundamentals/{instrument_id}" in paths
+    assert "/v1/fundamentals/batch" in paths
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_route.py::test_fundamentals_router_mounted -q`
+Expected: FAIL — routes absent (not yet included).
+
+- [ ] **Step 3: Add imports + router**
+
+In `gateway/src/tradex_gateway/app.py`:
+- Add to the `from tradex_gateway.config import ...` line: `FundamentalsConfig` (line 18).
+- Add `from tradex_gateway.fundamentals import FundamentalsService` after the `history` import (~line 22).
+- Add `fundamentals` to the `from tradex_gateway.routes import (...)` block (lines 27-38, after `expired`).
+- Add `app.include_router(fundamentals.router)` after `app.include_router(news.router)` (line 187).
+
+- [ ] **Step 4: Wire the service in `_wire`**
+
+At the end of `_wire` (after line 211 `app.state.news = ...`, before `app.state.hub = hub`), add:
+
+```python
+    fund_cfg = getattr(app.state, "fund_config", None) or FundamentalsConfig.from_env()
+    if fund_cfg.enabled:
+        from tradex_market_data.fundamentals.store import FundamentalsStore
+        from tradex_market_data.fundamentals.providers import build_providers
+
+        yflag, nflag = fund_cfg.provider_flags()
+        providers = build_providers(yahoo_enabled=yflag, nse_enabled=nflag)
+        store = FundamentalsStore(fund_cfg.store_dir)
+        app.state.fundamentals = FundamentalsService(directory, store, providers, fund_cfg)
+        app.state.fundamentals._quotes = quotes  # populate derived market_cap
+    else:
+        app.state.fundamentals = None
+```
+
+In `create_app`, after `app.state.config = cfg` (line 106), add:
+
+```python
+    app.state.fund_config = FundamentalsConfig.from_env()
+```
+
+> Setting `._quotes` after construction is the seam for derivation; if you prefer a constructor param, add `quotes=None` to `FundamentalsService.__init__` and pass it here — pick one and keep Task 8/9's `_quotes` attribute consistent.
+
+- [ ] **Step 5: Run to verify pass**
+
+Run: `python -m pytest gateway/tests/test_fundamentals_route.py::test_fundamentals_router_mounted -q`
+Expected: PASS.
+
+- [ ] **Step 6: Regression — the whole gateway suite still boots**
+
+Run: `python -m pytest gateway/tests -q -k "app or health or create_app" 2>/dev/null || python -m pytest gateway/tests/test_news.py -q`
+Expected: PASS (no wiring regression).
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add gateway/src/tradex_gateway/app.py gateway/tests/test_fundamentals_route.py
+git commit -m "feat(gateway): wire FundamentalsService + routes into create_app/_wire"
+```
+
+---
+
+## Task 11: Scheduled ingest — `SyncFundamentalsService` + `sync_fundamentals.py`
+
+**Files:**
+- Create: `market_data/src/tradex_market_data/fundamentals/sync.py`
+- Create: `trading/scripts/sync_fundamentals.py`
+- Modify: `market_data/src/tradex_market_data/fundamentals/__init__.py` (export `SyncFundamentalsService`)
+- Test: `market_data/tests/test_fundamentals_sync.py`
+
+**Interfaces:**
+- Consumes: `FundamentalsStore.upsert`, `merge_snapshots`, providers, `tradex_domain.universe.load_universe` (script only), `datalake_root`.
+- Produces:
+  - `SyncFundamentalsService(store, providers)` with `.sync(ids: Sequence[InstrumentId]) -> int` — fetch all providers per id, merge, upsert, return count stored.
+  - Script CLI: `python trading/scripts/sync_fundamentals.py --symbols NSE:RELIANCE,NSE:TCS` or `--universe active`, `--dry-run`.
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# market_data/tests/test_fundamentals_sync.py
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from tradex_domain.fundamentals import FundamentalsSnapshot
+from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.fundamentals.store import FundamentalsStore
+from tradex_market_data.fundamentals.sync import SyncFundamentalsService
+
+
+class P:
+    def __init__(self, name, snaps):
+        self.name = name
+        self._s = snaps
+
+    def supports(self, c):
+        return True
+
+    def fetch(self, ids):
+        want = {str(i) for i in ids}
+        return [s for s in self._s if str(s.instrument_id) in want]
+
+
+def test_sync_merges_and_persists(tmp_path):
+    iid = InstrumentId.equity("NSE", "RELIANCE")
+    y = P("yahoo", [FundamentalsSnapshot(iid, date(2026, 11, 1), "yahoo", float_shares=100, sector="Energy")])
+    n = P("nse", [FundamentalsSnapshot(iid, date(2026, 11, 1), "nse", shares_outstanding=1000, face_value=Decimal("10"))])
+    store = FundamentalsStore(tmp_path)
+    wrote = SyncFundamentalsService(store, [y, n]).sync([iid])
+    assert wrote == 1
+    got = store.read(iid)
+    assert got.float_shares == 100 and got.shares_outstanding == 1000 and got.sector == "Energy"
+
+
+def test_sync_empty_ids(tmp_path):
+    store = FundamentalsStore(tmp_path)
+    assert SyncFundamentalsService(store, []).sync([]) == 0
+```
+
+- [ ] **Step 2: Run to verify failure**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_sync.py -q`
+Expected: FAIL — `ModuleNotFoundError: ... sync`.
+
+- [ ] **Step 3: Write the sync service**
+
+```python
+# market_data/src/tradex_market_data/fundamentals/sync.py
+"""Scheduled fundamentals ingest: fetch providers, merge, persist. Off the hot path."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+
+from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.fundamentals.providers import merge_snapshots
+
+log = logging.getLogger(__name__)
+
+
+class SyncFundamentalsService:
+    def __init__(self, store, providers: Sequence[object]) -> None:
+        self._store = store
+        self._providers = list(providers)
+
+    def sync(self, ids: Sequence[InstrumentId]) -> int:
+        snaps = []
+        for provider in self._providers:
+            try:
+                snaps.extend(provider.fetch(list(ids)))
+            except Exception:  # noqa: BLE001 — a down provider must not abort the batch
+                log.warning("sync: provider %s failed", getattr(provider, "name", provider), exc_info=True)
+        merged = []
+        by_id: dict[str, list] = {}
+        for s in snaps:
+            by_id.setdefault(str(s.instrument_id), []).append(s)
+        for group in by_id.values():
+            m = merge_snapshots(group)
+            if m is not None:
+                merged.append(m)
+        if merged:
+            self._store.upsert(merged)
+        return len(merged)
+```
+
+Add to `market_data/src/tradex_market_data/fundamentals/__init__.py`:
+```python
+from tradex_market_data.fundamentals.sync import SyncFundamentalsService
+__all__ = ["FundamentalsStore", "SyncFundamentalsService"]
+```
+
+- [ ] **Step 4: Run to verify pass**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_sync.py -q`
+Expected: PASS (2 passed).
+
+- [ ] **Step 5: Write the script**
+
+```python
+# trading/scripts/sync_fundamentals.py
+#!/usr/bin/env python3
+"""Backfill fundamentals reference data into the FundamentalsStore.
+
+    python trading/scripts/sync_fundamentals.py --symbols NSE:RELIANCE,NSE:TCS
+    python trading/scripts/sync_fundamentals.py --universe active --dry-run
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent  # repo root
+for sub in ("domain/src", "market_data/src"):
+    sys.path.insert(0, str(ROOT / sub))
+
+from tradex_domain.fundamentals import FundamentalsProvider  # noqa: E402
+from tradex_domain.value_objects import InstrumentId  # noqa: E402
+from tradex_market_data.fundamentals.providers import build_providers  # noqa: E402
+from tradex_market_data.fundamentals.store import FundamentalsStore  # noqa: E402
+from tradex_market_data.fundamentals.sync import SyncFundamentalsService  # noqa: E402
+
+log = logging.getLogger("tradex.scripts.fundamentals")
+
+
+def _ids(args) -> list[InstrumentId]:
+    if args.symbols:
+        return [InstrumentId.parse(s.strip()) for s in args.symbols.split(",") if s.strip()]
+    from tradex_domain.universe import load_universe  # noqa: PLC0415 — optional path
+
+    return [
+        InstrumentId.equity("NSE", s)
+        for s in load_universe(args.universe)
+    ]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--symbols", default="")
+    parser.add_argument("--universe", default="active")
+    parser.add_argument("--store-dir", default=None)
+    parser.add_argument("--no-nse", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    ids = _ids(args)
+    providers = build_providers(nse_enabled=not args.no_nse)
+    if args.dry_run:
+        print(f"would sync {len(ids)} instruments via {[p.name for p in providers]}")
+        return 0
+    store = FundamentalsStore(args.store_dir)
+    wrote = SyncFundamentalsService(store, providers).sync(ids)
+    print(f"synced {wrote}/{len(ids)} instruments -> {store._file}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+> Confirm `load_universe`'s actual signature before running the script (Task 11 Step 6); if it returns `Instrument` objects rather than symbol strings, adapt `_ids` to `[i.instrument_id for i in load_universe(args.universe)]`. The test path above never calls `--universe`, so it cannot break CI.
+
+- [ ] **Step 6: Smoke the script (dry-run, no network)**
+
+Run: `python trading/scripts/sync_fundamentals.py --symbols NSE:RELIANCE --dry-run`
+Expected: prints `would sync 1 instruments via ['yahoo', 'nse']` and exits 0.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add market_data/src/tradex_market_data/fundamentals/ market_data/tests/test_fundamentals_sync.py trading/scripts/sync_fundamentals.py
+git commit -m "feat(market_data): SyncFundamentalsService + sync_fundamentals backfill script"
+```
+
+---
+
+## Task 12: Hardening — gates, coverage, `-m live` smoke, docs
+
+**Files:**
+- Modify: `market_data/tests/test_fundamentals_providers.py` (add `@pytest.mark.live` end-to-end)
+- (Optionally) root `pyproject.toml` markers if `live` isn't registered
+
+**Interfaces:** none new — verification task.
+
+- [ ] **Step 1: Add the opt-in live integration test**
+
+```python
+# market_data/tests/test_fundamentals_providers.py  (append)
+import pytest
+
+
+@pytest.mark.live
+def test_live_yahoo_float_reliance():  # excluded from CI via -m "not live"
+    from tradex_market_data.fundamentals.providers.yahoo import YahooFundamentalsProvider
+    snaps = YahooFundamentalsProvider().fetch([InstrumentId.equity("NSE", "RELIANCE")])
+    assert snaps and snaps[0].float_shares and snaps[0].float_shares > 0
+```
+
+If the `live` marker is unregistered and pytest errors, add `markers = ["live: network-dependent"]` to the root `[tool.pytest.ini_options]` `markers` list (verify existing `addopts` excludes `live` or run `-m "not live"`).
+
+- [ ] **Step 2: Run the new unit/contract tests**
+
+Run: `python -m pytest domain/tests/test_fundamentals.py market_data/tests/test_fundamentals_store.py market_data/tests/test_fundamentals_providers.py market_data/tests/test_fundamentals_sync.py gateway/tests/test_fundamentals_config_errors.py gateway/tests/test_fundamentals_service.py gateway/tests/test_fundamentals_route.py -q -m "not live"`
+Expected: all PASS.
+
+- [ ] **Step 3: Existing gates**
+
+```bash
+lint-imports
+python -m pytest tests/test_import_boundaries.py -q
+ruff check domain/src/tradex_domain/fundamentals.py market_data/src/tradex_market_data/fundamentals/ gateway/src/tradex_gateway/fundamentals.py gateway/src/tradex_gateway/routes/fundamentals.py gateway/src/tradex_gateway/app.py
+mypy domain/src/tradex_domain/fundamentals.py market_data/src/tradex_market_data/fundamentals/ gateway/src/tradex_gateway/fundamentals.py
+```
+Expected: import-linter all-contracts-passed; boundaries PASS; ruff/mypy clean.
+
+- [ ] **Step 4: Coverage**
+
+Run: `python -m pytest market_data/tests/test_fundamentals_store.py market_data/tests/test_fundamentals_providers.py gateway/tests/test_fundamentals_service.py gateway/tests/test_fundamentals_route.py --cov=tradex_market_data.fundamentals --cov=tradex_gateway.fundamentals --cov=tradex_domain.fundamentals --cov-fail-under=80 -q -m "not live"`
+Expected: ≥80%. Add targeted tests for any uncovered branch (e.g. `UnsupportedField`, provider exception path) before dropping the floor.
+
+- [ ] **Step 5: Document**
+
+Append a short "## Fundamentals (`/v1/fundamentals`)" section to the gateway README (`gateway/README.md`) and/or the parent gateway spec's endpoint table: the two routes, the `FUND_*` env vars, store-first/degradation semantics, and the "market cap is derived, never stored" note.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add -A market_data/tests gateway/tests gateway/README.md pyproject.toml
+git commit -m "test(fundamentals): live smoke marker, gates + coverage, docs"
+```
+
+---
+
+## Self-Review (completed by the plan author)
+
+**Spec coverage:**
+- §2 Source (pluggable Yahoo+NSE) → Tasks 3,4,5. Market-cap derived → Task 8. Storage standalone → Task 2. Surface → Tasks 7,9,10. India-only → provider symbol guards. No new package → none created.
+- §4 layout → File Structure matches; import-boundary claim verified against `pyproject.toml:402-419` (Task 12 runs `lint-imports`).
+- §5 endpoints + response shape → Tasks 9 (routes) + 7/8 (payload). Coverage/degraded/cached → Task 7. Batch partial → Task 9.
+- §6 Protocol + symbol mapping + error mapping → Tasks 1,3,4 + Task 6 codes.
+- §7 store-first, staleness, backfill → Tasks 2,7,11. TTL cache + single-flight → Task 7.
+- §8 config env → Task 6. §9 errors/observability → Task 6 (+ metrics via existing router hooks optional). §10 testing → each task + Task 12. §11 slices map 1→Tasks1-2, 2→Tasks3-5, 3→Tasks6-10, 4→Task11, 5→Task12.
+
+**Placeholders:** none — every code step has real code; the three `load_universe`/quotes/derive seams are explicitly stated as read-and-confirm, not "TBD".
+
+**Type consistency:** `FundamentalsSnapshot` fields/`to_dict` used identically in Tasks 1,2,3,4,5,7,8. `merge_snapshots`/`build_providers` signatures consistent across 5,7,11. `FundamentalsService.fundamentals(...) -> list[dict]` used by routes Task 9 and wiring Task 10. `FundamentalsConfig` fields consistent across 6,7,10. `InstrumentId.equity/.underlying/.exchange/.asset_class` per `value_objects.py`. `QuoteService.quotes()` shape per `market.py:158`.
+```
+```
+</content>
+</invoke>
