@@ -7,6 +7,7 @@ so ``FundamentalsService`` (Task 7) builds the list once and tests hand in fakes
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -14,6 +15,8 @@ from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapsho
 
 from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
 from tradex_market_data.fundamentals.providers.yahoo import YahooFundamentalsProvider
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "NSEFundamentalsProvider",
@@ -26,6 +29,7 @@ __all__ = [
 # is the only source for the descriptive pair and the fallback for a float NSE lacked.
 _NSE_FIELDS = ("shares_outstanding", "face_value", "isin", "float_shares")
 _YAHOO_FIELDS = ("sector", "industry")
+_MERGED_FIELDS = _NSE_FIELDS + _YAHOO_FIELDS
 
 
 def build_providers(
@@ -50,8 +54,11 @@ def build_providers(
     return providers
 
 
-def merge_snapshots(snaps: Sequence[FundamentalsSnapshot]) -> FundamentalsSnapshot | None:
+def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> FundamentalsSnapshot | None:
     """Fold one instrument's per-source snapshots into a single Phase-1 row.
+
+    Expects raw per-provider rows for ONE instrument; feeding back a previously
+    merged row (whose ``source`` contains ``"+"``) treats it as an unknown source.
 
     Field by field, the source named above wins, and every other snapshot — of any
     source, including ones this module has never heard of — is the fallback in input
@@ -62,7 +69,7 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot]) -> FundamentalsSnapsh
     among those contributors, so a row that lost every field cannot drag the
     effective date forward. Duplicate snapshots of one source resolve to the newest,
     whole: a stale row's unique value would otherwise be published under a fresher
-    ``as_of`` than it deserves.
+    ``as_of`` than it deserves (the drop is logged at debug when it loses data).
     """
     valid = [s for s in snaps if s is not None]
     if not valid:
@@ -82,8 +89,9 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot]) -> FundamentalsSnapsh
                 if value is None:
                     continue
                 values[field] = value
-                # ``is``, not ``in``: two rows can compare equal and still be the
-                # wrong pair to attribute a contribution to.
+                # Identity, not equality: this only dedupes ``winners`` so each
+                # contributing row is attributed once, and two distinct rows that
+                # happen to compare equal must stay two separate contributors.
                 if not any(snap is done for done in winners):
                     winners.append(snap)
                 break
@@ -130,10 +138,28 @@ def _newest_per_source(valid: Sequence[FundamentalsSnapshot]) -> list[Fundamenta
     Input order (of first appearance) is preserved so ``source`` stays a stable,
     caller-visible ordering rather than an artifact of dict iteration. Same-day
     duplicates keep the earlier-listed row: nothing in the data says which is newer.
+    When the dropped row carried a value the survivor lacks the merge loses real
+    data, so the drop is named in a debug log rather than staying silent.
     """
     newest: dict[str, FundamentalsSnapshot] = {}
     for snap in valid:
         current = newest.get(snap.source)
-        if current is None or snap.as_of > current.as_of:
+        if current is None:
             newest[snap.source] = snap
+            continue
+        kept, dropped = (snap, current) if snap.as_of > current.as_of else (current, snap)
+        lost = [
+            f
+            for f in _MERGED_FIELDS
+            if getattr(dropped, f) is not None and getattr(kept, f) is None
+        ]
+        if lost:
+            log.debug(
+                "merge_snapshots dropped %s snapshot for %s (as_of %s); it uniquely held %s",
+                dropped.source,
+                dropped.instrument_id,
+                dropped.as_of,
+                ",".join(lost),
+            )
+        newest[snap.source] = kept
     return list(newest.values())

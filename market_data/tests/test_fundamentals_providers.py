@@ -649,6 +649,27 @@ def test_merge_prefers_nse_authoritative_fields():
     assert m.source == "yahoo+nse"
 
 
+def test_merge_prefers_yahoo_for_sector_and_industry_even_from_nse():
+    # The descriptive pair is Yahoo's clause of the priority table: an nse row that
+    # happens to carry sector/industry must still lose to the yahoo values, so
+    # flipping the preferred source at ("sector", "industry") has to go red here.
+    n = FundamentalsSnapshot(
+        _iid(),
+        _date(2026, 11, 2),
+        "nse",
+        shares_outstanding=5000,
+        sector="Energy OTC",
+        industry="Diversified",
+    )
+    y = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy", industry="O&G")
+    m = merge_snapshots([n, y])
+    assert m.sector == "Energy"
+    assert m.industry == "O&G"
+    assert m.shares_outstanding == 5000  # nse keeps its own authoritative fields
+    assert m.as_of == _date(2026, 11, 2)
+    assert m.source == "nse+yahoo"  # join follows input order, not field priority
+
+
 def test_merge_yahoo_only_float_when_nse_absent():
     y = FundamentalsSnapshot(
         InstrumentId.equity("NSE", "T"),
@@ -683,7 +704,6 @@ class _FakeProvider:
 def test_build_providers_uses_injected_instances():
     fake = _FakeProvider()
     assert build_providers(yahoo=fake, nse_enabled=False) == [fake]
-    assert build_providers(yahoo=fake, nse_enabled=False)[0] is fake
     # The flag, not the injection, is the switch: a disabled provider stays out even
     # when an instance was handed in.
     assert build_providers(yahoo_enabled=False, yahoo=fake, nse=fake) == [fake]
@@ -715,6 +735,25 @@ def test_merge_unknown_source_does_not_outrank_nse():
     assert m.as_of == _date(2026, 11, 1)  # and its date does not leak via max()
 
 
+def test_merge_unknown_sources_resolve_in_input_order():
+    # Two unknowns both contesting a field the primary rows lack: the first-listed
+    # one wins the field, and the source join still follows input order even though
+    # the second unknown contributed a different field.
+    y = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy")
+    a = FundamentalsSnapshot(
+        _iid(), _date(2026, 11, 2), "broker_a", isin="INE002A01018", float_shares=111
+    )
+    b = FundamentalsSnapshot(
+        _iid(), _date(2026, 11, 3), "broker_b", isin="INE009A01011", industry="Refining"
+    )
+    m = merge_snapshots([y, a, b])
+    assert m.isin == "INE002A01018"  # neither nse nor yahoo carries it; first-listed unknown wins
+    assert m.float_shares == 111
+    assert m.industry == "Refining"  # b loses isin but still contributes, so it joins source
+    assert m.source == "yahoo+broker_a+broker_b"
+    assert m.as_of == _date(2026, 11, 3)
+
+
 # --- merge: duplicate same-source snapshots resolve to the newest -------------
 
 
@@ -732,6 +771,20 @@ def test_merge_duplicate_source_newest_as_of_wins():
     assert m.float_shares is None
     assert m.source == "yahoo+nse"
     assert m.as_of == _date(2026, 11, 2)
+
+
+def test_merge_duplicate_same_source_equal_as_of_keeps_first_listed():
+    # Replacement is strictly-newer (`>`), so with equal as_of the earlier-listed
+    # row survives WHOLE: flipping that to `>=` must go red here.
+    first = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="First")
+    second = FundamentalsSnapshot(
+        _iid(), _date(2026, 11, 1), "yahoo", sector="Second", float_shares=7
+    )
+    m = merge_snapshots([first, second])
+    assert m.sector == "First"
+    assert m.float_shares is None  # the loser is dropped whole, not field by field
+    assert m.source == "yahoo"
+    assert m.as_of == _date(2026, 11, 1)
 
 
 # --- merge: only contributing snapshots set source and as_of ------------------
@@ -754,9 +807,9 @@ def test_merge_all_unusable_returns_none():
 
 def test_merge_filters_none_entries():
     y = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Tech")
-    # The signature promises snapshots, but a caller that stitched together partial
-    # provider results may well hand over Nones; they must not poison the merge.
-    assert merge_snapshots([None, y]).source == "yahoo"  # type: ignore[list-item]
+    # The signature promises snapshots-or-None, so a caller that stitched together
+    # partial provider results may hand over Nones; they must not poison the merge.
+    assert merge_snapshots([None, y]).source == "yahoo"
 
 
 # --- merge: one call, one instrument -----------------------------------------
@@ -765,5 +818,7 @@ def test_merge_filters_none_entries():
 def test_merge_rejects_mixed_instrument_ids():
     a = FundamentalsSnapshot(_iid("RELIANCE"), _date(2026, 11, 1), "yahoo", sector="Energy")
     b = FundamentalsSnapshot(_iid("TATAMOTORS"), _date(2026, 11, 1), "nse", shares_outstanding=1)
-    with pytest.raises(ValueError, match="RELIANCE"):
+    # Pin the whole contract, not one name: the message names both instruments and
+    # says why (a per-instrument call), so "RELIANCE" alone would survive a swap.
+    with pytest.raises(ValueError, match=r"one instrument.*RELIANCE and .*TATAMOTORS"):
         merge_snapshots([a, b])
