@@ -146,6 +146,47 @@ class GatewayConfig:
         }.get(capability, self.brokers[0])
 
 
+@dataclass(frozen=True)
+class FundamentalsConfig:
+    """Reference-data (fundamentals) knobs; every default is safe, so no validate()."""
+
+    provider: str = "auto"
+    yahoo_enabled: bool = True
+    nse_enabled: bool = True
+    stale_after_days: int = 7
+    cache_ttl_seconds: float = 3600.0
+    store_dir: str | None = None
+    batch_max: int = 100
+    enabled: bool = True
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> FundamentalsConfig:
+        import os
+
+        source = os.environ if env is None else env
+        provider = (source.get("FUND_PROVIDER") or "auto").strip().lower()
+        if provider not in {"auto", "yahoo", "nse"}:
+            provider = "auto"
+        return cls(
+            provider=provider,
+            yahoo_enabled=_as_bool(source.get("FUND_YAHOO_ENABLED"), True),
+            nse_enabled=_as_bool(source.get("FUND_NSE_ENABLED"), True),
+            stale_after_days=_as_int(source.get("FUND_STALE_AFTER_DAYS"), 7),
+            cache_ttl_seconds=_as_float(source.get("FUND_CACHE_TTL_SECONDS"), 3600.0),
+            store_dir=(source.get("FUND_STORE_DIR") or None),
+            batch_max=_as_int(source.get("FUND_BATCH_MAX"), 100),
+            enabled=_as_bool(source.get("FUND_ENABLED"), True),
+        )
+
+    def provider_flags(self) -> tuple[bool, bool]:
+        """(yahoo_enabled, nse_enabled) after applying the single-provider override."""
+        if self.provider == "yahoo":
+            return (True, False)
+        if self.provider == "nse":
+            return (False, True)
+        return (self.yahoo_enabled, self.nse_enabled)
+
+
 def load_local_env(path: str | Path = ".env.local") -> tuple[str, ...]:
     """Load a local credential file if it exists; never create or print it."""
     from tradex_config.env import load_env_file

@@ -92,3 +92,20 @@ class FeedUnavailable(GatewayError):
     status = 503
     code = "feed_unavailable"
     retryable = True
+
+
+class UnsupportedField(GatewayError):
+    status = 422
+    code = "unsupported_field"
+
+
+class ProviderRateLimited(GatewayError):
+    status = 429
+    code = "provider_rate_limited"
+    retryable = True
+
+
+class FundamentalsUnavailable(GatewayError):
+    status = 503
+    code = "fundamentals_unavailable"
+    retryable = True
