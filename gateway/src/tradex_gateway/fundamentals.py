@@ -17,9 +17,14 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from tradex_domain.fundamentals import PHASE1_FIELDS, FundamentalsSnapshot
+from tradex_domain.fundamentals import (
+    PHASE1_FIELDS,
+    FundamentalsProvider,
+    FundamentalsSnapshot,
+)
 from tradex_domain.value_objects import InstrumentId
 from tradex_market_data.fundamentals.providers import merge_snapshots
+from tradex_market_data.fundamentals.store import FundamentalsStore
 
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.config import FundamentalsConfig
@@ -40,6 +45,12 @@ log = logging.getLogger(__name__)
 #: else (``TypeError``, ``ValueError`` from a caller bug) must stay loud.
 _PROVIDER_ERRORS: tuple[type[BaseException], ...] = (OSError, http.client.HTTPException)
 
+#: ``?source=`` values that mean "every enabled provider, merged" (design §5).
+#: An omitted parameter, an empty query value and the literal ``auto`` are the same
+#: request; any other name is a provider selector, and a name no provider answers
+#: to selects nothing (the store is still served, and a cold store is unavailable).
+_AUTO_SOURCES: frozenset[str | None] = frozenset({None, "", "auto"})
+
 
 class FundamentalsService:
     """Reads the store, fills from providers, merges, and degrades on partial data."""
@@ -47,15 +58,15 @@ class FundamentalsService:
     def __init__(
         self,
         directory: InstrumentDirectory,
-        store: Any,
-        providers: Sequence[Any],
+        store: FundamentalsStore,
+        providers: Sequence[FundamentalsProvider],
         config: FundamentalsConfig,
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._directory = directory
         self._store = store
-        self._providers = list(providers)
+        self._providers: list[FundamentalsProvider] = list(providers)
         self._config = config
         self._clock = clock
         self._cache = TTLCache()
@@ -137,23 +148,41 @@ class FundamentalsService:
                 hit = self._cache.get(cache_key, now)
                 if hit is not None:
                     return {**hit, "cached": True}
-            snap, cached, degraded = self._load_snapshot(iid, source, refresh)
+            snap, from_store, fill_failed = self._load_snapshot(iid, source, refresh)
             if snap is None:
                 raise InstrumentNotFound(f"no fundamentals for {iid}")
-            payload = self._build_payload(iid, snap, requested, cached, degraded, derive)
+            payload = self._build_payload(iid, snap, requested, from_store, fill_failed, derive)
+            # Pin the answer only when the path that produced it had nothing left to
+            # give. A fresh store read is exactly what the next request would read, and
+            # a clean fill was just persisted, so both are safe to replay for the TTL.
+            # A *degraded fill* is not: it is either a stale fallback or a partial
+            # merge, and caching it would hide both the retried provider and any row the
+            # sync script backfills, until the TTL expires.
+            #
+            # ``from_store`` covers the case where the fill never ran (fresh row, so the
+            # provider was never reached); the gaps ``degraded`` then reports are a
+            # property of the stored row, and replaying them is honest.
+            #
             # Store without the flag, so whatever path a hit took it reads cached=True.
-            self._cache.put(
-                cache_key,
-                {key: value for key, value in payload.items() if key != "cached"},
-                self._config.cache_ttl_seconds,
-                now,
-            )
+            if from_store or not fill_failed:
+                self._cache.put(
+                    cache_key,
+                    {key: value for key, value in payload.items() if key != "cached"},
+                    self._config.cache_ttl_seconds,
+                    now,
+                )
             return payload
 
     def _load_snapshot(
         self, iid: InstrumentId, source: str | None, refresh: bool
     ) -> tuple[FundamentalsSnapshot | None, bool, bool]:
-        """Return (snapshot, served_from_store, provider_fill_failed)."""
+        """Return (snapshot, served_from_store, provider_fill_failed).
+
+        ``served_from_store`` is true only for the early return: a fresh row read
+        straight out of parquet, with no provider consulted. Every other answer came
+        off a fill, so it is either merged provider data (possibly partial, hence
+        ``provider_fill_failed``) or the aged row used as a fallback.
+        """
         existing = self._store.read(iid)
         if not refresh and existing is not None and not self._is_stale(existing):
             return existing, True, False
@@ -161,7 +190,7 @@ class FundamentalsService:
         if not selected and existing is None:
             raise FundamentalsUnavailable("no fundamentals provider enabled")
         snaps: list[FundamentalsSnapshot] = []
-        degraded = False
+        fill_failed = False
         for provider in selected:
             try:
                 snaps.extend(provider.fetch([iid]))
@@ -173,16 +202,16 @@ class FundamentalsService:
                     type(exc).__name__,
                     exc,
                 )
-                degraded = True
+                fill_failed = True
         merged = merge_snapshots(snaps)
         if merged is not None:
             # Persisting the fill is what makes the next request a store read.
             self._store.upsert([merged])
-            return merged, False, degraded
+            return merged, False, fill_failed
         if existing is not None:
             # Nothing fresh arrived; the caller gets the aged row and is told so.
             return existing, False, True
-        return None, False, degraded
+        return None, False, fill_failed
 
     def _is_stale(self, snap: FundamentalsSnapshot) -> bool:
         # Aged out of the accepted window. Computed from the snapshot already in
@@ -190,18 +219,25 @@ class FundamentalsService:
         age_days = (datetime.now(UTC).date() - snap.as_of).days
         return age_days > self._config.stale_after_days
 
-    def _select_providers(self, source: str | None) -> list[Any]:
-        if source:
-            return [provider for provider in self._providers if provider.name == source]
-        return list(self._providers)
+    def _select_providers(self, source: str | None) -> list[FundamentalsProvider]:
+        """Every enabled provider for ``auto`` (design §5), otherwise just the named one.
+
+        ``auto`` is the merge case, not a provider name: Yahoo brings float and
+        sector, NSE brings the authoritative share counts and face value, and only a
+        request that reaches both gets the whole row. A name that matches nothing
+        selects nothing, which still serves a stored row and only fails cold.
+        """
+        if source in _AUTO_SOURCES:
+            return list(self._providers)
+        return [provider for provider in self._providers if provider.name == source]
 
     def _build_payload(
         self,
         iid: InstrumentId,
         snap: FundamentalsSnapshot,
         requested: list[str],
-        cached: bool,
-        degraded: bool,
+        from_store: bool,
+        fill_failed: bool,
         derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
     ) -> dict[str, Any]:
         # ``to_dict`` drops nulls, which is exactly the gap coverage reports on.
@@ -213,13 +249,20 @@ class FundamentalsService:
             "as_of": snap.as_of.isoformat(),
             "source": snap.source,
             "fields": {name: available[name] for name in returned},
+            # ``complete`` reads the request, not the row: every *effectively-requested*
+            # field was returned. A caller who asked for two fields off a row that
+            # carries those two is complete even if the row has other holes, and a
+            # caller who asked for all six gets ``complete=false`` for each hole. That
+            # is what makes design §5's "provider down but a stale snapshot exists →
+            # degraded=true, coverage.complete=false" hold: the aged row is only called
+            # complete when it genuinely carries the whole request.
             "coverage": {
                 "requested": list(requested),
                 "returned": returned,
                 "complete": not incomplete,
             },
-            "degraded": bool(degraded or incomplete),
-            "cached": bool(cached),
+            "degraded": bool(fill_failed or incomplete),
+            "cached": bool(from_store),
         }
         if derive is not None:
             payload["derived"] = _derive(snap, derive)

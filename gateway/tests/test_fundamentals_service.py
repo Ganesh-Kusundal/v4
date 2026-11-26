@@ -168,7 +168,7 @@ def test_directory_not_found_keeps_the_requested_token(tmp_path):
         svc.fundamentals(["NSE:TCS"])
 
 
-@pytest.mark.parametrize("source", [None, "bogus"])
+@pytest.mark.parametrize("source", [None, "auto", "bogus"])
 def test_no_provider_data_and_no_store_entry_is_unavailable(tmp_path, source):
     svc = _service([], _store(tmp_path))
     with pytest.raises(FundamentalsUnavailable, match="no fundamentals provider enabled"):
@@ -195,14 +195,54 @@ def test_source_selects_only_that_provider(tmp_path):
     assert out[0]["source"] == "nse"
 
 
+def test_source_auto_merges_every_provider(tmp_path):
+    """``source=auto`` is the merge case, not a provider name (design §5).
+
+    It has to reach all enabled providers and report the merged source, or the
+    default query fetches nothing on a cold store instead of a full row.
+    """
+    store = _store(tmp_path)  # cold, so only a provider fill can answer
+    yahoo = FakeProvider(
+        "yahoo",
+        snaps=[
+            _snap(
+                source="yahoo",
+                float_shares=None,
+                shares_outstanding=None,
+                face_value=None,
+                isin=None,
+            )
+        ],
+    )
+    nse = FakeProvider(
+        "nse",
+        snaps=[_snap(source="nse", sector=None, industry=None)],
+    )
+    out = _service([yahoo, nse], store).fundamentals(["NSE:RELIANCE"], source="auto")
+    assert yahoo.calls == 1
+    assert nse.calls == 1
+    assert out[0]["source"] == "yahoo+nse"  # the merged row, not one provider's label
+    assert out[0]["fields"]["sector"] == "Energy"  # Yahoo's half of the merge
+    assert out[0]["fields"]["float_shares"] == 6_637_879_195  # NSE's half
+    assert out[0]["coverage"]["complete"] is True
+    assert out[0]["degraded"] is False
+    assert store.read(InstrumentId.equity("NSE", "RELIANCE")) is not None
+
+
 def test_fields_subset_coverage(tmp_path):
     store = _store(tmp_path)
-    store.upsert([_snap()])
+    store.upsert([_snap(sector=None, isin=None)])
     out = _service([FakeProvider()], store).fundamentals(["NSE:RELIANCE"], fields=["float_shares"])
     assert set(out[0]["fields"]) == {"float_shares"}
     assert out[0]["coverage"]["requested"] == ["float_shares"]
     assert out[0]["coverage"]["returned"] == ["float_shares"]
+    # ``complete`` judges the request, not the row: the holes are in fields nobody
+    # asked for, so this answer is complete and not degraded.
     assert out[0]["coverage"]["complete"] is True
+    assert out[0]["degraded"] is False
+    whole = _service([FakeProvider()], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert whole["coverage"]["complete"] is False
+    assert whole["degraded"] is True
 
 
 def test_full_read_requests_every_phase1_field(tmp_path):
@@ -232,13 +272,20 @@ def test_bad_instrument_count_is_bad_request(tmp_path, instruments):
 
 
 def test_degraded_when_store_row_has_gaps(tmp_path):
+    """The default request asks for all six fields, so a hole is an unmet request."""
     store = _store(tmp_path)
     store.upsert([_snap(sector=None, shares_outstanding=None)])
-    out = _service([FakeProvider(raise_on_fetch=OSError("down"))], store).fundamentals(
-        ["NSE:RELIANCE"]
-    )
-    assert out[0]["degraded"] is True
-    assert out[0]["coverage"]["complete"] is False
+    provider = FakeProvider(raise_on_fetch=OSError("down"))
+    out = _service([provider], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert provider.calls == 0  # a fresh row is answered without the network
+    assert out["coverage"]["returned"] == [
+        "float_shares",
+        "face_value",
+        "industry",
+        "isin",
+    ]
+    assert out["degraded"] is True
+    assert out["coverage"]["complete"] is False
 
 
 def test_provider_failure_degrades_and_falls_back_to_the_stale_row(tmp_path):
@@ -249,5 +296,35 @@ def test_provider_failure_degrades_and_falls_back_to_the_stale_row(tmp_path):
     assert provider.calls == 1
     assert out[0]["cached"] is False
     assert out[0]["as_of"] == _Y_STALE.isoformat()
-    assert out[0]["coverage"]["complete"] is True  # every field came from the store
-    assert out[0]["degraded"] is True  # ... but the fill the caller asked for failed
+    assert out[0]["degraded"] is True  # the fill the caller asked for failed
+    # The aged row does carry every requested field, so ``complete`` stays true: the
+    # flag answers "did you get what you asked for", and design §5's
+    # degraded-with-incomplete-coverage pairing is pinned on a row that has a hole
+    # (``test_degraded_fill_fallback_is_not_cached``), not on a whole one.
+    assert out[0]["coverage"]["complete"] is True
+
+
+def test_degraded_fill_fallback_is_not_cached(tmp_path):
+    """A stale fallback must not pin the answer for the whole TTL (design §5).
+
+    The row it reports is the one the sync script is about to replace, so replaying
+    it from cache would hide a backfill until the TTL expired.
+    """
+    store = _store(tmp_path)
+    store.upsert([_snap(as_of=_Y_STALE, sector=None)])  # aged *and* gapped
+    provider = FakeProvider(raise_on_fetch=OSError("connection reset"))
+    svc = _service([provider], store)
+    first = svc.fundamentals(["NSE:RELIANCE"])[0]
+    assert provider.calls == 1
+    assert first["cached"] is False
+    assert first["degraded"] is True
+    assert first["coverage"]["complete"] is False  # the §5 pair, on one answer
+
+    store.upsert([_snap()])  # a backfill lands a complete, fresh row
+    second = svc.fundamentals(["NSE:RELIANCE"])[0]  # no refresh
+    assert provider.calls == 1  # answered from the store, not the network
+    assert second["cached"] is True
+    assert second["as_of"] == _Y_FRESH.isoformat()
+    assert second["fields"]["sector"] == "Energy"
+    assert second["coverage"]["complete"] is True
+    assert second["degraded"] is False
