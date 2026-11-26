@@ -250,3 +250,26 @@ def test_corrupt_parquet_quarantines_and_rebuilds(tmp_path):
     assert metrics.counters["fundamentals_quarantine_total"].calls
     assert store.upsert([_snap("TCS")]) == 1
     assert set(store.read_many([_iid(), _iid("TCS")])) == {"NSE:RELIANCE", "NSE:TCS"}
+
+
+def test_default_root_is_fundamentals_dir_under_the_datalake(tmp_path, monkeypatch):
+    """``root`` is the store's own layout, and a default store round-trips there.
+
+    Pinned because the directory is a contract, not an implementation detail: a
+    writer that re-derived it from ``datalake_root()`` one level up would put a
+    backfill where the default-constructed reader never looks.
+
+    The default is resolved by calling ``paths.datalake_root()`` inside
+    ``__init__``, so patching that module attribute moves it; the
+    ``TRADEX_DATALAKE_ROOT`` env var is read once at import, so setting it here
+    would do nothing.
+    """
+    monkeypatch.setattr("tradex_market_data.paths.datalake_root", lambda: str(tmp_path))
+
+    store = FundamentalsStore(None)
+    assert store.root == tmp_path / "fundamentals"
+    assert FundamentalsStore(tmp_path / "custom").root == tmp_path / "custom"
+
+    assert store.upsert([_snap()]) == 1
+    assert (tmp_path / "fundamentals" / "fundamentals.parquet").exists()
+    assert FundamentalsStore(None).read(_iid()).float_shares == 6_637_879_195

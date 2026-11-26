@@ -3,6 +3,9 @@
 
     python trading/scripts/sync_fundamentals.py --symbols NSE:RELIANCE,NSE:TCS
     python trading/scripts/sync_fundamentals.py --universe nifty50 --dry-run
+
+Without ``--store-dir`` the destination is ``FundamentalsStore``'s own default
+root, printed at the end of the run.
 """
 
 from __future__ import annotations
@@ -23,7 +26,6 @@ from tradex_domain.value_objects import InstrumentId  # noqa: E402
 from tradex_market_data.fundamentals.providers import build_providers  # noqa: E402
 from tradex_market_data.fundamentals.store import FundamentalsStore  # noqa: E402
 from tradex_market_data.fundamentals.sync import SyncFundamentalsService  # noqa: E402
-from tradex_market_data.paths import datalake_root  # noqa: E402
 
 log = logging.getLogger("tradex.scripts.fundamentals")
 
@@ -51,7 +53,12 @@ def main() -> int:
         ),
     )
     parser.add_argument(
-        "--store-dir", default=None, help="FundamentalsStore base dir (default: datalake root)"
+        "--store-dir",
+        default=None,
+        help=(
+            "FundamentalsStore base dir (default: the store's own root, "
+            "<datalake_root>/fundamentals)"
+        ),
     )
     parser.add_argument("--no-nse", action="store_true", help="Skip the NSE provider")
     parser.add_argument(
@@ -64,10 +71,11 @@ def main() -> int:
     if args.dry_run:
         print(f"would sync {len(ids)} instruments via {[p.name for p in providers]}")
         return 0
-    root = args.store_dir or str(datalake_root())
-    store = FundamentalsStore(root)
+    # ``None`` lets the store pick its own default root, so the backfill lands
+    # exactly where the online read path looks; ``root`` is that directory.
+    store = FundamentalsStore(args.store_dir)
     wrote = SyncFundamentalsService(store, providers).sync(ids)
-    print(f"synced {wrote}/{len(ids)} instruments -> {root}")
+    print(f"synced {wrote}/{len(ids)} instruments -> {store.root}")
     return 0
 
 

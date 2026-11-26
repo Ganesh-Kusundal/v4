@@ -142,6 +142,11 @@ class FundamentalsStore:
         self._metrics = metrics
         self._root.mkdir(parents=True, exist_ok=True)
 
+    @property
+    def root(self) -> Path:
+        """Directory holding ``fundamentals.parquet``; datalake ``fundamentals/`` by default."""
+        return self._root
+
     # ------------------------------------------------------------------ read
 
     def _load(self) -> pd.DataFrame:
