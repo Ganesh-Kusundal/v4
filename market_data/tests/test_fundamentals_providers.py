@@ -822,3 +822,117 @@ def test_merge_rejects_mixed_instrument_ids():
     # says why (a per-instrument call), so "RELIANCE" alone would survive a swap.
     with pytest.raises(ValueError, match=r"one instrument.*RELIANCE and .*TATAMOTORS"):
         merge_snapshots([a, b])
+
+
+# --- fix round 2: zero/blank is absent, and yahoo ranks first in the float chain
+#
+# ``_as_int`` passes NSE's ``"0"`` straight through, so a field predicate of merely
+# "is not None" let a zero publish over a real value from the other source. In merge
+# terms a value is absent when it is None, blank, or a number <= 0.
+_YAHOO_RANKED_FIELDS = ("sector", "industry")  # fields whose first-ranked source is yahoo
+
+
+def test_merge_zero_float_from_nse_does_not_mask_yahoo_float():
+    n = FundamentalsSnapshot(
+        _iid(), _date(2026, 11, 2), "nse", float_shares=0, shares_outstanding=5000
+    )
+    y = FundamentalsSnapshot(
+        _iid(), _date(2026, 11, 1), "yahoo", float_shares=123, shares_outstanding=9999
+    )
+    m = merge_snapshots([n, y])
+    assert m.float_shares == 123  # the zero loses instead of winning by rank
+    assert m.shares_outstanding == 5000  # a real NSE number still outranks Yahoo
+    assert m.source == "nse+yahoo"
+    assert m.as_of == _date(2026, 11, 2)
+
+
+@pytest.mark.parametrize(
+    ("field", "poison", "real"),
+    [
+        ("float_shares", 0, 123),
+        ("float_shares", -5, 123),
+        ("shares_outstanding", 0, 4567),
+        ("face_value", _Decimal("0"), _Decimal("10")),
+        ("isin", "", "INE002A01018"),
+        ("isin", "   ", "INE002A01018"),
+        ("sector", "", "Energy"),
+        ("sector", "   ", "Energy"),
+        ("industry", "", "Refining"),
+    ],
+)
+def test_merge_absent_value_never_outranks_a_real_one(field, poison, real):
+    # The poison always sits in the source this field ranks FIRST, so the only thing
+    # that can make the real value win is the absent-value rule, not the ranking.
+    ranked, other = ("yahoo", "nse") if field in _YAHOO_RANKED_FIELDS else ("nse", "yahoo")
+    m = merge_snapshots(
+        [
+            FundamentalsSnapshot(_iid(), _date(2026, 11, 2), ranked, **{field: poison}),
+            FundamentalsSnapshot(_iid(), _date(2026, 11, 1), other, **{field: real}),
+        ]
+    )
+    assert getattr(m, field) == real
+
+
+def test_merge_zero_only_snapshot_is_not_a_record():
+    # Nothing usable survived the absent-value rule, so this is a miss, not a row of
+    # zeros the store would happily publish.
+    assert (
+        merge_snapshots([FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "nse", float_shares=0)])
+        is None
+    )
+
+
+def test_merge_unknown_source_beats_yahoo_on_the_other_nse_fields():
+    # float_shares is the only field with a second ranked source; listing yahoo in any
+    # other chain would flip these three to Yahoo's values.
+    b = FundamentalsSnapshot(
+        _iid(),
+        _date(2026, 11, 1),
+        "broker",
+        shares_outstanding=10,
+        face_value=_Decimal("1"),
+        isin="INE002A01018",
+    )
+    y = FundamentalsSnapshot(
+        _iid(),
+        _date(2026, 11, 2),
+        "yahoo",
+        shares_outstanding=20,
+        face_value=_Decimal("2"),
+        isin="INE009A01011",
+    )
+    m = merge_snapshots([b, y])
+    assert m.shares_outstanding == 10
+    assert m.face_value == _Decimal("1")
+    assert m.isin == "INE002A01018"
+
+
+def test_merge_float_fallback_ranks_yahoo_above_an_earlier_unknown_source():
+    b = FundamentalsSnapshot(
+        _iid(), _date(2026, 11, 3), "broker", float_shares=10, isin="INE002A01018"
+    )
+    y = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", float_shares=20)
+    m = merge_snapshots([b, y])
+    assert m.float_shares == 20  # yahoo is the float fallback, ahead of input order
+    assert m.isin == "INE002A01018"  # the unknown row still fills what yahoo lacks
+    assert m.source == "broker+yahoo"  # the join stays in input order
+    assert m.as_of == _date(2026, 11, 3)
+
+
+def test_merge_zero_only_duplicate_is_not_mourned_as_a_lost_value(caplog):
+    # The stale-drop debug log uses the same absent rule as the merge: a dropped row
+    # whose unique value was a zero cost the merge nothing.
+    stale = FundamentalsSnapshot(_iid(), _date(2026, 10, 1), "yahoo", float_shares=0)
+    fresh = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy")
+    with caplog.at_level(logging.DEBUG):
+        m = merge_snapshots([stale, fresh])
+    assert m.float_shares is None
+    assert not any("uniquely held" in r.getMessage() for r in caplog.records)
+
+
+def test_merge_real_unique_value_of_a_dropped_duplicate_is_still_logged(caplog):
+    stale = FundamentalsSnapshot(_iid(), _date(2026, 10, 1), "yahoo", float_shares=4242)
+    fresh = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy")
+    with caplog.at_level(logging.DEBUG):
+        merge_snapshots([stale, fresh])
+    assert any("uniquely held float_shares" in r.getMessage() for r in caplog.records)
