@@ -77,13 +77,14 @@ this service's config. No broker creds are baked into the image.
 - `GET /v1/fundamentals/{instrument_id}` — query params: `fields` (comma-separated
   subset of float_shares, shares_outstanding, face_value, sector, industry, isin),
   `source` (`auto`/`yahoo`/`nse`, normalized), `refresh` (`1`/`true` bypasses the
-  store short-circuit, so a stale row no longer answers without a provider fill;
-  derived payloads already skip the TTL cache because they price against live LTP).
+  store short-circuit, so a fresh row is refetched instead of replayed — a failed
+  fill still falls back to the stored row, flagged `degraded`; derived payloads
+  already skip the TTL cache because they price against live LTP).
 - `POST /v1/fundamentals/batch` — body `{"instruments": ["NSE:RELIANCE", ...]}`
   (plus the same `fields`/`source`), returns `{"items": [...]}` in input order.
   One bad instrument does not sink its siblings: the failing item carries
   `{"instrument": ..., "error": {...}}` and the response stays HTTP 200. The
-  The whole list must be non-empty and is capped at `FUND_BATCH_MAX`
+  whole list must be non-empty and is capped at `FUND_BATCH_MAX`
   (empty or over-cap → 400 `invalid_request`).
 
 Reads are store-first: a fresh parquet row answers without touching a provider;
