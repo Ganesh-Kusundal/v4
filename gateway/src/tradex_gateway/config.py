@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -32,6 +33,29 @@ def _as_names(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
     if value is None or value.strip() == "":
         return default
     return tuple(part.strip().lower() for part in value.split(",") if part.strip())
+
+
+def _as_positive_int(value: str | None, default: int) -> int:
+    """`_as_int` that degrades instead of raising: unparseable or <= 0 uses the default."""
+    try:
+        parsed = _as_int(value, default)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _as_positive_float(value: str | None, default: float) -> float:
+    """`_as_float` that degrades instead of raising: only a finite number > 0 is accepted.
+
+    ``math.isfinite`` is not incidental: ``FUND_CACHE_TTL_SECONDS="inf"`` (or ``"1e400"``) parses to
+    a positive float that survives a plain ``> 0`` check, and an infinite TTL would make the Task 7
+    provider cache never refetch. ``"nan"`` fails ``> 0`` by accident; both are rejected on purpose.
+    """
+    try:
+        parsed = _as_float(value, default)
+    except ValueError:
+        return default
+    return parsed if math.isfinite(parsed) and parsed > 0 else default
 
 
 @dataclass(frozen=True)
@@ -144,6 +168,54 @@ class GatewayConfig:
             "chain": self.primary_chain,
             "instruments": self.primary_history,
         }.get(capability, self.brokers[0])
+
+
+@dataclass(frozen=True)
+class FundamentalsConfig:
+    """Reference-data (fundamentals) knobs; every default is safe, so no validate().
+
+    Contract: a malformed, blank, non-finite or non-positive env value degrades to the default here
+    and ``from_env`` never raises — the gateway must boot on a typo. An unrecognised ``*_ENABLED``
+    value disables that flag (shared ``_as_bool`` semantics, as in ``GatewayConfig``).
+    """
+
+    provider: str = "auto"
+    yahoo_enabled: bool = True
+    nse_enabled: bool = True
+    stale_after_days: int = 7
+    cache_ttl_seconds: float = 3600.0
+    store_dir: str | None = None
+    batch_max: int = 100
+    enabled: bool = True
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> FundamentalsConfig:
+        import os
+
+        source = os.environ if env is None else env
+        provider = (source.get("FUND_PROVIDER") or "auto").strip().lower()
+        if provider not in {"auto", "yahoo", "nse"}:
+            provider = "auto"
+        return cls(
+            provider=provider,
+            # _as_bool is the repo-wide helper: only 1/true/yes/on enable a flag, every other
+            # value (including "garbage") disables it. Same contract GatewayConfig follows.
+            yahoo_enabled=_as_bool(source.get("FUND_YAHOO_ENABLED"), True),
+            nse_enabled=_as_bool(source.get("FUND_NSE_ENABLED"), True),
+            stale_after_days=_as_positive_int(source.get("FUND_STALE_AFTER_DAYS"), 7),
+            cache_ttl_seconds=_as_positive_float(source.get("FUND_CACHE_TTL_SECONDS"), 3600.0),
+            store_dir=(source.get("FUND_STORE_DIR") or "").strip() or None,
+            batch_max=_as_positive_int(source.get("FUND_BATCH_MAX"), 100),
+            enabled=_as_bool(source.get("FUND_ENABLED"), True),
+        )
+
+    def provider_flags(self) -> tuple[bool, bool]:
+        """(yahoo_enabled, nse_enabled) after applying the single-provider override."""
+        if self.provider == "yahoo":
+            return (True, False)
+        if self.provider == "nse":
+            return (False, True)
+        return (self.yahoo_enabled, self.nse_enabled)
 
 
 def load_local_env(path: str | Path = ".env.local") -> tuple[str, ...]:
