@@ -70,6 +70,7 @@ def test_blank_and_unknown_values_degrade_to_defaults():
     assert cfg.provider == "auto"
     assert cfg.store_dir is None
     assert cfg.enabled is True
+    assert FundamentalsConfig.from_env({"FUND_ENABLED": "false"}).enabled is False
 
 
 def test_retry_after_reaches_the_envelope_unchanged():
