@@ -1284,7 +1284,7 @@ git commit -m "feat(market_data): NSEFundamentalsProvider (shares+float+face+isi
 - Consumes: `FundamentalsProvider`, `FundamentalsSnapshot`, both providers.
 - Produces:
   - `build_providers(*, yahoo_enabled=True, nse_enabled=True, yahoo=None, nse=None) -> list[FundamentalsProvider]` — DI-friendly; returns instances in `[yahoo, nse]` order.
-  - `merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> FundamentalsSnapshot | None` — NSE wins for `shares_outstanding`/`face_value`/`isin`/`float_shares`; Yahoo fills `sector`/`industry` and `float_shares` only when NSE lacks it. Result `source` is `"+"`-joined contributing providers (e.g. `"yahoo+nse"`). `None` entries are filtered; expects raw per-provider rows for one instrument.
+  - `merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> FundamentalsSnapshot | None` — NSE wins for `shares_outstanding`/`face_value`/`isin`/`float_shares` (Yahoo outranks other sources for `float_shares` fallback; Yahoo-first for `sector`/`industry`); a value is absent when `None`, a blank string, or a non-positive/non-finite number. Result `source` is `"+"`-joined contributing providers (e.g. `"yahoo+nse"`). `None` entries are filtered; expects raw per-provider rows for one instrument.
 - Shipped merge semantics (preflight rulings on the draft below, pinned by tests):
   - A source that is neither `nse` nor `yahoo` fully participates — after the
     authoritative source, the remaining snapshots are the fallback in input order.
