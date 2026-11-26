@@ -3,23 +3,41 @@
 Not built on ``ParquetStorage``: that class is hardcoded to the OHLCV Hive layout
 (``symbol=/year=/month=``) and the ``["symbol","timeframe","timestamp"]`` dedup key,
 neither of which fits one-row-per-instrument reference data. It borrows the
-atomic tmp+replace write discipline from ``ParquetStorage._write_atomic``.
+atomic tmp+replace write discipline and the corrupt-file quarantine behaviour
+from ``ParquetStorage``.
+
+**Corrupt files are quarantined, not raised.** ``upsert`` reads before it writes,
+so an unguarded ``read_table`` on a truncated ``fundamentals.parquet`` would make
+every read *and* every rebuild raise ``ArrowInvalid`` — the file could never be
+repaired without a human deleting it. :meth:`FundamentalsStore._load` is the
+single read chokepoint: it moves an unreadable file to
+``<root>/quarantine/<mtime>-fundamentals.parquet``, counts it, logs it, and
+reports the store as empty so the next ``upsert`` writes a fresh file. A row
+whose ``effective_as_of`` is null is dropped the same way (it cannot be
+compared, so it can never be the "latest" row of anything).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 from tradex_domain.fundamentals import FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
+
+if TYPE_CHECKING:  # pragma: no cover - import-cycle avoidance only
+    from tradex_observability.metrics import MetricsRegistry
+
+log = logging.getLogger(__name__)
 
 _COLUMNS = [
     "instrument_id",
@@ -33,9 +51,68 @@ _COLUMNS = [
     "isin",
 ]
 
+#: The on-disk contract, declared rather than inferred. ``from_pandas`` without a
+#: schema types each column from the batch in hand, so ``float_shares`` lands as
+#: ``double`` whenever a row is null and ``int64`` when none is, and a column that
+#: is null in every row lands as ``null`` type — the file you get depends on which
+#: instruments happened to be missing data that day. Every field is nullable
+#: because every reference field is optional. ``face_value`` is a ``Decimal`` on
+#: the wire and a ``string`` on disk (a decimal column would pin scale).
+_SCHEMA = pa.schema(
+    [
+        pa.field("instrument_id", pa.string()),
+        pa.field("effective_as_of", pa.date32()),
+        pa.field("source", pa.string()),
+        pa.field("float_shares", pa.int64()),
+        pa.field("shares_outstanding", pa.int64()),
+        pa.field("face_value", pa.string()),
+        pa.field("sector", pa.string()),
+        pa.field("industry", pa.string()),
+        pa.field("isin", pa.string()),
+    ]
+)
+
+#: Parquet read failures that mean "this file is unreadable" rather than "this
+#: process is in trouble" — the same set ``ParquetStorage`` quarantines on.
+#: ``OSError`` covers ``ArrowIOError`` and a file that vanished between the
+#: ``exists()`` check and the read. ``ArrowMemoryError`` is deliberately absent:
+#: quarantining a healthy file because the box was short on RAM destroys good
+#: data to hide a transient.
+_CORRUPT_FILE_ERRORS: tuple[type[BaseException], ...] = (
+    pa.ArrowInvalid,
+    pa.ArrowNotImplementedError,
+    pa.ArrowTypeError,
+    pa.ArrowSerializationError,
+    OSError,
+)
+
+#: Counter mirroring ``datalake_quarantine_total`` (see
+#: ``deploy/prometheus-rules.yml``); the fundamentals file is a different store,
+#: so it gets its own name and a page cannot be de-fused by renaming the OHLCV one.
+_QUARANTINE_METRIC = "fundamentals_quarantine_total"
+
+#: Guards quarantine name allocation across store instances (a script and the
+#: gateway can point at the same root). ``_load`` runs under ``self._lock`` on the
+#: write path, so this must not be that lock.
+_quarantine_lock = threading.Lock()
+
 
 def _to_id(value: InstrumentId | str) -> InstrumentId:
     return value if isinstance(value, InstrumentId) else InstrumentId.parse(value)
+
+
+def _key(value: InstrumentId | str) -> str | None:
+    """Canonical key for *value*, or ``None`` when it is not a canonical id.
+
+    A read is a lookup: handing the store a bare ``"RELIANCE"`` (the shape a
+    caller has before directory resolution) must miss, not raise. ``None`` is
+    the caller's existing "not found" signal, so no new exception type reaches
+    the gateway's error mapping.
+    """
+    try:
+        return str(_to_id(value))
+    except ValueError:
+        return None
 
 
 class FundamentalsStore:
@@ -45,41 +122,76 @@ class FundamentalsStore:
         base_dir: directory holding ``fundamentals.parquet``; defaults to
             ``<datalake_root()>/fundamentals``. Tests pass ``tmp_path`` so they
             never touch the real lake.
+        metrics: optional metrics registry, duck-typed exactly as
+            ``ParquetStorage`` types it — anything exposing
+            ``counter(name) -> .inc(**labels)`` works and ``None`` is normal
+            (scripts, tests) rather than a bug. Used only to count quarantines.
     """
 
-    def __init__(self, base_dir: str | Path | None = None) -> None:
+    def __init__(
+        self, base_dir: str | Path | None = None, metrics: MetricsRegistry | None = None
+    ) -> None:
         if base_dir is None:
             from tradex_market_data.paths import datalake_root
 
             base_dir = Path(datalake_root()) / "fundamentals"
         self._root = Path(base_dir)
         self._file = self._root / "fundamentals.parquet"
+        self._quarantine_root = self._root / "quarantine"
         self._lock = threading.Lock()
+        self._metrics = metrics
         self._root.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------ read
 
     def _load(self) -> pd.DataFrame:
+        """Read the whole store; the single chokepoint every read goes through.
+
+        Never raises for a bad file. An unreadable one is quarantined and reads
+        as empty (so :meth:`upsert` rebuilds it); a readable one with undated
+        rows has those rows dropped, because :func:`_row_to_snapshot` would
+        otherwise raise ``TypeError: as_of must be date, got NoneType`` out of
+        :meth:`read`.
+        """
         if not self._file.exists():
             return pd.DataFrame(columns=_COLUMNS)
-        frame = pq.read_table(str(self._file)).to_pandas()
+        try:
+            frame = pq.read_table(str(self._file)).to_pandas()
+        except _CORRUPT_FILE_ERRORS as exc:
+            self._quarantine(exc)
+            return pd.DataFrame(columns=_COLUMNS)
         for column in _COLUMNS:
             if column not in frame.columns:
                 frame[column] = None
-        return frame[_COLUMNS]
+        frame = frame[_COLUMNS]
+        dated = frame["effective_as_of"].map(_notna).astype(bool)
+        if not dated.all():
+            log.warning(
+                "fundamentals: dropping %d row(s) from %s with a null effective_as_of",
+                int((~dated).sum()),
+                self._file,
+            )
+            frame = frame[dated]
+        return frame
 
     def read(self, instrument_id: InstrumentId | str) -> FundamentalsSnapshot | None:
-        key = str(_to_id(instrument_id))
+        key = _key(instrument_id)
+        if key is None:
+            return None
         row = self._latest(key)
         return None if row is None else _row_to_snapshot(row)
 
     def read_many(self, ids: Sequence[InstrumentId | str]) -> dict[str, FundamentalsSnapshot]:
-        wanted = {str(_to_id(iid)) for iid in ids}
+        wanted = {key for key in map(_key, ids) if key is not None}
         frame = self._load()
         out: dict[str, FundamentalsSnapshot] = {}
-        if frame.empty:
+        if frame.empty or not wanted:
             return out
-        latest = frame.sort_values("effective_as_of").groupby("instrument_id").tail(1)
+        latest = (
+            frame.sort_values("effective_as_of", kind="stable", na_position="first")
+            .groupby("instrument_id")
+            .tail(1)
+        )
         for _, row in latest.iterrows():
             if row["instrument_id"] in wanted:
                 out[row["instrument_id"]] = _row_to_snapshot(row)
@@ -96,7 +208,54 @@ class FundamentalsStore:
         rows = frame[frame["instrument_id"] == key]
         if rows.empty:
             return None
-        return rows.sort_values("effective_as_of").tail(1).iloc[0]
+        return (
+            rows.sort_values("effective_as_of", kind="stable", na_position="first").tail(1).iloc[0]
+        )
+
+    # -------------------------------------------------------------- quarantine
+
+    def _quarantine(self, error: BaseException) -> None:
+        """Move the unreadable file to ``<root>/quarantine`` and count it.
+
+        Never raises: the point of quarantining is that the caller keeps going,
+        so a failed move must not replace ``ArrowInvalid`` with an ``OSError``.
+        A file that stays put keeps failing loudly on the next read instead of
+        being silently forgotten.
+        """
+        if self._metrics is not None:
+            try:
+                self._metrics.counter(_QUARANTINE_METRIC).inc(file=self._file.name)
+            except Exception:  # noqa: BLE001 - a metric must never break a read
+                log.exception("fundamentals: could not publish %s", _QUARANTINE_METRIC)
+        try:
+            stamp = datetime.fromtimestamp(self._file.stat().st_mtime, tz=UTC)
+            prefix = stamp.strftime("%Y%m%dT%H%M%SZ")
+            with _quarantine_lock:
+                self._quarantine_root.mkdir(parents=True, exist_ok=True)
+                destination = self._quarantine_root / f"{prefix}-{self._file.name}"
+                n = 0
+                while destination.exists():
+                    n += 1
+                    destination = self._quarantine_root / f"{prefix}-fundamentals-{n}.parquet"
+                # os.replace, not Path.rename: a mount boundary would make rename
+                # raise EXDEV.
+                os.replace(self._file, destination)
+        except OSError:
+            log.exception(
+                "fundamentals: could not move corrupt file %s (%s: %s); leaving it in place",
+                self._file,
+                type(error).__name__,
+                error,
+            )
+            return
+        log.warning(
+            "fundamentals: corrupt parquet %s (%s: %s) moved to %s; the store reads as "
+            "empty until the next upsert rebuilds it",
+            self._file,
+            type(error).__name__,
+            error,
+            destination,
+        )
 
     # ----------------------------------------------------------------- write
 
@@ -117,7 +276,7 @@ class FundamentalsStore:
             # favour of the incoming row — a re-run of sync replaces rather than
             # revives the older capture.
             combined = (
-                combined.sort_values("effective_as_of", kind="stable")
+                combined.sort_values("effective_as_of", kind="stable", na_position="first")
                 .groupby("instrument_id", as_index=False)
                 .tail(1)
                 .reset_index(drop=True)
@@ -127,7 +286,7 @@ class FundamentalsStore:
         return len(new)
 
     def _write_atomic(self, frame: pd.DataFrame) -> None:
-        table = pa.Table.from_pandas(frame, preserve_index=False)
+        table = pa.Table.from_pandas(frame, schema=_SCHEMA, preserve_index=False)
         tmp = self._file.parent / f".tmp-{self._file.name}.{os.getpid()}.{threading.get_ident()}"
         pq.write_table(table, str(tmp), use_dictionary=False)
         tmp.replace(self._file)

@@ -154,7 +154,7 @@ class FundamentalsProvider(Protocol):
 
 ## 7. Storage & refresh
 
-- Parquet table `fundamentals`, columns `[instrument_id, effective_as_of, source, float_shares, shares_outstanding, face_value, sector, industry, isin, raw_json]`, atomic upsert via `FundamentalsStore.upsert` (own parquet file) keyed on `instrument_id`, latest `effective_as_of` wins. `raw_json` preserves provider payload for Phase-2 extraction without re-fetch; it is **not** persisted in Phase 1 — `FundamentalsSnapshot` carries no such field, so the file holds the nine typed columns and `raw_json` arrives with Phase 2.
+- Parquet table `fundamentals`, columns `[instrument_id, effective_as_of, source, float_shares, shares_outstanding, face_value, sector, industry, isin]`, atomic upsert via `FundamentalsStore.upsert` (own parquet file) keyed on `instrument_id`, latest `effective_as_of` wins. `raw_json` preserves provider payload for Phase-2 extraction without re-fetch; it is **not** persisted in Phase 1 — `FundamentalsSnapshot` carries no such field, so the file holds the nine typed columns and `raw_json` arrives with Phase 2.
 - **Read store-first**; on miss or older than `FUND_STALE_AFTER_DAYS` (default 7 for reference fields) → provider fetch + upsert (single-flight keyed by instrument set).
 - **Scheduled backfill** `scripts/sync_fundamentals.py` refreshes the active universe quarterly and on detected corporate actions (reuse `CorporateActionStore` triggers). Optional service in `deploy/compose.yml` (cron-style, not part of the request path).
 - Gateway TTL cache for fundamentals is longer than quotes (default 3600 s) — reference data changes slowly; `?refresh=1` bypasses.
@@ -195,7 +195,7 @@ Reuse the gateway envelope `{"error":{"code","message","retryable","retry_after"
 
 ## 12. Out of scope (this slice)
 
-- Financial statements / ratios / earnings calendars (**Phase 2** — additive modules on the same Protocol + a `financials` parquet dataset; `raw_json` already future-proofs extraction).
+- Financial statements / ratios / earnings calendars (**Phase 2** — additive modules on the same Protocol + a `financials` parquet dataset; `raw_json` (added with Phase 2) future-proofs extraction).
 - Non-Indian markets; historical fundamentals **time-series** (point-in-time is Phase 2).
 - Any change to vibe-trading code (per the agreed "backfill v4-native only" end-state).
 - Persisting point-in-time shareholding restatements.
