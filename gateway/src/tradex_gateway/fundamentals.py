@@ -25,7 +25,7 @@ from tradex_domain.fundamentals import (
     FundamentalsSnapshot,
 )
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.fundamentals.providers import merge_snapshots
+from tradex_market_data.fundamentals.providers import coalesce, merge_snapshots
 from tradex_market_data.fundamentals.store import FundamentalsStore
 
 from tradex_gateway.cache import SingleFlight, TTLCache
@@ -97,10 +97,9 @@ class FundamentalsService:
             raise BadRequest("instruments is required (comma-separated, e.g. NSE:TCS)")
         if len(instruments) > self._config.batch_max:
             raise BadRequest(f"at most {self._config.batch_max} instruments per request")
-        requested = self._resolve_fields(fields)
+        requested = self.resolve_fields(fields)
         return [
-            self._one(self._resolve(raw), requested, source, refresh, derive)
-            for raw in instruments
+            self._one(self._resolve(raw), requested, source, refresh, derive) for raw in instruments
         ]
 
     # ------------------------------------------------------------------ resolve
@@ -122,20 +121,27 @@ class FundamentalsService:
         except (BadRequest, ValueError) as exc:
             raise BadRequest(f"invalid instrument: {raw}") from exc
 
-    def _resolve_fields(self, fields: list[str] | None) -> list[str]:
+    def resolve_fields(self, fields: Sequence[str] | None) -> tuple[str, ...]:
+        """Validate a requested field set once, before any per-instrument work.
+
+        Public because it is a *request*-level property: the batch route calls it up
+        front so one typo'd field name is a single 422 envelope instead of N identical
+        ``unsupported_field`` items in a 200 body. Raises :class:`UnsupportedField`
+        naming every offending field at once.
+        """
         if not fields:
-            return list(PHASE1_FIELDS)
+            return PHASE1_FIELDS
         unknown = [name for name in fields if name not in PHASE1_FIELDS]
         if unknown:
             raise UnsupportedField(f"unsupported field(s): {', '.join(unknown)}")
-        return list(fields)
+        return tuple(fields)
 
     # -------------------------------------------------------------------- read
 
     def _one(
         self,
         iid: InstrumentId,
-        requested: list[str],
+        requested: Sequence[str],
         source: str | None,
         refresh: bool,
         derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
@@ -224,6 +230,15 @@ class FundamentalsService:
                 fill_failed = True
         merged = merge_snapshots(snaps)
         if merged is not None:
+            # Complete the partial fill with what the store already knows (F2). The
+            # store keeps ONE latest row per instrument, so upserting a merge in which
+            # a provider was down would delete the fields that provider uniquely
+            # supplied. ``fill_failed`` is deliberately untouched: a coalesced row is
+            # still a row the caller did not get from the network, so ``degraded`` keeps
+            # reporting the outage. Never feed ``existing`` into ``merge_snapshots`` —
+            # that would republish stored values under a fresh ``as_of`` and mangle the
+            # per-source ranking (see the merge's own docstring).
+            merged = coalesce(merged, existing)
             # Persisting the fill is what makes the next request a store read.
             self._store.upsert([merged])
             return merged, False, fill_failed
@@ -254,7 +269,7 @@ class FundamentalsService:
         self,
         iid: InstrumentId,
         snap: FundamentalsSnapshot,
-        requested: list[str],
+        requested: Sequence[str],
         from_store: bool,
         fill_failed: bool,
     ) -> dict[str, Any]:

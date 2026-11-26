@@ -158,6 +158,23 @@ def test_bad_field_is_422(tmp_path):
     assert r.json()["error"]["code"] == "unsupported_field"
 
 
+def test_batch_bad_field_is_one_422_not_a_per_id_error(tmp_path):
+    """F3: request-level state fails the request, not each item.
+
+    ``fields`` is not per-instrument, so validating it inside the per-id loop answered
+    HTTP 200 with N identical ``unsupported_field`` items — a client that typo'd one
+    field name got a successful-looking envelope describing nothing but its own typo.
+    """
+    client = TestClient(_app(tmp_path))
+    r = client.post(
+        "/v1/fundamentals/batch",
+        json={"instruments": ["NSE:RELIANCE", "NSE:GHOST"], "fields": "sector,eps"},
+    )
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "unsupported_field"
+    assert "items" not in r.json()
+
+
 def test_requires_api_key(tmp_path):
     client = TestClient(_app(tmp_path, api_key="secret"))
     assert client.get("/v1/fundamentals/NSE:RELIANCE").status_code == 401

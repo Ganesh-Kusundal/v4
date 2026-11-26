@@ -11,8 +11,9 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Sequence
+from dataclasses import replace
 from decimal import Decimal
-from typing import Any
+from typing import Any, overload
 
 from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
 
@@ -25,6 +26,7 @@ __all__ = [
     "NSEFundamentalsProvider",
     "YahooFundamentalsProvider",
     "build_providers",
+    "coalesce",
     "merge_snapshots",
 ]
 
@@ -160,6 +162,53 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> Fundamental
         sector=values.get("sector"),
         industry=values.get("industry"),
     )
+
+
+@overload
+def coalesce(new: None, stored: FundamentalsSnapshot | None) -> None: ...
+
+
+@overload
+def coalesce(
+    new: FundamentalsSnapshot, stored: FundamentalsSnapshot | None
+) -> FundamentalsSnapshot: ...
+
+
+def coalesce(
+    new: FundamentalsSnapshot | None, stored: FundamentalsSnapshot | None
+) -> FundamentalsSnapshot | None:
+    """Complete a partial fill with the values the stored row already has.
+
+    The store keeps ONE latest row per instrument, so persisting a merge in which a
+    provider was down would *delete* the fields that provider uniquely supplied — a
+    Yahoo-only refill drops NSE's ``shares_outstanding``, ``face_value`` and ``isin``.
+    This carries those across: each Phase-1 field takes ``stored``'s value only when
+    ``new``'s is absent (see :func:`_absent`) and ``stored``'s is present.
+
+    It is not a merge and must not be used as one:
+
+    * ``new is None`` returns ``None``, never ``stored``. A failed fill is a failed
+      fill; callers keep their own aged-row fallback so ``degraded`` still means
+      something on the wire.
+    * ``as_of`` and ``source`` stay the new row's. Re-stamping stored values with the
+      fresh date (which :func:`merge_snapshots` on ``[stored, new]`` would do) is what
+      this helper exists to avoid — and the whole-row fallbacks in
+      :func:`merge_snapshots` rank by ``source``, which a persisted merge ("yahoo+nse")
+      no longer matches.
+    * A stored row for a different instrument is ignored, not folded in.
+
+    Returns ``new`` unchanged when there is nothing to take from it.
+    """
+    if new is None:
+        return None
+    if stored is None or stored.instrument_id != new.instrument_id:
+        return new
+    carried = {
+        name: getattr(stored, name)
+        for name in _MERGED_FIELDS
+        if _absent(getattr(new, name)) and not _absent(getattr(stored, name))
+    }
+    return replace(new, **carried) if carried else new
 
 
 def _ranking_for(

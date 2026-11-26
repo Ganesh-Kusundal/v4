@@ -267,6 +267,20 @@ def test_unsupported_field_is_rejected(tmp_path):
         svc.fundamentals(["NSE:RELIANCE"], fields=["market_cap"])
 
 
+def test_resolve_fields_is_public_and_validates_once(tmp_path):
+    """F3: the route needs the field-set check without looping over instruments.
+
+    It is a request-level property, so it is exposed as a single-call predicate that
+    raises once; a batch must be able to reject ``?fields=eps`` before its first read.
+    """
+    svc = _service([FakeProvider()], _store(tmp_path))
+    assert svc.resolve_fields(None) == tuple(PHASE1_FIELDS)
+    assert svc.resolve_fields([]) == tuple(PHASE1_FIELDS)
+    assert svc.resolve_fields(["sector", "isin"]) == ("sector", "isin")
+    with pytest.raises(UnsupportedField, match="unsupported field"):
+        svc.resolve_fields(["sector", "eps"])
+
+
 @pytest.mark.parametrize(
     "instruments",
     [[], [f"NSE:S{index}" for index in range(101)]],
@@ -335,6 +349,60 @@ def test_degraded_fill_fallback_is_not_cached(tmp_path):
     assert second["fields"]["sector"] == "Energy"
     assert second["coverage"]["complete"] is True
     assert second["degraded"] is False
+
+
+def test_partial_fill_coalesces_with_the_stored_row(tmp_path):
+    """F2: a one-provider fill must not delete the fields the other source supplied.
+
+    The store keeps one latest row per instrument, so persisting the Yahoo-only merge
+    overwrote NSE's ``shares_outstanding``/``face_value``/``isin`` with nothing. The
+    answer still reports the provider outage (``degraded``) and the fresh capture date.
+    """
+    store = _store(tmp_path)
+    store.upsert([_snap(as_of=_Y_STALE, source="nse")])  # complete, but aged → fill runs
+    yahoo = FakeProvider(
+        "yahoo",
+        snaps=[
+            _snap(
+                source="yahoo",
+                as_of=_Y_FRESH,
+                float_shares=6_500_000_000,
+                shares_outstanding=None,
+                face_value=None,
+                isin=None,
+            )
+        ],
+    )
+    nse = FakeProvider("nse", raise_on_fetch=OSError("connection reset"))
+    out = _service([yahoo, nse], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert nse.calls == 1 and yahoo.calls == 1
+    assert out["fields"]["shares_outstanding"] == 6_770_988_900
+    assert out["fields"]["face_value"] == "10.00"
+    assert out["fields"]["isin"] == "INE002A01018"
+    assert out["fields"]["float_shares"] == 6_500_000_000  # Yahoo's value, not the stored one
+    assert out["coverage"]["complete"] is True
+    assert out["degraded"] is True  # the coalesce does not hide the failed provider
+    assert out["as_of"] == _Y_FRESH.isoformat()
+    assert out["source"] == "yahoo"
+
+    reopened = FundamentalsStore(tmp_path)  # what actually landed on disk
+    row = reopened.read(InstrumentId.equity("NSE", "RELIANCE"))
+    assert row.shares_outstanding == 6_770_988_900
+    assert row.face_value == Decimal("10.00")
+    assert row.isin == "INE002A01018"
+    assert row.industry == "Integrated Oil & Gas"
+    assert row.as_of == _Y_FRESH
+
+
+def test_failed_fill_still_falls_back_without_coalescing_a_new_row(tmp_path):
+    """``coalesce`` never manufactures a snapshot: the aged-row fallback stays as-is."""
+    store = _store(tmp_path)
+    store.upsert([_snap(as_of=_Y_STALE, source="nse")])
+    provider = FakeProvider(raise_on_fetch=OSError("down"))
+    out = _service([provider], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert out["as_of"] == _Y_STALE.isoformat()
+    assert out["degraded"] is True
+    assert out["cached"] is False
 
 
 # ------------------------------------------------------------------ Task 8: LTP derivation
@@ -446,16 +514,12 @@ def test_cached_base_payload_keeps_derived_fresh(tmp_path):
     """
     svc = _service_with_quotes(tmp_path)
     first = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
-    assert Decimal(first["derived"]["market_cap"]["value"]) == Decimal(
-        str(6_770_988_900 * 1303)
-    )
+    assert Decimal(first["derived"]["market_cap"]["value"]) == Decimal(str(6_770_988_900 * 1303))
     svc._quotes._ltp = 1400.0
     second = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
     assert second["cached"] is True  # the base answer is still the cached/store one
     assert second["fields"] == first["fields"]
-    assert Decimal(second["derived"]["market_cap"]["value"]) == Decimal(
-        str(6_770_988_900 * 1400)
-    )
+    assert Decimal(second["derived"]["market_cap"]["value"]) == Decimal(str(6_770_988_900 * 1400))
     assert second["derived"]["market_cap"]["as_of_price_ts"] == 1795600749000
     # a plain read next to it never sees a derived block
     assert "derived" not in svc.fundamentals(["NSE:RELIANCE"])[0]

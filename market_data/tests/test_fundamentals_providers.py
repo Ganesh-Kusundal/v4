@@ -14,7 +14,12 @@ from io import BytesIO
 import pytest
 from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.fundamentals.providers import _absent, build_providers, merge_snapshots
+from tradex_market_data.fundamentals.providers import (
+    _absent,
+    build_providers,
+    coalesce,
+    merge_snapshots,
+)
 from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
 from tradex_market_data.fundamentals.providers.yahoo import (
     YahooFundamentalsProvider,
@@ -1011,6 +1016,111 @@ def test_absent_still_answers_for_everything_that_is_not_non_finite():
     assert not _absent(_Decimal("10"))
     assert not _absent(_Decimal("1E+400"))
     assert not _absent("INE002A01018")
+
+
+# ------------------------------------------------------------------ coalesce (F2)
+
+
+def test_coalesce_without_a_new_row_returns_none():
+    """A failed fill must not be dressed up as fresh data.
+
+    ``coalesce`` answers "what do we persist from this fill", never "what do we know
+    about this instrument" — returning *stored* here would republish a months-old row
+    behind ``cached=False`` and hide the provider outage the caller is tracking.
+    """
+    stored = FundamentalsSnapshot(
+        _iid(), _date(2026, 1, 1), "nse", float_shares=100, shares_outstanding=1000
+    )
+    assert coalesce(None, stored) is None
+    assert coalesce(None, None) is None
+
+
+def test_coalesce_fills_only_what_the_new_row_lacks():
+    """The stored superset survives a partial fill, field by field.
+
+    The store keeps one latest row per instrument, so persisting a Yahoo-only merge
+    would DELETE NSE's share counts and face value. Only genuinely absent fields move
+    across; ``as_of`` and ``source`` stay the new row's, because the fresh fill date is
+    what the staleness window is measured against.
+    """
+    new = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", float_shares=100)
+    stored = FundamentalsSnapshot(
+        _iid(),
+        _date(2026, 1, 1),
+        "nse",
+        float_shares=999,
+        shares_outstanding=6_770_988_900,
+        face_value=_Decimal("10.00"),
+        sector="Energy",
+        industry="Refining",
+        isin="INE002A01018",
+    )
+    out = coalesce(new, stored)
+    assert out is not None
+    assert out.float_shares == 100  # the fresh value wins
+    assert out.shares_outstanding == 6_770_988_900
+    assert out.face_value == _Decimal("10.00")
+    assert out.sector == "Energy"
+    assert out.industry == "Refining"
+    assert out.isin == "INE002A01018"
+    assert out.as_of == _date(2026, 11, 1)  # not re-stamped with the stored date
+    assert out.source == "yahoo"  # still says who actually supplied this capture
+    assert out.instrument_id == _iid()
+
+
+def test_coalesce_leaves_a_complete_new_row_alone():
+    new = FundamentalsSnapshot(
+        _iid(),
+        _date(2026, 11, 1),
+        "yahoo+nse",
+        float_shares=100,
+        shares_outstanding=1000,
+        face_value=_Decimal("10"),
+        sector="Energy",
+        industry="Refining",
+        isin="INE002A01018",
+    )
+    stored = FundamentalsSnapshot(
+        _iid(), _date(2026, 1, 1), "nse", float_shares=999, sector="Old", isin="INEXXX"
+    )
+    out = coalesce(new, stored)
+    assert out is not None
+    assert (out.float_shares, out.sector, out.isin) == (100, "Energy", "INE002A01018")
+    assert (out.shares_outstanding, out.face_value, out.industry) == (
+        1000,
+        _Decimal("10"),
+        "Refining",
+    )
+
+
+def test_coalesce_treats_a_placeholder_zero_as_absent():
+    """Same absence rule as the merge: a stored ``0`` is not worth carrying over."""
+    new = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy")
+    stored = FundamentalsSnapshot(
+        _iid(), _date(2026, 1, 1), "nse", float_shares=0, shares_outstanding=7, sector="  "
+    )
+    out = coalesce(new, stored)
+    assert out is not None
+    assert out.float_shares is None
+    assert out.sector == "Energy"
+    assert out.shares_outstanding == 7
+
+
+def test_coalesce_without_a_stored_row_returns_the_new_one():
+    new = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy")
+    assert coalesce(new, None) == new
+
+
+def test_coalesce_does_not_cross_instruments():
+    """A mis-grouped call must not leak another company's share count."""
+    new = FundamentalsSnapshot(_iid("TCS"), _date(2026, 11, 1), "yahoo", sector="IT")
+    stored = FundamentalsSnapshot(
+        _iid("RELIANCE"), _date(2026, 1, 1), "nse", shares_outstanding=6_770_988_900
+    )
+    out = coalesce(new, stored)
+    assert out is not None
+    assert out.shares_outstanding is None
+    assert out.instrument_id == _iid("TCS")
 
 
 # --------------------------------------------------------------------- live (opt-in)

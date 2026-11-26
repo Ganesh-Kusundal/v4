@@ -84,6 +84,62 @@ def test_sync_one_provider_down_still_persists_the_other(tmp_path):
     assert got.float_shares == 500 and got.sector == "Technology"
 
 
+def test_sync_partial_provider_run_preserves_the_stored_superset(tmp_path):
+    """F2: a backfill where one source is down must not delete the other's fields.
+
+    The store keeps one latest row per instrument, so writing the Yahoo-only merge over
+    a complete row drops ``shares_outstanding``/``face_value``/``isin`` — the whole-list
+    backfill is the path most likely to hit a provider outage mid-run.
+    """
+    iid = InstrumentId.equity("NSE", "TCS")
+    store = FundamentalsStore(tmp_path)
+    store.upsert(
+        [
+            FundamentalsSnapshot(
+                iid,
+                date(2026, 1, 1),
+                "nse",
+                float_shares=500,
+                shares_outstanding=1000,
+                face_value=Decimal("10"),
+                sector="Old",
+                industry="Legacy",
+                isin="INE000A01010",
+            )
+        ]
+    )
+
+    class Broken:
+        name = "nse"
+
+        def supports(self, c):
+            return True
+
+        def fetch(self, ids):
+            raise RuntimeError("provider offline")
+
+    y = P(
+        "yahoo",
+        [
+            FundamentalsSnapshot(
+                iid, date(2026, 11, 1), "yahoo", float_shares=600, sector="Technology"
+            )
+        ],
+    )
+    assert SyncFundamentalsService(store, [Broken(), y]).sync([iid]) == 1
+
+    reopened = FundamentalsStore(tmp_path)  # prove what actually landed on disk
+    got = reopened.read(iid)
+    assert got.float_shares == 600  # the fresh capture wins
+    assert got.sector == "Technology"
+    assert got.shares_outstanding == 1000  # preserved from the stored row
+    assert got.face_value == Decimal("10")
+    assert got.industry == "Legacy"
+    assert got.isin == "INE000A01010"
+    assert got.as_of == date(2026, 11, 1)  # not re-stamped with the stored date
+    assert got.source == "yahoo"
+
+
 def test_sync_no_data_persists_nothing(tmp_path):
     iid = InstrumentId.equity("NSE", "INFY")
     other = InstrumentId.equity("NSE", "HDFCBANK")

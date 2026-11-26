@@ -105,8 +105,10 @@ def _batch(svc: FundamentalsService) -> _Call:
 
     The batch-max guard lives in the service on the *whole* list; calling
     per-id would never trip it, so the route mirrors the check against the
-    total here (reading ``svc._config`` — a deliberate route-level copy, the
-    service itself stays untouched).
+    total here (reading ``svc._config`` — a deliberate route-level copy). The
+    field set goes through the service's own :meth:`resolve_fields` for the same
+    reason: it is request-level, so it is validated once, up front, rather than
+    once per instrument.
     """
 
     def call(
@@ -116,6 +118,10 @@ def _batch(svc: FundamentalsService) -> _Call:
             raise BadRequest("instruments is required (comma-separated, e.g. NSE:TCS)")
         if len(ids) > svc._config.batch_max:
             raise BadRequest(f"at most {svc._config.batch_max} instruments per request")
+        # Request-level state fails the request: validating ``fields`` inside the loop
+        # below would answer 200 with one identical unsupported_field item per
+        # instrument. Letting the GatewayError propagate gives a single 422 envelope.
+        svc.resolve_fields(fields)
         items: list[dict[str, Any]] = []
         for raw in ids:
             try:
