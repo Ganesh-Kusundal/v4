@@ -15,10 +15,11 @@ from fastapi.responses import JSONResponse
 
 from tradex_gateway.auth import TokenBucket, check_api_key, identity_for
 from tradex_gateway.brokers import BrokerRuntime, build_runtimes
-from tradex_gateway.config import GatewayConfig, load_local_env
+from tradex_gateway.config import FundamentalsConfig, GatewayConfig, load_local_env
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.errors import ConsumerRateLimited, GatewayError
 from tradex_gateway.expired import ExpiredService
+from tradex_gateway.fundamentals import FundamentalsService
 from tradex_gateway.history import HistoryService
 from tradex_gateway.live import LiveHub
 from tradex_gateway.market import ChainService, DepthService, QuoteService
@@ -28,6 +29,7 @@ from tradex_gateway.routes import (
     chains,
     depth,
     expired,
+    fundamentals,
     health,
     history,
     instruments,
@@ -104,6 +106,7 @@ def create_app(
         openapi_url=None,
     )
     app.state.config = cfg
+    app.state.fund_config = FundamentalsConfig.from_env()
     app.state.runtimes = runtimes
     app.state.batch_executor = None
     app.state.metrics = _Metrics()
@@ -185,6 +188,7 @@ def create_app(
     app.include_router(stream.router)
     app.include_router(expired.router)
     app.include_router(news.router)
+    app.include_router(fundamentals.router)
 
     return app
 
@@ -209,6 +213,19 @@ def _wire(app: FastAPI) -> None:
     app.state.chains = ChainService(directory, router, quotes)
     app.state.expired = ExpiredService(directory, router)
     app.state.news = NewsService(directory, router)
+    fund_cfg = getattr(app.state, "fund_config", None) or FundamentalsConfig.from_env()
+    if fund_cfg.enabled:
+        from tradex_market_data.fundamentals.providers import build_providers
+        from tradex_market_data.fundamentals.store import FundamentalsStore
+
+        yflag, nflag = fund_cfg.provider_flags()
+        providers = build_providers(yahoo_enabled=yflag, nse_enabled=nflag)
+        store = FundamentalsStore(fund_cfg.store_dir)
+        app.state.fundamentals = FundamentalsService(
+            directory, store, providers, fund_cfg, quotes=quotes
+        )
+    else:
+        app.state.fundamentals = None
     app.state.hub = hub
 
 

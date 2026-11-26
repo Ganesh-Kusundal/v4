@@ -222,3 +222,27 @@ def test_refresh_accepts_int_and_truthy_strings(tmp_path):
         assert r.json()["degraded"] is True
         assert r.json()["cached"] is False
     assert client.get("/v1/fundamentals/NSE:RELIANCE?refresh=0").json()["cached"] is True
+
+
+def test_fundamentals_router_mounted(tmp_path):
+    from tradex_gateway.app import create_app
+
+    app = create_app(gateway_config(), runtimes={})
+    # fastapi>=0.141 keeps include_router lazy (_IncludedRouter wrappers);
+    # same enumeration idiom as test_api.test_market_data_surface_parity.
+    paths = set()
+    for route in app.routes:
+        if getattr(route, "path", None):
+            paths.add(route.path)
+        original = getattr(route, "original_router", None)
+        if original is not None:
+            paths.update(getattr(r, "path", None) for r in original.routes)
+    paths.discard(None)
+    assert "/v1/fundamentals/{instrument_id}" in paths
+    assert "/v1/fundamentals/batch" in paths
+    # _wire builds the service on startup; store_dir is pointed at tmp_path so
+    # the boot never creates the real datalake directory (ruling: tests that
+    # need a custom config override app.state.fund_config before _wire runs).
+    app.state.fund_config = FundamentalsConfig(store_dir=str(tmp_path))
+    with TestClient(app):
+        assert app.state.fundamentals is not None
