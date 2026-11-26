@@ -2759,7 +2759,3 @@ git commit -m "test(fundamentals): live smoke marker, gates + coverage, docs"
 **Placeholders:** none — every code step has real code; the three `load_universe`/quotes/derive seams are explicitly stated as read-and-confirm, not "TBD".
 
 **Type consistency:** `FundamentalsSnapshot` fields/`to_dict` used identically in Tasks 1,2,3,4,5,7,8. `merge_snapshots`/`build_providers` signatures consistent across 5,7,11. `FundamentalsService.fundamentals(...) -> list[dict]` used by routes Task 9 and wiring Task 10. `FundamentalsConfig` fields consistent across 6,7,10. `InstrumentId.equity/.underlying/.exchange/.asset_class` per `value_objects.py`. `QuoteService.quotes()` shape per `market.py:158`.
-```
-```
-</content>
-</invoke>
