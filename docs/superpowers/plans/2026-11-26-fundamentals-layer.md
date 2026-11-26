@@ -2594,7 +2594,7 @@ Delete the module-level `_derive` stub from Task 7.
 - [ ] **Step 4: Run to verify pass**
 
 Run: `python -m pytest gateway/tests/test_fundamentals_service.py -q`
-Expected: PASS (all, 25+ passed after fix rounds).
+Expected: PASS (all, 29 passed after fix rounds).
 
 - [ ] **Step 5: Commit**
 
