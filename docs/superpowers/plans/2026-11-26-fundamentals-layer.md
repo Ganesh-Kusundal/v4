@@ -1375,13 +1375,15 @@ import sits in the module header).
 
 ``build_providers`` is the one place the enabled/disabled flags turn into instances,
 so ``FundamentalsService`` (Task 7) builds the list once and tests hand in fakes.
-``merge_snapshots`` folds whatever those providers returned into a single row.
+``merge_snapshots`` folds whatever those providers returned into a single row; a
+field only counts as supplied when it carries a usable value (see ``_absent``).
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any
 
 from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
@@ -1398,11 +1400,42 @@ __all__ = [
     "merge_snapshots",
 ]
 
-# NSE publishes these about its own listings, so it outranks everything else; Yahoo
-# is the only source for the descriptive pair and the fallback for a float NSE lacked.
-_NSE_FIELDS = ("shares_outstanding", "face_value", "isin", "float_shares")
-_YAHOO_FIELDS = ("sector", "industry")
-_MERGED_FIELDS = _NSE_FIELDS + _YAHOO_FIELDS
+# Per field, the sources that outrank the rest; everything else follows in input
+# order. NSE publishes these about its own listings, so it leads every numeric row.
+# ``float_shares`` is the one field with a second authoritative voice: NSE omits it
+# for many symbols while Yahoo leads with it, so yahoo outranks an unranked source
+# there even though an unranked row listed first would otherwise take the field.
+_FIELD_RANKING: dict[str, tuple[str, ...]] = {
+    "float_shares": ("nse", "yahoo"),
+    "shares_outstanding": ("nse",),
+    "face_value": ("nse",),
+    "isin": ("nse",),
+    "sector": ("yahoo",),
+    "industry": ("yahoo",),
+}
+_MERGED_FIELDS = tuple(_FIELD_RANKING)
+
+
+def _absent(value: Any) -> bool:
+    """True when a field value carries no information worth publishing.
+
+    ``None``, a blank string and a non-positive number are all "this source had
+    nothing here". The zero case is what makes it more than a None check: NSE serves
+    ``"0"`` for a float it does not publish, and treating that as a value would mask
+    a real Yahoo share count with a float of zero. Applied uniformly to all six
+    fields — a face value of 0 has no better claim to be published than a float of 0.
+
+    ``not value > 0`` rather than ``value <= 0``: a ``Decimal`` NaN raises
+    ``InvalidOperation`` on the ordered comparison but compares False both ways
+    against zero, which is exactly the answer wanted here.
+    """
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (Decimal, float, int)):
+        return not value > 0
+    return False
 
 
 def build_providers(
@@ -1433,16 +1466,21 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> Fundamental
     Expects raw per-provider rows for ONE instrument; feeding back a previously
     merged row (whose ``source`` contains ``"+"``) treats it as an unknown source.
 
-    Field by field, the source named above wins, and every other snapshot — of any
-    source, including ones this module has never heard of — is the fallback in input
-    order. Returns ``None`` when nothing usable came in.
+    Field by field, the sources named in ``_FIELD_RANKING`` win, in that order, and
+    every other snapshot — of any source, including ones this module has never heard
+    of — is the fallback in input order. Returns ``None`` when nothing usable came in.
 
-    A snapshot only counts if it actually supplied a value: ``source`` joins the
-    contributing snapshots in input order, and ``as_of`` is the newest ``as_of``
-    among those contributors, so a row that lost every field cannot drag the
-    effective date forward. Duplicate snapshots of one source resolve to the newest,
-    whole: a stale row's unique value would otherwise be published under a fresher
-    ``as_of`` than it deserves (the drop is logged at debug when it loses data).
+    A snapshot only counts if it actually supplied a value: ``None``, a blank string
+    and a non-positive number all lose to a real value from a lower-ranked source
+    (``_absent``). That is also what keeps a zero-filled NSE row from publishing
+    ``float_shares=0`` over Yahoo's count.
+
+    ``source`` joins the contributing snapshots in input order, and ``as_of`` is the
+    newest ``as_of`` among those contributors, so a row that lost every field cannot
+    drag the effective date forward. Duplicate snapshots of one source resolve to the
+    newest, whole: a stale row's unique value would otherwise be published under a
+    fresher ``as_of`` than it deserves (the drop is logged at debug when it loses
+    data).
     """
     valid = [s for s in snaps if s is not None]
     if not valid:
@@ -1452,22 +1490,18 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> Fundamental
 
     values: dict[str, Any] = {}
     winners: list[FundamentalsSnapshot] = []
-    for fields, preferred_source in ((_NSE_FIELDS, "nse"), (_YAHOO_FIELDS, "yahoo")):
-        ranking = [s for s in ordered if s.source == preferred_source] + [
-            s for s in ordered if s.source != preferred_source
-        ]
-        for field in fields:
-            for snap in ranking:
-                value = getattr(snap, field)
-                if value is None:
-                    continue
-                values[field] = value
-                # Identity, not equality: this only dedupes ``winners`` so each
-                # contributing row is attributed once, and two distinct rows that
-                # happen to compare equal must stay two separate contributors.
-                if not any(snap is done for done in winners):
-                    winners.append(snap)
-                break
+    for field, preferred in _FIELD_RANKING.items():
+        for snap in _ranking_for(ordered, preferred):
+            value = getattr(snap, field)
+            if _absent(value):
+                continue
+            values[field] = value
+            # Identity, not equality: this only dedupes ``winners`` so each
+            # contributing row is attributed once, and two distinct rows that
+            # happen to compare equal must stay two separate contributors.
+            if not any(snap is done for done in winners):
+                winners.append(snap)
+            break
 
     # ``source`` follows the caller's ordering, not the order the fields happened to
     # be resolved in: ``[yahoo, nse]`` in has to read ``"yahoo+nse"`` out.
@@ -1487,6 +1521,21 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> Fundamental
         sector=values.get("sector"),
         industry=values.get("industry"),
     )
+
+
+def _ranking_for(
+    ordered: Sequence[FundamentalsSnapshot], preferred: Sequence[str]
+) -> list[FundamentalsSnapshot]:
+    """Snapshots in ``preferred`` source order, then the rest in input order.
+
+    The ranks themselves decide the order — ``[yahoo, nse]`` in still tries nse first
+    for a float — and ``_newest_per_source`` guarantees at most one snapshot per
+    source, so a source name resolves to a single row here.
+    """
+    by_source = {s.source: s for s in ordered}
+    return [by_source[name] for name in preferred if name in by_source] + [
+        s for s in ordered if s.source not in preferred
+    ]
 
 
 def _require_one_instrument(valid: Sequence[FundamentalsSnapshot]) -> None:
@@ -1512,7 +1561,9 @@ def _newest_per_source(valid: Sequence[FundamentalsSnapshot]) -> list[Fundamenta
     caller-visible ordering rather than an artifact of dict iteration. Same-day
     duplicates keep the earlier-listed row: nothing in the data says which is newer.
     When the dropped row carried a value the survivor lacks the merge loses real
-    data, so the drop is named in a debug log rather than staying silent.
+    data, so the drop is named in a debug log rather than staying silent — "lacks"
+    uses the same ``_absent`` rule as the merge, so a zero the merge would discard
+    does not get mourned as lost data.
     """
     newest: dict[str, FundamentalsSnapshot] = {}
     for snap in valid:
@@ -1524,7 +1575,7 @@ def _newest_per_source(valid: Sequence[FundamentalsSnapshot]) -> list[Fundamenta
         lost = [
             f
             for f in _MERGED_FIELDS
-            if getattr(dropped, f) is not None and getattr(kept, f) is None
+            if not _absent(getattr(dropped, f)) and _absent(getattr(kept, f))
         ]
         if lost:
             log.debug(
@@ -1538,11 +1589,12 @@ def _newest_per_source(valid: Sequence[FundamentalsSnapshot]) -> list[Fundamenta
     return list(newest.values())
 ```
 
+
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q`
-Expected: PASS — 79 passed (64 from Tasks 3/4 + the 15 here).
-Run: `uv run pytest market_data/tests -q` → 174 passed.
+Expected: PASS — 94 passed (79 after fix round 1 + the 15 here).
+Run: `uv run pytest market_data/tests -q` → 189 passed.
 
 - [ ] **Step 5: Lint + commit**
 
