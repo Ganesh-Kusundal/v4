@@ -6,12 +6,15 @@ import logging
 import urllib.error
 import urllib.request
 from datetime import date
+from datetime import date as _date
 from decimal import Decimal
+from decimal import Decimal as _Decimal
 from io import BytesIO
 
 import pytest
-from tradex_domain.fundamentals import FundamentalsProvider
+from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.fundamentals.providers import build_providers, merge_snapshots
 from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
 from tradex_market_data.fundamentals.providers.yahoo import (
     YahooFundamentalsProvider,
@@ -606,3 +609,161 @@ def test_nse_logs_a_per_symbol_miss(caplog):
     with caplog.at_level(logging.DEBUG):
         assert provider.fetch([_iid()]) == []
     assert any(r.levelno == logging.DEBUG and "RELIANCE" in r.getMessage() for r in caplog.records)
+
+
+# --------------------------------------------------------------------------- Task 5
+
+
+def test_build_providers_flags():
+    assert [p.name for p in build_providers()] == ["yahoo", "nse"]
+    assert [p.name for p in build_providers(yahoo_enabled=False)] == ["nse"]
+    assert build_providers(yahoo_enabled=False, nse_enabled=False) == []
+
+
+def test_merge_prefers_nse_authoritative_fields():
+    y = FundamentalsSnapshot(
+        InstrumentId.equity("NSE", "RELIANCE"),
+        _date(2026, 11, 1),
+        "yahoo",
+        float_shares=111,
+        sector="Energy",
+        industry="O&G",
+    )
+    n = FundamentalsSnapshot(
+        InstrumentId.equity("NSE", "RELIANCE"),
+        _date(2026, 11, 2),
+        "nse",
+        float_shares=999,
+        shares_outstanding=5000,
+        face_value=_Decimal("10"),
+        isin="INE002A01018",
+    )
+    m = merge_snapshots([y, n])
+    assert m.float_shares == 999  # NSE authoritative
+    assert m.sector == "Energy"  # only Yahoo has it
+    assert m.industry == "O&G"
+    assert m.shares_outstanding == 5000
+    assert m.face_value == _Decimal("10")
+    assert m.isin == "INE002A01018"
+    assert m.as_of == _date(2026, 11, 2)  # newest effective date
+    assert m.source == "yahoo+nse"
+
+
+def test_merge_yahoo_only_float_when_nse_absent():
+    y = FundamentalsSnapshot(
+        InstrumentId.equity("NSE", "T"),
+        _date(2026, 11, 1),
+        "yahoo",
+        float_shares=100,
+        sector="Tech",
+    )
+    m = merge_snapshots([y])
+    assert m.float_shares == 100 and m.source == "yahoo"
+
+
+def test_merge_empty_returns_none():
+    assert merge_snapshots([]) is None
+
+
+# --- registry: injected instances reach the caller, flags still govern ---------
+
+
+class _FakeProvider:
+    """Stand-in for a Task 7 fake / a future third provider."""
+
+    name = "fake"
+
+    def supports(self, capability: str) -> bool:
+        return False
+
+    def fetch(self, ids):
+        return []
+
+
+def test_build_providers_uses_injected_instances():
+    fake = _FakeProvider()
+    assert build_providers(yahoo=fake, nse_enabled=False) == [fake]
+    assert build_providers(yahoo=fake, nse_enabled=False)[0] is fake
+    # The flag, not the injection, is the switch: a disabled provider stays out even
+    # when an instance was handed in.
+    assert build_providers(yahoo_enabled=False, yahoo=fake, nse=fake) == [fake]
+
+
+# --- merge: sources outside yahoo/nse must not vanish -------------------------
+
+
+def test_merge_unknown_source_fills_a_field_no_one_else_has():
+    y = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy")
+    n = FundamentalsSnapshot(_iid(), _date(2026, 11, 2), "nse", shares_outstanding=5000)
+    b = FundamentalsSnapshot(_iid(), _date(2026, 11, 3), "broker", float_shares=4242)
+    m = merge_snapshots([y, n, b])
+    # Neither yahoo nor nse carried a float here; dropping the unknown source would
+    # silently lose the only float on the table.
+    assert m.float_shares == 4242
+    assert m.shares_outstanding == 5000
+    assert m.sector == "Energy"
+    assert m.source == "yahoo+nse+broker"
+    assert m.as_of == _date(2026, 11, 3)
+
+
+def test_merge_unknown_source_does_not_outrank_nse():
+    n = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "nse", float_shares=999)
+    b = FundamentalsSnapshot(_iid(), _date(2026, 12, 31), "broker", float_shares=1)
+    m = merge_snapshots([b, n])
+    assert m.float_shares == 999  # NSE authoritative regardless of position
+    assert m.source == "nse"  # the loser is not a contributor
+    assert m.as_of == _date(2026, 11, 1)  # and its date does not leak via max()
+
+
+# --- merge: duplicate same-source snapshots resolve to the newest -------------
+
+
+def test_merge_duplicate_source_newest_as_of_wins():
+    stale = FundamentalsSnapshot(
+        _iid(), _date(2026, 10, 1), "yahoo", float_shares=111, sector="Old", industry="OldInd"
+    )
+    fresh = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="New")
+    n = FundamentalsSnapshot(_iid(), _date(2026, 11, 2), "nse", shares_outstanding=5)
+    m = merge_snapshots([stale, fresh, n])
+    assert m.sector == "New"
+    # The whole stale row loses, not just the field the fresh one re-states: a value
+    # from 2026-10-01 published under as_of 2026-11-02 would be a lie about staleness.
+    assert m.industry is None
+    assert m.float_shares is None
+    assert m.source == "yahoo+nse"
+    assert m.as_of == _date(2026, 11, 2)
+
+
+# --- merge: only contributing snapshots set source and as_of ------------------
+
+
+def test_merge_ignores_snapshot_that_contributes_nothing():
+    empty = FundamentalsSnapshot(_iid(), _date(2026, 12, 31), "nse")
+    y = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", float_shares=100, sector="Tech")
+    m = merge_snapshots([empty, y])
+    assert m.source == "yahoo"
+    assert m.as_of == _date(2026, 11, 1)
+    assert m.float_shares == 100
+    assert m.shares_outstanding is None
+
+
+def test_merge_all_unusable_returns_none():
+    # A row with nothing in any of the six mergeable fields is not a record.
+    assert merge_snapshots([FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "nse")]) is None
+
+
+def test_merge_filters_none_entries():
+    y = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Tech")
+    # The signature promises snapshots, but a caller that stitched together partial
+    # provider results may well hand over Nones; they must not poison the merge.
+    assert merge_snapshots([None, y]).source == "yahoo"  # type: ignore[list-item]
+
+
+# --- merge: one call, one instrument -----------------------------------------
+
+
+def test_merge_rejects_mixed_instrument_ids():
+    a = FundamentalsSnapshot(_iid("RELIANCE"), _date(2026, 11, 1), "yahoo", sector="Energy")
+    b = FundamentalsSnapshot(_iid("TATAMOTORS"), _date(2026, 11, 1), "nse", shares_outstanding=1)
+    with pytest.raises(ValueError, match="RELIANCE"):
+        merge_snapshots([a, b])

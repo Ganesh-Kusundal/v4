@@ -1285,6 +1285,18 @@ git commit -m "feat(market_data): NSEFundamentalsProvider (shares+float+face+isi
 - Produces:
   - `build_providers(*, yahoo_enabled=True, nse_enabled=True, yahoo=None, nse=None) -> list[FundamentalsProvider]` — DI-friendly; returns instances in `[yahoo, nse]` order.
   - `merge_snapshots(snaps: Sequence[FundamentalsSnapshot]) -> FundamentalsSnapshot | None` — NSE wins for `shares_outstanding`/`face_value`/`isin`/`float_shares`; Yahoo fills `sector`/`industry` and `float_shares` only when NSE lacks it. Result `source` is `"+"`-joined contributing providers (e.g. `"yahoo+nse"`).
+- Shipped merge semantics (preflight rulings on the draft below, pinned by tests):
+  - A source that is neither `nse` nor `yahoo` fully participates — after the
+    authoritative source, the remaining snapshots are the fallback in input order.
+    An unknown provider's value must never vanish.
+  - Duplicate snapshots of one `source` resolve to the newest `as_of`, whole (a stale
+    row's unique field does not leak under a fresher `as_of`). Same-day ties keep the
+    earlier-listed row.
+  - `as_of` is the max over *contributing* snapshots only, and `source` joins
+    contributors in the caller's input order; a snapshot that supplied no field is
+    excluded from both.
+  - Mixed `instrument_id`s raise `ValueError` (silent first-wins mis-merge is worse).
+  - Empty input, all-`None` input, and input where nothing is usable all return `None`.
 
 - [ ] **Step 1: Append the failing tests**
 
@@ -1334,31 +1346,56 @@ def test_merge_empty_returns_none():
     assert merge_snapshots([]) is None
 ```
 
+Shipped additions: the four above verbatim (imports hoisted to the module header and
+`ruff format` applied — the assertions are unchanged), plus eight pinning the rulings:
+`test_build_providers_uses_injected_instances`,
+`test_merge_unknown_source_fills_a_field_no_one_else_has`,
+`test_merge_unknown_source_does_not_outrank_nse`,
+`test_merge_duplicate_source_newest_as_of_wins`,
+`test_merge_ignores_snapshot_that_contributes_nothing`,
+`test_merge_all_unusable_returns_none`, `test_merge_filters_none_entries`,
+`test_merge_rejects_mixed_instrument_ids`. File total: 76 (64 from Tasks 3/4 + 12).
+
 - [ ] **Step 2: Run to verify they fail**
 
-Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q -k "build_providers or merge"`
-Expected: FAIL — `ImportError: build_providers`.
+Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q -k "build_providers or merge"`
+Expected: FAIL — collection `ImportError: cannot import name 'build_providers' from
+'tradex_market_data.fundamentals.providers'` (the whole module errors out, because the
+import sits in the module header).
+
 
 - [ ] **Step 3: Implement the registry + merge**
 
 ```python
 # market_data/src/tradex_market_data/fundamentals/providers/__init__.py
-"""Provider construction and Phase-1 field merge across sources."""
+"""Provider construction and the Phase-1 field merge across sources.
+
+``build_providers`` is the one place the enabled/disabled flags turn into instances,
+so ``FundamentalsService`` (Task 7) builds the list once and tests hand in fakes.
+``merge_snapshots`` folds whatever those providers returned into a single row.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
 
 from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
 from tradex_market_data.fundamentals.providers.yahoo import YahooFundamentalsProvider
 
-__all__ = ["build_providers", "merge_snapshots", "YahooFundamentalsProvider", "NSEFundamentalsProvider"]
+__all__ = [
+    "NSEFundamentalsProvider",
+    "YahooFundamentalsProvider",
+    "build_providers",
+    "merge_snapshots",
+]
 
-# NSE is authoritative for these; Yahoo fills the descriptive + fallback float.
-_NSE_PRIORITY = ("shares_outstanding", "face_value", "isin", "float_shares")
-_YAHOO_ONLY = ("sector", "industry")
+# NSE publishes these about its own listings, so it outranks everything else; Yahoo
+# is the only source for the descriptive pair and the fallback for a float NSE lacked.
+_NSE_FIELDS = ("shares_outstanding", "face_value", "isin", "float_shares")
+_YAHOO_FIELDS = ("sector", "industry")
 
 
 def build_providers(
@@ -1368,60 +1405,123 @@ def build_providers(
     yahoo: FundamentalsProvider | None = None,
     nse: FundamentalsProvider | None = None,
 ) -> list[FundamentalsProvider]:
+    """Return the enabled providers, ``[yahoo, nse]``.
+
+    Injected instances are used as-is (identity preserved) so a test can assert on
+    the object it passed in. The flags still govern: a disabled source stays out of
+    the list even when an instance was handed over, because turning a source off has
+    to work without also rewiring the caller.
+    """
     providers: list[FundamentalsProvider] = []
     if yahoo_enabled:
-        providers.append(yahoo or YahooFundamentalsProvider())
+        providers.append(yahoo if yahoo is not None else YahooFundamentalsProvider())
     if nse_enabled:
-        providers.append(nse or NSEFundamentalsProvider())
+        providers.append(nse if nse is not None else NSEFundamentalsProvider())
     return providers
 
 
 def merge_snapshots(snaps: Sequence[FundamentalsSnapshot]) -> FundamentalsSnapshot | None:
+    """Fold one instrument's per-source snapshots into a single Phase-1 row.
+
+    Field by field, the source named above wins, and every other snapshot — of any
+    source, including ones this module has never heard of — is the fallback in input
+    order. Returns ``None`` when nothing usable came in.
+
+    A snapshot only counts if it actually supplied a value: ``source`` joins the
+    contributing snapshots in input order, and ``as_of`` is the newest ``as_of``
+    among those contributors, so a row that lost every field cannot drag the
+    effective date forward. Duplicate snapshots of one source resolve to the newest,
+    whole: a stale row's unique value would otherwise be published under a fresher
+    ``as_of`` than it deserves.
+    """
     valid = [s for s in snaps if s is not None]
     if not valid:
         return None
-    by_source = {s.source: s for s in valid}
-    nse = by_source.get("nse")
-    yahoo = by_source.get("yahoo")
+    _require_one_instrument(valid)
+    ordered = _newest_per_source(valid)
 
-    def pick(field: str):
-        for snap in (nse, yahoo):
-            if snap is not None and getattr(snap, field) is not None:
-                return getattr(snap, field)
+    values: dict[str, Any] = {}
+    winners: list[FundamentalsSnapshot] = []
+    for fields, preferred_source in ((_NSE_FIELDS, "nse"), (_YAHOO_FIELDS, "yahoo")):
+        ranking = [s for s in ordered if s.source == preferred_source] + [
+            s for s in ordered if s.source != preferred_source
+        ]
+        for field in fields:
+            for snap in ranking:
+                value = getattr(snap, field)
+                if value is None:
+                    continue
+                values[field] = value
+                # ``is``, not ``in``: two rows can compare equal and still be the
+                # wrong pair to attribute a contribution to.
+                if not any(snap is done for done in winners):
+                    winners.append(snap)
+                break
+
+    # ``source`` follows the caller's ordering, not the order the fields happened to
+    # be resolved in: ``[yahoo, nse]`` in has to read ``"yahoo+nse"`` out.
+    contributors = [s for s in ordered if any(s is won for won in winners)]
+
+    if not contributors:
         return None
 
-    def only(field: str, sources):
-        for snap in sources:
-            if snap is not None and getattr(snap, field) is not None:
-                return getattr(snap, field)
-        return None
-
-    merged = FundamentalsSnapshot(
+    return FundamentalsSnapshot(
         instrument_id=valid[0].instrument_id,
-        as_of=max(s.as_of for s in valid),
-        source="+".join(s.source for s in valid if s and any(
-            getattr(s, f) is not None for f in (*_NSE_PRIORITY, *_YAHOO_ONLY)
-        )),
-        float_shares=pick("float_shares"),
-        shares_outstanding=pick("shares_outstanding"),
-        face_value=pick("face_value"),
-        isin=pick("isin"),
-        sector=only("sector", (yahoo, nse)),
-        industry=only("industry", (yahoo, nse)),
+        as_of=max(s.as_of for s in contributors),
+        source="+".join(s.source for s in contributors),
+        float_shares=values.get("float_shares"),
+        shares_outstanding=values.get("shares_outstanding"),
+        face_value=values.get("face_value"),
+        isin=values.get("isin"),
+        sector=values.get("sector"),
+        industry=values.get("industry"),
     )
-    return merged
+
+
+def _require_one_instrument(valid: Sequence[FundamentalsSnapshot]) -> None:
+    """Refuse a merge across instruments rather than silently mis-merge it.
+
+    ``instrument_id`` is a positional field of the result, so picking one of the
+    inputs is a guess the caller would never see. Mixing instruments here is a
+    caller bug — a per-instrument loop that lost its grouping.
+    """
+    first = valid[0].instrument_id
+    for snap in valid[1:]:
+        if snap.instrument_id != first:
+            raise ValueError(
+                "merge_snapshots needs snapshots for one instrument, got "
+                f"{first} and {snap.instrument_id}"
+            )
+
+
+def _newest_per_source(valid: Sequence[FundamentalsSnapshot]) -> list[FundamentalsSnapshot]:
+    """Keep one snapshot per ``source``, the newest ``as_of``.
+
+    Input order (of first appearance) is preserved so ``source`` stays a stable,
+    caller-visible ordering rather than an artifact of dict iteration. Same-day
+    duplicates keep the earlier-listed row: nothing in the data says which is newer.
+    """
+    newest: dict[str, FundamentalsSnapshot] = {}
+    for snap in valid:
+        current = newest.get(snap.source)
+        if current is None or snap.as_of > current.as_of:
+            newest[snap.source] = snap
+    return list(newest.values())
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
-Expected: PASS (all).
+Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: PASS — 76 passed (64 from Tasks 3/4 + the 12 here).
+Run: `uv run pytest market_data/tests -q` → 171 passed.
 
 - [ ] **Step 5: Lint + commit**
 
 ```bash
-ruff check market_data/src/tradex_market_data/fundamentals/providers/__init__.py
-git add market_data/src/tradex_market_data/fundamentals/providers/__init__.py market_data/tests/test_fundamentals_providers.py
+uv run ruff check market_data/src/tradex_market_data/fundamentals/providers/__init__.py market_data/tests/test_fundamentals_providers.py
+uv run ruff format --check market_data/src/tradex_market_data/fundamentals/providers/__init__.py market_data/tests/test_fundamentals_providers.py
+uv run mypy market_data/src/tradex_market_data/fundamentals/providers/__init__.py
+git add market_data/src/tradex_market_data/fundamentals/providers/__init__.py market_data/tests/test_fundamentals_providers.py docs/superpowers/plans/2026-11-26-fundamentals-layer.md
 git commit -m "feat(market_data): provider registry + NSE-authoritative merge"
 ```
 
