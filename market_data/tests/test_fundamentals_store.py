@@ -284,6 +284,32 @@ def test_transient_oserror_propagates_and_leaves_the_store_file_alone(tmp_path, 
         store.is_fresh(_iid(), max_age_days=99, today=date(2026, 11, 26))
 
 
+def test_snappy_page_rot_quarantines_and_self_heals(tmp_path):
+    """IMPORTANT: real page corruption raises ``OSError(errno=None)``, not an Arrow*.
+
+    The truncated-file shape hits ``ArrowInvalid``, but a healthy-footer file with
+    rot inside the compressed pages surfaces as a bare ``OSError`` with no errno
+    ("Corrupt snappy compressed data"). The read site discriminates on ``errno``:
+    unset -> decoder complaint -> quarantine; set -> transient fault -> propagate.
+    Without the arm the store is hard-down until a human deletes the file (upsert
+    reads first, so even rebuild raises).
+    """
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap(f"SYM{i:04d}") for i in range(1500)])
+    path = tmp_path / "fundamentals.parquet"
+    raw = bytearray(path.read_bytes())
+    cut = len(raw) // 2
+    for i in range(cut, min(cut + 2000, len(raw) - 8)):
+        raw[i] ^= 0xFF
+    path.write_bytes(bytes(raw))
+
+    assert store.read(_iid("SYM0000")) is None  # served as empty...
+    assert not path.exists()  # ...because the file moved
+    assert (tmp_path / "quarantine").exists()
+    assert store.upsert([_snap()]) == 1  # self-heal on the write path
+    assert store.read(_iid()).float_shares == 6_637_879_195
+
+
 def test_file_deleted_between_exists_and_read_is_empty_not_an_error(tmp_path, monkeypatch, caplog):
     """A race with a sync run must read as empty, quietly, and move nothing.
 

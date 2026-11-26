@@ -87,8 +87,11 @@ _SCHEMA = pa.schema(
 #: Bare ``OSError`` used to be listed here (and ``pa.ArrowIOError`` *is* ``OSError``
 #: in pyarrow), which meant ``EMFILE``/``EACCES``/a flaky mount moved a perfectly
 #: healthy ``fundamentals.parquet`` into ``quarantine/`` and served the store as
-#: empty: a transient resource limit destroyed good data. Anything that is not a
-#: decoder complaint now propagates (see :meth:`FundamentalsStore._load`).
+#: empty: a transient resource limit destroyed good data. Two additions live
+#: outside this tuple, both handled at the read site: ``FileNotFoundError`` means
+#: "no file" (never corruption), and a decoder-raised ``OSError`` with ``errno``
+#: unset (snappy/thrift page rot reports through it on pyarrow 19) quarantines —
+#: a real OS fault carrying ``errno`` propagates instead.
 #: ``ArrowMemoryError`` stays absent for the same reason — a file is not guilty
 #: because the box was short on RAM.
 _CORRUPT_FILE_ERRORS: tuple[type[BaseException], ...] = (
@@ -250,6 +253,15 @@ class FundamentalsStore:
             self._quarantine(exc)
             return None
         except OSError as exc:
+            # pyarrow surfaces page/footer decode failures ("Corrupt snappy
+            # compressed data", thrift deserialization errors) as a bare OSError
+            # with errno unset, while transient OS faults — EMFILE, EACCES, a
+            # flaky mount — always carry one. The errno-less complaint is the
+            # common real corruption shape for this file, so it quarantines and
+            # self-heals; a genuine OS error must not move a healthy file.
+            if exc.errno is None:
+                self._quarantine(exc)
+                return None
             log.warning("fundamentals store read error: %s", exc)
             raise
         for column in _COLUMNS:

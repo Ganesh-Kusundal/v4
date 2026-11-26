@@ -15,6 +15,7 @@ import http.client
 import logging
 import time
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -185,11 +186,17 @@ class FundamentalsService:
             # The entry is (base payload without the ``cached`` flag, snapshot): the
             # flag is re-set on every serve so whatever path a hit took it reads
             # cached=True, and the snapshot lets a hit recompute ``derived`` without a
-            # second store read. ``derived`` itself is never stored.
+            # second store read. ``derived`` itself is never stored. The payload is
+            # deep-copied: the dict comprehension alone would leave ``fields`` and
+            # ``coverage`` as the same objects the live response holds, so any later
+            # mutation of a response would write through into the cache.
             if from_store or not fill_failed:
                 self._cache.put(
                     cache_key,
-                    ({key: value for key, value in payload.items() if key != "cached"}, snap),
+                    (
+                        deepcopy({key: value for key, value in payload.items() if key != "cached"}),
+                        snap,
+                    ),
                     self._config.cache_ttl_seconds,
                     now,
                 )

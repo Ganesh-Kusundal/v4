@@ -77,9 +77,10 @@ this service's config. No broker creds are baked into the image.
 - `GET /v1/fundamentals/{instrument_id}` — query params: `fields` (comma-separated
   subset of float_shares, shares_outstanding, face_value, sector, industry, isin),
   `source` (`auto`/`yahoo`/`nse`, normalized), `refresh` (`1`/`true` bypasses the
-  store short-circuit, so a fresh row is refetched instead of replayed — a failed
-  fill still falls back to the stored row, flagged `degraded`; derived payloads
-  already skip the TTL cache because they price against live LTP).
+  store short-circuit and the TTL cache, so a fresh row is refetched instead of
+  replayed; a failed fill still falls back to the stored row, flagged `degraded`
+  — the base payload may come from the TTL cache on a miss of this flag, while
+  the `derived` block is always recomputed against live LTP per request).
 - `POST /v1/fundamentals/batch` — body `{"instruments": ["NSE:RELIANCE", ...]}`
   (plus the same `fields`/`source`), returns `{"items": [...]}` in input order.
   One bad instrument does not sink its siblings: the failing item carries

@@ -197,11 +197,12 @@ def coalesce(
     * ``new is None`` returns ``None``, never ``stored``. A failed fill is a failed
       fill; callers keep their own aged-row fallback so ``degraded`` still means
       something on the wire.
-    * ``as_of`` and ``source`` stay the new row's. Re-stamping stored values with the
-      fresh date (which :func:`merge_snapshots` on ``[stored, new]`` would do) is what
-      this helper exists to avoid — and the whole-row fallbacks in
-      :func:`merge_snapshots` rank by ``source``, which a persisted merge ("yahoo+nse")
-      no longer matches.
+    * ``as_of`` and ``source`` stay the new row's — including for carried fields:
+      a stored value survives under the *fresh* date. That is the accepted trade of
+      a one-row-per-instrument store (and it avoids re-ranking: :func:`merge_snapshots`
+      on ``[stored, new]`` would rank by ``source``, which a persisted merge
+      ("yahoo+nse") no longer matches). The cost: the next store-first read of the
+      row reports ``degraded: false`` even for the carried-forward fields.
     * A stored row for a different instrument is ignored, not folded in.
 
     Returns ``new`` unchanged when there is nothing to take from it.
