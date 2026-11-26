@@ -2823,7 +2823,7 @@ def test_fundamentals_router_mounted():
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `python -m pytest gateway/tests/test_fundamentals_route.py::test_fundamentals_router_mounted -q`
+Run: `uv run pytest gateway/tests/test_fundamentals_route.py::test_fundamentals_router_mounted -q`
 Expected: FAIL — routes absent (not yet included).
 
 - [ ] **Step 3: Add imports + router**
@@ -2847,8 +2847,7 @@ At the end of `_wire` (after line 211 `app.state.news = ...`, before `app.state.
         yflag, nflag = fund_cfg.provider_flags()
         providers = build_providers(yahoo_enabled=yflag, nse_enabled=nflag)
         store = FundamentalsStore(fund_cfg.store_dir)
-        app.state.fundamentals = FundamentalsService(directory, store, providers, fund_cfg)
-        app.state.fundamentals._quotes = quotes  # populate derived market_cap
+        app.state.fundamentals = FundamentalsService(directory, store, providers, fund_cfg, quotes=quotes)
     else:
         app.state.fundamentals = None
 ```
@@ -2859,16 +2858,16 @@ In `create_app`, after `app.state.config = cfg` (line 106), add:
     app.state.fund_config = FundamentalsConfig.from_env()
 ```
 
-> Setting `._quotes` after construction is the seam for derivation; if you prefer a constructor param, add `quotes=None` to `FundamentalsService.__init__` and pass it here — pick one and keep Task 8/9's `_quotes` attribute consistent.
+> Ruling (T7/T8 shipped the `quotes=` keyword param, `fundamentals.py:69`): pass `quotes=quotes` in the constructor, do NOT mutate `app.state.fundamentals._quotes` after construction — the routes were ruled never to touch it (T9 X7), so wiring is the single owner of the dependency.
 
 - [ ] **Step 5: Run to verify pass**
 
-Run: `python -m pytest gateway/tests/test_fundamentals_route.py::test_fundamentals_router_mounted -q`
+Run: `uv run pytest gateway/tests/test_fundamentals_route.py::test_fundamentals_router_mounted -q`
 Expected: PASS.
 
 - [ ] **Step 6: Regression — the whole gateway suite still boots**
 
-Run: `python -m pytest gateway/tests -q -k "app or health or create_app" 2>/dev/null || python -m pytest gateway/tests/test_news.py -q`
+Run: `uv run pytest gateway/tests -q`  # full suite, expected 230 passed (229 post-T9 + this boot test)
 Expected: PASS (no wiring regression).
 
 - [ ] **Step 7: Commit**
