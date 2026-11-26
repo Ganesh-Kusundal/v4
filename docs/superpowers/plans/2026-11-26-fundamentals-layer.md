@@ -1828,21 +1828,37 @@ git commit -m "feat(gateway): FundamentalsConfig + fundamentals error codes"
 
 ```python
 # gateway/tests/test_fundamentals_service.py
+"""FundamentalsService: store-first read, provider fill, merge, degradation.
+
+Rulings applied to the plan's draft tests: the service always returns
+``list[dict]`` (one payload per input instrument, input order) — routes add the
+envelope in Task 9; a provider being *down* is an OSError/timeout (R6), the only
+family the service swallows.
+"""
+
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from gateway_support import FakeBroker, gateway_config
-from tradex_domain.fundamentals import FundamentalsSnapshot
+from gateway_support import FakeBroker, FakeClock
+from tradex_domain.fundamentals import PHASE1_FIELDS, FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.config import FundamentalsConfig
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.errors import BadRequest, FundamentalsUnavailable, InstrumentNotFound
+from tradex_gateway.errors import (
+    BadRequest,
+    FundamentalsUnavailable,
+    InstrumentNotFound,
+    UnsupportedField,
+)
 from tradex_gateway.fundamentals import FundamentalsService
-from tradex_gateway.router import MarketDataRouter
+from tradex_market_data.fundamentals.store import FundamentalsStore
+
+_Y_FRESH = date.today() - timedelta(days=1)  # inside the default 7-day stale window
+_Y_STALE = date.today() - timedelta(days=30)  # outside it, so the provider is asked
 
 
 class FakeProvider:
@@ -1863,83 +1879,285 @@ class FakeProvider:
         return [s for s in self._snaps if str(s.instrument_id) in want]
 
 
-def _store(tmp_path):
-    from tradex_market_data.fundamentals.store import FundamentalsStore
-
+def _store(tmp_path) -> FundamentalsStore:
     return FundamentalsStore(tmp_path)
 
 
-def _service(providers, tmp_path, **cfg_over):
+def _service(providers, store, *, clock=None, **cfg_over) -> FundamentalsService:
     broker = FakeBroker("upstox")
-    runtimes = {broker.name: BrokerRuntime(broker.name, broker)}
-    directory = InstrumentDirectory(runtimes)
-    router = MarketDataRouter(gateway_config(), runtimes)
-    cfg = FundamentalsConfig(**{"store_dir": str(tmp_path), **cfg_over})
-    svc = FundamentalsService(directory, _store(tmp_path), providers, cfg)
-    return svc, router
+    directory = InstrumentDirectory({broker.name: BrokerRuntime(broker.name, broker)})
+    kwargs = {} if clock is None else {"clock": clock}
+    return FundamentalsService(
+        directory, store, providers, FundamentalsConfig(**cfg_over), **kwargs
+    )
 
 
-def _snap(symbol="RELIANCE", as_of=date(2026, 11, 25), **kw):
-    d = dict(float_shares=6_637_879_195, shares_outstanding=6_770_988_900,
-             face_value=Decimal("10.00"), sector="Energy", isin="INE002A01018")
+def _snap(symbol="RELIANCE", as_of=_Y_FRESH, source="yahoo+nse", **kw):
+    d = dict(
+        float_shares=6_637_879_195,
+        shares_outstanding=6_770_988_900,
+        face_value=Decimal("10.00"),
+        sector="Energy",
+        industry="Integrated Oil & Gas",
+        isin="INE002A01018",
+    )
     d.update(kw)
-    return FundamentalsSnapshot(InstrumentId.equity("NSE", symbol), as_of, "yahoo+nse", **d)
+    return FundamentalsSnapshot(InstrumentId.equity("NSE", symbol), as_of, source, **d)
 
 
 def test_store_first_hit_is_cached(tmp_path):
-    svc, _ = _service([FakeProvider()], tmp_path)
-    svc._store.upsert([_snap()])
+    store = _store(tmp_path)
+    store.upsert([_snap()])
+    provider = FakeProvider()
+    svc = _service([provider], store)
     out = svc.fundamentals(["NSE:RELIANCE"])
-    assert out["items"][0]["fields"]["float_shares"] == 6_637_879_195
-    assert out["items"][0]["cached"] is True
+    assert out[0]["fields"]["float_shares"] == 6_637_879_195
+    assert out[0]["cached"] is True
+    assert provider.calls == 0  # a fresh store row must not reach the network
 
 
 def test_provider_fetch_on_miss_then_persisted(tmp_path):
-    svc, _ = _service([FakeProvider(snaps=[_snap()])], tmp_path)
+    store = _store(tmp_path)
+    provider = FakeProvider(snaps=[_snap()])
+    svc = _service([provider], store)
     out = svc.fundamentals(["NSE:RELIANCE"])
-    assert out["items"][0]["cached"] is False
-    assert out["items"][0]["source"] == "yahoo+nse"
-    # second call now hits the store
-    assert svc.fundamentals(["NSE:RELIANCE"])["items"][0]["cached"] is True
+    assert out[0]["cached"] is False
+    assert out[0]["source"] == "yahoo+nse"
+    assert provider.calls == 1
+    assert store.read(InstrumentId.equity("NSE", "RELIANCE")) is not None
+    # the fill was persisted, so the next call is answered without touching the provider
+    assert svc.fundamentals(["NSE:RELIANCE"])[0]["cached"] is True
+    assert provider.calls == 1
+
+
+def test_returns_one_payload_per_instrument_in_input_order(tmp_path):
+    store = _store(tmp_path)
+    store.upsert([_snap(), _snap(symbol="TCS", sector="IT")])
+    svc = _service([FakeProvider()], store)
+    out = svc.fundamentals(["NSE:TCS", "NSE:RELIANCE"])
+    assert isinstance(out, list)  # never a single dict, never an {"items": ...} envelope
+    assert [payload["instrument"] for payload in out] == ["NSE:TCS", "NSE:RELIANCE"]
+    assert all(isinstance(payload, dict) for payload in out)
+
+
+def test_refresh_bypasses_cache_read_but_populates(tmp_path):
+    store = _store(tmp_path)
+    provider = FakeProvider(snaps=[_snap()])
+    svc = _service([provider], store)
+    assert svc.fundamentals(["NSE:RELIANCE"])[0]["cached"] is False
+    assert svc.fundamentals(["NSE:RELIANCE"])[0]["cached"] is True
+    assert provider.calls == 1
+    assert svc.fundamentals(["NSE:RELIANCE"], refresh=True)[0]["cached"] is False
+    assert provider.calls == 2
+    # the refresh populated the cache the plain read uses
+    assert svc.fundamentals(["NSE:RELIANCE"])[0]["cached"] is True
+    assert provider.calls == 2
+
+
+def test_cache_entry_expires_after_ttl(tmp_path):
+    store = _store(tmp_path)
+    provider = FakeProvider(snaps=[_snap()])
+    clock = FakeClock(1000.0)
+    svc = _service([provider], store, clock=clock, cache_ttl_seconds=60.0)
+    assert svc.fundamentals(["NSE:RELIANCE"])[0]["cached"] is False
+    assert svc.fundamentals(["NSE:RELIANCE"])[0]["cached"] is True
+    store.upsert([_snap(sector="Information Technology")])  # a newer capture lands
+    clock.advance(61.0)
+    out = svc.fundamentals(["NSE:RELIANCE"])[0]
+    assert out["cached"] is True  # the TTL expired, so this is a store read, not a fill
+    assert out["fields"]["sector"] == "Information Technology"
+    assert provider.calls == 1
+
+
+def test_derived_key_only_when_derive_supplied(tmp_path):
+    store = _store(tmp_path)
+    store.upsert([_snap()])
+    svc = _service([FakeProvider()], store)
+    assert "derived" not in svc.fundamentals(["NSE:RELIANCE"])[0]
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=lambda iid: (Decimal("1234.50"), 24))
+    assert out[0]["derived"] == {}  # Task 8 fills this in
 
 
 def test_unknown_instrument_is_404(tmp_path):
-    svc, _ = _service([FakeProvider(snaps=[])], tmp_path)
+    svc = _service([FakeProvider(snaps=[])], _store(tmp_path))
     with pytest.raises(InstrumentNotFound):
         svc.fundamentals(["NSE:NOSUCH"])
 
 
-def test_no_providers_and_no_store_is_unavailable(tmp_path):
-    svc, _ = _service([], tmp_path)
-    with pytest.raises(FundamentalsUnavailable):
-        svc.fundamentals(["NSE:RELIANCE"])
+def test_malformed_instrument_is_bad_request(tmp_path):
+    svc = _service([FakeProvider()], _store(tmp_path))
+    with pytest.raises(BadRequest, match="invalid instrument: garbage"):
+        svc.fundamentals(["garbage"])
+
+
+def test_directory_not_found_keeps_the_requested_token(tmp_path):
+    dead = BrokerRuntime("upstox", None, error="boot failed")
+    directory = InstrumentDirectory({"upstox": dead})
+    svc = FundamentalsService(directory, _store(tmp_path), [FakeProvider()], FundamentalsConfig())
+    with pytest.raises(InstrumentNotFound, match="unknown instrument: NSE:TCS"):
+        svc.fundamentals(["NSE:TCS"])
+
+
+@pytest.mark.parametrize("source", [None, "auto", "bogus"])
+def test_no_provider_data_and_no_store_entry_is_unavailable(tmp_path, source):
+    svc = _service([], _store(tmp_path))
+    with pytest.raises(FundamentalsUnavailable, match="no fundamentals provider enabled"):
+        svc.fundamentals(["NSE:RELIANCE"], source=source)
+
+
+def test_unknown_source_still_serves_a_fresh_store_entry(tmp_path):
+    store = _store(tmp_path)
+    store.upsert([_snap()])
+    out = _service([FakeProvider(name="yahoo")], store).fundamentals(
+        ["NSE:RELIANCE"], source="bogus"
+    )
+    assert out[0]["cached"] is True
+    assert out[0]["fields"]["sector"] == "Energy"
+
+
+def test_source_selects_only_that_provider(tmp_path):
+    yahoo = FakeProvider("yahoo", snaps=[_snap(source="yahoo")])
+    nse = FakeProvider("nse", snaps=[_snap(source="nse")])
+    svc = _service([yahoo, nse], _store(tmp_path))
+    out = svc.fundamentals(["NSE:RELIANCE"], source="nse")
+    assert nse.calls == 1
+    assert yahoo.calls == 0
+    assert out[0]["source"] == "nse"
+
+
+def test_source_auto_merges_every_provider(tmp_path):
+    """``source=auto`` is the merge case, not a provider name (design §5).
+
+    It has to reach all enabled providers and report the merged source, or the
+    default query fetches nothing on a cold store instead of a full row.
+    """
+    store = _store(tmp_path)  # cold, so only a provider fill can answer
+    yahoo = FakeProvider(
+        "yahoo",
+        snaps=[
+            _snap(
+                source="yahoo",
+                float_shares=None,
+                shares_outstanding=None,
+                face_value=None,
+                isin=None,
+            )
+        ],
+    )
+    nse = FakeProvider(
+        "nse",
+        snaps=[_snap(source="nse", sector=None, industry=None)],
+    )
+    out = _service([yahoo, nse], store).fundamentals(["NSE:RELIANCE"], source="auto")
+    assert yahoo.calls == 1
+    assert nse.calls == 1
+    assert out[0]["source"] == "yahoo+nse"  # the merged row, not one provider's label
+    assert out[0]["fields"]["sector"] == "Energy"  # Yahoo's half of the merge
+    assert out[0]["fields"]["float_shares"] == 6_637_879_195  # NSE's half
+    assert out[0]["coverage"]["complete"] is True
+    assert out[0]["degraded"] is False
+    assert store.read(InstrumentId.equity("NSE", "RELIANCE")) is not None
 
 
 def test_fields_subset_coverage(tmp_path):
-    svc, _ = _service([FakeProvider()], tmp_path)
-    svc._store.upsert([_snap()])
-    out = svc.fundamentals(["NSE:RELIANCE"], fields=["float_shares"])[0]
-    assert set(out["fields"]) == {"float_shares"}
-    assert out["coverage"]["complete"] is True
-    assert "sector" in out["coverage"]["requested"]  # requested means the field exists in store
-    # actually requested == the subset asked for
-    assert out["coverage"]["requested"] == ["float_shares"]
+    store = _store(tmp_path)
+    store.upsert([_snap(sector=None, isin=None)])
+    out = _service([FakeProvider()], store).fundamentals(["NSE:RELIANCE"], fields=["float_shares"])
+    assert set(out[0]["fields"]) == {"float_shares"}
+    assert out[0]["coverage"]["requested"] == ["float_shares"]
+    assert out[0]["coverage"]["returned"] == ["float_shares"]
+    # ``complete`` judges the request, not the row: the holes are in fields nobody
+    # asked for, so this answer is complete and not degraded.
+    assert out[0]["coverage"]["complete"] is True
+    assert out[0]["degraded"] is False
+    whole = _service([FakeProvider()], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert whole["coverage"]["complete"] is False
+    assert whole["degraded"] is True
 
 
-def test_bad_instrument_count_is_bad_request(tmp_path):
-    svc, _ = _service([FakeProvider()], tmp_path)
+def test_full_read_requests_every_phase1_field(tmp_path):
+    store = _store(tmp_path)
+    store.upsert([_snap()])
+    out = _service([FakeProvider()], store).fundamentals(["NSE:RELIANCE"])
+    assert out[0]["coverage"]["requested"] == list(PHASE1_FIELDS)
+    assert out[0]["degraded"] is False
+    assert out[0]["coverage"]["complete"] is True
+
+
+def test_unsupported_field_is_rejected(tmp_path):
+    svc = _service([FakeProvider()], _store(tmp_path))
+    with pytest.raises(UnsupportedField, match="unsupported field"):
+        svc.fundamentals(["NSE:RELIANCE"], fields=["market_cap"])
+
+
+@pytest.mark.parametrize(
+    "instruments",
+    [[], [f"NSE:S{index}" for index in range(101)]],
+    ids=["empty", "over-batch-max"],
+)
+def test_bad_instrument_count_is_bad_request(tmp_path, instruments):
+    svc = _service([FakeProvider()], _store(tmp_path))
     with pytest.raises(BadRequest):
-        svc.fundamentals([])
-    with pytest.raises(BadRequest):
-        svc.fundamentals([f"NSE:S{i}" for i in range(101)])
+        svc.fundamentals(instruments)
 
 
-def test_degraded_when_partial_snapshot_exists(tmp_path):
-    svc, _ = _service([FakeProvider(raise_on_fetch=RuntimeError("down"))], tmp_path)
-    svc._store.upsert([_snap(sector=None, shares_outstanding=None)])
-    out = svc.fundamentals(["NSE:RELIANCE"])[0]
+def test_degraded_when_store_row_has_gaps(tmp_path):
+    """The default request asks for all six fields, so a hole is an unmet request."""
+    store = _store(tmp_path)
+    store.upsert([_snap(sector=None, shares_outstanding=None)])
+    provider = FakeProvider(raise_on_fetch=OSError("down"))
+    out = _service([provider], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert provider.calls == 0  # a fresh row is answered without the network
+    assert out["coverage"]["returned"] == [
+        "float_shares",
+        "face_value",
+        "industry",
+        "isin",
+    ]
     assert out["degraded"] is True
     assert out["coverage"]["complete"] is False
+
+
+def test_provider_failure_degrades_and_falls_back_to_the_stale_row(tmp_path):
+    store = _store(tmp_path)
+    store.upsert([_snap(as_of=_Y_STALE)])
+    provider = FakeProvider(raise_on_fetch=OSError("connection reset"))
+    out = _service([provider], store).fundamentals(["NSE:RELIANCE"])
+    assert provider.calls == 1
+    assert out[0]["cached"] is False
+    assert out[0]["as_of"] == _Y_STALE.isoformat()
+    assert out[0]["degraded"] is True  # the fill the caller asked for failed
+    # The aged row does carry every requested field, so ``complete`` stays true: the
+    # flag answers "did you get what you asked for", and design §5's
+    # degraded-with-incomplete-coverage pairing is pinned on a row that has a hole
+    # (``test_degraded_fill_fallback_is_not_cached``), not on a whole one.
+    assert out[0]["coverage"]["complete"] is True
+
+
+def test_degraded_fill_fallback_is_not_cached(tmp_path):
+    """A stale fallback must not pin the answer for the whole TTL (design §5).
+
+    The row it reports is the one the sync script is about to replace, so replaying
+    it from cache would hide a backfill until the TTL expired.
+    """
+    store = _store(tmp_path)
+    store.upsert([_snap(as_of=_Y_STALE, sector=None)])  # aged *and* gapped
+    provider = FakeProvider(raise_on_fetch=OSError("connection reset"))
+    svc = _service([provider], store)
+    first = svc.fundamentals(["NSE:RELIANCE"])[0]
+    assert provider.calls == 1
+    assert first["cached"] is False
+    assert first["degraded"] is True
+    assert first["coverage"]["complete"] is False  # the §5 pair, on one answer
+
+    store.upsert([_snap()])  # a backfill lands a complete, fresh row
+    second = svc.fundamentals(["NSE:RELIANCE"])[0]  # no refresh
+    assert provider.calls == 1  # answered from the store, not the network
+    assert second["cached"] is True
+    assert second["as_of"] == _Y_FRESH.isoformat()
+    assert second["fields"]["sector"] == "Energy"
+    assert second["coverage"]["complete"] is True
+    assert second["degraded"] is False
 ```
 
 > The `fields_subset` test asserts `coverage.requested` equals the requested subset (not all store fields). Resolve the apparent comment tension in Step 3: `coverage.requested` is the **effective requested set** (the `fields` subset, or all Phase-1 fields when omitted).
@@ -1955,22 +2173,31 @@ Expected: FAIL — `ModuleNotFoundError: tradex_gateway.fundamentals`.
 # gateway/src/tradex_gateway/fundamentals.py
 """Store-first fundamentals with provider fill, merge, TTL cache and single-flight.
 
-Mirrors ``NewsService``'s shape but reads a parquet store first and only calls
-providers on a miss/stale entry. Market-cap derivation is added in Task 8.
+Mirrors :class:`~tradex_gateway.news.NewsService`'s shape but reads the parquet
+store first and only calls providers on a miss or a stale row, because reference
+data changes on the order of quarters, not seconds. Market-cap derivation is
+added in Task 8; this layer produces one payload per instrument and leaves the
+HTTP envelope to the route (Task 9).
 """
 
 from __future__ import annotations
 
+import http.client
 import logging
 import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from tradex_domain.fundamentals import PHASE1_FIELDS, FundamentalsSnapshot
+from tradex_domain.fundamentals import (
+    PHASE1_FIELDS,
+    FundamentalsProvider,
+    FundamentalsSnapshot,
+)
 from tradex_domain.value_objects import InstrumentId
 from tradex_market_data.fundamentals.providers import merge_snapshots
+from tradex_market_data.fundamentals.store import FundamentalsStore
 
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.config import FundamentalsConfig
@@ -1983,22 +2210,36 @@ from tradex_gateway.errors import (
 )
 
 log = logging.getLogger(__name__)
-_FIELD_KEYS = ("float_shares", "shares_outstanding", "face_value", "sector", "industry", "isin")
+
+#: A provider that cannot be reached degrades the answer, it does not fail the
+#: request. ``TimeoutError`` has been an ``OSError`` subclass since 3.10, and
+#: ``HTTPException`` is what a truncated response raises — the same two families
+#: ``providers/nse.py`` and ``providers/yahoo.py`` swallow internally. Anything
+#: else (``TypeError``, ``ValueError`` from a caller bug) must stay loud.
+_PROVIDER_ERRORS: tuple[type[BaseException], ...] = (OSError, http.client.HTTPException)
+
+#: ``?source=`` values that mean "every enabled provider, merged" (design §5).
+#: An omitted parameter, an empty query value and the literal ``auto`` are the same
+#: request; any other name is a provider selector, and a name no provider answers
+#: to selects nothing (the store is still served, and a cold store is unavailable).
+_AUTO_SOURCES: frozenset[str | None] = frozenset({None, "", "auto"})
 
 
 class FundamentalsService:
+    """Reads the store, fills from providers, merges, and degrades on partial data."""
+
     def __init__(
         self,
         directory: InstrumentDirectory,
-        store: Any,
-        providers: Sequence[Any],
+        store: FundamentalsStore,
+        providers: Sequence[FundamentalsProvider],
         config: FundamentalsConfig,
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._directory = directory
         self._store = store
-        self._providers = list(providers)
+        self._providers: list[FundamentalsProvider] = list(providers)
         self._config = config
         self._clock = clock
         self._cache = TTLCache()
@@ -2012,120 +2253,204 @@ class FundamentalsService:
         source: str | None = None,
         refresh: bool = False,
         derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None = None,
-    ) -> dict[str, Any] | list[dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
+        """One payload per requested instrument, in the order they were asked for.
+
+        Always a list: the single-instrument GET route unwraps ``items[0]`` and the
+        batch route wraps the list, so the envelope lives there and not here.
+        """
         if not instruments:
             raise BadRequest("instruments is required (comma-separated, e.g. NSE:TCS)")
         if len(instruments) > self._config.batch_max:
             raise BadRequest(f"at most {self._config.batch_max} instruments per request")
         requested = self._resolve_fields(fields)
-        single = len(instruments) == 1 and not refresh
-        batch = not single
-        items: list[dict[str, Any]] = []
-        for raw in instruments:
-            try:
-                iid = self._directory.resolve(raw).instrument_id
-            except Exception as exc:  # directory raises GatewayError subclasses
-                if isinstance(exc, InstrumentNotFound) or "not found" in str(exc).lower():
-                    raise InstrumentNotFound(f"unknown instrument: {raw}") from None
-                raise
-            items.append(self._one(iid, requested, source, refresh, derive))
-        if batch:
-            return items
-        return {"items": items, "broker": None, "count": len(items)}
+        return [
+            self._one(self._resolve(raw), requested, source, refresh, derive)
+            for raw in instruments
+        ]
 
-    # ------------------------------------------------------------------ core
+    # ------------------------------------------------------------------ resolve
+
+    def _resolve(self, raw: str) -> InstrumentId:
+        """Turn an external token into an id, keeping the caller's token in the message.
+
+        ``InstrumentDirectory.resolve`` already types its own failures, so each is
+        re-raised with the token that caused it rather than sniffed from the text.
+        Malformed tokens reach here as ``BadRequest`` (that is what
+        ``parse_canonical`` turns ``InstrumentId``'s ``ValueError`` into); the
+        ``ValueError`` arm is the id constructor itself, which the index shortcut
+        calls unwrapped.
+        """
+        try:
+            return self._directory.resolve(raw).instrument_id
+        except InstrumentNotFound as exc:
+            raise InstrumentNotFound(f"unknown instrument: {raw}") from exc
+        except (BadRequest, ValueError) as exc:
+            raise BadRequest(f"invalid instrument: {raw}") from exc
 
     def _resolve_fields(self, fields: list[str] | None) -> list[str]:
         if not fields:
             return list(PHASE1_FIELDS)
-        unknown = [f for f in fields if f not in PHASE1_FIELDS]
+        unknown = [name for name in fields if name not in PHASE1_FIELDS]
         if unknown:
             raise UnsupportedField(f"unsupported field(s): {', '.join(unknown)}")
         return list(fields)
 
-    def _one(self, iid, requested, source, refresh, derive) -> dict[str, Any]:
+    # -------------------------------------------------------------------- read
+
+    def _one(
+        self,
+        iid: InstrumentId,
+        requested: list[str],
+        source: str | None,
+        refresh: bool,
+        derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
+    ) -> dict[str, Any]:
         now = self._clock()
-        cache_key = (str(iid), tuple(requested), source, refresh)
+        # ``derive`` discriminates the entry: a payload that carries a ``derived``
+        # block must never be handed to a caller who did not ask for one, nor
+        # withhold it from a caller who did.
+        cache_key = (str(iid), tuple(requested), source, derive is not None)
         if not refresh:
             hit = self._cache.get(cache_key, now)
             if hit is not None:
                 return {**hit, "cached": True}
         with self._flight.lock(cache_key):
+            # Second check: a concurrent caller may have filled it while we queued.
             if not refresh:
                 hit = self._cache.get(cache_key, now)
                 if hit is not None:
                     return {**hit, "cached": True}
-            snap, cached, degraded = self._load_snapshot(iid, source, refresh)
+            snap, from_store, fill_failed = self._load_snapshot(iid, source, refresh)
             if snap is None:
                 raise InstrumentNotFound(f"no fundamentals for {iid}")
-            payload = self._build_payload(iid, snap, requested, cached, degraded, derive)
-            self._cache.put(cache_key, payload, self._config.cache_ttl_seconds, now)
+            payload = self._build_payload(iid, snap, requested, from_store, fill_failed, derive)
+            # Pin the answer only when the path that produced it had nothing left to
+            # give. A fresh store read is exactly what the next request would read, and
+            # a clean fill was just persisted, so both are safe to replay for the TTL.
+            # A *degraded fill* is not: it is either a stale fallback or a partial
+            # merge, and caching it would hide both the retried provider and any row the
+            # sync script backfills, until the TTL expires.
+            #
+            # ``from_store`` covers the case where the fill never ran (fresh row, so the
+            # provider was never reached); the gaps ``degraded`` then reports are a
+            # property of the stored row, and replaying them is honest.
+            #
+            # Store without the flag, so whatever path a hit took it reads cached=True.
+            if from_store or not fill_failed:
+                self._cache.put(
+                    cache_key,
+                    {key: value for key, value in payload.items() if key != "cached"},
+                    self._config.cache_ttl_seconds,
+                    now,
+                )
             return payload
 
-    def _load_snapshot(self, iid, source, refresh) -> tuple[FundamentalsSnapshot | None, bool, bool]:
-        today = datetime.now(UTC).date()
-        stale = not self._store.is_fresh(iid, self._config.stale_after_days, today)
+    def _load_snapshot(
+        self, iid: InstrumentId, source: str | None, refresh: bool
+    ) -> tuple[FundamentalsSnapshot | None, bool, bool]:
+        """Return (snapshot, served_from_store, provider_fill_failed).
+
+        ``served_from_store`` is true only for the early return: a fresh row read
+        straight out of parquet, with no provider consulted. Every other answer came
+        off a fill, so it is either merged provider data (possibly partial, hence
+        ``provider_fill_failed``) or the aged row used as a fallback.
+        """
         existing = self._store.read(iid)
-        if not refresh and existing is not None and not stale:
+        if not refresh and existing is not None and not self._is_stale(existing):
             return existing, True, False
-        # provider fill
         selected = self._select_providers(source)
-        snaps = []
-        degraded = False
         if not selected and existing is None:
             raise FundamentalsUnavailable("no fundamentals provider enabled")
+        snaps: list[FundamentalsSnapshot] = []
+        fill_failed = False
         for provider in selected:
             try:
                 snaps.extend(provider.fetch([iid]))
-            except Exception:  # noqa: BLE001 — a provider being down must degrade, not 500
-                log.warning("fundamentals provider %s failed for %s", provider.name, iid, exc_info=True)
-                degraded = True
+            except _PROVIDER_ERRORS as exc:
+                log.warning(
+                    "fundamentals provider %s failed for %s (%s: %s)",
+                    provider.name,
+                    iid,
+                    type(exc).__name__,
+                    exc,
+                )
+                fill_failed = True
         merged = merge_snapshots(snaps)
         if merged is not None:
+            # Persisting the fill is what makes the next request a store read.
             self._store.upsert([merged])
-            if existing is not None and _has_gaps(merged, snaps):
-                degraded = True
-            return merged, False, degraded
+            return merged, False, fill_failed
         if existing is not None:
+            # Nothing fresh arrived; the caller gets the aged row and is told so.
             return existing, False, True
-        if not snaps:
-            return None, False, False
-        return None, False, False
+        return None, False, fill_failed
 
-    def _select_providers(self, source: str | None):
-        if source:
-            return [p for p in self._providers if p.name == source]
-        return list(self._providers)
+    def _is_stale(self, snap: FundamentalsSnapshot) -> bool:
+        # Aged out of the accepted window. Computed from the snapshot already in
+        # hand rather than ``store.is_fresh``, which would read the whole file twice.
+        age_days = (datetime.now(UTC).date() - snap.as_of).days
+        return age_days > self._config.stale_after_days
 
-    def _build_payload(self, iid, snap, requested, cached, degraded, derive) -> dict[str, Any]:
-        full = snap.to_dict()
-        fields = {k: full[k] for k in requested if k in full}
-        returned = [k for k in requested if k in full]
+    def _select_providers(self, source: str | None) -> list[FundamentalsProvider]:
+        """Every enabled provider for ``auto`` (design §5), otherwise just the named one.
+
+        ``auto`` is the merge case, not a provider name: Yahoo brings float and
+        sector, NSE brings the authoritative share counts and face value, and only a
+        request that reaches both gets the whole row. A name that matches nothing
+        selects nothing, which still serves a stored row and only fails cold.
+        """
+        if source in _AUTO_SOURCES:
+            return list(self._providers)
+        return [provider for provider in self._providers if provider.name == source]
+
+    def _build_payload(
+        self,
+        iid: InstrumentId,
+        snap: FundamentalsSnapshot,
+        requested: list[str],
+        from_store: bool,
+        fill_failed: bool,
+        derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
+    ) -> dict[str, Any]:
+        # ``to_dict`` drops nulls, which is exactly the gap coverage reports on.
+        available = snap.to_dict()
+        returned = [name for name in requested if name in available]
+        incomplete = len(returned) != len(requested)
         payload: dict[str, Any] = {
             "instrument": str(iid),
             "as_of": snap.as_of.isoformat(),
             "source": snap.source,
-            "fields": fields,
+            "fields": {name: available[name] for name in returned},
+            # ``complete`` reads the request, not the row: every *effectively-requested*
+            # field was returned. A caller who asked for two fields off a row that
+            # carries those two is complete even if the row has other holes, and a
+            # caller who asked for all six gets ``complete=false`` for each hole. That
+            # is what makes design §5's "provider down but a stale snapshot exists →
+            # degraded=true, coverage.complete=false" hold: the aged row is only called
+            # complete when it genuinely carries the whole request.
             "coverage": {
-                "requested": requested,
+                "requested": list(requested),
                 "returned": returned,
-                "complete": len(returned) == len(requested),
+                "complete": not incomplete,
             },
-            "degraded": degraded or len(returned) != len(requested),
-            "cached": cached,
+            "degraded": bool(fill_failed or incomplete),
+            "cached": bool(from_store),
         }
         if derive is not None:
             payload["derived"] = _derive(snap, derive)
         return payload
 
 
-def _has_gaps(merged: FundamentalsSnapshot, snaps) -> bool:
-    return any(getattr(merged, k) is None for k in _FIELD_KEYS if k != "industry")
-
-
-def _derive(snap: FundamentalsSnapshot, derive: Callable[[InstrumentId], tuple[Decimal, int] | None]) -> dict[str, Any]:
-    # Filled in Task 8; kept minimal here so Task 7 tests (which pass no derive) stay green.
+def _derive(
+    snap: FundamentalsSnapshot,
+    derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
+) -> dict[str, Any]:
+    """Market-cap derivation lands in Task 8; the key shape is fixed here."""
     return {}
+
+
+__all__ = ["FundamentalsService"]
 ```
 
 > Task 7 ships with `derive=None` behavior only; the `_derive` body and `derived` payload are completed in Task 8 (its tests call `fundamentals(..., derive=...)`). The `degraded`/`coverage` logic above is fully live now.
@@ -2133,7 +2458,7 @@ def _derive(snap: FundamentalsSnapshot, derive: Callable[[InstrumentId], tuple[D
 - [ ] **Step 4: Run to verify pass**
 
 Run: `python -m pytest gateway/tests/test_fundamentals_service.py -q`
-Expected: PASS (8 passed).
+Expected: PASS (23 passed after fix rounds).
 
 - [ ] **Step 5: Fix the `fields_subset` test if needed**
 
@@ -2269,7 +2594,7 @@ Delete the module-level `_derive` stub from Task 7.
 - [ ] **Step 4: Run to verify pass**
 
 Run: `python -m pytest gateway/tests/test_fundamentals_service.py -q`
-Expected: PASS (all, 10 passed).
+Expected: PASS (all, 25+ passed after fix rounds).
 
 - [ ] **Step 5: Commit**
 
