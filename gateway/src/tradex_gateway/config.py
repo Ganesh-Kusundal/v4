@@ -34,6 +34,24 @@ def _as_names(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(part.strip().lower() for part in value.split(",") if part.strip())
 
 
+def _as_positive_int(value: str | None, default: int) -> int:
+    """`_as_int` that degrades instead of raising: unparseable or <= 0 uses the default."""
+    try:
+        parsed = _as_int(value, default)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _as_positive_float(value: str | None, default: float) -> float:
+    """`_as_float` that degrades instead of raising: unparseable or <= 0 uses the default."""
+    try:
+        parsed = _as_float(value, default)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
 @dataclass(frozen=True)
 class GatewayConfig:
     host: str = "127.0.0.1"
@@ -148,7 +166,12 @@ class GatewayConfig:
 
 @dataclass(frozen=True)
 class FundamentalsConfig:
-    """Reference-data (fundamentals) knobs; every default is safe, so no validate()."""
+    """Reference-data (fundamentals) knobs; every default is safe, so no validate().
+
+    Contract: a malformed, blank or non-positive env value degrades to the default here and
+    ``from_env`` never raises — the gateway must boot on a typo. An unrecognised ``*_ENABLED``
+    value disables that flag (shared ``_as_bool`` semantics, as in ``GatewayConfig``).
+    """
 
     provider: str = "auto"
     yahoo_enabled: bool = True
@@ -169,12 +192,14 @@ class FundamentalsConfig:
             provider = "auto"
         return cls(
             provider=provider,
+            # _as_bool is the repo-wide helper: only 1/true/yes/on enable a flag, every other
+            # value (including "garbage") disables it. Same contract GatewayConfig follows.
             yahoo_enabled=_as_bool(source.get("FUND_YAHOO_ENABLED"), True),
             nse_enabled=_as_bool(source.get("FUND_NSE_ENABLED"), True),
-            stale_after_days=_as_int(source.get("FUND_STALE_AFTER_DAYS"), 7),
-            cache_ttl_seconds=_as_float(source.get("FUND_CACHE_TTL_SECONDS"), 3600.0),
-            store_dir=(source.get("FUND_STORE_DIR") or None),
-            batch_max=_as_int(source.get("FUND_BATCH_MAX"), 100),
+            stale_after_days=_as_positive_int(source.get("FUND_STALE_AFTER_DAYS"), 7),
+            cache_ttl_seconds=_as_positive_float(source.get("FUND_CACHE_TTL_SECONDS"), 3600.0),
+            store_dir=(source.get("FUND_STORE_DIR") or "").strip() or None,
+            batch_max=_as_positive_int(source.get("FUND_BATCH_MAX"), 100),
             enabled=_as_bool(source.get("FUND_ENABLED"), True),
         )
 

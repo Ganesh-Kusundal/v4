@@ -1402,9 +1402,9 @@ git commit -m "feat(market_data): provider registry + NSE-authoritative merge"
 - Test: `gateway/tests/test_fundamentals_config_errors.py`
 
 **Interfaces:**
-- Consumes: `tradex_market_data.paths.datalake_root()`, existing `_as_bool/_as_int/_as_float` helpers in `config.py`.
+- Consumes: `tradex_market_data.paths.datalake_root()`, existing `_as_bool/_as_int/_as_float` helpers in `config.py` (plus two new `_as_positive_*` wrappers that clamp to the default).
 - Produces:
-  - `FundamentalsConfig` frozen dataclass + `from_env(env=None)` (no `validate()` needed; defaults are safe).
+  - `FundamentalsConfig` frozen dataclass + `from_env(env=None)` (no `validate()` needed; defaults are safe). Numeric env values are coerced tolerantly: unparseable or non-positive (`"abc"`, `"0"`, `"-3"`) → the default, never a raise (gateway boot must survive a typo), and `FUND_STORE_DIR` is stripped so whitespace-only → `None`.
     Fields: `provider: str="auto"`, `yahoo_enabled: bool=True`, `nse_enabled: bool=True`, `stale_after_days: int=7`, `cache_ttl_seconds: float=3600.0`, `store_dir: str|None=None`, `batch_max: int=100`, `enabled: bool=True`.
   - Errors: `UnsupportedField` (422, `unsupported_field`), `ProviderRateLimited` (429, retryable, `provider_rate_limited`), `FundamentalsUnavailable` (503, retryable, `fundamentals_unavailable`).
 
@@ -1472,8 +1472,33 @@ Expected: FAIL — `ImportError: FundamentalsConfig`.
 Append to `gateway/src/tradex_gateway/config.py` (after `GatewayConfig`, before `load_local_env`):
 
 ```python
+def _as_positive_int(value: str | None, default: int) -> int:
+    """`_as_int` that degrades instead of raising: unparseable or <= 0 uses the default."""
+    try:
+        parsed = _as_int(value, default)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _as_positive_float(value: str | None, default: float) -> float:
+    """`_as_float` that degrades instead of raising: unparseable or <= 0 uses the default."""
+    try:
+        parsed = _as_float(value, default)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
 @dataclass(frozen=True)
 class FundamentalsConfig:
+    """Reference-data (fundamentals) knobs; every default is safe, so no validate().
+
+    Contract: a malformed, blank or non-positive env value degrades to the default here and
+    ``from_env`` never raises — the gateway must boot on a typo. An unrecognised ``*_ENABLED``
+    value disables that flag (shared ``_as_bool`` semantics, as in ``GatewayConfig``).
+    """
+
     provider: str = "auto"
     yahoo_enabled: bool = True
     nse_enabled: bool = True
@@ -1493,12 +1518,14 @@ class FundamentalsConfig:
             provider = "auto"
         return cls(
             provider=provider,
+            # _as_bool is the repo-wide helper: only 1/true/yes/on enable a flag, every other
+            # value (including "garbage") disables it. Same contract GatewayConfig follows.
             yahoo_enabled=_as_bool(source.get("FUND_YAHOO_ENABLED"), True),
             nse_enabled=_as_bool(source.get("FUND_NSE_ENABLED"), True),
-            stale_after_days=_as_int(source.get("FUND_STALE_AFTER_DAYS"), 7),
-            cache_ttl_seconds=_as_float(source.get("FUND_CACHE_TTL_SECONDS"), 3600.0),
-            store_dir=(source.get("FUND_STORE_DIR") or None),
-            batch_max=_as_int(source.get("FUND_BATCH_MAX"), 100),
+            stale_after_days=_as_positive_int(source.get("FUND_STALE_AFTER_DAYS"), 7),
+            cache_ttl_seconds=_as_positive_float(source.get("FUND_CACHE_TTL_SECONDS"), 3600.0),
+            store_dir=(source.get("FUND_STORE_DIR") or "").strip() or None,
+            batch_max=_as_positive_int(source.get("FUND_BATCH_MAX"), 100),
             enabled=_as_bool(source.get("FUND_ENABLED"), True),
         )
 
