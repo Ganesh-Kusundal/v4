@@ -2,6 +2,7 @@
 
 from tradex_market_data.catalog import DataCatalog
 from tradex_market_data.corporate_actions import CorporateAction, CorporateActionStore
+from tradex_market_data.fundamentals.store import FundamentalsStore
 from tradex_market_data.gap_detector import GapDetector
 
 # ParquetMarketProvider is deprecated but kept for backward compatibility
@@ -23,6 +24,7 @@ __all__ = [
     "DataCatalog",
     "CorporateAction",
     "CorporateActionStore",
+    "FundamentalsStore",
     "ParallelHistoryFetcher",
     "ParquetStorage",
     "GapDetector",
