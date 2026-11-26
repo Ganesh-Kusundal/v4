@@ -87,6 +87,7 @@ jobs:
           --cov=tradex_runtime --cov=tradex_gateway --cov=duck_analytics
           --cov-fail-under=85
           --cov-report=term-missing --cov-report=json:coverage.json -q
+          -m "not live"
 
       - name: Per-package branch coverage floors
         run: uv run --no-sync python scripts/coverage_floors.py --json coverage.json

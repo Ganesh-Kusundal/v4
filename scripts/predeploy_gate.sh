@@ -53,7 +53,7 @@ echo "==> import-linter"
 uv run --no-sync --with import-linter lint-imports
 
 echo "==> full test suite"
-uv run --no-sync python -m pytest -c pyproject.toml -q -p no:cacheprovider --timeout=300
+uv run --no-sync python -m pytest -c pyproject.toml -q -p no:cacheprovider --timeout=300 -m "not live"
 
 echo "==> docker build"
 docker build -f deploy/Dockerfile -t tradex-v4:predeploy .
