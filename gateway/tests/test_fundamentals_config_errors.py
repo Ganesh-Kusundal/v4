@@ -7,6 +7,8 @@ test in it, so no import is needed to "activate" it.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from tradex_gateway.config import FundamentalsConfig
 from tradex_gateway.errors import (
@@ -100,18 +102,24 @@ _NUMERIC_VARS = ("FUND_STALE_AFTER_DAYS", "FUND_CACHE_TTL_SECONDS", "FUND_BATCH_
 
 
 @pytest.mark.parametrize("var", _NUMERIC_VARS)
-@pytest.mark.parametrize("raw", ["abc", "0", "-3", "   ", "1,000"])
+@pytest.mark.parametrize(
+    "raw", ["abc", "0", "-3", "   ", "1,000", "nan", "inf", "+inf", "Infinity", "1e400"]
+)
 def test_unparseable_and_non_positive_numbers_degrade_to_defaults(var, raw):
     """A bad env value must never raise at boot, and must never clamp to a useless value.
 
     ``"abc"`` would raise ``ValueError`` from ``int``/``float``; ``"0"`` and ``"-3"``
     parse but make every batch request 400 (``batch_max``) or force a refetch of
     everything (``stale_after_days``, ``cache_ttl_seconds``). Both become the default.
+    ``"inf"``/``"Infinity"``/``"1e400"`` parse to a positive infinity, which would make the
+    Task 7 TTL cache never refetch, and ``"nan"`` poisons every comparison — only a finite
+    number is accepted, so all four become the default too.
     """
     cfg = FundamentalsConfig.from_env({var: raw})
     assert cfg.stale_after_days == 7
     assert cfg.cache_ttl_seconds == 3600.0
     assert cfg.batch_max == 100
+    assert math.isfinite(cfg.cache_ttl_seconds)
 
 
 @pytest.mark.parametrize(

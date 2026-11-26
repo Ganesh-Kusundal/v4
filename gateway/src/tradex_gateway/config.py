@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -44,12 +45,17 @@ def _as_positive_int(value: str | None, default: int) -> int:
 
 
 def _as_positive_float(value: str | None, default: float) -> float:
-    """`_as_float` that degrades instead of raising: unparseable or <= 0 uses the default."""
+    """`_as_float` that degrades instead of raising: only a finite number > 0 is accepted.
+
+    ``math.isfinite`` is not incidental: ``FUND_CACHE_TTL_SECONDS="inf"`` (or ``"1e400"``) parses to
+    a positive float that survives a plain ``> 0`` check, and an infinite TTL would make the Task 7
+    provider cache never refetch. ``"nan"`` fails ``> 0`` by accident; both are rejected on purpose.
+    """
     try:
         parsed = _as_float(value, default)
     except ValueError:
         return default
-    return parsed if parsed > 0 else default
+    return parsed if math.isfinite(parsed) and parsed > 0 else default
 
 
 @dataclass(frozen=True)
@@ -168,8 +174,8 @@ class GatewayConfig:
 class FundamentalsConfig:
     """Reference-data (fundamentals) knobs; every default is safe, so no validate().
 
-    Contract: a malformed, blank or non-positive env value degrades to the default here and
-    ``from_env`` never raises — the gateway must boot on a typo. An unrecognised ``*_ENABLED``
+    Contract: a malformed, blank, non-finite or non-positive env value degrades to the default here
+    and ``from_env`` never raises — the gateway must boot on a typo. An unrecognised ``*_ENABLED``
     value disables that flag (shared ``_as_bool`` semantics, as in ``GatewayConfig``).
     """
 

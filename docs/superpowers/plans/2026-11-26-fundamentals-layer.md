@@ -1404,7 +1404,7 @@ git commit -m "feat(market_data): provider registry + NSE-authoritative merge"
 **Interfaces:**
 - Consumes: `tradex_market_data.paths.datalake_root()`, existing `_as_bool/_as_int/_as_float` helpers in `config.py` (plus two new `_as_positive_*` wrappers that clamp to the default).
 - Produces:
-  - `FundamentalsConfig` frozen dataclass + `from_env(env=None)` (no `validate()` needed; defaults are safe). Numeric env values are coerced tolerantly: unparseable or non-positive (`"abc"`, `"0"`, `"-3"`) → the default, never a raise (gateway boot must survive a typo), and `FUND_STORE_DIR` is stripped so whitespace-only → `None`.
+  - `FundamentalsConfig` frozen dataclass + `from_env(env=None)` (no `validate()` needed; defaults are safe). Numeric env values are coerced tolerantly: unparseable (`"abc"`, `"1,000"`), non-positive (`"0"`, `"-3"`) or non-finite (`"inf"`, `"nan"`, `"1e400"`) → the default, never a raise (gateway boot must survive a typo), and `FUND_STORE_DIR` is stripped so whitespace-only → `None`.
     Fields: `provider: str="auto"`, `yahoo_enabled: bool=True`, `nse_enabled: bool=True`, `stale_after_days: int=7`, `cache_ttl_seconds: float=3600.0`, `store_dir: str|None=None`, `batch_max: int=100`, `enabled: bool=True`.
   - Errors: `UnsupportedField` (422, `unsupported_field`), `ProviderRateLimited` (429, retryable, `provider_rate_limited`), `FundamentalsUnavailable` (503, retryable, `fundamentals_unavailable`).
 
@@ -1413,8 +1413,6 @@ git commit -m "feat(market_data): provider registry + NSE-authoritative merge"
 ```python
 # gateway/tests/test_fundamentals_config_errors.py
 from __future__ import annotations
-
-from gateway_support import gateway_config  # noqa: F401 — ensures conftest path is active
 
 from tradex_gateway.config import FundamentalsConfig
 from tradex_gateway.errors import (
@@ -1469,7 +1467,10 @@ Expected: FAIL — `ImportError: FundamentalsConfig`.
 
 - [ ] **Step 3: Add the config class**
 
-Append to `gateway/src/tradex_gateway/config.py` (after `GatewayConfig`, before `load_local_env`):
+Add the two `_as_positive_*` helpers to `gateway/src/tradex_gateway/config.py` right after `_as_names`
+(that is, before `GatewayConfig`, so they sit with the other module-level coercion helpers) and append
+`FundamentalsConfig` after `GatewayConfig`, before `load_local_env`. `math` is imported at the top of
+the module for the finiteness guard:
 
 ```python
 def _as_positive_int(value: str | None, default: int) -> int:
@@ -1482,20 +1483,25 @@ def _as_positive_int(value: str | None, default: int) -> int:
 
 
 def _as_positive_float(value: str | None, default: float) -> float:
-    """`_as_float` that degrades instead of raising: unparseable or <= 0 uses the default."""
+    """`_as_float` that degrades instead of raising: only a finite number > 0 is accepted.
+
+    ``math.isfinite`` is not incidental: ``FUND_CACHE_TTL_SECONDS="inf"`` (or ``"1e400"``) parses to
+    a positive float that survives a plain ``> 0`` check, and an infinite TTL would make the Task 7
+    provider cache never refetch. ``"nan"`` fails ``> 0`` by accident; both are rejected on purpose.
+    """
     try:
         parsed = _as_float(value, default)
     except ValueError:
         return default
-    return parsed if parsed > 0 else default
+    return parsed if math.isfinite(parsed) and parsed > 0 else default
 
 
 @dataclass(frozen=True)
 class FundamentalsConfig:
     """Reference-data (fundamentals) knobs; every default is safe, so no validate().
 
-    Contract: a malformed, blank or non-positive env value degrades to the default here and
-    ``from_env`` never raises — the gateway must boot on a typo. An unrecognised ``*_ENABLED``
+    Contract: a malformed, blank, non-finite or non-positive env value degrades to the default here
+    and ``from_env`` never raises — the gateway must boot on a typo. An unrecognised ``*_ENABLED``
     value disables that flag (shared ``_as_bool`` semantics, as in ``GatewayConfig``).
     """
 
@@ -1563,7 +1569,13 @@ class FundamentalsUnavailable(GatewayError):
 - [ ] **Step 5: Run to verify it passes**
 
 Run: `python -m pytest gateway/tests/test_fundamentals_config_errors.py -q`
-Expected: PASS (3 passed).
+Expected: PASS (43 passed).
+
+The Step-1 snippet is the starting point, not the shipped file: round-1/2 review grew it to 43
+collected cases (12 functions) covering tolerant coercion of good values, every bad numeric
+degrading to the default, finiteness (`"inf"`, `"+inf"`, `"Infinity"`, `"1e400"`, `"nan"`),
+`FUND_STORE_DIR` whitespace stripping, the `_as_bool` quirk that an unrecognised value disables the
+flag, `os.environ` fallback and `provider_flags()` — not reproduced here.
 
 - [ ] **Step 6: Commit**
 
