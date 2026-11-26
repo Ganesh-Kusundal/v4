@@ -2,9 +2,11 @@
 
 Mirrors :class:`~tradex_gateway.news.NewsService`'s shape but reads the parquet
 store first and only calls providers on a miss or a stale row, because reference
-data changes on the order of quarters, not seconds. Market-cap derivation is
-added in Task 8; this layer produces one payload per instrument and leaves the
-HTTP envelope to the route (Task 9).
+data changes on the order of quarters, not seconds. The market-cap/free-float
+derivation is deliberately *outside* that cache (see :meth:`_one`): it rides a
+live LTP fetch, so it is recomputed per request while the base payload keeps the
+TTL rules. This layer produces one payload per instrument and leaves the HTTP
+envelope to the route (Task 9).
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from tradex_gateway.errors import (
     InstrumentNotFound,
     UnsupportedField,
 )
+from tradex_gateway.market import QuoteService
 
 log = logging.getLogger(__name__)
 
@@ -63,12 +66,16 @@ class FundamentalsService:
         config: FundamentalsConfig,
         *,
         clock: Callable[[], float] = time.monotonic,
+        quotes: QuoteService | None = None,
     ) -> None:
         self._directory = directory
         self._store = store
         self._providers: list[FundamentalsProvider] = list(providers)
         self._config = config
         self._clock = clock
+        # Optional so the reference-data read works with no quote feed wired (the
+        # derived block then carries nulls); app wiring (Task 9/10) passes it in.
+        self._quotes = quotes
         self._cache = TTLCache()
         self._flight = SingleFlight()
 
@@ -136,22 +143,32 @@ class FundamentalsService:
         now = self._clock()
         # ``derive`` discriminates the entry: a payload that carries a ``derived``
         # block must never be handed to a caller who did not ask for one, nor
-        # withhold it from a caller who did.
+        # withhold it from a caller who did. It also selects the cache policy —
+        # a derived answer is never put or got (W6): the TTL entry would replay an
+        # hour-old market cap behind ``cached=True``, and a price-derived block
+        # belongs to the moment the price was read, not the moment the row was.
+        # The store read underneath is local parquet, so the derive caller loses
+        # only the TTL short-circuit, and the ``SingleFlight`` lock still
+        # serializes concurrent provider fills for the key.
         cache_key = (str(iid), tuple(requested), source, derive is not None)
-        if not refresh:
+        cacheable = derive is None
+        if cacheable and not refresh:
             hit = self._cache.get(cache_key, now)
             if hit is not None:
                 return {**hit, "cached": True}
         with self._flight.lock(cache_key):
             # Second check: a concurrent caller may have filled it while we queued.
-            if not refresh:
+            if cacheable and not refresh:
                 hit = self._cache.get(cache_key, now)
                 if hit is not None:
                     return {**hit, "cached": True}
             snap, from_store, fill_failed = self._load_snapshot(iid, source, refresh)
             if snap is None:
                 raise InstrumentNotFound(f"no fundamentals for {iid}")
-            payload = self._build_payload(iid, snap, requested, from_store, fill_failed, derive)
+            payload = self._build_payload(iid, snap, requested, from_store, fill_failed)
+            if not cacheable:
+                payload["derived"] = self._compute_derived(snap, derive)
+                return payload
             # Pin the answer only when the path that produced it had nothing left to
             # give. A fresh store read is exactly what the next request would read, and
             # a clean fill was just persisted, so both are safe to replay for the TTL.
@@ -238,7 +255,6 @@ class FundamentalsService:
         requested: list[str],
         from_store: bool,
         fill_failed: bool,
-        derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
     ) -> dict[str, Any]:
         # ``to_dict`` drops nulls, which is exactly the gap coverage reports on.
         available = snap.to_dict()
@@ -264,17 +280,71 @@ class FundamentalsService:
             "degraded": bool(fill_failed or incomplete),
             "cached": bool(from_store),
         }
-        if derive is not None:
-            payload["derived"] = _derive(snap, derive)
         return payload
 
+    # ----------------------------------------------------------------- derive
 
-def _derive(
-    snap: FundamentalsSnapshot,
-    derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
-) -> dict[str, Any]:
-    """Market-cap derivation lands in Task 8; the key shape is fixed here."""
-    return {}
+    def _derive_ltp(self, iid: InstrumentId) -> tuple[Decimal, int] | None:
+        """Read one instrument's live LTP off the quote service, or ``None``.
+
+        The default ``derive`` callable (wired by Tasks 9/10 as
+        ``derive=svc._derive_ltp``). A price-fetch failure — the router being down,
+        a ``GatewayError`` from resolution, a broker payload missing the field —
+        degrades the *derived block*, not the fundamentals read, so the quote call
+        is blanket-wrapped with a debug log; the caller sees ``market_cap=None``
+        with a 200 rather than a 500 caused by a feed nobody asked about.
+        Non-finite and non-positive prices (pre-open ``ltp=0`` included) are
+        treated as absent, matching the market-data NaN-safety ruling.
+        """
+        if self._quotes is None:
+            return None
+        try:
+            envelope = self._quotes.quotes([str(iid)])
+            quote = (envelope.get("quotes") or {}).get(str(iid))
+            if not quote or quote.get("ltp") is None:
+                return None
+            ltp = Decimal(str(quote["ltp"]))
+            if not ltp.is_finite() or ltp <= 0:
+                return None
+            return ltp, int(quote.get("ts", 0))
+        except Exception as exc:  # noqa: BLE001 — a price feed must not 500 the read
+            log.debug(
+                "fundamentals LTP derivation failed for %s (%s: %s)",
+                iid,
+                type(exc).__name__,
+                exc,
+            )
+            return None
+
+    def _compute_derived(
+        self,
+        snap: FundamentalsSnapshot,
+        derive: Callable[[InstrumentId], tuple[Decimal, int] | None],
+    ) -> dict[str, Any]:
+        """Market cap from the snapshot's share count times the derived price.
+
+        Nulls, not guesses: no price, no share count, or a zero count (a real
+        hand-upserted row can carry zeros where the broker had no data) all yield
+        ``None`` for the field they touch. ``free_float_pct`` guards *both* counts
+        for truthiness because a zero denominator would raise and a zero float is
+        a placeholder, not a 0% fact.
+        """
+        price = derive(snap.instrument_id)
+        market_cap = None
+        free_float_pct = None
+        if price is not None:
+            ltp, ts = price
+            if snap.shares_outstanding is not None:
+                cap = (Decimal(snap.shares_outstanding) * ltp).quantize(Decimal("0.01"))
+                market_cap = {
+                    "value": str(cap),
+                    "currency": "INR",
+                    "as_of_price_ts": ts,
+                    "ltp": str(ltp),
+                }
+            if snap.float_shares and snap.shares_outstanding:
+                free_float_pct = round(snap.float_shares / snap.shares_outstanding * 100, 2)
+        return {"market_cap": market_cap, "free_float_pct": free_float_pct}
 
 
 __all__ = ["FundamentalsService"]

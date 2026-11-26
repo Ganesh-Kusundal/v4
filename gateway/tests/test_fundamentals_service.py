@@ -53,10 +53,12 @@ def _store(tmp_path) -> FundamentalsStore:
     return FundamentalsStore(tmp_path)
 
 
-def _service(providers, store, *, clock=None, **cfg_over) -> FundamentalsService:
+def _service(providers, store, *, clock=None, quotes=None, **cfg_over) -> FundamentalsService:
     broker = FakeBroker("upstox")
     directory = InstrumentDirectory({broker.name: BrokerRuntime(broker.name, broker)})
     kwargs = {} if clock is None else {"clock": clock}
+    if quotes is not None:
+        kwargs["quotes"] = quotes
     return FundamentalsService(
         directory, store, providers, FundamentalsConfig(**cfg_over), **kwargs
     )
@@ -144,8 +146,13 @@ def test_derived_key_only_when_derive_supplied(tmp_path):
     store.upsert([_snap()])
     svc = _service([FakeProvider()], store)
     assert "derived" not in svc.fundamentals(["NSE:RELIANCE"])[0]
-    out = svc.fundamentals(["NSE:RELIANCE"], derive=lambda iid: (Decimal("1234.50"), 24))
-    assert out[0]["derived"] == {}  # Task 8 fills this in
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=lambda iid: (Decimal("1234.50"), 24))[0]
+    # Task 8: the block is real now — an injected derive still lands both keys,
+    # whether or not a QuoteService is wired.
+    assert out["derived"]["market_cap"]["value"] == str(
+        (Decimal(6_770_988_900) * Decimal("1234.50")).quantize(Decimal("0.01"))
+    )
+    assert out["derived"]["free_float_pct"] == round(6_637_879_195 / 6_770_988_900 * 100, 2)
 
 
 def test_unknown_instrument_is_404(tmp_path):
@@ -328,3 +335,109 @@ def test_degraded_fill_fallback_is_not_cached(tmp_path):
     assert second["fields"]["sector"] == "Energy"
     assert second["coverage"]["complete"] is True
     assert second["degraded"] is False
+
+
+# ------------------------------------------------------------------ Task 8: LTP derivation
+
+
+class FakeQuotes:
+    """Stands in for :class:`~tradex_gateway.market.QuoteService`.
+
+    Mirrors the real envelope (market.py:158-190): ``quotes`` keyed by
+    ``str(instrument_id)``, each payload carrying at least ``ltp`` and ``ts``
+    (epoch-ms), plus a per-id ``errors`` map.
+    """
+
+    def __init__(self, ltp, ts=1795600749000):
+        self._ltp = ltp
+        self._ts = ts
+        self.calls = 0
+
+    def quotes(self, ids, broker=None):
+        self.calls += 1
+        return {
+            "quotes": {str(i): {"ltp": self._ltp, "ts": self._ts} for i in ids},
+            "errors": {},
+        }
+
+
+class RaisingQuotes:
+    """A quote source that blows up — price fetch must not 500 the read (W3)."""
+
+    def __init__(self, exc):
+        self._exc = exc
+
+    def quotes(self, ids, broker=None):
+        raise self._exc
+
+
+def _service_with_quotes(tmp_path, ltp=1303.0):
+    store = _store(tmp_path)
+    store.upsert([_snap()])
+    return _service([FakeProvider(snaps=[_snap()])], store, quotes=FakeQuotes(ltp))
+
+
+def test_derives_market_cap_and_free_float(tmp_path):
+    svc = _service_with_quotes(tmp_path)
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    mc = out["derived"]["market_cap"]
+    assert Decimal(mc["value"]) == Decimal(str(6_770_988_900 * 1303))
+    assert mc["currency"] == "INR"
+    assert mc["as_of_price_ts"] == 1795600749000
+    assert Decimal(mc["ltp"]) == Decimal("1303")
+    assert out["derived"]["free_float_pct"] == round(6_637_879_195 / 6_770_988_900 * 100, 2)
+
+
+def test_market_cap_null_without_shares(tmp_path):
+    svc = _service_with_quotes(tmp_path)
+    svc._store.upsert([_snap(shares_outstanding=None, float_shares=500)])
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert out["derived"]["market_cap"] is None
+    assert out["derived"]["free_float_pct"] is None
+    # A hand-upserted row can carry *zero* counts; they are placeholders, not data,
+    # so free-float stays None even though market_cap computes.
+    svc._store.upsert([_snap(float_shares=0)])
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert out["derived"]["free_float_pct"] is None
+    assert out["derived"]["market_cap"] is not None
+
+
+def test_quote_failure_degrades_derived_not_the_read(tmp_path):
+    store = _store(tmp_path)
+    store.upsert([_snap()])
+    # RuntimeError is a caller bug in the fundamentals path, but a price feed that
+    # throws must still not take the reference-data read down with it; GatewayError
+    # (here InstrumentNotFound) is QuoteService's own failure family (market.py:164).
+    for exc in (RuntimeError("boom"), InstrumentNotFound("no quote")):
+        svc = _service([FakeProvider()], store, quotes=RaisingQuotes(exc))
+        out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+        assert out["derived"] == {"market_cap": None, "free_float_pct": None}
+        assert out["fields"]["sector"] == "Energy"  # the fundamentals answer is intact
+    # an unwired quote source takes the same null path, not an AttributeError
+    bare = _service([FakeProvider()], store)
+    out = bare.fundamentals(["NSE:RELIANCE"], derive=bare._derive_ltp)[0]
+    assert out["derived"] == {"market_cap": None, "free_float_pct": None}
+
+
+def test_cached_base_payload_keeps_derived_fresh(tmp_path):
+    """W6: market_cap must not be pinned behind the TTL entry.
+
+    The base payload follows the store-first/cache rules as before, but the
+    derivation rides on the live quote per request, so a moved LTP shows up even
+    on an answer the earlier request already served.
+    """
+    svc = _service_with_quotes(tmp_path)
+    first = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert Decimal(first["derived"]["market_cap"]["value"]) == Decimal(
+        str(6_770_988_900 * 1303)
+    )
+    svc._quotes._ltp = 1400.0
+    second = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert second["cached"] is True  # the base answer is still the cached/store one
+    assert second["fields"] == first["fields"]
+    assert Decimal(second["derived"]["market_cap"]["value"]) == Decimal(
+        str(6_770_988_900 * 1400)
+    )
+    assert second["derived"]["market_cap"]["as_of_price_ts"] == 1795600749000
+    # a plain read next to it never sees a derived block
+    assert "derived" not in svc.fundamentals(["NSE:RELIANCE"])[0]
