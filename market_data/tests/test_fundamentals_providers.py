@@ -14,7 +14,7 @@ from io import BytesIO
 import pytest
 from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.fundamentals.providers import build_providers, merge_snapshots
+from tradex_market_data.fundamentals.providers import _absent, build_providers, merge_snapshots
 from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
 from tradex_market_data.fundamentals.providers.yahoo import (
     YahooFundamentalsProvider,
@@ -853,6 +853,8 @@ def test_merge_zero_float_from_nse_does_not_mask_yahoo_float():
         ("float_shares", -5, 123),
         ("shares_outstanding", 0, 4567),
         ("face_value", _Decimal("0"), _Decimal("10")),
+        ("face_value", _Decimal("NaN"), _Decimal("10")),
+        ("face_value", _Decimal("Infinity"), _Decimal("10")),
         ("isin", "", "INE002A01018"),
         ("isin", "   ", "INE002A01018"),
         ("sector", "", "Energy"),
@@ -936,3 +938,76 @@ def test_merge_real_unique_value_of_a_dropped_duplicate_is_still_logged(caplog):
     with caplog.at_level(logging.DEBUG):
         merge_snapshots([stale, fresh])
     assert any("uniquely held float_shares" in r.getMessage() for r in caplog.records)
+
+
+# --- fix round 3: a non-finite number is absent, and the check precedes ordering --
+#
+# The stated Decimal-NaN safety was fiction: a Decimal NaN raises InvalidOperation on
+# BOTH ordered comparisons, `not Decimal("NaN") > 0` included, so a NaN face value
+# aborted the merge instead of losing to the real value. float has the opposite
+# failure: NaN compares False either way and inf compares True, so an infinity used to
+# count as a contribution. The rule is now sign-independent: non-finite is absent.
+
+
+@pytest.mark.parametrize("poison", [_Decimal("NaN"), _Decimal("Infinity"), _Decimal("-Infinity")])
+def test_merge_non_finite_face_value_yields_to_the_real_one(poison):
+    n = FundamentalsSnapshot(_iid(), _date(2026, 11, 2), "nse", face_value=poison)
+    b = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "broker", face_value=_Decimal("10"))
+    m = merge_snapshots([n, b])
+    assert m.face_value == _Decimal("10")
+    # A row that supplied nothing is neither named in the join nor allowed to pull
+    # the effective date forward, even though it outranks the contributor by source.
+    assert m.source == "broker"
+    assert m.as_of == _date(2026, 11, 1)
+
+
+def test_merge_row_whose_only_value_is_a_nan_is_not_a_record():
+    # A provider that parses a literal "NaN" keeps a Decimal NaN (the domain coerces
+    # face_value through Decimal(str(...)), which accepts it), so this reaches the
+    # merge as a real row. Nothing usable in it means a miss, not a nonsense row.
+    assert (
+        merge_snapshots(
+            [FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "nse", face_value=_Decimal("NaN"))]
+        )
+        is None
+    )
+
+
+def test_merge_non_finite_only_duplicate_is_not_mourned_as_a_lost_value(caplog):
+    # The stale-drop log shares the merge's predicate, so a NaN the merge discards is
+    # not reported as lost data.
+    stale = FundamentalsSnapshot(_iid(), _date(2026, 10, 1), "yahoo", face_value=_Decimal("NaN"))
+    fresh = FundamentalsSnapshot(_iid(), _date(2026, 11, 1), "yahoo", sector="Energy")
+    with caplog.at_level(logging.DEBUG):
+        m = merge_snapshots([stale, fresh])
+    assert m.face_value is None
+    assert not any("uniquely held" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("poison", [float("nan"), float("inf"), float("-inf")])
+def test_absent_treats_non_finite_floats_as_absent(poison):
+    # Pinned on the helper rather than on a merge: FundamentalsSnapshot keeps
+    # float_shares/shares_outstanding int-only and coerces face_value to Decimal, so a
+    # float cannot ride into merge_snapshots on a real row. The rule is numeric, not
+    # Decimal-specific, and the float half is the silent one (no exception to betray
+    # it), so it needs its own pin.
+    assert _absent(poison) is True
+
+
+def test_absent_still_answers_for_everything_that_is_not_non_finite():
+    # The non-finite guard must not widen "absent": what round 2 decided for None,
+    # blank strings and finite numbers stands unchanged. The huge Decimal is the one
+    # that pins the branch itself — a finite test routed through ``math.isfinite``
+    # converts to float and calls ``Decimal("1E+400")`` non-finite, deleting a real
+    # share count, so the exact ``Decimal.is_finite`` is what has to be used here.
+    assert _absent(None)
+    assert _absent("")
+    assert _absent("   ")
+    assert _absent(0)
+    assert _absent(-5)
+    assert _absent(_Decimal("0"))
+    assert not _absent(1)
+    assert not _absent(1.5)
+    assert not _absent(_Decimal("10"))
+    assert not _absent(_Decimal("1E+400"))
+    assert not _absent("INE002A01018")
