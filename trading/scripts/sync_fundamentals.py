@@ -48,8 +48,7 @@ def main() -> int:
         "--universe",
         default="nifty50",
         help=(
-            "Universe CSV when --symbols is empty "
-            f"(available: {', '.join(available_universes())})"
+            f"Universe CSV when --symbols is empty (available: {', '.join(available_universes())})"
         ),
     )
     parser.add_argument(
