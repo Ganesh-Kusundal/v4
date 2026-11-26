@@ -380,6 +380,7 @@ def _service_with_quotes(tmp_path, ltp=1303.0):
 def test_derives_market_cap_and_free_float(tmp_path):
     svc = _service_with_quotes(tmp_path)
     out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert svc._quotes.calls == 1  # the numbers below came from a live quote, not a stub
     mc = out["derived"]["market_cap"]
     assert Decimal(mc["value"]) == Decimal(str(6_770_988_900 * 1303))
     assert mc["currency"] == "INR"
@@ -400,6 +401,23 @@ def test_market_cap_null_without_shares(tmp_path):
     out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
     assert out["derived"]["free_float_pct"] is None
     assert out["derived"]["market_cap"] is not None
+
+
+@pytest.mark.parametrize("ltp", [0.0, float("nan")], ids=["ltp-zero", "ltp-nan"])
+def test_non_positive_or_non_finite_ltp_is_treated_as_absent(tmp_path, ltp):
+    """The pre-open feed answers ``ltp=0`` / NaN, which is *no price*, not a price.
+
+    Without the guard in ``_derive_ltp``, ``_compute_derived`` multiplies it into the
+    share count and confidently renders ``market_cap`` of ``"0.00"`` (or ``"NaN"``,
+    which ``quantize`` passes straight through) before the market has printed a single
+    trade. Nulls instead, and the fundamentals read itself still answers — the same
+    degradation shape as a failed quote fetch.
+    """
+    svc = _service_with_quotes(tmp_path, ltp=ltp)
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert svc._quotes.calls == 1  # the null is the guard's doing, not an unqueried feed
+    assert out["derived"] == {"market_cap": None, "free_float_pct": None}
+    assert out["fields"]["sector"] == "Energy"
 
 
 def test_quote_failure_degrades_derived_not_the_read(tmp_path):
