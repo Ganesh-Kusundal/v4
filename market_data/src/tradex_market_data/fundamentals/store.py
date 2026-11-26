@@ -6,15 +6,19 @@ neither of which fits one-row-per-instrument reference data. It borrows the
 atomic tmp+replace write discipline and the corrupt-file quarantine behaviour
 from ``ParquetStorage``.
 
-**Corrupt files are quarantined, not raised.** ``upsert`` reads before it writes,
-so an unguarded ``read_table`` on a truncated ``fundamentals.parquet`` would make
-every read *and* every rebuild raise ``ArrowInvalid`` — the file could never be
-repaired without a human deleting it. :meth:`FundamentalsStore._load` is the
-single read chokepoint: it moves an unreadable file to
-``<root>/quarantine/<mtime>-fundamentals.parquet``, counts it, logs it, and
-reports the store as empty so the next ``upsert`` writes a fresh file. A row
-whose ``effective_as_of`` is null is dropped the same way (it cannot be
-compared, so it can never be the "latest" row of anything).
+**Corrupt files are quarantined, not raised** — and only corrupt ones are.
+``upsert`` reads before it writes, so an unguarded ``read_table`` on a truncated
+``fundamentals.parquet`` would make every read *and* every rebuild raise
+``ArrowInvalid`` — the file could never be repaired without a human deleting it.
+:meth:`FundamentalsStore._load` is the single read chokepoint: it moves a file the
+parquet decoder could not make sense of to
+``<root>/quarantine/<mtime>-fundamentals.parquet``, counts it, logs it, and reports
+the store as empty so the next ``upsert`` writes a fresh file. An ``OSError`` that is
+not a decoder complaint (``EMFILE``, ``EACCES``, a mount that stopped answering) is
+re-raised instead: those say something is wrong with the *process*, and moving a
+healthy file for them destroys data. A row whose ``effective_as_of`` is null or not a
+date is dropped the same way (it cannot be compared, so it can never be the "latest"
+row of anything, and :func:`_row_to_snapshot` would raise on it).
 """
 
 from __future__ import annotations
@@ -73,17 +77,21 @@ _SCHEMA = pa.schema(
 )
 
 #: Parquet read failures that mean "this file is unreadable" rather than "this
-#: process is in trouble" — the same set ``ParquetStorage`` quarantines on.
-#: ``OSError`` covers ``ArrowIOError`` and a file that vanished between the
-#: ``exists()`` check and the read. ``ArrowMemoryError`` is deliberately absent:
-#: quarantining a healthy file because the box was short on RAM destroys good
-#: data to hide a transient.
+#: process is in trouble" — the decoder complained about the *contents*. None of the
+#: four is an ``OSError`` subclass (checked against the pinned pyarrow), so the family
+#: cannot overlap the I/O one.
+#: Bare ``OSError`` used to be listed here (and ``pa.ArrowIOError`` *is* ``OSError``
+#: in pyarrow), which meant ``EMFILE``/``EACCES``/a flaky mount moved a perfectly
+#: healthy ``fundamentals.parquet`` into ``quarantine/`` and served the store as
+#: empty: a transient resource limit destroyed good data. Anything that is not a
+#: decoder complaint now propagates (see :meth:`FundamentalsStore._load`).
+#: ``ArrowMemoryError`` stays absent for the same reason — a file is not guilty
+#: because the box was short on RAM.
 _CORRUPT_FILE_ERRORS: tuple[type[BaseException], ...] = (
     pa.ArrowInvalid,
     pa.ArrowNotImplementedError,
     pa.ArrowTypeError,
     pa.ArrowSerializationError,
-    OSError,
 )
 
 #: Counter mirroring ``datalake_quarantine_total`` (see
@@ -152,27 +160,50 @@ class FundamentalsStore:
     def _load(self) -> pd.DataFrame:
         """Read the whole store; the single chokepoint every read goes through.
 
-        Never raises for a bad file. An unreadable one is quarantined and reads
-        as empty (so :meth:`upsert` rebuilds it); a readable one with undated
-        rows has those rows dropped, because :func:`_row_to_snapshot` would
-        otherwise raise ``TypeError: as_of must be date, got NoneType`` out of
-        :meth:`read`.
+        Raises anything that is not evidence about the file's contents, and only
+        quarantines on that evidence: an unreadable *file* (:data:`_CORRUPT_FILE_ERRORS`)
+        is moved aside and reads as empty, so :meth:`upsert` rebuilds it; a vanished
+        file — deleted between the ``exists()`` check and the read, which is a normal
+        concurrent ``upsert`` — simply reads as empty, with nothing to move; any other
+        ``OSError`` (``EMFILE``, ``EACCES``, a mount that stopped answering) propagates,
+        because reporting the store as empty for that reason would delete data the
+        process merely failed to reach.
+
+        A row whose ``effective_as_of`` is not a usable date is dropped the same way,
+        *before* the latest-wins sort: such a row cannot be compared, and
+        :func:`_row_to_snapshot` would otherwise raise ``TypeError`` out of
+        :meth:`read`. ``pandas`` hands a ``timestamp``-typed column back as
+        ``Timestamp`` (a ``datetime``, hence a ``date``), which
+        :func:`_row_to_snapshot` normalises with ``.date()``; strings, numbers and
+        every null flavour are the ones dropped.
         """
         if not self._file.exists():
             return pd.DataFrame(columns=_COLUMNS)
         try:
             frame = pq.read_table(str(self._file)).to_pandas()
+        except FileNotFoundError as exc:
+            log.debug(
+                "fundamentals: %s vanished mid-read (%s: %s); the store reads as empty",
+                self._file,
+                type(exc).__name__,
+                exc,
+            )
+            return pd.DataFrame(columns=_COLUMNS)
         except _CORRUPT_FILE_ERRORS as exc:
             self._quarantine(exc)
             return pd.DataFrame(columns=_COLUMNS)
+        except OSError as exc:
+            log.warning("fundamentals store read error: %s", exc)
+            raise
         for column in _COLUMNS:
             if column not in frame.columns:
                 frame[column] = None
         frame = frame[_COLUMNS]
-        dated = frame["effective_as_of"].map(_notna).astype(bool)
+        dated = frame["effective_as_of"].map(_is_as_of).astype(bool)
         if not dated.all():
             log.warning(
-                "fundamentals: dropping %d row(s) from %s with a null effective_as_of",
+                "fundamentals: dropping %d row(s) from %s with a null or non-date "
+                "effective_as_of",
                 int((~dated).sum()),
                 self._file,
             )
@@ -345,6 +376,19 @@ def _notna(value: object) -> bool:
         return not bool(pd.isna(value))
     except (TypeError, ValueError):  # pragma: no cover - non-scalar guard
         return True
+
+
+def _is_as_of(value: object) -> bool:
+    """True when *value* can serve as a snapshot ``as_of``.
+
+    A real ``date`` instance, nulls excluded (``NaT`` is a ``datetime`` subclass, so
+    the null test comes first). A ``pandas.Timestamp`` passes: a ``timestamp``-typed
+    legacy column is readable data, and :func:`_row_to_snapshot` narrows it with
+    ``.date()``. A string, a number or any null flavour is not a date at all — it
+    cannot be sorted against one either, so :meth:`FundamentalsStore._load` drops the
+    row before the latest-wins sort rather than raising out of :func:`_row_to_snapshot`.
+    """
+    return _notna(value) and isinstance(value, date)
 
 
 __all__ = ["FundamentalsStore"]

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import errno
+import logging
 from datetime import date, datetime
 from decimal import Decimal
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 from tradex_domain.fundamentals import FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
 from tradex_market_data.fundamentals.store import FundamentalsStore
@@ -251,6 +255,100 @@ def test_corrupt_parquet_quarantines_and_rebuilds(tmp_path):
     assert store.upsert([_snap("TCS")]) == 1
     assert set(store.read_many([_iid(), _iid("TCS")])) == {"NSE:RELIANCE", "NSE:TCS"}
 
+
+def test_transient_oserror_propagates_and_leaves_the_store_file_alone(tmp_path, monkeypatch):
+    """IMPORTANT: an fd/process limit is not a corrupt file.
+
+    ``_CORRUPT_FILE_ERRORS`` used to carry bare ``OSError`` (it does cover
+    ``EMFILE``/``EACCES``/an NFS blip), so a transient resource limit moved a whole
+    healthy ``fundamentals.parquet`` into ``quarantine/`` and served the store as
+    empty. The read must fail loudly and keep the file where it is.
+    """
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap()])
+    path = tmp_path / "fundamentals.parquet"
+
+    def _emfile(*args, **kwargs):
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    monkeypatch.setattr("tradex_market_data.fundamentals.store.pq.read_table", _emfile)
+    with pytest.raises(OSError) as excinfo:
+        store.read(_iid())
+    assert excinfo.value.errno == errno.EMFILE
+    assert path.exists()  # not moved, not quarantined
+    assert not (tmp_path / "quarantine").exists()
+    # the same for the other two read entrypoints, which share the ``_load`` chokepoint
+    with pytest.raises(OSError):
+        store.read_many([_iid()])
+    with pytest.raises(OSError):
+        store.is_fresh(_iid(), max_age_days=99, today=date(2026, 11, 26))
+
+
+def test_file_deleted_between_exists_and_read_is_empty_not_an_error(tmp_path, monkeypatch, caplog):
+    """A race with a sync run must read as empty, quietly, and move nothing.
+
+    ``FileNotFoundError`` arrived through the ``OSError`` arm of
+    ``_CORRUPT_FILE_ERRORS``: :meth:`FundamentalsStore._quarantine` then stat'd the
+    missing file and logged a whole traceback, i.e. a normal concurrent write looked
+    like a destroyed store.
+    """
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap()])
+    path = tmp_path / "fundamentals.parquet"
+
+    def _vanish(*args, **kwargs):
+        path.unlink()
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(path))
+
+    monkeypatch.setattr("tradex_market_data.fundamentals.store.pq.read_table", _vanish)
+    with caplog.at_level(logging.DEBUG):
+        assert store.read(_iid()) is None
+        assert store.read_many([_iid()]) == {}
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert not (tmp_path / "quarantine").exists()
+
+
+def test_non_date_as_of_column_reads_as_empty_instead_of_raising(tmp_path):
+    """A legacy/hand-written string ``effective_as_of`` must not 500 the read path.
+
+    ``_row_to_snapshot`` raises ``TypeError: as_of must be date, got str`` for such a
+    row and nothing upstream wrapped it, so one hand-patched file took every
+    fundamentals request down. The drop happens inside :meth:`_load`, *before* the
+    latest-wins sort (sorting str against date raises ``TypeError`` itself).
+    """
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap("RELIANCE")])
+    path = tmp_path / "fundamentals.parquet"
+    frame = pq.read_table(str(path)).to_pandas()
+    frame["effective_as_of"] = frame["effective_as_of"].astype(str)
+    pq.write_table(pa.Table.from_pandas(frame, preserve_index=False), str(path))
+
+    assert store.read(_iid()) is None
+    assert store.read_many([_iid(), _iid("TCS")]) == {}
+    assert store.is_fresh(_iid(), max_age_days=999, today=date(2026, 11, 26)) is False
+    # the store still works: the next upsert writes a properly dated row over it
+    assert store.upsert([_snap("TCS", as_of=date(2026, 5, 1))]) == 1
+    assert store.read(_iid("TCS")).as_of == date(2026, 5, 1)
+
+
+def test_timestamp_as_of_column_still_reads_as_a_date(tmp_path):
+    """A ``timestamp``-typed legacy column is a usable date, unlike a string one.
+
+    ``_row_to_snapshot`` already normalises it through ``.date()``; pinning it here
+    keeps the F4 drop rule ("not a ``date`` instance") from silently deleting readable
+    rows along with the junk ones.
+    """
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap("RELIANCE")])
+    path = tmp_path / "fundamentals.parquet"
+    frame = pq.read_table(str(path)).to_pandas()
+    frame["effective_as_of"] = pd.to_datetime(frame["effective_as_of"])
+    pq.write_table(pa.Table.from_pandas(frame, preserve_index=False), str(path))
+
+    got = store.read(_iid())
+    assert got is not None
+    assert got.as_of == date(2026, 11, 1)
+    assert not isinstance(got.as_of, datetime)
 
 def test_default_root_is_fundamentals_dir_under_the_datalake(tmp_path, monkeypatch):
     """``root`` is the store's own layout, and a default store round-trips there.
