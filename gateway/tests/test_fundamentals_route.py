@@ -246,3 +246,6 @@ def test_fundamentals_router_mounted(tmp_path):
     app.state.fund_config = FundamentalsConfig(store_dir=str(tmp_path))
     with TestClient(app):
         assert app.state.fundamentals is not None
+        # Task 10 wiring: the service must read the same QuoteService the app
+        # serves, or derived market cap silently loses live LTP after a refactor.
+        assert app.state.fundamentals._quotes is app.state.quotes

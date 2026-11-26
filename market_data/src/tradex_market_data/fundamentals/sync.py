@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 
+from tradex_domain.fundamentals import FundamentalsProvider
 from tradex_domain.value_objects import InstrumentId
 
 from tradex_market_data.fundamentals.providers import merge_snapshots
@@ -21,7 +22,7 @@ class SyncFundamentalsService:
     logged and skipped so one down source cannot abort the batch.
     """
 
-    def __init__(self, store, providers: Sequence[object]) -> None:
+    def __init__(self, store, providers: Sequence[FundamentalsProvider]) -> None:
         self._store = store
         self._providers = list(providers)
 

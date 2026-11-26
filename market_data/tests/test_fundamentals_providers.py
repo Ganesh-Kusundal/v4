@@ -1011,3 +1011,16 @@ def test_absent_still_answers_for_everything_that_is_not_non_finite():
     assert not _absent(_Decimal("10"))
     assert not _absent(_Decimal("1E+400"))
     assert not _absent("INE002A01018")
+
+
+# --------------------------------------------------------------------- live (opt-in)
+#
+# Everything above is hermetic. This one test hits Yahoo over the real network:
+# it proves the crumb handshake, headers and parse path survive the live
+# endpoint, which no fake transport can. Excluded from CI via -m "not live".
+
+
+@pytest.mark.live
+def test_live_yahoo_float_reliance():  # excluded from CI via -m "not live"
+    snaps = YahooFundamentalsProvider().fetch([InstrumentId.equity("NSE", "RELIANCE")])
+    assert snaps and snaps[0].float_shares and snaps[0].float_shares > 0

@@ -49,6 +49,12 @@ pythonpath = [
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]
+# Opt-in network-dependent tests (e.g. the fundamentals Yahoo smoke). Gate
+# commands deselect them with -m "not live"; addopts stays untouched so a bare
+# root run still collects them explicitly when someone asks for it.
+markers = [
+    "live: network-dependent",
+]
 
 [tool.ruff]
 # One lint config for the repo, at the root. Without it, `ruff check` from the

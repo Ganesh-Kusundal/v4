@@ -166,7 +166,9 @@ class FundamentalsService:
             if snap is None:
                 raise InstrumentNotFound(f"no fundamentals for {iid}")
             payload = self._build_payload(iid, snap, requested, from_store, fill_failed)
-            if not cacheable:
+            # ``derive is not None`` is exactly ``not cacheable`` (assigned above);
+            # testing it directly lets mypy narrow ``derive`` for ``_compute_derived``.
+            if derive is not None:
                 payload["derived"] = self._compute_derived(snap, derive)
                 return payload
             # Pin the answer only when the path that produced it had nothing left to

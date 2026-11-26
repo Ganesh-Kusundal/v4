@@ -54,6 +54,14 @@ tradex-gateway check               # build brokers and print status
 | `GATEWAY_MAX_WS_CONNECTIONS` | `100` | concurrent WS connection cap (soft; refused before accept, so under uvicorn clients see an HTTP 403 handshake rejection, the same as an auth refusal, not a 1013 close) |
 | `GATEWAY_STALE_AFTER_SECONDS` | `15` | live feed staleness threshold |
 | `GATEWAY_MASTER_CACHE_DIR` | runtime default | master cache directory |
+| `FUND_ENABLED` | `true` | mount the fundamentals layer; `false` → routes answer 503 |
+| `FUND_PROVIDER` | `auto` | single-provider override: `auto`, `yahoo` or `nse` |
+| `FUND_YAHOO_ENABLED` | `true` | Yahoo provider (float shares, sector, industry) |
+| `FUND_NSE_ENABLED` | `true` | NSE provider (share counts, face value, ISIN) |
+| `FUND_STALE_AFTER_DAYS` | `7` | age after which a stored row triggers a provider fill |
+| `FUND_CACHE_TTL_SECONDS` | `3600` | in-process TTL for answered payloads |
+| `FUND_STORE_DIR` | `<datalake>/fundamentals` | parquet store directory |
+| `FUND_BATCH_MAX` | `100` | instruments accepted per request |
 
 `GET /v1/health` is open and returns only `status` and `ready`; broker errors, health snapshots and feed status are included only when a valid `X-API-Key` is sent.
 
@@ -63,6 +71,36 @@ If a slow client's queue overflows, the oldest frames are dropped and the frame 
 
 Broker credentials come from the standard TradeX env (`.env.local`), never from
 this service's config. No broker creds are baked into the image.
+
+## Fundamentals (`/v1/fundamentals`)
+
+- `GET /v1/fundamentals/{instrument_id}` — query params: `fields` (comma-separated
+  subset of float_shares, shares_outstanding, face_value, sector, industry, isin),
+  `source` (`auto`/`yahoo`/`nse`, normalized), `refresh` (`1`/`true` bypasses the
+  store short-circuit and TTL cache).
+- `POST /v1/fundamentals/batch` — body `{"instruments": ["NSE:RELIANCE", ...]}`
+  (plus the same `fields`/`source`), returns `{"items": [...]}` in input order.
+  One bad instrument does not sink its siblings: the failing item carries
+  `{"instrument": ..., "error": {...}}` and the response stays HTTP 200. The
+  whole list is capped at `FUND_BATCH_MAX` (over-cap → 400 `invalid_request`).
+
+Reads are store-first: a fresh parquet row answers without touching a provider;
+misses and stale rows trigger a provider fill that is merged (NSE authoritative
+for share counts, Yahoo for sector/industry) and persisted. Answers carry
+`coverage` (requested/returned/complete), `degraded` and `cached`. When the
+providers are down but a stale row exists, the stale row is served with
+`degraded: true` and `coverage.complete: false`. Unknown field → 422
+`unsupported_field`; unknown instrument → 404 `instrument_not_found`; the layer
+disabled (`FUND_ENABLED=false`) or cold with no provider selected → 503
+`fundamentals_unavailable`.
+
+The `derived` block (`market_cap`, `free_float_pct`) is computed from the live
+LTP at read time and is **never stored**; without a price it returns null arms,
+not an error.
+
+Backfill runs off the hot path:
+`python trading/scripts/sync_fundamentals.py --universe nifty50 [--store-dir DIR] [--dry-run]`
+(or `--symbols NSE:RELIANCE,NSE:TCS`).
 
 ## Design
 
