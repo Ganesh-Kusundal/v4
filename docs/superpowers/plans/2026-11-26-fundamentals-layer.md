@@ -1382,6 +1382,7 @@ field only counts as supplied when it carries a usable value (see ``_absent``).
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
@@ -1425,15 +1426,26 @@ def _absent(value: Any) -> bool:
     a real Yahoo share count with a float of zero. Applied uniformly to all six
     fields — a face value of 0 has no better claim to be published than a float of 0.
 
-    ``not value > 0`` rather than ``value <= 0``: a ``Decimal`` NaN raises
-    ``InvalidOperation`` on the ordered comparison but compares False both ways
-    against zero, which is exactly the answer wanted here.
+    Non-finite numbers are absent whatever their sign, and that has to be checked
+    before any ordering: a ``Decimal`` NaN raises ``InvalidOperation`` on both
+    ``value > 0`` and ``value <= 0``, a float NaN compares False in both directions,
+    and an infinity would otherwise read as a very large real value.
     """
     if value is None:
         return True
     if isinstance(value, str):
         return not value.strip()
     if isinstance(value, (Decimal, float, int)):
+        # Each float-ish type gets its own finite test: a stdlib float has no
+        # ``is_finite()`` method (that one is numpy's), and ``math.isfinite`` must not
+        # stand in for the Decimal branch because it converts through ``float`` —
+        # ``math.isfinite(Decimal("1E+400"))`` is False for a perfectly finite value,
+        # which would discard a large-but-real number. ``Decimal.is_finite`` is exact.
+        # An ``int`` has no non-finite member, so it falls straight to the comparison.
+        if isinstance(value, Decimal) and not value.is_finite():
+            return True
+        if isinstance(value, float) and not math.isfinite(value):
+            return True
         return not value > 0
     return False
 
@@ -1470,10 +1482,10 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> Fundamental
     every other snapshot — of any source, including ones this module has never heard
     of — is the fallback in input order. Returns ``None`` when nothing usable came in.
 
-    A snapshot only counts if it actually supplied a value: ``None``, a blank string
-    and a non-positive number all lose to a real value from a lower-ranked source
-    (``_absent``). That is also what keeps a zero-filled NSE row from publishing
-    ``float_shares=0`` over Yahoo's count.
+    A snapshot only counts if it actually supplied a value: ``None``, a blank string,
+    a non-positive number and a non-finite one all lose to a real value from a
+    lower-ranked source (``_absent``). That is also what keeps a zero-filled NSE row
+    from publishing ``float_shares=0`` over Yahoo's count.
 
     ``source`` joins the contributing snapshots in input order, and ``as_of`` is the
     newest ``as_of`` among those contributors, so a row that lost every field cannot
