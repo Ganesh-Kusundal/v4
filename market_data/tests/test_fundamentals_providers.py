@@ -5,11 +5,13 @@ import logging
 import urllib.error
 import urllib.request
 from datetime import date
+from decimal import Decimal
 from io import BytesIO
 
 import pytest
 from tradex_domain.fundamentals import FundamentalsProvider
 from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
 from tradex_market_data.fundamentals.providers.yahoo import (
     YahooFundamentalsProvider,
     to_yahoo_symbol,
@@ -209,3 +211,259 @@ def test_fetch_strips_text_fields():
     assert len(snaps) == 1
     assert snaps[0].sector is None
     assert snaps[0].industry == "Refining"
+
+
+# --------------------------------------------------------------------------- NSE (Task 4)
+
+
+_NSE_ROOT = "https://www.nseindia.com/"
+_NSE_API_URL = "https://www.nseindia.com/api/corporate-fundamentals/v1/equity/RELIANCE"
+
+
+def _nse_body(symbol="RELIANCE", **row_overrides):
+    """One corporate-fundamentals row, in the shape NSE answers today.
+
+    NSE serves the numbers as strings, which is why the provider coerces rather
+    than trusting ``isinstance(value, int)``.
+    """
+    row = {
+        "series": "EQ",
+        "paidupValue": "10",
+        "totalOIShares": "6770988900",
+        "floatShares": "6637879195",
+        "isin": "INE002A01018",
+    }
+    row.update(row_overrides)
+    return {"data": {"symbol": symbol, "equityOIS": [row]}}
+
+
+def _nse_transport(body, seen=None):
+    """Transport returning ``body`` (dict or raw bytes) for every call.
+
+    The cookie seed lives on the *default* transport only, so an injected one is
+    called once per symbol; ``seen`` pins that down instead of letting a stray
+    seed call hide inside a fake that answers anything.
+    """
+    payload = json.dumps(body).encode() if isinstance(body, dict) else body
+
+    def transport(url: str, headers: dict[str, str]) -> bytes:
+        if seen is not None:
+            seen.append(url)
+        return payload
+
+    return transport
+
+
+class _OpenerResponse:
+    """Stand-in for the object ``OpenerDirector.open`` yields."""
+
+    def __init__(self, body=b"{}"):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_nse_maps_shares_float_face_value_isin():
+    seen: list[str] = []
+    provider = NSEFundamentalsProvider(transport=_nse_transport(_nse_body(), seen))
+    snaps = provider.fetch([_iid("RELIANCE")])
+    assert len(snaps) == 1
+    s = snaps[0]
+    # exactly one fetch, at the corporate-fundamentals URL, for the payload fed in
+    assert seen == [_NSE_API_URL]
+    assert s.shares_outstanding == 6_770_988_900
+    assert s.float_shares == 6_637_879_195
+    assert s.face_value == Decimal("10")
+    assert s.isin == "INE002A01018"
+    assert s.source == "nse"
+    assert s.as_of == date.today()
+
+
+def test_nse_skips_non_equity_and_wrong_exchange_before_the_transport():
+    def never(url: str, headers: dict[str, str]) -> bytes:
+        raise AssertionError("filtered ids must never reach the transport")
+
+    provider = NSEFundamentalsProvider(transport=never)
+    assert provider.fetch([InstrumentId.index("IDX", "NIFTY")]) == []
+    # corporate-fundamentals is an NSE surface; a BSE row has no business here.
+    assert provider.fetch([InstrumentId.equity("BSE", "RELIANCE")]) == []
+
+
+@pytest.mark.parametrize("exc", [OSError("blocked"), ValueError("not json"), TimeoutError()])
+def test_nse_degrades_to_miss_when_the_transport_raises(exc):
+    def boom(url: str, headers: dict[str, str]) -> bytes:
+        raise exc
+
+    assert NSEFundamentalsProvider(transport=boom).fetch([_iid()]) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"null",
+        b"[]",
+        b'{"data": "oops"}',
+        b'{"data": {"equityOIS": "oops"}}',
+        b'{"data": {"equityOIS": ["x"]}}',
+        b'{"data": {"equityOIS": {"RELIANCE": {}}}}',
+        b'{"data": {"equityOIS": []}}',
+    ],
+)
+def test_nse_degrades_to_miss_on_malformed_bodies(body):
+    # Valid JSON that is not the expected shape must not escape ``fetch`` — the
+    # rows[0]/row.get handling has to sit inside the same try as the parse.
+    assert NSEFundamentalsProvider(transport=_nse_transport(body)).fetch([_iid()]) == []
+
+
+@pytest.mark.parametrize("field", ["floatShares", "totalOIShares"])
+def test_nse_does_not_coerce_a_bool_share_count(field):
+    # bool is a subclass of int: without the guard ``true`` becomes 1 and the
+    # domain snapshot stops it from being a miss.
+    body = {"data": {"equityOIS": [{field: True}]}}
+    assert NSEFundamentalsProvider(transport=_nse_transport(body)).fetch([_iid()]) == []
+
+
+@pytest.mark.parametrize("value", ["abc", "", "1,000", None])
+def test_nse_degrades_a_non_numeric_share_string_to_no_snapshot(value):
+    body = {"data": {"equityOIS": [{"totalOIShares": value}]}}
+    assert NSEFundamentalsProvider(transport=_nse_transport(body)).fetch([_iid()]) == []
+
+
+def test_nse_keeps_the_row_when_only_one_field_is_unparseable():
+    # "²" passes str.isdigit() and then raises inside int(); the digit check is
+    # isdecimal so one unusable field costs that field, not the whole row.
+    body = {"data": {"equityOIS": [{"totalOIShares": "²", "floatShares": "100"}]}}
+    snaps = NSEFundamentalsProvider(transport=_nse_transport(body)).fetch([_iid()])
+    assert [(s.shares_outstanding, s.float_shares) for s in snaps] == [(None, 100)]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_nse_degrades_non_finite_share_counts(value):
+    body = {"data": {"equityOIS": [{"totalOIShares": value}]}}
+    assert NSEFundamentalsProvider(transport=_nse_transport(body)).fetch([_iid()]) == []
+
+
+def test_nse_keeps_an_oversized_integer_share_count():
+    # Proves the finiteness guard is float-scoped: math.isfinite() itself
+    # overflows on an int this large, and a real (if absurd) count stays a record.
+    body = {"data": {"equityOIS": [{"totalOIShares": 10**400}]}}
+    snaps = NSEFundamentalsProvider(transport=_nse_transport(body)).fetch([_iid()])
+    assert [s.shares_outstanding for s in snaps] == [10**400]
+
+
+def test_nse_never_fabricates_a_snapshot_without_a_share_count():
+    # face value and ISIN alone are not a fundamentals record.
+    body = {"data": {"equityOIS": [{"paidupValue": "10", "isin": "INE002A01018"}]}}
+    assert NSEFundamentalsProvider(transport=_nse_transport(body)).fetch([_iid()]) == []
+
+
+def test_nse_strips_text_fields():
+    padded = NSEFundamentalsProvider(
+        transport=_nse_transport(
+            {"data": {"equityOIS": [{"totalOIShares": "100", "isin": " IN00 "}]}}
+        )
+    ).fetch([_iid()])
+    assert [s.isin for s in padded] == ["IN00"]
+    blank = NSEFundamentalsProvider(
+        transport=_nse_transport({"data": {"equityOIS": [{"totalOIShares": "100", "isin": "   "}]}})
+    ).fetch([_iid()])
+    assert [s.isin for s in blank] == [None]
+
+
+@pytest.mark.parametrize("value", ["abc", "", float("nan")])
+def test_nse_degrades_an_unparseable_face_value_to_none(value):
+    snaps = NSEFundamentalsProvider(
+        transport=_nse_transport(
+            {"data": {"equityOIS": [{"totalOIShares": "100", "paidupValue": value}]}}
+        )
+    ).fetch([_iid()])
+    assert len(snaps) == 1
+    assert snaps[0].face_value is None
+
+
+def test_nse_declares_and_satisfies_the_contract():
+    provider = NSEFundamentalsProvider(transport=_nse_transport(b"{}"))
+    assert provider.name == "nse"
+    assert provider.supports("shares_outstanding")
+    assert provider.supports("float_shares")
+    assert provider.supports("face_value")
+    assert provider.supports("isin")
+    assert not provider.supports("sector")
+    # isinstance, not issubclass: the Protocol carries the non-method ``name`` member.
+    assert isinstance(provider, FundamentalsProvider)
+
+
+def test_nse_default_transport_is_bound_to_a_cookie_aware_opener():
+    provider = NSEFundamentalsProvider()
+    # ``urlopen`` installs no HTTPCookieProcessor, so a stateless transport can
+    # never carry the root-page cookies the API-rejecting cookieless hit costs.
+    assert provider._transport.__self__ is provider
+    assert any(isinstance(h, urllib.request.HTTPCookieProcessor) for h in provider._opener.handlers)
+
+
+def test_nse_default_transport_seeds_cookies_before_the_first_api_call(monkeypatch):
+    provider = NSEFundamentalsProvider(timeout=7.5)
+    calls: list[tuple[str, object]] = []
+
+    def fake_open(req, *args, **kwargs):
+        calls.append((req.full_url, kwargs.get("timeout")))
+        return _OpenerResponse(b'{"data": {"equityOIS": [{"totalOIShares": "100"}]}}')
+
+    monkeypatch.setattr(provider._opener, "open", fake_open)
+    assert provider._transport(_NSE_API_URL, {"Referer": _NSE_ROOT}) == (
+        b'{"data": {"equityOIS": [{"totalOIShares": "100"}]}}'
+    )
+    assert [url for url, _ in calls] == [_NSE_ROOT, _NSE_API_URL]
+    assert {timeout for _, timeout in calls} == {7.5}
+    # one seed per instance, not one per symbol
+    provider._transport(_NSE_API_URL, {})
+    assert len(calls) == 3
+
+
+def test_nse_default_transport_keeps_error_bodies_and_refuses_non_https(monkeypatch):
+    provider = NSEFundamentalsProvider()
+
+    def fake_open(req, *args, **kwargs):
+        if req.full_url == _NSE_ROOT:
+            return _OpenerResponse(b"<html>gate</html>")
+        raise urllib.error.HTTPError(
+            req.full_url, 403, "Forbidden", {}, BytesIO(b'{"data": {"equityOIS": []}}')
+        )
+
+    monkeypatch.setattr(provider._opener, "open", fake_open)
+    # A 403 on the API is a response, not an abort: it carries a body worth
+    # parsing (or failing to parse) and the cookies the next call needs.
+    assert provider._transport(_NSE_API_URL, {}) == b'{"data": {"equityOIS": []}}'
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("a non-https url must never be fetched")
+
+    guarded = NSEFundamentalsProvider()
+    monkeypatch.setattr(guarded._opener, "open", no_network)
+    with pytest.raises(ValueError):
+        guarded._transport("http://www.nseindia.com/api/corporate-fundamentals", {})
+
+
+def test_nse_survives_a_failed_cookie_seed_and_says_so_once(monkeypatch, caplog):
+    provider = NSEFundamentalsProvider()
+
+    def fake_open(req, *args, **kwargs):
+        if req.full_url == _NSE_ROOT:
+            raise OSError("connection reset")
+        return _OpenerResponse(b'{"data": {"equityOIS": [{"totalOIShares": "100"}]}}')
+
+    monkeypatch.setattr(provider._opener, "open", fake_open)
+    with caplog.at_level(logging.WARNING):
+        snaps = provider.fetch([_iid("RELIANCE"), _iid("TATAMOTORS")])
+    # The API call is still worth attempting, and a broken seed is not a miss.
+    assert [s.shares_outstanding for s in snaps] == [100, 100]
+    assert provider._seeded is False  # a transient root failure is retried, not remembered
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1

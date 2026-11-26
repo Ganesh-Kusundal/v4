@@ -600,7 +600,14 @@ git commit -m "feat(market_data): FundamentalsStore standalone parquet + spec co
 from __future__ import annotations
 
 import json
+import logging
+import urllib.error
+import urllib.request
+from datetime import date
+from io import BytesIO
 
+import pytest
+from tradex_domain.fundamentals import FundamentalsProvider
 from tradex_domain.value_objects import InstrumentId
 from tradex_market_data.fundamentals.providers.yahoo import (
     YahooFundamentalsProvider,
@@ -612,6 +619,33 @@ def _iid(symbol="RELIANCE", exchange="NSE") -> InstrumentId:
     return InstrumentId.equity(exchange, symbol)
 
 
+def _transport(payload: dict):
+    return lambda url, headers: json.dumps(payload).encode()
+
+
+def _quote(body: bytes):
+    """Transport that branches on the URL, as Step 5's note sanctions.
+
+    The two crumb-handshake calls get a fixed crumb and only the quoteSummary call
+    gets the payload under test, so every degrade-to-miss assertion exercises the
+    parse path rather than the wiring.
+    """
+
+    def transport(url: str, headers: dict[str, str]) -> bytes:
+        return body if "quoteSummary" in url else b"test-crumb"
+
+    return transport
+
+
+def _summary(default_key_statistics=None, summary_profile=None) -> bytes:
+    node: dict = {}
+    if default_key_statistics is not None:
+        node["defaultKeyStatistics"] = default_key_statistics
+    if summary_profile is not None:
+        node["summaryProfile"] = summary_profile
+    return json.dumps({"quoteSummary": {"result": [node]}}).encode()
+
+
 def test_symbol_mapping_nse_and_bse():
     assert to_yahoo_symbol(_iid("RELIANCE", "NSE")) == "RELIANCE.NS"
     assert to_yahoo_symbol(_iid("INFY", "BSE")) == "INFY.BO"
@@ -619,13 +653,9 @@ def test_symbol_mapping_nse_and_bse():
 
 def test_symbol_mapping_rejects_index_and_option():
     assert to_yahoo_symbol(InstrumentId.index("IDX", "NIFTY")) is None
-    assert to_yahoo_symbol(
-        InstrumentId.option("NFO", "NIFTY", __import__("datetime").date(2026, 12, 1), 25000, "CE")
-    ) is None
-
-
-def _transport(payload: dict):
-    return lambda url, headers: json.dumps(payload).encode()
+    assert (
+        to_yahoo_symbol(InstrumentId.option("NFO", "NIFTY", date(2026, 12, 1), 25000, "CE")) is None
+    )
 
 
 def test_fetch_maps_float_sector_industry_and_leaves_shares_null():
@@ -635,7 +665,10 @@ def test_fetch_maps_float_sector_industry_and_leaves_shares_null():
                 {
                     "defaultKeyStatistics": {
                         "floatShares": {"raw": 6_637_879_195},
-                        "sharesOutstanding": None,
+                        # Yahoo does answer this for some symbols. The provider
+                        # denies the capability, so it must never be read at all —
+                        # a null fixture here would not prove that.
+                        "sharesOutstanding": {"raw": 7_000_000_000},
                     },
                     "summaryProfile": {
                         "sector": "Energy",
@@ -657,8 +690,12 @@ def test_fetch_maps_float_sector_industry_and_leaves_shares_null():
 
 
 def test_fetch_skips_unsupported_ids():
-    provider = YahooFundamentalsProvider(transport=_transport({"quoteSummary": {"result": [{}]}}))
-    assert provider.fetch([InstrumentId.index("IDX", "NIFTY")]) == []
+    def never(url: str, headers: dict[str, str]) -> bytes:
+        raise AssertionError("unsupported ids must never reach the transport")
+
+    assert (
+        YahooFundamentalsProvider(transport=never).fetch([InstrumentId.index("IDX", "NIFTY")]) == []
+    )
 
 
 def test_fetch_swallows_bad_json():
@@ -668,10 +705,26 @@ def test_fetch_swallows_bad_json():
     assert YahooFundamentalsProvider(transport=boom).fetch([_iid()]) == []
 ```
 
+The fix round then added 15 cases to the same file, each for a defect the review found
+(see `market_data/tests/test_fundamentals_providers.py` for the bodies):
+`test_provider_declares_and_satisfies_the_contract` (`supports`, `isinstance` against the
+`runtime_checkable` Protocol), `test_default_transport_is_bound_to_a_cookie_aware_opener`
+and `test_default_transport_keeps_error_bodies_and_refuses_non_https` (the Critical: a
+stateless `urlopen` cannot carry the A3 cookie), `test_empty_crumb_is_not_cached_and_is_warned_about_once`,
+`test_fetch_skips_empty_snapshot_payload`, `test_fetch_skips_unparseable_quote_summary`,
+`test_fetch_skips_bool_float_shares`, `test_fetch_skips_non_finite_float_shares` (NaN, inf),
+`test_fetch_keeps_an_oversized_integer_share_count` (the finiteness guard is float-scoped),
+`test_fetch_degrades_to_miss_on_malformed_bodies` (5 bodies) and
+`test_fetch_strips_text_fields`. Note the draft's `test_fetch_skips_unsupported_ids` used a
+`{"result": [{}]}` transport, which passes even with the guard deleted; the raising `never`
+transport above is what proves the short-circuit.
+
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
-Expected: FAIL — `ModuleNotFoundError: ... providers.yahoo`
+Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: FAIL — `ModuleNotFoundError: ... providers.yahoo` (bare `python -m pytest` in a
+worktree resolves the parent tree's editable installs and reports a different, misleading
+missing module).
 
 - [ ] **Step 3: Create the providers package init**
 
@@ -844,8 +897,12 @@ def _text(value: object) -> str | None:
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
-Expected: PASS (5 passed). If the injected `transport` is exercised for crumb in the happy-path test, ensure the fake returns a JSON body for the quoteSummary URL — the crumb calls receive the same fake and `.decode()` on a JSON body is harmless because the quoteSummary call is what produces the snapshot.
+Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: PASS (21 passed — the 6 tests above plus the 15 the fix round added). If the
+injected `transport` is exercised for crumb in the happy-path test, ensure the fake returns a
+JSON body for the quoteSummary URL — the crumb calls receive the same fake and `.decode()` on a
+JSON body is harmless because the quoteSummary call is what produces the snapshot; the shipped
+suite sidesteps the ambiguity with the URL-branching `_quote` helper.
 
 > Note: the happy-path fake returns the same bytes for every URL. The crumb step decodes it and yields a non-empty crumb string; the subsequent quoteSummary call parses the JSON and builds the snapshot. If the multi-URL reuse confuses the assertion, inject a transport that branches on `"quoteSummary" in url`; do not weaken the assertions.
 
@@ -879,56 +936,101 @@ git commit -m "feat(market_data): YahooFundamentalsProvider (float+sector)"
 - [ ] **Step 1: Append the failing tests**
 
 ```python
-# market_data/tests/test_fundamentals_providers.py  (append)
+# market_data/tests/test_fundamentals_providers.py  (append; imports go at the top of
+# the file with the existing ones — ``from decimal import Decimal`` included, so no
+# inline ``__import__("decimal")`` / ``import json as _json`` inside a test body)
 from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
 
+_NSE_ROOT = "https://www.nseindia.com/"
+_NSE_API_URL = "https://www.nseindia.com/api/corporate-fundamentals/v1/equity/RELIANCE"
 
-def _nse_body(symbol="RELIANCE"):
-    return {
-        "data": {
-            "symbol": symbol,
-            "equityOIS": [
-                {
-                    "series": "EQ",
-                    "paidupValue": "10",
-                    "totalOIShares": "6770988900",
-                    "floatShares": "6637879195",
-                    "isin": "INE002A01018",
-                }
-            ],
-        }
+
+def _nse_body(symbol="RELIANCE", **row_overrides):
+    row = {
+        "series": "EQ",
+        "paidupValue": "10",
+        "totalOIShares": "6770988900",
+        "floatShares": "6637879195",
+        "isin": "INE002A01018",
     }
+    row.update(row_overrides)
+    return {"data": {"symbol": symbol, "equityOIS": [row]}}
+
+
+def _nse_transport(body, seen=None):
+    """Returns ``body`` (dict or raw bytes) for every call, recording URLs in ``seen``.
+
+    The cookie seed lives on the *default* transport only, so an injected transport is
+    called once per symbol; ``seen`` pins that down rather than letting a stray seed
+    call hide inside a fake that answers anything.
+    """
+    payload = json.dumps(body).encode() if isinstance(body, dict) else body
+
+    def transport(url: str, headers: dict[str, str]) -> bytes:
+        if seen is not None:
+            seen.append(url)
+        return payload
+
+    return transport
 
 
 def test_nse_maps_shares_float_face_value_isin():
-    import json as _json
-
-    provider = NSEFundamentalsProvider(transport=lambda url, h: _json.dumps(_nse_body()).encode())
+    seen: list[str] = []
+    provider = NSEFundamentalsProvider(transport=_nse_transport(_nse_body(), seen))
     s = provider.fetch([InstrumentId.equity("NSE", "RELIANCE")])[0]
+    assert seen == [_NSE_API_URL]  # exactly one fetch, at the corporate-fundamentals URL
     assert s.shares_outstanding == 6_770_988_900
     assert s.float_shares == 6_637_879_195
-    assert s.face_value == __import__("decimal").Decimal("10")
+    assert s.face_value == Decimal("10")
     assert s.isin == "INE002A01018"
     assert s.source == "nse"
+    assert s.as_of == date.today()
 
 
-def test_nse_skips_non_equity_and_swallows_errors():
-    assert NSEFundamentalsProvider(transport=lambda url, h: b"{}").fetch(
-        [InstrumentId.index("IDX", "NIFTY")]
-    ) == []
+def test_nse_skips_non_equity_and_wrong_exchange_before_the_transport():
+    def never(url: str, headers: dict[str, str]) -> bytes:
+        raise AssertionError("filtered ids must never reach the transport")
 
-    def boom(url, h):
-        raise OSError("blocked")
-
-    assert NSEFundamentalsProvider(transport=boom).fetch(
-        [InstrumentId.equity("NSE", "RELIANCE")]
-    ) == []
+    provider = NSEFundamentalsProvider(transport=never)
+    assert provider.fetch([InstrumentId.index("IDX", "NIFTY")]) == []
+    assert provider.fetch([InstrumentId.equity("BSE", "RELIANCE")]) == []
 ```
+
+An earlier draft of this step accepted `b"{}"` as the transport for the non-equity case,
+which passes even with the guard deleted; the raising transport above is what proves the
+short-circuit. The shipped file (the reference for the rest of the suite) adds, per the
+Task 3 fix round's pattern for the same reasons:
+
+- `test_nse_degrades_to_miss_when_the_transport_raises` — `OSError` / `ValueError` /
+  `TimeoutError` from the transport → `[]` (parametrized, 3).
+- `test_nse_degrades_to_miss_on_malformed_bodies` — `b"not json"`, `null`, `[]`,
+  `data` a string, `equityOIS` a string / a list of strings / a dict / empty → `[]`, no
+  raise (8). These are the cases the narrow 4-tuple plus post-`try` construction leaked.
+- `test_nse_does_not_coerce_a_bool_share_count` — `{"floatShares": true}` and
+  `{"totalOIShares": true}` → `[]`, never 1 (2).
+- `test_nse_degrades_a_non_numeric_share_string_to_no_snapshot` — `"abc"`, `""`,
+  `"1,000"`, `None` → `[]` (4); `test_nse_degrades_non_finite_share_counts` — NaN/inf (2);
+  `test_nse_keeps_an_oversized_integer_share_count` — `10**400` survives, proving the
+  finiteness guard is float-scoped; `test_nse_keeps_the_row_when_only_one_field_is_unparseable`
+  — a `"²"` in one field costs that field, not the row.
+- `test_nse_never_fabricates_a_snapshot_without_a_share_count` — face value + ISIN alone
+  is not a record.
+- `test_nse_strips_text_fields`, `test_nse_degrades_an_unparseable_face_value_to_none`
+  (including NaN, which `Decimal()` happily accepts) (3).
+- `test_nse_declares_and_satisfies_the_contract` — `supports("face_value")`,
+  `not supports("sector")`, `isinstance(provider, FundamentalsProvider)`.
+- `test_nse_default_transport_is_bound_to_a_cookie_aware_opener`,
+  `test_nse_default_transport_seeds_cookies_before_the_first_api_call` (root page first,
+  `timeout` passed through, one seed per instance),
+  `test_nse_default_transport_keeps_error_bodies_and_refuses_non_https`,
+  `test_nse_survives_a_failed_cookie_seed_and_says_so_once` — the transport guards,
+  mirroring the four yahoo transport tests the Task 3 review added.
 
 - [ ] **Step 2: Run to verify they fail**
 
-Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q -k nse`
-Expected: FAIL — `ImportError` for the nse module.
+Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q -k nse_`
+Expected: FAIL — collection `ModuleNotFoundError: No module named 'tradex_market_data.fundamentals.providers.nse'`.
+(Bare `python -m pytest` resolves the parent tree's editable installs; use `uv run`.)
 
 - [ ] **Step 3: Write the provider**
 
@@ -938,37 +1040,60 @@ Expected: FAIL — `ImportError` for the nse module.
 
 Anti-bot endpoints; driven by scheduled sync, never the hot request path. A
 blocked or changed payload yields no snapshot rather than a guessed one.
+
+The default transport mirrors ``yahoo.py``: a bound method over one per-instance
+opener built with an ``HTTPCookieProcessor``. NSE answers a cookieless
+``/api/corporate-fundamentals`` hit with a 403 gate page, so the cookies set by
+the root page have to survive until the JSON call — ``urllib.request.urlopen``
+installs no cookie jar, which would make every production fetch a silent miss.
 """
 
 from __future__ import annotations
 
+import http.cookiejar
 import json
+import logging
+import math
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+from tradex_domain.enums import AssetClass
 from tradex_domain.fundamentals import FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
 
-_SUPPORTS = frozenset({"shares_outstanding", "float_shares", "face_value", "isin"})
+_ROOT = "https://www.nseindia.com/"
+_API = "https://www.nseindia.com/api/corporate-fundamentals/v1/equity/"
+_EXCHANGES = frozenset({"NSE"})
 _UA = "Mozilla/5.0 (compatible; TradeXFundamentals/1.0)"
+_SUPPORTS = frozenset({"shares_outstanding", "float_shares", "face_value", "isin"})
+
+log = logging.getLogger(__name__)
+
 Transport = Callable[[str, dict[str, str]], bytes]
 
 
 class NSEFundamentalsProvider:
+    # ``name`` is a class attribute, not a constructor parameter: the Interfaces
+    # signature above (`name="nse", *,`) is stale prose, corrected by the Task 3
+    # ruling that shipped ``YahooFundamentalsProvider(transport=None, timeout=10.0)``.
     name = "nse"
 
     def __init__(self, transport: Transport | None = None, timeout: float = 10.0) -> None:
+        # Per-instance cookie-aware opener, exactly as yahoo.py:55-58 — a stateless
+        # ``urlopen`` has no HTTPCookieProcessor and cannot carry the root-page
+        # cookies the API call needs.
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+            urllib.request.HTTPSHandler(),
+        )
         self._transport = transport or self._default_transport
         self._timeout = timeout
-
-    @staticmethod
-    def _default_transport(url: str, headers: dict[str, str]) -> bytes:
-        req = urllib.request.Request(url, headers={**headers, "User-Agent": _UA, "Accept": "*/*"})
-        with urllib.request.urlopen(req, timeout=10.0) as resp:  # noqa: S310 — fixed https host
-            return resp.read()
+        self._seeded = False
+        self._warned_no_seed = False
 
     def supports(self, capability: str) -> bool:
         return capability in _SUPPORTS
@@ -976,7 +1101,8 @@ class NSEFundamentalsProvider:
     def fetch(self, ids: Sequence[InstrumentId]) -> list[FundamentalsSnapshot]:
         out: list[FundamentalsSnapshot] = []
         for iid in ids:
-            if iid.asset_class.value != "EQUITY" or iid.exchange not in {"NSE"}:
+            # AssetClass identity, not the stringly ``iid.asset_class.value``.
+            if iid.asset_class is not AssetClass.EQUITY or iid.exchange not in _EXCHANGES:
                 continue
             snap = self._fetch_one(iid)
             if snap is not None:
@@ -984,55 +1110,127 @@ class NSEFundamentalsProvider:
         return out
 
     def _fetch_one(self, iid: InstrumentId) -> FundamentalsSnapshot | None:
-        url = (
-            "https://www.nseindia.com/api/corporate-fundamentals/v1/equity/"
-            f"{urllib.parse.quote(iid.underlying)}"
+        # As in yahoo.py, everything down to the snapshot build is inside the ``try``:
+        # the contract is "never break the caller, degrade to a miss", and NSE is free
+        # to reshape the body (null body, list body, ``data`` a string, ``equityOIS``
+        # a list of strings) without it ever becoming invalid JSON.
+        try:
+            url = f"{_API}{urllib.parse.quote(iid.underlying)}"
+            body = json.loads(self._transport(url, {"Referer": _ROOT}))
+            rows = (body.get("data") or {}).get("equityOIS") or []
+            if not rows:
+                return None
+            row = rows[0]
+            snap = FundamentalsSnapshot(
+                instrument_id=iid,
+                as_of=date.today(),
+                source=self.name,
+                shares_outstanding=_as_int(row.get("totalOIShares")),
+                float_shares=_as_int(row.get("floatShares")),
+                face_value=_as_decimal(row.get("paidupValue")),
+                isin=_text(row.get("isin")),
+            )
+        except (
+            ValueError,
+            KeyError,
+            TimeoutError,
+            OSError,
+            AttributeError,
+            TypeError,
+            OverflowError,
+        ):
+            return None
+        # A row with no share count is not a record; treat it as a miss rather than
+        # storing a snapshot built from face value and ISIN alone.
+        return snap if snap.shares_outstanding or snap.float_shares else None
+
+    def _default_transport(self, url: str, headers: dict[str, str]) -> bytes:
+        if not url.startswith("https://"):
+            raise ValueError(f"nse transport is https-only, got {url!r}")
+        if not self._seeded:
+            self._seed_cookies()
+        req = urllib.request.Request(
+            url, headers={**headers, "User-Agent": _UA, "Accept": "application/json"}
         )
         try:
-            body = json.loads(self._transport(url, {"Referer": "https://www.nseindia.com/"}))
-            rows = (body.get("data") or {}).get("equityOIS") or []
-        except (ValueError, KeyError, TimeoutError, OSError):
-            return None
-        if not rows:
-            return None
-        row = rows[0]
-        snap = FundamentalsSnapshot(
-            instrument_id=iid,
-            as_of=date.today(),
-            source=self.name,
-            shares_outstanding=_as_int(row.get("totalOIShares")),
-            float_shares=_as_int(row.get("floatShares")),
-            face_value=_as_decimal(row.get("paidupValue")),
-            isin=_text(row.get("isin")),
+            with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https guard
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            # A 403/404 from NSE is data, not an abort: the gate page or reshaped
+            # error body is worth parsing (or failing to parse) like any other, and
+            # the jar already holds whatever Set-Cookie the error carried.
+            return exc.read()
+
+    def _seed_cookies(self) -> None:
+        """One hit at the root page, before the first API call on this instance.
+
+        The API endpoint rejects a cookieless request, so the jar has to be warm.
+        A failed seed is retried for the next symbol instead of being remembered —
+        but only said once per instance, because a permanently dead seed makes every
+        symbol look like a data miss.
+        """
+        req = urllib.request.Request(
+            _ROOT, headers={"User-Agent": _UA, "Accept": "text/html,application/xhtml+xml"}
         )
-        return snap if snap.shares_outstanding or snap.float_shares else None
+        try:
+            with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https constant
+                resp.read()
+        except OSError as exc:  # HTTPError is an OSError; its cookies still landed
+            if not self._warned_no_seed:
+                self._warned_no_seed = True
+                log.warning("nse cookie seed failed (%s); fetches may degrade to misses", exc)
+            return
+        self._seeded = True
 
 
 def _as_int(value: object) -> int | None:
+    # yahoo.py's helper (bool is a subclass of int; NaN/Infinity raise in int() and
+    # the finiteness check is float-scoped because math.isfinite() itself overflows on
+    # huge ints) plus the branch NSE needs: it serves every number as a string.
+    if isinstance(value, bool):
+        return None
     if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
         return int(value)
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value)
+    # NSE serves every number as a string ("6770988900"); a comma-grouped or otherwise
+    # non-digit token is not a number we should guess at. ``isdecimal`` rather than
+    # ``isdigit``: the latter admits superscripts ("²") that ``int()`` rejects, which
+    # would turn one bad field into a lost row.
+    if isinstance(value, str):
+        text = value.strip()
+        return int(text) if text.isdecimal() else None
     return None
 
 
 def _as_decimal(value: object) -> Decimal | None:
-    if isinstance(value, (int, float, str)) and str(value).strip():
-        try:
-            return Decimal(str(value).strip())
-        except (InvalidOperation, ValueError):
-            return None
-    return None
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    # Decimal("NaN") and Decimal("Infinity") are valid Decimals, so a non-finite
+    # float would otherwise reach the wire as a face value.
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def _text(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `python -m pytest market_data/tests/test_fundamentals_providers.py -q`
-Expected: PASS (all provider tests, 7 passed).
+Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q`
+Expected: PASS (all provider tests, 54 passed — 21 yahoo + 33 nse). The earlier "7 passed"
+counted the two draft tests of this step and was wrong the moment the Task 3 fix round
+established the 21-test yahoo suite.
 
 - [ ] **Step 5: Commit**
 
