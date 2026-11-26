@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import urllib.error
@@ -20,6 +21,21 @@ from tradex_market_data.fundamentals.providers.yahoo import (
 
 def _iid(symbol="RELIANCE", exchange="NSE") -> InstrumentId:
     return InstrumentId.equity(exchange, symbol)
+
+
+# Both providers send the same anti-bot UA; asserting the literal rather than
+# importing the private constant keeps the header tests mutation-proof (delete
+# the header and production is silently dead while the suite stays green).
+_UA = "Mozilla/5.0 (compatible; TradeXFundamentals/1.0)"
+
+
+def _sent_headers(req: urllib.request.Request) -> dict[str, str]:
+    """Headers as they leave the default transport, names lower-cased.
+
+    ``urllib.request.Request`` capitalizes header names on construction
+    (``User-Agent`` -> ``User-agent``), so comparisons go case-insensitive.
+    """
+    return {name.lower(): value for name, value in req.header_items()}
 
 
 def _transport(payload: dict):
@@ -378,7 +394,12 @@ def test_nse_strips_text_fields():
     assert [s.isin for s in blank] == [None]
 
 
-@pytest.mark.parametrize("value", ["abc", "", float("nan")])
+@pytest.mark.parametrize(
+    "value",
+    # NSE serves the literal string "NaN" for a missing numeric, and ``Decimal``
+    # accepts "NaN"/"Infinity" happily — the guard has to be on the value, not the type.
+    ["abc", "", float("nan"), "NaN", "Infinity", "-Infinity"],
+)
 def test_nse_degrades_an_unparseable_face_value_to_none(value):
     snaps = NSEFundamentalsProvider(
         transport=_nse_transport(
@@ -467,3 +488,121 @@ def test_nse_survives_a_failed_cookie_seed_and_says_so_once(monkeypatch, caplog)
     assert [s.shares_outstanding for s in snaps] == [100, 100]
     assert provider._seeded is False  # a transient root failure is retried, not remembered
     assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+
+# ------------------------------------------------------- Task 4 review fix round
+#
+# ``OpenerDirector.do_open`` wraps only the OSErrors raised by ``h.request()`` into
+# ``URLError``. Whatever ``h.getresponse()`` raises on a truncated or garbage status
+# line — BadStatusLine, ImproperStatusLine, IncompleteRead, LineTooLong, all
+# ``http.client.HTTPException`` and none of them an OSError — re-raises as-is, so it
+# escaped the "never break the caller, degrade to a miss" contract.
+
+
+def test_yahoo_degrades_to_miss_on_an_http_protocol_error():
+    def boom(url: str, headers: dict[str, str]) -> bytes:
+        raise http.client.IncompleteRead(b"")
+
+    assert YahooFundamentalsProvider(transport=boom).fetch([_iid()]) == []
+
+
+def test_nse_degrades_to_miss_on_an_http_protocol_error():
+    def boom(url: str, headers: dict[str, str]) -> bytes:
+        raise http.client.IncompleteRead(b"")
+
+    assert NSEFundamentalsProvider(transport=boom).fetch([_iid()]) == []
+
+
+def test_nse_survives_a_broken_cookie_seed_response_and_says_so_once(monkeypatch, caplog):
+    provider = NSEFundamentalsProvider()
+
+    def fake_open(req, *args, **kwargs):
+        if req.full_url == _NSE_ROOT:
+            raise http.client.BadStatusLine("garbage status line")
+        return _OpenerResponse(b'{"data": {"equityOIS": [{"totalOIShares": "100"}]}}')
+
+    monkeypatch.setattr(provider._opener, "open", fake_open)
+    with caplog.at_level(logging.WARNING):
+        snaps = provider.fetch([_iid("RELIANCE"), _iid("TATAMOTORS")])
+    # The seed carries the same contract as the OSError case above: a root response
+    # that dies mid-status-line is a degraded seed, not an exception for the caller,
+    # and it is retried per symbol rather than remembered.
+    assert [s.shares_outstanding for s in snaps] == [100, 100]
+    assert provider._seeded is False
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+
+def test_yahoo_sends_the_headers_the_endpoints_need(monkeypatch):
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def recording(url: str, headers: dict[str, str]) -> bytes:
+        seen.append((url, headers))
+        return _summary({"floatShares": {"raw": 10}}) if "quoteSummary" in url else b"crumb"
+
+    YahooFundamentalsProvider(transport=recording).fetch([_iid()])
+    assert [h for url, h in seen if "quoteSummary" in url] == [{"Accept": "application/json"}]
+
+    provider = YahooFundamentalsProvider()
+    requests: list[urllib.request.Request] = []
+
+    def fake_open(req, *args, **kwargs):
+        requests.append(req)
+        return _OpenerResponse(b"{}")
+
+    monkeypatch.setattr(provider._opener, "open", fake_open)
+    provider._transport(
+        "https://query1.finance.yahoo.com/v10/finance/quoteSummary/RELIANCE.NS",
+        {"Accept": "application/json"},
+    )
+    sent = _sent_headers(requests[0])
+    # A stock urllib UA is what gets the handshake blocked in the first place.
+    assert sent["user-agent"] == _UA
+    assert sent["accept"] == "application/json"
+
+
+def test_nse_sends_the_headers_nse_needs(monkeypatch):
+    seen: list[dict[str, str]] = []
+
+    def recording(url: str, headers: dict[str, str]) -> bytes:
+        seen.append(headers)
+        return json.dumps(_nse_body())
+
+    NSEFundamentalsProvider(transport=recording).fetch([_iid()])
+    # corporate-fundamentals is referer-gated, so the fetch path asks for it by name.
+    assert seen == [{"Referer": _NSE_ROOT}]
+
+    provider = NSEFundamentalsProvider()
+    requests: list[urllib.request.Request] = []
+
+    def fake_open(req, *args, **kwargs):
+        requests.append(req)
+        return _OpenerResponse(b'{"data": {"equityOIS": [{"totalOIShares": "100"}]}}')
+
+    monkeypatch.setattr(provider._opener, "open", fake_open)
+    provider.fetch([_iid()])
+    seed = next(r for r in requests if r.full_url == _NSE_ROOT)
+    api = next(r for r in requests if r.full_url == _NSE_API_URL)
+    assert _sent_headers(seed)["user-agent"] == _UA
+    assert _sent_headers(seed)["accept"].startswith("text/html")
+    sent = _sent_headers(api)
+    assert sent["referer"] == _NSE_ROOT
+    assert sent["user-agent"] == _UA
+    assert sent["accept"] == "application/json"
+    # gzip would reach json.loads as binary and turn a live endpoint into a silent miss.
+    assert sent["accept-encoding"] == "identity"
+
+
+def test_yahoo_logs_a_per_symbol_miss(caplog):
+    provider = YahooFundamentalsProvider(transport=_quote(b"{}"))
+    with caplog.at_level(logging.DEBUG):
+        assert provider.fetch([_iid()]) == []
+    # A miss has to be attributable to a symbol, or a dead endpoint looks like a
+    # universe with no data.
+    assert any(r.levelno == logging.DEBUG and "RELIANCE" in r.getMessage() for r in caplog.records)
+
+
+def test_nse_logs_a_per_symbol_miss(caplog):
+    provider = NSEFundamentalsProvider(transport=_nse_transport(b"{}"))
+    with caplog.at_level(logging.DEBUG):
+        assert provider.fetch([_iid()]) == []
+    assert any(r.levelno == logging.DEBUG and "RELIANCE" in r.getMessage() for r in caplog.records)

@@ -12,6 +12,7 @@ installs no cookie jar, which would make every production fetch a silent miss.
 
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import json
 import logging
@@ -60,7 +61,11 @@ class NSEFundamentalsProvider:
             if iid.asset_class is not AssetClass.EQUITY or iid.exchange not in _EXCHANGES:
                 continue
             snap = self._fetch_one(iid)
-            if snap is not None:
+            if snap is None:
+                # A miss has to be attributable to a symbol, or a dead endpoint and an
+                # empty universe look identical in the logs.
+                log.debug("nse fundamentals miss for %s", iid.underlying)
+            else:
                 out.append(snap)
         return out
 
@@ -93,6 +98,10 @@ class NSEFundamentalsProvider:
             AttributeError,
             TypeError,
             OverflowError,
+            # ``do_open`` only turns the OSErrors of ``h.request()`` into URLError;
+            # ``h.getresponse()`` re-raises BadStatusLine/IncompleteRead and friends
+            # as-is, and a truncated NSE response is a miss like any other.
+            http.client.HTTPException,
         ):
             return None
         # A row with no share count is not a record; treat it as a miss rather than
@@ -105,7 +114,14 @@ class NSEFundamentalsProvider:
         if not self._seeded:
             self._seed_cookies()
         req = urllib.request.Request(
-            url, headers={**headers, "User-Agent": _UA, "Accept": "application/json"}
+            url,
+            headers={
+                **headers,
+                "User-Agent": _UA,
+                "Accept": "application/json",
+                # json.loads on a gzip body is an ambiguous silent miss; ask for plain.
+                "Accept-Encoding": "identity",
+            },
         )
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https guard
@@ -130,7 +146,9 @@ class NSEFundamentalsProvider:
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https constant
                 resp.read()
-        except OSError as exc:  # HTTPError is an OSError; its cookies still landed
+        except (OSError, http.client.HTTPException) as exc:  # HTTPError is an OSError; its
+            # cookies still landed, and a root page cut off mid-status-line is the same
+            # degraded seed — it must not turn into an exception for the caller.
             if not self._warned_no_seed:
                 self._warned_no_seed = True
                 log.warning("nse cookie seed failed (%s); fetches may degrade to misses", exc)
@@ -163,16 +181,18 @@ def _as_decimal(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
     # Decimal("NaN") and Decimal("Infinity") are valid Decimals, so a non-finite
-    # float would otherwise reach the wire as a face value.
+    # value would reach the wire as a face value — and NSE serves the literal
+    # string "NaN" for a missing numeric, which is why the guard is on the value.
     if isinstance(value, float) and not math.isfinite(value):
         return None
     text = str(value).strip()
     if not text:
         return None
     try:
-        return Decimal(text)
+        d = Decimal(text)
     except (InvalidOperation, ValueError):
         return None
+    return d if d.is_finite() else None
 
 
 def _text(value: object) -> str | None:

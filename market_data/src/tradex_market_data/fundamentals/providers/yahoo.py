@@ -11,6 +11,7 @@ A3 cookie the crumb endpoint requires would be discarded on every call.
 
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import json
 import logging
@@ -84,7 +85,11 @@ class YahooFundamentalsProvider:
             if symbol is None:
                 continue
             snap = self._fetch_one(iid, symbol)
-            if snap is not None:
+            if snap is None:
+                # A miss has to be attributable to a symbol, or a dead endpoint and an
+                # empty universe look identical in the logs.
+                log.debug("yahoo fundamentals miss for %s", symbol)
+            else:
                 out.append(snap)
         return out
 
@@ -121,6 +126,11 @@ class YahooFundamentalsProvider:
             AttributeError,
             TypeError,
             OverflowError,
+            # Same hole as nse.py: ``do_open`` only wraps the OSErrors of
+            # ``h.request()``, so a BadStatusLine/IncompleteRead out of
+            # ``h.getresponse()`` — raised by the crumb calls or the quote — used to
+            # escape the degrade-to-miss contract.
+            http.client.HTTPException,
         ):
             return None
         # A snapshot with nothing usable is not a record; treat as miss.

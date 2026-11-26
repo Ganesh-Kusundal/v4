@@ -705,7 +705,8 @@ def test_fetch_swallows_bad_json():
     assert YahooFundamentalsProvider(transport=boom).fetch([_iid()]) == []
 ```
 
-The fix round then added 15 cases to the same file, each for a defect the review found
+The fix round then added 11 test functions / 16 cases to the same file (5 draft + 16 = 21
+collected), each for a defect the review found
 (see `market_data/tests/test_fundamentals_providers.py` for the bodies):
 `test_provider_declares_and_satisfies_the_contract` (`supports`, `isinstance` against the
 `runtime_checkable` Protocol), `test_default_transport_is_bound_to_a_cookie_aware_opener`
@@ -752,6 +753,7 @@ A3 cookie the crumb endpoint requires would be discarded on every call.
 
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import json
 import logging
@@ -824,7 +826,9 @@ class YahooFundamentalsProvider:
             if symbol is None:
                 continue
             snap = self._fetch_one(iid, symbol)
-            if snap is not None:
+            if snap is None:
+                log.debug("yahoo fundamentals miss for %s", symbol)
+            else:
                 out.append(snap)
         return out
 
@@ -854,7 +858,14 @@ class YahooFundamentalsProvider:
                 industry=_text(profile.get("industry")),
             )
         except (
-            ValueError, KeyError, TimeoutError, OSError, AttributeError, TypeError, OverflowError
+            ValueError,
+            KeyError,
+            TimeoutError,
+            OSError,
+            AttributeError,
+            TypeError,
+            OverflowError,
+            http.client.HTTPException,
         ):
             return None
         # A snapshot with nothing usable is not a record; treat as miss.
@@ -898,8 +909,10 @@ def _text(value: object) -> str | None:
 - [ ] **Step 5: Run tests to verify they pass**
 
 Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q`
-Expected: PASS (21 passed — the 6 tests above plus the 15 the fix round added). If the
-injected `transport` is exercised for crumb in the happy-path test, ensure the fake returns a
+Expected: PASS (21 collected at the close of this task — the 5 test functions in the draft
+block above, plus the 11 functions / 16 cases the fix round added; Task 4's review round lifts
+the yahoo total again, see its Step 4). If the injected `transport` is exercised for crumb in
+the happy-path test, ensure the fake returns a
 JSON body for the quoteSummary URL — the crumb calls receive the same fake and `.decode()` on a
 JSON body is harmless because the quoteSummary call is what produces the snapshot; the shipped
 suite sidesteps the ambiguity with the URL-branching `_quote` helper.
@@ -927,11 +940,11 @@ git commit -m "feat(market_data): YahooFundamentalsProvider (float+sector)"
 - Modify: `market_data/tests/test_fundamentals_providers.py` (append NSE tests)
 
 **Interfaces:**
-- Consumes: `FundamentalsSnapshot`, `InstrumentId`, stdlib `urllib.request`.
+- Consumes: `FundamentalsSnapshot`, `InstrumentId`, stdlib `urllib.request` and `http.client`.
 - Produces:
-  - `NSEFundamentalsProvider(name="nse", *, transport=None, timeout=10.0)`.
+  - `NSEFundamentalsProvider(transport=None, timeout=10.0)` — no `name` parameter; the class attribute `name = "nse"` is the identity, as in Yahoo.
   - `.supports(capability)` → True for `{"shares_outstanding","float_shares","face_value","isin"}`.
-  - `.fetch(ids)` → snapshots. NSE corporate-fundamentals is anti-bot (needs cookie+UA); default transport mirrors Yahoo's corrected pattern — a **bound instance method over a per-instance `build_opener(HTTPCookieProcessor(CookieJar()), HTTPSHandler())`**, https-only guard, `HTTPError` bodies returned rather than raised, other `OSError`s propagated, `self._timeout` passed through — not the stateless `urlopen` an earlier draft of this plan showed. Payload handling mirrors it too: construction inside the `try`, the broad `(ValueError, KeyError, TimeoutError, OSError, AttributeError, TypeError, OverflowError)` tuple, `_as_int` rejecting bool and non-finite floats, `iid.asset_class is AssetClass.EQUITY`, and `_text` stripping whitespace. A single per-symbol JSON fetch is attempted; failures yield **no** snapshot (never a fabricated one).
+  - `.fetch(ids)` → snapshots. NSE corporate-fundamentals is anti-bot (needs cookie+UA); default transport mirrors Yahoo's corrected pattern — a **bound instance method over a per-instance `build_opener(HTTPCookieProcessor(CookieJar()), HTTPSHandler())`**, https-only guard, `HTTPError` bodies returned rather than raised, other `OSError`s propagated, `self._timeout` passed through, and the API request carrying `Referer`, the browser `User-Agent`, `Accept: application/json` and `Accept-Encoding: identity` (a gzip body would reach `json.loads` as binary and read as a silent miss) — not the stateless `urlopen` an earlier draft of this plan showed. Payload handling mirrors it too: construction inside the `try`, the broad `(ValueError, KeyError, TimeoutError, OSError, AttributeError, TypeError, OverflowError, http.client.HTTPException)` tuple, `_as_int` rejecting bool and non-finite floats, `iid.asset_class is AssetClass.EQUITY`, and `_text` stripping whitespace. The eighth member is the Task 4 ruling: `OpenerDirector.do_open` wraps only the `OSError`s of `h.request()` into `URLError`, so `h.getresponse()` failures (`BadStatusLine`, `ImproperStatusLine`, `IncompleteRead`, `LineTooLong`) re-raise as an `http.client.HTTPException` that is neither `OSError` nor `ValueError` — without it the degrade-to-miss contract leaks an exception to the caller, in both providers and in `_seed_cookies`. A single per-symbol JSON fetch is attempted; failures yield **no** snapshot (never a fabricated one).
 
 - [ ] **Step 1: Append the failing tests**
 
@@ -1016,7 +1029,8 @@ Task 3 fix round's pattern for the same reasons:
 - `test_nse_never_fabricates_a_snapshot_without_a_share_count` — face value + ISIN alone
   is not a record.
 - `test_nse_strips_text_fields`, `test_nse_degrades_an_unparseable_face_value_to_none`
-  (including NaN, which `Decimal()` happily accepts) (3).
+  (including `"NaN"`, `"Infinity"` and `"-Infinity"` — the strings NSE serves for a missing
+  numeric, which `Decimal()` accepts and only `is_finite()` stops) (6).
 - `test_nse_declares_and_satisfies_the_contract` — `supports("face_value")`,
   `not supports("sector")`, `isinstance(provider, FundamentalsProvider)`.
 - `test_nse_default_transport_is_bound_to_a_cookie_aware_opener`,
@@ -1025,6 +1039,12 @@ Task 3 fix round's pattern for the same reasons:
   `test_nse_default_transport_keeps_error_bodies_and_refuses_non_https`,
   `test_nse_survives_a_failed_cookie_seed_and_says_so_once` — the transport guards,
   mirroring the four yahoo transport tests the Task 3 review added.
+- The Task 4 review round, for both providers: `test_{nse,yahoo}_degrades_to_miss_on_an_http_protocol_error`
+  (an injected transport raising `http.client.IncompleteRead`),
+  `test_nse_survives_a_broken_cookie_seed_response_and_says_so_once` (the seed call raising
+  `http.client.BadStatusLine`), `test_{nse,yahoo}_sends_the_headers_*` (what actually reaches
+  the transport: `Referer`/`User-Agent`/`Accept`/`Accept-Encoding` for NSE, `Accept`/`User-Agent`
+  for Yahoo) and `test_{nse,yahoo}_logs_a_per_symbol_miss`.
 
 - [ ] **Step 2: Run to verify they fail**
 
@@ -1050,6 +1070,7 @@ installs no cookie jar, which would make every production fetch a silent miss.
 
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import json
 import logging
@@ -1077,9 +1098,8 @@ Transport = Callable[[str, dict[str, str]], bytes]
 
 
 class NSEFundamentalsProvider:
-    # ``name`` is a class attribute, not a constructor parameter: the Interfaces
-    # signature above (`name="nse", *,`) is stale prose, corrected by the Task 3
-    # ruling that shipped ``YahooFundamentalsProvider(transport=None, timeout=10.0)``.
+    # ``name`` is a class attribute, not a constructor parameter — the same ruling
+    # that shipped ``YahooFundamentalsProvider(transport=None, timeout=10.0)``.
     name = "nse"
 
     def __init__(self, transport: Transport | None = None, timeout: float = 10.0) -> None:
@@ -1105,7 +1125,9 @@ class NSEFundamentalsProvider:
             if iid.asset_class is not AssetClass.EQUITY or iid.exchange not in _EXCHANGES:
                 continue
             snap = self._fetch_one(iid)
-            if snap is not None:
+            if snap is None:
+                log.debug("nse fundamentals miss for %s", iid.underlying)
+            else:
                 out.append(snap)
         return out
 
@@ -1138,6 +1160,7 @@ class NSEFundamentalsProvider:
             AttributeError,
             TypeError,
             OverflowError,
+            http.client.HTTPException,
         ):
             return None
         # A row with no share count is not a record; treat it as a miss rather than
@@ -1150,7 +1173,13 @@ class NSEFundamentalsProvider:
         if not self._seeded:
             self._seed_cookies()
         req = urllib.request.Request(
-            url, headers={**headers, "User-Agent": _UA, "Accept": "application/json"}
+            url,
+            headers={
+                **headers,
+                "User-Agent": _UA,
+                "Accept": "application/json",
+                "Accept-Encoding": "identity",
+            },
         )
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https guard
@@ -1175,7 +1204,9 @@ class NSEFundamentalsProvider:
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https constant
                 resp.read()
-        except OSError as exc:  # HTTPError is an OSError; its cookies still landed
+        except (OSError, http.client.HTTPException) as exc:  # HTTPError is an OSError; its
+            # cookies still landed, and a root page cut off mid-status-line is the same
+            # degraded seed.
             if not self._warned_no_seed:
                 self._warned_no_seed = True
                 log.warning("nse cookie seed failed (%s); fetches may degrade to misses", exc)
@@ -1207,16 +1238,18 @@ def _as_decimal(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
     # Decimal("NaN") and Decimal("Infinity") are valid Decimals, so a non-finite
-    # float would otherwise reach the wire as a face value.
+    # value would reach the wire as a face value — and NSE serves the literal string
+    # "NaN" for a missing numeric, which is why the guard is on the value, not the type.
     if isinstance(value, float) and not math.isfinite(value):
         return None
     text = str(value).strip()
     if not text:
         return None
     try:
-        return Decimal(text)
+        d = Decimal(text)
     except (InvalidOperation, ValueError):
         return None
+    return d if d.is_finite() else None
 
 
 def _text(value: object) -> str | None:
@@ -1228,9 +1261,9 @@ def _text(value: object) -> str | None:
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `uv run pytest market_data/tests/test_fundamentals_providers.py -q`
-Expected: PASS (all provider tests, 54 passed — 21 yahoo + 33 nse). The earlier "7 passed"
-counted the two draft tests of this step and was wrong the moment the Task 3 fix round
-established the 21-test yahoo suite.
+Expected: PASS (all provider tests, 64 passed — 24 yahoo + 40 nse, 10 of them added by the
+Task 4 review round). The earlier "7 passed" counted the two draft tests of this step and was
+wrong the moment the Task 3 fix round established the 21-case yahoo suite.
 
 - [ ] **Step 5: Commit**
 
