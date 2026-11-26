@@ -19,6 +19,10 @@ re-raised instead: those say something is wrong with the *process*, and moving a
 healthy file for them destroys data. A row whose ``effective_as_of`` is null or not a
 date is dropped the same way (it cannot be compared, so it can never be the "latest"
 row of anything, and :func:`_row_to_snapshot` would raise on it).
+
+That chokepoint parses the file at most once per revision: :meth:`FundamentalsStore._load`
+memoises the decoded frame against ``(path, mtime_ns, size)``, so the gateway's per-request
+reads and ``upsert``'s read-before-write cost a ``stat``, not a parquet decode.
 """
 
 from __future__ import annotations
@@ -123,6 +127,11 @@ def _key(value: InstrumentId | str) -> str | None:
         return None
 
 
+def _empty_frame() -> pd.DataFrame:
+    """The store's shape with no rows — what "nothing readable" always returns."""
+    return pd.DataFrame(columns=_COLUMNS)
+
+
 class FundamentalsStore:
     """One parquet file of latest-per-instrument reference data.
 
@@ -148,6 +157,11 @@ class FundamentalsStore:
         self._quarantine_root = self._root / "quarantine"
         self._lock = threading.Lock()
         self._metrics = metrics
+        # Memo for ``_load``: ``(stat key, parsed frame)``. Guarded by its own lock
+        # because ``_load`` runs inside ``upsert``'s ``self._lock`` — reusing that one
+        # here would deadlock.
+        self._memo_lock = threading.Lock()
+        self._memo: tuple[tuple[str, int, int], pd.DataFrame] | None = None
         self._root.mkdir(parents=True, exist_ok=True)
 
     @property
@@ -158,16 +172,16 @@ class FundamentalsStore:
     # ------------------------------------------------------------------ read
 
     def _load(self) -> pd.DataFrame:
-        """Read the whole store; the single chokepoint every read goes through.
+        """Read the whole store through the memo; the single chokepoint every read uses.
 
         Raises anything that is not evidence about the file's contents, and only
         quarantines on that evidence: an unreadable *file* (:data:`_CORRUPT_FILE_ERRORS`)
         is moved aside and reads as empty, so :meth:`upsert` rebuilds it; a vanished
-        file — deleted between the ``exists()`` check and the read, which is a normal
-        concurrent ``upsert`` — simply reads as empty, with nothing to move; any other
-        ``OSError`` (``EMFILE``, ``EACCES``, a mount that stopped answering) propagates,
-        because reporting the store as empty for that reason would delete data the
-        process merely failed to reach.
+        file — deleted between the ``stat`` and the read, which is a normal concurrent
+        ``upsert`` — simply reads as empty, with nothing to move; any other ``OSError``
+        (``EMFILE``, ``EACCES``, a mount that stopped answering) propagates, because
+        reporting the store as empty for that reason would delete data the process
+        merely failed to reach.
 
         A row whose ``effective_as_of`` is not a usable date is dropped the same way,
         *before* the latest-wins sort: such a row cannot be compared, and
@@ -176,9 +190,52 @@ class FundamentalsStore:
         ``Timestamp`` (a ``datetime``, hence a ``date``), which
         :func:`_row_to_snapshot` normalises with ``.date()``; strings, numbers and
         every null flavour are the ones dropped.
+
+        The parse is memoised against ``(path, st_mtime_ns, st_size)``. A gateway
+        request reads six columns for one instrument out of a file that never changed
+        since the last request, and a full parquet decode per request is pure latency;
+        the stat key makes the invalidation free and correct for writers this process
+        does not know about (the sync cron), and :meth:`upsert` clears the memo too.
+        Callers get a copy — the memoized frame is never handed out, so a caller cannot
+        mutate what the next caller reads.
         """
-        if not self._file.exists():
-            return pd.DataFrame(columns=_COLUMNS)
+        key = self._stat_key()
+        if key is None:
+            return _empty_frame()
+        with self._memo_lock:
+            memo = self._memo
+        if memo is not None and memo[0] == key:
+            return memo[1].copy()
+        parsed = self._parse()
+        if parsed is None:
+            # vanished or quarantined: there is no file left to key a memo on.
+            return _empty_frame()
+        with self._memo_lock:
+            self._memo = (key, parsed)
+        return parsed.copy()
+
+    def _stat_key(self) -> tuple[str, int, int] | None:
+        """Memo key for the file as it stands, or ``None`` when there is no file.
+
+        ``st_mtime_ns`` (not ``st_mtime``) so a rewrite inside the same second still
+        rotates the key; ``st_size`` backstops the two writers that do share a clock
+        tick. Only ``FileNotFoundError`` is turned into "no file" — the same rule
+        :meth:`_load` applies to the read itself.
+        """
+        try:
+            stat = self._file.stat()
+        except FileNotFoundError:
+            return None
+        return (str(self._file), stat.st_mtime_ns, stat.st_size)
+
+    def _parse(self) -> pd.DataFrame | None:
+        """Decode the file and normalise it, once. ``None`` means "reads as empty".
+
+        Split out of :meth:`_load` so only a real decode is memoised: the vanished-file
+        and quarantine paths return ``None`` rather than an empty frame, because caching
+        "empty" against the stat of a file that is no longer there would hide the next
+        writer's rows.
+        """
         try:
             frame = pq.read_table(str(self._file)).to_pandas()
         except FileNotFoundError as exc:
@@ -188,10 +245,10 @@ class FundamentalsStore:
                 type(exc).__name__,
                 exc,
             )
-            return pd.DataFrame(columns=_COLUMNS)
+            return None
         except _CORRUPT_FILE_ERRORS as exc:
             self._quarantine(exc)
-            return pd.DataFrame(columns=_COLUMNS)
+            return None
         except OSError as exc:
             log.warning("fundamentals store read error: %s", exc)
             raise
@@ -202,8 +259,7 @@ class FundamentalsStore:
         dated = frame["effective_as_of"].map(_is_as_of).astype(bool)
         if not dated.all():
             log.warning(
-                "fundamentals: dropping %d row(s) from %s with a null or non-date "
-                "effective_as_of",
+                "fundamentals: dropping %d row(s) from %s with a null or non-date effective_as_of",
                 int((~dated).sum()),
                 self._file,
             )
@@ -326,6 +382,8 @@ class FundamentalsStore:
         tmp = self._file.parent / f".tmp-{self._file.name}.{os.getpid()}.{threading.get_ident()}"
         pq.write_table(table, str(tmp), use_dictionary=False)
         tmp.replace(self._file)
+        with self._memo_lock:
+            self._memo = None
 
 
 def _snapshot_to_row(snap: FundamentalsSnapshot) -> dict[str, object]:

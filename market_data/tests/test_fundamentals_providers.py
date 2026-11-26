@@ -15,9 +15,9 @@ import pytest
 from tradex_domain.fundamentals import FundamentalsProvider, FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
 from tradex_market_data.fundamentals.providers import (
-    _absent,
     build_providers,
     coalesce,
+    is_absent,
     merge_snapshots,
 )
 from tradex_market_data.fundamentals.providers.nse import NSEFundamentalsProvider
@@ -166,6 +166,32 @@ def test_default_transport_keeps_error_bodies_and_refuses_non_https(monkeypatch)
     monkeypatch.setattr(provider._opener, "open", no_network)
     with pytest.raises(ValueError):
         provider._transport("http://fc.yahoo.com", {})
+
+
+def test_https_guard_message_carries_no_query_or_crumb(monkeypatch):
+    """F7: the guard fires on *built* quoteSummary urls, which carry the crumb.
+
+    Provider failures are logged with the exception text, so echoing the full url
+    put a live session crumb into every log line that fired. The message keeps the
+    scheme://host/path and drops query and fragment entirely.
+    """
+    provider = YahooFundamentalsProvider()
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("a non-https url must never be fetched")
+
+    monkeypatch.setattr(provider._opener, "open", no_network)
+    url = (
+        "http://query1.finance.yahoo.com/v10/finance/quoteSummary/RELIANCE.NS"
+        "?modules=defaultKeyStatistics,summaryProfile&crumb=SECRET-CRUMB"
+    )
+    with pytest.raises(ValueError) as excinfo:
+        provider._transport(url, {})
+    message = str(excinfo.value)
+    assert "SECRET-CRUMB" not in message
+    assert "modules=" not in message
+    assert "?" not in message
+    assert "http://query1.finance.yahoo.com/v10/finance/quoteSummary/RELIANCE.NS" in message
 
 
 def test_empty_crumb_is_not_cached_and_is_warned_about_once(caplog):
@@ -990,13 +1016,13 @@ def test_merge_non_finite_only_duplicate_is_not_mourned_as_a_lost_value(caplog):
 
 
 @pytest.mark.parametrize("poison", [float("nan"), float("inf"), float("-inf")])
-def test_absent_treats_non_finite_floats_as_absent(poison):
+def test_is_absent_treats_non_finite_floats_as_absent(poison):
     # Pinned on the helper rather than on a merge: FundamentalsSnapshot keeps
     # float_shares/shares_outstanding int-only and coerces face_value to Decimal, so a
     # float cannot ride into merge_snapshots on a real row. The rule is numeric, not
     # Decimal-specific, and the float half is the silent one (no exception to betray
     # it), so it needs its own pin.
-    assert _absent(poison) is True
+    assert is_absent(poison) is True
 
 
 def test_absent_still_answers_for_everything_that_is_not_non_finite():
@@ -1005,17 +1031,17 @@ def test_absent_still_answers_for_everything_that_is_not_non_finite():
     # that pins the branch itself — a finite test routed through ``math.isfinite``
     # converts to float and calls ``Decimal("1E+400")`` non-finite, deleting a real
     # share count, so the exact ``Decimal.is_finite`` is what has to be used here.
-    assert _absent(None)
-    assert _absent("")
-    assert _absent("   ")
-    assert _absent(0)
-    assert _absent(-5)
-    assert _absent(_Decimal("0"))
-    assert not _absent(1)
-    assert not _absent(1.5)
-    assert not _absent(_Decimal("10"))
-    assert not _absent(_Decimal("1E+400"))
-    assert not _absent("INE002A01018")
+    assert is_absent(None)
+    assert is_absent("")
+    assert is_absent("   ")
+    assert is_absent(0)
+    assert is_absent(-5)
+    assert is_absent(_Decimal("0"))
+    assert not is_absent(1)
+    assert not is_absent(1.5)
+    assert not is_absent(_Decimal("10"))
+    assert not is_absent(_Decimal("1E+400"))
+    assert not is_absent("INE002A01018")
 
 
 # ------------------------------------------------------------------ coalesce (F2)

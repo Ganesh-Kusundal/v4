@@ -60,13 +60,16 @@ def main() -> int:
         ),
     )
     parser.add_argument("--no-nse", action="store_true", help="Skip the NSE provider")
+    parser.add_argument("--no-yahoo", action="store_true", help="Skip the Yahoo provider")
     parser.add_argument(
         "--dry-run", action="store_true", help="Print the plan; fetch and write nothing"
     )
     args = parser.parse_args()
 
     ids = _ids(args)
-    providers = build_providers(nse_enabled=not args.no_nse)
+    providers = build_providers(
+        nse_enabled=not args.no_nse, yahoo_enabled=not args.no_yahoo
+    )
     if args.dry_run:
         print(f"would sync {len(ids)} instruments via {[p.name for p in providers]}")
         return 0
@@ -75,7 +78,9 @@ def main() -> int:
     store = FundamentalsStore(args.store_dir)
     wrote = SyncFundamentalsService(store, providers).sync(ids)
     print(f"synced {wrote}/{len(ids)} instruments -> {store.root}")
-    return 0
+    # Zero writes means every provider was down (or produced nothing): exit 1 so a
+    # cron entry can detect the outage instead of logging a green run.
+    return 0 if wrote else 1
 
 
 if __name__ == "__main__":

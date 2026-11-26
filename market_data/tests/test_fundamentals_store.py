@@ -350,6 +350,42 @@ def test_timestamp_as_of_column_still_reads_as_a_date(tmp_path):
     assert got.as_of == date(2026, 11, 1)
     assert not isinstance(got.as_of, datetime)
 
+
+def test_store_parses_the_file_once_until_it_changes(tmp_path, monkeypatch):
+    """F6: the read path memoises the parsed table by ``(path, mtime_ns, size)``.
+
+    Every gateway request went through ``_load``, i.e. a full parquet parse of a file
+    that a per-instrument read of six columns does not need to re-decode. The memo is
+    keyed on the file's stat, so a write from this process *or* another (the sync cron)
+    changes the key and misses; ``upsert`` clears it as well.
+    """
+    seen: list[str] = []
+    real = pq.read_table
+
+    def counting(*args, **kwargs):
+        seen.append(str(args[0] if args else kwargs.get("source")))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("tradex_market_data.fundamentals.store.pq.read_table", counting)
+
+    store = FundamentalsStore(tmp_path)
+    store.upsert([_snap()])  # cold file: nothing to parse on the read-before-write
+    assert store.read(_iid()) is not None
+    assert len(seen) == 1
+    assert store.read(_iid()) is not None
+    assert set(store.read_many([_iid(), _iid("TCS")])) == {"NSE:RELIANCE"}
+    assert store.is_fresh(_iid(), max_age_days=99, today=date(2026, 11, 26)) is True
+    assert len(seen) == 1  # three more reads, zero more parses
+
+    store.upsert([_snap("TCS")])  # the read-before-write still rides the memo
+    assert len(seen) == 1
+    assert set(store.read_many([_iid(), _iid("TCS")])) == {"NSE:RELIANCE", "NSE:TCS"}
+    assert len(seen) == 2  # the write invalidated it, and the new row is visible
+
+    # a second instance over the same directory sees the file it did not write
+    assert FundamentalsStore(tmp_path).read(_iid("TCS")).float_shares == 6_637_879_195
+
+
 def test_default_root_is_fundamentals_dir_under_the_datalake(tmp_path, monkeypatch):
     """``root`` is the store's own layout, and a default store round-trips there.
 

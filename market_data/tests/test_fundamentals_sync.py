@@ -193,3 +193,60 @@ def test_backfill_without_store_dir_writes_where_a_default_store_reads(
     assert printed == FundamentalsStore(None).root
     assert (printed / "fundamentals.parquet").exists()
     assert FundamentalsStore(None).read(iid).float_shares == 100
+
+
+def test_backfill_cli_dry_run_prints_the_exact_plan(monkeypatch, capsys):
+    """F7: the dry-run line is the operator-visible contract; pin it verbatim.
+
+    The names list follows the flags, so ``--no-yahoo`` (like ``--no-nse``) has to
+    change the plan it prints rather than the run alone.
+    """
+    monkeypatch.setattr(
+        sync_fundamentals,
+        "build_providers",
+        lambda **kw: [
+            P(name, []) for name in ("yahoo", "nse") if kw.get(f"{name}_enabled", True)
+        ],
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["sync_fundamentals.py", "--symbols", "NSE:RELIANCE", "--dry-run"],
+    )
+    assert sync_fundamentals.main() == 0
+    assert capsys.readouterr().out.strip() == "would sync 1 instruments via ['yahoo', 'nse']"
+
+
+def test_backfill_cli_no_yahoo_mirrors_no_nse(tmp_path, monkeypatch, capsys):
+    """``--no-yahoo`` passes yahoo_enabled=False through, like --no-nse for NSE."""
+    seen: dict[str, bool] = {}
+
+    def fake_build(**kw):
+        seen.update(kw)
+        return [P("nse", [])] if kw["nse_enabled"] else []
+
+    monkeypatch.setattr(sync_fundamentals, "build_providers", fake_build)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["sync_fundamentals.py", "--symbols", "NSE:RELIANCE", "--no-yahoo", "--dry-run"],
+    )
+    assert sync_fundamentals.main() == 0
+    assert seen == {"nse_enabled": True, "yahoo_enabled": False}
+    assert capsys.readouterr().out.strip() == "would sync 1 instruments via ['nse']"
+
+
+def test_backfill_cli_exits_1_when_nothing_was_written(tmp_path, monkeypatch, capsys):
+    """F7: a total provider outage wrote 0 rows and still exited 0 — cron saw green.
+
+    The sync path returns the row count it persisted; 0 with a non-empty id list is
+    the outage signature, so main() turns it into exit code 1.
+    """
+    monkeypatch.setattr(sync_fundamentals, "build_providers", lambda **kw: [P("yahoo", [])])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["sync_fundamentals.py", "--symbols", "NSE:RELIANCE", "--store-dir", str(tmp_path)],
+    )
+    assert sync_fundamentals.main() == 1
+    assert "synced 0/1" in capsys.readouterr().out

@@ -192,6 +192,18 @@ def test_unknown_source_still_serves_a_fresh_store_entry(tmp_path):
     assert out[0]["fields"]["sector"] == "Energy"
 
 
+def test_unmatched_source_on_a_cold_store_names_the_source(tmp_path):
+    """F7: with providers enabled, ``source=bogus`` selects none — say *that*.
+
+    "no fundamentals provider enabled" is the config-arm message, pinned by the
+    empty-provider-list test above; a selector that matches nothing over a cold store
+    is a different failure, and the message must name the source that missed.
+    """
+    svc = _service([FakeProvider(name="yahoo")], _store(tmp_path))
+    with pytest.raises(FundamentalsUnavailable, match="no providers match source 'bogus'"):
+        svc.fundamentals(["NSE:RELIANCE"], source="bogus")
+
+
 def test_source_selects_only_that_provider(tmp_path):
     yahoo = FakeProvider("yahoo", snaps=[_snap(source="yahoo")])
     nse = FakeProvider("nse", snaps=[_snap(source="nse")])
@@ -445,6 +457,31 @@ def _service_with_quotes(tmp_path, ltp=1303.0):
     return _service([FakeProvider(snaps=[_snap()])], store, quotes=FakeQuotes(ltp))
 
 
+def test_store_zero_and_blank_values_are_absent_not_facts(tmp_path):
+    """F5: the never-0 rule has to hold at the store boundary, not just in the merge.
+
+    ``merge_snapshots`` discards a 0/blank, but a row hand-upserted through the public
+    store API arrives with one intact, and ``to_dict`` only drops ``None`` — so the wire
+    used to publish ``float_shares: 0``, ``sector: ""``, ``face_value: "0"`` as
+    coverage-complete facts. Absent is absent whatever the source.
+    """
+    store = _store(tmp_path)
+    store.upsert(
+        [_snap(float_shares=0, sector="", face_value=Decimal("0"), source="nse")]
+    )
+    out = _service([FakeProvider()], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert set(out["fields"]) == {"shares_outstanding", "industry", "isin"}
+    assert 0 not in out["fields"].values()
+    assert "" not in out["fields"].values()
+    assert out["coverage"]["requested"] == list(PHASE1_FIELDS)
+    assert out["coverage"]["returned"] == ["shares_outstanding", "industry", "isin"]
+    assert out["coverage"]["complete"] is False
+    # genuinely-None fields behave the same way today: an incomplete store row is
+    # degraded because the request went unmet, not because a value is zero.
+    assert out["degraded"] is True
+    assert out["cached"] is True
+
+
 def test_derives_market_cap_and_free_float(tmp_path):
     svc = _service_with_quotes(tmp_path)
     out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
@@ -464,11 +501,29 @@ def test_market_cap_null_without_shares(tmp_path):
     assert out["derived"]["market_cap"] is None
     assert out["derived"]["free_float_pct"] is None
     # A hand-upserted row can carry *zero* counts; they are placeholders, not data,
-    # so free-float stays None even though market_cap computes.
+    # so free-float stays None even though market_cap computes. On a fresh service,
+    # because F6 put derive callers behind the TTL: the service above just cached
+    # the shares-None row, and replaying it here would test the cache, not the arms.
+    svc = _service_with_quotes(tmp_path)
     svc._store.upsert([_snap(float_shares=0)])
     out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
     assert out["derived"]["free_float_pct"] is None
     assert out["derived"]["market_cap"] is not None
+
+
+def test_zero_share_count_is_not_a_market_cap(tmp_path):
+    """F5: ``shares_outstanding=0`` is a placeholder, so market_cap is null too.
+
+    The multiplier test above pins a *float* of zero; a zero denominator produced
+    ``market_cap: "0.00"`` — a confident nonsense valuation — because the guard was
+    ``is not None`` while free-float used truthiness. Both arms now use ``is_absent``.
+    """
+    svc = _service_with_quotes(tmp_path)
+    svc._store.upsert([_snap(shares_outstanding=0, float_shares=0)])
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert out["derived"] == {"market_cap": None, "free_float_pct": None}
+    assert out["fields"].get("shares_outstanding") is None
+    assert out["degraded"] is True
 
 
 @pytest.mark.parametrize("ltp", [0.0, float("nan")], ids=["ltp-zero", "ltp-nan"])
@@ -505,12 +560,44 @@ def test_quote_failure_degrades_derived_not_the_read(tmp_path):
     assert out["derived"] == {"market_cap": None, "free_float_pct": None}
 
 
-def test_cached_base_payload_keeps_derived_fresh(tmp_path):
-    """W6: market_cap must not be pinned behind the TTL entry.
+def test_present_but_null_quote_ts_still_derives(tmp_path):
+    """F7: ``{"ltp": 1303, "ts": None}`` used to die on ``int(None)`` in the handler.
 
-    The base payload follows the store-first/cache rules as before, but the
-    derivation rides on the live quote per request, so a moved LTP shows up even
-    on an answer the earlier request already served.
+    A *missing* ts already collapsed to 0; a present-but-None one raised inside the
+    blanket price handler and discarded a perfectly valid market cap. Both shapes now
+    answer ``0`` — the timestamp is informational, the valuation is not.
+    """
+    store = _store(tmp_path)
+    store.upsert([_snap()])
+    svc = _service([FakeProvider()], store, quotes=FakeQuotes(1303.0, ts=None))
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    cap = out["derived"]["market_cap"]
+    assert cap is not None
+    assert cap["as_of_price_ts"] == 0
+    assert Decimal(cap["value"]) == Decimal(str(6_770_988_900 * 1303))
+
+
+def _count_parses(monkeypatch) -> list[str]:
+    """Record every ``pq.read_table`` the store makes, by path."""
+    import tradex_market_data.fundamentals.store as fund_store
+
+    seen: list[str] = []
+    real = fund_store.pq.read_table
+
+    def counting(*args, **kwargs):
+        seen.append(str(args[0] if args else kwargs.get("source")))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("tradex_market_data.fundamentals.store.pq.read_table", counting)
+    return seen
+
+
+def test_cached_base_payload_keeps_derived_fresh(tmp_path):
+    """W6 intent, F6 mechanism: market_cap is never pinned behind the TTL entry.
+
+    The base payload follows the store-first/cache rules, and the derivation rides a
+    live quote per request, so a moved LTP shows up even on an answer an earlier
+    request already served.
     """
     svc = _service_with_quotes(tmp_path)
     first = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
@@ -523,3 +610,60 @@ def test_cached_base_payload_keeps_derived_fresh(tmp_path):
     assert second["derived"]["market_cap"]["as_of_price_ts"] == 1795600749000
     # a plain read next to it never sees a derived block
     assert "derived" not in svc.fundamentals(["NSE:RELIANCE"])[0]
+
+
+# ------------------------------------------------- F6: the base payload uses the TTL cache
+
+
+def test_derive_caller_serves_the_base_payload_from_the_ttl_cache(tmp_path, monkeypatch):
+    """F6: the HTTP surface (always ``derive``) has to use the cache it was given.
+
+    W6 withheld the *derived block* from the TTL, and the implementation did it by
+    excluding derive callers from the cache outright — so every request paid a full
+    parquet parse, and a cold store re-ran the fill path each time. The base payload is
+    derive-independent: cache it under the derive-free key, attach ``derived`` after.
+    """
+    store = _store(tmp_path)
+    provider = FakeProvider(snaps=[_snap()])
+    parses = _count_parses(monkeypatch)
+    svc = _service([provider], store, quotes=FakeQuotes(1303.0))
+    first = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert first["cached"] is False
+    assert provider.calls == 1
+    after_fill = len(parses)
+    second = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert second["cached"] is True
+    assert provider.calls == 1  # the persisted fill replays from the cache, not the network
+    assert len(parses) == after_fill  # and no second parse of the store file
+
+
+def test_cache_hit_recomputes_derived_without_touching_the_store(tmp_path, monkeypatch):
+    """A cache hit answers the base and still fetches the price for ``derived``."""
+    svc = _service_with_quotes(tmp_path)
+    parses = _count_parses(monkeypatch)
+    first = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert len(parses) == 1  # a cold cache reads the parquet once
+    svc._quotes._ltp = 1400.0
+    second = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)[0]
+    assert len(parses) == 1  # the base answer came from the TTL cache
+    assert svc._quotes.calls == 2  # the price is fetched on every request
+    assert second["fields"] == first["fields"]
+    assert Decimal(second["derived"]["market_cap"]["value"]) == Decimal(
+        str(6_770_988_900 * 1400)
+    )
+
+
+def test_refresh_skips_the_cache_get_for_a_derive_caller(tmp_path):
+    """``refresh=1`` re-runs the fill even though derive callers now consult the cache."""
+    store = _store(tmp_path)
+    provider = FakeProvider(snaps=[_snap()])
+    svc = _service([provider], store, quotes=FakeQuotes(1303.0))
+    svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)  # fills and caches
+    assert provider.calls == 1
+    svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp)  # cache hit
+    assert provider.calls == 1
+    out = svc.fundamentals(["NSE:RELIANCE"], derive=svc._derive_ltp, refresh=True)[0]
+    assert provider.calls == 2
+    assert out["cached"] is False
+    assert out["derived"]["market_cap"] is not None
+

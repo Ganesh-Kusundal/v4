@@ -3,7 +3,7 @@
 ``build_providers`` is the one place the enabled/disabled flags turn into instances,
 so ``FundamentalsService`` (Task 7) builds the list once and tests hand in fakes.
 ``merge_snapshots`` folds whatever those providers returned into a single row; a
-field only counts as supplied when it carries a usable value (see ``_absent``).
+field only counts as supplied when it carries a usable value (see ``is_absent``).
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ __all__ = [
     "YahooFundamentalsProvider",
     "build_providers",
     "coalesce",
+    "is_absent",
     "merge_snapshots",
 ]
 
@@ -46,8 +47,14 @@ _FIELD_RANKING: dict[str, tuple[str, ...]] = {
 _MERGED_FIELDS = tuple(_FIELD_RANKING)
 
 
-def _absent(value: Any) -> bool:
+def is_absent(value: Any) -> bool:
     """True when a field value carries no information worth publishing.
+
+    Public because it is the repo's ONE absence rule: :func:`merge_snapshots` and
+    :func:`coalesce` use it to decide what a source supplied, and the gateway's payload
+    builder uses it to decide what a *stored* row supplied — the store hands back a
+    hand-upserted ``0`` untouched, so without the same test on the read side a zero
+    would reach the wire as a coverage-complete fact.
 
     ``None``, a blank string and a non-positive number are all "this source had
     nothing here". The zero case is what makes it more than a None check: NSE serves
@@ -113,7 +120,7 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> Fundamental
 
     A snapshot only counts if it actually supplied a value: ``None``, a blank string,
     a non-positive number and a non-finite one all lose to a real value from a
-    lower-ranked source (``_absent``). That is also what keeps a zero-filled NSE row
+    lower-ranked source (``is_absent``). That is also what keeps a zero-filled NSE row
     from publishing ``float_shares=0`` over Yahoo's count.
 
     ``source`` joins the contributing snapshots in input order, and ``as_of`` is the
@@ -134,7 +141,7 @@ def merge_snapshots(snaps: Sequence[FundamentalsSnapshot | None]) -> Fundamental
     for field, preferred in _FIELD_RANKING.items():
         for snap in _ranking_for(ordered, preferred):
             value = getattr(snap, field)
-            if _absent(value):
+            if is_absent(value):
                 continue
             values[field] = value
             # Identity, not equality: this only dedupes ``winners`` so each
@@ -183,7 +190,7 @@ def coalesce(
     provider was down would *delete* the fields that provider uniquely supplied — a
     Yahoo-only refill drops NSE's ``shares_outstanding``, ``face_value`` and ``isin``.
     This carries those across: each Phase-1 field takes ``stored``'s value only when
-    ``new``'s is absent (see :func:`_absent`) and ``stored``'s is present.
+    ``new``'s is absent (see :func:`is_absent`) and ``stored``'s is present.
 
     It is not a merge and must not be used as one:
 
@@ -206,7 +213,7 @@ def coalesce(
     carried = {
         name: getattr(stored, name)
         for name in _MERGED_FIELDS
-        if _absent(getattr(new, name)) and not _absent(getattr(stored, name))
+        if is_absent(getattr(new, name)) and not is_absent(getattr(stored, name))
     }
     return replace(new, **carried) if carried else new
 
@@ -250,7 +257,7 @@ def _newest_per_source(valid: Sequence[FundamentalsSnapshot]) -> list[Fundamenta
     duplicates keep the earlier-listed row: nothing in the data says which is newer.
     When the dropped row carried a value the survivor lacks the merge loses real
     data, so the drop is named in a debug log rather than staying silent — "lacks"
-    uses the same ``_absent`` rule as the merge, so a zero the merge would discard
+    uses the same ``is_absent`` rule as the merge, so a zero the merge would discard
     does not get mourned as lost data.
     """
     newest: dict[str, FundamentalsSnapshot] = {}
@@ -263,7 +270,7 @@ def _newest_per_source(valid: Sequence[FundamentalsSnapshot]) -> list[Fundamenta
         lost = [
             f
             for f in _MERGED_FIELDS
-            if not _absent(getattr(dropped, f)) and _absent(getattr(kept, f))
+            if not is_absent(getattr(dropped, f)) and is_absent(getattr(kept, f))
         ]
         if lost:
             log.debug(

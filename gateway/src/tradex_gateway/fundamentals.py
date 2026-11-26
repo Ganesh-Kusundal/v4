@@ -25,7 +25,7 @@ from tradex_domain.fundamentals import (
     FundamentalsSnapshot,
 )
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.fundamentals.providers import coalesce, merge_snapshots
+from tradex_market_data.fundamentals.providers import coalesce, is_absent, merge_snapshots
 from tradex_market_data.fundamentals.store import FundamentalsStore
 
 from tradex_gateway.cache import SingleFlight, TTLCache
@@ -147,36 +147,30 @@ class FundamentalsService:
         derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
     ) -> dict[str, Any]:
         now = self._clock()
-        # ``derive`` discriminates the entry: a payload that carries a ``derived``
-        # block must never be handed to a caller who did not ask for one, nor
-        # withhold it from a caller who did. It also selects the cache policy —
-        # a derived answer is never put or got (W6): the TTL entry would replay an
-        # hour-old market cap behind ``cached=True``, and a price-derived block
-        # belongs to the moment the price was read, not the moment the row was.
-        # The store read underneath is local parquet, so the derive caller loses
-        # only the TTL short-circuit, and the ``SingleFlight`` lock still
-        # serializes concurrent provider fills for the key.
-        cache_key = (str(iid), tuple(requested), source, derive is not None)
-        cacheable = derive is None
-        if cacheable and not refresh:
+        # The BASE payload (fields/coverage/degraded) is derive-independent, so it
+        # lives under this derive-free key and every caller — including the HTTP
+        # surface, which always derives — gets it from the TTL. W6 withheld the
+        # *derived block* from the cache by excluding derive callers wholesale, which
+        # meant the production path never cached: every request paid a store read and
+        # a cold store re-ran the fill. The block itself is still attached fresh per
+        # request (see :meth:`_serve`): a price-derived market cap belongs to the
+        # moment the price was read, not the moment the row was.
+        cache_key = (str(iid), tuple(requested), source)
+        if not refresh:
             hit = self._cache.get(cache_key, now)
             if hit is not None:
-                return {**hit, "cached": True}
+                return self._serve(hit, derive, cached=True)
         with self._flight.lock(cache_key):
             # Second check: a concurrent caller may have filled it while we queued.
-            if cacheable and not refresh:
+            # ``refresh`` skips the get wholesale, so a refresh re-runs the fill.
+            if not refresh:
                 hit = self._cache.get(cache_key, now)
                 if hit is not None:
-                    return {**hit, "cached": True}
+                    return self._serve(hit, derive, cached=True)
             snap, from_store, fill_failed = self._load_snapshot(iid, source, refresh)
             if snap is None:
                 raise InstrumentNotFound(f"no fundamentals for {iid}")
             payload = self._build_payload(iid, snap, requested, from_store, fill_failed)
-            # ``derive is not None`` is exactly ``not cacheable`` (assigned above);
-            # testing it directly lets mypy narrow ``derive`` for ``_compute_derived``.
-            if derive is not None:
-                payload["derived"] = self._compute_derived(snap, derive)
-                return payload
             # Pin the answer only when the path that produced it had nothing left to
             # give. A fresh store read is exactly what the next request would read, and
             # a clean fill was just persisted, so both are safe to replay for the TTL.
@@ -188,15 +182,36 @@ class FundamentalsService:
             # provider was never reached); the gaps ``degraded`` then reports are a
             # property of the stored row, and replaying them is honest.
             #
-            # Store without the flag, so whatever path a hit took it reads cached=True.
+            # The entry is (base payload without the ``cached`` flag, snapshot): the
+            # flag is re-set on every serve so whatever path a hit took it reads
+            # cached=True, and the snapshot lets a hit recompute ``derived`` without a
+            # second store read. ``derived`` itself is never stored.
             if from_store or not fill_failed:
                 self._cache.put(
                     cache_key,
-                    {key: value for key, value in payload.items() if key != "cached"},
+                    ({key: value for key, value in payload.items() if key != "cached"}, snap),
                     self._config.cache_ttl_seconds,
                     now,
                 )
-            return payload
+            return self._serve((payload, snap), derive, cached=bool(from_store))
+
+    def _serve(
+        self,
+        entry: tuple[dict[str, Any], FundamentalsSnapshot],
+        derive: Callable[[InstrumentId], tuple[Decimal, int] | None] | None,
+        *,
+        cached: bool,
+    ) -> dict[str, Any]:
+        """Copy the cached base payload and attach a freshly computed derived block.
+
+        Always a new dict: the cached entry must never gain (or lose) a key through a
+        caller's response. ``derive is not None`` lets mypy narrow the callable.
+        """
+        payload, snap = entry
+        answer: dict[str, Any] = {**payload, "cached": cached}
+        if derive is not None:
+            answer["derived"] = self._compute_derived(snap, derive)
+        return answer
 
     def _load_snapshot(
         self, iid: InstrumentId, source: str | None, refresh: bool
@@ -213,7 +228,15 @@ class FundamentalsService:
             return existing, True, False
         selected = self._select_providers(source)
         if not selected and existing is None:
-            raise FundamentalsUnavailable("no fundamentals provider enabled")
+            # Two distinct empties: no provider is enabled at all (config), versus
+            # enabled providers that the named ``source`` selects none of (selector).
+            # Only the auto/None selector can mean "nothing enabled" when providers
+            # exist, so a named source that matches nothing says which source missed.
+            raise FundamentalsUnavailable(
+                f"no providers match source {source!r}"
+                if self._providers and source not in _AUTO_SOURCES
+                else "no fundamentals provider enabled"
+            )
         snaps: list[FundamentalsSnapshot] = []
         fill_failed = False
         for provider in selected:
@@ -273,9 +296,14 @@ class FundamentalsService:
         from_store: bool,
         fill_failed: bool,
     ) -> dict[str, Any]:
-        # ``to_dict`` drops nulls, which is exactly the gap coverage reports on.
+        # ``to_dict`` drops nulls, but null is not the only absent shape: a row that
+        # reached the store without going through ``merge_snapshots`` (a hand-upserted
+        # backfill, a legacy capture) can carry ``float_shares=0`` or ``sector=""``, and
+        # those are placeholders, not facts. The read side therefore applies the SAME
+        # ``is_absent`` rule the merge does — never a 0 on the wire, never counted as a
+        # returned field for coverage.
         available = snap.to_dict()
-        returned = [name for name in requested if name in available]
+        returned = [name for name in requested if not is_absent(getattr(snap, name))]
         incomplete = len(returned) != len(requested)
         payload: dict[str, Any] = {
             "instrument": str(iid),
@@ -323,7 +351,10 @@ class FundamentalsService:
             ltp = Decimal(str(quote["ltp"]))
             if not ltp.is_finite() or ltp <= 0:
                 return None
-            return ltp, int(quote.get("ts", 0))
+            # Present-but-None ``ts`` collapses to 0 like a missing key: the quote
+            # payload's timestamp is informational, and losing a valid market cap to
+            # ``int(None)`` inside the blanket handler is the worse failure.
+            return ltp, int(quote.get("ts") or 0)
         except Exception as exc:  # noqa: BLE001 — a price feed must not 500 the read
             log.debug(
                 "fundamentals LTP derivation failed for %s (%s: %s)",
@@ -342,25 +373,31 @@ class FundamentalsService:
 
         Nulls, not guesses: no price, no share count, or a zero count (a real
         hand-upserted row can carry zeros where the broker had no data) all yield
-        ``None`` for the field they touch. ``free_float_pct`` guards *both* counts
-        for truthiness because a zero denominator would raise and a zero float is
-        a placeholder, not a 0% fact.
+        ``None`` for the field they touch. Both arms test with :func:`is_absent`, the
+        merge's own rule — ``free_float_pct`` needs it on *both* counts because a zero
+        denominator would raise and a zero float is a placeholder, not a 0% fact.
         """
         price = derive(snap.instrument_id)
         market_cap = None
         free_float_pct = None
+        # One absence rule for both arms (``is_absent``, as in the merge and the
+        # payload): a 0 count is a placeholder, and ``Decimal(0) * ltp`` used to
+        # render a confident ``market_cap: "0.00"`` for a row that has no count. The
+        # locals carry the narrowing mypy cannot get out of a bare predicate call.
+        shares = None if is_absent(snap.shares_outstanding) else snap.shares_outstanding
+        floating = None if is_absent(snap.float_shares) else snap.float_shares
         if price is not None:
             ltp, ts = price
-            if snap.shares_outstanding is not None:
-                cap = (Decimal(snap.shares_outstanding) * ltp).quantize(Decimal("0.01"))
+            if shares is not None:
+                cap = (Decimal(shares) * ltp).quantize(Decimal("0.01"))
                 market_cap = {
                     "value": str(cap),
                     "currency": "INR",
                     "as_of_price_ts": ts,
                     "ltp": str(ltp),
                 }
-            if snap.float_shares and snap.shares_outstanding:
-                free_float_pct = round(snap.float_shares / snap.shares_outstanding * 100, 2)
+            if shares is not None and floating is not None:
+                free_float_pct = round(floating / shares * 100, 2)
         return {"market_cap": market_cap, "free_float_pct": free_float_pct}
 
 

@@ -106,7 +106,10 @@ def create_app(
         openapi_url=None,
     )
     app.state.config = cfg
-    app.state.fund_config = FundamentalsConfig.from_env()
+    # No ``app.state.fund_config`` here: at ``create_app`` time the lifespan has not
+    # run ``load_local_env()`` yet, so an env read now would silently ignore every
+    # ``FUND_*`` key in ``.env.local``. ``_wire`` builds the config after env load
+    # (getattr first, so tests can pin one).
     app.state.runtimes = runtimes
     app.state.batch_executor = None
     app.state.metrics = _Metrics()

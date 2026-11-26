@@ -64,7 +64,16 @@ class YahooFundamentalsProvider:
 
     def _default_transport(self, url: str, headers: dict[str, str]) -> bytes:
         if not url.startswith("https://"):
-            raise ValueError(f"yahoo transport is https-only, got {url!r}")
+            # Diagnostic text only — and it must stay that way: quoteSummary URLs
+            # carry the session crumb in the query, and a ValueError message lands in
+            # logs. Keep scheme://host/path, drop query and fragment entirely.
+            parts = urllib.parse.urlsplit(url)
+            where = (
+                f"{parts.scheme}://{parts.netloc}{parts.path}"
+                if parts.scheme or parts.netloc
+                else parts.path
+            )
+            raise ValueError(f"yahoo transport is https-only, got {where!r}")
         req = urllib.request.Request(url, headers={**headers, "User-Agent": _UA})
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:  # noqa: S310 — https guard
