@@ -68,6 +68,8 @@ def row_to_quote(
     open_interest = (
         Quantity(value=Decimal(str(row["oi"]))) if row.get("oi") else None
     )
+    prev_raw = row.get("prev_close", row.get("prev_close_price", row.get("previous_close")))
+    prev_close = Price(value=Decimal(str(prev_raw))) if prev_raw else None
     ts = None
     if row.get("timestamp"):
         try:
@@ -94,6 +96,7 @@ def row_to_quote(
         ltp=ltp,
         bid=bid,
         ask=ask,
+        prev_close=prev_close,
         volume=volume,
         open_interest=open_interest,
         depth=depth_obj,

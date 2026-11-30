@@ -128,6 +128,8 @@ class Quote(Serializable):
     ltp: Price
     bid: Price | None = None
     ask: Price | None = None
+    #: Broker's own previous-session close: day change must be single-source.
+    prev_close: Price | None = None
     volume: Quantity | None = None
     open_interest: Quantity | None = None
     ohlc: OHLC | None = None

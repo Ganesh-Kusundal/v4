@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
 from datetime import date, timedelta
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
-from gateway_support import FakeBroker, gateway_config, make_candle
+from gateway_support import FakeBroker, gateway_config, index, make_candle, make_quote
 from tradex_domain.errors import CapabilityNotSupportedError
 from tradex_domain.instruments import Future, Option
 from tradex_domain.market import HistoricalSeries
+from tradex_domain.value_objects import Price
 from tradex_gateway.app import create_app
 from tradex_gateway.brokers import BrokerRuntime
 
@@ -91,6 +94,21 @@ def test_history_quote_depth_chain_and_futures():
         futures = client.get("/v1/futures/IDX:NIFTY")
         assert futures.status_code == 200
         assert futures.json()["futures"] == []
+
+
+def test_quote_prev_close_is_broker_sourced():
+    app, _, upstox = _app()
+    upstox.quote_value = dataclasses.replace(
+        make_quote(index()), prev_close=Price(Decimal("2490.5"))
+    )
+    with TestClient(app) as client:
+        with_field = client.get("/v1/quote/IDX:NIFTY", params={"broker": "upstox"})
+        assert with_field.status_code == 200
+        assert with_field.json()["prev_close"] == 2490.5
+
+        without_field = client.get("/v1/quote/IDX:NIFTY", params={"broker": "dhan"})
+        assert without_field.status_code == 200
+        assert without_field.json()["prev_close"] is None
 
 
 def test_naive_history_timestamps_are_rejected():

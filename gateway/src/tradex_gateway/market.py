@@ -47,6 +47,7 @@ def quote_payload(quote: Quote, broker: str) -> dict[str, Any]:
         "ask": _price(quote.ask),
         "volume": _qty(quote.volume),
         "oi": _qty(quote.open_interest),
+        "prev_close": _price(quote.prev_close),
         "ohlc": (
             {
                 "open": _price(ohlc.open),

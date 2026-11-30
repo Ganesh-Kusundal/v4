@@ -377,6 +377,7 @@ class DhanApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AdminMixin):
         asks = depth.get("sell", []) if isinstance(depth.get("sell"), list) else []
         oi_raw = row.get("oi", row.get("openInterest", row.get("open_interest")))
         open_interest = Quantity(value=as_decimal(str(oi_raw))) if oi_raw else None
+        prev_raw = row.get("prev_close", row.get("prev_close_price", row.get("previous_close")))
         metadata: dict[str, object] | None = None
         greeks = row.get("greeks", row.get("option_greeks"))
         if isinstance(greeks, dict) and greeks:
@@ -386,6 +387,7 @@ class DhanApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AdminMixin):
             ltp=_as_price(row.get("last_price")),
             bid=_as_price(bids[0].get("price")) if bids else None,
             ask=_as_price(asks[0].get("price")) if asks else None,
+            prev_close=_as_price(prev_raw) if prev_raw not in (None, "") else None,
             volume=Quantity(Decimal(str(row.get("volume", 0) or 0))),
             open_interest=open_interest,
             ohlc=OHLC(

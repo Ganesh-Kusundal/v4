@@ -304,6 +304,7 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
             close=_as_price(ohlc_data.get("close"))) if ohlc_data else None
         oi_raw = row.get("oi", row.get("open_interest"))
         open_interest = Quantity(value=as_decimal(str(oi_raw))) if oi_raw else None
+        prev_raw = row.get("prev_close_price", row.get("prev_close", row.get("previous_close")))
         metadata: dict[str, object] | None = None
         greeks = row.get("greeks", row.get("option_greeks"))
         if isinstance(greeks, dict) and greeks:
@@ -313,6 +314,7 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
             ltp=_as_price(row.get("last_price", row.get("ltp"))),
             bid=_as_price(bids[0].get("price")) if bids else None,
             ask=_as_price(asks[0].get("price")) if asks else None,
+            prev_close=_as_price(prev_raw) if prev_raw not in (None, "") else None,
             volume=Quantity(Decimal(str(row.get("volume", 0) or 0))),
             open_interest=open_interest,
             ohlc=ohlc_obj,
@@ -357,6 +359,9 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
         row = raw.get(key, {})
         if isinstance(row, dict) and row:
             return row
+        for candidate in raw.values():
+            if isinstance(candidate, dict) and candidate.get("instrument_token") == key:
+                return candidate
         if len(raw) == 1:
             only = next(iter(raw.values()))
             if isinstance(only, dict):

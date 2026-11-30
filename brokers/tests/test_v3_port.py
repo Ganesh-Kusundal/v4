@@ -778,6 +778,8 @@ class TestPaperBroker:
         quote = broker.get_quote(inst)
         assert quote.ltp.value > 0
         assert quote.instrument == inst
+        # No previous session exists in the paper book: nothing to report.
+        assert quote.prev_close is None
 
     def test_set_quote_bid_ask_mid(self) -> None:
         from tradex_brokers.paper.adapter import PaperBroker
@@ -928,6 +930,7 @@ class TestDhanWsStreams:
         row = {
             "last_price": 100.5,
             "volume": 1000,
+            "prev_close": 99.25,
             "depth": {
                 "buy": [{"price": 100, "quantity": 500}],
                 "sell": [{"price": 101, "quantity": 300}],
@@ -939,6 +942,8 @@ class TestDhanWsStreams:
         assert quote.bid is not None
         assert quote.ask is not None
         assert quote.depth is not None
+        assert quote.prev_close.value == Decimal("99.25")
+        assert row_to_quote(inst, {"last_price": 100.5}, provider="dhan").prev_close is None
 
     def test_shape_dhan_quote_row(self) -> None:
         from tradex_brokers.dhan.ws_streams import _shape_dhan_quote_row

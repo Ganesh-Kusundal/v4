@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
-from gateway_support import FakeBroker, gateway_config, make_depth
+from gateway_support import FakeBroker, gateway_config, index, make_depth, make_quote
 from tradex_domain.errors import CapabilityNotSupportedError, RateLimitError
 from tradex_domain.instruments import Future, Option
+from tradex_domain.value_objects import Price
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.errors import NoHealthyBroker
@@ -54,6 +56,23 @@ def test_quote_and_batch_shapes():
     batch = quotes.quotes(["IDX:NIFTY"])
     assert "IDX:NIFTY" in batch["quotes"]
     assert batch["errors"] == {}
+
+
+def test_quote_payload_carries_the_broker_prev_close():
+    upstox = FakeBroker("upstox")
+    upstox.quote_value = dataclasses.replace(
+        make_quote(index()), prev_close=Price(Decimal("2490.5"))
+    )
+    directory, router = _setup(FakeBroker("dhan"), upstox)
+    quotes = QuoteService(directory, router)
+    assert quotes.quote("IDX:NIFTY")["prev_close"] == 2490.5
+    assert quotes.quotes(["IDX:NIFTY"])["quotes"]["IDX:NIFTY"]["prev_close"] == 2490.5
+
+
+def test_quote_payload_prev_close_is_null_when_the_broker_omits_it():
+    directory, router = _setup(FakeBroker("dhan"), FakeBroker("upstox"))
+    payload = QuoteService(directory, router).quote("IDX:NIFTY")
+    assert payload["prev_close"] is None
 
 
 def test_quote_batch_outage_does_not_fan_out():

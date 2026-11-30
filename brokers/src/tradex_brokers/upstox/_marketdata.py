@@ -144,7 +144,11 @@ class MarketDataMixin(Protocol):
     def quote_batch(
         self: UptoxFacade, instruments: Sequence[Instrument]
     ) -> dict[InstrumentId, Quote]:
-        """Native multi-key quote via GET /market-quote/quotes (chunked <=500)."""
+        """Native multi-key quote via GET /market-quote/quotes (chunked <=500).
+
+        Batch quotes stay on V2, which has no previous-close field, so they
+        carry no ``prev_close``.
+        """
         keys, key_map = self._resolve_batch_keys(instruments)
         result: dict[InstrumentId, Quote] = {}
         for start in range(0, len(keys), _UPSTOX_MAX_BATCH_SIZE):
@@ -195,10 +199,16 @@ class MarketDataMixin(Protocol):
         return result
 
     def get_quote(self: UptoxFacade, instrument: Instrument) -> Quote:
-        """Single quote via GET /market-quote/quotes."""
+        """Single quote via V3 GET /market-quote/quotes.
+
+        V3 is the only version whose row carries ``prev_close_price``. It keys
+        ``data`` by ``<EXCHANGE>:<SYMBOL>``, so :meth:`_market_row` matches the
+        row on its ``instrument_token`` instead.
+        """
         key = provider_key(self._registry, instrument.instrument_id)
         body = self._request(
-            "GET", "/market-quote/quotes", cache_read=True, params={"instrument_key": key})
+            "GET", "/market-quote/quotes", host="v3", cache_read=True,
+            params={"instrument_key": key})
         row = self._market_row(unwrap_data(body), key)
         return self._quote_from_row(instrument, row)
 

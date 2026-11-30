@@ -211,6 +211,7 @@ def _shape_dhan_quote_row(payload: dict[str, Any]) -> dict[str, Any]:
         "ohlc": payload.get("ohlc"),
         "volume": payload.get("volume"),
         "oi": payload.get("oi"),
+        "prev_close": payload.get("prev_close"),
     }
     greeks = payload.get("greeks", payload.get("option_greeks"))
     if isinstance(greeks, dict) and greeks:

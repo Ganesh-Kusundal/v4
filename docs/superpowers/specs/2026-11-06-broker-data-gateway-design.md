@@ -119,7 +119,7 @@ does not mean the broker knows the instrument.
 | `GET /v1/instruments/resolve?q=&asset_class=` | — | same candidates, best match first |
 | `GET /v1/history/{instrument_id}?timeframe=1m&from=&to=&source=auto\|datalake\|broker&broker=auto\|dhan\|upstox&fill_gaps=false` | ISO-8601 `from`/`to` | `{instrument, timeframe, source, broker, bars:[{t,o,h,l,c,v,oi?}], coverage:{requested, returned, complete}, degraded, cached}` |
 | `POST /v1/history/batch` | `{requests:[{instrument_id, timeframe, from, to}], fill_gaps?}` ≤ 200 | per-item result or `{error}` |
-| `GET /v1/quote/{instrument_id}` | — | `{instrument, ltp, bid, ask, volume, oi, ohlc, ts, broker}` |
+| `GET /v1/quote/{instrument_id}` | — | `{instrument, ltp, bid, ask, volume, oi, prev_close, ohlc, ts, broker}` |
 | `POST /v1/quotes` | `{instruments:[...]}` ≤ 500 | `{quotes:{id:…}, errors:{id:…}}` |
 | `GET /v1/depth/{instrument_id}?levels=5\|20\|30` | — | `{instrument, requested_levels, delivered_levels, bids, asks, ts, broker, source, degraded}` |
 | `GET /v1/option-chain/{underlying}?expiry=YYYY-MM-DD&live=true` | — | `{underlying, expiry, expiries:[...], strikes:[{strike, ce:{…}, pe:{…}}], broker, cached}` |

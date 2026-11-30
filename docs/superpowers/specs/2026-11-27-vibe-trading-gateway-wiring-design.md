@@ -36,8 +36,12 @@ vibe-trading shape or `null`. One internal `gwFetch(path, init)` handles base UR
 header, timeout (AbortController), error envelope detection, and the TTL cache.
 
 ### Seam 1: quotes — `marketData.getYahooQuoteSummary` + intraday screener reads
-Gateway `/v1/quote/{iid}` → merge LTP, change, day range, volume over the Yahoo summary;
-`source: "gateway"` on hit. Gateway null/503 → unchanged Yahoo result.
+Gateway `/v1/quote/{iid}` → merge LTP, day range, volume over the Yahoo summary;
+`source: "gateway"` on hit. Gateway null/503 → unchanged Yahoo result. The day change is
+priced with the broker's own `prev_close` (which the quote endpoint must therefore
+publish) so both sides of the percentage describe the same session; without it the
+newest *completed* series bar stands in — never `bars[len-2]`, which is two sessions old
+whenever the series has not stamped today's candle yet.
 
 ### Seam 2: charts — `marketData.loadMarketSeries` / `loadMarketSeriesByDateRange`
 Gateway `/v1/history/{iid}?timeframe=&from=&to=` → existing `OhlcvBar[]` shape. The

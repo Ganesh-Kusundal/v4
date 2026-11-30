@@ -497,32 +497,70 @@ class TestMarketData:
         price = client.ltp(_equity())
         assert price.value == Decimal("2500.5")
 
+    # Upstox V3 /market-quote/quotes is the only version carrying a previous
+    # session close; its ``data`` is keyed by "<EXCHANGE>:<SYMBOL>" (not the
+    # registry instrument_key) and the row carries ``instrument_token``.
+    _V3_QUOTE_ROW = {
+        "instrument_token": "NSE_EQ|INE002A01018",
+        "symbol": "RELIANCE",
+        "last_price": 2500.0,
+        "volume": 100000,
+        "average_price": 2495.4,
+        "oi": 0,
+        "net_change": 9.5,
+        "prev_close_price": 2490.5,
+        "year_high": 3000.0,
+        "year_low": 2200.0,
+        "previous_oi": 0,
+        "ohlc": {
+            "open": 2480.0,
+            "high": 2520.0,
+            "low": 2470.0,
+            "close": 2490.5,
+            "volume": 100000,
+            "ts": 1757000100000,
+        },
+        "depth": {
+            "buy": [{"price": 2499.0, "quantity": 100, "orders": 2}],
+            "sell": [{"price": 2501.0, "quantity": 50, "orders": 1}],
+        },
+        "timestamp": "2026-09-04T15:22:31.099+05:30",
+    }
+
     def test_get_quote(self):
-        key = "NSE_EQ|INE002A01018"
-        response = {
-            "data": {
-                key: {
-                    "last_price": 2500.0,
-                    "volume": 100000,
-                    "instrument_token": key,
-                    "ohlc": {
-                        "open": 2480.0,
-                        "high": 2520.0,
-                        "low": 2470.0,
-                        "close": 2490.0,
-                    },
-                    "depth": {
-                        "buy": [{"price": 2499.0, "quantity": 100}],
-                        "sell": [{"price": 2501.0, "quantity": 50}],
-                    },
-                }
-            }
-        }
-        client, _, _ = _make_client([response])
+        response = {"data": {"NSE_EQ:RELIANCE": dict(self._V3_QUOTE_ROW)}}
+        client, fake, _ = _make_client([response])
         quote = client.get_quote(_equity())
         assert isinstance(quote, Quote)
         assert quote.ltp.value == Decimal("2500")
         assert quote.volume.value == 100000
+        assert quote.prev_close.value == Decimal("2490.5")
+        assert fake.last_call()["url"].startswith("https://api.upstox.com/v3/")
+
+    def test_get_quote_prev_close_aliases(self):
+        for field in ("prev_close", "previous_close"):
+            row = dict(self._V3_QUOTE_ROW)
+            row.pop("prev_close_price")
+            row[field] = 2490.5
+            client, _, _ = _make_client([{"data": {"NSE_EQ:RELIANCE": row}}])
+            assert client.get_quote(_equity()).prev_close.value == Decimal("2490.5")
+
+    def test_get_quote_without_prev_close(self):
+        row = dict(self._V3_QUOTE_ROW)
+        row.pop("prev_close_price")
+        client, _, _ = _make_client([{"data": {"NSE_EQ:RELIANCE": row}}])
+        # A missing vendor field must stay None, not collapse to Price(0).
+        assert client.get_quote(_equity()).prev_close is None
+
+    def test_get_quote_finds_its_row_in_a_multi_key_v3_payload(self):
+        # V3 keys ``data`` by "<EXCHANGE>:<SYMBOL>", so the requested
+        # instrument_key matches nothing: only the row's own token identifies it.
+        other = dict(self._V3_QUOTE_ROW, instrument_token="NSE_EQ|INE111A01011", last_price=9.0)
+        response = {"data": {"NSE_EQ:TCS": other, "NSE_EQ:RELIANCE": dict(self._V3_QUOTE_ROW)}}
+        client, _, _ = _make_client([response])
+        quote = client.get_quote(_equity())
+        assert quote.ltp.value == Decimal("2500")
+        assert quote.prev_close.value == Decimal("2490.5")
 
     def test_depth(self):
         key = "NSE_EQ|INE002A01018"
@@ -537,11 +575,13 @@ class TestMarketData:
                 }
             }
         }
-        client, _, _ = _make_client([response])
+        client, fake, _ = _make_client([response])
         d = client.depth(_equity())
         assert isinstance(d, Depth)
         assert len(d.bids) == 1
         assert len(d.asks) == 1
+        # Only get_quote moved to V3; depth still reads the V2 row.
+        assert fake.last_call()["url"].startswith("https://api.upstox.com/v2/")
 
     def test_ltp_batch(self):
         key = "NSE_EQ|INE002A01018"
@@ -569,10 +609,12 @@ class TestMarketData:
                 }
             }
         }
-        client, _, _ = _make_client([response])
+        client, fake, _ = _make_client([response])
         result = client.quote_batch([_equity()])
         iid = InstrumentId.equity("NSE", "RELIANCE")
         assert iid in result
+        # Batch quotes stay on V2, which has no previous-close field.
+        assert fake.last_call()["url"].startswith("https://api.upstox.com/v2/")
 
     def test_history_daily(self):
         response = {

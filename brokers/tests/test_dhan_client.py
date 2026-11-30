@@ -606,6 +606,7 @@ class TestMarketData:
                     "2885": {
                         "last_price": 2500.0,
                         "volume": 100000,
+                        "prev_close": 2480.5,
                         "ohlc": {
                             "open": 2480.0,
                             "high": 2520.0,
@@ -625,6 +626,26 @@ class TestMarketData:
         assert isinstance(quote, Quote)
         assert quote.ltp.value == Decimal("2500")
         assert quote.volume.value == 100000
+        assert quote.prev_close.value == Decimal("2480.5")
+
+    def test_get_quote_prev_close_aliases(self):
+        for field in ("prev_close_price", "previous_close"):
+            response = {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0, field: 2480.5}}}}
+            client, _, _ = _make_client([response])
+            assert client.get_quote(_equity()).prev_close.value == Decimal("2480.5")
+
+    def test_get_quote_without_prev_close(self):
+        response = {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0}}}}
+        client, _, _ = _make_client([response])
+        # A missing vendor field must stay None, not collapse to Price(0).
+        assert client.get_quote(_equity()).prev_close is None
+
+    def test_quote_batch_prev_close(self):
+        response = {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0, "prev_close": 2480.5}}}}
+        client, _, _ = _make_client([response])
+        quotes = client.quote_batch([_equity()])
+        iid = InstrumentId.equity("NSE", "RELIANCE")
+        assert quotes[iid].prev_close.value == Decimal("2480.5")
 
     def test_depth(self):
         response = {
