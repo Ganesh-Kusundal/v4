@@ -29,7 +29,12 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from tradex_domain import BrokerUnavailableError, RateLimitConfig, RateLimitError
+from tradex_domain import (
+    BrokerUnavailableError,
+    BudgetExhaustedError,
+    RateLimitConfig,
+    RateLimitError,
+)
 
 from tradex_brokers.common.resilience import (
     CircuitBreaker,
@@ -525,9 +530,9 @@ def test_pipeline_orders_rate_then_send() -> None:
         return 200, {"ok": True}
 
     class _Gated(MultiBucketRateLimiter):
-        def acquire(self, category, tokens=1, timeout=None):
+        def acquire_detail(self, category, tokens=1, timeout=None, max_window_wait=None):
             order.append("gate")
-            return super().acquire(category, tokens, timeout)
+            return super().acquire_detail(category, tokens, timeout, max_window_wait)
 
     pipeline = ResiliencePipeline(
         rate_limiter=_Gated(default=RateLimitConfig(rate_per_second=1000.0, capacity=1000)),
@@ -536,3 +541,51 @@ def test_pipeline_orders_rate_then_send() -> None:
     )
     pipeline.send("GET", "https://x.test")
     assert order == ["gate", "send"]
+
+
+def test_pipeline_reports_spent_budget_as_a_distinct_error() -> None:
+    sent: list[str] = []
+
+    def transport(method: str, url: str, **kwargs: Any):
+        sent.append(url)
+        return 200, {}
+
+    cfg = RateLimitConfig(rate_per_second=1000.0, capacity=1000, cooldown_seconds=60.0)
+    limiter = MultiBucketRateLimiter(
+        default=cfg,
+        buckets={"quotes": cfg},
+        extra_windows={"quotes": [(1, 30.0)]},
+        pace_windows={"quotes"},
+    )
+    pipeline = ResiliencePipeline(
+        rate_limiter=limiter,
+        retry=_fast_client(transport),
+        breaker=CircuitBreaker(),
+        max_window_wait=0.01,
+    )
+    url = "https://x.test/v2/market-quote/quotes"
+    pipeline.send("GET", url)
+    with pytest.raises(BudgetExhaustedError) as excinfo:
+        pipeline.send("GET", url)
+    assert 0.0 < excinfo.value.retry_after <= 30.0
+    # The refused call never reached the transport.
+    assert sent == [url]
+    # A spent budget is not a cooldown: nothing was triggered.
+    assert limiter.get_bucket("quotes").in_cooldown is False
+
+
+def test_pipeline_still_reports_a_cooldown_as_rate_limit() -> None:
+    def transport(method: str, url: str, **kwargs: Any):
+        return 200, {}
+
+    cfg = RateLimitConfig(rate_per_second=1000.0, capacity=1000, cooldown_seconds=60.0)
+    limiter = MultiBucketRateLimiter(default=cfg, buckets={"quotes": cfg})
+    pipeline = ResiliencePipeline(
+        rate_limiter=limiter,
+        retry=_fast_client(transport),
+        breaker=CircuitBreaker(),
+        rate_limit_timeout=0.05,
+    )
+    limiter.trigger_cooldown("quotes")
+    with pytest.raises(RateLimitError):
+        pipeline.send("GET", "https://x.test/v2/market-quote/quotes")

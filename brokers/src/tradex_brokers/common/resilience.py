@@ -48,7 +48,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
-from tradex_domain import BrokerUnavailableError, RateLimitError
+from tradex_domain import BrokerUnavailableError, BudgetExhaustedError, RateLimitError
 from tradex_domain.rate_limiting import (
     MultiBucketRateLimiter,
     RollingWindowCounter,
@@ -699,11 +699,13 @@ class ResiliencePipeline:
         breaker: CircuitBreaker,
         *,
         rate_limit_timeout: float | None = None,
+        max_window_wait: float = 2.0,
     ) -> None:
         self._rate_limiter = rate_limiter
         self._retry = retry
         self._breaker = breaker
         self._rate_limit_timeout = rate_limit_timeout
+        self._max_window_wait = max_window_wait
 
     # -- public API ---------------------------------------------------------
 
@@ -743,9 +745,18 @@ class ResiliencePipeline:
         kwargs.pop("rate_limit_timeout", None)
         # Classify the URL into its rate-limit bucket (orders/quotes/...).
         bucket = bucket_for_path(url, method)
-        if not self._rate_limiter.acquire(bucket, timeout=rl_timeout):
-            raise RateLimitError(
-                f"Rate limiter could not provide a token within {rl_timeout}s for {url}"
+        outcome = self._rate_limiter.acquire_detail(
+            bucket, timeout=rl_timeout, max_window_wait=self._max_window_wait
+        )
+        if not outcome.admitted:
+            if outcome.reason == "cooldown":
+                raise RateLimitError(
+                    f"Rate limiter could not provide a token within {rl_timeout}s for {url}"
+                )
+            raise BudgetExhaustedError(
+                f"Local rate budget for {bucket} is exhausted; "
+                f"retry in {outcome.retry_after:.1f}s",
+                retry_after=outcome.retry_after,
             )
 
         # 2+3. Circuit breaker wraps the retry client call

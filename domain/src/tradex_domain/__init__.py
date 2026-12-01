@@ -25,6 +25,7 @@ from tradex_domain.enums import (
 from tradex_domain.errors import (
     AuthenticationError,
     BrokerUnavailableError,
+    BudgetExhaustedError,
     CapabilityNotSupportedError,
     ConnectionTimeoutError,
     InstrumentNotFoundError,
@@ -136,6 +137,7 @@ __all__ = [
     # errors
     "AuthenticationError",
     "BrokerUnavailableError",
+    "BudgetExhaustedError",
     "CapabilityNotSupportedError",
     "ConnectionTimeoutError",
     "InstrumentNotFoundError",

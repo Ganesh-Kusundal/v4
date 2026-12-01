@@ -16,6 +16,14 @@ class AuthenticationError(SDKError):
     """Authentication or token refresh failed."""
 
 
+class BudgetExhaustedError(SDKError):
+    """The local request budget for a bucket is spent; nothing reached the broker."""
+
+    def __init__(self, message: str, *, retry_after: float = 0.0) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class RateLimitError(SDKError):
     """Provider rate limit exceeded (local or remote)."""
 
@@ -57,6 +65,7 @@ class SessionStateError(SDKError):
 __all__ = [
     "AuthenticationError",
     "BrokerUnavailableError",
+    "BudgetExhaustedError",
     "CapabilityNotSupportedError",
     "ConnectionTimeoutError",
     "InstrumentNotFoundError",
