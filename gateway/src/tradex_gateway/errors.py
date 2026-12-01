@@ -82,6 +82,12 @@ class BrokerUnavailable(GatewayError):
     retryable = True
 
 
+class BudgetExhausted(GatewayError):
+    status = 429
+    code = "budget_exhausted"
+    retryable = True
+
+
 class NoHealthyBroker(GatewayError):
     status = 503
     code = "no_healthy_broker"

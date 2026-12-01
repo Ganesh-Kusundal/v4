@@ -10,6 +10,7 @@ from typing import Any, TypeVar
 from tradex_domain.errors import (
     AuthenticationError,
     BrokerUnavailableError,
+    BudgetExhaustedError,
     CapabilityNotSupportedError,
     ConnectionTimeoutError,
     InstrumentNotFoundError,
@@ -21,6 +22,7 @@ from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.config import GatewayConfig
 from tradex_gateway.errors import (
     BrokerUnavailable,
+    BudgetExhausted,
     CapabilityUnsupported,
     InstrumentNotFound,
     NoHealthyBroker,
@@ -95,6 +97,7 @@ class MarketDataRouter:
         now = self._clock()
         last: BaseException | None = None
         attempted = False
+        budget_retry_after: float | None = None
         for runtime in ordered:
             health = runtime.health
             if not health.available(capability, now):
@@ -102,6 +105,14 @@ class MarketDataRouter:
             attempted = True
             try:
                 result = fn(runtime.broker)
+            except BudgetExhaustedError as exc:
+                # Nothing reached this broker, so there is nothing to bench.
+                last = exc
+                if budget_retry_after is None:
+                    budget_retry_after = exc.retry_after
+                else:
+                    budget_retry_after = min(budget_retry_after, exc.retry_after)
+                continue
             except (
                 ValueError,
                 InstrumentNotFoundError,
@@ -129,6 +140,12 @@ class MarketDataRouter:
             self._event("no_healthy_broker_total")
             raise NoHealthyBroker(
                 f"all {capability} brokers are cooling down", retry_after=retry_after
+            )
+        if isinstance(last, BudgetExhaustedError):
+            waits = [wait for wait in (retry_after, budget_retry_after) if wait is not None]
+            raise BudgetExhausted(
+                f"the local request budget for every {capability} broker is spent",
+                retry_after=min(waits) if waits else None,
             )
         if isinstance(last, ValueError):
             raise UnsupportedTimeframe("unsupported timeframe")

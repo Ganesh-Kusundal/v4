@@ -5,13 +5,19 @@ from gateway_support import FakeBroker, FakeClock, gateway_config
 from tradex_domain.errors import (
     AuthenticationError,
     BrokerUnavailableError,
+    BudgetExhaustedError,
     ConnectionTimeoutError,
     InstrumentNotFoundError,
     RateLimitError,
     SDKError,
 )
 from tradex_gateway.brokers import BrokerRuntime
-from tradex_gateway.errors import BrokerUnavailable, InstrumentNotFound, NoHealthyBroker
+from tradex_gateway.errors import (
+    BrokerUnavailable,
+    BudgetExhausted,
+    InstrumentNotFound,
+    NoHealthyBroker,
+)
 from tradex_gateway.router import MarketDataRouter
 
 
@@ -156,3 +162,39 @@ def test_broker_failure_message_hides_exception_text():
         router.call("quotes", call)
     assert "api.example.com" not in excinfo.value.message
     assert "secret" not in excinfo.value.message
+
+
+def test_spent_budget_does_not_bench_the_broker():
+    clock = FakeClock()
+    runtimes = {
+        name: BrokerRuntime(name, FakeBroker(name), clock=clock) for name in ("dhan", "upstox")
+    }
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+
+    def call(_):
+        raise BudgetExhaustedError("budget", retry_after=42.0)
+
+    with pytest.raises(BudgetExhausted) as excinfo:
+        router.call("quotes", call)
+    assert excinfo.value.status == 429
+    assert excinfo.value.retry_after == 42.0
+    for runtime in runtimes.values():
+        assert runtime.health.available("quotes") is True
+        assert runtime.health.snapshot()["quotes"]["consecutive_failures"] == 0
+
+
+def test_spent_budget_fails_over_to_the_other_broker():
+    clock = FakeClock()
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+    runtimes = {
+        "dhan": BrokerRuntime("dhan", dhan, clock=clock),
+        "upstox": BrokerRuntime("upstox", upstox, clock=clock),
+    }
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+
+    def call(broker):
+        if broker is upstox:
+            raise BudgetExhaustedError("budget", retry_after=12.5)
+        return "secondary"
+
+    assert router.call("quotes", call) == ("secondary", "dhan")
