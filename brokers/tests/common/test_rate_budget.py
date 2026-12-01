@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import threading
 import time
 
 from tradex_domain.rate_limiting import (
+    AcquireResult,
     MultiBucketRateLimiter,
     RateLimitConfig,
     clear_registered_limiters,
@@ -73,6 +75,46 @@ def test_cooldown_refusal_reports_cooldown() -> None:
     limiter = _windowed(pace=True)
     limiter.trigger_cooldown("quotes")
     assert limiter.acquire_detail("quotes", timeout=5.0).reason == "cooldown"
+
+
+def test_window_filled_while_waiting_for_tokens_refuses_the_request() -> None:
+    slow = RateLimitConfig(rate_per_second=1.0, capacity=2, cooldown_seconds=60.0)
+    limiter = MultiBucketRateLimiter(
+        default=slow,
+        buckets={"quotes": slow},
+        extra_windows={"quotes": [(2, 30.0)]},
+        pace_windows={"quotes"},
+    )
+    assert limiter.acquire_detail("quotes", timeout=1.0).admitted is True
+
+    in_token_wait = threading.Event()
+    bucket = limiter.get_bucket("quotes")
+    original_acquire = bucket.acquire
+
+    def signalling_acquire(tokens: int = 1, timeout: float | None = None) -> None:
+        in_token_wait.set()
+        original_acquire(tokens, timeout)
+
+    bucket.acquire = signalling_acquire
+    outcomes: list[AcquireResult] = []
+    waiter = threading.Thread(
+        target=lambda: outcomes.append(
+            limiter.acquire_detail("quotes", tokens=2, timeout=5.0, max_window_wait=5.0)
+        )
+    )
+    waiter.start()
+    assert in_token_wait.wait(1.0) is True
+    assert limiter.acquire_detail("quotes", timeout=1.0).admitted is True
+    waiter.join(5.0)
+    assert not waiter.is_alive()
+
+    assert len(outcomes) == 1
+    assert outcomes[0].admitted is False
+    assert outcomes[0].reason == "window"
+    assert outcomes[0].retry_after > 0.0
+    row = limiter.budget_snapshot()["quotes"]
+    assert row["refused"] == 1
+    assert row["windows"][0]["used"] == 2
 
 
 def test_table_pacing_flag_reaches_the_limiter() -> None:

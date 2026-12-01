@@ -304,9 +304,14 @@ class MultiBucketRateLimiter:
                 self._count(category, "refused")
                 reason = "cooldown" if bucket.in_cooldown else "tokens"
                 return AcquireResult(False, reason, 0.0)
+            # Re-checked after the token wait: a window that filled meanwhile refuses the
+            # request at the cost of the token; only a check-then-record race remains,
+            # which the table's 5% margin absorbs.
+            wait = self._window_wait(category)
+            if wait > 0:
+                self._count(category, "refused")
+                return AcquireResult(False, "window", wait)
             for counter in self._rolling.get(category, ()):
-                # Not reserved: a concurrent admission can slip one past a full
-                # window here; the table's 5% margin absorbs that race.
                 counter.record()
             outcome = "paced" if paced else "ok"
             self._count(category, outcome)
