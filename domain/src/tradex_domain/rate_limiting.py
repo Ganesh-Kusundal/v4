@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from tradex_domain.utils import as_decimal
 from tradex_domain.value_objects import Price
@@ -116,6 +117,11 @@ class TokenBucketRateLimiter:
     def burst(self) -> int:
         return self._burst
 
+    @property
+    def in_cooldown(self) -> bool:
+        with self._lock:
+            return time.monotonic() < self._cooldown_until
+
     def _spaced(self, now: float) -> bool:
         return self._min_interval <= 0 or now - self._last_acquire >= self._min_interval
 
@@ -183,6 +189,23 @@ class RollingWindowCounter:
         self._timestamps: deque[float] = deque()
         self._lock = threading.Lock()
 
+    @property
+    def max_count(self) -> int:
+        return self._max_count
+
+    @property
+    def window_seconds(self) -> float:
+        return self._window
+
+    def retry_after(self) -> float:
+        """Seconds until the oldest record leaves the window; 0.0 under the limit."""
+        now = time.monotonic()
+        with self._lock:
+            self._prune(now)
+            if len(self._timestamps) < self._max_count:
+                return 0.0
+            return max(0.0, self._window - (now - self._timestamps[0]))
+
     def _prune(self, now: float) -> None:
         cutoff = now - self._window
         while self._timestamps and self._timestamps[0] <= cutoff:
@@ -207,12 +230,22 @@ class RollingWindowCounter:
             return len(self._timestamps)
 
 
+@dataclass(frozen=True, slots=True)
+class AcquireResult:
+    """Outcome of one ``acquire_detail`` call."""
+
+    admitted: bool
+    reason: str
+    retry_after: float
+
+
 class MultiBucketRateLimiter:
     """Manages multiple named rate-limit buckets backed by token-bucket limiters.
 
     Each bucket is configured via a :class:`RateLimitConfig`.  Optional
     *extra_windows* add rolling-window counters on top of the token bucket
-    for a given category.
+    for a given category.  A full window refuses the request at once unless
+    the category is in *pace_windows*, when the request waits for room.
     """
 
     def __init__(
@@ -220,6 +253,7 @@ class MultiBucketRateLimiter:
         default: RateLimitConfig,
         buckets: dict[str, RateLimitConfig] | None = None,
         extra_windows: dict[str, list[tuple[int, float]]] | None = None,
+        pace_windows: set[str] | None = None,
     ) -> None:
         self._default_cfg = default
         self._buckets: dict[str, TokenBucketRateLimiter] = {
@@ -230,6 +264,9 @@ class MultiBucketRateLimiter:
             name: [RollingWindowCounter(max_req, window_s) for max_req, window_s in windows]
             for name, windows in (extra_windows or {}).items()
         }
+        self._pace = frozenset(pace_windows or ())
+        self._counts: dict[tuple[str, str], int] = {}
+        self._count_lock = threading.Lock()
 
     def categories(self) -> list[str]:
         """Return the names of all configured buckets."""
@@ -239,18 +276,91 @@ class MultiBucketRateLimiter:
         """Return the limiter for *category*, creating a default one if needed."""
         return self._resolve(category)
 
-    def acquire(self, category: str, tokens: int = 1, timeout: float | None = None) -> bool:
+    def acquire_detail(
+        self,
+        category: str,
+        tokens: int = 1,
+        timeout: float | None = None,
+        max_window_wait: float | None = None,
+    ) -> AcquireResult:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        paced = False
+        while True:
+            wait = self._window_wait(category)
+            if wait > 0:
+                if category not in self._pace or wait > self._wait_budget(
+                    deadline, max_window_wait
+                ):
+                    self._count(category, "refused")
+                    return AcquireResult(False, "window", wait)
+                time.sleep(min(wait, 0.05))
+                paced = True
+                continue
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            bucket = self._resolve(category)
+            try:
+                bucket.acquire(tokens, timeout=remaining)
+            except TimeoutError:
+                self._count(category, "refused")
+                reason = "cooldown" if bucket.in_cooldown else "tokens"
+                return AcquireResult(False, reason, 0.0)
+            for counter in self._rolling.get(category, ()):
+                # Not reserved: a concurrent admission can slip one past a full
+                # window here; the table's 5% margin absorbs that race.
+                counter.record()
+            outcome = "paced" if paced else "ok"
+            self._count(category, outcome)
+            return AcquireResult(True, outcome, 0.0)
+
+    def acquire(
+        self,
+        category: str,
+        tokens: int = 1,
+        timeout: float | None = None,
+        max_window_wait: float | None = None,
+    ) -> bool:
         """Acquire *tokens* from *category*.  Returns ``True`` on success."""
-        rolling = self._rolling.get(category)
-        if rolling:
-            for counter in rolling:
-                if not counter.record():
-                    return False
-        try:
-            self._resolve(category).acquire(timeout=timeout)
-            return True
-        except TimeoutError:
-            return False
+        return self.acquire_detail(category, tokens, timeout, max_window_wait).admitted
+
+    def _window_wait(self, category: str) -> float:
+        return max(
+            (counter.retry_after() for counter in self._rolling.get(category, ())),
+            default=0.0,
+        )
+
+    def _wait_budget(self, deadline: float | None, max_window_wait: float | None) -> float:
+        if max_window_wait is not None:
+            return max_window_wait
+        if deadline is None:
+            return float("inf")
+        return max(0.0, deadline - time.monotonic())
+
+    def _count(self, category: str, outcome: str) -> None:
+        with self._count_lock:
+            key = (category, outcome)
+            self._counts[key] = self._counts.get(key, 0) + 1
+
+    def budget_snapshot(self) -> dict[str, dict[str, Any]]:
+        """Per-bucket admission counts and rolling-window usage."""
+        with self._count_lock:
+            counts = dict(self._counts)
+        out: dict[str, dict[str, Any]] = {}
+        for category in sorted(set(self._buckets) | set(self._rolling)):
+            out[category] = {
+                "admitted": counts.get((category, "ok"), 0),
+                "paced": counts.get((category, "paced"), 0),
+                "refused": counts.get((category, "refused"), 0),
+                "windows": [
+                    {
+                        "limit": counter.max_count,
+                        "window_seconds": counter.window_seconds,
+                        "used": counter.current_count,
+                        "retry_after": round(counter.retry_after(), 3),
+                    }
+                    for counter in self._rolling.get(category, ())
+                ],
+            }
+        return out
 
     def reduce_rate(self, category: str, factor: float) -> None:
         """Reduce the rate for *category* by *factor*."""
@@ -268,6 +378,26 @@ class MultiBucketRateLimiter:
         return bucket
 
 
+_REGISTRY: dict[str, MultiBucketRateLimiter] = {}
+_REGISTRY_LOCK = threading.Lock()
+
+
+def register_limiter(provider: str, limiter: MultiBucketRateLimiter) -> MultiBucketRateLimiter:
+    """Publish a provider's limiter so the gateway can report its budget."""
+    with _REGISTRY_LOCK:
+        _REGISTRY[provider.strip().lower()] = limiter
+    return limiter
+
+
+def registered_limiter(provider: str) -> MultiBucketRateLimiter | None:
+    return _REGISTRY.get((provider or "").strip().lower())
+
+
+def clear_registered_limiters() -> None:
+    with _REGISTRY_LOCK:
+        _REGISTRY.clear()
+
+
 def limiter_from_table(
     table: Mapping[str, Mapping[str, object]],
 ) -> MultiBucketRateLimiter:
@@ -280,6 +410,7 @@ def limiter_from_table(
     """
     buckets: dict[str, RateLimitConfig] = {}
     extra_windows: dict[str, list[tuple[int, float]]] = {}
+    pace: set[str] = set()
     for name, row in table.items():
         if not isinstance(row, Mapping):
             continue
@@ -296,14 +427,18 @@ def limiter_from_table(
             extra_windows[name] = [
                 (int(max_req), float(window_s)) for max_req, window_s in raw_windows
             ]
+        if row.get("pace_windows"):
+            pace.add(name)
     return MultiBucketRateLimiter(
         default=RateLimitConfig(),
         buckets=buckets,
         extra_windows=extra_windows if extra_windows else None,
+        pace_windows=pace,
     )
 
 
 __all__ = [
+    "AcquireResult",
     "MultiBucketRateLimiter",
     "RateLimitConfig",
     "RollingWindowCounter",
@@ -311,7 +446,10 @@ __all__ = [
     "as_decimal",
     "as_price",
     "bucket_for_path",
+    "clear_registered_limiters",
     "limiter_from_table",
+    "register_limiter",
+    "registered_limiter",
 ]
 
 

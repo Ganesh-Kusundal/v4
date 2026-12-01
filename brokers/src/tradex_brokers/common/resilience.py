@@ -39,7 +39,6 @@ from __future__ import annotations
 import enum
 import json
 import logging
-import random
 import threading
 import time
 import urllib.error
@@ -56,6 +55,7 @@ from tradex_domain.rate_limiting import (
     TokenBucketRateLimiter,
     bucket_for_path,
     limiter_from_table,
+    register_limiter,
 )
 
 from tradex_brokers.common.retry_config import HTTP_RETRY_CONFIG
@@ -178,7 +178,9 @@ def _env_overrides(provider: str) -> dict[str, dict[str, object]]:
 
 def limiter_for_provider(provider: str) -> MultiBucketRateLimiter:
     """Build the provider-tuned limiter (dhan/upstox/paper)."""
-    return limiter_from_table(table_for_provider(provider))
+    limiter = limiter_from_table(table_for_provider(provider))
+    register_limiter(provider, limiter)
+    return limiter
 
 
 
@@ -776,6 +778,7 @@ __all__ = [
     "bucket_for_path",
     "limiter_for_provider",
     "limiter_from_table",
+    "register_limiter",
     "retryable",
     "table_for_provider",
 ]
