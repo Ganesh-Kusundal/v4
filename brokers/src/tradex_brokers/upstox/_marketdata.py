@@ -24,10 +24,23 @@ from tradex_brokers.common.provider_common import (
     as_price,
     parse_date,
     provider_key,
+    require_success,
     unwrap_data,
 )
 
 _UPSTOX_MAX_BATCH_SIZE = 500
+
+
+def _validated(body: object) -> object:
+    """Reject failure bodies before parsing (never fabricate a zero quote).
+
+    Upstox answers a rate-limited or WAF-blocked read with a 429/403 JSON body,
+    which the row parsers would otherwise turn into ``Quote(ltp=0)`` — a
+    success on the health surface and a zero price on the wire.
+    """
+    if isinstance(body, dict):
+        require_success(body)
+    return body
 
 
 # ponytail: timeframe mappings single-sourced from domain/timeframe.py
@@ -158,7 +171,7 @@ class MarketDataMixin(Protocol):
                 "/market-quote/quotes",
                 cache_read=True,
                 params={"instrument_key": ",".join(chunk)})
-            raw = unwrap_data(body)
+            raw = unwrap_data(_validated(body))
             if not isinstance(raw, dict):
                 continue
             for row in raw.values():
@@ -180,7 +193,7 @@ class MarketDataMixin(Protocol):
         body = self._request(
             "GET", "/market-quote/ohlc", cache_read=True,
             params={"instrument_key": ",".join(keys), "interval": interval})
-        raw = unwrap_data(body)
+        raw = unwrap_data(_validated(body))
         result: dict[InstrumentId, OHLC] = {}
         if not isinstance(raw, dict):
             return result
@@ -209,7 +222,7 @@ class MarketDataMixin(Protocol):
         body = self._request(
             "GET", "/market-quote/quotes", host="v3", cache_read=True,
             params={"instrument_key": key})
-        row = self._market_row(unwrap_data(body), key)
+        row = self._market_row(unwrap_data(_validated(body)), key)
         return self._quote_from_row(instrument, row)
 
     def depth(self: UptoxFacade, instrument: Instrument) -> Depth:
@@ -219,7 +232,7 @@ class MarketDataMixin(Protocol):
         key = provider_key(self._registry, instrument.instrument_id)
         body = self._request(
             "GET", "/market-quote/quotes", cache_read=True, params={"instrument_key": key})
-        row = self._market_row(unwrap_data(body), key)
+        row = self._market_row(unwrap_data(_validated(body)), key)
         depth_data = (
             row.get("depth", {})
             if isinstance(row, dict) and isinstance(row.get("depth"), dict)

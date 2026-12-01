@@ -375,7 +375,10 @@ def test_table_defaults_match_broker_standards() -> None:
     assert dhan["orders"]["extra_windows"] == (
         (250, 60.0), (1000, 3600.0), (7000, 86400.0)
     )
-    assert dhan["quotes"]["rate_per_second"] == 1.0
+    # Dhan data APIs are documented at 1/s. Quotes keep a 20% margin for the
+    # same jitter reason as historical, with min_interval enforcing the spacing.
+    assert dhan["quotes"]["rate_per_second"] == 0.8
+    assert dhan["quotes"]["min_interval"] == 1.25
     # Dhan historical: documented cap is 5/s. We configure 4/s on purpose —
     # a 20% margin so timing jitter never lands 6 reqs in a rolling 1s window.
     # cooldown 1s matches the 429 body ("retry after 1 second"); it is global
@@ -390,6 +393,10 @@ def test_table_defaults_match_broker_standards() -> None:
     assert upstox["orders"]["extra_windows"] == ((500, 60.0), (2000, 1800.0))
     assert upstox["historical"]["rate_per_second"] == 50.0
     assert upstox["option_chain"]["rate_per_second"] == 50.0
+    # Market quotes: 50/s, 500/min, 2000/30min, and a request over ANY window
+    # is rejected — so the per-minute and 30-minute caps are enforced locally.
+    assert upstox["quotes"]["rate_per_second"] == 8.0
+    assert upstox["quotes"]["extra_windows"] == ((475, 60.0), (1900, 1800.0))
 
 
 def test_env_override_tunes_bucket(monkeypatch) -> None:
@@ -403,9 +410,26 @@ def test_env_override_tunes_bucket(monkeypatch) -> None:
 
 
 def test_malformed_env_override_is_ignored(monkeypatch) -> None:
+    from tradex_brokers.common.rate_table import DHAN_RATE_TABLE
+
     monkeypatch.setenv("DHAN_RATE_QUOTES", "garbage")
     dhan = table_for_provider("dhan")
-    assert dhan["quotes"]["rate_per_second"] == 1.0
+    assert dhan["quotes"]["rate_per_second"] == DHAN_RATE_TABLE["quotes"]["rate_per_second"]
+
+
+def test_quotes_buckets_stay_inside_the_documented_windows() -> None:
+    # Upstox documents market quotes at 50/s, 500/min, 2,000/30min; a request
+    # over ANY window is rejected, so all three live in the table.
+    upstox = table_for_provider("upstox")["quotes"]
+    assert upstox["rate_per_second"] <= 50.0
+    windows = {window: cap for cap, window in upstox["extra_windows"]}
+    assert windows[60.0] <= 500
+    assert windows[1800.0] <= 2000
+    # Dhan documents 1 request/second for data APIs; the bucket keeps a margin
+    # so jitter cannot land two requests in one rolling second.
+    dhan = table_for_provider("dhan")["quotes"]
+    assert dhan["rate_per_second"] < 1.0
+    assert dhan["min_interval"] >= 1.0
 
 
 def test_multibucket_respects_categories() -> None:

@@ -18,7 +18,7 @@ from tradex_domain.enums import (
     ProductType,
     Timeframe,
 )
-from tradex_domain.errors import CapabilityNotSupportedError
+from tradex_domain.errors import AuthenticationError, CapabilityNotSupportedError, RateLimitError
 from tradex_domain.execution import Order, OrderRequest, Position
 from tradex_domain.instruments import Equity, Index, Instrument, Option
 from tradex_domain.market import Depth, HistoricalSeries, Quote
@@ -561,6 +561,43 @@ class TestMarketData:
         quote = client.get_quote(_equity())
         assert quote.ltp.value == Decimal("2500")
         assert quote.prev_close.value == Decimal("2490.5")
+
+    def test_get_quote_raises_on_rate_limit_instead_of_zero_quote(self):
+        # A 429 body has no rows; parsing it silently yields Price(0), which the
+        # router would record as a success while the bucket cools down.
+        response = {
+            "status": "error",
+            "errors": [{"errorCode": "UDAPI10005", "message": "Too many requests"}],
+            "_http_status": 429,
+        }
+        client, _, _ = _make_client([response])
+        with pytest.raises(RateLimitError):
+            client.get_quote(_equity())
+
+    def test_get_quote_raises_on_waf_block_body(self):
+        # Cloudflare 1010 comes back as 403 with a non-API body; it must not
+        # become a zero-priced quote either.
+        response = {
+            "title": "Error 1010: Access denied",
+            "status": 403,
+            "error_name": "browser_signature_banned",
+            "_http_status": 403,
+        }
+        client, _, _ = _make_client([response])
+        with pytest.raises(AuthenticationError):
+            client.get_quote(_equity())
+
+    def test_quote_batch_raises_on_rate_limit(self):
+        response = {"status": "error", "errors": [{"errorCode": "UDAPI10005"}], "_http_status": 429}
+        client, _, _ = _make_client([response])
+        with pytest.raises(RateLimitError):
+            client.quote_batch([_equity()])
+
+    def test_depth_raises_on_rate_limit(self):
+        response = {"status": "error", "errors": [{"errorCode": "UDAPI10005"}], "_http_status": 429}
+        client, _, _ = _make_client([response])
+        with pytest.raises(RateLimitError):
+            client.depth(_equity())
 
     def test_depth(self):
         key = "NSE_EQ|INE002A01018"

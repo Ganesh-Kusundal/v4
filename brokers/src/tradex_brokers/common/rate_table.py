@@ -21,9 +21,13 @@ DHAN_RATE_TABLE: RateTable = {
         "extra_windows": ((250, 60.0), (1000, 3600.0), (7000, 86400.0)),
     },
     "quotes": {
-        "rate_per_second": 1.0,
+        # DhanHQ data APIs are documented at 1 request/second. Running the
+        # bucket AT that limit means jitter lands two requests in one rolling
+        # second and earns a 429 (same trap the historical row documents), so
+        # the rate keeps a 20% margin and min_interval enforces the spacing.
+        "rate_per_second": 0.8,
         "capacity": 2,
-        "min_interval": 1.0,
+        "min_interval": 1.25,
         "cooldown_seconds": 130.0,
     },
     "historical": {
@@ -81,10 +85,19 @@ UPSTOX_RATE_TABLE: RateTable = {
         "extra_windows": ((500, 60.0), (2000, 1800.0)),
     },
     "quotes": {
-        "rate_per_second": 25.0,
-        "capacity": 50,
-        "min_interval": 0.04,
+        # Upstox documents market quotes at 50 req/s, 500/min and 2,000 per
+        # 30 minutes (upstox.com/developer/api-documentation/rate-limiting).
+        # The per-second cap is never the binding one: 2,000/30min is ~1.1/s
+        # sustained, so a 25/s local bucket let the gateway breach the account
+        # window and collect 429s (offending requests with no local trace).
+        # A request that exceeds ANY window is rejected, so all three are
+        # enforced here with an ~5% margin; extra_windows fail fast like the
+        # historical row's.
+        "rate_per_second": 8.0,
+        "capacity": 8,
+        "min_interval": 0.125,
         "cooldown_seconds": 60.0,
+        "extra_windows": ((475, 60.0), (1900, 1800.0)),
     },
     "historical": {
         # Upstox documented limit (upstox.com/developer/api-documentation/rate-limiting):
