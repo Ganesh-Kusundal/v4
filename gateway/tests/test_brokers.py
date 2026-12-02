@@ -52,3 +52,29 @@ def test_runtime_reports_its_registered_limiter_budget():
     assert runtime.budget()["quotes"]["admitted"] == 1
     assert BrokerRuntime("dhan", FakeBroker("dhan")).budget() is None
     clear_registered_limiters()
+
+
+def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
+    from types import SimpleNamespace
+
+    from tradex_gateway import brokers as gateway_brokers
+
+    seen = {}
+
+    class _Session:
+        broker = object()
+
+    def fake_boot(config, **kwargs):
+        seen.update(kwargs)
+        return _Session()
+
+    monkeypatch.setattr("tradex_runtime.startup.boot", fake_boot)
+    monkeypatch.setattr(
+        gateway_brokers,
+        "_session_config",
+        lambda name: SimpleNamespace(feed_instruments=None),
+    )
+
+    assert gateway_brokers._boot_session("dhan") is not None
+    assert seen["cold_start_feed"] is False
+    assert seen["wire_strategies"] is False

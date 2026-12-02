@@ -313,6 +313,7 @@ def boot(
     broker: Any | None = None,
     wire_strategies: bool = True,
     feed_instruments: Sequence[Instrument] | None = None,
+    cold_start_feed: bool = True,
     validation_report_store: Any = None,
     reconciliation_monitor: Any = None,
     reconciliation_monitor_factory: Any = None,
@@ -338,6 +339,14 @@ def boot(
         empty tape in live mode refuses the boot rather than serving a session
         that rejects every order. Offline modes ignore it entirely: they
         construct no feed.
+    cold_start_feed : bool
+        Whether a live boot must cold start the feed and prove tape continuity
+        before the session starts (AC-20). ``True`` for every session that can
+        submit orders. ``False`` is for data-only sessions (the gateway owns
+        its own subscriptions and never trades): the feed is left unstarted and
+        the boot no longer depends on intraday datalake history. Refused when
+        ``live_orders_enabled`` is true — a session that can trade never gets
+        the gate waived.
     validation_report_store :
         A :class:`~tradex_execution.validation_report_store.ValidationReportStore`
         (or any object with the same read surface) to expose as
@@ -457,6 +466,11 @@ def boot(
     assert_runtime_secret_permissions(cfg.runtime_dir)
     if ctx.is_live and not cfg.persistence.path:
         raise ValueError("live mode requires persistence path")
+    if not cold_start_feed and cfg.live_orders_enabled:
+        raise ValueError(
+            "cold_start_feed=False leaves the tape unproven; a session that can "
+            "submit live orders must keep the cold-start continuity gate on"
+        )
 
     # 1. Create broker. Live brokers bind a real transport via the standard
     # interface (build_broker_from_env); paper/backtest/replay construct the
@@ -552,6 +566,7 @@ def boot(
                 fill_source=fill_source, metrics=metrics, guard=guard,
                 fee_calculator=fee_calculator,
                 event_store=event_store, feed_instruments=feed_instruments,
+                cold_start_feed=cold_start_feed,
                 validation_report_store=validation_report_store,
                 reconciliation_monitor=reconciliation_monitor,
                 reconciliation_monitor_factory=reconciliation_monitor_factory,
@@ -573,6 +588,7 @@ def boot(
             fill_source=fill_source, metrics=metrics, guard=guard,
             fee_calculator=fee_calculator,
             event_store=event_store, feed_instruments=feed_instruments,
+            cold_start_feed=cold_start_feed,
             validation_report_store=validation_report_store,
             reconciliation_monitor=reconciliation_monitor,
             reconciliation_monitor_factory=reconciliation_monitor_factory,
@@ -638,6 +654,7 @@ def _boot_tail(
     fee_calculator: FeeCalculator | None,
     event_store: Any = None,
     feed_instruments: Sequence[Instrument] | None = None,
+    cold_start_feed: bool = True,
     validation_report_store: Any = None,
     reconciliation_monitor: Any = None,
     reconciliation_monitor_factory: Any = None,
@@ -1362,31 +1379,35 @@ def _boot_tail(
         session.add_stop_hook(_close_tape_recorder, phase="after")
 
     if not reconcile_tripped:
-        # 9b. Cold start the market feed (Flow D step 5, AC-20): start the
-        # feed, reach READY, or refuse to start. The feed is constructed and
-        # wired to the fail-closed recovery coordinator in step 8, but nothing
-        # called ``MarketFeed.start()`` — the coordinator only ever ran on a
-        # socket reconnect — so the supervisor sat at RESYNCHRONIZING for the
-        # life of the session and every live order was refused with
-        # ``feed_not_ready``. The cold start is the one moment the feed proves
-        # itself, and this is the one place that can demand it: it runs BEFORE
-        # ``session.start()`` so the session is never READY over a feed that
-        # has not proven itself, and it raises rather than warns, so a failed
-        # proof is a boot that did not happen. It is skipped when there is no
-        # feed (paper/backtest/replay construct none) and when reconciliation
-        # above already refused, because there is nothing left to trade.
-        #
-        # The tape is the operator's to name and ``AppConfig`` resolves it from
-        # ``$TRADEX_FEED_INSTRUMENTS`` on every construction, so the
-        # unattended paths (``TradingSession.live()``, ``quick_start_live.py``,
-        # the CLI) trade as soon as the variable is set. The keyword is the
-        # override, and an explicit empty sequence stays empty rather than
-        # falling back to the environment — a caller that means "no tape" gets
-        # the refusal below, not a surprise.
-        named_tape = (
-            cfg.feed_instruments if feed_instruments is None else feed_instruments
-        )
-        _cold_start_feed(session, market_feed, named_tape)
+        if cold_start_feed:
+            # 9b. Cold start the market feed (Flow D step 5, AC-20): start the
+            # feed, reach READY, or refuse to start. The feed is constructed and
+            # wired to the fail-closed recovery coordinator in step 8, but nothing
+            # called ``MarketFeed.start()`` — the coordinator only ever ran on a
+            # socket reconnect — so the supervisor sat at RESYNCHRONIZING for the
+            # life of the session and every live order was refused with
+            # ``feed_not_ready``. The cold start is the one moment the feed proves
+            # itself, and this is the one place that can demand it: it runs BEFORE
+            # ``session.start()`` so the session is never READY over a feed that
+            # has not proven itself, and it raises rather than warns, so a failed
+            # proof is a boot that did not happen. It is skipped when there is no
+            # feed (paper/backtest/replay construct none), when reconciliation
+            # above already refused, and for a data-only session booted with
+            # ``cold_start_feed=False``: the gateway owns its own subscriptions and
+            # must not need intraday datalake history merely to own the broker.
+            # ``boot`` refuses that flag when live orders are enabled.
+            #
+            # The tape is the operator's to name and ``AppConfig`` resolves it from
+            # ``$TRADEX_FEED_INSTRUMENTS`` on every construction, so the
+            # unattended paths (``TradingSession.live()``, ``quick_start_live.py``,
+            # the CLI) trade as soon as the variable is set. The keyword is the
+            # override, and an explicit empty sequence stays empty rather than
+            # falling back to the environment — a caller that means "no tape" gets
+            # the refusal below, not a surprise.
+            named_tape = (
+                cfg.feed_instruments if feed_instruments is None else feed_instruments
+            )
+            _cold_start_feed(session, market_feed, named_tape)
 
         # 10. Start session, then the refresh daemon (started last so nothing
         # after it can strand it).

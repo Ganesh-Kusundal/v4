@@ -207,15 +207,13 @@ def _session_config(name: str):
 
 def _boot_session(name: str):
     """Boot one live trading session; the session owns broker mapping/token."""
-    from tradex_config.schema import parse_feed_instruments
     from tradex_runtime.startup import boot
 
     config = _session_config(name)
-    # Live boot refuses an empty tape (AC-20). The session feed is unused by
-    # the gateway (LiveHub owns subscriptions), so a minimal default tape
-    # satisfies the gate when the operator named none.
-    tape = config.feed_instruments or parse_feed_instruments("IDX:NIFTY")
-    return boot(config, wire_strategies=False, feed_instruments=tape)
+    # The gateway is data-only (LiveHub owns subscriptions), so this session
+    # must not demand a provable trading tape: that gate made serving quotes
+    # depend on intraday datalake history for a tape nobody reads.
+    return boot(config, wire_strategies=False, cold_start_feed=False)
 
 
 def build_runtimes(
