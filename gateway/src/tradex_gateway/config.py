@@ -72,6 +72,7 @@ class GatewayConfig:
     primary_chain: str = "dhan"
     rest_rate_per_second: float = 20.0
     rest_burst: int = 40
+    rest_per_minute: int = 600
     max_subscriptions: int = 1000
     stale_after_seconds: float = 15.0
     broker_workers: int = 8
@@ -106,6 +107,7 @@ class GatewayConfig:
             primary_chain=primary_chain,
             rest_rate_per_second=_as_float(source.get("GATEWAY_REST_RATE_PER_SECOND"), 20.0),
             rest_burst=_as_int(source.get("GATEWAY_REST_BURST"), 40),
+            rest_per_minute=_as_int(source.get("GATEWAY_REST_PER_MINUTE"), 600),
             max_subscriptions=_as_int(source.get("GATEWAY_MAX_SUBSCRIPTIONS"), 1000),
             stale_after_seconds=_as_float(source.get("GATEWAY_STALE_AFTER_SECONDS"), 15.0),
             broker_workers=_as_int(source.get("GATEWAY_BROKER_WORKERS"), 8),
@@ -129,6 +131,8 @@ class GatewayConfig:
             raise ValueError("GATEWAY_REST_RATE_PER_SECOND must be > 0")
         if self.rest_burst <= 0:
             raise ValueError("GATEWAY_REST_BURST must be > 0")
+        if self.rest_per_minute < 0:
+            raise ValueError("GATEWAY_REST_PER_MINUTE must be >= 0")
         if self.max_subscriptions <= 0:
             raise ValueError("GATEWAY_MAX_SUBSCRIPTIONS must be > 0")
         if self.stale_after_seconds <= 0:

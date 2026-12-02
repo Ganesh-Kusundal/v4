@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from tradex_gateway.auth import TokenBucket, check_api_key, identity_for
+from tradex_gateway.auth import SlidingWindow, TokenBucket, check_api_key, identity_for
 from tradex_gateway.brokers import BrokerRuntime, build_runtimes
 from tradex_gateway.config import FundamentalsConfig, GatewayConfig, load_local_env
 from tradex_gateway.directory import InstrumentDirectory
@@ -124,6 +124,10 @@ def create_app(
     app.state.batch_executor = None
     app.state.metrics = _Metrics()
     app.state.limiter = TokenBucket(cfg.rest_rate_per_second, cfg.rest_burst)
+    if cfg.rest_per_minute > 0:
+        app.state.minute_limiter = SlidingWindow(cfg.rest_per_minute)
+    else:
+        app.state.minute_limiter = None
     app.state.run = partial(_run, app.state)
 
     @app.middleware("http")
@@ -140,7 +144,9 @@ def create_app(
             # Scrapes are authenticated but never consume consumer quota.
             return await call_next(request)
         identity = identity_for(
-            provided, request.client.host if request.client is not None else None
+            provided,
+            request.client.host if request.client is not None else None,
+            request.headers.get("x-client-id"),
         )
         allowed, retry_after = app.state.limiter.consume(identity)
         if not allowed:
@@ -149,6 +155,14 @@ def create_app(
                     "consumer rate limit exceeded", retry_after=round(retry_after, 2)
                 )
             )
+        if app.state.minute_limiter is not None:
+            allowed, retry_after = app.state.minute_limiter.consume(identity)
+            if not allowed:
+                return _json(
+                    ConsumerRateLimited(
+                        "consumer rate limit exceeded", retry_after=round(retry_after, 2)
+                    )
+                )
         app.state.metrics.inc("http_requests_total")
         return await call_next(request)
 

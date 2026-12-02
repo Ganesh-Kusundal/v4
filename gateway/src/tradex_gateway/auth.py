@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -60,5 +61,44 @@ class TokenBucket:
         return False, missing / self.rate if self.rate > 0 else 1.0
 
 
-def identity_for(api_key: str | None, host: str | None) -> str:
-    return f"key:{api_key}" if api_key else f"ip:{host or 'unknown'}"
+_CLIENT_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def identity_for(api_key: str | None, host: str | None, client_id: str | None = None) -> str:
+    if api_key:
+        return f"key:{api_key}"
+    if client_id and _CLIENT_ID.match(client_id):
+        return f"client:{client_id}"
+    return f"ip:{host or 'unknown'}"
+
+
+class SlidingWindow:
+    """Per-key cap on requests inside a sliding window."""
+
+    def __init__(
+        self,
+        max_requests: int,
+        window_seconds: float = 60.0,
+        max_keys: int = 10_000,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._max_requests = max_requests
+        self._window = window_seconds
+        self._max_keys = max_keys
+        self._clock = clock
+        self._stamps: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def consume(self, key: str) -> tuple[bool, float]:
+        now = float(self._clock())
+        with self._lock:
+            stamps = self._stamps.setdefault(key, deque())
+            self._stamps.move_to_end(key)
+            while stamps and stamps[0] <= now - self._window:
+                stamps.popleft()
+            if len(stamps) >= self._max_requests:
+                return False, max(0.0, stamps[0] + self._window - now)
+            stamps.append(now)
+            if len(self._stamps) > self._max_keys:
+                self._stamps.popitem(last=False)
+            return True, 0.0

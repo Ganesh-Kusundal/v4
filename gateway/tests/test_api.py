@@ -604,3 +604,15 @@ def test_metrics_and_health_expose_the_outbound_budget():
             assert upstox_row["budget"]["quotes"]["admitted"] == 1
     finally:
         clear_registered_limiters()
+
+
+def test_client_id_header_gives_each_caller_its_own_per_minute_cap():
+    app, _, _ = _app(rest_per_minute=3)
+    with TestClient(app) as client:
+        url = "/v1/quote/IDX:NIFTY"
+        for _ in range(3):
+            assert client.get(url, headers={"X-Client-Id": "renkosup"}).status_code == 200
+        limited = client.get(url, headers={"X-Client-Id": "renkosup"})
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "consumer_rate_limited"
+        assert client.get(url, headers={"X-Client-Id": "scalper"}).status_code == 200

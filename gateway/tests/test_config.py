@@ -119,3 +119,12 @@ def test_validate_rejects_a_negative_snapshot_budget():
         except ValueError:
             continue
         raise AssertionError(f"validate() accepted a negative {field_name}")
+
+
+def test_rest_per_minute_reads_env_and_rejects_negative():
+    assert GatewayConfig.from_env({"GATEWAY_REST_PER_MINUTE": "120"}).rest_per_minute == 120
+    try:
+        GatewayConfig(rest_per_minute=-5).validate()
+    except ValueError:
+        return
+    raise AssertionError("validate() accepted a negative rest_per_minute")
