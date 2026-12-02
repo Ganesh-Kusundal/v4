@@ -204,7 +204,7 @@ Defaults (all configurable):
 | Capability | Primary | Fallback | Reason |
 |---|---|---|---|
 | live quotes/depth | Dhan | Upstox | 1000-instrument cap, 20-level depth socket |
-| REST quotes | Upstox | Dhan | 25/s vs Dhan 1/s |
+| REST quotes | Upstox | Dhan | snapshots (1s TTL) fed by the stream; REST refills are paced inside Upstox 475/min + 1,900/30min, Dhan 0.8/s |
 | history | Upstox | Dhan | 50/s vs Dhan 4/s |
 | option chain | Dhan | Upstox | all-expiry list; Upstox requires expiry |
 
@@ -287,10 +287,15 @@ API key and at least one configured broker.
 
 Envelope: `{"error":{"code","message","broker","retryable","retry_after"}}`.
 
+Quote payloads carry `source` (`rest` or `stream`) and `stale` (false unless
+the caller sent `allow_stale=true` and the broker budget was spent, when
+`age_seconds` is also present). `budget_exhausted` means the gateway's own
+request budget for every broker is spent; no broker was benched.
+
 Codes: `unauthorized` 401, `forbidden` 403, `instrument_not_found` 404,
 `invalid_request` 400, `unsupported_timeframe` 422,
 `capability_not_supported` 422, `consumer_rate_limited` 429,
-`broker_rate_limited` 503, `broker_unavailable` 503, `no_healthy_broker` 503,
+`broker_rate_limited` 503, `budget_exhausted` 429, `broker_unavailable` 503, `no_healthy_broker` 503,
 `feed_unavailable` 503, `internal_error` 500.
 
 `/metrics` (Prometheus text): request counts/latency by endpoint and broker,

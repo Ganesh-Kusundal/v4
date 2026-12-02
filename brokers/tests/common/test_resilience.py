@@ -402,6 +402,8 @@ def test_table_defaults_match_broker_standards() -> None:
     # is rejected — so the per-minute and 30-minute caps are enforced locally.
     assert upstox["quotes"]["rate_per_second"] == 8.0
     assert upstox["quotes"]["extra_windows"] == ((475, 60.0), (1900, 1800.0))
+    assert upstox["quotes"]["pace_windows"] is True
+    assert upstox["orders"].get("pace_windows") is None
 
 
 def test_env_override_tunes_bucket(monkeypatch) -> None:

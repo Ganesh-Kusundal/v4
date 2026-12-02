@@ -91,22 +91,22 @@ UPSTOX_RATE_TABLE: RateTable = {
         # sustained, so a 25/s local bucket let the gateway breach the account
         # window and collect 429s (offending requests with no local trace).
         # A request that exceeds ANY window is rejected, so all three are
-        # enforced here with an ~5% margin; extra_windows fail fast like the
-        # historical row's.
+        # enforced here with an ~5% margin. A full window paces the request
+        # for up to 2s before refusing, so a short burst is absorbed.
         "rate_per_second": 8.0,
         "capacity": 8,
         "min_interval": 0.125,
         "cooldown_seconds": 60.0,
         "extra_windows": ((475, 60.0), (1900, 1800.0)),
+        "pace_windows": True,
     },
     "historical": {
         # Upstox documented limit (upstox.com/developer/api-documentation/rate-limiting):
         # Historical Candles = 50 req/s, 500/min, 2000/30min. The per-second cap
         # is NOT the binding one for a bulk sync — 500/min (8.3/s) is. capacity
         # 80 -> 50 to match the documented per-second burst (80 exceeded it).
-        # ponytail: the 500/min + 2000/30min caps are NOT enforced here —
-        # extra_windows fails fast (returns False) instead of throttling, so a
-        # long Upstox backfill must self-pace or gain window-aware retry first.
+        # The 500/min + 2000/30min caps are not enforced here; a row that adds
+        # them must also set pace_windows or its backfill fails fast.
         "rate_per_second": 50.0,
         "capacity": 50,
         "min_interval": 0.02,
