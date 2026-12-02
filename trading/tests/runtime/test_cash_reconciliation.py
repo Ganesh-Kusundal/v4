@@ -142,3 +142,91 @@ def test_unreadable_funds_do_not_fake_drift() -> None:
         "an unreadable balance was reported as drift rather than unknown"
     )
     assert tripped is False
+
+
+def _broker_that_connects(cash: Decimal) -> MagicMock:
+    """A broker whose funds are unreachable until ``connect()`` runs.
+
+    Real adapters behave this way: ``get_account`` needs the authenticated
+    session that ``connect()`` establishes, so a funds read before connect
+    fails exactly like the live boot that left cash unanchored.
+    """
+    broker = _broker(cash)
+    connected = {"value": False}
+
+    def account():
+        if not connected["value"]:
+            raise RuntimeError("broker not connected")
+        return Account(
+            account_id=AccountId("acct-1"), balance=Money(amount=cash),
+        )
+
+    def connect():
+        connected["value"] = True
+
+    broker.get_account.side_effect = account
+    broker.connect.side_effect = connect
+    return broker
+
+
+def test_cold_boot_anchors_cash_after_the_broker_is_connected(
+    named_tape, monkeypatch, tmp_path,
+) -> None:
+    """The cold-boot seed must read funds from a connected broker.
+
+    Reading before ``connect()`` makes every live boot seed nothing, report
+    cash as unknown (0), and then trip ``startup_reconciliation_drift`` on
+    the funds the post-connect reconciliation can read perfectly well.
+    """
+    from tradex_runtime import startup as sm
+
+    monkeypatch.setattr(
+        "tradex_runtime.live.build_broker_from_env",
+        lambda *a, **k: _broker_that_connects(Decimal("900000")),
+    )
+    session = sm.boot(_cfg(tmp_path))
+    try:
+        assert session.engine.cash_snapshot().cash == Decimal("900000"), (
+            "cold boot read funds before connect(); cash stayed unknown"
+        )
+    finally:
+        session.stop()
+
+
+def test_retained_reconciliation_result_includes_cash_drift() -> None:
+    """The safety surface must retain the drift that actually halted it.
+
+    ``session.record_reconciliation`` feeds the operator-visible result; if it
+    runs before the cash comparison, a session halted for a funds imbalance
+    reports that it reconciled and found nothing.
+    """
+    from tradex_execution.reconciliation import ReconciliationEngine
+    from tradex_runtime.startup import _run_startup_reconciliation
+
+    engine = MagicMock()
+    engine.kill_switch = False
+    engine.reconcile.return_value = []
+    engine._reconciler = ReconciliationEngine()
+    engine.cash_snapshot.return_value = type(
+        "S", (), {"cash": Decimal("1000"), "total_fees": Decimal("0")},
+    )()
+    broker = _broker(Decimal("900"))
+    broker.get_positions.return_value = []
+
+    class _FreezingSession:
+        """Mimics ``SessionImpl.record_reconciliation``: copies to a tuple."""
+
+        def __init__(self) -> None:
+            self.recorded: tuple[object, ...] | None = None
+
+        def record_reconciliation(self, drifts) -> None:
+            self.recorded = tuple(drifts or ())
+
+    session = _FreezingSession()
+
+    _run_startup_reconciliation(broker, engine, session)
+
+    assert session.recorded is not None
+    assert any(getattr(item, "kind", None) == "funds" for item in session.recorded), (
+        "the retained result omitted the funds drift that halted the session"
+    )

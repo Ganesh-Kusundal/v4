@@ -755,19 +755,12 @@ def _boot_tail(
     # notional cannot be covered is denied, and an unavailable balance denies
     # too (fail closed) rather than skipping the gate. Backtest/replay own
     # their own CashLedger and bypass this gate.
-    opening_cash: Decimal | None = None
     if cfg.mode in (Mode.PAPER, Mode.LIVE):
         provider = cfg.risk.cash_provider or (
             lambda: _broker_available_cash(broker)
         )
         risk_manager.bind_cash_provider(provider)
         risk_manager.fail_closed_cash = True
-        # Seed the engine's ledger from the same source, but only as a cold-boot
-        # opening balance. This runs AFTER event recovery (see below) so a
-        # restart does not anchor again on top of the balance it just folded:
-        # the log is authoritative, and re-anchoring would grow it and make the
-        # next fold double-count the fills.
-        opening_cash = provider()
     engine.kill_switch = cfg.kill_switch_default
 
     # H7: pipeline errors must not be silent. The engine publishes
@@ -792,23 +785,6 @@ def _boot_tail(
     # injected above) — do not also bus-subscribe or classic events double-append.
     if event_store is not None:
         _recover_oms_from_events(event_store, engine.cache, engine)
-
-    # Cold boot only. The log is authoritative: when recovery already restored
-    # a balance, that value wins over the broker figure (which may be sampled at
-    # a different instant), and re-anchoring would duplicate the opening
-    # balance. A log that already holds FILLS is never anchored from broker
-    # funds either — that balance is net of those fills, so replaying them
-    # again would double-count the history. Cash stays unknown instead, and the
-    # fail-closed gate keeps denying until an operator records an anchor.
-    if opening_cash is not None and engine.cash_anchor_missing:
-        if engine.cache.all_orders():
-            log.error(
-                "Event log holds fills but no opening balance; refusing to "
-                "anchor from broker funds. Cash remains unknown and BUYs are "
-                "denied until an operator records a CashAccountInitialized."
-            )
-        else:
-            engine.restore_cash(opening_cash, re_anchor=True)
 
     # 6d. Strategy engine — register every auto-discovered extension strategy
     # so user strategies (strategy/extensions) run without touching core.
@@ -1042,6 +1018,29 @@ def _boot_tail(
             raise RuntimeError(
                 "live broker failed wire authentication probe (verify_connection)"
             )
+
+    # 7a. Cold-boot cash seed. Runs after connect() because the funds call needs
+    # the authenticated session: before connect the venue read fails, the seed
+    # silently skips, and the post-connect reconciliation compares venue funds
+    # against an unknown balance and trips startup_reconciliation_drift on every
+    # boot. Cold boot only — the log is authoritative: when recovery already
+    # restored a balance, that value wins over the broker figure (which may be
+    # sampled at a different instant), and re-anchoring would duplicate the
+    # opening balance. A log that already holds FILLS is never anchored from
+    # broker funds either — that balance is net of those fills, so replaying
+    # them again would double-count the history. Cash stays unknown instead, and
+    # the fail-closed gate keeps denying until an operator records an anchor.
+    if cfg.mode in (Mode.PAPER, Mode.LIVE):
+        opening_cash = provider()
+        if opening_cash is not None and engine.cash_anchor_missing:
+            if engine.cache.all_orders():
+                log.error(
+                    "Event log holds fills but no opening balance; refusing to "
+                    "anchor from broker funds. Cash remains unknown and BUYs are "
+                    "denied until an operator records a CashAccountInitialized."
+                )
+            else:
+                engine.restore_cash(opening_cash, re_anchor=True)
 
     # 7b. Bind the order/portfolio stream backend (live brokers only) so
     # callers using session.bus for OrderPlaced/OrderCancelled/OrderModified
@@ -1682,17 +1681,17 @@ def _run_startup_reconciliation(broker: Any, engine: Any, session: Any = None) -
     drifts = engine.reconcile(
         broker_orders=book, broker_positions=broker_positions,
     )
-    # AC-17 / lane 2e: retain the outcome before the early return below, so a
-    # session that HALTED is not left claiming it has never checked. ``None``
-    # on the session is reserved for "never reconciled"; an empty tuple is
-    # "reconciled, found nothing", and the safety surface keeps them apart.
-    if session is not None and hasattr(session, "record_reconciliation"):
-        session.record_reconciliation(drifts)
 
     # Cash is part of the book: a deposit, withdrawal, or charge at the venue
     # changes what the account can afford, and nothing else in the log records
     # it. Drift here means the local balance is a number we cannot trust.
     drifts.extend(_reconcile_cash(broker, engine))
+    # AC-17 / lane 2e: retain the complete outcome — orders, positions AND
+    # cash — so a session halted for a funds imbalance never reports that it
+    # reconciled and found nothing. ``None`` on the session is reserved for
+    # "never reconciled"; an empty tuple is "reconciled, found nothing".
+    if session is not None and hasattr(session, "record_reconciliation"):
+        session.record_reconciliation(drifts)
     if book is not None:
         for row in book:
             current = engine.cache.get_order(row.order_id.value)
