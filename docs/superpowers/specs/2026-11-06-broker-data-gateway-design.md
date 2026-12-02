@@ -119,7 +119,7 @@ does not mean the broker knows the instrument.
 | `GET /v1/instruments/resolve?q=&asset_class=` | — | same candidates, best match first |
 | `GET /v1/history/{instrument_id}?timeframe=1m&from=&to=&source=auto\|datalake\|broker&broker=auto\|dhan\|upstox&fill_gaps=false` | ISO-8601 `from`/`to` | `{instrument, timeframe, source, broker, bars:[{t,o,h,l,c,v,oi?}], coverage:{requested, returned, complete}, degraded, cached}` |
 | `POST /v1/history/batch` | `{requests:[{instrument_id, timeframe, from, to}], fill_gaps?}` ≤ 200 | per-item result or `{error}` |
-| `GET /v1/quote/{instrument_id}` | — | `{instrument, ltp, bid, ask, volume, oi, prev_close, ohlc, ts, broker}` |
+| `GET /v1/quote/{instrument_id}?allow_stale=false` | — | `{instrument, ltp, bid, ask, volume, oi, prev_close, ohlc, ts, broker, source, stale, age_seconds?}` |
 | `POST /v1/quotes` | `{instruments:[...]}` ≤ 500 | `{quotes:{id:…}, errors:{id:…}}` |
 | `GET /v1/depth/{instrument_id}?levels=5\|20\|30` | — | `{instrument, requested_levels, delivered_levels, bids, asks, ts, broker, source, degraded}` |
 | `GET /v1/option-chain/{underlying}?expiry=YYYY-MM-DD&live=true` | — | `{underlying, expiry, expiries:[...], strikes:[{strike, ce:{…}, pe:{…}}], broker, cached}` |
@@ -151,6 +151,14 @@ Semantics:
   `ParallelHistoryFetcher` per group (one broker per fetcher, by construction).
 - REST quotes use `broker.quote_batch` / `ltp_batch` (never per-instrument
   loops when the broker supports batching).
+- Quote payloads are additive: `source` is `rest` or `stream` and `stale` is
+  false unless the snapshot was served stale. `GET /v1/quote/{instrument_id}`
+  accepts `allow_stale=true`, which serves the last snapshot (up to
+  `GATEWAY_STALE_IF_ERROR_SECONDS`, default 30) with `stale=true` and
+  `age_seconds` instead of failing with `429 budget_exhausted` when the local
+  budget is spent. `POST /v1/quotes` carries `source`/`stale` per quote but has
+  no `allow_stale`. WebSocket `op: quote` frames do **not** carry
+  `source`/`stale`.
 - Depth: broker REST exposes 5 levels. For `levels > 5`, serve the latest
   book from the live depth cache when a depth subscription is active;
   otherwise return 5 levels with `degraded=true`. Never silently claim more
@@ -245,15 +253,27 @@ Two layers:
 1. **Broker-native** (unchanged, per process): token bucket + min interval +
    rolling windows + cooldown + circuit breaker + retries inside each adapter.
 2. **Gateway admission**:
-   - per API key (and per client IP when no key) token bucket for REST
-     (`GATEWAY_REST_RATE_PER_SECOND`, default 20; burst 40); `429` with
-     `Retry-After`;
+   - per identity (the API key when configured, else a validated
+     `X-Client-Id` header matching `[A-Za-z0-9_.-]{1,64}`, else the client
+     IP) a token bucket for REST (`GATEWAY_REST_RATE_PER_SECOND`, default
+     20; burst 40); `429` with `Retry-After`;
+   - after that bucket, a per-identity sliding-window cap of
+     `GATEWAY_REST_PER_MINUTE` requests (default 600; `0` disables), also
+     answered `429` with `Retry-After`;
    - bounded per-broker worker pool (`GATEWAY_BROKER_WORKERS`, default 8);
      sync broker calls run via `asyncio.to_thread` on a sized limiter;
    - single-flight for identical history/chain/quote-batch keys;
-   - short-window cache reuse for quotes (250 ms) and chains (10 s);
+   - a 1 s quote snapshot store (`GATEWAY_QUOTE_TTL_SECONDS`) fed by REST
+     reads and the live stream; `allow_stale=true` may serve it for up to
+     `GATEWAY_STALE_IF_ERROR_SECONDS` (default 30) on a spent local budget,
+     and option chains are cached for 10 s;
    - history: closed ranges cached for the session; today's range 5 s;
    - option expiry lists: 300 s.
+
+   Identity precedence puts the API key first, so with `GATEWAY_API_KEY`
+   configured every caller sharing that key shares one cap: per-caller
+   fairness requires per-caller keys (or anonymous loopback mode plus the
+   `X-Client-Id` header).
 
 Single process only: startup refuses `workers > 1`. Two processes would hold
 independent broker limiters and multiply the vendor quota.
@@ -276,6 +296,9 @@ when present):
 | `GATEWAY_PRIMARY_CHAIN` | `dhan` | option-chain primary |
 | `GATEWAY_REST_RATE_PER_SECOND` | `20` | consumer REST rate |
 | `GATEWAY_REST_BURST` | `40` | consumer REST burst |
+| `GATEWAY_REST_PER_MINUTE` | `600` | per-identity sliding-window cap; `0` disables |
+| `GATEWAY_QUOTE_TTL_SECONDS` | `1.0` | quote snapshot fresh TTL; `>= 0` |
+| `GATEWAY_STALE_IF_ERROR_SECONDS` | `30.0` | max stale quote age on `allow_stale`; `>= 0` |
 | `GATEWAY_MAX_SUBSCRIPTIONS` | `1000` | WS instrument cap per client |
 | `GATEWAY_STALE_AFTER_SECONDS` | `15` | live feed staleness threshold |
 | `GATEWAY_MASTER_CACHE_DIR` | runtime default | master cache directory |

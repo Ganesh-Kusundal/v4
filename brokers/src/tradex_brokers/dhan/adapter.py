@@ -19,6 +19,7 @@ from tradex_domain.capabilities import require_capability
 from tradex_domain.enums import OrderSide, OrderType, ProductType
 from tradex_domain.errors import (
     BrokerUnavailableError,
+    BudgetExhaustedError,
     ConnectionTimeoutError,
     RateLimitError,
 )
@@ -198,7 +199,8 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             BrokerUnavailableError,
             ConnectionTimeoutError,
             RateLimitError,
-        ) as exc:  # transport-level only — never mask auth/validation failures
+            BudgetExhaustedError,
+        ) as exc:  # transport/local refusal only — never mask auth/validation failures
             # REST chain unavailable (e.g. unsupported expiry) — serve the
             # master-derived chain when the master carries the strikes.
             if allow_master_fallback:

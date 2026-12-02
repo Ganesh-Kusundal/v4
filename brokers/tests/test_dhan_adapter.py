@@ -19,6 +19,7 @@ from tradex_domain.enums import (
 )
 from tradex_domain.errors import (
     BrokerUnavailableError,
+    BudgetExhaustedError,
     CapabilityNotSupportedError,
     OrderRejectedError,
 )
@@ -538,6 +539,30 @@ class TestMarketDataDelegation:
         ]
         broker.load_instruments(rows)
         transport.get_option_chain.side_effect = BrokerUnavailableError("provider down")
+        chain = broker.get_option_chain(Equity.of("NFO", "NIFTY"))
+        assert len(chain.expiries()) == 1
+        assert len(chain.expiries()[0].pairs) == 1
+        transport.get_option_chain.assert_called_once()
+
+    def test_get_option_chain_master_fallback_when_budget_is_spent(self):
+        """A local budget refusal is a REST failure too: serve the master chain."""
+        broker, transport = _make_broker()
+        rows = [
+            {
+                "symbol": "NIFTY-24Oct2026-26000-CE", "exchange": "NFO", "key": "NFO:1",
+                "asset_class": "OTHER", "instrument_type": "OPTIDX", "right": "CE",
+                "expiry": "2026-10-24", "strike": "26000", "underlying": "NIFTY",
+            },
+            {
+                "symbol": "NIFTY-24Oct2026-26000-PE", "exchange": "NFO", "key": "NFO:2",
+                "asset_class": "OTHER", "instrument_type": "OPTIDX", "right": "PE",
+                "expiry": "2026-10-24", "strike": "26000", "underlying": "NIFTY",
+            },
+        ]
+        broker.load_instruments(rows)
+        transport.get_option_chain.side_effect = BudgetExhaustedError(
+            "budget", retry_after=1.0
+        )
         chain = broker.get_option_chain(Equity.of("NFO", "NIFTY"))
         assert len(chain.expiries()) == 1
         assert len(chain.expiries()[0].pairs) == 1

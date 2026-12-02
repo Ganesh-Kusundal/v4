@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from fastapi.testclient import TestClient
 from gateway_support import FakeBroker, gateway_config, index, make_candle, make_quote
-from tradex_domain.errors import CapabilityNotSupportedError
+from tradex_domain.errors import BudgetExhaustedError, CapabilityNotSupportedError
 from tradex_domain.instruments import Future, Option
 from tradex_domain.market import HistoricalSeries
 from tradex_domain.value_objects import Price
@@ -616,3 +616,42 @@ def test_client_id_header_gives_each_caller_its_own_per_minute_cap():
         assert limited.status_code == 429
         assert limited.json()["error"]["code"] == "consumer_rate_limited"
         assert client.get(url, headers={"X-Client-Id": "scalper"}).status_code == 200
+
+
+def _spend_quote_budget(*brokers, retry_after: float = 7.0) -> None:
+    """Point each broker's ``get_quote`` at a stand-in that raises the local refusal."""
+
+    def refuse(instrument):
+        raise BudgetExhaustedError("budget", retry_after=retry_after)
+
+    for broker in brokers:
+        broker.get_quote = refuse
+
+
+def test_spent_quote_budget_is_429_budget_exhausted_on_the_route():
+    app, dhan, upstox = _app()
+    _spend_quote_budget(dhan, upstox)
+    with TestClient(app) as client:
+        response = client.get("/v1/quote/IDX:NIFTY")
+    assert response.status_code == 429, response.text
+    error = response.json()["error"]
+    assert error["code"] == "budget_exhausted"
+    assert error["retryable"] is True
+    assert response.headers.get("Retry-After") is not None
+
+
+def test_allow_stale_serves_the_snapshot_on_the_route():
+    app, dhan, upstox = _app(quote_ttl_seconds=0.0, stale_if_error_seconds=30.0)
+    with TestClient(app) as client:
+        first = client.get("/v1/quote/IDX:NIFTY")
+        assert first.status_code == 200, first.text
+        assert first.json()["source"] == "rest"
+        assert first.json()["stale"] is False
+
+        _spend_quote_budget(dhan, upstox)
+        assert client.get("/v1/quote/IDX:NIFTY").status_code == 429
+        served = client.get("/v1/quote/IDX:NIFTY", params={"allow_stale": "true"})
+        assert served.status_code == 200, served.text
+        body = served.json()
+        assert body["stale"] is True
+        assert "age_seconds" in body
