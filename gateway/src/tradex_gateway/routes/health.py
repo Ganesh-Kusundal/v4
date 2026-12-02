@@ -32,6 +32,7 @@ async def health(request: Request) -> dict[str, Any]:
                 "available": runtime.available,
                 "error": runtime.error,
                 "health": runtime.health.snapshot(),
+                "budget": runtime.budget(),
             }
             for name, runtime in runtimes_now.items()
         ],
@@ -51,6 +52,7 @@ async def brokers(request: Request) -> dict[str, Any]:
                 "error": runtime.error,
                 "capabilities": _caps(runtime),
                 "health": runtime.health.snapshot(),
+                "budget": runtime.budget(),
             }
             for name, runtime in runtimes_now.items()
         ],

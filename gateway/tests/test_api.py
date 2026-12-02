@@ -578,3 +578,29 @@ def test_news_route_rejects_out_of_range_page_size():
             resp = client.get("/v1/news", params={"instruments": "NSE:TCS", "page_size": size})
             assert resp.status_code == 400
             assert resp.json()["error"]["code"] == "invalid_request"
+
+
+def test_metrics_and_health_expose_the_outbound_budget():
+    from tradex_domain.rate_limiting import (
+        MultiBucketRateLimiter,
+        RateLimitConfig,
+        clear_registered_limiters,
+        register_limiter,
+    )
+
+    clear_registered_limiters()
+    cfg = RateLimitConfig(rate_per_second=1000.0, capacity=1000)
+    limiter = register_limiter(
+        "upstox", MultiBucketRateLimiter(default=cfg, buckets={"quotes": cfg})
+    )
+    limiter.acquire("quotes")
+    app, _, _ = _app()
+    try:
+        with TestClient(app) as client:
+            text = client.get("/metrics").text
+            assert "tradex_gateway_budget_upstox_quotes_admitted_total 1" in text
+            brokers = client.get("/v1/health").json()["brokers"]
+            upstox_row = next(row for row in brokers if row["name"] == "upstox")
+            assert upstox_row["budget"]["quotes"]["admitted"] == 1
+    finally:
+        clear_registered_limiters()

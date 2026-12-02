@@ -10,6 +10,7 @@ from typing import Any
 
 from tradex_brokers.common.instruments import instrument_from_id
 from tradex_domain.instruments import Instrument
+from tradex_domain.rate_limiting import registered_limiter
 from tradex_domain.value_objects import InstrumentId
 
 from tradex_gateway.config import GatewayConfig
@@ -173,6 +174,11 @@ class BrokerRuntime:
             return bool(registry.meta(instrument_id))
         except Exception:  # noqa: BLE001 - registry metadata is best effort
             return False
+
+    def budget(self) -> dict[str, Any] | None:
+        """Request-budget state of this broker's outbound limiter, if registered."""
+        limiter = registered_limiter(self.name)
+        return None if limiter is None else limiter.budget_snapshot()
 
     def close(self) -> None:
         if self._session is not None:

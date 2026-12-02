@@ -32,3 +32,23 @@ def test_session_config_forces_order_operations_off(monkeypatch):
 
     monkeypatch.setenv("TRADEX_LIVE_ORDERS_ENABLED", "true")
     assert _session_config("dhan").live_orders_enabled is False
+
+
+def test_runtime_reports_its_registered_limiter_budget():
+    from tradex_domain.rate_limiting import (
+        MultiBucketRateLimiter,
+        RateLimitConfig,
+        clear_registered_limiters,
+        register_limiter,
+    )
+
+    clear_registered_limiters()
+    cfg = RateLimitConfig(rate_per_second=1000.0, capacity=1000)
+    limiter = register_limiter(
+        "upstox", MultiBucketRateLimiter(default=cfg, buckets={"quotes": cfg})
+    )
+    limiter.acquire("quotes")
+    runtime = BrokerRuntime("upstox", FakeBroker("upstox"))
+    assert runtime.budget()["quotes"]["admitted"] == 1
+    assert BrokerRuntime("dhan", FakeBroker("dhan")).budget() is None
+    clear_registered_limiters()

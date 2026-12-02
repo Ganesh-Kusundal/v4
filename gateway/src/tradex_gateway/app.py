@@ -47,16 +47,25 @@ log = logging.getLogger(__name__)
 class _Metrics:
     def __init__(self) -> None:
         self._counts: dict[str, int] = {}
+        self._values: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def inc(self, name: str, amount: int = 1) -> None:
         with self._lock:
             self._counts[name] = self._counts.get(name, 0) + amount
 
+    def set(self, name: str, value: float) -> None:
+        with self._lock:
+            self._values[name] = value
+
     def render(self) -> str:
         with self._lock:
             rows = [
-                f"tradex_gateway_{name} {value}" for name, value in sorted(self._counts.items())
+                f"tradex_gateway_{name} {value}"
+                for name, value in (
+                    *sorted(self._counts.items()),
+                    *sorted(self._values.items()),
+                )
             ]
         return "\n".join(rows) + "\n"
 
