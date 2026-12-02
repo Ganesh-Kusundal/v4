@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Protocol
 
 from tradex_domain.enums import Timeframe
-from tradex_domain.errors import CapabilityNotSupportedError, SDKError
+from tradex_domain.errors import CapabilityNotSupportedError
 from tradex_domain.instruments import Instrument, Option
 from tradex_domain.market import OHLC, Candle, Depth, HistoricalSeries, Quote
 from tradex_domain.options import Expiry, OptionChain, OptionPair
@@ -122,7 +122,7 @@ class MarketDataMixin(Protocol):
         key = provider_key(self._registry, instrument.instrument_id)
         body = self._request(
             "GET", "/market-quote/ltp", host="v3", cache_read=True, params={"instrument_key": key})
-        row = self._market_row(unwrap_data(body), key)
+        row = self._market_row(unwrap_data(_validated(body)), key)
         return (
             as_price(row.get("last_price", row.get("ltp")))
             if isinstance(row, dict)
@@ -140,7 +140,7 @@ class MarketDataMixin(Protocol):
             body = self._request(
                 "GET", "/market-quote/ltp", host="v3", cache_read=True,
                 params={"instrument_key": ",".join(chunk)})
-            raw = unwrap_data(body)
+            raw = unwrap_data(_validated(body))
             if not isinstance(raw, dict):
                 continue
             for row in raw.values():
@@ -251,11 +251,7 @@ class MarketDataMixin(Protocol):
         end: datetime) -> HistoricalSeries:
         """Fetch and parse v3 candle rows into a ``HistoricalSeries``."""
         body = self._request("GET", path, host="v3", cache_read=True)
-        if isinstance(body, dict) and body.get("status") == "error":
-            errors = body.get("errors", [])
-            msg = errors[0].get("message", "unknown") if errors else "unknown"
-            raise SDKError(f"{label} failed: {msg}")
-        raw = unwrap_data(body)
+        raw = unwrap_data(_validated(body))
         rows = raw.get("candles", []) if isinstance(raw, dict) else []
         value = timeframe.value if isinstance(timeframe, Timeframe) else str(timeframe)
         target = _target_timeframe(value)
@@ -459,7 +455,7 @@ class MarketDataMixin(Protocol):
         if page_size is not None:
             params["page_size"] = page_size
         body = self._request("GET", "/news", cache_read=True, params=params)
-        rows = unwrap_data(body)
+        rows = unwrap_data(_validated(body))
         # Real v2 shape: ``data = {instrument_key: [news_item, ...]}``.
         # The unwrapped payload is therefore a dict of key -> item arrays;
         # flatten the arrays into one list. A bare list is accepted too.

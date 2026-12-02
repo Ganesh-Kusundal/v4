@@ -497,6 +497,12 @@ class TestMarketData:
         price = client.ltp(_equity())
         assert price.value == Decimal("2500.5")
 
+    def test_ltp_raises_on_rate_limit(self):
+        response = {"status": "error", "errors": [{"errorCode": "UDAPI10005"}], "_http_status": 429}
+        client, _, _ = _make_client([response])
+        with pytest.raises(RateLimitError):
+            client.ltp(_equity())
+
     # Upstox V3 /market-quote/quotes is the only version carrying a previous
     # session close; its ``data`` is keyed by "<EXCHANGE>:<SYMBOL>" (not the
     # registry instrument_key) and the row carries ``instrument_token``.
@@ -629,6 +635,12 @@ class TestMarketData:
         assert iid in result
         assert result[iid].value == Decimal("2500")
 
+    def test_ltp_batch_raises_on_rate_limit(self):
+        response = {"status": "error", "errors": [{"errorCode": "UDAPI10005"}], "_http_status": 429}
+        client, _, _ = _make_client([response])
+        with pytest.raises(RateLimitError):
+            client.ltp_batch([_equity()])
+
     def test_ltp_batch_empty(self):
         client, _, _ = _make_client()
         result = client.ltp_batch([])
@@ -668,6 +680,14 @@ class TestMarketData:
         series = client.history(_equity(), Timeframe.D1, start, end)
         assert isinstance(series, HistoricalSeries)
         assert len(series.candles) == 2
+
+    def test_history_raises_on_rate_limit(self):
+        response = {"status": "error", "errors": [{"errorCode": "UDAPI10005"}], "_http_status": 429}
+        client, _, _ = _make_client([response])
+        start = datetime(2026, 8, 1, tzinfo=UTC)
+        end = datetime(2026, 8, 5, tzinfo=UTC)
+        with pytest.raises(RateLimitError):
+            client.history(_equity(), Timeframe.D1, start, end)
 
     def test_history_merges_today_from_intraday_for_multi_day_range(self):
         now = datetime.now(UTC)
@@ -749,6 +769,12 @@ class TestNewsExtras:
         result = client.get_news("instrument_keys", instrument_keys=["NSE_EQ|INE002A01018"])
         assert len(result) == 1
         assert result[0]["heading"] == "Market update"
+
+    def test_get_news_raises_on_rate_limit(self):
+        response = {"status": "error", "errors": [{"errorCode": "UDAPI10005"}], "_http_status": 429}
+        client, _, _ = _make_client([response])
+        with pytest.raises(RateLimitError):
+            client.get_news("instrument_keys", instrument_keys=["NSE_EQ|INE002A01018"])
 
     def test_get_news_keeps_instrument_key(self):
         response = {"data": {
