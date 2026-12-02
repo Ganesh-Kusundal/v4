@@ -203,6 +203,7 @@ class LiveHub:
         *,
         clock: Callable[[], float] = time.monotonic,
         on_event: Callable[[str], None] | None = None,
+        quote_sink: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._config = config
         self._router = router
@@ -210,6 +211,7 @@ class LiveHub:
         self._runtimes = dict(runtimes)
         self._clock = clock
         self._event = on_event or (lambda _name: None)
+        self._quote_sink = quote_sink or (lambda _payload: None)
         self._clients: dict[str, _Client] = {}
         self._active: str | None = None
         self._feed: _BrokerFeed | None = None
@@ -355,16 +357,15 @@ class LiveHub:
                     received_at=datetime.now(UTC),
                 )
             clients = list(self._clients.values())
+        payload = quote_payload(quote, broker_name)
+        self._quote_sink(payload)
         bar_timeframes: set[str] = set()
         for client in clients:
             subscription = client.subscriptions.get(instrument_id)
             if subscription is None:
                 continue
             if subscription.mode in {"quote", "option_greeks"}:
-                self._send(
-                    client,
-                    {"op": "quote", **quote_payload(quote, broker_name)},
-                )
+                self._send(client, {"op": "quote", **payload})
             elif subscription.mode == "bars":
                 bar_timeframes.add(subscription.timeframe)
         if bar_timeframes and quote.ltp is not None:

@@ -102,3 +102,20 @@ def test_request_timeout_default_and_validation():
         assert "GATEWAY_REQUEST_TIMEOUT" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("validate() accepted request_timeout=0")
+
+
+def test_from_env_reads_the_quote_snapshot_budget():
+    config = GatewayConfig.from_env(
+        {"GATEWAY_QUOTE_TTL_SECONDS": "0.5", "GATEWAY_STALE_IF_ERROR_SECONDS": "10"}
+    )
+    assert config.quote_ttl_seconds == 0.5
+    assert config.stale_if_error_seconds == 10.0
+
+
+def test_validate_rejects_a_negative_snapshot_budget():
+    for field_name in ("quote_ttl_seconds", "stale_if_error_seconds"):
+        try:
+            GatewayConfig(**{field_name: -1}).validate()
+        except ValueError:
+            continue
+        raise AssertionError(f"validate() accepted a negative {field_name}")

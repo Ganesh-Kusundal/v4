@@ -21,6 +21,7 @@ from tradex_gateway.history import to_epoch_ms
 from tradex_gateway.live import LiveHub
 from tradex_gateway.market import CachedDepth
 from tradex_gateway.router import MarketDataRouter
+from tradex_gateway.snapshots import QuoteSnapshots
 
 
 async def _drain(queue: asyncio.Queue) -> list[dict]:
@@ -465,5 +466,35 @@ def test_dropped_frames_are_reported_on_the_frame_that_replaced_them():
         await asyncio.sleep(0)
         assert "dropped" not in queue.get_nowait()
         assert client.dropped == 0
+
+    asyncio.run(scenario())
+
+
+def test_stream_tick_lands_in_the_quote_snapshots():
+    async def scenario() -> None:
+        dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+        runtimes = {
+            "dhan": BrokerRuntime("dhan", dhan),
+            "upstox": BrokerRuntime("upstox", upstox),
+        }
+        config = gateway_config()
+        directory = InstrumentDirectory(runtimes)
+        snapshots = QuoteSnapshots(ttl=1.0, max_stale=30.0)
+        hub = LiveHub(
+            config,
+            MarketDataRouter(config, runtimes),
+            directory,
+            runtimes,
+            quote_sink=lambda payload: snapshots.put(payload, source="stream"),
+        )
+        loop = asyncio.get_running_loop()
+        hub.add_client("c1", loop, asyncio.Queue(), asyncio.Queue())
+        hub.subscribe("c1", ["NSE:RELIANCE"], "quote", 5)
+        hub._publish_quote(make_quote(equity()), "dhan")
+        stored = snapshots.fresh("NSE:RELIANCE")
+        assert stored["source"] == "stream"
+        assert stored["stale"] is False
+        assert stored["ltp"] == float(make_quote(equity()).ltp.value)
+        hub.stop()
 
     asyncio.run(scenario())

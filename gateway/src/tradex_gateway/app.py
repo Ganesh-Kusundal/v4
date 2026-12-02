@@ -39,6 +39,7 @@ from tradex_gateway.routes import (
     stream,
 )
 from tradex_gateway.routes.deps import _run
+from tradex_gateway.snapshots import QuoteSnapshots
 
 log = logging.getLogger(__name__)
 
@@ -201,8 +202,16 @@ def _wire(app: FastAPI) -> None:
     cfg: GatewayConfig = app.state.config
     directory = InstrumentDirectory(runtimes)
     router = MarketDataRouter(cfg, runtimes, on_event=app.state.metrics.inc)
-    quotes = QuoteService(directory, router, cfg.quote_fallback_cap)
-    hub = LiveHub(cfg, router, directory, runtimes, on_event=app.state.metrics.inc)
+    snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
+    quotes = QuoteService(directory, router, cfg.quote_fallback_cap, snapshots=snapshots)
+    hub = LiveHub(
+        cfg,
+        router,
+        directory,
+        runtimes,
+        on_event=app.state.metrics.inc,
+        quote_sink=lambda payload: snapshots.put(payload, source="stream"),
+    )
     app.state.directory = directory
     app.state.router = router
     # The batch path gets the dedicated pool, not app.state.executor: batch()

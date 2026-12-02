@@ -12,8 +12,15 @@ router = APIRouter()
 
 
 @router.get("/v1/quote/{instrument_id}")
-async def quote(request: Request, instrument_id: str, broker: str | None = None) -> dict[str, Any]:
-    return await request.app.state.run(request.app.state.quotes.quote, instrument_id, broker)
+async def quote(
+    request: Request,
+    instrument_id: str,
+    broker: str | None = None,
+    allow_stale: bool = False,
+) -> dict[str, Any]:
+    return await request.app.state.run(
+        request.app.state.quotes.quote, instrument_id, broker, allow_stale=allow_stale
+    )
 
 
 @router.post("/v1/quotes")

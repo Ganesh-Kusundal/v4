@@ -5,16 +5,24 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from gateway_support import FakeBroker, gateway_config, index, make_depth, make_quote
-from tradex_domain.errors import CapabilityNotSupportedError, RateLimitError
+from gateway_support import (
+    FakeBroker,
+    FakeClock,
+    gateway_config,
+    index,
+    make_depth,
+    make_quote,
+)
+from tradex_domain.errors import BudgetExhaustedError, CapabilityNotSupportedError, RateLimitError
 from tradex_domain.instruments import Future, Option
 from tradex_domain.value_objects import Price
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.errors import NoHealthyBroker
+from tradex_gateway.errors import BudgetExhausted, NoHealthyBroker
 from tradex_gateway.history import to_epoch_ms
 from tradex_gateway.market import CachedDepth, ChainService, DepthService, QuoteService
 from tradex_gateway.router import MarketDataRouter
+from tradex_gateway.snapshots import QuoteSnapshots
 
 
 def _setup(*brokers: FakeBroker):
@@ -324,3 +332,60 @@ def test_option_chain_and_futures_include_lot_size():
 
     futures = chain_service.futures("IDX:NIFTY")
     assert futures["futures"][0]["lot_size"] == 50
+
+
+def test_quote_within_ttl_is_served_from_the_snapshot():
+    upstox = FakeBroker("upstox")
+    directory, router = _setup(FakeBroker("dhan"), upstox)
+    clock = FakeClock()
+    quotes = QuoteService(
+        directory, router, snapshots=QuoteSnapshots(ttl=1.0, max_stale=30.0, clock=clock)
+    )
+    first = quotes.quote("IDX:NIFTY")
+    assert quotes.quote("IDX:NIFTY") is first
+    assert [call[0] for call in upstox.calls] == ["get_quote"]
+    clock.advance(1.5)
+    assert quotes.quote("IDX:NIFTY") is not first
+    assert [call[0] for call in upstox.calls] == ["get_quote", "get_quote"]
+
+
+def test_quote_snapshot_names_its_source_and_is_not_stale():
+    directory, router = _setup(FakeBroker("dhan"), FakeBroker("upstox"))
+    payload = QuoteService(directory, router).quote("IDX:NIFTY")
+    assert payload["source"] == "rest"
+    assert payload["stale"] is False
+
+
+def test_explicit_broker_bypasses_the_snapshot():
+    upstox = FakeBroker("upstox")
+    directory, router = _setup(FakeBroker("dhan"), upstox)
+    quotes = QuoteService(
+        directory, router, snapshots=QuoteSnapshots(ttl=60.0, max_stale=60.0)
+    )
+    quotes.quote("IDX:NIFTY")
+    quotes.quote("IDX:NIFTY", "upstox")
+    assert [call[0] for call in upstox.calls] == ["get_quote", "get_quote"]
+
+
+def test_stale_quote_is_served_only_on_request_when_budget_is_spent():
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+    directory, router = _setup(dhan, upstox)
+    clock = FakeClock()
+    quotes = QuoteService(
+        directory, router, snapshots=QuoteSnapshots(ttl=1.0, max_stale=30.0, clock=clock)
+    )
+    quotes.quote("IDX:NIFTY")
+    clock.advance(5.0)
+    # Both brokers must refuse, or the router would fail over to the healthy one.
+    for broker in (dhan, upstox):
+        broker.get_quote = _quote_recording_then_failing(
+            broker, BudgetExhaustedError("budget", retry_after=9.0)
+        )
+    with pytest.raises(BudgetExhausted):
+        quotes.quote("IDX:NIFTY")
+    stale = quotes.quote("IDX:NIFTY", allow_stale=True)
+    assert stale["stale"] is True
+    assert stale["age_seconds"] == 5.0
+    clock.advance(26.0)
+    with pytest.raises(BudgetExhausted):
+        quotes.quote("IDX:NIFTY", allow_stale=True)

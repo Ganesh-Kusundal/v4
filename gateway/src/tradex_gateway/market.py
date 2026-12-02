@@ -14,9 +14,10 @@ from tradex_domain.options import OptionChain
 
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.directory import InstrumentDirectory, ResolvedInstrument
-from tradex_gateway.errors import BadRequest, CapabilityUnsupported, GatewayError
+from tradex_gateway.errors import BadRequest, BudgetExhausted, CapabilityUnsupported, GatewayError
 from tradex_gateway.history import to_epoch_ms
 from tradex_gateway.router import MarketDataRouter
+from tradex_gateway.snapshots import QuoteSnapshots
 
 _QUOTE_BATCH = 500
 
@@ -142,19 +143,43 @@ class QuoteService:
         directory: InstrumentDirectory,
         router: MarketDataRouter,
         fallback_cap: int = 25,
+        *,
+        snapshots: QuoteSnapshots | None = None,
     ) -> None:
         self._directory = directory
         self._router = router
         self._fallback_cap = fallback_cap
+        self._snapshots = snapshots or QuoteSnapshots(ttl=0.0, max_stale=0.0)
+        self._flight = SingleFlight()
 
-    def quote(self, instrument_id: str, broker: str | None = None) -> dict[str, Any]:
+    def quote(
+        self, instrument_id: str, broker: str | None = None, *, allow_stale: bool = False
+    ) -> dict[str, Any]:
         resolved = self._directory.resolve(instrument_id)
-        quote, name = self._router.call(
-            "quotes",
-            lambda adapter: adapter.get_quote(resolved.instrument),
-            preferred=broker,
-        )
-        return quote_payload(quote, name)
+        key = str(resolved.instrument_id)
+        if broker is None:
+            cached = self._snapshots.fresh(key)
+            if cached is not None:
+                return cached
+        try:
+            with self._flight.lock(key):
+                if broker is None:
+                    cached = self._snapshots.fresh(key)
+                    if cached is not None:
+                        return cached
+                quote, name = self._router.call(
+                    "quotes",
+                    lambda adapter: adapter.get_quote(resolved.instrument),
+                    preferred=broker,
+                )
+                return self._snapshots.put(quote_payload(quote, name), source="rest")
+        except BudgetExhausted:
+            if not allow_stale or broker is not None:
+                raise
+            stale = self._snapshots.stale(key)
+            if stale is None:
+                raise
+            return stale
 
     def quotes(self, instrument_ids: list[str], broker: str | None = None) -> dict[str, Any]:
         resolved: list[ResolvedInstrument] = []
@@ -181,7 +206,7 @@ class QuoteService:
         quotes: dict[str, dict[str, Any]] = {}
         for quote in batch.values():
             key = str(quote.instrument.instrument_id)
-            quotes[key] = quote_payload(quote, name)
+            quotes[key] = self._snapshots.put(quote_payload(quote, name), source="rest")
         for item in resolved:
             if str(item.instrument_id) not in quotes:
                 errors[str(item.instrument_id)] = {
