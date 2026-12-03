@@ -63,6 +63,12 @@ RATE_LIMIT_RETRY_AFTER = 60.0
 #: that keeps running after the caller is gone. A refused symbol is not an
 #: outage: whatever was fetched stays in the 120 s news cache for the retry.
 NEWS_BUDGET_SECONDS = 15.0
+#: Plausible bounds for a news publish stamp, in epoch milliseconds. Yahoo documents
+#: ``providerPublishTime`` as seconds but serves milliseconds too, so the scale is
+#: inferred from the size of the value: at or above a year-5138 stamp it can only be
+#: milliseconds. Anything outside the window is dropped rather than guessed at.
+MILLIS_STAMP_FLOOR = 1e11
+PUBLISH_MS_CEILING = 4_102_444_800_000.0  # 2100-01-01
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -223,9 +229,19 @@ def _http_link(value: object) -> str | None:
 
 
 def _epoch_ms(value: object) -> int | None:
-    """Yahoo stamps news in epoch seconds; broker news rows use milliseconds."""
-    seconds = _finite(value)
-    return int(seconds * 1000) if seconds is not None and seconds > 0 else None
+    """Yahoo stamps news in epoch seconds; broker news rows use milliseconds.
+
+    Scaled only inside a plausible window: a stamp already in milliseconds would
+    otherwise ship a year-56,974 ``published_time`` that sorts first in the feed
+    and buries the real headlines, and an absurd one (``1e305``) raises
+    ``OverflowError`` -- not an ``SDKError``, so it escapes the retry loop and
+    becomes an unmapped 503 with a traceback instead of a dropped field.
+    """
+    stamp = _finite(value)
+    if stamp is None or stamp <= 0:
+        return None
+    millis = stamp if stamp >= MILLIS_STAMP_FLOOR else stamp * 1000
+    return int(millis) if millis <= PUBLISH_MS_CEILING else None
 
 
 def _news_count(page_size: int | None) -> int:

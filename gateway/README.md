@@ -97,7 +97,12 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   without a headline or without an http(s) link is dropped; a symbol with no stories
   answers `items: []`, not an error. `page_size` is articles per symbol (default 10,
   capped at 20 here while the route keeps the brokers' 50), answers are cached per
-  (symbol, page_size) for 120 s, and mixing `YH:` ids with broker ids is 400.
+  (symbol, page_size) for 120 s, and mixing `YH:` ids with broker ids is 400. A
+  `published_time` is null when the stamp cannot be read as a plausible date (Yahoo
+  serves some rows in seconds and some in milliseconds; a stamp already in ms is used
+  as-is, an implausible one is dropped). The one-call-per-symbol fan-out stops at a
+  15 s budget and answers 429 `budget_exhausted` rather than outrunning the request
+  deadline; symbols already fetched stay cached for the retry.
 - Yahoo is **exclusive**: it never fails over to a broker and a broker id never reaches
   it. Naming a broker that is not the instrument's source (`?broker=upstox` on a `YH:`
   id, or `?broker=yahoo` on an `NSE:` id) is 400 `invalid_request`, and the other

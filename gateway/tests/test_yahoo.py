@@ -1270,6 +1270,35 @@ def test_a_row_without_a_title_or_an_http_link_is_dropped(row: Any):
     ]
 
 
+def test_a_publish_stamp_is_scaled_only_inside_a_plausible_window():
+    """Yahoo stamps some search rows in seconds and others in milliseconds.
+
+    Scaling either blindly shipped a year-56,974 ``published_time`` that sorts
+    first, so one such row pushed the real headlines down the feed, and a float
+    too large to scale raised ``OverflowError`` inside the parse -- not an
+    ``SDKError``, so the router benched a healthy source for 5 s with a traceback
+    instead of dropping one display field.
+    """
+    rows = [
+        article(ident="seconds", link="https://finance.yahoo.com/a"),  # epoch seconds
+        article(ident="millis", link="https://finance.yahoo.com/b", when=1_733_290_000_000),
+        article(ident="absurd", link="https://finance.yahoo.com/c", when=1e306),
+        article(ident="far", link="https://finance.yahoo.com/d", when=5_000_000_000_000),
+    ]
+    wired = _wired(FakeYahooHTTP(search_body(*rows)))
+    items = wired.news.news([_AAPL])["items"]
+    # Only the two stamps inside the window survive, newest first; the rest read
+    # as undated and sort last, exactly as a row without a stamp does.
+    assert [item["id"] for item in items] == ["seconds", "millis", "absurd", "far"]
+    assert [item["published_time"] for item in items] == [
+        _MARKET_TIME * 1000,
+        1_733_290_000_000,
+        None,
+        None,
+    ]
+    assert wired.runtime.health.snapshot()["news"]["available"] is True  # nothing benched
+
+
 @pytest.mark.parametrize("rows", [[], None])
 def test_a_symbol_without_stories_answers_no_items_not_an_error(rows: Any):
     wired = _wired(FakeYahooHTTP({"query": "NOPE", "news": rows, "quotes": []}))
