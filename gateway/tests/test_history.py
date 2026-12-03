@@ -241,6 +241,41 @@ def test_the_declared_cap_splits_only_when_the_range_exceeds_it(
     assert len(windows) == expected_windows
 
 
+def test_a_window_wider_than_the_bound_is_clipped_for_every_source():
+    """A 25-year request is a clipped ten-year one: one chunk, not a fan-out.
+
+    The bound used to live only in the Yahoo adapter's truncation, so the service
+    handed the whole window to the chunker: ~7 chart calls for a daily source and
+    a reply over the 5000-bar cap.
+    """
+    end = datetime(2026, 11, 20, tzinfo=UTC)
+    start = end - timedelta(days=25 * 365)
+    windows: list[tuple[datetime, datetime]] = []
+    dhan = FakeBroker("dhan")
+    dhan.history_impl = _recording_history(windows)
+    service = _service(FakeWindowLoader(()), dhan, FakeBroker("upstox"))
+    result = service.history("IDX:NIFTY", "1d", start, end, source="broker", broker="dhan")
+    assert windows == [(end - timedelta(days=3650), end)]
+    assert result["coverage"]["returned"] <= 5000
+    assert datetime.fromisoformat(result["coverage"]["from"]) == end - timedelta(days=3650)
+
+
+def test_a_clipped_window_shares_one_cache_entry():
+    """The clipped window is what is cached, so an over-wide poll is one read."""
+    end = datetime(2026, 11, 20, tzinfo=UTC)
+    windows: list[tuple[datetime, datetime]] = []
+    dhan = FakeBroker("dhan")
+    dhan.history_impl = _recording_history(windows)
+    service = _service(FakeWindowLoader(()), dhan, FakeBroker("upstox"))
+    service.history(
+        "IDX:NIFTY", "1d", end - timedelta(days=25 * 365), end, source="broker", broker="dhan"
+    )
+    service.history(
+        "IDX:NIFTY", "1d", end - timedelta(days=12 * 365), end, source="broker", broker="dhan"
+    )
+    assert len(windows) == 1
+
+
 class _Completed:
     """Future double for a callable that already ran."""
 

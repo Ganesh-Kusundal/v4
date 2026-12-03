@@ -475,6 +475,18 @@ def test_history_accepts_a_ten_year_window_in_one_call():
     assert len(wired.http.calls) == 1
 
 
+def test_a_25_year_yahoo_window_costs_one_chart_call():
+    """The bound is enforced before the fan-out: no ~7-call chunking, no oversized reply."""
+    wired = _wired()
+    clipped = _END - timedelta(days=3650)
+    result = wired.history.history(_AAPL, "1d", _END - timedelta(days=25 * 365), _END)
+    assert len(wired.http.calls) == 1
+    assert len(result["bars"]) <= yahoo_module.MAX_BARS
+    assert datetime.fromisoformat(result["coverage"]["from"]) == clipped
+    params = dict(part.split("=", 1) for part in _urls(wired)[0].split("?", 1)[1].split("&"))
+    assert int(params["period1"]) == int(clipped.timestamp())  # the bound travels upstream too
+
+
 @pytest.mark.parametrize(
     "body",
     [

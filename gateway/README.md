@@ -86,7 +86,9 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
 - `GET /v1/quote/YH:<symbol>` and `POST /v1/quotes` carry the usual quote payload with
   `broker`/`source` = `yahoo`. `GET /v1/history/YH:<symbol>` is daily-only
   (`1d`; any intraday timeframe is 422 `unsupported_timeframe`), windowed to ten years
-  and capped at 5000 bars; the bar shape matches the broker path exactly.
+  and capped at 5000 bars; the bar shape matches the broker path exactly. The ten-year
+  window is enforced by the history service for every source: a wider request is
+  clipped to the newest ten years and `coverage.from` reports the window served.
 - `GET /v1/news?instruments=YH:<symbol>[,...]` answers from Yahoo's news search
   (one call per symbol) as `{"items": [...], "broker": "yahoo"}`. Items carry the
   broker news fields — `id`, `heading`, `article_link`, `publisher`, `published_time`

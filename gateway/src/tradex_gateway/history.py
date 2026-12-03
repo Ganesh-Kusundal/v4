@@ -24,6 +24,15 @@ from tradex_gateway.router import MarketDataRouter
 
 SOURCE_TTL_SECONDS = 600.0
 
+#: The longest window one history request may span, in days (ten years). It is
+#: enforced here, before the chunk fan-out, for every source: the adapter splits
+#: whatever it is given at its own cap (Dhan 90 days, Upstox 30 intraday, 3650
+#: daily), so an over-wide request used to fan into a dozen-plus upstream calls
+#: and return an unbounded payload. Ten years of daily bars is under the
+#: 5000-bar response cap the Yahoo source declares, which is what keeps a
+#: multi-decade ``YH:`` request to a single chart call.
+MAX_WINDOW_DAYS = 3650
+
 _RESAMPLE_FROM: dict[Timeframe, Timeframe] = {
     Timeframe.M30: Timeframe.M15,
     Timeframe.H1: Timeframe.M15,
@@ -42,6 +51,11 @@ def _to_utc(moment: datetime) -> datetime:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=IST_ZONE)
     return moment.astimezone(UTC)
+
+
+def _clip_start(start: datetime, end: datetime) -> datetime:
+    """The earliest window a single request may serve: *end* minus the bound."""
+    return max(start, end - timedelta(days=MAX_WINDOW_DAYS))
 
 
 # Clipped as UTC when naive, but serialized as IST by to_epoch_ms/_bar_dict.
@@ -91,6 +105,10 @@ class HistoryService:
         start_utc, end_utc = _to_utc(start), _to_utc(end)
         if end_utc <= start_utc:
             raise BadRequest("'to' must be later than 'from'")
+        # Clipped before the cache key, so a 25-year and a 12-year request share
+        # one answer for the window actually served, and ``coverage`` reports the
+        # window the caller got rather than the one it asked for.
+        start_utc = _clip_start(start_utc, end_utc)
         resolved = self._directory.resolve(instrument_id, capability="history")
         instrument = resolved.instrument
         broker = self._directory.route(resolved, broker)
@@ -370,6 +388,8 @@ def _windows(
 ) -> list[tuple[datetime, datetime]]:
     intraday = bool(TIMEFRAMES[tf.value]["intraday"])
     if not intraday:
+        # Deliberately ``MAX_WINDOW_DAYS``: the service clips every request to
+        # that window, so a daily or weekly request is one chunk, not a fan-out.
         cap_days = 3650
     elif isinstance(max_history_days, int) and max_history_days > 0:
         # Chunk at the cap the selected adapter declares for itself (Dhan 90d,
