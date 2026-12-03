@@ -8,6 +8,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -24,6 +25,7 @@ from tradex_gateway.history import HistoryService
 from tradex_gateway.live import LiveHub
 from tradex_gateway.market import ChainService, DepthService, QuoteService
 from tradex_gateway.news import NewsService
+from tradex_gateway.portfolio import PortfolioService
 from tradex_gateway.router import MarketDataRouter
 from tradex_gateway.routes import (
     chains,
@@ -35,11 +37,13 @@ from tradex_gateway.routes import (
     instruments,
     metrics,
     news,
+    portfolio,
     quotes,
     stream,
 )
 from tradex_gateway.routes.deps import _run
 from tradex_gateway.snapshots import QuoteSnapshots
+from tradex_gateway.yahoo import YahooConfig, build_yahoo_runtime
 
 log = logging.getLogger(__name__)
 
@@ -215,6 +219,7 @@ def create_app(
     app.include_router(stream.router)
     app.include_router(expired.router)
     app.include_router(news.router)
+    app.include_router(portfolio.router)
     app.include_router(fundamentals.router)
 
     return app
@@ -223,17 +228,37 @@ def create_app(
 def _wire(app: FastAPI) -> None:
     runtimes: dict[str, BrokerRuntime] = app.state.runtimes
     cfg: GatewayConfig = app.state.config
+    if "yahoo" not in runtimes:
+        # An injected Yahoo runtime is kept. Assigning over it handed the caller a
+        # runtime built on the module's real ``_urllib_transport`` unless it also set
+        # ``app.state.yahoo_transport`` — a supposedly-fake process opening live
+        # sockets to the provider. Building one that is then thrown away is not
+        # harmless either: ``YahooBroker.__init__`` republishes the process-wide
+        # ``yahoo`` rate limiter, so the discarded runtime would steal the injected
+        # one's budget.
+        yahoo = build_yahoo_runtime(
+            getattr(app.state, "yahoo_config", None) or YahooConfig.from_env(),
+            transport=getattr(app.state, "yahoo_transport", None),
+        )
+        if yahoo is not None:
+            runtimes["yahoo"] = yahoo
     directory = InstrumentDirectory(runtimes)
     router = MarketDataRouter(cfg, runtimes, on_event=app.state.metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
     quotes = QuoteService(directory, router, cfg.quote_fallback_cap, snapshots=snapshots)
+
+    def record_stream_quote(payload: dict[str, Any]) -> None:
+        # ``LiveHub`` wants a sink that answers nothing: ``snapshots.put`` returns the
+        # stored quote, so the stream path calls it through a statement, not a lambda.
+        snapshots.put(payload, source="stream")
+
     hub = LiveHub(
         cfg,
         router,
         directory,
         runtimes,
         on_event=app.state.metrics.inc,
-        quote_sink=lambda payload: snapshots.put(payload, source="stream"),
+        quote_sink=record_stream_quote,
     )
     app.state.directory = directory
     app.state.router = router
@@ -248,6 +273,7 @@ def _wire(app: FastAPI) -> None:
     app.state.chains = ChainService(directory, router, quotes)
     app.state.expired = ExpiredService(directory, router)
     app.state.news = NewsService(directory, router)
+    app.state.portfolio = PortfolioService(cfg, runtimes, quotes)
     fund_cfg = getattr(app.state, "fund_config", None) or FundamentalsConfig.from_env()
     if fund_cfg.enabled:
         from tradex_market_data.fundamentals.providers import build_providers

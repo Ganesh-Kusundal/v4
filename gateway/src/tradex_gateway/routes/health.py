@@ -17,7 +17,12 @@ router = APIRouter()
 @router.get("/v1/health")
 async def health(request: Request) -> dict[str, Any]:
     runtimes_now: dict[str, BrokerRuntime] = request.app.state.runtimes or {}
-    ready = any(runtime.available for runtime in runtimes_now.values())
+    # An external source (the ``YH:`` one) is available whenever the process is, so
+    # counting it reported "ready" for a gateway whose every broker session failed to
+    # boot. Readiness is a broker question; the source stays listed in ``/v1/brokers``.
+    ready = any(
+        runtime.available for runtime in runtimes_now.values() if not runtime.exclusive
+    )
     summary = {"status": "ok" if ready else "degraded", "ready": ready}
     # Liveness stays open for monitors; broker errors and feed detail need the key.
     try:
@@ -66,10 +71,18 @@ async def brokers(request: Request) -> dict[str, Any]:
     }
 
 
-def _caps(runtime: BrokerRuntime) -> dict[str, Any] | None:
+def _caps(runtime: BrokerRuntime) -> dict[str, Any] | list[Any] | None:
+    """One runtime's declared capabilities: an adapter's field map, or its list.
+
+    The shape follows the adapter: a dataclass (the brokers) goes out as an
+    object, a plain list or tuple of names (the ``YH:`` source) as an array, so
+    neither side has to be dressed up to fit the other.
+    """
     capabilities = runtime.capabilities
     if capabilities is None:
         return None
+    if isinstance(capabilities, (list, tuple)):
+        return list(capabilities)
     try:
         data = asdict(capabilities)
     except TypeError:

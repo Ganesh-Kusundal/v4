@@ -78,6 +78,40 @@ def test_expiries_returns_sorted_non_expired_expiries():
     assert directory.nearest_expiry(index()) == near
 
 
+def test_nearest_expiry_skips_an_exclusive_runtime():
+    """An external source is skipped by this loop, not by an adapter's failure.
+
+    The source here is available *and* answers symbol lookups with a nearer expiry of
+    the same underlying — the shape a future ``YahooBroker.search`` would have. Left to
+    ``BrokerRuntime.search`` swallowing an ``AttributeError``, the guard would be an
+    accident of the double's adapter, and a source that cannot serve a chain would be
+    choosing which chain a broker serves.
+    """
+    broker_expiry = date.today() + timedelta(days=30)
+    source_expiry = date.today() + timedelta(days=7)
+
+    class _ExclusiveSource(BrokerRuntime):
+        exclusive = True
+
+        def search(self, query: str) -> list:
+            return [option(expiry=source_expiry)]
+
+    directory = InstrumentDirectory(
+        {
+            "dhan": BrokerRuntime(
+                "dhan", FakeBroker("dhan", universe=[index(), option(expiry=broker_expiry)])
+            ),
+            "yahoo": _ExclusiveSource("yahoo", FakeBroker("yahoo")),
+        }
+    )
+    assert directory.nearest_expiry(index()) == broker_expiry
+    # And the skip is not an unavailable-runtime accident: the source is booted,
+    # known to the directory, and offers the nearer date.
+    source = directory._runtimes["yahoo"]
+    assert source.available and source.exclusive
+    assert source.search("NIFTY") == [option(expiry=source_expiry)]
+
+
 def test_lot_size_accepts_dhan_float_strings():
     directory = _directory(FakeBroker("dhan", universe=[equity("RELIANCE")]))
     directory._runtimes["dhan"].broker.registry.lot_sizes = {"NSE:RELIANCE": "500.0"}

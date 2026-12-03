@@ -18,6 +18,7 @@ from tradex_gateway.routes import (
     instruments,
     metrics,
     news,
+    portfolio,
     quotes,
     stream,
 )
@@ -32,6 +33,7 @@ __all__ = [
     "instruments",
     "metrics",
     "news",
+    "portfolio",
     "quotes",
     "stream",
 ]

@@ -250,12 +250,13 @@ class FundamentalsService:
             try:
                 snaps.extend(provider.fetch([iid]))
             except _PROVIDER_ERRORS as exc:
+                # Class name only: the message a data host raises carries its own
+                # URL, and this is the same rule the sibling portfolio read follows.
                 log.warning(
-                    "fundamentals provider %s failed for %s (%s: %s)",
+                    "fundamentals provider %s failed for %s (%s)",
                     provider.name,
                     iid,
                     type(exc).__name__,
-                    exc,
                 )
                 fill_failed = True
         merged = merge_snapshots(snaps)

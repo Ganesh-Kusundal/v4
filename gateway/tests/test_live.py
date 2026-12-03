@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import threading
 import time
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from gateway_support import (
     make_depth,
     make_quote,
 )
+from tradex_domain.errors import RateLimitError
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.history import to_epoch_ms
@@ -498,3 +500,54 @@ def test_stream_tick_lands_in_the_quote_snapshots():
         hub.stop()
 
     asyncio.run(scenario())
+
+
+def test_a_subscribe_failure_logs_the_class_name_not_the_adapters_text(caplog):
+    """The warning beside the bench must name the failure, not quote it.
+
+    ``_rebalance`` records ``type(exc).__name__`` on the live bench one line after it
+    logs; the log line was the leak. An adapter's message carries its endpoint and the
+    session token it was opened with, and a failed re-subscribe is normal on a bump.
+    """
+
+    class LeakyBroker(FakeBroker):
+        def __init__(self, name: str) -> None:
+            super().__init__(name)
+            self.leak = False
+
+        def subscribe_quotes(self, instruments, handler):
+            if self.leak:
+                raise RateLimitError("429 https://api.example.com/ws?access_token=SECRETFAKE")
+            return super().subscribe_quotes(instruments, handler)
+
+    async def scenario() -> dict:
+        dhan, upstox = LeakyBroker("dhan"), FakeBroker("upstox")
+        runtimes = {
+            "dhan": BrokerRuntime("dhan", dhan),
+            "upstox": BrokerRuntime("upstox", upstox),
+        }
+        config = gateway_config()
+        hub = LiveHub(
+            config,
+            MarketDataRouter(config, runtimes),
+            InstrumentDirectory(runtimes),
+            runtimes,
+        )
+        loop = asyncio.get_running_loop()
+        hub.add_client("c1", loop, asyncio.Queue(), asyncio.Queue())
+        try:
+            first = hub.subscribe("c1", ["NSE:RELIANCE"], "quote", 5)
+            assert first["broker"] == "dhan"
+            dhan.leak = True  # the next sync re-subscribes on the live feed
+            with caplog.at_level(logging.WARNING, logger="tradex_gateway.live"):
+                second = hub.subscribe("c1", ["NSE:TCS"], "quote", 5)
+        finally:
+            hub.stop()
+        assert second["broker"] == "upstox"  # the failure still buys the failover
+        return runtimes
+
+    runtimes = asyncio.run(scenario())
+    assert "RateLimitError" in caplog.text
+    assert "SECRETFAKE" not in caplog.text
+    assert "api.example.com" not in caplog.text
+    assert runtimes["dhan"].health.snapshot()["live"]["last_error"] == "RateLimitError"

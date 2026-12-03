@@ -15,7 +15,20 @@ from tradex_domain.value_objects import InstrumentId
 
 from tradex_gateway.config import GatewayConfig
 
-CAPABILITIES = ("live", "quotes", "history", "depth", "chain", "instruments", "expired", "news")
+#: Capability keys a health snapshot carries from boot. Every one of them is a
+#: surface the gateway can bench a runtime on, ``portfolio`` included: the account
+#: route keeps its own bench because it calls the adapter instead of the router.
+CAPABILITIES = (
+    "live",
+    "quotes",
+    "history",
+    "depth",
+    "chain",
+    "instruments",
+    "expired",
+    "news",
+    "portfolio",
+)
 
 
 def _coerce_lot_size(value: object) -> int | None:
@@ -111,6 +124,10 @@ class BrokerRuntime:
         self.error = error
         self.health = BrokerHealth(clock)
 
+    #: An exclusive runtime (an external source such as Yahoo) serves only the
+    #: instruments that resolve to it, and nothing fails over to or from it.
+    exclusive: bool = False
+
     @property
     def available(self) -> bool:
         return self.broker is not None
@@ -118,6 +135,11 @@ class BrokerRuntime:
     @property
     def capabilities(self) -> Any | None:
         return getattr(self.broker, "capabilities", None)
+
+    def serves(self, capability: str) -> bool:
+        """Whether the adapter declares *capability* (unlisted means unknown, so yes)."""
+        declared = self.capabilities
+        return not isinstance(declared, (list, tuple, set, frozenset)) or capability in declared
 
     def instrument(self, instrument_id: InstrumentId) -> Instrument | None:
         if self.broker is None:

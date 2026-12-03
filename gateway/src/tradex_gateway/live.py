@@ -270,7 +270,12 @@ class LiveHub:
         resolved: dict[str, Instrument] = {}
         for raw in instrument_ids:
             try:
-                item = self._directory.resolve(raw)
+                # ``capability="live"`` is the whole ``YH:`` guard on this path: the WS
+                # surface has no ``broker=`` pin, so ``route()``/``refuse_exclusive()``
+                # never run and the refusal comes from Yahoo not declaring "live" in
+                # ``yahoo.CAPABILITIES``. Pinned by
+                # ``test_yahoo.py::test_the_live_capability_tuple_is_what_refuses_yh``.
+                item = self._directory.resolve(raw, capability="live")
             except Exception as exc:  # noqa: BLE001 - one bad ID must not fail the rest
                 errors[raw] = str(exc)
                 continue
@@ -558,7 +563,9 @@ class LiveHub:
         try:
             self._sync_feed(feed, wanted, effective_levels)
         except Exception as exc:  # noqa: BLE001 - a subscribe failure is a failover trigger
-            log.warning("live subscribe failed on %s: %s", broker_name, exc)
+            # Class name, agreeing with the health record on the next line: the
+            # adapter's own text names its endpoint and its session token.
+            log.warning("live subscribe failed on %s: %s", broker_name, type(exc).__name__)
             self._runtimes[broker_name].health.record_failure("live", 15.0, type(exc).__name__)
             self._switch_to(self._other_broker(broker_name), reason="failover")
             return self._active

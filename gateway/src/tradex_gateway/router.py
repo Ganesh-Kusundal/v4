@@ -46,11 +46,22 @@ _POLICIES: tuple[tuple[tuple[type[BaseException], ...], float], ...] = (
 
 _UNKNOWN_COOLDOWN = 5.0
 
+#: Ceiling for a cooldown a provider asked for itself. A stated ``Retry-After``
+#: is believed over the table, but an absurd one (``Retry-After: 100000``) would
+#: bench the runtime for ~28 h and echo that wait to the caller; the clamp bounds
+#: both, because the wire value is read back out of the health bookkeeping.
+MAX_STATED_COOLDOWN = 300.0
+
 
 def _cooldown_for(error: BaseException) -> float | None:
     """Cool-down seconds dictated by the policy table, or ``None`` if unmapped."""
     for kinds, seconds in _POLICIES:
         if isinstance(error, kinds):
+            # A provider that states its own wait (``Retry-After``) is believed
+            # over the table's generic window, never past ``MAX_STATED_COOLDOWN``.
+            stated = getattr(error, "retry_after", None)
+            if isinstance(stated, (int, float)) and stated > 0:
+                return min(float(stated), MAX_STATED_COOLDOWN)
             return seconds
     return None
 
@@ -69,10 +80,28 @@ class MarketDataRouter:
         self._clock = clock
         self._event = on_event or (lambda _name: None)
 
-    def order(self, capability: str, preferred: str | None = None) -> list[BrokerRuntime]:
+    def order(
+        self, capability: str, preferred: str | None = None, *, pin: bool = False
+    ) -> list[BrokerRuntime]:
+        """The runtimes to try for *capability*, most preferred first.
+
+        ``pin`` narrows the answer to the runtime *preferred* names: no capability
+        primary and no ``config.brokers`` tail after it. A caller that pins wants that
+        session's data, so a peer answering instead is a wrong answer rather than a
+        degraded one.
+        """
         names: list[str] = []
-        if preferred and preferred in self._runtimes and preferred in self._config.brokers:
-            names.append(preferred)
+        if preferred and preferred in self._runtimes:
+            runtime = self._runtimes[preferred]
+            if runtime.exclusive or pin:
+                # An external source is not a broker: it is reached only when
+                # asked for by name and never failed over to another runtime. A
+                # ``pin`` is the same verdict for a broker, and a pinned runtime
+                # that is benched or not booted leaves the order alone, so
+                # ``call`` answers with its own wait instead of widening.
+                return [runtime] if runtime.available else []
+            if preferred in self._config.brokers:
+                names.append(preferred)
         primary = self._config.primary_for(capability)
         for name in (primary, *self._config.brokers):
             if name not in names:
@@ -89,8 +118,9 @@ class MarketDataRouter:
         fn: Callable[[Any], T],
         *,
         preferred: str | None = None,
+        pin: bool = False,
     ) -> tuple[T, str]:
-        ordered = self.order(capability, preferred)
+        ordered = self.order(capability, preferred, pin=pin)
         if not ordered:
             self._event("no_healthy_broker_total")
             raise NoHealthyBroker(f"no broker is configured for {capability}", retry_after=None)
@@ -105,13 +135,18 @@ class MarketDataRouter:
             attempted = True
             try:
                 result = fn(runtime.broker)
-            except BudgetExhaustedError as exc:
-                # Nothing reached this broker, so there is nothing to bench.
+            except (BudgetExhaustedError, BudgetExhausted) as exc:
+                # Nothing reached this broker, so there is nothing to bench. The
+                # gateway-typed refusal is listed beside the SDK one because the
+                # catch-all below would cool the runtime down for a generic 5 s and
+                # answer 503 for a budget the gateway itself declared spent.
                 last = exc
-                if budget_retry_after is None:
-                    budget_retry_after = exc.retry_after
-                else:
-                    budget_retry_after = min(budget_retry_after, exc.retry_after)
+                if exc.retry_after is not None:
+                    budget_retry_after = (
+                        exc.retry_after
+                        if budget_retry_after is None
+                        else min(budget_retry_after, exc.retry_after)
+                    )
                 continue
             except (
                 ValueError,
@@ -123,7 +158,18 @@ class MarketDataRouter:
             except Exception as exc:  # noqa: BLE001 - isolate broker failures
                 cooldown = _cooldown_for(exc)
                 if cooldown is None:
-                    log.exception("unmapped broker failure on %s for %s", runtime.name, capability)
+                    # Class name at warning, exactly as the health record below
+                    # books it: an unmapped failure is what an SDK bump produces,
+                    # at provider-failure rate, and the message it would format
+                    # is the broker's own text — URLs and request tokens. The
+                    # stack stays reachable at debug for whoever owns the table.
+                    log.warning(
+                        "unmapped broker failure on %s for %s: %s",
+                        runtime.name,
+                        capability,
+                        type(exc).__name__,
+                    )
+                    log.debug("unmapped broker failure traceback", exc_info=exc)
                     cooldown = _UNKNOWN_COOLDOWN
                 self._event("broker_failures_total")
                 # Error class only: message text can carry URLs/provider
@@ -141,7 +187,11 @@ class MarketDataRouter:
             raise NoHealthyBroker(
                 f"all {capability} brokers are cooling down", retry_after=retry_after
             )
-        if isinstance(last, BudgetExhaustedError):
+        if isinstance(last, (BudgetExhaustedError, BudgetExhausted)):
+            # No ``MAX_STATED_COOLDOWN`` here, unlike a provider's ``Retry-After``:
+            # only the gateway's own limiter and ``budget.Budget`` produce this wait,
+            # so it is bounded by the request window that created it and is local by
+            # construction. The clamp guards a header a stranger sent.
             waits = [wait for wait in (retry_after, budget_retry_after) if wait is not None]
             raise BudgetExhausted(
                 f"the local request budget for every {capability} broker is spent",

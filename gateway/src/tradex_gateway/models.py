@@ -15,6 +15,10 @@ class HistoryRequest(BaseModel):
     from_: str | None = Field(default=None, alias="from")
     to: str | None = None
     fill_gaps: bool | None = None
+    #: The batch has no instrument of its own to route, so each request names its
+    #: own broker; ``HistoryService.batch`` reads this and refuses a pin that cannot
+    #: serve the id as that item's error envelope.
+    broker: str | None = None
 
 
 class HistoryBatchRequest(BaseModel):

@@ -17,10 +17,35 @@ from tradex_domain.timeframe import TIMEFRAMES, interval_seconds
 from tradex_domain.timezones import IST_ZONE
 from tradex_market_data.window_loader import MarketSource, MarketWindowLoader
 
+from tradex_gateway.budget import REQUEST_BUDGET_SECONDS, current_budget, request_budget
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.errors import BadRequest, BrokerUnavailable, GatewayError, UnsupportedTimeframe
+from tradex_gateway.errors import (
+    BadRequest,
+    BrokerUnavailable,
+    BudgetExhausted,
+    GatewayError,
+    UnsupportedTimeframe,
+)
 from tradex_gateway.router import MarketDataRouter
+
+SOURCE_TTL_SECONDS = 600.0
+
+#: The longest window one history request may span, in days (ten years). It is
+#: clipped in :meth:`HistoryService.history`, before the cache key and before the
+#: chunk fan-out, for every source. What that bound does *not* do is limit the
+#: reply: ten years of ``1m`` is 122 Upstox chunks (its declared cap is 30 days)
+#: and hundreds of thousands of bars, so the window bound alone only stops
+#: multi-decade requests. ``MAX_BARS`` below is the bound that stops a payload.
+MAX_WINDOW_DAYS = 3650
+
+#: Bars one history reply may carry, for every source. The bound used to live only
+#: in the Yahoo adapter's own slice, so a broker or datalake source had none at all
+#: and the service shipped whatever the fan-out collected. It is applied in
+#: :meth:`HistoryService._result` — which every source passes through — and the chunk
+#: walk goes *newest first* so the bars a cap keeps are the recent ones a chart
+#: wants rather than a decade-old tail.
+MAX_BARS = 5000
 
 _RESAMPLE_FROM: dict[Timeframe, Timeframe] = {
     Timeframe.M30: Timeframe.M15,
@@ -40,6 +65,11 @@ def _to_utc(moment: datetime) -> datetime:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=IST_ZONE)
     return moment.astimezone(UTC)
+
+
+def _clip_start(start: datetime, end: datetime) -> datetime:
+    """The earliest window a single request may serve: *end* minus the bound."""
+    return max(start, end - timedelta(days=MAX_WINDOW_DAYS))
 
 
 # Clipped as UTC when naive, but serialized as IST by to_epoch_ms/_bar_dict.
@@ -89,8 +119,13 @@ class HistoryService:
         start_utc, end_utc = _to_utc(start), _to_utc(end)
         if end_utc <= start_utc:
             raise BadRequest("'to' must be later than 'from'")
-        resolved = self._directory.resolve(instrument_id)
+        # Clipped before the cache key, so a 25-year and a 12-year request share
+        # one answer for the window actually served, and ``coverage`` reports the
+        # window the caller got rather than the one it asked for.
+        start_utc = _clip_start(start_utc, end_utc)
+        resolved = self._directory.resolve(instrument_id, capability="history")
         instrument = resolved.instrument
+        broker = self._directory.route(resolved, broker)
         key = (
             str(resolved.instrument_id),
             tf.value,
@@ -108,16 +143,25 @@ class HistoryService:
             cached = self._cache.get(key, now)
             if cached is not None:
                 return {**cached, "cached": True}
-            result = self._load(
-                instrument,
-                tf,
-                start_utc,
-                end_utc,
-                source=source,
-                broker=broker,
-                fill_gaps=fill_gaps,
-            )
-            ttl = 3600.0 if end_utc < datetime.now(UTC) - timedelta(days=1) else 5.0
+            with request_budget(REQUEST_BUDGET_SECONDS, self._clock):
+                # The window the transport loop honours, so a broker that answers a
+                # chunk in a second cannot hold this thread for the whole fan-out.
+                result = self._load(
+                    instrument,
+                    tf,
+                    start_utc,
+                    end_utc,
+                    source=source,
+                    broker=broker,
+                    fill_gaps=fill_gaps,
+                    external=resolved.source,
+                )
+            if resolved.source is not None:
+                # An external source keeps daily history for ten minutes, no
+                # matter how old the window is.
+                ttl = SOURCE_TTL_SECONDS
+            else:
+                ttl = 3600.0 if end_utc < datetime.now(UTC) - timedelta(days=1) else 5.0
             self._cache.put(key, result, ttl, now)
             return result
 
@@ -204,23 +248,31 @@ class HistoryService:
         source: str,
         broker: str | None,
         fill_gaps: bool,
+        external: str | None = None,
     ) -> dict[str, Any]:
-        if source != "broker" and _datalake_eligible(instrument):
+        if external is None and source != "broker" and _datalake_eligible(instrument):
             bars, datalake_source = self._from_datalake(instrument, tf, start, end)
             if bars:
                 if fill_gaps:
                     bars = self._fill_tail(instrument, tf, bars, end, preferred=broker)
-                return self._result(instrument, tf, start, end, bars, "datalake", None)
+                return self._result(
+                    instrument, tf, start, end, bars, "datalake", None, chunk_stopped=False
+                )
             if source == "datalake":
-                return self._result(instrument, tf, start, end, [], "none", None)
+                return self._result(
+                    instrument, tf, start, end, [], "none", None, chunk_stopped=False
+                )
 
-        series, broker_name = self._router.call(
+        (series, chunk_stopped), broker_name = self._router.call(
             "history",
             lambda adapter: self._broker_series(adapter, instrument, tf, start, end),
             preferred=broker,
         )
         bars = [_bar_dict(candle) for candle in series.candles]
-        return self._result(instrument, tf, start, end, bars, "broker", broker_name)
+        origin = external if external is not None else "broker"
+        return self._result(
+            instrument, tf, start, end, bars, origin, broker_name, chunk_stopped=chunk_stopped
+        )
 
     def _from_datalake(
         self, instrument: Instrument, tf: Timeframe, start: datetime, end: datetime
@@ -251,13 +303,18 @@ class HistoryService:
             return bars
         tail_start = datetime.fromtimestamp(last_ms / 1000, tz=UTC)
         try:
-            series, _ = self._router.call(
+            (series, _tail_stopped), _tail_broker = self._router.call(
                 "history",
                 lambda adapter: self._broker_series(adapter, instrument, tf, tail_start, end),
                 preferred=preferred,
             )
         except GatewayError:
             return bars
+        # The tail's own cap verdict is dropped on purpose: ``_fill_tail`` returns bars,
+        # not a verdict, and those bars are merged into the datalake ones, so the merged
+        # length is what ``_result`` compares against ``MAX_BARS``. An over-cap tail
+        # therefore still reports ``truncated``; only a tail that stopped at the cap and
+        # then deduped below it would not, and that needs a gap of 5000+ raw candles.
         merged = {bar["t"]: bar for bar in bars}
         for candle in series.candles:
             bar = _bar_dict(candle)
@@ -271,15 +328,23 @@ class HistoryService:
         tf: Timeframe,
         start: datetime,
         end: datetime,
-    ) -> HistoricalSeries:
+    ) -> tuple[HistoricalSeries, bool]:
+        """The candles for the window, and whether the chunk walk stopped at the cap.
+
+        The pair is returned, not unpacked, on the direct leg: this ``except ValueError``
+        exists so a broker that rejects a timeframe falls back to resampling, and an
+        unpack written *inside* the ``try`` would turn a threading mistake into a
+        ``ValueError`` that same handler swallows — a silent wrong-timeframe fallback
+        instead of a crash.
+        """
         try:
             return _fetch_chunks(broker, instrument, tf, start, end)
         except ValueError:
             fallback = _RESAMPLE_FROM.get(tf)
             if fallback is None:
                 raise
-            base = _fetch_chunks(broker, instrument, fallback, start, end)
-            return base.resample(tf)
+            base, stopped = _fetch_chunks(broker, instrument, fallback, start, end)
+            return base.resample(tf), stopped
 
     def _result(
         self,
@@ -290,10 +355,34 @@ class HistoryService:
         bars: list[dict[str, Any]],
         source: str,
         broker: str | None,
+        *,
+        chunk_stopped: bool,
     ) -> dict[str, Any]:
         expected = _expected_bars(tf, start, end)
+        # Every source passes through here, so this is the only place the cap can
+        # actually bound the reply. The chunk walk stops at the cap *between*
+        # chunks, but one Upstox 30-day ``1m`` chunk is ~11k bars on its own, and a
+        # datalake reply is never chunked at all: truncating only inside the walk
+        # left both over the cap. The newest bars are kept, because the newest-first
+        # walk exists so the cap holds the recent end of the window a chart renders.
+        #
+        # ``truncated`` is the honest half of that sentence, and it needs both tests:
+        # ``chunk_stopped`` because a walk that stopped at the cap can still land
+        # *below* it once duplicate boundary timestamps are dropped — the raw walk hit
+        # the cap, so the window it covers is not the one asked for — and the length
+        # test because the sources that are never chunked can exceed the cap in one
+        # answer. A ``>=`` on the length alone would miss the first case, which is the
+        # under-report this key exists to remove. A reply that under-reports the cut is
+        # the same lie ``complete`` used to tell.
+        truncated = chunk_stopped or len(bars) > MAX_BARS
+        if len(bars) > MAX_BARS:
+            bars = bars[-MAX_BARS:]
         last_ms = bars[-1]["t"] if bars else None
         tolerance = 2 * _tf_millis(tf)
+        # ``complete`` is a right-edge test only: the newest bar reaches the requested
+        # end. It says nothing about the left edge or about a cap cut, which is why a
+        # 10-year ``1m`` reply that kept its newest 5000 bars is ``complete`` and
+        # ``truncated`` in the same breath.
         complete = bool(bars) and last_ms is not None and last_ms >= to_epoch_ms(end) - tolerance
         return {
             "instrument": str(instrument.instrument_id),
@@ -307,6 +396,7 @@ class HistoryService:
                 "requested": expected,
                 "returned": len(bars),
                 "complete": complete,
+                "truncated": truncated,
             },
             "degraded": source == "none",
             "cached": False,
@@ -323,11 +413,38 @@ def _fetch_chunks(
     tf: Timeframe,
     start: datetime,
     end: datetime,
-) -> HistoricalSeries:
+) -> tuple[HistoricalSeries, bool]:
+    """Collect the newest ``MAX_BARS`` from a chunked window, inside the request window.
+
+    Chunks are walked newest first: the forward walk had to ask for every chunk in
+    the window before it could truncate, so a legal 10-year ``1m`` request cost 122
+    Upstox calls and returned a decade of data no chart renders. Stopping at the
+    response cap keeps the same request to ``MAX_BARS`` worth of chunks — the recent
+    ones — and the ambient request budget (:mod:`tradex_gateway.budget`) bounds the
+    walk in time as well, because a broker that answers slowly would otherwise hold
+    its executor thread for the whole fan-out.
+
+    The second value is that stop: whether the walk ended on the cap rather than on the
+    window's oldest chunk. It cannot be read back out of the series, because the dedupe
+    below drops the chunks a broker returned twice at a boundary, so a walk that asked
+    for 5000 bars can hand back 4980 of them and still not cover the window.
+    """
     candles: list[Candle] = []
+    stopped_at_cap = False
     step = timedelta(seconds=interval_seconds(tf))
     max_history_days = getattr(getattr(broker, "capabilities", None), "max_history_days", None)
-    for window_start, window_end in _windows(tf, start, end, max_history_days):
+    budget = current_budget()
+    windows = _windows(tf, start, end, max_history_days)
+    for window_start, window_end in reversed(windows):
+        if budget is not None and budget.spent():
+            # The gateway's own typed refusal, not ``tradex_domain``'s SDK error:
+            # the request budget is a gateway concept, and an SDK-typed raise is
+            # only answerable because ``MarketDataRouter.call`` happens to translate
+            # it. Raised anywhere else it would reach a route as an unmapped 500 or
+            # land in ``batch``'s ``except Exception`` as ``internal_error``.
+            raise BudgetExhausted(
+                "history request window spent", retry_after=budget.retry_after
+            )
         series = broker.history(instrument, tf, window_start, window_end)
         # Brokers widen an intraday request to the whole day; keep only bars
         # that overlap the requested window. A bar is included when its span
@@ -338,16 +455,22 @@ def _fetch_chunks(
             for candle in series.candles
             if _candle_utc(candle) + step > lo and _candle_utc(candle) <= hi
         )
+        if len(candles) >= MAX_BARS:
+            stopped_at_cap = True
+            break
     unique: dict[datetime, Candle] = {}
     for candle in candles:
         unique[candle.timestamp] = candle
     ordered = [unique[key] for key in sorted(unique)]
-    return HistoricalSeries(
-        instrument=instrument,
-        timeframe=tf,
-        candles=ordered,
-        start=start,
-        end=end,
+    return (
+        HistoricalSeries(
+            instrument=instrument,
+            timeframe=tf,
+            candles=ordered,
+            start=start,
+            end=end,
+        ),
+        stopped_at_cap,
     )
 
 
@@ -359,6 +482,8 @@ def _windows(
 ) -> list[tuple[datetime, datetime]]:
     intraday = bool(TIMEFRAMES[tf.value]["intraday"])
     if not intraday:
+        # Deliberately ``MAX_WINDOW_DAYS``: the service clips every request to
+        # that window, so a daily or weekly request is one chunk, not a fan-out.
         cap_days = 3650
     elif isinstance(max_history_days, int) and max_history_days > 0:
         # Chunk at the cap the selected adapter declares for itself (Dhan 90d,

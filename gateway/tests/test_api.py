@@ -6,12 +6,21 @@ import time
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
-from gateway_support import FakeBroker, gateway_config, index, make_candle, make_quote
+from gateway_support import (
+    FakeBroker,
+    equity,
+    gateway_config,
+    index,
+    make_candle,
+    make_quote,
+)
 from tradex_domain.errors import BudgetExhaustedError, CapabilityNotSupportedError
-from tradex_domain.instruments import Future, Option
+from tradex_domain.execution import Position
+from tradex_domain.instruments import Future, Instrument, Option
 from tradex_domain.market import HistoricalSeries
-from tradex_domain.value_objects import Price
+from tradex_domain.value_objects import Money, Price, Quantity
 from tradex_gateway.app import create_app
 from tradex_gateway.brokers import BrokerRuntime
 
@@ -22,6 +31,11 @@ def _receive_op(ws, op: str, limit: int = 10) -> dict:
         if frame.get("op") == op:
             return frame
     raise AssertionError(f"no {op!r} frame within {limit} frames")
+
+
+def _offline_yahoo(url: str, headers: dict[str, str]) -> tuple[int, bytes, dict[str, str]]:
+    """Yahoo is built by default; this app must never reach the network."""
+    raise AssertionError(f"offline test asked Yahoo for {url}")
 
 
 def _app(**overrides):
@@ -45,6 +59,7 @@ def _app(**overrides):
             "upstox": BrokerRuntime("upstox", upstox),
         },
     )
+    app.state.yahoo_transport = _offline_yahoo
     return app, dhan, upstox
 
 
@@ -57,7 +72,65 @@ def test_health_and_broker_surfaces():
         brokers = client.get("/v1/brokers")
         assert brokers.status_code == 200
         names = [row["name"] for row in brokers.json()["brokers"]]
-        assert names == ["dhan", "upstox"]
+        assert names == ["dhan", "upstox", "yahoo"]  # Yahoo is a runtime like any other
+
+
+def test_an_external_source_does_not_answer_for_readiness():
+    """Both brokers dead is degraded, however reliable the ``YH:`` source is.
+
+    The Yahoo runtime is available whenever the process is, so counting it in the
+    readiness decision reported ``ok`` to a gateway that reaches no broker at all.
+    """
+    app = create_app(
+        gateway_config(),
+        {
+            "dhan": BrokerRuntime("dhan", None, error="AuthenticationError"),
+            "upstox": BrokerRuntime("upstox", None, error="AuthenticationError"),
+        },
+    )
+    app.state.yahoo_transport = _offline_yahoo
+    with TestClient(app) as client:
+        health = client.get("/v1/health").json()
+        assert (health["status"], health["ready"]) == ("degraded", False)
+        rows = client.get("/v1/brokers").json()["brokers"]
+        assert [row["name"] for row in rows] == ["dhan", "upstox", "yahoo"]
+        by_name = {row["name"]: row for row in rows}
+        assert by_name["yahoo"]["available"] is True
+        assert by_name["dhan"]["available"] is False
+        assert by_name["dhan"]["error"] == "AuthenticationError"
+
+
+def test_brokers_reports_capabilities_in_the_shape_the_adapter_declares():
+    """A broker's field map goes out as an object, a source's name list as an array.
+
+    ``_caps`` follows the adapter instead of forcing one shape on both, so each
+    branch is pinned here: ``BrokerCapabilities`` (the brokers) and the plain
+    tuple of capability names (the ``YH:`` source).
+    """
+    app = create_app(gateway_config(), {"dhan": BrokerRuntime("dhan", FakeBroker("dhan"))})
+    app.state.yahoo_transport = _offline_yahoo
+    with TestClient(app) as client:
+        rows = {row["name"]: row for row in client.get("/v1/brokers").json()["brokers"]}
+    assert rows["dhan"]["capabilities"]["depth_levels"] == 20
+    assert rows["dhan"]["capabilities"]["supports_option_chain"] is True
+    assert rows["yahoo"]["capabilities"] == ["quotes", "history", "news"]
+
+
+def test_a_stream_tick_is_what_the_next_rest_quote_answers_from():
+    """The app's own quote sink stores the tick where the quote route reads it.
+
+    ``_wire`` hands ``LiveHub`` a function rather than a lambda: ``snapshots.put``
+    answers with the stored payload, and a sink is asked to answer nothing. The
+    route serving the tick back — with no broker call — proves the wiring.
+    """
+    app, _, upstox = _app(quote_ttl_seconds=60.0)  # the freshness window must not decide this
+    with TestClient(app) as client:
+        hub = app.state.hub
+        hub._active = "upstox"
+        hub._publish_quote(make_quote(equity(), ltp=2500.0), "upstox")
+        body = client.get("/v1/quote/NSE:RELIANCE").json()
+    assert (body["source"], body["ltp"]) == ("stream", 2500.0)
+    assert ("get_quote", "NSE:RELIANCE") not in upstox.calls  # the snapshot answered
 
 
 def test_history_quote_depth_chain_and_futures():
@@ -377,10 +450,35 @@ def test_search_resolve_chain_and_futures_include_lot_size():
 INTERNAL_ID_PATTERNS = [r"NSE_EQ\|", r"NSE_OPT\|", r"\bINE\d{5}[A-Z]{2}\d{4}\b", r"provider key"]
 
 
+def _book_row(instrument: Instrument, quantity: str, avg_price: str) -> Position:
+    """One holdings or position row, as an adapter hands it over (unmarked)."""
+    return Position(
+        instrument=instrument,
+        quantity=Quantity(Decimal(quantity)),
+        avg_price=Price(Decimal(avg_price)),
+        realized_pnl=Money(amount=Decimal("0")),
+        unrealized_pnl=Money(amount=Decimal("0")),
+        mark_price=None,
+    )
+
+
 def test_no_response_contains_internal_ids():
     import re
 
-    app, _, _ = _app()
+    app, dhan, upstox = _app()
+    # The portfolio line used to run against brokers with no portfolio surface at all:
+    # the route answered two CapabilityNotSupportedError entries and zero rows, so the
+    # sweep checked an error list instead of the account payload. Give it a book, and
+    # put provider noise in the funds payload the route must not echo.
+    contract = Option.of("NFO", "NIFTY", date(2026, 12, 24), Decimal("24500"), "CE")
+    for broker in (dhan, upstox):
+        broker.get_holdings = lambda: [_book_row(equity("RELIANCE"), "10", "2412.5")]
+        broker.get_positions = lambda: [_book_row(contract, "-75", "120.5")]
+        broker.fund_limits = lambda: {
+            "availabelBalance": 123456.75,
+            "collateralAmount": 14000.0,
+            "securityId": "NSE_EQ|INE002A01018",
+        }
     urls = [
         "/v1/quote/NSE:RELIANCE",
         "/v1/depth/NSE:RELIANCE",
@@ -391,6 +489,7 @@ def test_no_response_contains_internal_ids():
         "/v1/instruments/resolve?q=NSE:RELIANCE",
         "/v1/health",
         "/v1/brokers",
+        "/v1/portfolio",
     ]
     with TestClient(app) as client:
         for url in urls:
@@ -398,6 +497,11 @@ def test_no_response_contains_internal_ids():
             body = response.text
             for pattern in INTERNAL_ID_PATTERNS:
                 assert not re.search(pattern, body), f"{pattern} leaked in {url}"
+        # And keep the promise honest: the sweep means nothing on a page of errors.
+        payload = client.get("/v1/portfolio").json()
+        assert [row["broker"] for row in payload["brokers"]] == ["dhan", "upstox"]
+        assert all(row.get("holdings") and row.get("positions") for row in payload["brokers"])
+        assert all("error" not in row for row in payload["brokers"])
 
 
 def test_market_data_surface_parity():
@@ -425,6 +529,11 @@ def test_market_data_surface_parity():
         (DhanBroker, "get_option_chain"): "/v1/option-chain/{underlying}",
         (UpstoxBroker, "get_option_chain"): "/v1/option-chain/{underlying}",
         (BaseBroker, "future_chain"): "/v1/futures/{underlying}",
+        # The account reads are one route: the gateway never places, squares or
+        # margin-requests anything, whatever the broker adapter can do.
+        (BaseBroker, "get_holdings"): "/v1/portfolio",
+        (BaseBroker, "get_positions"): "/v1/portfolio",
+        (BaseBroker, "fund_limits"): "/v1/portfolio",
     }
     for (cls, method), route in expected.items():
         assert hasattr(cls, method), f"{cls.__name__}.{method}"
@@ -529,7 +638,7 @@ def test_health_detail_requires_api_key_but_liveness_does_not():
         assert anon.json() == {"status": "ok", "ready": True}
         keyed = client.get("/v1/health", headers={"X-API-Key": "secret"}).json()
         assert keyed["ready"] is True
-        assert [row["name"] for row in keyed["brokers"]] == ["dhan", "upstox"]
+        assert [row["name"] for row in keyed["brokers"]] == ["dhan", "upstox", "yahoo"]
         assert "feed" in keyed
 
 
@@ -655,3 +764,124 @@ def test_allow_stale_serves_the_snapshot_on_the_route():
         body = served.json()
         assert body["stale"] is True
         assert "age_seconds" in body
+
+
+def _asks(broker) -> list:
+    """What an adapter was actually asked, ignoring the shutdown the app performs."""
+    return [call for call in broker.calls if call != ("close",)]
+
+
+def _unbenched(app) -> None:
+    for name, runtime in app.state.runtimes.items():
+        for capability, row in runtime.health.snapshot().items():
+            assert row["available"] is True, (name, capability)
+            assert row["last_error"] is None, (name, capability)
+            assert row["consecutive_failures"] == 0, (name, capability)
+
+
+#: ``broker=`` on every surface that takes one. The typo transposes the letters of a
+#: runtime that exists, because that is the case the gateway used to get silently
+#: wrong. ``POST /v1/history/batch`` carries its pin per item and is tested apart; the
+#: WebSocket stream takes no ``broker=`` at all, so there is nothing to refuse there.
+_PINNED_ROUTES: list[tuple[str, str, dict[str, str], dict[str, object] | None]] = [
+    ("POST", "/v1/quotes", {}, {"instruments": ["NSE:RELIANCE", "IDX:NIFTY"]}),
+    ("GET", "/v1/quote/IDX:NIFTY", {}, None),
+    ("GET", "/v1/history/IDX:NIFTY", {"timeframe": "1d"}, None),
+    ("GET", "/v1/depth/IDX:NIFTY", {}, None),
+    ("GET", "/v1/option-chain/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    ("GET", "/v1/futures/IDX:NIFTY", {}, None),
+    ("GET", "/v1/expired/options/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    ("GET", "/v1/expired/futures/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    (
+        "GET",
+        "/v1/expired/candles",
+        {"key": "NSE:TCS", "from": "2026-01-01", "to": "2026-02-01"},
+        None,
+    ),
+    ("GET", "/v1/news", {"instruments": "NSE:RELIANCE"}, None),
+    # The one door that already told the truth, kept in the table so they stay agreed.
+    ("GET", "/v1/portfolio", {}, None),
+]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "query", "body"),
+    _PINNED_ROUTES,
+    ids=[f"{row[0]} {row[1]}" for row in _PINNED_ROUTES],
+)
+def test_every_broker_surface_refuses_a_pin_that_names_no_runtime(method, path, query, body):
+    """A pin no configured runtime answers to is a 400, at every door, before any call.
+
+    Measured on the live gateway before this rule: ``?broker=dahn`` on ``/v1/quote``
+    answered 200 served by **upstox**, and ``?broker=nosuch`` on ``/v1/depth`` answered
+    200 too, because ``router.order`` drops a ``preferred`` it cannot find and the
+    capability's primary answers instead. The caller read the other broker's book
+    believing it had named its own — while ``/v1/portfolio``, the one surface that
+    checked the name, returned 400 for the identical request.
+    """
+    app, dhan, upstox = _app()
+    with TestClient(app) as client:
+        reply = client.request(method, path, params={**query, "broker": "dahn"}, json=body)
+        assert reply.status_code == 400, reply.text
+        error = reply.json()["error"]
+        assert error["code"] == "invalid_request"
+        assert error["message"] == "unknown broker: 'dahn'"
+        assert _asks(dhan) == [] and _asks(upstox) == []  # refused before a runtime was picked
+        # A caller's typo is not an outage: no failure counter, and nothing to see in
+        # ``/v1/health`` for it either, which is the assertion below.
+        assert "broker_failures_total" not in app.state.metrics.render()
+        assert "no_healthy_broker_total" not in app.state.metrics.render()
+    _unbenched(app)
+
+
+def test_an_unknown_pin_in_a_history_batch_is_that_items_error():
+    """The batch has no instrument of its own to route, so each item answers for itself.
+
+    Same verdict and words as the single reads; the unpinned item beside it is still
+    served, and the group still answers 200 with a per-item envelope.
+    """
+    app, dhan, upstox = _app()
+    window = {"from": "2026-11-06T09:15:00Z", "to": "2026-11-06T09:16:00Z"}
+    with TestClient(app) as client:
+        reply = client.post(
+            "/v1/history/batch",
+            json={
+                "requests": [
+                    {"instrument_id": "IDX:NIFTY", "timeframe": "1d", "broker": "dahn", **window},
+                    {"instrument_id": "IDX:NIFTY", "timeframe": "1d", **window},
+                ]
+            },
+        )
+    assert reply.status_code == 200, reply.text
+    refused, served = reply.json()
+    assert refused["instrument_id"] == "IDX:NIFTY"
+    assert refused["error"]["code"] == "invalid_request"
+    assert refused["error"]["message"] == "unknown broker: 'dahn'"
+    assert "error" not in served, served
+    assert _asks(dhan) == []  # the refused pin reached no adapter
+    _unbenched(app)
+
+
+def test_the_unknown_pin_rule_runs_after_the_pin_is_normalized():
+    """Refusing an unknown name must not undo the casing rule, or the source verdict.
+
+    ``?broker=DHAN`` is Dhan rather than an unknown name, ``?broker=`` stays the empty
+    pin that reads as unpinned, and a source pin keeps its own message — exclusivity is
+    compared first, so ``?broker=Yahoo`` on a broker id is told the id is not served by
+    yahoo, not that yahoo is no runtime.
+    """
+    app, dhan, upstox = _app()
+    with TestClient(app) as client:
+        for spelling in ("dhan", "DHAN", " Dhan "):
+            reply = client.get("/v1/quote/IDX:NIFTY", params={"broker": spelling})
+            assert reply.status_code == 200, (spelling, reply.text)
+            assert reply.json()["broker"] == "dhan", spelling
+        assert _asks(upstox) == []
+
+        empty = client.get("/v1/quote/IDX:NIFTY", params={"broker": ""})
+        assert empty.status_code == 200, empty.text
+        assert empty.json()["broker"] == "upstox"  # the unpinned answer, not a 400
+
+        mis = client.get("/v1/quote/IDX:NIFTY", params={"broker": "Yahoo"})
+        assert mis.status_code == 400, mis.text
+        assert mis.json()["error"]["message"] == "IDX:NIFTY is not served by yahoo"
