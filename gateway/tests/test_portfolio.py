@@ -246,16 +246,17 @@ def test_unpriced_row_is_null_and_flagged():
     ]
 
 
-def test_pnl_pct_is_null_when_the_average_price_is_zero():
+def test_a_zero_average_price_is_not_reported_as_profit():
+    """A broker that reports no cost basis goes out as an unknown one.
+
+    The adapters convert a missing average into ``Decimal("0")``, and a zero buy price would
+    otherwise put the whole position value on the wire as unrealized profit.
+    """
     dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "0")])
     _prices(dhan, {RELIANCE: 2450.0})
     row = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")["holdings"][0]
-    assert (row["avg_price"], row["ltp"], row["unrealized_pnl"], row["pnl_pct"]) == (
-        0.0,
-        2450.0,
-        24500.0,
-        None,
-    )
+    assert (row["avg_price"], row["ltp"], row["market_value"]) == (None, 2450.0, 24500.0)
+    assert (row["unrealized_pnl"], row["pnl_pct"], row["priced"]) == (None, None, True)
 
 
 def test_one_failing_broker_still_leaves_the_other():

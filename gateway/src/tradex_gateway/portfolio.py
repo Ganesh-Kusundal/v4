@@ -82,6 +82,16 @@ def _whole(value: float) -> float:
     return int(value) if value.is_integer() else value
 
 
+def _cost_basis(value: Any) -> float | None:
+    """Broker cost basis, or None when the broker did not report one.
+
+    The adapters convert a missing average into ``Decimal("0")``; a zero buy price is not a
+    price, and using one reports the whole position value as unrealized profit.
+    """
+    number = _number(value)
+    return number if number else None
+
+
 def _pick(row: Mapping[str, Any], keys: tuple[str, ...]) -> float | None:
     for key in keys:
         number = _number(row.get(key))
@@ -137,7 +147,7 @@ def _row(runtime: BrokerRuntime, position: Any) -> dict[str, Any] | None:
         "symbol": getattr(instrument, "symbol", None),
         "name": str(description) if description else None,
         "quantity": _whole(quantity),
-        "avg_price": _number(getattr(position, "avg_price", None)),
+        "avg_price": _cost_basis(getattr(position, "avg_price", None)),
         "ltp": None,
         "market_value": None,
         "unrealized_pnl": None,
