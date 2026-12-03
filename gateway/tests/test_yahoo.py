@@ -181,7 +181,7 @@ def _wired(http: FakeYahooHTTP | None = None, clock: FakeClock | None = None, **
         runtimes=runtimes,
         directory=directory,
         router=router,
-        quotes=QuoteService(directory, router, snapshots=snapshots),
+        quotes=QuoteService(directory, router, snapshots=snapshots, clock=clock),
         history=HistoryService(directory, router, clock=clock),
         news=NewsService(directory, router),
     )
@@ -384,6 +384,39 @@ def test_a_batch_of_yahoo_ids_is_capped_like_the_broker_fallback():
     assert set(batch["quotes"]) == {_AAPL, _GSPC}
     assert batch["errors"]["YH:MSFT"]["code"] == "capability_not_supported"
     assert len(wired.http.calls) == 2  # the refused ids cost nothing upstream
+
+
+def test_a_slow_yahoo_batch_stops_at_the_window_and_not_the_count():
+    """A count cap of 25 ids is ~250 s of worker when each id can take two hosts.
+
+    Revert modes, both observed: drop the ``request_budget`` binding in
+    ``_quotes_from_sources`` and the fan-out is unbounded (six quotes, six
+    upstream calls, 36 s of clock), so the first assertion fails; drop only the
+    per-id ``window.spent()`` refusal and the ids are still stopped by the
+    transport deadline, but the *service* no longer owns the refusal, which the
+    message assertion pins. Nothing here benches Yahoo, because a spent window is
+    the gateway's arithmetic and not the source's outage.
+    """
+    clock = FakeClock()
+    http = FakeYahooHTTP(clock=clock, delay=6.0)
+    wired = _wired_all_caps(http, clock)
+    quotes = QuoteService(wired.directory, wired.router, 5, clock=clock)
+    ids = [f"YH:S{slot}" for slot in range(6)]
+
+    started = clock.now
+    batch = quotes.quotes(ids)
+
+    assert set(batch["quotes"]) == {"YH:S0", "YH:S1", "YH:S2"}
+    assert len(http.calls) == 3  # the refused ids cost nothing upstream
+    assert clock.now - started <= budget.REQUEST_BUDGET_SECONDS + 6.0
+    assert batch["errors"]["YH:S3"]["code"] == "budget_exhausted"
+    assert batch["errors"]["YH:S4"]["code"] == "budget_exhausted"
+    assert "window spent" in batch["errors"]["YH:S3"]["message"]
+    # Past the count cap the answer stays the capability refusal, not a timeout.
+    assert batch["errors"]["YH:S5"]["code"] == "capability_not_supported"
+    assert wired.yahoo.health.snapshot()["quotes"]["available"] is True
+    assert [event for event in wired.events if "failure" in event] == []
+    assert wired.dhan.calls == [] and wired.upstox.calls == []
 
 
 def test_quote_for_a_yh_id_rejects_a_broker_param():
@@ -830,10 +863,10 @@ def test_a_broker_id_never_reaches_yahoo_and_a_yh_id_never_reaches_a_broker():
     assert nifty.per_broker["yahoo"] is None
 
 
-def _wired_all_caps(http: FakeYahooHTTP | None = None):
+def _wired_all_caps(http: FakeYahooHTTP | None = None, clock: FakeClock | None = None):
     """Every service over two brokers plus the exclusive source, with counters."""
     dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
-    yahoo, http, clock = _runtime(http)
+    yahoo, http, clock = _runtime(http, clock)
     events: list[str] = []
     runtimes = {
         "dhan": BrokerRuntime("dhan", dhan, clock=clock),
@@ -842,9 +875,10 @@ def _wired_all_caps(http: FakeYahooHTTP | None = None):
     }
     directory = InstrumentDirectory(runtimes, clock=clock)
     router = MarketDataRouter(gateway_config(), runtimes, clock=clock, on_event=events.append)
-    quotes = QuoteService(directory, router)
+    quotes = QuoteService(directory, router, clock=clock)
     return SimpleNamespace(
         directory=directory,
+        router=router,
         http=http,
         clock=clock,
         events=events,

@@ -12,6 +12,7 @@ from tradex_domain.instruments import Option
 from tradex_domain.market import Depth, Quote
 from tradex_domain.options import OptionChain
 
+from tradex_gateway.budget import REQUEST_BUDGET_SECONDS, request_budget
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.directory import InstrumentDirectory, ResolvedInstrument
 from tradex_gateway.errors import (
@@ -155,12 +156,14 @@ class QuoteService:
         fallback_cap: int = 25,
         *,
         snapshots: QuoteSnapshots | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._directory = directory
         self._router = router
         self._fallback_cap = fallback_cap
         self._snapshots = snapshots or QuoteSnapshots(ttl=0.0, max_stale=0.0)
         self._flight = SingleFlight()
+        self._clock = clock
 
     def quote(
         self, instrument_id: str, broker: str | None = None, *, allow_stale: bool = False
@@ -270,22 +273,36 @@ class QuoteService:
         broker: str | None,
         errors: dict[str, dict[str, Any]],
     ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-        """One cached single-quote call per external id, bounded like the fallback.
+        """One cached single-quote call per external id, bounded in count *and* time.
 
         The request model accepts 500 ids and an external source has no batch
         call, so an uncapped loop is 500 serial upstream fetches inside one
         ``_run`` task: it holds an executor worker past the request deadline and
-        the ids behind it stall. ``quote_fallback_cap`` is the same bound the
-        per-instrument broker fallback already uses; the rest is refused per
-        instrument without costing a call.
+        the ids behind it stall. ``quote_fallback_cap`` bounds how many ids a
+        request may *try*, but 25 ids over two hosts at a socket timeout each is
+        ~250 s of worker whatever the count says, so the same per-request window
+        the news path uses (:mod:`tradex_gateway.budget`) bounds how long it may
+        take. An id the window will not reach is refused per instrument without
+        costing a call; ids past the count cap keep their capability refusal.
         """
         quotes: dict[str, dict[str, Any]] = {}
-        for item in resolved[: self._fallback_cap]:
-            key = str(item.instrument_id)
-            try:
-                quotes[key] = self.quote(key, broker)
-            except GatewayError as exc:
-                errors[key] = {"code": exc.code, "message": exc.message}
+        capped = resolved[: self._fallback_cap]
+        with request_budget(REQUEST_BUDGET_SECONDS, self._clock) as window:
+            for index, item in enumerate(capped):
+                if window.spent():
+                    # The caller has left; the ids behind this one on the same
+                    # pool are waiting for the task to return.
+                    for refused in capped[index:]:
+                        errors[str(refused.instrument_id)] = {
+                            "code": "budget_exhausted",
+                            "message": "external quote window spent; retry shortly",
+                        }
+                    break
+                key = str(item.instrument_id)
+                try:
+                    quotes[key] = self.quote(key, broker)
+                except GatewayError as exc:
+                    errors[key] = {"code": exc.code, "message": exc.message}
         for item in resolved[self._fallback_cap :]:
             errors[str(item.instrument_id)] = {
                 "code": "capability_not_supported",

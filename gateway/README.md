@@ -117,6 +117,12 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   absurd header can neither bench a runtime for days nor tell callers to come back then.
 - Every upstream call passes the `chart` budget first (`YAHOO_REQUESTS_PER_MINUTE`,
   default 60/min): a local refusal is 429 `budget_exhausted` and costs no Yahoo request.
+  The same 15 s request window bounds every fan-out that has no batch call — the news
+  symbols, the per-instrument Yahoo ids of `POST /v1/quotes` (a count cap of 25 ids is
+  ~250 s of worker when each id can still take two hosts) and the history chunk walk:
+  an id the window will not reach is refused per instrument as `budget_exhausted`
+  without costing a call, so a slow answer holds one executor thread for the window
+  plus at most one in-flight socket read instead of for the whole batch.
   `query1` is tried first and `query2` takes the request when `query1` fails in a way
   that says nothing about the symbol.
 
