@@ -101,8 +101,10 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   `published_time` is null when the stamp cannot be read as a plausible date (Yahoo
   serves some rows in seconds and some in milliseconds; a stamp already in ms is used
   as-is, an implausible one is dropped). The one-call-per-symbol fan-out stops at a
-  15 s budget and answers 429 `budget_exhausted` rather than outrunning the request
-  deadline; symbols already fetched stay cached for the retry.
+  15 s budget rather than outrunning the request deadline, and answers the symbols it
+  did fetch: the fetched rows stay cached for the retry, so each poll on a slow Yahoo
+  widens the feed instead of 429-ing all twenty ids. Only a request that fetched
+  nothing is 429 `budget_exhausted`.
 - Yahoo is **exclusive**: it never fails over to a broker and a broker id never reaches
   it. Naming a broker that is not the instrument's source (`?broker=upstox` on a `YH:`
   id, or `?broker=yahoo` on an `NSE:` id) is 400 `invalid_request`, and the other

@@ -1424,7 +1424,7 @@ def test_news_shares_the_rate_window_with_quotes():
     assert len(wired.http.calls) == 2  # a local refusal costs no upstream call
 
 
-def test_a_slow_news_fan_out_stops_at_its_budget_and_benches_nothing():
+def test_a_slow_news_fan_out_answers_the_symbols_it_fetched_and_benches_nothing():
     """A slow Yahoo cannot hold a request-pool worker past the news budget.
 
     Thirty sequential searches at a second each outlasted the route's deadline:
@@ -1436,13 +1436,37 @@ def test_a_slow_news_fan_out_stops_at_its_budget_and_benches_nothing():
     http = FakeYahooHTTP(search_body(article()), clock=clock, delay=6.0)
     wired = _wired(http, clock)
     started = clock.now
-    with pytest.raises(BudgetExhausted) as excinfo:
-        wired.news.news(["YH:AAPL", "YH:MSFT", "YH:GOOG", "YH:NVDA", "YH:TSLA"])
-    assert excinfo.value.status == 429  # a spent local window, not an outage
-    assert excinfo.value.retry_after == budget.REQUEST_BUDGET_SECONDS
+    out = wired.news.news(["YH:AAPL", "YH:MSFT", "YH:GOOG", "YH:NVDA", "YH:TSLA"])
     assert len(http.calls) == 3  # stopped at the bound instead of fetching all five
     assert clock.now - started <= budget.REQUEST_BUDGET_SECONDS + 6.0
+    assert [item["instruments"] for item in out["items"]] == [
+        ["YH:AAPL", "YH:GOOG", "YH:MSFT"]
+    ]  # the three the window paid for, not a 429 that serves none of the five
     assert wired.runtime.health.available("news", clock.now)  # nothing was benched
+
+
+def test_a_news_fan_out_that_served_nothing_still_answers_429():
+    """Partial answers a fan-out that made progress, not one that made none.
+
+    This is the guard that item 2's fix did not swallow the verdict: the first
+    symbol spends the whole window on a timing-out host, so there is no payload to
+    answer with and the caller still gets 429 with the budget as its wait. Reverted
+    to the pre-budget code this fails twice: query2 is opened as well (a second 16 s
+    timeout, so the worker answers at 32 s), and the raised error is the recorded
+    outage -- 503 ``NoHealthyBroker`` with Yahoo benched, not ``BudgetExhausted``.
+    """
+    clock = FakeClock()
+    timeout = TimeoutError("read timed out")
+    http = FakeYahooHTTP(search_body(article()), clock=clock, delay=16.0)
+    http.script("query1", (timeout, {}, {}))
+    http.script("query2", (timeout, {}, {}))
+    wired = _wired(http, clock)
+    with pytest.raises(BudgetExhausted) as excinfo:
+        wired.news.news(["YH:AAPL", "YH:MSFT"])
+    assert excinfo.value.status == 429  # a spent local window, not an outage
+    assert excinfo.value.retry_after == budget.REQUEST_BUDGET_SECONDS
+    assert len(http.calls) == 1  # the second host is not opened past the window either
+    assert wired.runtime.health.available("news", clock.now)
 
 
 def test_a_spent_news_budget_never_opens_a_second_host():
@@ -1453,10 +1477,9 @@ def test_a_spent_news_budget_never_opens_a_second_host():
     socket timeout -- so the last symbol the window permitted could still add two
     timeouts (~35 s of a request-pool worker) after the caller had been answered
     503. Here every host times out: the request must stop after the one attempt
-    the budget still allowed, and it must read as a spent window, not as a Yahoo
-    outage. Reverting the check in ``_fetch`` makes this fail three ways: a fourth
-    call (query2 for the third symbol), 24 s elapsed instead of 18 s, and
-    ``NoHealthyBroker`` (503, with Yahoo benched) instead of ``BudgetExhausted``.
+    the budget still allowed. Reverting the check in ``_fetch`` makes this fail
+    twice: a fourth call (query2 for the third symbol) and 24 s elapsed instead
+    of 18 s.
     """
     clock = FakeClock()
     timeout = TimeoutError("read timed out")
@@ -1465,18 +1488,46 @@ def test_a_spent_news_budget_never_opens_a_second_host():
     http.script(
         "query1",
         (200, search_body(article()), {}),
-        (200, search_body(article(ident="b2")), {}),
+        (200, search_body(article(ident="b2", link="https://finance.yahoo.com/news/b2")), {}),
         (timeout, {}, {}),
     )
     http.script("query2", (timeout, {}, {}))
     wired = _wired(http, clock)
     started = clock.now
-    with pytest.raises(BudgetExhausted) as excinfo:
-        wired.news.news(["YH:AAPL", "YH:MSFT", "YH:GOOG"])
-    assert clock.now - started <= budget.REQUEST_BUDGET_SECONDS + 6.0  # one attempt, not two
-    assert excinfo.value.status == 429
+    out = wired.news.news(["YH:AAPL", "YH:MSFT", "YH:GOOG"])
     assert len(http.calls) == 3  # query1 three times; query2 was never worth a timeout
+    assert clock.now - started <= budget.REQUEST_BUDGET_SECONDS + 6.0  # one attempt, not two
+    assert [item["id"] for item in out["items"]] == ["a1b2", "b2"]  # answered, not 503
     assert wired.runtime.health.available("news", clock.now)  # a slow host is not an outage
+
+
+def test_a_20_id_news_poll_widens_on_every_poll_instead_of_429_ing_forever():
+    """A slow Yahoo must converge: each poll is served, and each is wider.
+
+    With the deadline discarding the rows already fetched, a 20-id request at 6 s
+    per search 429-ed on every poll: the head of the list expired out of the 120 s
+    cache before the tail was ever reached, so no poll served a feed. Because the
+    fetched symbols are cached and cost nothing on the next request, the window now
+    buys three new symbols a poll instead of refusing all twenty.
+    """
+    clock = FakeClock()
+    http = FakeYahooHTTP(clock=clock, delay=6.0)
+    ids = [f"YH:S{slot}" for slot in range(20)]
+    for slot, _instrument_id in enumerate(ids):
+        http.script(
+            f"q=S{slot}&",
+            (
+                200,
+                search_body(article(ident=f"s{slot}", link=f"https://a.test/{slot}")),
+                {},
+            ),
+        )
+    wired = _wired(http, clock)
+    widths = []
+    for _poll in range(3):
+        widths.append(len(wired.news.news(ids)["items"]))
+        clock.advance(20.0)  # the app's back-off between news polls, inside the 120 s TTL
+    assert widths == [3, 6, 9]  # three symbols per window, carried forward by the cache
 
 
 def test_a_warm_news_batch_is_served_even_after_the_budget_was_spent():
@@ -1485,8 +1536,8 @@ def test_a_warm_news_batch_is_served_even_after_the_budget_was_spent():
     http = FakeYahooHTTP(search_body(article()), clock=clock, delay=6.0)
     wired = _wired(http, clock)
     warm = ["YH:AAPL", "YH:MSFT", "YH:GOOG"]
-    with pytest.raises(BudgetExhausted):
-        wired.news.news([*warm, "YH:NVDA"])
+    partial = wired.news.news([*warm, "YH:NVDA", "YH:TSLA"])
+    assert len(partial["items"][0]["instruments"]) == 3  # the window bought three of five
     fetched = len(http.calls)
     batch = wired.news.news(warm)  # a fresh request, whose ids are already cached
     assert batch["items"][0]["instruments"] == sorted(warm)

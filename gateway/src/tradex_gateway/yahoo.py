@@ -509,13 +509,28 @@ class YahooBroker:
         fan-out runs inside a request budget (see
         :mod:`tradex_gateway.budget`): ``MAX_INSTRUMENTS`` symbols at a second
         each would outlast the caller's deadline and hold a shared request-pool
-        worker long after it answered.
+        worker long after it answered. Symbols the window could not reach are
+        answered on the next poll from the cache the earlier ones landed in, so a
+        spent window returns a short feed rather than nothing.
         """
         count = _news_count(page_size)
+        rows: list[dict[str, Any]] = []
+        served = 0
         with request_budget(REQUEST_BUDGET_SECONDS, self._clock):
-            rows: list[dict[str, Any]] = []
             for instrument in instruments or ():
-                for row in self._news(self._symbol(instrument), count):
+                try:
+                    found = self._news(self._symbol(instrument), count)
+                except BudgetExhaustedError:
+                    # Discarding what the window already paid for is what made a
+                    # 20-id poll 429 forever on a slow Yahoo: the head of the list
+                    # expired before the tail was reached, so no poll ever served a
+                    # feed. The fetched symbols are cached, so they answer this
+                    # request and cost nothing on the next one.
+                    if served == 0:
+                        raise  # nothing fetched: the refusal is the whole verdict
+                    break
+                served += 1
+                for row in found:
                     rows.append({**row, "instrument_id": instrument.instrument_id})
         return rows
 
