@@ -66,6 +66,31 @@ def test_health_and_broker_surfaces():
         assert names == ["dhan", "upstox", "yahoo"]  # Yahoo is a runtime like any other
 
 
+def test_an_external_source_does_not_answer_for_readiness():
+    """Both brokers dead is degraded, however reliable the ``YH:`` source is.
+
+    The Yahoo runtime is available whenever the process is, so counting it in the
+    readiness decision reported ``ok`` to a gateway that reaches no broker at all.
+    """
+    app = create_app(
+        gateway_config(),
+        {
+            "dhan": BrokerRuntime("dhan", None, error="AuthenticationError"),
+            "upstox": BrokerRuntime("upstox", None, error="AuthenticationError"),
+        },
+    )
+    app.state.yahoo_transport = _offline_yahoo
+    with TestClient(app) as client:
+        health = client.get("/v1/health").json()
+        assert (health["status"], health["ready"]) == ("degraded", False)
+        rows = client.get("/v1/brokers").json()["brokers"]
+        assert [row["name"] for row in rows] == ["dhan", "upstox", "yahoo"]
+        by_name = {row["name"]: row for row in rows}
+        assert by_name["yahoo"]["available"] is True
+        assert by_name["dhan"]["available"] is False
+        assert by_name["dhan"]["error"] == "AuthenticationError"
+
+
 def test_history_quote_depth_chain_and_futures():
     app, _, _ = _app()
     with TestClient(app) as client:
