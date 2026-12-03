@@ -358,6 +358,32 @@ def test_the_second_request_is_replayed_from_the_cache():
         assert dhan.reads + upstox.reads == reads == 6  # funds, holdings, positions, once each
 
 
+def test_the_cache_key_is_the_normalized_selection_not_the_query_string():
+    """A ``DHAN`` poll and a ``dhan`` poll are one read set, not two.
+
+    Keying on the raw query string gave every spelling its own entry in a cache
+    sized at eight, so a caller that capitalized the broker evicted the entry the
+    other spellings had just filled and re-fanned the broker inside the window.
+    """
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+    upstox = BookBroker("upstox")
+    _prices(dhan, {RELIANCE: 2450.0})
+    app = _app({"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)})
+    with TestClient(app) as client:
+        first = client.get("/v1/portfolio", params={"broker": "DHAN"}).json()
+        reads = dhan.reads
+        assert reads == 3  # funds, holdings, positions, once each
+        for spelling in ("dhan", " DHAN ", "Dhan"):
+            assert client.get("/v1/portfolio", params={"broker": spelling}).json() == first
+        assert dhan.reads == reads  # every spelling hit the one entry
+        # An unfiltered poll selects both books, so it is its own selection.
+        assert [row["broker"] for row in client.get("/v1/portfolio").json()["brokers"]] == [
+            "dhan",
+            "upstox",
+        ]
+        assert dhan.reads == 6 and upstox.reads == 3
+
+
 def test_the_cache_expires_after_fifteen_seconds():
     clock = FakeClock()
     dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])

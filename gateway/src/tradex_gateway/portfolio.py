@@ -190,7 +190,11 @@ class PortfolioService:
 
     def portfolio(self, broker: str | None = None) -> dict[str, Any]:
         names = self._select(broker)
-        key = broker or "*"
+        # Keyed by the normalized selection, not by what the caller typed: the raw
+        # query string gave ``?broker=dhan``, ``DHAN`` and a padded one three entries
+        # in a cache sized for the brokers there are, so case variation evicted them
+        # against each other and defeated the one-fan-out-per-window rule.
+        key = ",".join(names)
         cached = self._cache.get(key, self._clock())
         if cached is not None:
             return cached
