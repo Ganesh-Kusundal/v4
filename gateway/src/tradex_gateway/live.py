@@ -270,7 +270,7 @@ class LiveHub:
         resolved: dict[str, Instrument] = {}
         for raw in instrument_ids:
             try:
-                item = self._directory.resolve(raw)
+                item = self._directory.resolve(raw, capability="live")
             except Exception as exc:  # noqa: BLE001 - one bad ID must not fail the rest
                 errors[raw] = str(exc)
                 continue

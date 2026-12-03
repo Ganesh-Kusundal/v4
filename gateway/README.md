@@ -54,6 +54,9 @@ tradex-gateway check               # build brokers and print status
 | `GATEWAY_MAX_WS_CONNECTIONS` | `100` | concurrent WS connection cap (soft; refused before accept, so under uvicorn clients see an HTTP 403 handshake rejection, the same as an auth refusal, not a 1013 close) |
 | `GATEWAY_STALE_AFTER_SECONDS` | `15` | live feed staleness threshold |
 | `GATEWAY_MASTER_CACHE_DIR` | runtime default | master cache directory |
+| `YAHOO_ENABLED` | `true` | build the Yahoo price/history runtime; `false` → `YH:` ids answer 404 |
+| `YAHOO_BASE_URL` | `https://query1.finance.yahoo.com` | upstream host (per-request fallback swaps `query1` for `query2`) |
+| `YAHOO_REQUESTS_PER_MINUTE` | `60` | sliding-window cap on upstream Yahoo requests (quotes, history and news share it) |
 | `FUND_ENABLED` | `true` | mount the fundamentals layer; `false` → routes answer 503 |
 | `FUND_PROVIDER` | `auto` | single-provider override: `auto`, `yahoo` or `nse` |
 | `FUND_YAHOO_ENABLED` | `true` | Yahoo provider (float shares, sector, industry) |
@@ -71,6 +74,30 @@ If a slow client's queue overflows, the oldest frames are dropped and the frame 
 
 Broker credentials come from the standard TradeX env (`.env.local`), never from
 this service's config. No broker creds are baked into the image.
+
+## Yahoo (`YH:` instrument ids)
+
+`YH:<symbol>` (e.g. `YH:^NSEI`, `YH:RELIANCE.NS`, `YH:BTC-USD`) is served by Yahoo's
+v8 chart endpoint instead of a broker. The symbol must match
+`^[A-Za-z0-9^.\-=&]{1,24}$` (case-insensitive, upper-cased on parse); anything else —
+and every symbol Yahoo does not know — is 404 `instrument_not_found`.
+
+- `GET /v1/quote/YH:<symbol>` and `POST /v1/quotes` carry the usual quote payload with
+  `broker`/`source` = `yahoo`. `GET /v1/history/YH:<symbol>` is daily-only
+  (`1d`; any intraday timeframe is 422 `unsupported_timeframe`), windowed to ten years
+  and capped at 5000 bars; the bar shape matches the broker path exactly.
+- Yahoo is **exclusive**: it never fails over to a broker and a broker id never reaches
+  it. Naming a broker that is not the instrument's source (`?broker=upstox` on a `YH:`
+  id, or `?broker=yahoo` on an `NSE:` id) is 400 `invalid_request`, and the other
+  capabilities (`depth`, `chain`, `live`, `expired`) are 422 `capability_not_supported`.
+- Quotes are cached for 60 s and history for 10 minutes, single-flighted per key. The
+  last good quote is kept for 24 h and served with `stale: true` when Yahoo fails or
+  rate-limits; a failure with no last good value is 503 (`no_healthy_broker`,
+  `Retry-After` 30 s — 60 s for a 429 that states no `Retry-After`).
+- Every upstream call passes the `chart` budget first (`YAHOO_REQUESTS_PER_MINUTE`,
+  default 60/min): a local refusal is 429 `budget_exhausted` and costs no Yahoo request.
+  `query1` is tried first and `query2` takes the request when `query1` fails in a way
+  that says nothing about the symbol.
 
 ## Fundamentals (`/v1/fundamentals`)
 

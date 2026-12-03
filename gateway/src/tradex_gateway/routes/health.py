@@ -70,6 +70,8 @@ def _caps(runtime: BrokerRuntime) -> dict[str, Any] | None:
     capabilities = runtime.capabilities
     if capabilities is None:
         return None
+    if isinstance(capabilities, (list, tuple)):
+        return list(capabilities)
     try:
         data = asdict(capabilities)
     except TypeError:

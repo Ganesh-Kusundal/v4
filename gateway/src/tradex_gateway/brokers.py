@@ -111,6 +111,10 @@ class BrokerRuntime:
         self.error = error
         self.health = BrokerHealth(clock)
 
+    #: An exclusive runtime (an external source such as Yahoo) serves only the
+    #: instruments that resolve to it, and nothing fails over to or from it.
+    exclusive: bool = False
+
     @property
     def available(self) -> bool:
         return self.broker is not None
@@ -118,6 +122,11 @@ class BrokerRuntime:
     @property
     def capabilities(self) -> Any | None:
         return getattr(self.broker, "capabilities", None)
+
+    def serves(self, capability: str) -> bool:
+        """Whether the adapter declares *capability* (unlisted means unknown, so yes)."""
+        declared = self.capabilities
+        return not isinstance(declared, (list, tuple, set, frozenset)) or capability in declared
 
     def instrument(self, instrument_id: InstrumentId) -> Instrument | None:
         if self.broker is None:

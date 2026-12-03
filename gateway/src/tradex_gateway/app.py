@@ -40,6 +40,7 @@ from tradex_gateway.routes import (
 )
 from tradex_gateway.routes.deps import _run
 from tradex_gateway.snapshots import QuoteSnapshots
+from tradex_gateway.yahoo import YahooConfig, build_yahoo_runtime
 
 log = logging.getLogger(__name__)
 
@@ -223,6 +224,12 @@ def create_app(
 def _wire(app: FastAPI) -> None:
     runtimes: dict[str, BrokerRuntime] = app.state.runtimes
     cfg: GatewayConfig = app.state.config
+    yahoo = build_yahoo_runtime(
+        getattr(app.state, "yahoo_config", None) or YahooConfig.from_env(),
+        transport=getattr(app.state, "yahoo_transport", None),
+    )
+    if yahoo is not None:
+        runtimes["yahoo"] = yahoo
     directory = InstrumentDirectory(runtimes)
     router = MarketDataRouter(cfg, runtimes, on_event=app.state.metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)

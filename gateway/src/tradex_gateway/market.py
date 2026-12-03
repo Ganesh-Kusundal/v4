@@ -14,10 +14,20 @@ from tradex_domain.options import OptionChain
 
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.directory import InstrumentDirectory, ResolvedInstrument
-from tradex_gateway.errors import BadRequest, BudgetExhausted, CapabilityUnsupported, GatewayError
+from tradex_gateway.errors import (
+    BadRequest,
+    BrokerUnavailable,
+    BudgetExhausted,
+    CapabilityUnsupported,
+    GatewayError,
+    NoHealthyBroker,
+)
 from tradex_gateway.history import to_epoch_ms
 from tradex_gateway.router import MarketDataRouter
 from tradex_gateway.snapshots import QuoteSnapshots
+
+#: How long an external source's last good quote stays servable as stale.
+SOURCE_STALE_SECONDS = 24 * 3600.0
 
 _QUOTE_BATCH = 500
 
@@ -155,7 +165,8 @@ class QuoteService:
     def quote(
         self, instrument_id: str, broker: str | None = None, *, allow_stale: bool = False
     ) -> dict[str, Any]:
-        resolved = self._directory.resolve(instrument_id)
+        resolved = self._directory.resolve(instrument_id, capability="quotes")
+        preferred = self._directory.route(resolved, broker)
         key = str(resolved.instrument_id)
         if broker is None:
             cached = self._snapshots.fresh(key)
@@ -170,27 +181,60 @@ class QuoteService:
                 quote, name = self._router.call(
                     "quotes",
                     lambda adapter: adapter.get_quote(resolved.instrument),
-                    preferred=broker,
+                    preferred=preferred,
                 )
-                return self._snapshots.put(quote_payload(quote, name), source="rest")
-        except BudgetExhausted:
-            if not allow_stale or broker is not None:
+                # An external source has no failover peer, so its last good
+                # value is kept for a day instead of the broker window.
+                external = resolved.source is not None
+                return self._snapshots.put(
+                    quote_payload(quote, name),
+                    source=name if external else "rest",
+                    max_stale=SOURCE_STALE_SECONDS if external else None,
+                )
+        except BudgetExhausted as exc:
+            return self._stale_or_raise(resolved, key, allow_stale, broker, exc)
+        except (NoHealthyBroker, BrokerUnavailable) as exc:
+            if resolved.source is None:
                 raise
-            stale = self._snapshots.stale(key)
-            if stale is None:
-                raise
-            return stale
+            # For an exclusive source the last good value is the only answer a
+            # failure can give, so it is served without the caller asking.
+            return self._stale_or_raise(resolved, key, True, broker, exc)
+
+    def _stale_or_raise(
+        self,
+        resolved: ResolvedInstrument,
+        key: str,
+        allow_stale: bool,
+        broker: str | None,
+        exc: Exception,
+    ) -> dict[str, Any]:
+        # A caller that pinned a runtime other than the instrument's source is
+        # not served another runtime's last good value.
+        pinned = broker is not None and broker != resolved.source
+        if not allow_stale or pinned:
+            raise exc
+        stale = self._snapshots.stale(key)
+        if stale is None:
+            raise exc
+        return stale
 
     def quotes(self, instrument_ids: list[str], broker: str | None = None) -> dict[str, Any]:
         resolved: list[ResolvedInstrument] = []
         errors: dict[str, dict[str, Any]] = {}
         for raw_id in instrument_ids:
             try:
-                resolved.append(self._directory.resolve(raw_id))
+                resolved.append(self._directory.resolve(raw_id, capability="quotes"))
             except GatewayError as exc:
                 errors[raw_id] = {"code": exc.code, "message": exc.message}
         if not resolved:
             return {"quotes": {}, "errors": errors}
+        # External sources have no batch call: each id goes through the cached
+        # single-quote path, and one failure does not sink the batch.
+        external = [item for item in resolved if item.source is not None]
+        quotes, errors = self._quotes_from_sources(external, broker, errors)
+        resolved = [item for item in resolved if item.source is None]
+        if not resolved:
+            return {"quotes": quotes, "errors": errors}
         instruments = [item.instrument for item in resolved]
         try:
             batch, name = self._router.call(
@@ -202,8 +246,8 @@ class QuoteService:
             # A broker without batch support still answers per-instrument calls.
             # Any non-capability failure surfaces to the caller instead of
             # being masked by N extra per-instrument calls.
-            return self._quotes_individually(resolved, broker, errors)
-        quotes: dict[str, dict[str, Any]] = {}
+            merged = self._quotes_individually(resolved, broker, errors)
+            return {"quotes": {**quotes, **merged["quotes"]}, "errors": merged["errors"]}
         for quote in batch.values():
             key = str(quote.instrument.instrument_id)
             quotes[key] = self._snapshots.put(quote_payload(quote, name), source="rest")
@@ -214,6 +258,21 @@ class QuoteService:
                     "message": "broker returned no quote",
                 }
         return {"quotes": quotes, "errors": errors}
+
+    def _quotes_from_sources(
+        self,
+        resolved: list[ResolvedInstrument],
+        broker: str | None,
+        errors: dict[str, dict[str, Any]],
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        quotes: dict[str, dict[str, Any]] = {}
+        for item in resolved:
+            key = str(item.instrument_id)
+            try:
+                quotes[key] = self.quote(key, broker)
+            except GatewayError as exc:
+                errors[key] = {"code": exc.code, "message": exc.message}
+        return quotes, errors
 
     def _quotes_individually(
         self,
@@ -264,7 +323,7 @@ class DepthService:
     def depth(
         self, instrument_id: str, levels: int = 5, broker: str | None = None
     ) -> dict[str, Any]:
-        resolved = self._directory.resolve(instrument_id)
+        resolved = self._directory.resolve(instrument_id, capability="depth")
         if levels > 5 and self._live_depth is not None:
             cached = self._live_depth(str(resolved.instrument_id))
             if cached is not None and _fresh(
@@ -329,7 +388,7 @@ class ChainService:
         live: bool = False,
         broker: str | None = None,
     ) -> dict[str, Any]:
-        resolved = self._directory.resolve(underlying)
+        resolved = self._directory.resolve(underlying, capability="chain")
         expiry_date = _expiry_date(expiry)
         if expiry_date is None:
             expiry_date = self._directory.nearest_expiry(resolved.instrument)
@@ -344,6 +403,7 @@ class ChainService:
             cached = self._cache.get(key, now)
             if cached is not None:
                 return {**cached, "cached": True}
+
             def _fetch(adapter: Any) -> OptionChain:
                 res = _call_option_chain(adapter, resolved.instrument, expiry_date)
                 if expiry is None and not _chain_has_pairs(res):
@@ -423,7 +483,7 @@ class ChainService:
         return payload
 
     def futures(self, underlying: str, broker: str | None = None) -> dict[str, Any]:
-        resolved = self._directory.resolve(underlying)
+        resolved = self._directory.resolve(underlying, capability="chain")
         futures, name = self._router.call(
             "chain",
             lambda adapter: adapter.future_chain(resolved.instrument),

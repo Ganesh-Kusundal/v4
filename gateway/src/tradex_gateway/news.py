@@ -34,7 +34,9 @@ class NewsService:
             raise BadRequest("instruments is required (comma-separated, e.g. NSE:TCS)")
         if len(instruments) > MAX_INSTRUMENTS:
             raise BadRequest(f"at most {MAX_INSTRUMENTS} instruments per request")
-        resolved = [self._directory.resolve(text).instrument for text in instruments]
+        resolved = [
+            self._directory.resolve(text, capability="news").instrument for text in instruments
+        ]
 
         unknown = False
 

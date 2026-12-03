@@ -2,20 +2,27 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, cast
 
 from tradex_brokers.common.instruments import instrument_from_id
+from tradex_domain.enums import register_exchange
 from tradex_domain.instruments import Instrument, Option
 from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.value_objects import InstrumentId
 
 from tradex_gateway.brokers import BrokerRuntime
-from tradex_gateway.errors import BadRequest, InstrumentNotFound
+from tradex_gateway.errors import BadRequest, CapabilityUnsupported, InstrumentNotFound
+
+#: External sources (Yahoo) that no broker carries: ``YH:<symbol>``.
+SOURCE_EXCHANGE = "YH"
+_SOURCE_SYMBOL = re.compile(r"[A-Z0-9^.\-=&]{1,24}")
+register_exchange(SOURCE_EXCHANGE, "Yahoo")
 
 
 def parse_canonical(text: str, asset_class: str | None = None) -> InstrumentId:
@@ -33,6 +40,13 @@ def parse_canonical(text: str, asset_class: str | None = None) -> InstrumentId:
         if len(parts) < 2:
             raise BadRequest(f"invalid index id: {text!r}")
         return InstrumentId.index("IDX", parts[1])
+    if raw.startswith(f"{SOURCE_EXCHANGE}:"):
+        symbol = raw[len(SOURCE_EXCHANGE) + 1 :]
+        if not _SOURCE_SYMBOL.fullmatch(symbol):
+            # Same verdict as an unknown broker instrument: a malformed symbol
+            # is indistinguishable from one Yahoo does not list.
+            raise InstrumentNotFound("unknown instrument")
+        return InstrumentId.index(SOURCE_EXCHANGE, symbol)
     try:
         parsed = InstrumentId.parse(raw)
     except ValueError as exc:
@@ -52,6 +66,8 @@ class ResolvedInstrument:
     brokers: tuple[str, ...]
     per_broker: Mapping[str, Instrument | None]
     lot_sizes: Mapping[str, int | None] = field(default_factory=dict)
+    #: Name of the exclusive runtime serving an external source id, else None.
+    source: str | None = None
 
 
 @dataclass
@@ -74,17 +90,26 @@ class InstrumentDirectory:
         self._expiry_cache: dict[str, _ExpiryEntry] = {}
         self._lock = threading.Lock()
 
-    def resolve(self, text: str, asset_class: str | None = None) -> ResolvedInstrument:
+    def resolve(
+        self, text: str, asset_class: str | None = None, *, capability: str | None = None
+    ) -> ResolvedInstrument:
         instrument_id = parse_canonical(text, asset_class)
         per_broker: dict[str, Instrument | None] = {}
         lot_sizes: dict[str, int | None] = {}
         brokers: list[str] = []
+        sources: list[str] = []
         for name, runtime in self._runtimes.items():
             instrument = runtime.instrument(instrument_id)
             per_broker[name] = instrument
             lot_sizes[name] = runtime.lot_size(instrument_id)
-            if instrument is not None and runtime.available and runtime.known(instrument_id):
+            if instrument is None or not runtime.available:
+                continue
+            if runtime.exclusive:
+                sources.append(name)
+            elif runtime.known(instrument_id):
                 brokers.append(name)
+        if str(instrument_id.exchange) == SOURCE_EXCHANGE:
+            return self._resolve_source(instrument_id, per_broker, lot_sizes, sources, capability)
         try:
             canonical = instrument_from_id(instrument_id)
         except Exception as exc:  # noqa: BLE001 - malformed derivative IDs
@@ -100,6 +125,42 @@ class InstrumentDirectory:
             per_broker=per_broker,
             lot_sizes=lot_sizes,
         )
+
+    def _resolve_source(
+        self,
+        instrument_id: InstrumentId,
+        per_broker: Mapping[str, Instrument | None],
+        lot_sizes: Mapping[str, int | None],
+        sources: list[str],
+        capability: str | None,
+    ) -> ResolvedInstrument:
+        # An external source id is served by its source alone: never by a
+        # broker, and never failed over to one.
+        if not sources:
+            raise InstrumentNotFound("unknown instrument")
+        name = sources[0]
+        runtime = self._runtimes[name]
+        if capability is not None and not runtime.serves(capability):
+            raise CapabilityUnsupported(f"{instrument_id} is not served for {capability}")
+        return ResolvedInstrument(
+            instrument_id=instrument_id,
+            instrument=cast(Instrument, per_broker[name]),
+            brokers=(name,),
+            per_broker=per_broker,
+            lot_sizes=lot_sizes,
+            source=name,
+        )
+
+    def route(self, resolved: ResolvedInstrument, broker: str | None) -> str | None:
+        """The runtime a request must go to, or ``broker`` when it is free to choose."""
+        if resolved.source is not None:
+            if broker is not None and broker != resolved.source:
+                raise BadRequest(f"{resolved.instrument_id} is served by {resolved.source} only")
+            return resolved.source
+        runtime = self._runtimes.get(broker) if broker else None
+        if runtime is not None and runtime.exclusive:
+            raise BadRequest(f"{resolved.instrument_id} is not served by {broker}")
+        return broker
 
     def instrument(self, text: str, asset_class: str | None = None) -> Instrument:
         return self.resolve(text, asset_class).instrument

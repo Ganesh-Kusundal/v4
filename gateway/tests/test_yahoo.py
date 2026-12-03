@@ -1,0 +1,1010 @@
+"""Yahoo price/history source behind ``YH:`` instrument ids."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from gateway_support import FakeBroker, FakeClock, gateway_config, index
+from tradex_domain.enums import Timeframe
+from tradex_domain.errors import InstrumentNotFoundError
+from tradex_domain.rate_limiting import clear_registered_limiters
+from tradex_domain.value_objects import InstrumentId
+from tradex_gateway import yahoo as yahoo_module
+from tradex_gateway.app import create_app
+from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.cache import SingleFlight, TTLCache
+from tradex_gateway.directory import InstrumentDirectory, parse_canonical
+from tradex_gateway.errors import (
+    BadRequest,
+    BudgetExhausted,
+    CapabilityUnsupported,
+    NoHealthyBroker,
+    UnsupportedTimeframe,
+)
+from tradex_gateway.errors import (
+    InstrumentNotFound as NotFound,
+)
+from tradex_gateway.history import HistoryService
+from tradex_gateway.live import LiveHub
+from tradex_gateway.market import QuoteService
+from tradex_gateway.router import MarketDataRouter
+from tradex_gateway.snapshots import QuoteSnapshots
+from tradex_gateway.yahoo import YahooBroker, YahooConfig, YahooRuntime
+
+_AAPL = "YH:AAPL"
+_GSPC = "YH:^GSPC"
+_MARKET_TIME = int(datetime(2026, 11, 20, tzinfo=UTC).timestamp())
+_START = datetime(2026, 11, 18, tzinfo=UTC)
+_END = datetime(2026, 11, 20, tzinfo=UTC)
+_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/AAPL"
+_QUOTE_URL = f"{_CHART}?interval=1d&range=5d"
+_WINDOW = {"from": "2026-11-18T00:00:00Z", "to": "2026-11-20T00:00:00Z"}
+
+Reply = tuple[Any, Any, dict[str, str]]
+
+
+def chart_body(*, price: float = 224.8, prev_close: float = 223.1, bars: int = 3) -> dict:
+    """A trimmed Yahoo v8 chart reply: ``meta`` plus ``bars`` daily bars, oldest first.
+
+    The close ramp repeats every eight bars so a long series stays positive.
+    """
+    closes = [round(price - 0.5 * ((bars - 1 - index) % 8), 2) for index in range(bars)]
+    opens = [round(value - 0.1, 2) for value in closes]
+    highs = [round(value + 0.4, 2) for value in closes]
+    lows = [round(value - 0.4, 2) for value in closes]
+    timestamps = [_MARKET_TIME - 86400 * (bars - 1 - index) for index in range(bars)]
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "symbol": "AAPL",
+                        "regularMarketPrice": price,
+                        "regularMarketTime": _MARKET_TIME,
+                        "previousClose": prev_close,
+                        "currency": "USD",
+                    },
+                    "timestamp": timestamps,
+                    "indicators": {
+                        "quote": [
+                            {
+                                "open": opens,
+                                "high": highs,
+                                "low": lows,
+                                "close": closes,
+                                "volume": [51234567] * bars,
+                            }
+                        ]
+                    },
+                }
+            ],
+            "error": None,
+        }
+    }
+
+
+def ok() -> Reply:
+    """The scripted reply for a call that should succeed."""
+    return 200, chart_body(), {}
+
+
+class FakeYahooHTTP:
+    """Transport double: scripted (status, body, headers) replies plus a per-call record.
+
+    A scripted ``status`` that is an exception instance is raised, as a real
+    transport raises on a timeout or a reset connection.
+    """
+
+    def __init__(self, body: Any | None = None, status: int = 200, **headers: str) -> None:
+        self.body = chart_body() if body is None else body
+        self.status = status
+        self.headers = dict(headers)
+        self.calls: list[tuple[str, dict[str, str]]] = []
+        self.block: threading.Event | None = None
+        self._lock = threading.Lock()
+        self._per_host: dict[str, list[Reply]] = {}
+        self._seen: dict[str, int] = {}
+
+    def script(self, host: str, *replies: Reply) -> None:
+        """Calls to *host* get one reply per call in order; the last one repeats."""
+        self._per_host[host] = list(replies)
+
+    def fail_after(self, host: str, reply: Reply, *, good: int = 1) -> None:
+        """Script *host*: the valid chart *good* times, then *reply* from then on."""
+        self.script(host, *[ok() for _ in range(good)], reply)
+
+    @staticmethod
+    def _resolve(reply: Reply) -> Reply:
+        status, body, headers = reply
+        if isinstance(status, BaseException):
+            raise status
+        if not isinstance(body, (bytes, bytearray)):
+            body = json.dumps(body).encode()
+        return status, body, headers
+
+    def __call__(self, url: str, headers: dict[str, str]) -> Reply:
+        if self.block is not None:
+            assert self.block.wait(timeout=10)
+        with self._lock:
+            self.calls.append((url, dict(headers)))
+            host = next((name for name in self._per_host if name in url), None)
+            if host is None:
+                return self._resolve((self.status, self.body, dict(self.headers)))
+            self._seen[host] = seen = self._seen.get(host, 0) + 1
+            replies = self._per_host[host]
+            return self._resolve(replies[min(seen, len(replies)) - 1])
+
+
+def _runtime(http: FakeYahooHTTP | None = None, clock: FakeClock | None = None, **overrides: Any):
+    clock = clock or FakeClock()
+    http = http or FakeYahooHTTP()
+    values: dict[str, Any] = {"enabled": True, "base_url": "https://query1.finance.yahoo.com"}
+    values.update(overrides)
+    broker = YahooBroker(YahooConfig(**values), transport=http, clock=clock)
+    return YahooRuntime("yahoo", broker, clock=clock), http, clock
+
+
+def _wired(http: FakeYahooHTTP | None = None, clock: FakeClock | None = None, **overrides: Any):
+    runtime, http, clock = _runtime(http, clock, **overrides)
+    runtimes = {"yahoo": runtime}
+    directory = InstrumentDirectory(runtimes, clock=clock)
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+    snapshots = QuoteSnapshots(ttl=1.0, max_stale=30.0, clock=clock)
+    return SimpleNamespace(
+        runtime=runtime,
+        broker=runtime.broker,
+        http=http,
+        clock=clock,
+        runtimes=runtimes,
+        directory=directory,
+        router=router,
+        quotes=QuoteService(directory, router, snapshots=snapshots),
+        history=HistoryService(directory, router, clock=clock),
+    )
+
+
+def _urls(wired: Any) -> list[str]:
+    return [url for url, _ in wired.http.calls]
+
+
+def _app(
+    runtimes: dict[str, BrokerRuntime] | None = None,
+    *,
+    enabled: bool = True,
+    http: FakeYahooHTTP | None = None,
+    **overrides: Any,
+):
+    """An app wired by ``_wire`` with a fake transport so nothing touches the network."""
+    app = create_app(gateway_config(**overrides), runtimes if runtimes is not None else {})
+    app.state.yahoo_config = YahooConfig(enabled=enabled, base_url="https://query1.finance.yahoo.com")
+    app.state.yahoo_transport = http or FakeYahooHTTP()
+    return app, app.state.yahoo_transport
+
+
+@pytest.fixture(autouse=True)
+def _clean_registry(monkeypatch):
+    # The adapter's caches are process-wide; each test starts with empty ones.
+    monkeypatch.setattr(yahoo_module, "_CACHE", TTLCache(maxsize=4096))
+    monkeypatch.setattr(yahoo_module, "_FLIGHT", SingleFlight())
+    clear_registered_limiters()
+    yield
+    clear_registered_limiters()
+
+
+# ------------------------------------------------------------------ ids
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "YH:AAPL",
+        "YH:^GSPC",
+        "YH:BTC-USD",
+        "YH:USDINR=X",
+        "YH:CL=F",
+        "YH:BRK-B",
+        "YH:ABCDEFGHIJKLMNOPQRSTUVWX",
+    ],
+)
+def test_parse_accepts_yahoo_ids(text: str):
+    parsed = parse_canonical(text)
+    assert str(parsed) == text
+    assert parsed.exchange == "YH"
+    assert parsed.underlying == text[3:]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "YH:",
+        "YH:AAPL/US",
+        "YH:A B",
+        "YH:AAPL|INE121A01024",
+        "YH:ABCDEFGHIJKLMNOPQRSTUVWXY",  # 25 chars
+        "YH:AAPL\x00",
+    ],
+)
+def test_parse_rejects_bad_yahoo_symbols(text: str):
+    with pytest.raises(NotFound) as excinfo:
+        parse_canonical(text)
+    assert excinfo.value.status == 404
+
+
+def test_yahoo_id_resolves_to_an_instrument_only_through_the_yahoo_runtime():
+    assert parse_canonical("YH:AAPL").asset_class.value == "INDEX"
+    resolved = _wired().directory.resolve("YH:AAPL")
+    assert str(resolved.instrument_id) == "YH:AAPL"
+    assert resolved.instrument.symbol == "AAPL"
+    assert resolved.instrument.currency == "USD"
+    assert resolved.brokers == ("yahoo",)
+
+
+# ------------------------------------------------------------------ quote
+
+
+def test_quote_maps_the_yahoo_payload():
+    wired = _wired()
+    payload = wired.quotes.quote(_AAPL)
+    assert payload == {
+        "instrument": "YH:AAPL",
+        "ltp": 224.8,
+        "bid": None,
+        "ask": None,
+        "volume": 51234567.0,
+        "oi": None,
+        "prev_close": 223.1,
+        "ohlc": {"open": 224.7, "high": 225.2, "low": 224.4, "close": 224.8},
+        "ts": _MARKET_TIME * 1000,
+        "broker": "yahoo",
+        "source": "yahoo",
+        "stale": False,
+    }
+    assert list(payload) == [
+        "instrument", "ltp", "bid", "ask", "volume", "oi", "prev_close", "ohlc", "ts",
+        "broker", "source", "stale",
+    ]
+    assert _urls(wired) == [_QUOTE_URL]
+    headers = wired.http.calls[0][1]
+    assert headers["User-Agent"] == yahoo_module.USER_AGENT
+    assert headers["User-Agent"].startswith("Mozilla/5.0")
+
+
+def test_quote_prev_close_falls_back_to_the_chart_previous_close():
+    body = chart_body()
+    del body["chart"]["result"][0]["meta"]["previousClose"]
+    body["chart"]["result"][0]["meta"]["chartPreviousClose"] = 219.9
+    wired = _wired(FakeYahooHTTP(body))
+    assert wired.quotes.quote(_AAPL)["prev_close"] == 219.9
+
+
+def test_quote_is_cached_for_the_ttl():
+    wired = _wired()
+    first = wired.quotes.quote(_AAPL)
+    second = wired.quotes.quote(_AAPL)
+    assert len(wired.http.calls) == 1
+    assert first["ltp"] == second["ltp"] == 224.8
+    wired.clock.advance(61.0)
+    wired.quotes.quote(_AAPL)
+    assert len(wired.http.calls) == 2
+
+
+def test_quote_is_cached_across_services():
+    http = FakeYahooHTTP()
+    one = _wired(http).quotes
+    two = _wired(http).quotes
+    one.quote(_AAPL)
+    two.quote(_AAPL)
+    assert len(http.calls) == 1  # process-wide: a second service shares the adapter's cache
+
+
+def test_quote_is_single_flight_under_concurrency():
+    http = FakeYahooHTTP()
+    http.block = threading.Event()
+    wired = _wired(http)
+    results: list[dict] = []
+    errors: list[BaseException] = []
+
+    def call() -> None:
+        try:
+            results.append(wired.quotes.quote(_AAPL))
+        except BaseException as exc:  # noqa: BLE001 - reported by the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=call) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    time.sleep(0.1)
+    http.block.set()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert errors == []
+    assert len(results) == 6
+    assert len(http.calls) == 1
+
+
+def test_quote_falls_back_to_query2():
+    http = FakeYahooHTTP()
+    http.script("query1", (503, {}, {}))
+    wired = _wired(http)
+    assert wired.quotes.quote(_AAPL)["ltp"] == 224.8
+    assert [url.split("/")[2] for url in _urls(wired)] == [
+        "query1.finance.yahoo.com",
+        "query2.finance.yahoo.com",
+    ]
+    assert _urls(wired)[1].startswith("https://query2.finance.yahoo.com/v8/finance/chart/AAPL?")
+
+
+def test_quotes_batch_maps_each_yahoo_id():
+    wired = _wired()
+    batch = wired.quotes.quotes([_AAPL, _GSPC])
+    assert set(batch["quotes"]) == {_AAPL, _GSPC}
+    assert batch["errors"] == {}
+    assert sorted(url.split("chart/")[1].split("?")[0] for url in _urls(wired)) == [
+        "%5EGSPC",
+        "AAPL",
+    ]
+
+
+def test_quotes_batch_keeps_errors_per_instrument():
+    wired = _wired()
+    batch = wired.quotes.quotes([_AAPL, "YH:NOPE/OK"])
+    assert _AAPL in batch["quotes"]
+    assert batch["errors"]["YH:NOPE/OK"]["code"] == "instrument_not_found"
+
+
+def test_quote_for_a_yh_id_rejects_a_broker_param():
+    wired = _wired()
+    with pytest.raises(BadRequest):
+        wired.quotes.quote(_AAPL, "upstox")
+    with pytest.raises(BadRequest):
+        wired.history.history(_AAPL, "1d", _START, _END, broker="upstox")
+    assert wired.http.calls == []
+
+
+# ------------------------------------------------------------------ history
+
+
+def test_history_maps_bars_and_coverage():
+    wired = _wired()
+    result = wired.history.history(_GSPC, "1d", _START, _END)
+    assert result["instrument"] == _GSPC
+    assert result["timeframe"] == "1d"
+    assert result["source"] == "yahoo"
+    assert result["broker"] == "yahoo"
+    assert result["degraded"] is False
+    assert result["bars"] == [
+        {
+            "t": (_MARKET_TIME - 2 * 86400) * 1000,
+            "o": 223.7,
+            "h": 224.2,
+            "l": 223.4,
+            "c": 223.8,
+            "v": 51234567.0,
+        },
+        {
+            "t": (_MARKET_TIME - 86400) * 1000,
+            "o": 224.2,
+            "h": 224.7,
+            "l": 223.9,
+            "c": 224.3,
+            "v": 51234567.0,
+        },
+        {
+            "t": _MARKET_TIME * 1000,
+            "o": 224.7,
+            "h": 225.2,
+            "l": 224.4,
+            "c": 224.8,
+            "v": 51234567.0,
+        },
+    ]
+    assert result["coverage"] == {
+        "from": _START.isoformat(),
+        "to": _END.isoformat(),
+        "requested": 3,
+        "returned": 3,
+        "complete": True,
+    }
+    assert list(result) == [
+        "instrument",
+        "timeframe",
+        "source",
+        "broker",
+        "bars",
+        "coverage",
+        "degraded",
+        "cached",
+    ]
+    assert "%5EGSPC" in _urls(wired)[0]
+    assert wired.http.calls[0][1]["User-Agent"] == yahoo_module.USER_AGENT
+
+
+def test_history_to_bound_is_respected():
+    wired = _wired()
+    wired.history.history(_AAPL, "1d", _START, _END)
+    params = dict(part.split("=", 1) for part in _urls(wired)[0].split("?", 1)[1].split("&"))
+    assert int(params["period2"]) == int(_END.timestamp())
+    assert int(params["period1"]) == int(_START.timestamp())
+    assert params["interval"] == "1d"
+    assert params["events"] == "history"
+
+
+def test_history_is_cached_for_ten_minutes():
+    wired = _wired()
+    wired.history.history(_AAPL, "1d", _START, _END)
+    wired.history.history(_AAPL, "1d", _START, _END)
+    assert len(wired.http.calls) == 1
+    wired.clock.advance(601.0)
+    wired.history.history(_AAPL, "1d", _START, _END)
+    assert len(wired.http.calls) == 2
+
+
+@pytest.mark.parametrize("timeframe", ["1m", "5m", "30m", "1h"])
+def test_history_rejects_other_timeframes(timeframe: str):
+    wired = _wired()
+    with pytest.raises(UnsupportedTimeframe) as excinfo:
+        wired.history.history(_AAPL, timeframe, _START, _END)
+    assert excinfo.value.status == 422
+    assert wired.http.calls == []
+
+
+def test_history_is_capped_at_5000_bars():
+    runtime, _, _ = _runtime(FakeYahooHTTP(chart_body(bars=5100)))
+    instrument = runtime.instrument(InstrumentId.index("YH", "AAPL"))
+    start = _END - timedelta(days=5100)
+    series = runtime.broker.history(instrument, Timeframe.D1, start, _END)
+    assert len(series.candles) == 5000
+    assert series.candles[-1].timestamp.timestamp() == _MARKET_TIME  # the newest are kept
+
+
+def test_history_accepts_a_ten_year_window_in_one_call():
+    wired = _wired()
+    start = _END - timedelta(days=3650)
+    assert wired.history.history(_AAPL, "1d", start, _END)["source"] == "yahoo"
+    assert len(wired.http.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"chart": {"result": [{"meta": {"symbol": "AAPL"}}]}},
+        {"chart": {"result": [{"timestamp": [], "indicators": {"quote": [{}]}}]}},
+        {
+            "chart": {
+                "result": [{"timestamp": [1, 2], "indicators": {"quote": [{"close": [None, 0]}]}}]
+            }
+        },
+    ],
+)
+def test_history_serves_no_bars_for_an_empty_chart(body: dict):
+    wired = _wired(FakeYahooHTTP(body))
+    result = wired.history.history(_AAPL, "1d", _START, _END)
+    assert result["bars"] == []
+    assert result["coverage"]["complete"] is False
+
+
+def test_history_skips_bars_without_a_finite_close():
+    body = chart_body(bars=3)
+    quote = body["chart"]["result"][0]["indicators"]["quote"][0]
+    quote["close"] = [223.8, None, 224.8]
+    quote["volume"] = [1, 2, None]
+    quote["high"] = [None, None, None]
+    quote["low"] = [None, None, None]
+    wired = _wired(FakeYahooHTTP(body))
+    result = wired.history.history(_AAPL, "1d", _START, _END)
+    assert [bar["c"] for bar in result["bars"]] == [223.8, 224.8]
+    assert [bar["v"] for bar in result["bars"]] == [1.0, 0.0]
+    # A missing high/low falls back to the close, as the reference fetcher does.
+    assert result["bars"][0]["h"] == 223.8 and result["bars"][0]["l"] == 223.8
+
+
+def test_history_uses_the_unadjusted_close():
+    body = chart_body(bars=2)
+    body["chart"]["result"][0]["indicators"]["adjclose"] = [{"adjclose": [1.0, 1.0]}]
+    wired = _wired(FakeYahooHTTP(body))
+    result = wired.history.history(_AAPL, "1d", _START, _END)
+    assert [bar["c"] for bar in result["bars"]] == [224.3, 224.8]
+
+
+# ------------------------------------------------------------------ errors
+
+
+def test_http_429_is_rate_limited_with_cooldown_and_retry_after():
+    http = FakeYahooHTTP(status=429, body={}, **{"Retry-After": "42"})
+    wired = _wired(http)
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.status == 503
+    assert excinfo.value.retry_after == 42.0
+    assert _urls(wired) == [_QUOTE_URL, _QUOTE_URL.replace("query1", "query2")]
+    snapshot = wired.runtime.health.snapshot()["quotes"]
+    assert snapshot["available"] is False
+    assert snapshot["cooldown_seconds"] == 42.0
+    assert snapshot["last_error"] == "YahooRateLimited"
+
+
+def test_http_429_without_retry_after_defaults_to_sixty_seconds():
+    wired = _wired(FakeYahooHTTP(status=429, body={}))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.retry_after == 60.0
+    assert wired.runtime.health.snapshot()["quotes"]["cooldown_seconds"] == 60.0
+
+
+def test_cooldown_blocks_further_upstream_calls_until_it_expires():
+    http = FakeYahooHTTP()
+    http.script("query1", (429, {}, {"Retry-After": "5"}), ok())
+    http.script("query2", (429, {}, {"Retry-After": "5"}))
+    wired = _wired(http)
+    with pytest.raises(NoHealthyBroker):
+        wired.quotes.quote(_AAPL)
+    wired.clock.advance(1.0)
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.retry_after == 4.0
+    assert len(wired.http.calls) == 2  # one attempt per host, none while cooling down
+    wired.clock.advance(5.0)
+    assert wired.quotes.quote(_AAPL)["ltp"] == 224.8
+    assert wired.runtime.health.snapshot()["quotes"]["available"] is True
+
+
+def test_http_5xx_is_unavailable_and_serves_the_stale_last_good_value():
+    http = FakeYahooHTTP()
+    http.fail_after("query1", (502, {}, {}))
+    http.script("query2", (502, {}, {}))
+    wired = _wired(http)
+    assert wired.quotes.quote(_AAPL)["stale"] is False
+    wired.clock.advance(61.0)
+    stale = wired.quotes.quote(_AAPL)
+    assert stale["stale"] is True
+    assert stale["ltp"] == 224.8
+    assert stale["age_seconds"] == 61.0
+    assert len(wired.http.calls) == 3  # query1 then query2, once
+    snapshot = wired.runtime.health.snapshot()["quotes"]
+    assert snapshot["available"] is False
+    assert snapshot["cooldown_seconds"] == 30.0
+    assert snapshot["last_error"] == "YahooUnavailable"
+    assert wired.quotes.quote(_AAPL)["stale"] is True  # the bench costs no call
+    assert len(wired.http.calls) == 3
+
+
+def test_a_failure_without_a_last_good_value_is_a_503():
+    wired = _wired(FakeYahooHTTP(status=503, body={}))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.status == 503
+    assert excinfo.value.retry_after == 30.0
+
+
+def test_a_429_too_serves_the_stale_last_good_value():
+    http = FakeYahooHTTP()
+    http.fail_after("query1", (429, {}, {"Retry-After": "90"}))
+    http.script("query2", (429, {}, {"Retry-After": "90"}))
+    wired = _wired(http)
+    wired.quotes.quote(_AAPL)
+    wired.clock.advance(61.0)
+    assert wired.quotes.quote(_AAPL)["stale"] is True
+    assert wired.quotes.quote(_AAPL, allow_stale=True)["stale"] is True
+
+
+def test_stale_is_served_for_a_day_and_no_longer():
+    http = FakeYahooHTTP()
+    http.fail_after("query1", (502, {}, {}))
+    http.script("query2", (502, {}, {}))
+    wired = _wired(http)
+    wired.quotes.quote(_AAPL)
+    wired.clock.advance(23 * 3600.0)
+    assert wired.quotes.quote(_AAPL)["stale"] is True
+    wired.clock.advance(2 * 3600.0)
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL, allow_stale=True)
+    assert excinfo.value.status == 503
+
+
+def test_network_timeout_is_unavailable():
+    http = FakeYahooHTTP()
+    http.script("query1", (TimeoutError("slow"), {}, {}))
+    http.script("query2", (TimeoutError("slow"), {}, {}))
+    wired = _wired(http)
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.retry_after == 30.0
+    assert len(wired.http.calls) == 2
+
+
+def test_a_network_error_on_query1_falls_back_to_query2():
+    http = FakeYahooHTTP()
+    http.script("query1", (ConnectionError("reset"), {}, {}))
+    wired = _wired(http)
+    assert wired.quotes.quote(_AAPL)["ltp"] == 224.8
+    assert len(wired.http.calls) == 2
+
+
+@pytest.mark.parametrize("status", [200, 404])
+def test_unknown_symbol_is_not_found_without_a_second_host(status: int):
+    body = {"chart": {"result": None, "error": {"code": "Not Found", "description": "delisted"}}}
+    wired = _wired(FakeYahooHTTP(body, status=status))
+    with pytest.raises(NotFound) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.status == 404
+    assert excinfo.value.message == "unknown instrument"
+    assert "delisted" not in excinfo.value.message
+    assert len(wired.http.calls) == 1
+    assert wired.runtime.health.snapshot()["quotes"]["available"] is True
+
+
+@pytest.mark.parametrize(
+    "body", [{"chart": "nope"}, {"chart": {"result": [{"meta": "x"}]}}, [], {"foo": 1}, b"not-json"]
+)
+def test_malformed_response_is_unavailable(body: Any):
+    wired = _wired(FakeYahooHTTP(body))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.status == 503
+    assert excinfo.value.retry_after == 30.0
+    assert wired.runtime.health.snapshot()["quotes"]["last_error"] == "YahooMalformed"
+    assert len(wired.http.calls) == 2  # a bad reply moves to the second host
+
+
+def test_the_broker_object_refuses_a_non_yahoo_instrument():
+    runtime, http, _ = _runtime()
+    nifty = index()
+    with pytest.raises(InstrumentNotFoundError):
+        runtime.broker.get_quote(nifty)
+    with pytest.raises(InstrumentNotFoundError):
+        runtime.broker.history(nifty, Timeframe.D1, _START, _END)
+    assert http.calls == []
+
+
+# ------------------------------------------------------------------ rate limit
+
+
+def test_the_61st_request_in_a_minute_is_refused_locally():
+    http = FakeYahooHTTP()
+    wired = _wired(http)  # default: 60 requests per minute
+    for _ in range(60):
+        wired.clock.advance(61.0)  # past the quote cache; the limiter window runs on real time
+        assert wired.quotes.quote(_AAPL)["ltp"] == 224.8
+    assert len(wired.http.calls) == 60
+    wired.clock.advance(61.0)
+    with pytest.raises(BudgetExhausted) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.status == 429
+    assert 0 < excinfo.value.retry_after <= 60
+    assert len(wired.http.calls) == 60
+
+
+def test_a_local_refusal_neither_reaches_yahoo_nor_benches_it():
+    http = FakeYahooHTTP()
+    wired = _wired(http, requests_per_minute=1)
+    assert wired.quotes.quote(_AAPL)["ltp"] == 224.8
+    wired.clock.advance(61.0)
+    with pytest.raises(BudgetExhausted):
+        wired.quotes.quote(_AAPL)
+    assert len(wired.http.calls) == 1
+    snapshot = wired.runtime.health.snapshot()["quotes"]
+    assert snapshot["available"] is True
+    assert snapshot["consecutive_failures"] == 0
+
+
+def test_history_shares_the_quote_budget():
+    wired = _wired(requests_per_minute=2)
+    wired.quotes.quote(_AAPL)
+    wired.clock.advance(61.0)
+    wired.history.history(_GSPC, "1d", _START, _END)
+    wired.clock.advance(61.0)
+    with pytest.raises(BudgetExhausted):
+        wired.quotes.quote(_AAPL)
+    assert len(wired.http.calls) == 2
+
+
+# ------------------------------------------------------------------ isolation
+
+
+def test_a_broker_id_never_reaches_yahoo_and_a_yh_id_never_reaches_a_broker():
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+    yahoo, http, clock = _runtime()
+    runtimes = {
+        "dhan": BrokerRuntime("dhan", dhan, clock=clock),
+        "upstox": BrokerRuntime("upstox", upstox, clock=clock),
+        "yahoo": yahoo,
+    }
+    directory = InstrumentDirectory(runtimes, clock=clock)
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+    quotes = QuoteService(directory, router)
+    history = HistoryService(directory, router, clock=clock)
+
+    quotes.quote("IDX:NIFTY")
+    history.history("IDX:NIFTY", "1d", _START, _END)
+    assert http.calls == []  # a broker id never asks Yahoo
+    assert [call[0] for call in upstox.calls] == ["get_quote", "history"]
+    assert dhan.calls == []  # a healthy first broker means no failover, and no Yahoo either
+
+    quotes.quote(_AAPL)
+    quotes.quotes([_GSPC, "IDX:NIFTY"])
+    history.history(_GSPC, "1d", _START, _END)
+    assert [url.split("chart/")[1].split("?")[0] for url, _ in http.calls] == [
+        "AAPL",
+        "%5EGSPC",
+        "%5EGSPC",
+    ]
+    for broker in (dhan, upstox):
+        for call in broker.calls:
+            assert all("YH" not in str(part) for part in call)
+            assert all("AAPL" not in str(part) for part in call)
+            assert all("GSPC" not in str(part) for part in call)
+    assert [call[0] for call in upstox.calls] == ["get_quote", "history", "quote_batch"]
+    assert dhan.calls == []  # a broker that was never asked was never offered a Yahoo id either
+
+    resolved = directory.resolve(_AAPL)
+    assert resolved.brokers == ("yahoo",)
+    assert resolved.source == "yahoo"
+    assert resolved.per_broker == {"dhan": None, "upstox": None, "yahoo": resolved.instrument}
+    nifty = directory.resolve("IDX:NIFTY")
+    assert nifty.brokers == ("dhan", "upstox")
+    assert nifty.source is None
+    assert nifty.per_broker["yahoo"] is None
+
+
+@pytest.mark.parametrize("capability", ["depth", "chain", "news", "expired", "live"])
+def test_a_yh_id_is_unsupported_for_every_other_capability(capability: str):
+    wired = _wired()
+    with pytest.raises(CapabilityUnsupported) as excinfo:
+        wired.directory.resolve(_AAPL, capability=capability)
+    assert excinfo.value.status == 422
+    assert wired.http.calls == []
+
+
+def test_a_yh_id_over_the_live_hub_is_rejected_without_touching_a_broker():
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+    yahoo, http, clock = _runtime()
+    runtimes = {
+        "dhan": BrokerRuntime("dhan", dhan, clock=clock),
+        "upstox": BrokerRuntime("upstox", upstox, clock=clock),
+        "yahoo": yahoo,
+    }
+    directory = InstrumentDirectory(runtimes, clock=clock)
+    config = gateway_config()
+    hub = LiveHub(config, MarketDataRouter(config, runtimes, clock=clock), directory, runtimes)
+
+    async def scenario() -> dict:
+        hub.add_client("c1", asyncio.get_running_loop(), asyncio.Queue(), asyncio.Queue())
+        return hub.subscribe("c1", [_AAPL], "quote", 5)
+
+    try:
+        ack = asyncio.run(scenario())
+    finally:
+        hub.stop()
+    assert ack["instruments"] == []
+    assert _AAPL in ack["errors"]
+    assert dhan.quote_sub_calls == 0 and upstox.quote_sub_calls == 0
+    assert http.calls == []
+
+
+# ------------------------------------------------------------------ disabled
+
+
+def test_disabled_yahoo_hides_yh_ids_and_the_runtime():
+    app, http = _app(enabled=False)
+    with TestClient(app) as client:
+        quote = client.get("/v1/quote/YH:AAPL")
+        assert quote.status_code == 404
+        assert quote.json()["error"]["code"] == "instrument_not_found"
+        assert client.get("/v1/brokers").json()["brokers"] == []
+    assert http.calls == []
+
+
+def test_disabled_yahoo_leaves_the_brokers_untouched():
+    app, _ = _app({"dhan": BrokerRuntime("dhan", FakeBroker("dhan"))}, enabled=False)
+    with TestClient(app) as client:
+        assert client.get("/v1/quote/IDX:NIFTY").status_code == 200
+        assert client.get("/v1/quote/YH:AAPL").status_code == 404
+        assert [row["name"] for row in client.get("/v1/brokers").json()["brokers"]] == ["dhan"]
+
+
+# ------------------------------------------------------------------ app wiring
+
+
+def test_yahoo_is_listed_with_capabilities_and_budget():
+    app, _ = _app()
+    with TestClient(app) as client:
+        row = next(r for r in client.get("/v1/brokers").json()["brokers"] if r["name"] == "yahoo")
+        assert row["available"] is True
+        assert row["error"] is None
+        assert row["capabilities"] == ["quotes", "history"]
+        assert row["budget"]["chart"] == {
+            "admitted": 0,
+            "paced": 0,
+            "refused": 0,
+            "windows": [{"limit": 60, "window_seconds": 60.0, "used": 0, "retry_after": 0.0}],
+        }
+        assert client.get("/v1/quote/YH:AAPL").status_code == 200
+        surfaces = client.get("/v1/brokers").json()["brokers"]
+        row = next(r for r in surfaces if r["name"] == "yahoo")
+        assert row["budget"]["chart"]["admitted"] == 1
+        assert row["budget"]["chart"]["windows"][0]["used"] == 1
+        health = next(r for r in client.get("/v1/health").json()["brokers"] if r["name"] == "yahoo")
+        assert health["health"]["quotes"]["available"] is True
+        assert health["budget"]["chart"]["admitted"] == 1
+
+
+def test_yahoo_quote_and_history_over_http():
+    app, _ = _app()
+    with TestClient(app) as client:
+        quote = client.get("/v1/quote/YH:AAPL")
+        assert quote.status_code == 200, quote.text
+        assert quote.json() == {
+            "instrument": "YH:AAPL",
+            "ltp": 224.8,
+            "bid": None,
+            "ask": None,
+            "volume": 51234567.0,
+            "oi": None,
+            "prev_close": 223.1,
+            "ohlc": {"open": 224.7, "high": 225.2, "low": 224.4, "close": 224.8},
+            "ts": _MARKET_TIME * 1000,
+            "broker": "yahoo",
+            "source": "yahoo",
+            "stale": False,
+        }
+
+        batch = client.post("/v1/quotes", json={"instruments": ["YH:AAPL"]})
+        assert batch.status_code == 200, batch.text
+        assert batch.json()["quotes"]["YH:AAPL"]["ltp"] == 224.8
+        assert batch.json()["errors"] == {}
+
+        mixed = client.post("/v1/quotes", json={"instruments": ["YH:AAPL", "YH:NOPE/OK"]})
+        assert mixed.status_code == 200, mixed.text
+        assert mixed.json()["errors"]["YH:NOPE/OK"]["code"] == "instrument_not_found"
+
+        history = client.get(
+            "/v1/history/YH:%5EGSPC",
+            params={**_WINDOW, "timeframe": "1d"},
+        )
+        assert history.status_code == 200, history.text
+        bars = history.json()
+        assert list(bars) == [
+            "instrument", "timeframe", "source", "broker", "bars", "coverage", "degraded", "cached",
+        ]
+        assert bars["instrument"] == "YH:^GSPC"
+        assert bars["timeframe"] == "1d"
+        assert bars["source"] == "yahoo"
+        assert bars["broker"] == "yahoo"
+        assert bars["bars"][-1] == {
+            "t": _MARKET_TIME * 1000,
+            "o": 224.7,
+            "h": 225.2,
+            "l": 224.4,
+            "c": 224.8,
+            "v": 51234567.0,
+        }
+        assert bars["coverage"] == {
+            "from": "2026-11-18T00:00:00+00:00",
+            "to": "2026-11-20T00:00:00+00:00",
+            "requested": 3,
+            "returned": 3,
+            "complete": True,
+        }
+
+        bad = client.get(
+            "/v1/history/YH:AAPL",
+            params={**_WINDOW, "timeframe": "5m"},
+        )
+        assert bad.status_code == 422
+        assert bad.json()["error"]["code"] == "unsupported_timeframe"
+
+        depth = client.get("/v1/depth/YH:AAPL")
+        assert depth.status_code == 422
+        assert depth.json()["error"]["code"] == "capability_not_supported"
+
+        # A symbol outside the id alphabet is refused by the parser, before routing.
+        missing = client.get("/v1/quote/YH:NOPE_OK!")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "instrument_not_found"
+
+        wrong_broker = client.get("/v1/quote/YH:AAPL", params={"broker": "upstox"})
+        assert wrong_broker.status_code == 400
+        assert wrong_broker.json()["error"]["code"] == "invalid_request"
+
+
+def test_yahoo_quote_requires_the_api_key():
+    app, _ = _app(api_key="secret", allow_anon=False)
+    with TestClient(app) as client:
+        assert client.get("/v1/quote/YH:AAPL").status_code == 401
+        assert client.get("/v1/quote/YH:AAPL", headers={"X-API-Key": "secret"}).status_code == 200
+
+
+def test_yahoo_requests_do_not_consume_broker_budget():
+    dhan = FakeBroker("dhan")
+    app, _ = _app({"dhan": BrokerRuntime("dhan", dhan)})
+    with TestClient(app) as client:
+        assert client.get("/v1/quote/YH:AAPL").status_code == 200
+        history = client.get(
+            "/v1/history/YH:AAPL",
+            params={**_WINDOW, "timeframe": "1d"},
+        )
+        assert history.status_code == 200, history.text
+    assert [call for call in dhan.calls if call[0] != "close"] == []
+
+
+def test_yahoo_runtime_is_closed_on_shutdown():
+    app, _ = _app()
+    with TestClient(app):
+        runtime = app.state.runtimes["yahoo"]
+    assert runtime.broker.closed is True
+
+
+def test_yahoo_config_from_env():
+    cfg = YahooConfig.from_env(
+        {
+            "YAHOO_ENABLED": "false",
+            "YAHOO_BASE_URL": "https://q1.test",
+            "YAHOO_REQUESTS_PER_MINUTE": "5",
+        }
+    )
+    assert cfg == YahooConfig(enabled=False, base_url="https://q1.test", requests_per_minute=5)
+    assert cfg.fallback_base_url == "https://q1.test"  # no query1 to replace: no fallback
+    default = YahooConfig.from_env({})
+    assert default == YahooConfig(enabled=True, base_url="https://query1.finance.yahoo.com")
+    assert default.fallback_base_url == "https://query2.finance.yahoo.com"
+    assert default.requests_per_minute == 60
+    assert YahooConfig.from_env({"YAHOO_ENABLED": "1"}).enabled is True
+    assert YahooConfig.from_env({"YAHOO_REQUESTS_PER_MINUTE": "garbage"}).requests_per_minute == 60
+    assert YahooConfig.from_env({"YAHOO_REQUESTS_PER_MINUTE": "0"}).requests_per_minute == 60
+
+
+def test_yahoo_runtime_declares_itself_exclusive():
+    runtime, _, _ = _runtime()
+    assert runtime.exclusive is True
+    assert BrokerRuntime("dhan", FakeBroker("dhan")).exclusive is False
+
+
+def test_every_upstream_request_carries_the_browser_agent():
+    http = FakeYahooHTTP()
+    http.script("query1", (503, {}, {}), ok())
+    wired = _wired(http)
+    wired.quotes.quote(_AAPL)
+    wired.history.history(_GSPC, "1d", _START, _END)
+    assert [url.split("/")[2] for url, _ in wired.http.calls] == [
+        "query1.finance.yahoo.com",
+        "query2.finance.yahoo.com",  # the fallback host is a real host, not a skipped one
+        "query1.finance.yahoo.com",
+    ]
+    for _, headers in wired.http.calls:
+        assert headers["User-Agent"] == yahoo_module.USER_AGENT
+
+
+# ------------------------------------------------------------------ metrics
+
+
+def test_yahoo_calls_share_the_broker_counters():
+    http = FakeYahooHTTP()
+    http.script("query1", ok(), (503, {}, {}))
+    http.script("query2", (503, {}, {}))
+    app, _ = _app(http=http)
+    with TestClient(app) as client:
+        assert client.get("/v1/quote/YH:AAPL").status_code == 200
+        assert "tradex_gateway_broker_success_total 1" in client.get("/metrics").text
+        assert client.get("/v1/quote/YH:MSFT").status_code == 503
+        metrics = client.get("/metrics").text
+        assert "tradex_gateway_broker_failures_total 1" in metrics
+        assert "tradex_gateway_broker_success_total 1" in metrics
+
+
+def test_yahoo_is_disabled_from_the_environment(monkeypatch):
+    monkeypatch.setenv("YAHOO_ENABLED", "false")
+    app = create_app(gateway_config(), {})
+    app.state.yahoo_transport = http = FakeYahooHTTP()
+    with TestClient(app) as client:
+        assert client.get("/v1/quote/YH:AAPL").status_code == 404
+        assert client.get("/v1/brokers").json()["brokers"] == []
+    assert "yahoo" not in app.state.runtimes
+    assert http.calls == []

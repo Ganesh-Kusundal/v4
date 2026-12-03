@@ -84,7 +84,7 @@ class ExpiredService:
     def _contracts(
         self, underlying: str, expiry: str, kind: str, broker: str | None
     ) -> dict[str, Any]:
-        resolved = self._directory.resolve(underlying)
+        resolved = self._directory.resolve(underlying, capability="expired")
         expiry_date = _expiry_date(expiry)
 
         def fn(adapter: Any) -> Any:

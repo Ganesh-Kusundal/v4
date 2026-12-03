@@ -24,6 +24,11 @@ def _receive_op(ws, op: str, limit: int = 10) -> dict:
     raise AssertionError(f"no {op!r} frame within {limit} frames")
 
 
+def _offline_yahoo(url: str, headers: dict[str, str]) -> tuple[int, bytes, dict[str, str]]:
+    """Yahoo is built by default; this app must never reach the network."""
+    raise AssertionError(f"offline test asked Yahoo for {url}")
+
+
 def _app(**overrides):
     dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
 
@@ -45,6 +50,7 @@ def _app(**overrides):
             "upstox": BrokerRuntime("upstox", upstox),
         },
     )
+    app.state.yahoo_transport = _offline_yahoo
     return app, dhan, upstox
 
 
@@ -57,7 +63,7 @@ def test_health_and_broker_surfaces():
         brokers = client.get("/v1/brokers")
         assert brokers.status_code == 200
         names = [row["name"] for row in brokers.json()["brokers"]]
-        assert names == ["dhan", "upstox"]
+        assert names == ["dhan", "upstox", "yahoo"]  # Yahoo is a runtime like any other
 
 
 def test_history_quote_depth_chain_and_futures():
@@ -529,7 +535,7 @@ def test_health_detail_requires_api_key_but_liveness_does_not():
         assert anon.json() == {"status": "ok", "ready": True}
         keyed = client.get("/v1/health", headers={"X-API-Key": "secret"}).json()
         assert keyed["ready"] is True
-        assert [row["name"] for row in keyed["brokers"]] == ["dhan", "upstox"]
+        assert [row["name"] for row in keyed["brokers"]] == ["dhan", "upstox", "yahoo"]
         assert "feed" in keyed
 
 

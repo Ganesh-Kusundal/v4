@@ -1,0 +1,454 @@
+"""Yahoo Finance chart source behind ``YH:`` instrument ids.
+
+The adapter speaks the broker interface so the router's candidate selection,
+cooldowns and error mapping are reused unchanged; what makes it different is
+declared on the runtime (``exclusive``), not here.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, cast
+
+from tradex_domain.enums import AssetClass, ExchangeId, Timeframe
+from tradex_domain.errors import (
+    BrokerUnavailableError,
+    BudgetExhaustedError,
+    InstrumentNotFoundError,
+    RateLimitError,
+    SDKError,
+)
+from tradex_domain.instruments import Instrument
+from tradex_domain.market import OHLC, Candle, HistoricalSeries, Quote
+from tradex_domain.rate_limiting import (
+    MultiBucketRateLimiter,
+    RateLimitConfig,
+    register_limiter,
+)
+from tradex_domain.value_objects import InstrumentId, Price, Quantity
+
+from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.cache import SingleFlight, TTLCache
+from tradex_gateway.config import _as_bool, _as_positive_int
+
+# Process-wide: one Yahoo per process, whichever service asks.
+_CACHE = TTLCache(maxsize=4096)
+_FLIGHT = SingleFlight()
+
+PROVIDER = "yahoo"
+EXCHANGE = "YH"
+CAPABILITIES = ("quotes", "history")
+BUDGET_CATEGORY = "chart"
+DEFAULT_BASE_URL = "https://query1.finance.yahoo.com"
+MAX_BARS = 5000
+QUOTE_TTL_SECONDS = 60.0
+HISTORY_TTL_SECONDS = 600.0
+UNAVAILABLE_RETRY_AFTER = 30.0
+RATE_LIMIT_RETRY_AFTER = 60.0
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+)
+
+#: transport(url, headers) -> (status, body, reply headers); raises on network failure.
+Transport = Callable[[str, Mapping[str, str]], tuple[int, bytes, Mapping[str, str]]]
+
+
+@dataclass(frozen=True)
+class YahooConfig:
+    enabled: bool = True
+    base_url: str = DEFAULT_BASE_URL
+    requests_per_minute: int = 60
+
+    @property
+    def fallback_base_url(self) -> str:
+        return self.base_url.replace("query1", "query2")
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> YahooConfig:
+        import os
+
+        source = os.environ if env is None else env
+        return cls(
+            enabled=_as_bool(source.get("YAHOO_ENABLED"), True),
+            base_url=(source.get("YAHOO_BASE_URL") or "").strip() or DEFAULT_BASE_URL,
+            requests_per_minute=_as_positive_int(source.get("YAHOO_REQUESTS_PER_MINUTE"), 60),
+        )
+
+
+def _urllib_transport(url: str, headers: Mapping[str, str]) -> tuple[int, bytes, dict[str, str]]:
+    request = urllib.request.Request(url, headers=dict(headers), method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=10.0) as reply:
+            return reply.status, reply.read(), dict(reply.headers.items())
+    except urllib.error.HTTPError as exc:
+        body = exc.read()
+        exc.close()
+        return exc.code, body, dict(exc.headers.items())
+
+
+def _finite(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return number if -float("inf") < number < float("inf") else None
+
+
+def _price(value: object, *, fallback: float | None = None) -> Price:
+    number = _finite(value)
+    if number is None or number < 0:
+        number = fallback if fallback is not None else 0.0
+    return Price(value=Decimal(str(number)))
+
+
+class YahooNotFound(InstrumentNotFoundError):
+    """Upstream says there is no such symbol."""
+
+
+class YahooRateLimited(RateLimitError):
+    def __init__(self, retry_after: float) -> None:
+        super().__init__("yahoo rate limited")
+        self.retry_after = retry_after
+
+
+class YahooUnavailable(BrokerUnavailableError):
+    """Outage or unreadable reply; carries the cooldown the router honours."""
+
+    retry_after = UNAVAILABLE_RETRY_AFTER
+
+
+class YahooMalformed(YahooUnavailable):
+    """The reply arrived but could not be understood: an outage, not a verdict."""
+
+
+def _retry_after(headers: Mapping[str, str], default: float) -> float:
+    raw = next((value for key, value in headers.items() if key.lower() == "retry-after"), None)
+    try:
+        seconds = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return seconds if seconds > 0 else default
+
+
+def _request(transport: Transport, url: str) -> tuple[int, bytes, Mapping[str, str]]:
+    """One upstream call; every failure raises, the caller decides on a retry."""
+    try:
+        status, body, headers = transport(
+            url, {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        )
+    except RateLimitError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - any transport failure is an outage
+        raise YahooUnavailable(f"yahoo unreachable: {type(exc).__name__}") from exc
+    if status == 429:
+        raise YahooRateLimited(_retry_after(headers, RATE_LIMIT_RETRY_AFTER))
+    if status == 404:
+        raise YahooNotFound("unknown instrument")
+    # A refused identity or a stalled request says nothing about the symbol.
+    if status in (401, 403, 408) or status >= 500:
+        raise YahooUnavailable("yahoo unavailable")
+    if status != 200:
+        raise YahooNotFound("unknown instrument")
+    return status, body, headers
+
+
+def _decode(body: bytes) -> dict[str, Any]:
+    """The single chart result, or not-found/malformed."""
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError) as exc:
+        raise YahooMalformed from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("chart"), dict):
+        raise YahooMalformed
+    chart = payload["chart"]
+    results = chart.get("result")
+    # Yahoo answers an unknown symbol with an empty result list plus an error.
+    if not isinstance(results, list) or not results:
+        raise YahooNotFound("unknown instrument")
+    first = results[0]
+    if not isinstance(first, dict):
+        raise YahooMalformed
+    return first
+
+
+def _meta(result: dict[str, Any]) -> dict[str, Any]:
+    meta = result.get("meta")
+    if not isinstance(meta, dict):
+        raise YahooMalformed
+    return meta
+
+
+def _with_meta(result: dict[str, Any]) -> dict[str, Any]:
+    """A chart result checked for the ``meta`` block a quote needs."""
+    _meta(result)
+    return result
+
+
+def _bars(result: dict[str, Any]) -> list[tuple[datetime, dict[str, float | None]]]:
+    """Daily bars, oldest first; a bar without a positive finite close is dropped."""
+    timestamps = result.get("timestamp")
+    indicators = result.get("indicators")
+    quotes = indicators.get("quote") if isinstance(indicators, dict) else None
+    quote = (
+        quotes[0] if isinstance(quotes, list) and quotes and isinstance(quotes[0], dict) else None
+    )
+    if not isinstance(timestamps, list) or quote is None:
+        return []
+    keys = ("open", "high", "low", "close", "volume")
+    columns = {key: quote.get(key) for key in keys}
+    if not all(isinstance(column, list) for column in columns.values()):
+        return []
+    bars: list[tuple[datetime, dict[str, float | None]]] = []
+    for index, stamp in enumerate(timestamps):
+        epoch = _finite(stamp)
+        close = _finite(columns["close"][index]) if index < len(columns["close"]) else None
+        if epoch is None or close is None or close <= 0:
+            continue
+        row = {
+            key: _finite(columns[key][index]) if index < len(columns[key]) else None for key in keys
+        }
+        row["close"] = close
+        bars.append((datetime.fromtimestamp(int(epoch), tz=UTC), row))
+    return bars
+
+
+def _candles(
+    instrument: Instrument, bars: list[tuple[datetime, dict[str, float | None]]]
+) -> list[Candle]:
+    candles: list[Candle] = []
+    for stamp, row in bars:
+        close = float(row["close"] or 0.0)
+        candles.append(
+            Candle(
+                instrument=instrument,
+                timeframe=Timeframe.D1,
+                ohlc=OHLC(
+                    open=_price(row["open"], fallback=close),
+                    high=_price(row["high"], fallback=close),
+                    low=_price(row["low"], fallback=close),
+                    close=_price(close),
+                ),
+                volume=Quantity(value=Decimal(str(int(row["volume"] or 0)))),
+                timestamp=stamp,
+            )
+        )
+    return candles
+
+
+def chart_url(
+    base_url: str,
+    symbol: str,
+    *,
+    range_: str | None = None,
+    period: tuple[datetime, datetime] | None = None,
+) -> str:
+    query: dict[str, str] = {"interval": "1d"}
+    if range_ is not None:
+        query["range"] = range_
+    else:
+        begin, finish = period if period is not None else (datetime.now(UTC), datetime.now(UTC))
+        query["period1"] = str(int(begin.timestamp()))
+        query["period2"] = str(int(finish.timestamp()))
+        query["events"] = "history"
+    symbol_path = urllib.parse.quote(symbol, safe="")
+    return f"{base_url.rstrip('/')}/v8/finance/chart/{symbol_path}?{urllib.parse.urlencode(query)}"
+
+
+class YahooBroker:
+    """Quotes and daily history from Yahoo's v8 chart endpoint.
+
+    A quote is one chart call (``range=5d``: the last daily bar plus the
+    regular-session OHLC). Every upstream call passes the ``chart`` budget
+    first, so a local refusal never reaches Yahoo and never benches it.
+    Caches and single-flight are process-wide: one Yahoo per process.
+    """
+
+    capabilities = CAPABILITIES
+
+    def __init__(
+        self,
+        config: YahooConfig,
+        *,
+        transport: Transport | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._config = config
+        self._transport = transport or _urllib_transport
+        self._clock = clock
+        self._limiter = MultiBucketRateLimiter(
+            default=RateLimitConfig(rate_per_second=5.0, capacity=10),
+            buckets={"chart": RateLimitConfig(rate_per_second=5.0, capacity=10)},
+            extra_windows={"chart": [(config.requests_per_minute, 60.0)]},
+        )
+        register_limiter(PROVIDER, self._limiter)
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+    def instrument(self, instrument_id: InstrumentId) -> Instrument | None:
+        if str(instrument_id.exchange) != EXCHANGE:
+            return None
+        return _instrument(instrument_id)
+
+    def get_quote(self, instrument: Instrument) -> Quote:
+        symbol = self._symbol(instrument)
+        key = f"{self._config.base_url}|quote|{symbol}"
+        cached = _CACHE.get(key, self._clock())
+        if cached is not None:
+            return cast(Quote, cached)
+        with _FLIGHT.lock(key):
+            cached = _CACHE.get(key, self._clock())
+            if cached is not None:
+                return cast(Quote, cached)
+            result = self._fetch(symbol, parse=_with_meta, range_="5d")
+            meta = _meta(result)
+            price = _finite(meta.get("regularMarketPrice"))
+            if price is None or price <= 0:
+                raise YahooMalformed
+            bars = _bars(result)
+            last = bars[-1][1] if bars else None
+            previous = bars[-2][1]["close"] if len(bars) > 1 else None
+            prev_close = (
+                _finite(meta.get("previousClose"))
+                or _finite(meta.get("chartPreviousClose"))
+                or _finite(previous)
+            )
+            market_time = _finite(meta.get("regularMarketTime"))
+            quote = Quote(
+                instrument=instrument,
+                ltp=_price(price),
+                prev_close=_price(prev_close) if prev_close is not None else None,
+                volume=Quantity(value=Decimal(str(int(last["volume"]))))
+                if last and last["volume"]
+                else None,
+                ohlc=OHLC(
+                    open=_price(last["open"], fallback=price),
+                    high=_price(last["high"], fallback=price),
+                    low=_price(last["low"], fallback=price),
+                    close=_price(last["close"], fallback=price),
+                )
+                if last
+                else None,
+                timestamp=(
+                    datetime.fromtimestamp(int(market_time), tz=UTC)
+                    if market_time is not None
+                    else datetime.now(UTC)
+                ),
+                exchange=EXCHANGE,
+                provider=PROVIDER,
+            )
+            _CACHE.put(key, quote, QUOTE_TTL_SECONDS, self._clock())
+            return quote
+
+    def history(
+        self, instrument: Instrument, timeframe: Timeframe, start: datetime, end: datetime
+    ) -> HistoricalSeries:
+        if timeframe != Timeframe.D1:
+            raise ValueError(f"unsupported timeframe: {timeframe.value}")
+        symbol = self._symbol(instrument)
+        key = f"{self._config.base_url}|history|{symbol}|{start.isoformat()}|{end.isoformat()}"
+        cached = _CACHE.get(key, self._clock())
+        if cached is not None:
+            return cast(HistoricalSeries, cached)
+        with _FLIGHT.lock(key):
+            cached = _CACHE.get(key, self._clock())
+            if cached is not None:
+                return cast(HistoricalSeries, cached)
+            result = self._fetch(symbol, period=(start, end))
+            candles = [
+                candle
+                for candle in _candles(instrument, _bars(result))
+                if start <= candle.timestamp <= end
+            ][-MAX_BARS:]
+            series = HistoricalSeries(
+                instrument=instrument, timeframe=timeframe, candles=candles, start=start, end=end
+            )
+            _CACHE.put(key, series, HISTORY_TTL_SECONDS, self._clock())
+            return series
+
+    def _symbol(self, instrument: Instrument) -> str:
+        if str(instrument.instrument_id.exchange) != EXCHANGE:
+            raise InstrumentNotFoundError("unknown instrument")
+        return str(instrument.instrument_id.underlying)
+
+    def _fetch(
+        self,
+        symbol: str,
+        *,
+        parse: Callable[[dict[str, Any]], Any] | None = None,
+        **window: Any,
+    ) -> Any:
+        """query1, then query2 on any failure short of a not-found verdict.
+
+        *parse* runs inside the same try, so a reply a host cannot read well
+        moves to the second host instead of ending the request.
+        """
+        outcome: Exception | None = None
+        for base in (self._config.base_url, self._config.fallback_base_url):
+            self._acquire()
+            try:
+                _, body, _ = _request(self._transport, chart_url(base, symbol, **window))
+                result = _decode(body)
+                return result if parse is None else parse(result)
+            except InstrumentNotFoundError:
+                raise
+            except SDKError as exc:
+                # An outage or an unreadable reply says nothing about the symbol.
+                outcome = exc
+        raise outcome if outcome is not None else YahooUnavailable("yahoo unavailable")
+
+    def _acquire(self) -> None:
+        verdict = self._limiter.acquire_detail(BUDGET_CATEGORY)
+        if not verdict.admitted:
+            raise BudgetExhaustedError(
+                "yahoo request budget spent", retry_after=verdict.retry_after
+            )
+
+
+def _instrument(instrument_id: InstrumentId) -> Instrument:
+    return Instrument(
+        instrument_id=instrument_id,
+        symbol=instrument_id.underlying,
+        exchange=ExchangeId.IDX,
+        asset_class=AssetClass.INDEX,
+        currency="USD",
+    )
+
+
+class YahooRuntime(BrokerRuntime):
+    """The Yahoo adapter as a router-orderable runtime; exclusive, see ``BrokerRuntime``."""
+
+    exclusive = True
+
+    def instrument(self, instrument_id: InstrumentId) -> Instrument | None:
+        if self.broker is None:
+            return None
+        return self.broker.instrument(instrument_id)
+
+    def known(self, instrument_id: InstrumentId) -> bool:
+        return self.instrument(instrument_id) is not None
+
+
+def build_yahoo_runtime(
+    config: YahooConfig,
+    *,
+    transport: Transport | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> YahooRuntime | None:
+    if not config.enabled:
+        return None
+    return YahooRuntime(
+        PROVIDER, YahooBroker(config, transport=transport, clock=clock), clock=clock
+    )

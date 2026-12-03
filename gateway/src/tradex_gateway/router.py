@@ -51,7 +51,10 @@ def _cooldown_for(error: BaseException) -> float | None:
     """Cool-down seconds dictated by the policy table, or ``None`` if unmapped."""
     for kinds, seconds in _POLICIES:
         if isinstance(error, kinds):
-            return seconds
+            # A provider that states its own wait (``Retry-After``) is believed
+            # over the table's generic window.
+            stated = getattr(error, "retry_after", None)
+            return stated if isinstance(stated, (int, float)) and stated > 0 else seconds
     return None
 
 
@@ -71,8 +74,14 @@ class MarketDataRouter:
 
     def order(self, capability: str, preferred: str | None = None) -> list[BrokerRuntime]:
         names: list[str] = []
-        if preferred and preferred in self._runtimes and preferred in self._config.brokers:
-            names.append(preferred)
+        if preferred and preferred in self._runtimes:
+            runtime = self._runtimes[preferred]
+            if runtime.exclusive:
+                # An external source is not a broker: it is reached only when
+                # asked for by name and never failed over to another runtime.
+                return [runtime] if runtime.available else []
+            if preferred in self._config.brokers:
+                names.append(preferred)
         primary = self._config.primary_for(capability)
         for name in (primary, *self._config.brokers):
             if name not in names:

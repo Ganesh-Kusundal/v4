@@ -22,6 +22,8 @@ from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.errors import BadRequest, BrokerUnavailable, GatewayError, UnsupportedTimeframe
 from tradex_gateway.router import MarketDataRouter
 
+SOURCE_TTL_SECONDS = 600.0
+
 _RESAMPLE_FROM: dict[Timeframe, Timeframe] = {
     Timeframe.M30: Timeframe.M15,
     Timeframe.H1: Timeframe.M15,
@@ -89,8 +91,9 @@ class HistoryService:
         start_utc, end_utc = _to_utc(start), _to_utc(end)
         if end_utc <= start_utc:
             raise BadRequest("'to' must be later than 'from'")
-        resolved = self._directory.resolve(instrument_id)
+        resolved = self._directory.resolve(instrument_id, capability="history")
         instrument = resolved.instrument
+        broker = self._directory.route(resolved, broker)
         key = (
             str(resolved.instrument_id),
             tf.value,
@@ -116,8 +119,14 @@ class HistoryService:
                 source=source,
                 broker=broker,
                 fill_gaps=fill_gaps,
+                external=resolved.source,
             )
-            ttl = 3600.0 if end_utc < datetime.now(UTC) - timedelta(days=1) else 5.0
+            if resolved.source is not None:
+                # An external source keeps daily history for ten minutes, no
+                # matter how old the window is.
+                ttl = SOURCE_TTL_SECONDS
+            else:
+                ttl = 3600.0 if end_utc < datetime.now(UTC) - timedelta(days=1) else 5.0
             self._cache.put(key, result, ttl, now)
             return result
 
@@ -204,8 +213,9 @@ class HistoryService:
         source: str,
         broker: str | None,
         fill_gaps: bool,
+        external: str | None = None,
     ) -> dict[str, Any]:
-        if source != "broker" and _datalake_eligible(instrument):
+        if external is None and source != "broker" and _datalake_eligible(instrument):
             bars, datalake_source = self._from_datalake(instrument, tf, start, end)
             if bars:
                 if fill_gaps:
@@ -220,7 +230,8 @@ class HistoryService:
             preferred=broker,
         )
         bars = [_bar_dict(candle) for candle in series.candles]
-        return self._result(instrument, tf, start, end, bars, "broker", broker_name)
+        origin = external if external is not None else "broker"
+        return self._result(instrument, tf, start, end, bars, origin, broker_name)
 
     def _from_datalake(
         self, instrument: Instrument, tf: Timeframe, start: datetime, end: datetime
