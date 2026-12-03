@@ -9,7 +9,11 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 from gateway_support import FakeBroker, FakeClock, gateway_config, make_quote
-from tradex_domain.errors import AuthenticationError, RateLimitError
+from tradex_domain.errors import (
+    AuthenticationError,
+    CapabilityNotSupportedError,
+    RateLimitError,
+)
 from tradex_domain.execution import Position
 from tradex_domain.instruments import Equity, Option
 from tradex_domain.value_objects import InstrumentId, Money, Price, Quantity
@@ -17,7 +21,11 @@ from tradex_gateway.app import create_app
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.market import QuoteService
-from tradex_gateway.portfolio import PortfolioService
+from tradex_gateway.portfolio import (
+    PORTFOLIO_CAPABILITY,
+    PORTFOLIO_TTL_SECONDS,
+    PortfolioService,
+)
 from tradex_gateway.router import MarketDataRouter
 
 RELIANCE = "NSE:RELIANCE"
@@ -402,6 +410,90 @@ def test_the_cache_expires_after_fifteen_seconds():
     clock.advance(15.1)
     service.portfolio()
     assert dhan.reads == 6
+
+
+def _service(clock: FakeClock, broker: Any) -> tuple[PortfolioService, dict[str, BrokerRuntime]]:
+    """One-broker ``PortfolioService`` on a controllable clock, wired as ``_wire`` wires it."""
+    runtimes = {broker.name: BrokerRuntime(broker.name, broker, clock=clock)}
+    config = gateway_config(brokers=(broker.name,), primary_quotes=broker.name)
+    service = PortfolioService(
+        config,
+        runtimes,
+        QuoteService(InstrumentDirectory(runtimes), MarketDataRouter(config, runtimes)),
+        clock=clock,
+    )
+    return service, runtimes
+
+
+def test_a_dead_broker_is_benched_instead_of_reread_every_window():
+    """The portfolio path books its failures on the broker, like every other service.
+
+    Calling the adapter directly was the gateway's one bypass of the router's health
+    bookkeeping, so an auth-dead session was retried three times per cache window
+    forever while the same error on the quote path buys a 60 s bench.
+    """
+    clock = FakeClock()
+    dhan = BookBroker("dhan")
+    attempts: list[int] = []
+
+    def reject() -> dict[str, Any]:
+        attempts.append(1)
+        raise AuthenticationError("token rejected at https://api.broker.example/fundlimit")
+
+    dhan.fund_limits = reject
+    service, runtimes = _service(clock, dhan)
+    entry = service.portfolio()["brokers"][0]
+    assert entry == {"broker": "dhan", "error": "AuthenticationError"}
+    assert len(attempts) == 1  # the first read failed, so nothing else was asked
+    health = runtimes["dhan"].health.snapshot()[PORTFOLIO_CAPABILITY]
+    assert (health["available"], health["cooldown_seconds"]) == (False, 60.0)
+    assert health["last_error"] == "AuthenticationError"
+
+    clock.advance(PORTFOLIO_TTL_SECONDS + 0.1)  # the cache window ends, the bench does not
+    assert service.portfolio()["brokers"][0] == entry
+    assert len(attempts) == 1  # a benched broker is not asked again
+    clock.advance(60.0)
+    assert service.portfolio()["brokers"][0] == entry
+    assert len(attempts) == 2  # the bench expired, so it gets another chance
+
+
+def test_a_session_without_the_reads_is_not_benched_for_a_missing_capability():
+    """A session that cannot answer is not an unhealthy one, so it is asked again."""
+    clock = FakeClock()
+    dhan = BookBroker("dhan")
+    asked: list[str] = []
+
+    def missing() -> list[Any]:
+        asked.append("get_holdings")
+        raise CapabilityNotSupportedError("get_holdings is not supported by this broker")
+
+    dhan.get_holdings = missing
+    service, runtimes = _service(clock, dhan)
+    assert service.portfolio()["brokers"][0] == {
+        "broker": "dhan",
+        "error": "CapabilityNotSupportedError",
+    }
+    assert runtimes["dhan"].health.available(PORTFOLIO_CAPABILITY) is True
+    clock.advance(PORTFOLIO_TTL_SECONDS + 0.1)
+    service.portfolio()
+    assert len(asked) == 2
+
+
+def test_the_portfolio_bench_is_visible_on_the_health_surface():
+    dhan = BookBroker("dhan")
+    dhan.fund_limits = lambda: (_ for _ in ()).throw(AuthenticationError("dead token"))
+    app = _app(
+        {
+            "dhan": BrokerRuntime("dhan", dhan),
+            "upstox": BrokerRuntime("upstox", BookBroker("upstox")),
+        }
+    )
+    with TestClient(app) as client:
+        assert client.get("/v1/portfolio").status_code == 200
+        rows = {row["name"]: row for row in client.get("/v1/health").json()["brokers"]}
+    assert rows["dhan"]["health"][PORTFOLIO_CAPABILITY]["last_error"] == "AuthenticationError"
+    assert rows["dhan"]["health"][PORTFOLIO_CAPABILITY]["available"] is False
+    assert rows["upstox"]["health"][PORTFOLIO_CAPABILITY]["available"] is True
 
 
 def test_an_unavailable_runtime_is_an_error_entry():

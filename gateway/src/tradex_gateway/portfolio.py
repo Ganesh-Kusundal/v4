@@ -3,7 +3,9 @@
 Every non-exclusive runtime answers for itself — no failover, because a broker
 entry that carries another broker's book would be a lie. A failing broker
 collapses to ``{"broker": name, "error": "<ExceptionName>"}``: the class only,
-never the message, which can carry tokens or provider URLs.
+never the message, which can carry tokens or provider URLs. The failure is
+booked on that broker's health too, so the next window is answered from the
+bench instead of re-reading a session the last window already proved dead.
 """
 
 from __future__ import annotations
@@ -15,7 +17,11 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from tradex_domain.errors import CapabilityNotSupportedError
+from tradex_domain.errors import (
+    BudgetExhaustedError,
+    CapabilityNotSupportedError,
+    InstrumentNotFoundError,
+)
 
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.cache import SingleFlight, TTLCache
@@ -23,12 +29,30 @@ from tradex_gateway.config import GatewayConfig
 from tradex_gateway.errors import BadRequest
 from tradex_gateway.history import to_epoch_ms
 from tradex_gateway.market import QuoteService
+from tradex_gateway.router import _UNKNOWN_COOLDOWN, _cooldown_for
 
 log = logging.getLogger(__name__)
 
 #: One broker fan-out serves the whole window, so a polling app cannot hammer it.
 PORTFOLIO_TTL_SECONDS = 15.0
 CURRENCY = "INR"
+
+#: The capability the portfolio reads are booked under. The route calls the broker
+#: directly — failover would attribute one broker's book to another — so it keeps its
+#: own bench: an auth-dead session is retried on the router's window for its error
+#: class instead of three times per cache window forever, and ``/v1/health`` says so.
+PORTFOLIO_CAPABILITY = "portfolio"
+
+#: The failures that say nothing about whether a broker is healthy, in the same
+#: classification ``MarketDataRouter.call`` applies to every other capability. A
+#: spent local budget reached the broker at all, and a session without these reads
+#: will not grow the methods between polls.
+_UNBENCHABLE: tuple[type[BaseException], ...] = (
+    BudgetExhaustedError,
+    CapabilityNotSupportedError,
+    InstrumentNotFoundError,
+    ValueError,
+)
 
 #: Upstox reports funds per segment (equity, commodity, currency); a portfolio is
 #: priced from the equity block. Every other runtime answers flat.
@@ -132,6 +156,22 @@ def _read(adapter: Any, method: str) -> Any:
     return call()
 
 
+def _bench(runtime: BrokerRuntime, exc: BaseException) -> None:
+    """Book a portfolio failure on its broker, for the window its class earns.
+
+    :func:`tradex_gateway.router._cooldown_for` answers ``None`` for an error the
+    policy table does not know and ``record_failure`` wants a float, so an unmapped
+    one gets the router's own default. The message is the class name only, as it is
+    everywhere else on the health surface: broker text carries tokens and URLs.
+    """
+    seconds = _cooldown_for(exc)
+    runtime.health.record_failure(
+        PORTFOLIO_CAPABILITY,
+        _UNKNOWN_COOLDOWN if seconds is None else seconds,
+        type(exc).__name__,
+    )
+
+
 def _row(runtime: BrokerRuntime, position: Any) -> dict[str, Any] | None:
     """One holdings or position row, unpriced. Flat rows and dropped zeros included."""
     quantity = _number(getattr(position, "quantity", None))
@@ -232,15 +272,27 @@ class PortfolioService:
         if adapter is None:
             # Boot failure: the class name recorded by ``build_runtimes``.
             return {"broker": name, "error": runtime.error or "BrokerUnavailableError"}
+        if not runtime.health.available(PORTFOLIO_CAPABILITY):
+            # A bench the last failure put here, so an auth-dead session is not
+            # re-read every cache window. The entry names the recorded class: the
+            # shape is the same one a fresh failure writes.
+            state = runtime.health.state(PORTFOLIO_CAPABILITY)
+            return {"broker": name, "error": state.last_error or "BrokerUnavailableError"}
         unpriced: _Unpriced = {}
         try:
             account = _account(name, _read(adapter, "fund_limits"))
             holdings = self._rows(runtime, _read(adapter, "get_holdings"), unpriced)
             positions = self._rows(runtime, _read(adapter, "get_positions"), unpriced)
+        except _UNBENCHABLE as exc:
+            # Nothing about the broker's health: this session cannot do the read.
+            log.warning("portfolio read refused by %s: %s", name, type(exc).__name__)
+            return {"broker": name, "error": type(exc).__name__}
         except Exception as exc:  # noqa: BLE001 - one broker outage must not sink the page
             log.exception("portfolio read failed for %s", name)
+            _bench(runtime, exc)
             # The entry is an error row: a half-read book is not worth pricing.
             return {"broker": name, "error": type(exc).__name__}
+        runtime.health.record_success(PORTFOLIO_CAPABILITY)
         if unpriced:
             pending[name] = unpriced
         return {

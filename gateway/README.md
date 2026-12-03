@@ -67,7 +67,7 @@ tradex-gateway check               # build brokers and print status
 | `FUND_STORE_DIR` | `<datalake>/fundamentals` | parquet store directory |
 | `FUND_BATCH_MAX` | `100` | instruments accepted per request |
 
-`GET /v1/health` is open and returns only `status` and `ready`; broker errors, health snapshots and feed status are included only when a valid `X-API-Key` is sent.
+`GET /v1/health` is open and returns only `status` and `ready`; broker errors, health snapshots and feed status are included only when a valid `X-API-Key` is sent. `ready` is a broker question: an external source such as `YH:` is up whenever the process is, so it does not hold the gateway up once every configured broker session has failed to boot (it stays listed in `/v1/brokers`).
 
 WS `unsubscribe` with `instruments: []` is a no-op (it no longer unsubscribes everything).
 
@@ -110,7 +110,9 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
 - Quotes are cached for 60 s and history for 10 minutes, single-flighted per key. The
   last good quote is kept for 24 h and served with `stale: true` when Yahoo fails or
   rate-limits; a failure with no last good value is 503 (`no_healthy_broker`,
-  `Retry-After` 30 s — 60 s for a 429 that states no `Retry-After`).
+  `Retry-After` 30 s — 60 s for a 429 that states no `Retry-After`). A `Retry-After`
+  the provider states is believed over the cooldown table only up to 300 s, so one
+  absurd header can neither bench a runtime for days nor tell callers to come back then.
 - Every upstream call passes the `chart` budget first (`YAHOO_REQUESTS_PER_MINUTE`,
   default 60/min): a local refusal is 429 `budget_exhausted` and costs no Yahoo request.
   `query1` is tried first and `query2` takes the request when `query1` fails in a way
@@ -148,8 +150,15 @@ holdings, positions and balance calls of each session, nothing else.
   provider URLs — and the response is still HTTP 200 even when every broker
   fails. A session that exposes no portfolio surface reports
   `CapabilityNotSupportedError`.
+- A failure is booked on that broker under the `portfolio` capability, on the same
+  cooldown table the other capabilities use (60 s for an authentication failure), so
+  a dead session is not re-read on every poll: while it cools down the entry names the
+  recorded class without calling it. A capability the session simply does not have is
+  not a health failure and is asked again. The state is visible in `/v1/health`.
 - The whole payload is cached for 15 s per broker selection, so a polling app
-  cannot fan out to both brokers on every tick. `force` is not exposed.
+  cannot fan out to both brokers on every tick. The key is the normalized selection,
+  so `?broker=DHAN`, `?broker=dhan` and a padded spelling share one entry. `force` is
+  not exposed.
 
 ## Fundamentals (`/v1/fundamentals`)
 
