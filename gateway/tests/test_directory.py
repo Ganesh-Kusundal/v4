@@ -57,6 +57,27 @@ def test_nearest_expiry_uses_master():
     assert directory.nearest_expiry(index()) == expiry
 
 
+def test_expiries_returns_sorted_non_expired_expiries():
+    today = date.today()
+    past = today - timedelta(days=2)
+    near = today + timedelta(days=3)
+    far = today + timedelta(days=10)
+    directory = _directory(
+        FakeBroker(
+            "dhan",
+            universe=[
+                index(),
+                option(expiry=past),
+                option(strike=25100, expiry=far),
+                option(strike=25000, expiry=near),
+                option(strike=25200, expiry=near),
+            ],
+        )
+    )
+    assert directory.expiries(index()) == [near, far]
+    assert directory.nearest_expiry(index()) == near
+
+
 def test_lot_size_accepts_dhan_float_strings():
     directory = _directory(FakeBroker("dhan", universe=[equity("RELIANCE")]))
     directory._runtimes["dhan"].broker.registry.lot_sizes = {"NSE:RELIANCE": "500.0"}

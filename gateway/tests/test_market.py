@@ -226,6 +226,24 @@ def test_option_chain_defaults_to_nearest_expiry_and_caches():
     assert sum(1 for call in dhan.calls if call[0] == "option_chain") == 1
 
 
+def test_option_chain_exposes_all_directory_expiries_on_single_expiry_broker_response():
+    near = date.today()
+    next_exp = date.today() + timedelta(days=7)
+    far_exp = date.today() + timedelta(days=14)
+    dhan = FakeBroker("dhan")
+    dhan.universe = [
+        Option.of("NFO", "NIFTY", near, 25000, "CE"),
+        Option.of("NFO", "NIFTY", near, 25000, "PE"),
+        Option.of("NFO", "NIFTY", next_exp, 25000, "CE"),
+        Option.of("NFO", "NIFTY", far_exp, 25000, "PE"),
+    ]
+    directory, router = _setup(dhan, FakeBroker("upstox"))
+    chain_service = ChainService(directory, router, QuoteService(directory, router))
+    result = chain_service.option_chain("IDX:NIFTY")
+    assert result["expiry"] == near.isoformat()
+    assert result["expiries"] == [near.isoformat(), next_exp.isoformat(), far_exp.isoformat()]
+
+
 def test_option_chain_retries_with_none_expiry_when_nearest_expiry_empty():
     from decimal import Decimal
 
@@ -247,15 +265,16 @@ def test_option_chain_retries_with_none_expiry_when_nearest_expiry_empty():
             return OptionChain(underlying=underlying)
         ce = Option.of("MCX", "CRUDEOIL", live_expiry, 7900, "CE")
         pe = Option.of("MCX", "CRUDEOIL", live_expiry, 7900, "PE")
-        return OptionChain(
-            underlying=underlying,
-            _expiries=(Expiry(underlying=underlying, expiry_date=live_expiry, pairs=(OptionPair(call=ce, put=pe, strike=Price(value=Decimal("7900"))),)),),
-        )
+        pair = OptionPair(call=ce, put=pe, strike=Price(value=Decimal("7900")))
+        expiries = (Expiry(underlying=underlying, expiry_date=live_expiry, pairs=(pair,)),)
+        return OptionChain(underlying=underlying, _expiries=expiries)
 
     dhan.get_option_chain = fake_chain
     chain_service = ChainService(directory, router, QuoteService(directory, router))
     res = chain_service.option_chain("MCX:CRUDEOIL")
     assert res["expiry"] == live_expiry.isoformat()
+    assert stale_expiry.isoformat() not in res["expiries"]
+    assert res["expiries"][0] == live_expiry.isoformat()
     assert len(res["strikes"]) == 1
 
 

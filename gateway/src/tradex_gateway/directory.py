@@ -56,7 +56,7 @@ class ResolvedInstrument:
 
 @dataclass
 class _ExpiryEntry:
-    value: date | None
+    value: tuple[date, ...]
     expires_at: float
 
 
@@ -167,15 +167,15 @@ class InstrumentDirectory:
         rows.sort(key=lambda row: (row["asset_class"], row["instrument_id"]))
         return rows[:limit]
 
-    def nearest_expiry(self, underlying: Instrument) -> date | None:
+    def expiries(self, underlying: Instrument) -> list[date]:
         key = str(underlying.instrument_id)
         now = self._clock()
         with self._lock:
             cached = self._expiry_cache.get(key)
             if cached is not None and cached.expires_at > now:
-                return cached.value
+                return list(cached.value)
         today = to_ist_naive(datetime.now(UTC)).date()
-        best: date | None = None
+        found: set[date] = set()
         for runtime in self._runtimes.values():
             if not runtime.available:
                 continue
@@ -186,11 +186,15 @@ class InstrumentDirectory:
                     continue
                 if instrument.instrument_id.underlying.upper() != underlying.symbol.upper():
                     continue
-                if best is None or instrument.expiry < best:
-                    best = instrument.expiry
+                found.add(instrument.expiry)
+        ordered = tuple(sorted(found))
         with self._lock:
-            self._expiry_cache[key] = _ExpiryEntry(best, now + self._expiry_ttl)
-        return best
+            self._expiry_cache[key] = _ExpiryEntry(ordered, now + self._expiry_ttl)
+        return list(ordered)
+
+    def nearest_expiry(self, underlying: Instrument) -> date | None:
+        dates = self.expiries(underlying)
+        return dates[0] if dates else None
 
     @staticmethod
     def instrument_meta(

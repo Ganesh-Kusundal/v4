@@ -412,6 +412,33 @@ class TestMarketDataDelegation:
         broker.get_option_chain(Equity.of("MCX", "SILVER"), expiry="2026-08-24")
         transport.get_option_chain.assert_called_once()
 
+    def test_get_option_chain_nse_equity_uses_rest_even_with_loaded_master(self):
+        """NSE/BSE equities must use the live REST chain (for Greeks) even when NFO master rows exist."""
+        broker, transport = _make_broker()
+        tcs = Equity.of("NSE", "TCS")
+        rows = [
+            {
+                "symbol": "TCS 2500 CE 26 NOV 26", "exchange": "NFO",
+                "key": "NFO_OPT|12345", "asset_class": "OPTION",
+                "instrument_type": "CE", "right": "CE", "expiry": "2026-11-26",
+                "strike": 2500.0, "underlying": "TCS",
+            },
+            {
+                "symbol": "TCS 2500 PE 26 NOV 26", "exchange": "NFO",
+                "key": "NFO_OPT|12346", "asset_class": "OPTION",
+                "instrument_type": "PE", "right": "PE", "expiry": "2026-11-26",
+                "strike": 2500.0, "underlying": "TCS",
+            },
+        ]
+        broker.load_instruments(rows)
+        expected = OptionChain(underlying=tcs)
+        transport.get_option_chain.return_value = expected
+
+        result = broker.get_option_chain(tcs, expiry="2026-11-26")
+
+        assert result is expected
+        transport.get_option_chain.assert_called_once_with(tcs, "2026-11-26")
+
     def test_search(self):
         broker, _ = _make_broker()
         broker.load_instruments()

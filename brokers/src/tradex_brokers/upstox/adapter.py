@@ -153,12 +153,12 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
     ) -> OptionChain:
         require_capability(self.capabilities, "supports_option_chain")
         from_master = option_chain_from_master(self._loaded_instruments, underlying, expiry)
-        # MCX and other non-NFO/BFO exchanges have no Upstox REST chain
-        # endpoint — the loaded instrument master is the source of truth.
-        # NFO/BFO (and IDX-index underlyings) keep the live REST chain
-        # (OI/volume/greeks); the master is the fallback.
+        # MCX and other non-NSE/BSE/NFO/BFO/IDX exchanges have no Upstox REST
+        # chain endpoint — the loaded instrument master is the source of truth.
+        # NSE/BSE equities, NFO/BFO derivatives, and IDX indices use the live
+        # REST chain (OI/volume/greeks); the master is the fallback.
         exchange = underlying.exchange.value
-        if exchange not in ("NFO", "BFO", "IDX") and from_master.expiries():
+        if exchange not in ("NSE", "BSE", "NFO", "BFO", "IDX") and from_master.expiries():
             return from_master
         if self._transport is None or not self._connected:
             if allow_master_fallback and from_master.expiries():

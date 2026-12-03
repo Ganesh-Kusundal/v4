@@ -363,6 +363,13 @@ class ChainService:
                 name,
                 lot_size_for=lambda iid: self._directory.lot_size(iid, broker=name),
             )
+            selected_expiry = payload.get("expiry")
+            directory_expiries = [
+                exp.isoformat()
+                for exp in self._directory.expiries(resolved.instrument)
+                if not selected_expiry or exp.isoformat() >= selected_expiry
+            ]
+            payload["expiries"] = sorted({*payload["expiries"], *directory_expiries})
             for row in payload["strikes"]:
                 for side in ("ce", "pe"):
                     leg = row[side]

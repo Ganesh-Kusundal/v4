@@ -171,7 +171,12 @@ def test_last_bar_flushes_pending_orders() -> None:
     Mirrors the principal-architect scenario: a single-bar dataset ends
     with the strategy still holding deferred orders. The engine must
     surface them through ``pending_snapshot`` so the caller (replay /
-    backtest) can drive the last-bar flush itself.
+    backtest) can report them as unfilled rather than silently losing them.
+
+    The order is NOT filled at the last bar's open: that would be
+    look-ahead (the signal was produced on that bar). ``flush_pending``
+    only releases orders whose ``release_at_bar`` is due; a same-bar
+    flush leaves a not-yet-due deferred order pending.
     """
     bus = ReactiveBus()
     orders = RecordingSubmit()
@@ -185,20 +190,17 @@ def test_last_bar_flushes_pending_orders() -> None:
     # Engine deferred the signal (nothing handed to the venue yet).
     commands_before = list(orders)
     assert len(commands_before) == 0
-    # But pending_snapshot exposes the deferred order — the backtest driver
-    # uses this to drive the last-bar flush (see replay/backtest.py).
+    # pending_snapshot exposes the deferred order — replay/backtest reports
+    # it as unfilled at end-of-data instead of look-ahead filling it.
     pending = engine.pending_snapshot()
     assert len(pending) == 1
     assert pending[0]["instrument_id"].underlying == "ONLY"
 
-    # The driver flushes at the last bar — the engine must publish.
+    # Same-bar flush must not look-ahead fill a not-yet-due order.
     engine.flush_pending(only)
     commands_after = list(orders)
-    assert len(commands_after) == 1
-    assert commands_after[0].instrument.symbol == "ONLY"
-    # Open is 100.0 — fill reference is "next_open" so the fill is at
-    # the same bar's open (the only bar) at 100.
-    assert commands_after[0].price.value == Decimal("100")
+    assert len(commands_after) == 0
+    assert len(engine.pending_snapshot()) == 1
 
     engine.dispose_all()
 
