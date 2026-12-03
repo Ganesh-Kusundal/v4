@@ -27,6 +27,7 @@ from tradex_domain.instruments import Instrument
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.config import GatewayConfig
+from tradex_gateway.directory import SOURCE_EXCHANGE
 from tradex_gateway.errors import BadRequest
 from tradex_gateway.history import to_epoch_ms
 from tradex_gateway.market import QuoteService
@@ -292,6 +293,15 @@ class PortfolioService:
             return names
         wanted = broker.strip().lower()
         if wanted not in names:
+            # Two different facts, and this message used to call the second one the
+            # first: a name that is not configured at all, versus a configured runtime
+            # that holds no book because it is an external source. Same split
+            # ``InstrumentDirectory.refuse_exclusive`` makes on every ``broker=``
+            # surface that resolves through the directory; status and code are
+            # unchanged, only the sentence the caller reads.
+            runtime = self._runtimes.get(wanted)
+            if runtime is not None and runtime.exclusive:
+                raise BadRequest(f"{wanted} serves {SOURCE_EXCHANGE}: instruments only")
             raise BadRequest(f"unknown broker: {broker!r}")
         return [wanted]
 

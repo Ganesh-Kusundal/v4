@@ -111,7 +111,14 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   plausible date is dropped, so no item ships a null `published_time`; a symbol with
   no stories answers `items: []`, not an error. `page_size` is articles per symbol (default 10,
   capped at 20 here while the route keeps the brokers' 50), answers are cached per
-  (symbol, page_size) for 120 s, and mixing `YH:` ids with broker ids is 400. The stamp
+  (symbol, page_size) for 120 s, and mixing `YH:` ids with broker ids is 400. That
+  differs from `POST /v1/quotes`, which accepts a mix, on purpose and because of the
+  upstream call shape: the quote batch splits it — broker ids in one batch call, each
+  `YH:` id through its own cached single quote — while news has no per-source fan-out to
+  fold a mix into, since one broker call has to answer the whole request. Do not
+  "unify" the two: unifying towards acceptance asks one broker's news call to answer
+  `YH:` ids it cannot serve, and unifying towards refusal takes a mixed quote batch
+  down, which is a working request today. The stamp
   is the feed's sort key and the app's feed reads a null one as *now*, so an undated row
   would outrank every real headline rather than merely sorting last (Yahoo serves some
   rows in seconds and some in milliseconds; a stamp already in ms is used as-is, an
@@ -132,7 +139,15 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   request to the capability's primary: the caller reads the other broker's book and
   believes it named its own. `POST /v1/history/batch` has no instrument of its own to
   route, so each request in it carries its own optional `broker` and a refused one is that
-  item's error envelope, not the group's verdict.
+  item's error envelope, not the group's verdict. `POST /v1/quotes` reads the same way on
+  the other axis: a pin that matches none of the ids in the body arrives as a per-id 400
+  in a 200 body's `errors` map (all-`YH:` ids with `?broker=dhan` is 200, one 400 per id),
+  where `GET /v1/quote/{id}` with the same mismatch is a request-level 400. Written down as
+  a decision, not a surprise: a batch has no single instrument to name in a request-level
+  verdict, makes no upstream call once every item is refused, and charges no bench, so the
+  per-item envelope already carries everything a caller can act on. Only a pin naming the
+  *source* (`?broker=yahoo` on broker ids) is a group verdict on a batch surface, because
+  that refusal is about the request rather than about an instrument inside it.
 - Quotes are cached for 60 s and history for 10 minutes, single-flighted per key. The
   last good quote is kept for 24 h and served with `stale: true` when Yahoo fails or
   rate-limits; a failure with no last good value is 503 (`no_healthy_broker`,
@@ -171,8 +186,10 @@ traffic. That whole fan-out happens once per 15 s window, not once per request.
 
 - Response is `{"ts": <epoch ms>, "brokers": [...]}` with one entry per
   configured broker, in `GATEWAY_BROKERS` order. `YH:` is never an entry, and
-  `?broker=yahoo` (or any name that is not a configured broker) is 400
-  `invalid_request`.
+  `?broker=yahoo` is 400 `invalid_request` naming the source (`yahoo serves YH:
+  instruments only`) while a name that is not configured at all names the pin
+  (`unknown broker: 'dahn'`) — the same two verdicts every other `broker=` surface
+  gives.
 - A broker entry is
   `{"broker", "currency": "INR", "account", "holdings": [...], "positions": [...]}`.
   `account` is `{"balance": available cash, "margin": margin used, "equity":

@@ -599,6 +599,32 @@ def test_an_external_source_is_never_a_portfolio_broker():
         ]
 
 
+def test_a_configured_source_says_so_instead_of_unknown_broker():
+    """Two different answers for two different facts: no such broker, or a broker
+    that holds no book.
+
+    A typo and a name the gateway knows but cannot serve both read as one sentence
+    here, while every ``broker=`` surface that resolves through the directory already
+    splits them. Status and error code are untouched; only the message is.
+    """
+    yahoo = BrokerRuntime("yahoo", FakeBroker("yahoo"))
+    yahoo.exclusive = True
+    app = _app(
+        {
+            "dhan": BrokerRuntime("dhan", BookBroker("dhan")),
+            "upstox": BrokerRuntime("upstox", BookBroker("upstox")),
+            "yahoo": yahoo,
+        }
+    )
+    with TestClient(app) as client:
+        source = client.get("/v1/portfolio", params={"broker": "yahoo"})
+        typo = client.get("/v1/portfolio", params={"broker": "dahn"})
+    assert source.status_code == 400
+    assert source.json()["error"]["code"] == "invalid_request"
+    assert source.json()["error"]["message"] == "yahoo serves YH: instruments only"
+    assert typo.json()["error"]["message"] == "unknown broker: 'dahn'"
+
+
 def test_the_second_request_is_replayed_from_the_cache():
     dhan, upstox = BookBroker("dhan"), BookBroker("upstox")
     app = _app({"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)})
