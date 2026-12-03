@@ -270,13 +270,27 @@ class QuoteService:
         broker: str | None,
         errors: dict[str, dict[str, Any]],
     ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        """One cached single-quote call per external id, bounded like the fallback.
+
+        The request model accepts 500 ids and an external source has no batch
+        call, so an uncapped loop is 500 serial upstream fetches inside one
+        ``_run`` task: it holds an executor worker past the request deadline and
+        the ids behind it stall. ``quote_fallback_cap`` is the same bound the
+        per-instrument broker fallback already uses; the rest is refused per
+        instrument without costing a call.
+        """
         quotes: dict[str, dict[str, Any]] = {}
-        for item in resolved:
+        for item in resolved[: self._fallback_cap]:
             key = str(item.instrument_id)
             try:
                 quotes[key] = self.quote(key, broker)
             except GatewayError as exc:
                 errors[key] = {"code": exc.code, "message": exc.message}
+        for item in resolved[self._fallback_cap :]:
+            errors[str(item.instrument_id)] = {
+                "code": "capability_not_supported",
+                "message": "no batch call on an external source; fallback capped",
+            }
         return quotes, errors
 
     def _quotes_individually(

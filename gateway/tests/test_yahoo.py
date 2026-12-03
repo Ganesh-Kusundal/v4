@@ -363,6 +363,16 @@ def test_quotes_batch_keeps_errors_per_instrument():
     assert batch["errors"]["YH:NOPE/OK"]["code"] == "instrument_not_found"
 
 
+def test_a_batch_of_yahoo_ids_is_capped_like_the_broker_fallback():
+    """The model accepts 500 ids and each Yahoo id is a serial call: cap the loop."""
+    wired = _wired()
+    quotes = QuoteService(wired.directory, wired.router, 2)
+    batch = quotes.quotes([_AAPL, _GSPC, "YH:MSFT"])
+    assert set(batch["quotes"]) == {_AAPL, _GSPC}
+    assert batch["errors"]["YH:MSFT"]["code"] == "capability_not_supported"
+    assert len(wired.http.calls) == 2  # the refused ids cost nothing upstream
+
+
 def test_quote_for_a_yh_id_rejects_a_broker_param():
     wired = _wired()
     with pytest.raises(BadRequest):
