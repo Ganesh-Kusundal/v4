@@ -15,6 +15,18 @@ from tradex_gateway.config import GatewayConfig
 from tradex_market_data.window_loader import MarketSource, MarketWindow
 
 
+class LiveTransportBlocked(BaseException):
+    """A test tried to reach the real Yahoo transport, so the transport refused.
+
+    Deliberately a :class:`BaseException`, not an ``Exception``: ``router.call``
+    isolates broker failures with a blanket ``except Exception`` and turns them into
+    a 503 plus a cooldown, so an ordinary exception raised at the transport would be
+    swallowed and the suite would stay green while a real socket sat one refactor
+    away. Escaping that catch-all is the point: a leaked network call has to fail the
+    test that made it. See the autouse guard in ``conftest.py``.
+    """
+
+
 class FakeClock:
     def __init__(self, now: float = 1000.0) -> None:
         self.now = now

@@ -12,7 +12,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from gateway_support import FakeBroker, FakeClock, gateway_config, index
+from gateway_support import (
+    FakeBroker,
+    FakeClock,
+    LiveTransportBlocked,
+    gateway_config,
+    index,
+)
 from tradex_domain.enums import Timeframe
 from tradex_domain.errors import InstrumentNotFoundError
 from tradex_domain.rate_limiting import clear_registered_limiters
@@ -1223,6 +1229,45 @@ def test_disabled_yahoo_leaves_the_brokers_untouched():
 
 
 # ------------------------------------------------------------------ app wiring
+
+
+def test_an_injected_yahoo_runtime_is_the_one_that_answers():
+    """``create_app`` keeps the Yahoo runtime a caller injected, instead of replacing it.
+
+    Nothing is set on ``app.state`` here on purpose. The wiring used to assign its own
+    runtime over this key, and one built without an injected transport carries the
+    module's real one — an app that looks fake in a test and opens live sockets anyway.
+    """
+    runtime, http, _clock = _runtime()
+    app = create_app(gateway_config(), {"yahoo": runtime})
+    with TestClient(app) as client:
+        quote = client.get("/v1/quote/YH:AAPL")
+        brokers = client.get("/v1/brokers").json()["brokers"]
+    assert quote.status_code == 200, quote.text
+    assert quote.json()["broker"] == "yahoo"
+    assert app.state.runtimes["yahoo"] is runtime
+    assert [row["name"] for row in brokers] == ["yahoo"]
+    assert len(http.calls) == 1  # the injected runtime's transport, once
+
+
+def test_a_runtime_built_without_a_fake_transport_refuses_to_leave_the_process():
+    """The autouse guard, proven on the runtime ``create_app`` builds by itself.
+
+    This is the shape the reviewer's probes fell into: an injected app with no
+    ``yahoo_transport``, whose runtime therefore carries the module's real transport.
+    The refusal has to survive the gateway's own catch-alls, which is why it is a
+    ``BaseException`` — an ``Exception`` would be folded into a 503 by ``router.call``
+    and the suite would stay green up to the first real rate limit.
+    """
+    app = create_app(gateway_config(), {})
+    app.state.yahoo_config = YahooConfig(enabled=True, base_url="https://transport.invalid")
+    with TestClient(app):  # lifespan runs ``_wire``; no transport is injected
+        runtime = app.state.runtimes["yahoo"]
+        assert runtime is not None and runtime.available
+        instrument = runtime.instrument(parse_canonical(_AAPL))
+        assert instrument is not None
+        with pytest.raises(LiveTransportBlocked):
+            runtime.broker.get_quote(instrument)
 
 
 def test_yahoo_is_listed_with_capabilities_and_budget():

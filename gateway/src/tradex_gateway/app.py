@@ -228,12 +228,20 @@ def create_app(
 def _wire(app: FastAPI) -> None:
     runtimes: dict[str, BrokerRuntime] = app.state.runtimes
     cfg: GatewayConfig = app.state.config
-    yahoo = build_yahoo_runtime(
-        getattr(app.state, "yahoo_config", None) or YahooConfig.from_env(),
-        transport=getattr(app.state, "yahoo_transport", None),
-    )
-    if yahoo is not None:
-        runtimes["yahoo"] = yahoo
+    if "yahoo" not in runtimes:
+        # An injected Yahoo runtime is kept. Assigning over it handed the caller a
+        # runtime built on the module's real ``_urllib_transport`` unless it also set
+        # ``app.state.yahoo_transport`` — a supposedly-fake process opening live
+        # sockets to the provider. Building one that is then thrown away is not
+        # harmless either: ``YahooBroker.__init__`` republishes the process-wide
+        # ``yahoo`` rate limiter, so the discarded runtime would steal the injected
+        # one's budget.
+        yahoo = build_yahoo_runtime(
+            getattr(app.state, "yahoo_config", None) or YahooConfig.from_env(),
+            transport=getattr(app.state, "yahoo_transport", None),
+        )
+        if yahoo is not None:
+            runtimes["yahoo"] = yahoo
     directory = InstrumentDirectory(runtimes)
     router = MarketDataRouter(cfg, runtimes, on_event=app.state.metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
