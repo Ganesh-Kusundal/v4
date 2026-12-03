@@ -97,13 +97,15 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   broker news fields — `id`, `heading`, `article_link`, `publisher`, `published_time`
   in epoch **milliseconds**, `related_tickers` — plus `instruments`, and one story
   found for several symbols folds into a single entry listing all of them. A row
-  without a headline or without an http(s) link is dropped; a symbol with no stories
-  answers `items: []`, not an error. `page_size` is articles per symbol (default 10,
+  without a headline, without an http(s) link, or without a stamp that reads as a
+  plausible date is dropped, so no item ships a null `published_time`; a symbol with
+  no stories answers `items: []`, not an error. `page_size` is articles per symbol (default 10,
   capped at 20 here while the route keeps the brokers' 50), answers are cached per
-  (symbol, page_size) for 120 s, and mixing `YH:` ids with broker ids is 400. A
-  `published_time` is null when the stamp cannot be read as a plausible date (Yahoo
-  serves some rows in seconds and some in milliseconds; a stamp already in ms is used
-  as-is, an implausible one is dropped). The one-call-per-symbol fan-out stops at a
+  (symbol, page_size) for 120 s, and mixing `YH:` ids with broker ids is 400. The stamp
+  is the feed's sort key and the app's feed reads a null one as *now*, so an undated row
+  would outrank every real headline rather than merely sorting last (Yahoo serves some
+  rows in seconds and some in milliseconds; a stamp already in ms is used as-is, an
+  implausible one drops the row). The one-call-per-symbol fan-out stops at a
   15 s budget rather than outrunning the request deadline, and answers the symbols it
   did fetch: the fetched rows stay cached for the retry, so each poll on a slow Yahoo
   widens the feed instead of 429-ing all twenty ids. Only a request that fetched

@@ -1360,15 +1360,38 @@ def test_a_publish_stamp_is_scaled_only_inside_a_plausible_window():
     ]
     wired = _wired(FakeYahooHTTP(search_body(*rows)))
     items = wired.news.news([_AAPL])["items"]
-    # Only the two stamps inside the window survive, newest first; the rest read
-    # as undated and sort last, exactly as a row without a stamp does.
-    assert [item["id"] for item in items] == ["seconds", "millis", "absurd", "far"]
+    # Only the two stamps inside the window survive: an unreadable or implausible
+    # stamp drops the row, it does not ship it undated.
+    assert [item["id"] for item in items] == ["seconds", "millis"]
     assert [item["published_time"] for item in items] == [
         _MARKET_TIME * 1000,
         1_733_290_000_000,
-        None,
-        None,
     ]
+    assert wired.runtime.health.snapshot()["news"]["available"] is True  # nothing benched
+
+
+@pytest.mark.parametrize(
+    "when",
+    [0, -1, None, "not a date", 1e306, 5_000_000_000_000],
+)
+def test_a_row_with_an_unusable_publish_stamp_is_dropped(when: Any):
+    """No item leaves the gateway with ``published_time: null``.
+
+    The stamp is the feed's sort key. ``news.py`` can only order a null as epoch 0,
+    and the app's ``normalizeIsoTimestamp(null)``, returns *now* and re-sorts
+    newest-first, so an undated row Yahoo served would be pinned above every real
+    headline the caller asked for. A row the provider cannot date is not keyable, and
+    a row without a headline or a link is already dropped for the same reason.
+    """
+    row = article(ident="undated", link="https://finance.yahoo.com/undated")
+    if when is None:
+        row.pop("providerPublishTime")
+    else:
+        row["providerPublishTime"] = when
+    wired = _wired(FakeYahooHTTP(search_body(row, article())))
+    items = wired.news.news([_AAPL])["items"]
+    assert [item["id"] for item in items] == ["a1b2"]
+    assert all(item["published_time"] is not None for item in items)
     assert wired.runtime.health.snapshot()["news"]["available"] is True  # nothing benched
 
 

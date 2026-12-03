@@ -256,7 +256,8 @@ def _news_count(page_size: int | None) -> int:
 
 def _news_items(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Search ``news`` rows in the broker news item shape. A story without a
-    headline or without a clickable link cannot be shown, so it is dropped."""
+    headline, without a clickable link, or without a usable publish stamp cannot
+    be shown in order, so it is dropped."""
     if "news" not in payload:
         raise YahooMalformed  # an error envelope, not a search reply
     rows = payload["news"]
@@ -272,6 +273,14 @@ def _news_items(payload: dict[str, Any]) -> list[dict[str, Any]]:
         link = _http_link(row.get("link"))
         if not isinstance(heading, str) or not heading.strip() or link is None:
             continue
+        published = _epoch_ms(row.get("providerPublishTime"))
+        if published is None:
+            # The stamp is the feed's sort key, so an unreadable or implausible one
+            # is not a displayable row: ``news.py`` can only sort it as epoch 0, and
+            # the app's feed turns a null timestamp into "now" and re-sorts
+            # newest-first -- which puts the bogus story above real headlines. Same
+            # rule as a missing heading or link: drop the row, do not emit it.
+            continue
         tickers = row.get("relatedTickers")
         related = [str(ticker) for ticker in tickers if ticker] if isinstance(tickers, list) else []
         items.append(
@@ -280,7 +289,7 @@ def _news_items(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "heading": heading,
                 "article_link": link,
                 "publisher": row.get("publisher"),
-                "published_time": _epoch_ms(row.get("providerPublishTime")),
+                "published_time": published,
                 "related_tickers": related,
             }
         )
