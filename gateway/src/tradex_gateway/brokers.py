@@ -15,7 +15,20 @@ from tradex_domain.value_objects import InstrumentId
 
 from tradex_gateway.config import GatewayConfig
 
-CAPABILITIES = ("live", "quotes", "history", "depth", "chain", "instruments", "expired", "news")
+#: Capability keys a health snapshot carries from boot. Every one of them is a
+#: surface the gateway can bench a runtime on, ``portfolio`` included: the account
+#: route keeps its own bench because it calls the adapter instead of the router.
+CAPABILITIES = (
+    "live",
+    "quotes",
+    "history",
+    "depth",
+    "chain",
+    "instruments",
+    "expired",
+    "news",
+    "portfolio",
+)
 
 
 def _coerce_lot_size(value: object) -> int | None:

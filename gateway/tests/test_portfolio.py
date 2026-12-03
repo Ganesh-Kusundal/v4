@@ -22,7 +22,7 @@ from tradex_domain.execution import Position
 from tradex_domain.instruments import Equity, Future, Option
 from tradex_domain.value_objects import InstrumentId, Money, Price, Quantity
 from tradex_gateway.app import create_app
-from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.brokers import CAPABILITIES, BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.market import QuoteService
 from tradex_gateway.portfolio import (
@@ -621,6 +621,26 @@ def test_a_session_without_the_reads_is_not_benched_for_a_missing_capability(unb
     clock.advance(PORTFOLIO_TTL_SECONDS + 0.1)
     service.portfolio()
     assert len(asked) == 2
+
+
+def test_the_portfolio_key_is_listed_before_anyone_polls_the_route():
+    """``/v1/brokers`` does not gain a health key because a request created it.
+
+    The account route benches under a capability the other surfaces never call, so
+    ``portfolio`` was present only on a runtime someone had polled: the shape of a
+    typed reply depended on request order rather than on the process's contract.
+    """
+    app = _app({"dhan": BrokerRuntime("dhan", BookBroker("dhan"))}, brokers=("dhan",))
+    with TestClient(app) as client:
+        rows = {row["name"]: row for row in client.get("/v1/brokers").json()["brokers"]}
+        assert set(rows["dhan"]["health"]) == set(CAPABILITIES)
+        assert rows["dhan"]["health"]["portfolio"] == {
+            "available": True,
+            "cooldown_seconds": 0.0,
+            "consecutive_failures": 0,
+            "last_error": None,
+            "last_success": None,
+        }
 
 
 def test_the_portfolio_bench_is_visible_on_the_health_surface():

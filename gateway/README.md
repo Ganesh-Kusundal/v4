@@ -182,7 +182,9 @@ That whole fan-out happens once per 15 s window, not once per request.
   cooldown table the other capabilities use (60 s for an authentication failure), so
   a dead session is not re-read on every poll: while it cools down the entry names the
   recorded class without calling it. A capability the session simply does not have is
-  not a health failure and is asked again. The state is visible in `/v1/health`.
+  not a health failure and is asked again. The state is visible in `/v1/health` and
+  `/v1/brokers`: `portfolio` is one of the seeded capability keys, so it is listed from
+  boot rather than appearing on whichever runtimes happen to have been polled.
 - The whole payload is cached for 15 s per broker selection, so a polling app
   cannot fan out to both brokers on every tick. The key is the normalized selection,
   so `?broker=DHAN`, `?broker=dhan` and a padded spelling share one entry. `force` is
