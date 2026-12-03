@@ -317,6 +317,10 @@ class PortfolioService:
             if row is None:
                 continue
             out.append(row)
+            # No adapter sets ``Position.mark_price`` (upstox and dhan both map quantity,
+            # average and pnl, never a mark), so in production every row falls to the
+            # ``elif`` and pays the quote batch. The branch stays: a broker that starts
+            # to report its own mark is the better price and costs nothing.
             marked = _number(getattr(position, "mark_price", None))
             if marked is not None:
                 _price(row, marked)
@@ -325,7 +329,12 @@ class PortfolioService:
         return out
 
     def _apply_prices(self, pending: _Books) -> None:
-        """Rows the broker did not mark are priced from the gateway quote."""
+        """Rows the broker did not mark are priced from the gateway quote.
+
+        One batch per broker that has unpriced rows — which, since no adapter
+        marks a position, is every broker with a book. A failed batch leaves its
+        rows null-priced (``priced: false``) rather than failing the page.
+        """
         for name, rows_by_instrument in pending.items():
             if not rows_by_instrument:
                 continue

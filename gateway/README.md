@@ -122,7 +122,13 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
 
 `GET /v1/portfolio` (and `GET /v1/portfolio?broker=dhan`) reports the account as
 the brokers hold it: holdings, F&O positions and funds. It is read-only — the
-holdings, positions and balance calls of each session, nothing else.
+account endpoints it touches are that session's holdings, positions and
+funds/margin calls, nothing more, and no order path is reachable. It is not,
+though, free of market-data cost: a row the broker does not mark is priced from
+the gateway quote (see `ltp` below), and no adapter reports a mark price today, so
+one poll costs the three account reads per broker **plus one batch quote call per
+broker that has unpriced rows** — on the same quote budget the charts draw down.
+That whole fan-out happens once per 15 s window, not once per request.
 
 - Response is `{"ts": <epoch ms>, "brokers": [...]}` with one entry per
   configured broker, in `GATEWAY_BROKERS` order. `YH:` is never an entry, and
@@ -139,8 +145,10 @@ holdings, positions and balance calls of each session, nothing else.
   canonical gateway id when the broker's symbol maps through the registry, else
   null; `symbol`/`name` are the broker's own trading symbol and display name.
   Zero-quantity rows are dropped, shorts are kept (negative quantity).
-  `ltp` is the broker's mark price when the row carries one, otherwise the
-  gateway quote; with no price available `ltp`, `market_value`,
+  `ltp` is the gateway quote, and that is the live path: no adapter marks a
+  position, so every row asks for a price. A row that does carry a broker mark is
+  priced from it and is left out of the batch — supported, not expected. With no
+  price available `ltp`, `market_value`,
   `unrealized_pnl` and `pnl_pct` are null and `priced` is `false`.
   `market_value = quantity × ltp`, `unrealized_pnl = (ltp − avg_price) × quantity`,
   `pnl_pct = unrealized_pnl ÷ |avg_price × quantity| × 100` (null when the
