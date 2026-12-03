@@ -146,7 +146,13 @@ funds/margin calls, nothing more, and no order path is reachable. It is not,
 though, free of market-data cost: a row the broker does not mark is priced from
 the gateway quote (see `ltp` below), and no adapter reports a mark price today, so
 one poll costs the three account reads per broker **plus one batch quote call per
-broker that has unpriced rows** — on the same quote budget the charts draw down.
+broker that has unpriced rows**. That batch names a preference, not a pin: when the
+owner's batch fails the router retries the same ids on the quote primary and every
+configured broker, so a peer can price another broker's book, and a broker with no
+batch call is priced instead by up to `GATEWAY_QUOTE_FALLBACK_CAP` (default 25)
+single quotes per poll. A failed batch also benches that broker's `quotes`
+capability — the same per-runtime health book `/v1/quote`, `/v1/quotes` and the
+fundamentals LTP draw on, so one poll's 429 can 503 a plain quote for the cooldown.
 That whole fan-out happens once per 15 s window, not once per request.
 
 - Response is `{"ts": <epoch ms>, "brokers": [...]}` with one entry per

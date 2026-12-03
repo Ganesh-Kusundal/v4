@@ -84,9 +84,11 @@ _EQUITY_KEYS = ("available_margin", "availableMargin")
 
 #: One broker's rows that still need a price, keyed by canonical instrument id.
 _Unpriced = dict[str, list[dict[str, Any]]]
-#: Per broker: a row is priced by the runtime that owns the book, whose registry
-#: is the one that resolved the instrument, so a peer is not asked for a key it
-#: may not carry.
+#: Per broker: the ids whose rows still need a price, each one canonicalized by
+#: the registry of the runtime that owns the book. ``broker=name`` asks that owner
+#: first, but it is a preference and not a pin: the router re-sends the batch to
+#: the quote primary and every configured broker, so a peer can be the one that
+#: prices these rows.
 _Books = dict[str, _Unpriced]
 
 
