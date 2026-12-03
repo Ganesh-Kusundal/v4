@@ -164,6 +164,10 @@ class MarketDataRouter:
                 f"all {capability} brokers are cooling down", retry_after=retry_after
             )
         if isinstance(last, (BudgetExhaustedError, BudgetExhausted)):
+            # No ``MAX_STATED_COOLDOWN`` here, unlike a provider's ``Retry-After``:
+            # only the gateway's own limiter and ``budget.Budget`` produce this wait,
+            # so it is bounded by the request window that created it and is local by
+            # construction. The clamp guards a header a stranger sent.
             waits = [wait for wait in (retry_after, budget_retry_after) if wait is not None]
             raise BudgetExhausted(
                 f"the local request budget for every {capability} broker is spent",

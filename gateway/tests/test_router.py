@@ -168,11 +168,16 @@ def _runtimes(*brokers: FakeBroker, clock: FakeClock) -> dict:
     return {broker.name: BrokerRuntime(broker.name, broker, clock=clock) for broker in brokers}
 
 
+class _StatedRateLimit(RateLimitError):
+    """A rate limit that declares its own wait, as an adapter reading ``Retry-After`` does."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 def _stated_wait(seconds: float) -> RateLimitError:
-    """A rate limit that names its own wait, as an adapter reading ``Retry-After`` does."""
-    error = RateLimitError("429")
-    error.retry_after = seconds  # type: ignore[attr-defined]
-    return error
+    return _StatedRateLimit("429", seconds)
 
 
 def test_a_stated_retry_after_benches_no_longer_than_the_clamp():
@@ -196,7 +201,7 @@ def test_a_stated_retry_after_benches_no_longer_than_the_clamp():
     for runtime in runtimes.values():
         snapshot = runtime.health.snapshot()["quotes"]
         assert snapshot["cooldown_seconds"] == 300.0
-        assert snapshot["last_error"] == "RateLimitError"
+        assert snapshot["last_error"] == "_StatedRateLimit"  # the class, never the text
 
 
 def test_a_stated_retry_after_inside_the_clamp_still_overrides_the_table():

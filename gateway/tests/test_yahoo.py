@@ -950,6 +950,7 @@ _MIS_PINNED_ROUTES = [
     ("GET", "/v1/option-chain/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
     ("GET", "/v1/futures/IDX:NIFTY", {}, None),
     ("GET", "/v1/expired/options/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    ("GET", "/v1/expired/futures/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
     (
         "GET",
         "/v1/expired/candles",
@@ -975,6 +976,75 @@ def test_the_surface_refuses_a_broker_id_pinned_to_yahoo(method, path, query, bo
     assert reply.json()["error"]["code"] == "invalid_request"
     assert http.calls == []
     assert [call for call in upstox.calls if call != ("close",)] == []  # shutdown aside, untouched
+
+
+#: A broker pin on a ``YH:`` id, per surface. The source is refused for a capability
+#: it does not declare before the pin is ever consulted, so depth, chain and the two
+#: expired reads answer 422 while the source's own capabilities answer 400. Both
+#: verdicts are the gateway's, and neither of them asks Yahoo or the pinned broker.
+_UNSUPPORTED = "capability_not_supported"  # spelled once, it is the verdict of five rows
+
+_MIS_PINNED_SOURCE_ROUTES = [
+    ("GET", "/v1/quote/YH:AAPL", {}, None, 400, "invalid_request"),
+    ("GET", "/v1/history/YH:AAPL", {"timeframe": "1d"}, None, 400, "invalid_request"),
+    ("GET", "/v1/news", {"instruments": "YH:AAPL"}, None, 400, "invalid_request"),
+    ("GET", "/v1/depth/YH:AAPL", {}, None, 422, _UNSUPPORTED),
+    ("GET", "/v1/option-chain/YH:AAPL", {"expiry": "2026-12-25"}, None, 422, _UNSUPPORTED),
+    ("GET", "/v1/futures/YH:AAPL", {}, None, 422, _UNSUPPORTED),
+    ("GET", "/v1/expired/options/YH:AAPL", {"expiry": "2026-12-25"}, None, 422, _UNSUPPORTED),
+    ("GET", "/v1/expired/futures/YH:AAPL", {"expiry": "2026-12-25"}, None, 422, _UNSUPPORTED),
+]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "query", "body", "status", "code"),
+    _MIS_PINNED_SOURCE_ROUTES,
+    ids=[f"{row[0]} {row[1]}" for row in _MIS_PINNED_SOURCE_ROUTES],
+)
+def test_the_surface_refuses_a_broker_pin_on_a_source_id(method, path, query, body, status, code):
+    dhan = FakeBroker("dhan")
+    http = FakeYahooHTTP()
+    app, _ = _app({"dhan": BrokerRuntime("dhan", dhan)}, http=http)
+    with TestClient(app) as client:
+        reply = client.request(method, path, params={**query, "broker": "dhan"}, json=body)
+    assert reply.status_code == status, reply.text
+    assert reply.json()["error"]["code"] == code
+    assert http.calls == []  # a broker's pin never asked the source for anything
+    assert [call for call in dhan.calls if call != ("close",)] == []
+
+
+def test_the_surface_refuses_a_mis_pinned_history_batch_per_item():
+    """The batch answers with an envelope per request, never one verdict for the group.
+
+    ``HistoryService.batch`` reads a per-item ``broker`` and turns a ``GatewayError``
+    into that item's error, but the body model carried no such field, so a pin typed
+    into a batch request was dropped before the service saw it and the item was served
+    by whichever broker the primary order chose. Both directions are refused here, and
+    the unpinned request in the same group is still served.
+    """
+    dhan = FakeBroker("dhan")
+    http = FakeYahooHTTP()
+    app, _ = _app({"dhan": BrokerRuntime("dhan", dhan)}, http=http)
+    window = {"from": "2026-11-06T09:15:00Z", "to": "2026-11-06T09:16:00Z"}
+    with TestClient(app) as client:
+        reply = client.post(
+            "/v1/history/batch",
+            json={
+                "requests": [
+                    {"instrument_id": "IDX:NIFTY", "timeframe": "1d", "broker": "yahoo", **window},
+                    {"instrument_id": "IDX:NIFTY", "timeframe": "1d", **window},
+                    {"instrument_id": "YH:AAPL", "timeframe": "1d", "broker": "dhan", **window},
+                ]
+            },
+        )
+    assert reply.status_code == 200, reply.text
+    pinned_to_source, unpinned, pinned_to_broker = reply.json()
+    assert pinned_to_source["instrument_id"] == "IDX:NIFTY"
+    assert pinned_to_source["error"]["code"] == "invalid_request"
+    assert pinned_to_broker["instrument_id"] == "YH:AAPL"
+    assert pinned_to_broker["error"]["code"] == "invalid_request"
+    assert "error" not in unpinned, unpinned  # the group is not held hostage
+    assert http.calls == []
 
 
 def test_a_mis_pinned_batch_is_refused_at_the_batch_entry():
