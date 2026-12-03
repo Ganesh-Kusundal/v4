@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from tradex_domain.errors import (
     RateLimitError,
 )
 from tradex_domain.execution import Position
-from tradex_domain.instruments import Equity, Future, Option
+from tradex_domain.instruments import Equity, Future, InstrumentMeta, Option
 from tradex_domain.value_objects import InstrumentId, Money, Price, Quantity
 from tradex_gateway.app import create_app
 from tradex_gateway.brokers import CAPABILITIES, BrokerRuntime
@@ -280,6 +281,39 @@ def test_an_fando_row_is_tellable_apart_without_parsing_the_id():
         str(future.instrument_id),
     ]
     assert entry["holdings"][0]["name"] is None  # a plain equity has nothing to add
+
+
+def test_a_broker_display_name_wins_over_the_synthesized_label():
+    """``name`` is the broker's own display name when it carries one, label second.
+
+    No adapter fills ``meta.description`` today, so every test here has run with the
+    label path alone — and the app renders ``row.name?.trim() || symbol``. Flip the
+    precedence in ``_row`` and a broker that does report a name answers either nothing
+    (a plain equity has no label to fall back on) or ``NIFTY 24500 CE 24DEC2026`` where
+    its own session said what the contract is called. The isin rides along to pin the
+    sibling property on the same path: a broker's internal identifier — Dhan spells this
+    one ``NSE_EQ|INE002A01018`` — never reaches the wire, only the canonical id does.
+    """
+    equity = replace(
+        _equity("RELIANCE"),
+        meta=InstrumentMeta(description="Reliance Industries Ltd", isin="INE002A01018"),
+    )
+    contract = replace(
+        Option.of("NFO", "NIFTY", date(2026, 12, 24), Decimal("24500"), "CE"),
+        meta=InstrumentMeta(description="NIFTY 24500 CE 24-Dec-2026"),
+    )
+    dhan = BookBroker(
+        "dhan",
+        holdings=[_position(equity, "10", "2412.5", mark_price="2450.0")],
+        positions=[_position(contract, "75", "120", mark_price="110.0")],
+    )
+    response = _payload(dhan, BookBroker("upstox"))
+    entry = _entry(response.json(), "dhan")
+    assert [row["name"] for row in entry["holdings"]] == ["Reliance Industries Ltd"]
+    assert [row["name"] for row in entry["positions"]] == ["NIFTY 24500 CE 24-Dec-2026"]
+    assert entry["holdings"][0]["instrument"] == RELIANCE
+    assert entry["positions"][0]["instrument"] == str(contract.instrument_id)
+    assert "INE002A01018" not in response.text  # the row keeps the gateway id, not the broker's
 
 
 def test_unpriced_row_is_null_and_flagged():
