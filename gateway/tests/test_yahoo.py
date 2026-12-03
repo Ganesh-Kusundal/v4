@@ -977,9 +977,29 @@ def test_the_surface_refuses_a_broker_id_pinned_to_yahoo(method, path, query, bo
     assert [call for call in upstox.calls if call != ("close",)] == []  # shutdown aside, untouched
 
 
-def test_a_yh_id_pinned_to_a_broker_keeps_the_batch_serving_the_rest():
-    """The reverse direction: the pinned id gets its own 400 verdict, nothing is called for it."""
+def test_a_mis_pinned_batch_is_refused_at_the_batch_entry():
+    """Both pinning directions, and the batch's own verdict on the first of them.
+
+    ``POST /v1/quotes`` has no instrument of its own to route, so the first
+    broker-side id speaks for the group — ``QuoteService.quotes`` calls
+    ``directory.route(broker_ids[0], broker)`` before any upstream call. Pin that
+    group to the exclusive Yahoo source and the whole request is a 400, as a mixed
+    ``/v1/news`` request already is. Remove that line and the same call reaches
+    ``router.call`` with ``preferred="yahoo"``, asks a broker-only ``quote_batch`` of
+    Yahoo, benches the healthy source for the ``AttributeError`` and answers from
+    Dhan — a 200 where the caller deserves to be told its pin is impossible.
+
+    The reverse direction is per item: the ``YH:`` id in a broker-pinned batch gets
+    its own 400 verdict and is never fetched, while the broker id is still served.
+    """
     wired = _wired_all_caps()
+    with pytest.raises(BadRequest) as excinfo:
+        wired.quotes.quotes([_AAPL, "NSE:RELIANCE"], "yahoo")
+    assert excinfo.value.status == 400
+    assert wired.http.calls == []  # refused before a socket was opened
+    assert "broker_failures_total" not in wired.events
+    assert wired.yahoo.health.snapshot()["quotes"]["available"] is True  # not benched
+
     batch = wired.quotes.quotes([_AAPL, "NSE:RELIANCE"], "dhan")
     assert set(batch["quotes"]) == {"NSE:RELIANCE"}
     assert batch["errors"][_AAPL]["code"] == "invalid_request"
@@ -1453,6 +1473,18 @@ def test_a_chart_400_still_reads_as_an_unknown_symbol():
         wired.quotes.quote(_AAPL)
     assert excinfo.value.status == 404
     assert len(wired.http.calls) == 1  # a verdict is not retried on the second host
+
+    # The same verdict per instrument on the batch path, which is where reading it as
+    # an outage would cost the request: an unavailable source retries both hosts and
+    # benches the runtime, so one symbol Yahoo does not list would take the ids beside
+    # it down with it instead of answering them.
+    batched = _wired(FakeYahooHTTP(status=400, body={}))
+    out = batched.quotes.quotes([_AAPL, "YH:MSFT"])
+    assert out["quotes"] == {}
+    assert set(out["errors"]) == {_AAPL, "YH:MSFT"}
+    assert {item["code"] for item in out["errors"].values()} == {"instrument_not_found"}
+    assert len(batched.http.calls) == 2  # one call per id, no second host, no retry
+    assert batched.runtime.health.snapshot()["quotes"]["available"] is True
 
 
 def test_a_reply_that_is_not_a_search_reply_is_unavailable():
