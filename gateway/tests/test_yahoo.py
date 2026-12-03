@@ -35,6 +35,7 @@ from tradex_gateway.errors import (
 from tradex_gateway.history import HistoryService
 from tradex_gateway.live import LiveHub
 from tradex_gateway.market import QuoteService
+from tradex_gateway.news import MIXED_SOURCES, NewsService
 from tradex_gateway.router import MarketDataRouter
 from tradex_gateway.snapshots import QuoteSnapshots
 from tradex_gateway.yahoo import YahooBroker, YahooConfig, YahooRuntime
@@ -168,6 +169,7 @@ def _wired(http: FakeYahooHTTP | None = None, clock: FakeClock | None = None, **
         router=router,
         quotes=QuoteService(directory, router, snapshots=snapshots),
         history=HistoryService(directory, router, clock=clock),
+        news=NewsService(directory, router),
     )
 
 
@@ -754,7 +756,7 @@ def test_a_broker_id_never_reaches_yahoo_and_a_yh_id_never_reaches_a_broker():
     assert nifty.per_broker["yahoo"] is None
 
 
-@pytest.mark.parametrize("capability", ["depth", "chain", "news", "expired", "live"])
+@pytest.mark.parametrize("capability", ["depth", "chain", "expired", "live"])
 def test_a_yh_id_is_unsupported_for_every_other_capability(capability: str):
     wired = _wired()
     with pytest.raises(CapabilityUnsupported) as excinfo:
@@ -819,7 +821,7 @@ def test_yahoo_is_listed_with_capabilities_and_budget():
         row = next(r for r in client.get("/v1/brokers").json()["brokers"] if r["name"] == "yahoo")
         assert row["available"] is True
         assert row["error"] is None
-        assert row["capabilities"] == ["quotes", "history"]
+        assert row["capabilities"] == ["quotes", "history", "news"]
         assert row["budget"]["chart"] == {
             "admitted": 0,
             "paced": 0,
@@ -980,6 +982,256 @@ def test_every_upstream_request_carries_the_browser_agent():
     ]
     for _, headers in wired.http.calls:
         assert headers["User-Agent"] == yahoo_module.USER_AGENT
+
+
+# ------------------------------------------------------------------ news
+
+
+def article(
+    link: str = "https://finance.yahoo.com/news/reliance-jumps",
+    *,
+    ident: str = "a1b2",
+    title: str = "Reliance jumps on an earnings beat",
+    publisher: str = "Reuters",
+    when: int = _MARKET_TIME,
+    tickers: list[str] | None = None,
+) -> dict:
+    """One Yahoo search ``news`` row: epoch seconds, ``link``, ``relatedTickers``."""
+    return {
+        "id": ident,
+        "title": title,
+        "publisher": publisher,
+        "link": link,
+        "providerPublishTime": when,
+        "relatedTickers": tickers if tickers is not None else ["RELIANCE.NS"],
+    }
+
+
+def search_body(*rows: Any) -> dict:
+    """A trimmed ``/v1/finance/search`` reply: news rows, no quotes asked for."""
+    return {"query": "RELIANCE.NS", "news": list(rows), "quotes": [], "newsCount": len(rows)}
+
+
+def _search_params(wired: Any, needle: str = "query1") -> list[dict[str, str]]:
+    """The query string of every search call made, in call order."""
+    return [
+        dict(pair.split("=", 1) for pair in url.split("?", 1)[1].split("&"))
+        for url, _ in wired.http.calls
+        if needle in url and "/v1/finance/search" in url
+    ]
+
+
+def test_news_maps_a_search_row_onto_the_broker_item_shape():
+    wired = _wired(FakeYahooHTTP(search_body(article())))
+    out = wired.news.news([_AAPL])
+    assert out == {
+        "items": [
+            {
+                "id": "a1b2",
+                "heading": "Reliance jumps on an earnings beat",
+                "article_link": "https://finance.yahoo.com/news/reliance-jumps",
+                "publisher": "Reuters",
+                "published_time": _MARKET_TIME * 1000,  # epoch ms, as Upstox rows are
+                "related_tickers": ["RELIANCE.NS"],
+                "instruments": ["YH:AAPL"],
+            }
+        ],
+        "broker": "yahoo",
+    }
+    assert list(out["items"][0]) == [
+        "id", "heading", "article_link", "publisher", "published_time", "related_tickers",
+        "instruments",
+    ]
+    assert _urls(wired) == [
+        "https://query1.finance.yahoo.com/v1/finance/search?q=AAPL&newsCount=10&quotesCount=0"
+    ]
+    assert wired.http.calls[0][1]["User-Agent"] == yahoo_module.USER_AGENT
+
+
+def test_news_asks_once_per_instrument_and_folds_a_shared_article():
+    shared = article(link="https://finance.yahoo.com/news/market-rally")
+    http = FakeYahooHTTP()
+    http.script("q=AAPL", (200, search_body(shared, article(ident="aapl-only")), {}))
+    http.script("q=MSFT", (200, search_body(shared), {}))
+    out = _wired(http).news.news([_AAPL, "YH:MSFT"])
+    assert sorted(url.split("q=")[1].split("&")[0] for url, _ in http.calls) == ["AAPL", "MSFT"]
+    assert [item["instruments"] for item in out["items"]] == [
+        ["YH:AAPL", "YH:MSFT"],
+        ["YH:AAPL"],
+    ]
+    assert [item["id"] for item in out["items"]] == ["a1b2", "aapl-only"]
+    assert out["broker"] == "yahoo"
+
+
+def test_news_is_cached_per_symbol_and_page_size_for_120_seconds():
+    wired = _wired(FakeYahooHTTP(search_body(article())))
+    assert len(wired.news.news([_AAPL])["items"]) == 1
+    assert len(wired.news.news([_AAPL])["items"]) == 1
+    assert len(wired.http.calls) == 1  # the second request is served from the cache
+    assert len(wired.news.news([_GSPC])["items"]) == 1
+    assert len(wired.http.calls) == 2  # another symbol is another key
+    wired.news.news([_AAPL], page_size=5)
+    assert len(wired.http.calls) == 3  # another page size is another key
+    wired.news.news([_AAPL], page_size=10)
+    assert len(wired.http.calls) == 3  # the default and an explicit 10 are the same request
+    wired.clock.advance(119.0)
+    wired.news.news([_AAPL])
+    assert len(wired.http.calls) == 3  # 119 s old is still cache
+    wired.clock.advance(2.0)
+    wired.news.news([_AAPL])
+    assert len(wired.http.calls) == 4
+
+
+@pytest.mark.parametrize("page_size", [None, 3, 50])
+def test_page_size_is_the_news_count_capped_at_20(page_size: int | None):
+    wired = _wired(FakeYahooHTTP(search_body()))
+    wired.news.news([_AAPL], page_size=page_size)
+    params = _search_params(wired)[0]
+    assert params["newsCount"] == str(min(page_size or 10, 20))
+    assert params["quotesCount"] == "0"
+    assert params["q"] == "AAPL"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"id": "x1", "link": "https://a.test", "providerPublishTime": _MARKET_TIME},
+        {"id": "x2", "title": "   ", "link": "https://a.test"},
+        {"id": "x3", "title": "No link at all"},
+        {"id": "x4", "title": "Not a web link", "link": "ftp://a.test/story"},
+        {"id": "x5", "title": "Relative link", "link": "/news/story"},
+        "junk",
+        None,
+    ],
+)
+def test_a_row_without_a_title_or_an_http_link_is_dropped(row: Any):
+    wired = _wired(FakeYahooHTTP(search_body(row, article())))
+    items = wired.news.news([_AAPL])["items"]
+    assert [item["article_link"] for item in items] == [
+        "https://finance.yahoo.com/news/reliance-jumps"
+    ]
+
+
+@pytest.mark.parametrize("rows", [[], None])
+def test_a_symbol_without_stories_answers_no_items_not_an_error(rows: Any):
+    wired = _wired(FakeYahooHTTP({"query": "NOPE", "news": rows, "quotes": []}))
+    assert wired.news.news(["YH:NOPE"]) == {"items": [], "broker": "yahoo"}
+    assert len(wired.http.calls) == 1
+    assert wired.runtime.health.snapshot()["news"]["available"] is True
+
+
+def test_news_falls_back_to_query2_and_serves_the_reply():
+    http = FakeYahooHTTP()
+    http.script("query1", (ConnectionError("reset"), {}, {}))
+    http.script("query2", (200, search_body(article()), {}))
+    wired = _wired(http)
+    assert wired.news.news([_AAPL])["items"][0]["id"] == "a1b2"
+    assert [url.split("/")[2] for url, _ in wired.http.calls] == [
+        "query1.finance.yahoo.com",
+        "query2.finance.yahoo.com",
+    ]
+
+
+def test_news_http_429_is_rate_limited_with_the_stated_wait():
+    wired = _wired(FakeYahooHTTP(status=429, body={}, **{"Retry-After": "17"}))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.news.news([_AAPL])
+    assert excinfo.value.status == 503
+    assert excinfo.value.retry_after == 17.0
+    assert len(wired.http.calls) == 2  # one attempt per host
+    snapshot = wired.runtime.health.snapshot()["news"]
+    assert snapshot["available"] is False
+    assert snapshot["last_error"] == "YahooRateLimited"
+
+
+def test_news_http_5xx_is_unavailable_with_a_thirty_second_wait():
+    wired = _wired(FakeYahooHTTP(status=502, body={}))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.news.news([_AAPL])
+    assert excinfo.value.status == 503
+    assert excinfo.value.retry_after == 30.0
+    assert wired.runtime.health.snapshot()["news"]["last_error"] == "YahooUnavailable"
+
+
+def test_a_reply_that_is_not_a_search_reply_is_unavailable():
+    body = {"finance": {"errors": [{"code": "Bad Request", "description": "nope"}]}}
+    wired = _wired(FakeYahooHTTP(body))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.news.news([_AAPL])
+    assert excinfo.value.status == 503
+    assert "Bad Request" not in excinfo.value.message
+    assert wired.runtime.health.snapshot()["news"]["last_error"] == "YahooMalformed"
+    assert len(wired.http.calls) == 2  # a bad reply moves to the second host
+
+
+def test_news_shares_the_rate_window_with_quotes():
+    http = FakeYahooHTTP()
+    http.script("/v8/finance/chart", ok())
+    http.script("/v1/finance/search", (200, search_body(article()), {}))
+    wired = _wired(http, requests_per_minute=2)
+    assert wired.news.news([_AAPL])["items"][0]["id"] == "a1b2"
+    wired.clock.advance(121.0)
+    assert wired.quotes.quote(_AAPL)["ltp"] == 224.8
+    wired.clock.advance(121.0)
+    with pytest.raises(BudgetExhausted) as excinfo:
+        wired.news.news(["YH:MSFT"])
+    assert excinfo.value.status == 429
+    assert len(wired.http.calls) == 2  # a local refusal costs no upstream call
+
+
+def test_news_never_asks_a_broker_and_a_broker_id_never_asks_yahoo():
+    asked: list[dict] = []
+
+    def fake_get_news(**kwargs: Any) -> list[dict]:
+        asked.append(kwargs)
+        return []
+
+    upstox = FakeBroker("upstox")
+    upstox.get_news = fake_get_news
+    http = FakeYahooHTTP(search_body(article()))
+    app, _ = _app({"upstox": BrokerRuntime("upstox", upstox)}, http=http)
+    with TestClient(app) as client:
+        yahoo = client.get("/v1/news", params={"instruments": "YH:AAPL, YH:MSFT"})
+        assert yahoo.status_code == 200, yahoo.text
+        assert yahoo.json()["broker"] == "yahoo"
+        assert [item["instruments"] for item in yahoo.json()["items"]] == [
+            ["YH:AAPL", "YH:MSFT"]
+        ]
+
+        broker = client.get("/v1/news", params={"instruments": "NSE:TCS", "page_size": 50})
+        assert broker.status_code == 200, broker.text
+        assert broker.json() == {"items": [], "broker": "upstox"}
+
+        mixed = client.get("/v1/news", params={"instruments": "YH:AAPL,NSE:TCS"})
+        assert mixed.status_code == 400
+        assert mixed.json()["error"] == {
+            "code": "invalid_request",
+            "message": MIXED_SOURCES,
+            "broker": None,
+            "retryable": False,
+            "retry_after": None,
+        }
+
+        # A caller may pin neither a broker that cannot serve a YH: id, nor
+        # Yahoo for a broker id (which used to bench Yahoo and answer 503).
+        pinned = client.get("/v1/news", params={"instruments": "YH:AAPL", "broker": "upstox"})
+        assert pinned.status_code == 400
+        wrong_source = client.get("/v1/news", params={"instruments": "NSE:TCS", "broker": "yahoo"})
+        assert wrong_source.status_code == 400
+        assert wrong_source.json()["error"]["code"] == "invalid_request"
+
+        # The route keeps the broker's range; the Yahoo source caps at 20.
+        oversized = client.get("/v1/news", params={"instruments": "YH:AAPL", "page_size": 51})
+        assert oversized.status_code == 400
+        capped = client.get("/v1/news", params={"instruments": "YH:RELIANCE.NS", "page_size": 50})
+        assert capped.status_code == 200, capped.text
+    assert len(asked) == 1  # the broker is asked once: the mixed and pinned requests called nothing
+    assert [str(item.instrument_id) for item in asked[0]["instruments"]] == ["NSE:TCS"]
+    assert asked[0]["page_size"] == 50  # brokers keep the page size they were given
+    assert [
+        (url.split("q=")[1].split("&")[0], url.split("newsCount=")[1].split("&")[0])
+        for url, _ in http.calls
+    ] == [("AAPL", "10"), ("MSFT", "10"), ("RELIANCE.NS", "20")]
 
 
 # ------------------------------------------------------------------ metrics

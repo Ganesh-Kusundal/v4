@@ -2,7 +2,8 @@
 
 Upstox tags a story to every stock it mentions and returns it once per
 requested key, so the same article repeats; fold those into one entry that
-lists its instruments.
+lists its instruments. Yahoo answers a ``YH:`` id with one search per symbol,
+and its rows fold the same way.
 """
 
 from __future__ import annotations
@@ -11,12 +12,14 @@ from typing import Any
 
 from tradex_domain.errors import CapabilityNotSupportedError, InstrumentNotFoundError
 
-from tradex_gateway.directory import InstrumentDirectory
+from tradex_gateway.directory import InstrumentDirectory, ResolvedInstrument
 from tradex_gateway.errors import BadRequest, CapabilityUnsupported, InstrumentNotFound
 from tradex_gateway.router import MarketDataRouter
 
 MAX_INSTRUMENTS = 30  # Upstox /news per-request key limit
 _INTERNAL = ("instrument_key", "instrument_id")
+#: Fixed text a request mixing sources and brokers is refused with.
+MIXED_SOURCES = "cannot mix YH: instruments with broker instruments"
 
 
 class NewsService:
@@ -34,9 +37,9 @@ class NewsService:
             raise BadRequest("instruments is required (comma-separated, e.g. NSE:TCS)")
         if len(instruments) > MAX_INSTRUMENTS:
             raise BadRequest(f"at most {MAX_INSTRUMENTS} instruments per request")
-        resolved = [
-            self._directory.resolve(text, capability="news").instrument for text in instruments
-        ]
+        matches = [self._directory.resolve(text, capability="news") for text in instruments]
+        preferred = self._route(matches, broker)
+        resolved = [item.instrument for item in matches]
 
         unknown = False
 
@@ -52,7 +55,7 @@ class NewsService:
                 raise
 
         try:
-            rows, name = self._router.call("news", fn, preferred=broker)
+            rows, name = self._router.call("news", fn, preferred=preferred)
         except CapabilityUnsupported:
             # The router keeps only the last broker's error; a newsless broker tried
             # after the one that rejected the symbol must not turn 404 into 422.
@@ -74,3 +77,12 @@ class NewsService:
         items = [{**art, "instruments": sorted(owners[i])} for i, art in articles.items()]
         items.sort(key=lambda it: it.get("published_time") or 0, reverse=True)
         return {"items": items, "broker": name}
+
+    def _route(self, matches: list[ResolvedInstrument], broker: str | None) -> str | None:
+        """The one runtime a news request goes to, refusing a mixed or mis-pinned one."""
+        # One call answers the whole request, so all instruments must share a runtime:
+        # a ``YH:`` id never reaches a broker adapter, nor a broker id Yahoo.
+        sources = [item for item in matches if item.source is not None]
+        if sources and len(sources) != len(matches):
+            raise BadRequest(MIXED_SOURCES)
+        return self._directory.route(matches[0], broker)

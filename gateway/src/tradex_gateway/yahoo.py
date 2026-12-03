@@ -1,4 +1,4 @@
-"""Yahoo Finance chart source behind ``YH:`` instrument ids.
+"""Yahoo Finance price, history and news source behind ``YH:`` instrument ids.
 
 The adapter speaks the broker interface so the router's candidate selection,
 cooldowns and error mapping are reused unchanged; what makes it different is
@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -45,12 +45,15 @@ _FLIGHT = SingleFlight()
 
 PROVIDER = "yahoo"
 EXCHANGE = "YH"
-CAPABILITIES = ("quotes", "history")
+CAPABILITIES = ("quotes", "history", "news")
 BUDGET_CATEGORY = "chart"
 DEFAULT_BASE_URL = "https://query1.finance.yahoo.com"
 MAX_BARS = 5000
 QUOTE_TTL_SECONDS = 60.0
 HISTORY_TTL_SECONDS = 600.0
+NEWS_TTL_SECONDS = 120.0
+DEFAULT_NEWS_COUNT = 10
+MAX_NEWS_COUNT = 20
 UNAVAILABLE_RETRY_AFTER = 30.0
 RATE_LIMIT_RETRY_AFTER = 60.0
 USER_AGENT = (
@@ -163,15 +166,21 @@ def _request(transport: Transport, url: str) -> tuple[int, bytes, Mapping[str, s
     return status, body, headers
 
 
-def _decode(body: bytes) -> dict[str, Any]:
-    """The single chart result, or not-found/malformed."""
+def _json(body: bytes) -> dict[str, Any]:
     try:
         payload = json.loads(body)
     except (TypeError, ValueError) as exc:
         raise YahooMalformed from exc
-    if not isinstance(payload, dict) or not isinstance(payload.get("chart"), dict):
+    if not isinstance(payload, dict):
         raise YahooMalformed
-    chart = payload["chart"]
+    return payload
+
+
+def _chart_result(payload: dict[str, Any]) -> dict[str, Any]:
+    """The single chart result of a chart reply."""
+    chart = payload.get("chart")
+    if not isinstance(chart, dict):
+        raise YahooMalformed
     results = chart.get("result")
     # Yahoo answers an unknown symbol with an empty result list plus an error.
     if not isinstance(results, list) or not results:
@@ -180,6 +189,62 @@ def _decode(body: bytes) -> dict[str, Any]:
     if not isinstance(first, dict):
         raise YahooMalformed
     return first
+
+
+def _quote_result(payload: dict[str, Any]) -> dict[str, Any]:
+    """A chart result checked for the ``meta`` block a quote needs."""
+    return _with_meta(_chart_result(payload))
+
+
+def _http_link(value: object) -> str | None:
+    text = value.strip() if isinstance(value, str) else ""
+    return text if text.startswith(("http://", "https://")) else None
+
+
+def _epoch_ms(value: object) -> int | None:
+    """Yahoo stamps news in epoch seconds; broker news rows use milliseconds."""
+    seconds = _finite(value)
+    return int(seconds * 1000) if seconds is not None and seconds > 0 else None
+
+
+def _news_count(page_size: int | None) -> int:
+    """Articles per instrument: the route allows 50, Yahoo is capped at 20."""
+    if page_size is None:
+        return DEFAULT_NEWS_COUNT
+    return max(1, min(int(page_size), MAX_NEWS_COUNT))
+
+
+def _news_items(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Search ``news`` rows in the broker news item shape. A story without a
+    headline or without a clickable link cannot be shown, so it is dropped."""
+    if "news" not in payload:
+        raise YahooMalformed  # an error envelope, not a search reply
+    rows = payload["news"]
+    if rows is None:
+        return []  # a symbol Yahoo has no stories for
+    if not isinstance(rows, list):
+        raise YahooMalformed
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        heading = row.get("title")
+        link = _http_link(row.get("link"))
+        if not isinstance(heading, str) or not heading.strip() or link is None:
+            continue
+        tickers = row.get("relatedTickers")
+        related = [str(ticker) for ticker in tickers if ticker] if isinstance(tickers, list) else []
+        items.append(
+            {
+                "id": row.get("id"),
+                "heading": heading,
+                "article_link": link,
+                "publisher": row.get("publisher"),
+                "published_time": _epoch_ms(row.get("providerPublishTime")),
+                "related_tickers": related,
+            }
+        )
+    return items
 
 
 def _meta(result: dict[str, Any]) -> dict[str, Any]:
@@ -265,13 +330,20 @@ def chart_url(
     return f"{base_url.rstrip('/')}/v8/finance/chart/{symbol_path}?{urllib.parse.urlencode(query)}"
 
 
+def search_url(base_url: str, symbol: str, *, news_count: int) -> str:
+    """Yahoo's news search: one symbol per call, no quotes asked for."""
+    query = urllib.parse.urlencode({"q": symbol, "newsCount": news_count, "quotesCount": 0})
+    return f"{base_url.rstrip('/')}/v1/finance/search?{query}"
+
+
 class YahooBroker:
-    """Quotes and daily history from Yahoo's v8 chart endpoint.
+    """Quotes, daily history and news from Yahoo.
 
     A quote is one chart call (``range=5d``: the last daily bar plus the
-    regular-session OHLC). Every upstream call passes the ``chart`` budget
-    first, so a local refusal never reaches Yahoo and never benches it.
-    Caches and single-flight are process-wide: one Yahoo per process.
+    regular-session OHLC), news is one search call per symbol. Every upstream
+    call passes the ``chart`` budget first, so a local refusal never reaches
+    Yahoo and never benches it. Caches and single-flight are process-wide:
+    one Yahoo per process.
     """
 
     capabilities = CAPABILITIES
@@ -312,7 +384,9 @@ class YahooBroker:
             cached = _CACHE.get(key, self._clock())
             if cached is not None:
                 return cast(Quote, cached)
-            result = self._fetch(symbol, parse=_with_meta, range_="5d")
+            result = self._fetch(
+                lambda base: chart_url(base, symbol, range_="5d"), parse=_quote_result
+            )
             meta = _meta(result)
             price = _finite(meta.get("regularMarketPrice"))
             if price is None or price <= 0:
@@ -366,7 +440,9 @@ class YahooBroker:
             cached = _CACHE.get(key, self._clock())
             if cached is not None:
                 return cast(HistoricalSeries, cached)
-            result = self._fetch(symbol, period=(start, end))
+            result = self._fetch(
+                lambda base: chart_url(base, symbol, period=(start, end)), parse=_chart_result
+            )
             candles = [
                 candle
                 for candle in _candles(instrument, _bars(result))
@@ -378,6 +454,38 @@ class YahooBroker:
             _CACHE.put(key, series, HISTORY_TTL_SECONDS, self._clock())
             return series
 
+    def get_news(
+        self,
+        instruments: Iterable[Instrument] | None = None,
+        page_size: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """News per instrument, in the shape broker news rows already return.
+
+        Yahoo has no multi-symbol news search, so one call is made per symbol
+        and every article is tagged with the instrument it was asked for.
+        """
+        count = _news_count(page_size)
+        rows: list[dict[str, Any]] = []
+        for instrument in instruments or ():
+            for row in self._news(self._symbol(instrument), count):
+                rows.append({**row, "instrument_id": instrument.instrument_id})
+        return rows
+
+    def _news(self, symbol: str, count: int) -> list[dict[str, Any]]:
+        key = f"{self._config.base_url}|news|{symbol}|{count}"
+        cached = _CACHE.get(key, self._clock())
+        if cached is not None:
+            return cast(list[dict[str, Any]], cached)
+        with _FLIGHT.lock(key):
+            cached = _CACHE.get(key, self._clock())
+            if cached is not None:
+                return cast(list[dict[str, Any]], cached)
+            rows = self._fetch(
+                lambda base: search_url(base, symbol, news_count=count), parse=_news_items
+            )
+            _CACHE.put(key, rows, NEWS_TTL_SECONDS, self._clock())
+            return rows
+
     def _symbol(self, instrument: Instrument) -> str:
         if str(instrument.instrument_id.exchange) != EXCHANGE:
             raise InstrumentNotFoundError("unknown instrument")
@@ -385,10 +493,9 @@ class YahooBroker:
 
     def _fetch(
         self,
-        symbol: str,
+        build_url: Callable[[str], str],
         *,
-        parse: Callable[[dict[str, Any]], Any] | None = None,
-        **window: Any,
+        parse: Callable[[dict[str, Any]], Any],
     ) -> Any:
         """query1, then query2 on any failure short of a not-found verdict.
 
@@ -399,9 +506,8 @@ class YahooBroker:
         for base in (self._config.base_url, self._config.fallback_base_url):
             self._acquire()
             try:
-                _, body, _ = _request(self._transport, chart_url(base, symbol, **window))
-                result = _decode(body)
-                return result if parse is None else parse(result)
+                _, body, _ = _request(self._transport, build_url(base))
+                return parse(_json(body))
             except InstrumentNotFoundError:
                 raise
             except SDKError as exc:

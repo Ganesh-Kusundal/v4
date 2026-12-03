@@ -55,7 +55,7 @@ tradex-gateway check               # build brokers and print status
 | `GATEWAY_MAX_WS_CONNECTIONS` | `100` | concurrent WS connection cap (soft; refused before accept, so under uvicorn clients see an HTTP 403 handshake rejection, the same as an auth refusal, not a 1013 close) |
 | `GATEWAY_STALE_AFTER_SECONDS` | `15` | live feed staleness threshold |
 | `GATEWAY_MASTER_CACHE_DIR` | runtime default | master cache directory |
-| `YAHOO_ENABLED` | `true` | build the Yahoo price/history runtime; `false` → `YH:` ids answer 404 |
+| `YAHOO_ENABLED` | `true` | build the Yahoo price/history/news runtime; `false` → `YH:` ids answer 404 |
 | `YAHOO_BASE_URL` | `https://query1.finance.yahoo.com` | upstream host (per-request fallback swaps `query1` for `query2`) |
 | `YAHOO_REQUESTS_PER_MINUTE` | `60` | sliding-window cap on upstream Yahoo requests (quotes, history and news share it) |
 | `FUND_ENABLED` | `true` | mount the fundamentals layer; `false` → routes answer 503 |
@@ -87,6 +87,15 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   `broker`/`source` = `yahoo`. `GET /v1/history/YH:<symbol>` is daily-only
   (`1d`; any intraday timeframe is 422 `unsupported_timeframe`), windowed to ten years
   and capped at 5000 bars; the bar shape matches the broker path exactly.
+- `GET /v1/news?instruments=YH:<symbol>[,...]` answers from Yahoo's news search
+  (one call per symbol) as `{"items": [...], "broker": "yahoo"}`. Items carry the
+  broker news fields — `id`, `heading`, `article_link`, `publisher`, `published_time`
+  in epoch **milliseconds**, `related_tickers` — plus `instruments`, and one story
+  found for several symbols folds into a single entry listing all of them. A row
+  without a headline or without an http(s) link is dropped; a symbol with no stories
+  answers `items: []`, not an error. `page_size` is articles per symbol (default 10,
+  capped at 20 here while the route keeps the brokers' 50), answers are cached per
+  (symbol, page_size) for 120 s, and mixing `YH:` ids with broker ids is 400.
 - Yahoo is **exclusive**: it never fails over to a broker and a broker id never reaches
   it. Naming a broker that is not the instrument's source (`?broker=upstox` on a `YH:`
   id, or `?broker=yahoo` on an `NSE:` id) is 400 `invalid_request`, and the other
