@@ -80,13 +80,25 @@ class MarketDataRouter:
         self._clock = clock
         self._event = on_event or (lambda _name: None)
 
-    def order(self, capability: str, preferred: str | None = None) -> list[BrokerRuntime]:
+    def order(
+        self, capability: str, preferred: str | None = None, *, pin: bool = False
+    ) -> list[BrokerRuntime]:
+        """The runtimes to try for *capability*, most preferred first.
+
+        ``pin`` narrows the answer to the runtime *preferred* names: no capability
+        primary and no ``config.brokers`` tail after it. A caller that pins wants that
+        session's data, so a peer answering instead is a wrong answer rather than a
+        degraded one.
+        """
         names: list[str] = []
         if preferred and preferred in self._runtimes:
             runtime = self._runtimes[preferred]
-            if runtime.exclusive:
+            if runtime.exclusive or pin:
                 # An external source is not a broker: it is reached only when
-                # asked for by name and never failed over to another runtime.
+                # asked for by name and never failed over to another runtime. A
+                # ``pin`` is the same verdict for a broker, and a pinned runtime
+                # that is benched or not booted leaves the order alone, so
+                # ``call`` answers with its own wait instead of widening.
                 return [runtime] if runtime.available else []
             if preferred in self._config.brokers:
                 names.append(preferred)
@@ -106,8 +118,9 @@ class MarketDataRouter:
         fn: Callable[[Any], T],
         *,
         preferred: str | None = None,
+        pin: bool = False,
     ) -> tuple[T, str]:
-        ordered = self.order(capability, preferred)
+        ordered = self.order(capability, preferred, pin=pin)
         if not ordered:
             self._event("no_healthy_broker_total")
             raise NoHealthyBroker(f"no broker is configured for {capability}", retry_after=None)

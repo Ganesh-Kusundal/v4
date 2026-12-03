@@ -166,11 +166,21 @@ class QuoteService:
         self._clock = clock
 
     def quote(
-        self, instrument_id: str, broker: str | None = None, *, allow_stale: bool = False
+        self,
+        instrument_id: str,
+        broker: str | None = None,
+        *,
+        allow_stale: bool = False,
+        pin: bool = False,
+        health_key: str | None = None,
     ) -> dict[str, Any]:
         resolved = self._directory.resolve(instrument_id, capability="quotes")
         preferred = self._directory.route(resolved, broker)
         key = str(resolved.instrument_id)
+        # A named ``broker`` skips the fresh-snapshot read: the caller asked for that
+        # runtime's price and the cache holds whatever runtime answered last. That is
+        # why a pinned portfolio batch is a provider call on every 15 s window rather
+        # than a cache hit.
         if broker is None:
             cached = self._snapshots.fresh(key)
             if cached is not None:
@@ -182,9 +192,10 @@ class QuoteService:
                     if cached is not None:
                         return cached
                 quote, name = self._router.call(
-                    "quotes",
+                    health_key or "quotes",
                     lambda adapter: adapter.get_quote(resolved.instrument),
                     preferred=preferred,
+                    pin=pin,
                 )
                 # An external source has no failover peer, so its last good
                 # value is kept for a day instead of the broker window.
@@ -221,7 +232,21 @@ class QuoteService:
             raise exc
         return stale
 
-    def quotes(self, instrument_ids: list[str], broker: str | None = None) -> dict[str, Any]:
+    def quotes(
+        self,
+        instrument_ids: list[str],
+        broker: str | None = None,
+        *,
+        pin: bool = False,
+        health_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Quotes for a group of ids.
+
+        ``pin`` and ``health_key`` go to the router with the batch *and* with the
+        per-instrument fallbacks, so a caller that names one runtime is never served
+        another's price, and a failure is booked under the capability the caller is
+        actually asking about rather than the shared ``quotes`` bench.
+        """
         resolved: list[ResolvedInstrument] = []
         errors: dict[str, dict[str, Any]] = {}
         for raw_id in instrument_ids:
@@ -239,22 +264,27 @@ class QuoteService:
         # External sources have no batch call: each id goes through the cached
         # single-quote path, and one failure does not sink the batch.
         external = [item for item in resolved if item.source is not None]
-        quotes, errors = self._quotes_from_sources(external, broker, errors)
+        quotes, errors = self._quotes_from_sources(
+            external, broker, errors, pin=pin, health_key=health_key
+        )
         resolved = broker_ids
         if not resolved:
             return {"quotes": quotes, "errors": errors}
         instruments = [item.instrument for item in resolved]
         try:
             batch, name = self._router.call(
-                "quotes",
+                health_key or "quotes",
                 lambda adapter: adapter.quote_batch(instruments),
                 preferred=preferred,
+                pin=pin,
             )
         except CapabilityUnsupported:
             # A broker without batch support still answers per-instrument calls.
             # Any non-capability failure surfaces to the caller instead of
             # being masked by N extra per-instrument calls.
-            merged = self._quotes_individually(resolved, preferred, errors)
+            merged = self._quotes_individually(
+                resolved, preferred, errors, pin=pin, health_key=health_key
+            )
             return {"quotes": {**quotes, **merged["quotes"]}, "errors": merged["errors"]}
         for quote in batch.values():
             key = str(quote.instrument.instrument_id)
@@ -272,6 +302,9 @@ class QuoteService:
         resolved: list[ResolvedInstrument],
         broker: str | None,
         errors: dict[str, dict[str, Any]],
+        *,
+        pin: bool = False,
+        health_key: str | None = None,
     ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         """One cached single-quote call per external id, bounded in count *and* time.
 
@@ -300,7 +333,7 @@ class QuoteService:
                     break
                 key = str(item.instrument_id)
                 try:
-                    quotes[key] = self.quote(key, broker)
+                    quotes[key] = self.quote(key, broker, pin=pin, health_key=health_key)
                 except GatewayError as exc:
                     errors[key] = {"code": exc.code, "message": exc.message}
         for item in resolved[self._fallback_cap :]:
@@ -315,11 +348,18 @@ class QuoteService:
         resolved: list[ResolvedInstrument],
         broker: str | None,
         errors: dict[str, dict[str, Any]],
+        *,
+        pin: bool = False,
+        health_key: str | None = None,
     ) -> dict[str, Any]:
         quotes: dict[str, dict[str, Any]] = {}
         for item in resolved[: self._fallback_cap]:
             try:
-                quotes[str(item.instrument_id)] = self.quote(str(item.instrument_id), broker)
+                # ``broker`` here is the already-routed preference, so a pin keeps the
+                # fallback on the pinned runtime instead of widening per id.
+                quotes[str(item.instrument_id)] = self.quote(
+                    str(item.instrument_id), broker, pin=pin, health_key=health_key
+                )
             except GatewayError as exc:
                 errors[str(item.instrument_id)] = {
                     "code": exc.code,

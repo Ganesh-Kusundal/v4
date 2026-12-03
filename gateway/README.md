@@ -146,14 +146,15 @@ funds/margin calls, nothing more, and no order path is reachable. It is not,
 though, free of market-data cost: a row the broker does not mark is priced from
 the gateway quote (see `ltp` below), and no adapter reports a mark price today, so
 one poll costs the three account reads per broker **plus one batch quote call per
-broker that has unpriced rows**. That batch names a preference, not a pin: when the
-owner's batch fails the router retries the same ids on the quote primary and every
-configured broker, so a peer can price another broker's book, and a broker with no
-batch call is priced instead by up to `GATEWAY_QUOTE_FALLBACK_CAP` (default 25)
-single quotes per poll. A failed batch also benches that broker's `quotes`
-capability — the same per-runtime health book `/v1/quote`, `/v1/quotes` and the
-fundamentals LTP draw on, so one poll's 429 can 503 a plain quote for the cooldown.
-That whole fan-out happens once per 15 s window, not once per request.
+broker that has unpriced rows**. That batch is a **pin**: it goes to the broker that
+owns the book and to nobody else — not to the quote primary, not down the configured
+list — so a peer never prices another broker's holdings. A failed batch leaves its
+rows `priced: false` and benches that broker's `portfolio` key, never its `quotes` one;
+one poll's 429 can no longer 503 a plain quote. A broker with no batch call is priced
+by up to `GATEWAY_QUOTE_FALLBACK_CAP` (default 25) single quotes **on that owner's
+session**, which is the only path a pinned batch can take. Because the pin asks the
+named runtime rather than the shared 60 s quote cache, each window is live provider
+traffic. That whole fan-out happens once per 15 s window, not once per request.
 
 - Response is `{"ts": <epoch ms>, "brokers": [...]}` with one entry per
   configured broker, in `GATEWAY_BROKERS` order. `YH:` is never an entry, and
@@ -189,12 +190,15 @@ That whole fan-out happens once per 15 s window, not once per request.
   fails. A session that exposes no portfolio surface reports
   `CapabilityNotSupportedError`.
 - A failure is booked on that broker under the `portfolio` capability, on the same
-  cooldown table the other capabilities use (60 s for an authentication failure), so
-  a dead session is not re-read on every poll: while it cools down the entry names the
-  recorded class without calling it. A capability the session simply does not have is
-  not a health failure and is asked again. The state is visible in `/v1/health` and
-  `/v1/brokers`: `portfolio` is one of the seeded capability keys, so it is listed from
-  boot rather than appearing on whichever runtimes happen to have been polled.
+  cooldown table the other capabilities use (60 s for an authentication failure, 30 s
+  for a 429), so a dead session is not re-read on every poll: while it cools down the
+  entry names the recorded class without calling it. The pricing batch shares that key,
+  so a rate-limited poll leaves a `portfolio` bench and no mark on the quote surface,
+  which is exactly what `/v1/health` then shows. A capability the session simply does
+  not have is not a health failure and is asked again. The state is visible in
+  `/v1/health` and `/v1/brokers`: `portfolio` is one of the seeded capability keys, so
+  it is listed from boot rather than appearing on whichever runtimes happen to have
+  been polled.
 - The whole payload is cached for 15 s per broker selection, so a polling app
   cannot fan out to both brokers on every tick. The key is the normalized selection,
   so `?broker=DHAN`, `?broker=dhan` and a padded spelling share one entry. `force` is

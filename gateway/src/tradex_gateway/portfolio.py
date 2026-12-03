@@ -85,10 +85,11 @@ _EQUITY_KEYS = ("available_margin", "availableMargin")
 #: One broker's rows that still need a price, keyed by canonical instrument id.
 _Unpriced = dict[str, list[dict[str, Any]]]
 #: Per broker: the ids whose rows still need a price, each one canonicalized by
-#: the registry of the runtime that owns the book. ``broker=name`` asks that owner
-#: first, but it is a preference and not a pin: the router re-sends the batch to
-#: the quote primary and every configured broker, so a peer can be the one that
-#: prices these rows.
+#: the registry of the runtime that owns the book. ``broker=name`` with ``pin=True``
+#: is that owner and nothing else: the batch is never re-sent to the quote primary or
+#: to a peer, because another broker's LTP on this broker's position is a fabricated
+#: number, not a degraded one. A failure leaves the rows ``priced: false`` and is
+#: booked on the owner's ``portfolio`` key, never on its ``quotes`` bench.
 _Books = dict[str, _Unpriced]
 
 
@@ -370,14 +371,22 @@ class PortfolioService:
         """Rows the broker did not mark are priced from the gateway quote.
 
         One batch per broker that has unpriced rows — which, since no adapter
-        marks a position, is every broker with a book. A failed batch leaves its
-        rows null-priced (``priced: false``) rather than failing the page.
+        marks a position, is every broker with a book. The batch is pinned to that
+        owner and booked on its ``portfolio`` capability: a peer's LTP would be
+        another account's feed time, and benching ``quotes`` for an account poll is
+        what made one rate-limited page 503 the whole quote surface. A failed batch
+        leaves its rows null-priced (``priced: false``) rather than failing the page.
         """
         for name, rows_by_instrument in pending.items():
             if not rows_by_instrument:
                 continue
             try:
-                answers = self._quotes.quotes(list(rows_by_instrument), broker=name)
+                answers = self._quotes.quotes(
+                    list(rows_by_instrument),
+                    broker=name,
+                    pin=True,
+                    health_key=PORTFOLIO_CAPABILITY,
+                )
             except Exception as exc:  # noqa: BLE001 - an unpriced row beats a failed page
                 # Class name only: broker messages carry provider URLs.
                 log.warning("portfolio quotes failed for %s: %s", name, type(exc).__name__)

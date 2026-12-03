@@ -329,28 +329,30 @@ def test_unpriced_row_is_null_and_flagged():
     ]
 
 
+def _rate_limited_batch(instruments: list[Any]) -> dict[str, Any]:
+    """A ``quote_batch`` that answers as a rate-limited session does, URL and all."""
+    raise RateLimitError("429 https://api.broker.example/quote/ltp?segments=RELIANCE")
+
+
 def test_a_quote_batch_that_raises_costs_the_price_and_nothing_else():
     """The enrichment call is a bonus, never a reason to fail the account page.
 
     The empty batch above covers "no quote to be had"; this covers the call blowing
-    up. One broker with no failover peer is the shape that actually reaches
-    ``_apply_prices``' guard - with a second configured broker the router simply
-    fails over and the guard is never exercised. The row goes out unpriced and the
-    route stays 200. The two host assertions below are the router's contract, not
-    this layer's: ``MarketDataRouter.call`` replaces broker text with its own
+    up. With a second configured broker the batch used to fail over and this guard was
+    never reached — the peer priced the block, which is the behaviour the pin removed
+    (see :func:`test_the_pricing_batch_never_leaves_the_owning_broker`). The pin is
+    what makes a two-broker config exercise the guard, so the page is built on two
+    brokers here and the owner's failure is the only failure. The row goes out unpriced
+    and the route stays 200. The two host assertions below are the router's contract,
+    not this layer's: ``MarketDataRouter.call`` replaces broker text with its own
     ``NoHealthyBroker`` before ``_apply_prices`` sees it, so they would pass whatever
     the guard did with the message. The guard's own hygiene is pinned by
     :func:`test_a_quote_failure_the_portfolio_layer_is_last_to_clean_leaks_nowhere`.
     """
     dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
-
-    def explode(instruments: list[Any]) -> dict[str, Any]:
-        raise RateLimitError("429 https://api.broker.example/quote/ltp?segments=RELIANCE")
-
-    dhan.quote_batch = explode
-    app = _app({"dhan": BrokerRuntime("dhan", dhan)}, brokers=("dhan",), primary_quotes="dhan")
-    with TestClient(app) as client:
-        response = client.get("/v1/portfolio")
+    dhan.quote_batch = _rate_limited_batch
+    upstox = BookBroker("upstox")
+    response = _payload(dhan, upstox)
     assert response.status_code == 200, response.text
     row = _entry(response.json(), "dhan")["holdings"][0]
     assert row["priced"] is False
@@ -363,6 +365,91 @@ def test_a_quote_batch_that_raises_costs_the_price_and_nothing_else():
     assert row["quantity"] == 10  # the row itself survives, only its price is missing
     assert "broker.example" not in response.text
     assert "segments=RELIANCE" not in response.text
+
+
+def test_the_pricing_batch_never_leaves_the_owning_broker():
+    """A peer can price its own book on a poll, but never its neighbour's.
+
+    ``broker=name`` used to be a preference the router widened to the quote primary and
+    every configured broker, so a Dhan position carrying Upstox's LTP went out as the
+    Dhan page's number with no field on the row saying which session answered it. The
+    peer's own batch call below is what a reverted pin would widen to: it is asked for
+    TCS, its own row, and never for RELIANCE.
+    """
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+    dhan.quote_batch = _rate_limited_batch
+    upstox = BookBroker("upstox", holdings=[_position(_equity("TCS"), "1", "3000")])
+    upstox_asked = _prices(upstox, {"NSE:TCS": 3100.0})
+    response = _payload(dhan, upstox)
+    assert response.status_code == 200, response.text
+    assert upstox_asked == ["NSE:TCS"]  # its own row, and not the neighbour's
+    body = response.json()
+    dhan_row = _entry(body, "dhan")["holdings"][0]
+    assert (dhan_row["priced"], dhan_row["ltp"]) == (False, None)
+    upstox_row = _entry(body, "upstox")["holdings"][0]
+    assert (upstox_row["priced"], upstox_row["ltp"]) == (True, 3100.0)
+
+
+def test_the_single_quote_fallback_stays_on_the_owner_and_its_key():
+    """The ``quote_batch``-less path is pinned and booked exactly like the batch.
+
+    A session with no batch call is priced by up to 25 single quotes, and that leg
+    reaches the router through ``quote()``, not through the batch: drop the threading
+    there and the per-id call widens to the peer (which prices the row from a book it
+    does not hold) and books the owner's failure on ``quotes``, which is the coupling
+    the pin exists to remove.
+    """
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+    dhan.quote_batch = lambda instruments: (_ for _ in ()).throw(
+        CapabilityNotSupportedError("quote_batch is not supported by this broker")
+    )
+    dhan.get_quote = lambda instrument: (_ for _ in ()).throw(
+        RateLimitError("429 https://api.broker.example/quote/ltp")
+    )
+    upstox = BookBroker("upstox")
+    runtimes = {"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)}
+    with TestClient(_app(runtimes)) as client:
+        page = client.get("/v1/portfolio")
+    assert page.status_code == 200, page.text
+    row = _entry(page.json(), "dhan")["holdings"][0]
+    assert (row["priced"], row["ltp"]) == (False, None)
+    asked = [call for call in upstox.calls if call[0] in ("get_quote", "quote_batch")]
+    assert asked == []  # the fallback never walked over to the peer
+    health = runtimes["dhan"].health.snapshot()
+    assert health["quotes"]["last_error"] is None and health["quotes"]["available"] is True
+    assert health[PORTFOLIO_CAPABILITY]["last_error"] == "RateLimitError"
+
+
+def test_a_failed_pricing_batch_leaves_the_quote_surface_answerable():
+    """Reading one's own positions must not take the quotes down.
+
+    Measured against the running gateway before this change: two configured brokers,
+    both ``quote_batch`` calls rate-limited by one ``/v1/portfolio`` poll, and the next
+    ``GET /v1/quote/NSE:RELIANCE`` was a 503 ``no_healthy_broker`` with a 30 s
+    ``Retry-After`` — because the enrichment batch was booked on the same ``quotes``
+    capability every other quote surface reads. Both keys are checked on both runtimes:
+    the page still ships unpriced rows, the quote still answers, and the bench the poll
+    did leave is the ``portfolio`` one.
+    """
+    runtimes: dict[str, BrokerRuntime] = {}
+    for name in ("dhan", "upstox"):
+        book = BookBroker(name, holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+        book.quote_batch = _rate_limited_batch
+        runtimes[name] = BrokerRuntime(name, book)
+    app = _app(runtimes)
+    with TestClient(app) as client:
+        page = client.get("/v1/portfolio")
+        assert page.status_code == 200, page.text
+        assert [row["priced"] for row in page.json()["brokers"][0]["holdings"]] == [False]
+        plain = client.get("/v1/quote/NSE:RELIANCE")
+    assert plain.status_code == 200, plain.text  # the quote surface survived the poll
+    rows = {name: runtime.health.snapshot() for name, runtime in runtimes.items()}
+    for name in ("dhan", "upstox"):
+        assert rows[name]["quotes"]["last_error"] is None  # unchanged: never charged
+        assert rows[name]["quotes"]["available"] is True
+        assert rows[name]["quotes"]["cooldown_seconds"] == 0.0
+        assert rows[name][PORTFOLIO_CAPABILITY]["last_error"] == "RateLimitError"
+        assert rows[name][PORTFOLIO_CAPABILITY]["available"] is False
 
 
 def test_a_quote_failure_the_portfolio_layer_is_last_to_clean_leaks_nowhere(caplog, monkeypatch):
@@ -379,7 +466,12 @@ def test_a_quote_failure_the_portfolio_layer_is_last_to_clean_leaks_nowhere(capl
     dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
 
     def leaky_quotes(
-        self: QuoteService, instrument_ids: list[str], broker: str | None = None
+        self: QuoteService,
+        instrument_ids: list[str],
+        broker: str | None = None,
+        *,
+        pin: bool = False,
+        health_key: str | None = None,
     ) -> dict[str, Any]:
         raise RuntimeError(
             "401 token=Faketok-not-a-real-credential-000000 at https://api.broker.example/x"
