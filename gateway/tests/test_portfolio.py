@@ -530,6 +530,26 @@ def test_a_dead_broker_is_benched_instead_of_reread_every_window():
     assert len(attempts) == 2  # the bench expired, so it gets another chance
 
 
+def test_an_unmapped_failure_buys_the_routers_default_cooldown():
+    """An error the policy table does not know still earns the bench it is given.
+
+    :func:`tradex_gateway.router._cooldown_for` answers ``None`` for it and ``_bench``
+    substitutes ``_UNKNOWN_COOLDOWN``. Drop that substitution and ``record_failure``
+    does arithmetic on ``None``, so the only coverage the default had was incidental:
+    this pins the window it buys, the entry it writes, and that the broker's own text
+    stays out of the health surface.
+    """
+    clock = FakeClock()
+    dhan = BookBroker("dhan")
+    dhan.fund_limits = lambda: (_ for _ in ()).throw(RuntimeError("boom at host.invalid"))
+    service, runtimes = _service(clock, dhan)
+    assert service.portfolio()["brokers"][0] == {"broker": "dhan", "error": "RuntimeError"}
+    health = runtimes["dhan"].health.snapshot()[PORTFOLIO_CAPABILITY]
+    assert (health["available"], health["cooldown_seconds"]) == (False, 5.0)
+    assert health["last_error"] == "RuntimeError"  # the class only, never the message
+    assert "host.invalid" not in str(health)
+
+
 #: Every member of ``portfolio._UNBENCHABLE``, spelled out so the tuple is pinned in
 #: both directions: dropping one from it benches the broker for ``_UNKNOWN_COOLDOWN``
 #: and re-reads nothing for that window, and no test but these notices.
