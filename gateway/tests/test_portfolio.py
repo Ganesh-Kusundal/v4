@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -548,6 +549,39 @@ def test_an_unmapped_failure_buys_the_routers_default_cooldown():
     assert (health["available"], health["cooldown_seconds"]) == (False, 5.0)
     assert health["last_error"] == "RuntimeError"  # the class only, never the message
     assert "host.invalid" not in str(health)
+
+
+def test_a_failed_read_logs_the_class_and_never_the_broker_text(caplog):
+    """The response body was clean; the log was not.
+
+    ``log.exception`` formats the active traceback into the record, and a broker
+    error's own message — its token and provider URL included — is the first line of
+    it. The failure still has to be recorded, so it is logged the way the sibling
+    ``_UNBENCHABLE`` branch logs it: the class name, at warning.
+    """
+    clock = FakeClock()
+    dhan = BookBroker("dhan")
+    dhan.fund_limits = lambda: (_ for _ in ()).throw(
+        AuthenticationError(
+            "401 token=Faketok-not-a-real-credential-000000 at https://api.broker.invalid/fundlimit"
+        )
+    )
+    service, runtimes = _service(clock, dhan)
+    with caplog.at_level(logging.WARNING, logger="tradex_gateway.portfolio"):
+        assert service.portfolio()["brokers"][0] == {
+            "broker": "dhan",
+            "error": "AuthenticationError",
+        }
+    records = [r for r in caplog.records if "portfolio read" in r.getMessage()]
+    assert records, caplog.text  # the failure is still recorded
+    # Asserted before the message text: a revert has to fail on the leak itself.
+    assert "Faketok-not-a-real-credential-000000" not in caplog.text
+    assert "api.broker.invalid" not in caplog.text
+    assert [r.getMessage() for r in records] == [
+        "portfolio read failed for dhan: AuthenticationError"
+    ]
+    assert records[0].levelname == "WARNING"
+    assert runtimes["dhan"].health.snapshot()[PORTFOLIO_CAPABILITY]["available"] is False
 
 
 #: Every member of ``portfolio._UNBENCHABLE``, spelled out so the tuple is pinned in

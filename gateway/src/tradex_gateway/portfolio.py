@@ -320,7 +320,11 @@ class PortfolioService:
             log.warning("portfolio read refused by %s: %s", name, type(exc).__name__)
             return {"broker": name, "error": type(exc).__name__}
         except Exception as exc:  # noqa: BLE001 - one broker outage must not sink the page
-            log.exception("portfolio read failed for %s", name)
+            # Class name only, as on the sibling branch above: the traceback a
+            # ``log.exception`` would format carries the broker's own message,
+            # which names tokens and provider URLs, onto a log surface that keeps
+            # no promise of staying out of a caller's reach.
+            log.warning("portfolio read failed for %s: %s", name, type(exc).__name__)
             _bench(runtime, exc)
             # The entry is an error row: a half-read book is not worth pricing.
             return {"broker": name, "error": type(exc).__name__}
