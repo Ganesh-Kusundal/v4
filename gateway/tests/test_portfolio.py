@@ -290,6 +290,39 @@ def test_unpriced_row_is_null_and_flagged():
     ]
 
 
+def test_a_quote_batch_that_raises_costs_the_price_and_nothing_else():
+    """The enrichment call is a bonus, never a reason to fail the account page.
+
+    The empty batch above covers "no quote to be had"; this covers the call blowing
+    up. One broker with no failover peer is the shape that actually reaches
+    ``_apply_prices``' guard - with a second configured broker the router simply
+    fails over and the guard is never exercised. The row goes out unpriced, the
+    route stays 200, and the provider URL the broker put in the message stays out
+    of the body.
+    """
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+
+    def explode(instruments: list[Any]) -> dict[str, Any]:
+        raise RateLimitError("429 https://api.broker.example/quote/ltp?segments=RELIANCE")
+
+    dhan.quote_batch = explode
+    app = _app({"dhan": BrokerRuntime("dhan", dhan)}, brokers=("dhan",), primary_quotes="dhan")
+    with TestClient(app) as client:
+        response = client.get("/v1/portfolio")
+    assert response.status_code == 200, response.text
+    row = _entry(response.json(), "dhan")["holdings"][0]
+    assert row["priced"] is False
+    assert [row[key] for key in ("ltp", "market_value", "unrealized_pnl", "pnl_pct")] == [
+        None,
+        None,
+        None,
+        None,
+    ]
+    assert row["quantity"] == 10  # the row itself survives, only its price is missing
+    assert "broker.example" not in response.text
+    assert "segments=RELIANCE" not in response.text
+
+
 def test_a_zero_average_price_is_not_reported_as_profit():
     """A broker that reports no cost basis goes out as an unknown one.
 
