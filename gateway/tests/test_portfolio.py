@@ -7,11 +7,14 @@ from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from gateway_support import FakeBroker, FakeClock, gateway_config, make_quote
 from tradex_domain.errors import (
     AuthenticationError,
+    BudgetExhaustedError,
     CapabilityNotSupportedError,
+    InstrumentNotFoundError,
     RateLimitError,
 )
 from tradex_domain.execution import Position
@@ -22,6 +25,7 @@ from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.market import QuoteService
 from tradex_gateway.portfolio import (
+    _UNBENCHABLE,
     PORTFOLIO_CAPABILITY,
     PORTFOLIO_TTL_SECONDS,
     PortfolioService,
@@ -526,7 +530,24 @@ def test_a_dead_broker_is_benched_instead_of_reread_every_window():
     assert len(attempts) == 2  # the bench expired, so it gets another chance
 
 
-def test_a_session_without_the_reads_is_not_benched_for_a_missing_capability():
+#: Every member of ``portfolio._UNBENCHABLE``, spelled out so the tuple is pinned in
+#: both directions: dropping one from it benches the broker for ``_UNKNOWN_COOLDOWN``
+#: and re-reads nothing for that window, and no test but these notices.
+_UNBENCHABLE_CASES = [
+    pytest.param(BudgetExhaustedError, id="BudgetExhaustedError"),
+    pytest.param(CapabilityNotSupportedError, id="CapabilityNotSupportedError"),
+    pytest.param(InstrumentNotFoundError, id="InstrumentNotFoundError"),
+    pytest.param(ValueError, id="ValueError"),
+]
+
+
+def test_the_unbenchable_tuple_is_the_set_these_tests_walk():
+    """Guards the parametrization below against a member added or dropped silently."""
+    assert set(_UNBENCHABLE) == {case.values[0] for case in _UNBENCHABLE_CASES}
+
+
+@pytest.mark.parametrize("unbenchable", _UNBENCHABLE_CASES)
+def test_a_session_without_the_reads_is_not_benched_for_a_missing_capability(unbenchable):
     """A session that cannot answer is not an unhealthy one, so it is asked again."""
     clock = FakeClock()
     dhan = BookBroker("dhan")
@@ -534,13 +555,13 @@ def test_a_session_without_the_reads_is_not_benched_for_a_missing_capability():
 
     def missing() -> list[Any]:
         asked.append("get_holdings")
-        raise CapabilityNotSupportedError("get_holdings is not supported by this broker")
+        raise unbenchable("get_holdings is not supported by this broker")
 
     dhan.get_holdings = missing
     service, runtimes = _service(clock, dhan)
     assert service.portfolio()["brokers"][0] == {
         "broker": "dhan",
-        "error": "CapabilityNotSupportedError",
+        "error": unbenchable.__name__,
     }
     assert runtimes["dhan"].health.available(PORTFOLIO_CAPABILITY) is True
     clock.advance(PORTFOLIO_TTL_SECONDS + 0.1)
