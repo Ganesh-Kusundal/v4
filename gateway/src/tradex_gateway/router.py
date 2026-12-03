@@ -46,15 +46,23 @@ _POLICIES: tuple[tuple[tuple[type[BaseException], ...], float], ...] = (
 
 _UNKNOWN_COOLDOWN = 5.0
 
+#: Ceiling for a cooldown a provider asked for itself. A stated ``Retry-After``
+#: is believed over the table, but an absurd one (``Retry-After: 100000``) would
+#: bench the runtime for ~28 h and echo that wait to the caller; the clamp bounds
+#: both, because the wire value is read back out of the health bookkeeping.
+MAX_STATED_COOLDOWN = 300.0
+
 
 def _cooldown_for(error: BaseException) -> float | None:
     """Cool-down seconds dictated by the policy table, or ``None`` if unmapped."""
     for kinds, seconds in _POLICIES:
         if isinstance(error, kinds):
             # A provider that states its own wait (``Retry-After``) is believed
-            # over the table's generic window.
+            # over the table's generic window, never past ``MAX_STATED_COOLDOWN``.
             stated = getattr(error, "retry_after", None)
-            return stated if isinstance(stated, (int, float)) and stated > 0 else seconds
+            if isinstance(stated, (int, float)) and stated > 0:
+                return min(float(stated), MAX_STATED_COOLDOWN)
+            return seconds
     return None
 
 

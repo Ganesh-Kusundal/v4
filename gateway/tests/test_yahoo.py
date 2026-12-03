@@ -568,6 +568,22 @@ def test_http_429_is_rate_limited_with_cooldown_and_retry_after():
     assert snapshot["last_error"] == "YahooRateLimited"
 
 
+def test_a_huge_retry_after_header_is_clamped_before_it_benches_the_source():
+    """Yahoo's word is bounded by the router's clamp, on the cooldown and the wire.
+
+    ``Retry-After: 100000`` would otherwise bench the only ``YH:`` source for ~28 h
+    and tell every caller to come back in ~28 h.
+    """
+    wired = _wired(FakeYahooHTTP(status=429, body={}, **{"Retry-After": "100000"}))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.retry_after == 300.0
+    snapshot = wired.runtime.health.snapshot()["quotes"]
+    assert snapshot["available"] is False
+    assert snapshot["cooldown_seconds"] == 300.0
+    assert snapshot["last_error"] == "YahooRateLimited"
+
+
 def test_http_429_without_retry_after_defaults_to_sixty_seconds():
     wired = _wired(FakeYahooHTTP(status=429, body={}))
     with pytest.raises(NoHealthyBroker) as excinfo:

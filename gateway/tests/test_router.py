@@ -164,6 +164,55 @@ def test_broker_failure_message_hides_exception_text():
     assert "secret" not in excinfo.value.message
 
 
+def _runtimes(*brokers: FakeBroker, clock: FakeClock) -> dict:
+    return {broker.name: BrokerRuntime(broker.name, broker, clock=clock) for broker in brokers}
+
+
+def _stated_wait(seconds: float) -> RateLimitError:
+    """A rate limit that names its own wait, as an adapter reading ``Retry-After`` does."""
+    error = RateLimitError("429")
+    error.retry_after = seconds  # type: ignore[attr-defined]
+    return error
+
+
+def test_a_stated_retry_after_benches_no_longer_than_the_clamp():
+    """A provider's ``Retry-After`` is believed, up to ``MAX_STATED_COOLDOWN``.
+
+    One header is the provider's word, not the gateway's policy: an absurd value
+    would bench the runtime for days and answer the caller with the same wait,
+    because the wire ``retry_after`` is read back out of the health bookkeeping.
+    """
+    clock = FakeClock()
+    runtimes = _runtimes(FakeBroker("dhan"), FakeBroker("upstox"), clock=clock)
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+    failure = _stated_wait(100_000.0)
+
+    def call(_broker: FakeBroker) -> str:
+        raise failure
+
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        router.call("quotes", call)
+    assert excinfo.value.retry_after == 300.0
+    for runtime in runtimes.values():
+        snapshot = runtime.health.snapshot()["quotes"]
+        assert snapshot["cooldown_seconds"] == 300.0
+        assert snapshot["last_error"] == "RateLimitError"
+
+
+def test_a_stated_retry_after_inside_the_clamp_still_overrides_the_table():
+    clock = FakeClock()
+    runtimes = _runtimes(FakeBroker("dhan"), FakeBroker("upstox"), clock=clock)
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+    failure = _stated_wait(12.0)
+
+    def call(_broker: FakeBroker) -> str:
+        raise failure
+
+    with pytest.raises(NoHealthyBroker):
+        router.call("quotes", call)
+    assert runtimes["dhan"].health.snapshot()["quotes"]["cooldown_seconds"] == 12.0
+
+
 def test_spent_budget_does_not_bench_the_broker():
     clock = FakeClock()
     runtimes = {
