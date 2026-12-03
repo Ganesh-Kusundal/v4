@@ -6,7 +6,7 @@ import asyncio
 import json
 import threading
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,9 +32,10 @@ from tradex_gateway.errors import (
 from tradex_gateway.errors import (
     InstrumentNotFound as NotFound,
 )
+from tradex_gateway.expired import ExpiredService
 from tradex_gateway.history import HistoryService
 from tradex_gateway.live import LiveHub
-from tradex_gateway.market import QuoteService
+from tradex_gateway.market import ChainService, DepthService, QuoteService
 from tradex_gateway.news import MIXED_SOURCES, NewsService
 from tradex_gateway.router import MarketDataRouter
 from tradex_gateway.snapshots import QuoteSnapshots
@@ -756,6 +757,129 @@ def test_a_broker_id_never_reaches_yahoo_and_a_yh_id_never_reaches_a_broker():
     assert nifty.per_broker["yahoo"] is None
 
 
+def _wired_all_caps(http: FakeYahooHTTP | None = None):
+    """Every service over two brokers plus the exclusive source, with counters."""
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+    yahoo, http, clock = _runtime(http)
+    events: list[str] = []
+    runtimes = {
+        "dhan": BrokerRuntime("dhan", dhan, clock=clock),
+        "upstox": BrokerRuntime("upstox", upstox, clock=clock),
+        "yahoo": yahoo,
+    }
+    directory = InstrumentDirectory(runtimes, clock=clock)
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock, on_event=events.append)
+    quotes = QuoteService(directory, router)
+    return SimpleNamespace(
+        directory=directory,
+        http=http,
+        clock=clock,
+        events=events,
+        yahoo=yahoo,
+        dhan=dhan,
+        upstox=upstox,
+        quotes=quotes,
+        history=HistoryService(directory, router, clock=clock),
+        depth=DepthService(directory, router),
+        chains=ChainService(directory, router, quotes),
+        expired=ExpiredService(directory, router),
+        news=NewsService(directory, router),
+    )
+
+
+#: A broker instrument with ``broker=yahoo``: the source cannot serve it.
+_MIS_PINNED = [
+    ("quotes", "quotes", lambda w: w.quotes.quotes(["NSE:RELIANCE", "IDX:NIFTY"], "yahoo")),
+    (
+        "history",
+        "history",
+        lambda w: w.history.history("IDX:NIFTY", "1d", _START, _END, broker="yahoo"),
+    ),
+    ("depth", "depth", lambda w: w.depth.depth("IDX:NIFTY", 5, "yahoo")),
+    ("chain", "chain", lambda w: w.chains.option_chain("IDX:NIFTY", "2026-12-25", broker="yahoo")),
+    ("futures", "chain", lambda w: w.chains.futures("IDX:NIFTY", "yahoo")),
+    (
+        "expired-options",
+        "expired",
+        lambda w: w.expired.option_contracts("IDX:NIFTY", "2026-12-25", "yahoo"),
+    ),
+    (
+        "expired-candles",
+        "expired",
+        lambda w: w.expired.candles(
+            "NSE:TCS", "day", date(2026, 1, 1), date(2026, 2, 1), "yahoo"
+        ),
+    ),
+    ("news", "news", lambda w: w.news.news(["NSE:RELIANCE"], "yahoo", None)),
+]
+
+
+@pytest.mark.parametrize(
+    ("subject", "capability", "call"),
+    _MIS_PINNED,
+    ids=[row[0] for row in _MIS_PINNED],
+)
+def test_a_broker_id_pinned_to_the_exclusive_source_is_a_400(
+    subject: str, capability: str, call
+):
+    """A caller's mismatched pin is its own verdict, not an outage of a healthy source."""
+    wired = _wired_all_caps()
+    with pytest.raises(BadRequest) as excinfo:
+        call(wired)
+    assert excinfo.value.status == 400, subject
+    assert excinfo.value.code == "invalid_request"
+    assert wired.http.calls == []  # zero upstream calls
+    assert wired.dhan.calls == [] and wired.upstox.calls == []
+    assert wired.events == []  # no broker_failures_total for a caller's mistake
+    assert wired.yahoo.health.available(capability, wired.clock())  # and no bench
+
+
+#: The same mismatch through the wire surface, which is what the app depends on.
+_MIS_PINNED_ROUTES = [
+    ("POST", "/v1/quotes", {}, {"instruments": ["NSE:RELIANCE", "IDX:NIFTY"]}),
+    ("GET", "/v1/quote/IDX:NIFTY", {}, None),
+    ("GET", "/v1/history/IDX:NIFTY", {"timeframe": "1d"}, None),
+    ("GET", "/v1/depth/IDX:NIFTY", {}, None),
+    ("GET", "/v1/option-chain/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    ("GET", "/v1/futures/IDX:NIFTY", {}, None),
+    ("GET", "/v1/expired/options/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    (
+        "GET",
+        "/v1/expired/candles",
+        {"key": "NSE:TCS", "from": "2026-01-01", "to": "2026-02-01"},
+        None,
+    ),
+    ("GET", "/v1/news", {"instruments": "NSE:RELIANCE"}, None),
+]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "query", "body"),
+    _MIS_PINNED_ROUTES,
+    ids=[f"{row[0]} {row[1]}" for row in _MIS_PINNED_ROUTES],
+)
+def test_the_surface_refuses_a_broker_id_pinned_to_yahoo(method, path, query, body):
+    upstox = FakeBroker("upstox")
+    http = FakeYahooHTTP()
+    app, _ = _app({"upstox": BrokerRuntime("upstox", upstox)}, http=http)
+    with TestClient(app) as client:
+        reply = client.request(method, path, params={**query, "broker": "yahoo"}, json=body)
+    assert reply.status_code == 400, reply.text
+    assert reply.json()["error"]["code"] == "invalid_request"
+    assert http.calls == []
+    assert [call for call in upstox.calls if call != ("close",)] == []  # shutdown aside, untouched
+
+
+def test_a_yh_id_pinned_to_a_broker_keeps_the_batch_serving_the_rest():
+    """The reverse direction: the pinned id gets its own 400 verdict, nothing is called for it."""
+    wired = _wired_all_caps()
+    batch = wired.quotes.quotes([_AAPL, "NSE:RELIANCE"], "dhan")
+    assert set(batch["quotes"]) == {"NSE:RELIANCE"}
+    assert batch["errors"][_AAPL]["code"] == "invalid_request"
+    assert wired.http.calls == []  # Yahoo was never asked for a broker-pinned request
+    assert "broker_failures_total" not in wired.events  # nor benched for one
+
+
 @pytest.mark.parametrize("capability", ["depth", "chain", "expired", "live"])
 def test_a_yh_id_is_unsupported_for_every_other_capability(capability: str):
     wired = _wired()
@@ -1151,6 +1275,25 @@ def test_news_http_5xx_is_unavailable_with_a_thirty_second_wait():
     assert excinfo.value.status == 503
     assert excinfo.value.retry_after == 30.0
     assert wired.runtime.health.snapshot()["news"]["last_error"] == "YahooUnavailable"
+
+
+def test_a_rejected_news_query_is_unavailable_and_not_a_missing_symbol():
+    """A search 400 refuses the query: it must not read as "no such symbol"."""
+    wired = _wired(FakeYahooHTTP(status=400, body={}))
+    with pytest.raises(NoHealthyBroker) as excinfo:
+        wired.news.news([_AAPL])
+    assert excinfo.value.status == 503
+    assert wired.runtime.health.snapshot()["news"]["last_error"] == "YahooUnavailable"
+    assert len(wired.http.calls) == 2  # both hosts: the symbol was never in question
+
+
+def test_a_chart_400_still_reads_as_an_unknown_symbol():
+    """The chart endpoint answers a symbol it does not list with 400 as often as 404."""
+    wired = _wired(FakeYahooHTTP(status=400, body={}))
+    with pytest.raises(NotFound) as excinfo:
+        wired.quotes.quote(_AAPL)
+    assert excinfo.value.status == 404
+    assert len(wired.http.calls) == 1  # a verdict is not retried on the second host
 
 
 def test_a_reply_that_is_not_a_search_reply_is_unavailable():

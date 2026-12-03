@@ -85,6 +85,7 @@ class ExpiredService:
         self, underlying: str, expiry: str, kind: str, broker: str | None
     ) -> dict[str, Any]:
         resolved = self._directory.resolve(underlying, capability="expired")
+        preferred = self._directory.route(resolved, broker)
         expiry_date = _expiry_date(expiry)
 
         def fn(adapter: Any) -> Any:
@@ -95,7 +96,7 @@ class ExpiredService:
                 )
             return method(resolved.instrument, expiry_date, kind)
 
-        rows, name = self._router.call("expired", fn, preferred=broker)
+        rows, name = self._router.call("expired", fn, preferred=preferred)
         return {
             "underlying": str(resolved.instrument_id),
             "expiry": expiry_date.isoformat(),
@@ -116,6 +117,8 @@ class ExpiredService:
             raise BadRequest(f"unsupported interval: {interval!r}")
         if end <= start:
             raise BadRequest("'to' must be later than 'from'")
+        # No instrument is resolved here, so the pin is checked on its own.
+        self._directory.refuse_exclusive(broker)
 
         def fn(adapter: Any) -> Any:
             method = getattr(adapter, "expired_candles", None)

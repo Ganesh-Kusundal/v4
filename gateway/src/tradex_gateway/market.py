@@ -228,11 +228,16 @@ class QuoteService:
                 errors[raw_id] = {"code": exc.code, "message": exc.message}
         if not resolved:
             return {"quotes": {}, "errors": errors}
+        broker_ids = [item for item in resolved if item.source is None]
+        # The batch has no instrument of its own to route, so the first broker-side
+        # id speaks for the group: pinning the external source refuses the whole
+        # request (as a mixed ``/v1/news`` request is), before any upstream call.
+        preferred = self._directory.route(broker_ids[0], broker) if broker_ids else broker
         # External sources have no batch call: each id goes through the cached
         # single-quote path, and one failure does not sink the batch.
         external = [item for item in resolved if item.source is not None]
         quotes, errors = self._quotes_from_sources(external, broker, errors)
-        resolved = [item for item in resolved if item.source is None]
+        resolved = broker_ids
         if not resolved:
             return {"quotes": quotes, "errors": errors}
         instruments = [item.instrument for item in resolved]
@@ -240,13 +245,13 @@ class QuoteService:
             batch, name = self._router.call(
                 "quotes",
                 lambda adapter: adapter.quote_batch(instruments),
-                preferred=broker,
+                preferred=preferred,
             )
         except CapabilityUnsupported:
             # A broker without batch support still answers per-instrument calls.
             # Any non-capability failure surfaces to the caller instead of
             # being masked by N extra per-instrument calls.
-            merged = self._quotes_individually(resolved, broker, errors)
+            merged = self._quotes_individually(resolved, preferred, errors)
             return {"quotes": {**quotes, **merged["quotes"]}, "errors": merged["errors"]}
         for quote in batch.values():
             key = str(quote.instrument.instrument_id)
@@ -324,6 +329,7 @@ class DepthService:
         self, instrument_id: str, levels: int = 5, broker: str | None = None
     ) -> dict[str, Any]:
         resolved = self._directory.resolve(instrument_id, capability="depth")
+        preferred = self._directory.route(resolved, broker)
         if levels > 5 and self._live_depth is not None:
             cached = self._live_depth(str(resolved.instrument_id))
             if cached is not None and _fresh(
@@ -340,7 +346,7 @@ class DepthService:
         depth, name = self._router.call(
             "depth",
             lambda adapter: adapter.depth(resolved.instrument),
-            preferred=broker,
+            preferred=preferred,
         )
         return depth_payload(
             depth,
@@ -389,12 +395,13 @@ class ChainService:
         broker: str | None = None,
     ) -> dict[str, Any]:
         resolved = self._directory.resolve(underlying, capability="chain")
+        preferred = self._directory.route(resolved, broker)
         expiry_date = _expiry_date(expiry)
         if expiry_date is None:
             expiry_date = self._directory.nearest_expiry(resolved.instrument)
         if expiry_date is None:
             raise BadRequest("expiry is required and no non-expired expiry could be derived")
-        key = (str(resolved.instrument_id), expiry_date.isoformat(), live, broker)
+        key = (str(resolved.instrument_id), expiry_date.isoformat(), live, preferred)
         now = self._clock()
         cached = self._cache.get(key, now)
         if cached is not None:
@@ -416,7 +423,7 @@ class ChainService:
             chain, name = self._router.call(
                 "chain",
                 _fetch,
-                preferred=broker,
+                preferred=preferred,
             )
             payload = serialize_chain(
                 chain,
@@ -484,10 +491,11 @@ class ChainService:
 
     def futures(self, underlying: str, broker: str | None = None) -> dict[str, Any]:
         resolved = self._directory.resolve(underlying, capability="chain")
+        preferred = self._directory.route(resolved, broker)
         futures, name = self._router.call(
             "chain",
             lambda adapter: adapter.future_chain(resolved.instrument),
-            preferred=broker,
+            preferred=preferred,
         )
         return {
             "underlying": str(resolved.instrument_id),

@@ -157,10 +157,24 @@ class InstrumentDirectory:
             if broker is not None and broker != resolved.source:
                 raise BadRequest(f"{resolved.instrument_id} is served by {resolved.source} only")
             return resolved.source
+        self.refuse_exclusive(broker, str(resolved.instrument_id))
+        return broker
+
+    def refuse_exclusive(self, broker: str | None, subject: str | None = None) -> None:
+        """Refuse a request pinned to an external source, which serves no broker id.
+
+        ``route`` is the instrument-aware form of this verdict; paths that resolve
+        no instrument (expired candles) call it directly. Without it a pinned
+        ``broker=yahoo`` reaches a broker-only capability and the adapter's
+        ``AttributeError`` becomes a 503 that benches a healthy source.
+        """
         runtime = self._runtimes.get(broker) if broker else None
         if runtime is not None and runtime.exclusive:
-            raise BadRequest(f"{resolved.instrument_id} is not served by {broker}")
-        return broker
+            raise BadRequest(
+                f"{subject} is not served by {broker}"
+                if subject is not None
+                else f"{broker} serves {SOURCE_EXCHANGE}: instruments only"
+            )
 
     def instrument(self, text: str, asset_class: str | None = None) -> Instrument:
         return self.resolve(text, asset_class).instrument

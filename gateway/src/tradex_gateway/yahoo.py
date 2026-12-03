@@ -144,7 +144,17 @@ def _retry_after(headers: Mapping[str, str], default: float) -> float:
     return seconds if seconds > 0 else default
 
 
-def _request(transport: Transport, url: str) -> tuple[int, bytes, Mapping[str, str]]:
+#: Statuses that answer "this symbol has no data here" per endpoint. The chart
+#: endpoint is inconsistent (a bad or unknown symbol is 400 as often as 404),
+#: while the search endpoint's 400 refuses the *query*: the symbol exists and
+#: the provider misbehaved, so a news request must not be told it is a 404.
+CHART_NOT_FOUND = (400, 404)
+SEARCH_NOT_FOUND = (404,)
+
+
+def _request(
+    transport: Transport, url: str, *, not_found: tuple[int, ...] = CHART_NOT_FOUND
+) -> tuple[int, bytes, Mapping[str, str]]:
     """One upstream call; every failure raises, the caller decides on a retry."""
     try:
         status, body, headers = transport(
@@ -161,8 +171,12 @@ def _request(transport: Transport, url: str) -> tuple[int, bytes, Mapping[str, s
     # A refused identity or a stalled request says nothing about the symbol.
     if status in (401, 403, 408) or status >= 500:
         raise YahooUnavailable("yahoo unavailable")
-    if status != 200:
+    if status in not_found:
         raise YahooNotFound("unknown instrument")
+    if status != 200:
+        # Anything else (a redirect that could not be followed, a 204, a query
+        # the endpoint rejected) is the provider misbehaving, not a verdict.
+        raise YahooUnavailable("yahoo unavailable")
     return status, body, headers
 
 
@@ -481,7 +495,9 @@ class YahooBroker:
             if cached is not None:
                 return cast(list[dict[str, Any]], cached)
             rows = self._fetch(
-                lambda base: search_url(base, symbol, news_count=count), parse=_news_items
+                lambda base: search_url(base, symbol, news_count=count),
+                parse=_news_items,
+                not_found=SEARCH_NOT_FOUND,
             )
             _CACHE.put(key, rows, NEWS_TTL_SECONDS, self._clock())
             return rows
@@ -496,6 +512,7 @@ class YahooBroker:
         build_url: Callable[[str], str],
         *,
         parse: Callable[[dict[str, Any]], Any],
+        not_found: tuple[int, ...] = CHART_NOT_FOUND,
     ) -> Any:
         """query1, then query2 on any failure short of a not-found verdict.
 
@@ -506,7 +523,7 @@ class YahooBroker:
         for base in (self._config.base_url, self._config.fallback_base_url):
             self._acquire()
             try:
-                _, body, _ = _request(self._transport, build_url(base))
+                _, body, _ = _request(self._transport, build_url(base), not_found=not_found)
                 return parse(_json(body))
             except InstrumentNotFoundError:
                 raise
