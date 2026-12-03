@@ -158,7 +158,18 @@ class MarketDataRouter:
             except Exception as exc:  # noqa: BLE001 - isolate broker failures
                 cooldown = _cooldown_for(exc)
                 if cooldown is None:
-                    log.exception("unmapped broker failure on %s for %s", runtime.name, capability)
+                    # Class name at warning, exactly as the health record below
+                    # books it: an unmapped failure is what an SDK bump produces,
+                    # at provider-failure rate, and the message it would format
+                    # is the broker's own text — URLs and request tokens. The
+                    # stack stays reachable at debug for whoever owns the table.
+                    log.warning(
+                        "unmapped broker failure on %s for %s: %s",
+                        runtime.name,
+                        capability,
+                        type(exc).__name__,
+                    )
+                    log.debug("unmapped broker failure traceback", exc_info=exc)
                     cooldown = _UNKNOWN_COOLDOWN
                 self._event("broker_failures_total")
                 # Error class only: message text can carry URLs/provider

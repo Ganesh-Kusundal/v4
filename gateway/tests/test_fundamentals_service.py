@@ -8,6 +8,7 @@ family the service swallows.
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -335,6 +336,26 @@ def test_provider_failure_degrades_and_falls_back_to_the_stale_row(tmp_path):
     # degraded-with-incomplete-coverage pairing is pinned on a row that has a hole
     # (``test_degraded_fill_fallback_is_not_cached``), not on a whole one.
     assert out[0]["coverage"]["complete"] is True
+
+
+def test_a_provider_failure_logs_the_class_name_not_its_own_text(tmp_path, caplog):
+    """The fill path used to interpolate both the class name and the exception.
+
+    A data host's message is its URL, query included, and this warning fires on every
+    outage at request rate. Same rule as the portfolio read: name the failure, do not
+    quote it.
+    """
+    store = _store(tmp_path)
+    store.upsert([_snap(as_of=_Y_STALE)])
+    provider = FakeProvider(
+        raise_on_fetch=OSError("503 https://api.example.com/fundamentals?apikey=SECRETFAKE")
+    )
+    with caplog.at_level(logging.WARNING, logger="tradex_gateway.fundamentals"):
+        out = _service([provider], store).fundamentals(["NSE:RELIANCE"])[0]
+    assert out["degraded"] is True
+    assert "OSError" in caplog.text
+    assert "SECRETFAKE" not in caplog.text
+    assert "api.example.com" not in caplog.text
 
 
 def test_degraded_fill_fallback_is_not_cached(tmp_path):

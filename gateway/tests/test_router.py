@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import pytest
 from gateway_support import FakeBroker, FakeClock, gateway_config
 from tradex_domain.errors import (
@@ -162,6 +164,38 @@ def test_broker_failure_message_hides_exception_text():
         router.call("quotes", call)
     assert "api.example.com" not in excinfo.value.message
     assert "secret" not in excinfo.value.message
+
+
+class _UnmappedBrokerFailure(Exception):
+    """A failure class the policy table does not name: what an SDK bump produces."""
+
+
+def test_an_unmapped_broker_failure_logs_the_class_name_not_its_text(caplog):
+    """The wire is canonical (test above), so the log is the only place this text goes.
+
+    An unmapped failure fires at provider-failure rate for exactly the exceptions the
+    table has never heard of, and such an exception's message is the broker's own —
+    endpoint and request token included.
+    """
+    clock = FakeClock()
+    runtimes = _runtimes(FakeBroker("dhan"), clock=clock)
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+
+    def call(_broker):
+        raise _UnmappedBrokerFailure(
+            "429 https://api.example.com/v2/quote?access_token=SECRETFAKE rate limited"
+        )
+
+    with caplog.at_level(logging.WARNING, logger="tradex_gateway.router"):
+        with pytest.raises(BrokerUnavailable):
+            router.call("quotes", call)
+    assert "_UnmappedBrokerFailure" in caplog.text
+    assert "SECRETFAKE" not in caplog.text
+    assert "api.example.com" not in caplog.text
+    # The class name is still what the health surface carries, and still benches.
+    snapshot = runtimes["dhan"].health.snapshot()["quotes"]
+    assert snapshot["last_error"] == "_UnmappedBrokerFailure"
+    assert snapshot["available"] is False
 
 
 def _runtimes(*brokers: FakeBroker, clock: FakeClock) -> dict:

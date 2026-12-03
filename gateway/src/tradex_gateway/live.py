@@ -558,7 +558,9 @@ class LiveHub:
         try:
             self._sync_feed(feed, wanted, effective_levels)
         except Exception as exc:  # noqa: BLE001 - a subscribe failure is a failover trigger
-            log.warning("live subscribe failed on %s: %s", broker_name, exc)
+            # Class name, agreeing with the health record on the next line: the
+            # adapter's own text names its endpoint and its session token.
+            log.warning("live subscribe failed on %s: %s", broker_name, type(exc).__name__)
             self._runtimes[broker_name].health.record_failure("live", 15.0, type(exc).__name__)
             self._switch_to(self._other_broker(broker_name), reason="failover")
             return self._active
