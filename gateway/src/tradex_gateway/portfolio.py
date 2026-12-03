@@ -22,6 +22,7 @@ from tradex_domain.errors import (
     CapabilityNotSupportedError,
     InstrumentNotFoundError,
 )
+from tradex_domain.instruments import Instrument
 
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.cache import SingleFlight, TTLCache
@@ -172,6 +173,37 @@ def _bench(runtime: BrokerRuntime, exc: BaseException) -> None:
     )
 
 
+#: Expiry as the brokers spell it in a trading symbol: 24DEC2026.
+_EXPIRY_LABEL = "%d%b%Y"
+
+
+def _label(canonical: Instrument | None) -> str | None:
+    """Read the derivative parts of a canonical id back out as a display label.
+
+    ``NFO:NIFTY:20261224:24500:CE`` becomes ``NIFTY 24500 CE 24DEC2026``. This is
+    needed because ``Option.symbol`` IS the underlying and no adapter fills
+    ``meta.description``, so an F&O leg went out with the underlying in ``symbol``
+    and nothing in ``name``: two strikes of one expiry were indistinguishable on the
+    wire unless the caller parsed ``instrument``, and the app renders a label rather
+    than an id. A plain equity has nothing beyond its symbol to say and stays
+    ``None``; a row the registry cannot resolve has no canonical parts to read.
+    """
+    if canonical is None:
+        return None
+    parts = canonical.instrument_id
+    if parts.expiry is None and parts.strike is None and parts.right is None:
+        return None
+    label = [parts.underlying]
+    if parts.strike is not None:
+        integral = parts.strike == parts.strike.to_integral_value()
+        label.append(str(int(parts.strike)) if integral else str(parts.strike))
+    if parts.right is not None:
+        label.append(parts.right)
+    if parts.expiry is not None:
+        label.append(parts.expiry.strftime(_EXPIRY_LABEL).upper())
+    return " ".join(part for part in label if part)
+
+
 def _row(runtime: BrokerRuntime, position: Any) -> dict[str, Any] | None:
     """One holdings or position row, unpriced. Flat rows and dropped zeros included."""
     quantity = _number(getattr(position, "quantity", None))
@@ -185,7 +217,7 @@ def _row(runtime: BrokerRuntime, position: Any) -> dict[str, Any] | None:
     return {
         "instrument": str(canonical.instrument_id) if canonical is not None else None,
         "symbol": getattr(instrument, "symbol", None),
-        "name": str(description) if description else None,
+        "name": str(description) if description else _label(canonical),
         "quantity": _whole(quantity),
         "avg_price": _cost_basis(getattr(position, "avg_price", None)),
         "ltp": None,

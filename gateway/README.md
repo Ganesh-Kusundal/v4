@@ -143,7 +143,11 @@ That whole fan-out happens once per 15 s window, not once per request.
   `{"instrument", "symbol", "name", "quantity", "avg_price", "ltp",
   "market_value", "unrealized_pnl", "pnl_pct", "priced"}`. `instrument` is the
   canonical gateway id when the broker's symbol maps through the registry, else
-  null; `symbol`/`name` are the broker's own trading symbol and display name.
+  null. `symbol` is the broker's own trading symbol, which for an F&O leg is the
+  underlying (`NIFTY` for every NIFTY strike). `name` is the broker's display name
+  when it carries one, else — for a derivative — a label read off the canonical id
+  parts (`NIFTY 24500 CE 24DEC2026`, `BANKNIFTY FUT 30DEC2026`), else null for a
+  plain equity: no caller has to parse an instrument id to tell two strikes apart.
   Zero-quantity rows are dropped, shorts are kept (negative quantity).
   `ltp` is the gateway quote, and that is the live path: no adapter marks a
   position, so every row asks for a price. A row that does carry a broker mark is

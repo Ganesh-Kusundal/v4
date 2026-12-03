@@ -15,7 +15,7 @@ from tradex_domain.errors import (
     RateLimitError,
 )
 from tradex_domain.execution import Position
-from tradex_domain.instruments import Equity, Option
+from tradex_domain.instruments import Equity, Future, Option
 from tradex_domain.value_objects import InstrumentId, Money, Price, Quantity
 from tradex_gateway.app import create_app
 from tradex_gateway.brokers import BrokerRuntime
@@ -163,7 +163,7 @@ def test_payload_shape_numbers_and_broker_order():
             {
                 "instrument": str(contract.instrument_id),
                 "symbol": "NIFTY",
-                "name": None,
+                "name": "NIFTY 24500 CE 24DEC2026",
                 "quantity": -75,
                 "avg_price": 120.5,
                 "ltp": 110.0,
@@ -238,7 +238,43 @@ def test_unmappable_row_keeps_its_symbol_and_nulls_the_instrument():
     entry = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")
     assert entry["positions"][0]["instrument"] is None
     assert entry["positions"][0]["symbol"] == "NIFTY"
+    assert entry["positions"][0]["name"] is None  # no canonical parts to read a label from
     assert entry["positions"][0]["priced"] is False
+
+
+def test_an_fando_row_is_tellable_apart_without_parsing_the_id():
+    """Every leg of one underlying carries a distinct label, and symbol stays the underlying.
+
+    ``Option.symbol`` IS the underlying and ``meta.description`` is unset, so an F&O
+    row went out as ``symbol: "NIFTY", name: null``: a CE and a PE of the same strike
+    were indistinguishable on the wire unless the caller parsed ``instrument``, and
+    the app renders a label rather than an id.
+    """
+    ce = Option.of("NFO", "NIFTY", date(2026, 12, 24), Decimal("24500"), "CE")
+    pe = Option.of("NFO", "NIFTY", date(2026, 12, 24), Decimal("24500.5"), "PE")
+    future = Future.of("NFO", "BANKNIFTY", date(2026, 12, 30))
+    dhan = BookBroker(
+        "dhan",
+        holdings=[_position(_equity("RELIANCE"), "10", "2412.5", mark_price="2450.0")],
+        positions=[
+            _position(ce, "75", "120", mark_price="110.0"),
+            _position(pe, "-75", "90", mark_price="95.0"),
+            _position(future, "1", "60000", mark_price="61000.0"),
+        ],
+    )
+    entry = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")
+    assert [row["name"] for row in entry["positions"]] == [
+        "NIFTY 24500 CE 24DEC2026",
+        "NIFTY 24500.5 PE 24DEC2026",
+        "BANKNIFTY FUT 30DEC2026",
+    ]
+    assert [row["symbol"] for row in entry["positions"]] == ["NIFTY", "NIFTY", "BANKNIFTY"]
+    assert [row["instrument"] for row in entry["positions"]] == [
+        str(ce.instrument_id),
+        str(pe.instrument_id),
+        str(future.instrument_id),
+    ]
+    assert entry["holdings"][0]["name"] is None  # a plain equity has nothing to add
 
 
 def test_unpriced_row_is_null_and_flagged():
