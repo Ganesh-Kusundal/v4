@@ -105,12 +105,22 @@ class FakeYahooHTTP:
     transport raises on a timeout or a reset connection.
     """
 
-    def __init__(self, body: Any | None = None, status: int = 200, **headers: str) -> None:
+    def __init__(
+        self,
+        body: Any | None = None,
+        status: int = 200,
+        clock: FakeClock | None = None,
+        delay: float = 0.0,
+        **headers: str,
+    ) -> None:
         self.body = chart_body() if body is None else body
         self.status = status
         self.headers = dict(headers)
         self.calls: list[tuple[str, dict[str, str]]] = []
         self.block: threading.Event | None = None
+        # A provider that spends *delay* seconds of *clock* on every answer.
+        self._clock = clock
+        self._delay = delay
         self._lock = threading.Lock()
         self._per_host: dict[str, list[Reply]] = {}
         self._seen: dict[str, int] = {}
@@ -137,6 +147,8 @@ class FakeYahooHTTP:
             assert self.block.wait(timeout=10)
         with self._lock:
             self.calls.append((url, dict(headers)))
+            if self._clock is not None and self._delay:
+                self._clock.advance(self._delay)  # the seconds this answer took
             host = next((name for name in self._per_host if name in url), None)
             if host is None:
                 return self._resolve((self.status, self.body, dict(self.headers)))
@@ -1342,6 +1354,41 @@ def test_news_shares_the_rate_window_with_quotes():
         wired.news.news(["YH:MSFT"])
     assert excinfo.value.status == 429
     assert len(wired.http.calls) == 2  # a local refusal costs no upstream call
+
+
+def test_a_slow_news_fan_out_stops_at_its_budget_and_benches_nothing():
+    """A slow Yahoo cannot hold a request-pool worker past the news budget.
+
+    Thirty sequential searches at a second each outlasted the route's deadline:
+    the caller got 503 "request timed out" while the worker kept going, and a
+    couple of app polls could occupy the shared pool that /v1/quote, /v1/history
+    and /v1/portfolio run on.
+    """
+    clock = FakeClock()
+    http = FakeYahooHTTP(search_body(article()), clock=clock, delay=6.0)
+    wired = _wired(http, clock)
+    started = clock.now
+    with pytest.raises(BudgetExhausted) as excinfo:
+        wired.news.news(["YH:AAPL", "YH:MSFT", "YH:GOOG", "YH:NVDA", "YH:TSLA"])
+    assert excinfo.value.status == 429  # a spent local window, not an outage
+    assert excinfo.value.retry_after == yahoo_module.NEWS_BUDGET_SECONDS
+    assert len(http.calls) == 3  # stopped at the bound instead of fetching all five
+    assert clock.now - started <= yahoo_module.NEWS_BUDGET_SECONDS + 6.0
+    assert wired.runtime.health.available("news", clock.now)  # nothing was benched
+
+
+def test_a_warm_news_batch_is_served_even_after_the_budget_was_spent():
+    """The bound refuses work that costs a call, never a cached answer."""
+    clock = FakeClock()
+    http = FakeYahooHTTP(search_body(article()), clock=clock, delay=6.0)
+    wired = _wired(http, clock)
+    warm = ["YH:AAPL", "YH:MSFT", "YH:GOOG"]
+    with pytest.raises(BudgetExhausted):
+        wired.news.news([*warm, "YH:NVDA"])
+    fetched = len(http.calls)
+    batch = wired.news.news(warm)  # a fresh request, whose ids are already cached
+    assert batch["items"][0]["instruments"] == sorted(warm)
+    assert len(http.calls) == fetched  # served entirely from cache
 
 
 def test_news_never_asks_a_broker_and_a_broker_id_never_asks_yahoo():

@@ -56,6 +56,13 @@ DEFAULT_NEWS_COUNT = 10
 MAX_NEWS_COUNT = 20
 UNAVAILABLE_RETRY_AFTER = 30.0
 RATE_LIMIT_RETRY_AFTER = 60.0
+#: Seconds one news request may spend on upstream calls. The route runs it inside
+#: a ``request_timeout`` (30 s) wait on the shared request pool, and one search
+#: can take its full 10 s socket timeout, so the loop has to stop early enough to
+#: answer with the failure it can explain (429) rather than a timed-out worker
+#: that keeps running after the caller is gone. A refused symbol is not an
+#: outage: whatever was fetched stays in the 120 s news cache for the retry.
+NEWS_BUDGET_SECONDS = 15.0
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -476,16 +483,20 @@ class YahooBroker:
         """News per instrument, in the shape broker news rows already return.
 
         Yahoo has no multi-symbol news search, so one call is made per symbol
-        and every article is tagged with the instrument it was asked for.
+        and every article is tagged with the instrument it was asked for. The
+        fan-out is bounded by :data:`NEWS_BUDGET_SECONDS`: ``MAX_INSTRUMENTS``
+        symbols at a second each would outlast the caller's deadline and hold a
+        shared request-pool worker long after it answered.
         """
         count = _news_count(page_size)
+        deadline = self._clock() + NEWS_BUDGET_SECONDS
         rows: list[dict[str, Any]] = []
         for instrument in instruments or ():
-            for row in self._news(self._symbol(instrument), count):
+            for row in self._news(self._symbol(instrument), count, deadline):
                 rows.append({**row, "instrument_id": instrument.instrument_id})
         return rows
 
-    def _news(self, symbol: str, count: int) -> list[dict[str, Any]]:
+    def _news(self, symbol: str, count: int, deadline: float) -> list[dict[str, Any]]:
         key = f"{self._config.base_url}|news|{symbol}|{count}"
         cached = _CACHE.get(key, self._clock())
         if cached is not None:
@@ -494,6 +505,12 @@ class YahooBroker:
             cached = _CACHE.get(key, self._clock())
             if cached is not None:
                 return cast(list[dict[str, Any]], cached)
+            # Checked here, after the cache lookups: a symbol already fetched is
+            # free, so the budget must not refuse work that costs no call.
+            if self._clock() >= deadline:
+                raise BudgetExhaustedError(
+                    "yahoo news window spent", retry_after=NEWS_BUDGET_SECONDS
+                )
             rows = self._fetch(
                 lambda base: search_url(base, symbol, news_count=count),
                 parse=_news_items,
