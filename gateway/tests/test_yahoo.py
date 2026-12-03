@@ -519,6 +519,28 @@ def test_a_25_year_yahoo_window_costs_one_chart_call():
                 "result": [{"timestamp": [1, 2], "indicators": {"quote": [{"close": [None, 0]}]}}]
             }
         },
+        # A column Yahoo serves as an object instead of a list (an error block in
+        # the place of the series) is not a bar column: no bars, no crash.
+        {
+            "chart": {
+                "result": [
+                    {
+                        "timestamp": [1, 2],
+                        "indicators": {
+                            "quote": [
+                                {
+                                    "open": [1.0, 2.0],
+                                    "high": [1.0, 2.0],
+                                    "low": [1.0, 2.0],
+                                    "close": [1.0, 2.0],
+                                    "volume": {"error": "not a series"},
+                                }
+                            ]
+                        },
+                    }
+                ]
+            }
+        },
     ],
 )
 def test_history_serves_no_bars_for_an_empty_chart(body: dict):

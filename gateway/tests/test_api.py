@@ -7,7 +7,14 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
-from gateway_support import FakeBroker, gateway_config, index, make_candle, make_quote
+from gateway_support import (
+    FakeBroker,
+    equity,
+    gateway_config,
+    index,
+    make_candle,
+    make_quote,
+)
 from tradex_domain.errors import BudgetExhaustedError, CapabilityNotSupportedError
 from tradex_domain.instruments import Future, Option
 from tradex_domain.market import HistoricalSeries
@@ -89,6 +96,39 @@ def test_an_external_source_does_not_answer_for_readiness():
         assert by_name["yahoo"]["available"] is True
         assert by_name["dhan"]["available"] is False
         assert by_name["dhan"]["error"] == "AuthenticationError"
+
+
+def test_brokers_reports_capabilities_in_the_shape_the_adapter_declares():
+    """A broker's field map goes out as an object, a source's name list as an array.
+
+    ``_caps`` follows the adapter instead of forcing one shape on both, so each
+    branch is pinned here: ``BrokerCapabilities`` (the brokers) and the plain
+    tuple of capability names (the ``YH:`` source).
+    """
+    app = create_app(gateway_config(), {"dhan": BrokerRuntime("dhan", FakeBroker("dhan"))})
+    app.state.yahoo_transport = _offline_yahoo
+    with TestClient(app) as client:
+        rows = {row["name"]: row for row in client.get("/v1/brokers").json()["brokers"]}
+    assert rows["dhan"]["capabilities"]["depth_levels"] == 20
+    assert rows["dhan"]["capabilities"]["supports_option_chain"] is True
+    assert rows["yahoo"]["capabilities"] == ["quotes", "history", "news"]
+
+
+def test_a_stream_tick_is_what_the_next_rest_quote_answers_from():
+    """The app's own quote sink stores the tick where the quote route reads it.
+
+    ``_wire`` hands ``LiveHub`` a function rather than a lambda: ``snapshots.put``
+    answers with the stored payload, and a sink is asked to answer nothing. The
+    route serving the tick back — with no broker call — proves the wiring.
+    """
+    app, _, upstox = _app(quote_ttl_seconds=60.0)  # the freshness window must not decide this
+    with TestClient(app) as client:
+        hub = app.state.hub
+        hub._active = "upstox"
+        hub._publish_quote(make_quote(equity(), ltp=2500.0), "upstox")
+        body = client.get("/v1/quote/NSE:RELIANCE").json()
+    assert (body["source"], body["ltp"]) == ("stream", 2500.0)
+    assert ("get_quote", "NSE:RELIANCE") not in upstox.calls  # the snapshot answered
 
 
 def test_history_quote_depth_chain_and_futures():

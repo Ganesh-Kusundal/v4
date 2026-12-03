@@ -8,6 +8,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -237,13 +238,19 @@ def _wire(app: FastAPI) -> None:
     router = MarketDataRouter(cfg, runtimes, on_event=app.state.metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
     quotes = QuoteService(directory, router, cfg.quote_fallback_cap, snapshots=snapshots)
+
+    def record_stream_quote(payload: dict[str, Any]) -> None:
+        # ``LiveHub`` wants a sink that answers nothing: ``snapshots.put`` returns the
+        # stored quote, so the stream path calls it through a statement, not a lambda.
+        snapshots.put(payload, source="stream")
+
     hub = LiveHub(
         cfg,
         router,
         directory,
         runtimes,
         on_event=app.state.metrics.inc,
-        quote_sink=lambda payload: snapshots.put(payload, source="stream"),
+        quote_sink=record_stream_quote,
     )
     app.state.directory = directory
     app.state.router = router

@@ -71,7 +71,13 @@ async def brokers(request: Request) -> dict[str, Any]:
     }
 
 
-def _caps(runtime: BrokerRuntime) -> dict[str, Any] | None:
+def _caps(runtime: BrokerRuntime) -> dict[str, Any] | list[Any] | None:
+    """One runtime's declared capabilities: an adapter's field map, or its list.
+
+    The shape follows the adapter: a dataclass (the brokers) goes out as an
+    object, a plain list or tuple of names (the ``YH:`` source) as an array, so
+    neither side has to be dressed up to fit the other.
+    """
     capabilities = runtime.capabilities
     if capabilities is None:
         return None

@@ -308,9 +308,12 @@ def _bars(result: dict[str, Any]) -> list[tuple[datetime, dict[str, float | None
     if not isinstance(timestamps, list) or quote is None:
         return []
     keys = ("open", "high", "low", "close", "volume")
-    columns = {key: quote.get(key) for key in keys}
-    if not all(isinstance(column, list) for column in columns.values()):
-        return []
+    columns: dict[str, list[Any]] = {}
+    for key in keys:
+        column = quote.get(key)
+        if not isinstance(column, list):
+            return []
+        columns[key] = column
     bars: list[tuple[datetime, dict[str, float | None]]] = []
     for index, stamp in enumerate(timestamps):
         epoch = _finite(stamp)
