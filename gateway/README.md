@@ -114,6 +114,9 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   it. Naming a broker that is not the instrument's source (`?broker=upstox` on a `YH:`
   id, or `?broker=yahoo` on an `NSE:` id) is 400 `invalid_request`, and the other
   capabilities (`depth`, `chain`, `live`, `expired`) are 422 `capability_not_supported`.
+  A pin's spelling is not significant: it is stripped and lower-cased at the routing
+  seam, so `?broker=YAHOO` on a `YH:` id is served and `?broker=Yahoo` on a broker id is
+  refused, and a `?broker= DHAN ` pin reaches Dhan rather than the capability's primary.
 - Quotes are cached for 60 s and history for 10 minutes, single-flighted per key. The
   last good quote is kept for 24 h and served with `stale: true` when Yahoo fails or
   rate-limits; a failure with no last good value is 503 (`no_healthy_broker`,

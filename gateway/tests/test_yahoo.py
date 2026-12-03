@@ -1007,6 +1007,94 @@ def test_a_mis_pinned_batch_is_refused_at_the_batch_entry():
     assert "broker_failures_total" not in wired.events  # nor benched for one
 
 
+#: Every spelling of one pin, for the tests that walk a surface with them.
+_PIN_SPELLINGS = ("DHAN", " Dhan ", "dhan")
+_SOURCE_SPELLINGS = ("YAHOO", " Yahoo ", "yahoo")
+
+
+def test_a_mixed_case_pin_to_the_source_still_serves_a_yh_id():
+    """``?broker=YAHOO`` on a ``YH:`` id names the only thing serving it.
+
+    Compared verbatim, the caller's capitalization is a different broker, and a
+    legitimate request is 400 ``invalid_request``.
+    """
+    dhan = FakeBroker("dhan")
+    app, http = _app({"dhan": BrokerRuntime("dhan", dhan)})
+    with TestClient(app) as client:
+        for spelling in _SOURCE_SPELLINGS:
+            reply = client.get("/v1/quote/YH:AAPL", params={"broker": spelling})
+            assert reply.status_code == 200, (spelling, reply.text)
+            assert reply.json()["broker"] == "yahoo", spelling
+    assert http.calls  # the source was asked, every time
+    assert [call for call in dhan.calls if call != ("close",)] == []  # and no peer
+
+
+def test_a_mixed_case_pin_to_the_source_is_refused_on_a_broker_id():
+    """``?broker=Yahoo`` on an ``NSE:`` id is the mismatch the route already refuses.
+
+    Without the normalized lookup the name misses ``_runtimes``, the guard no-ops,
+    and the request is served by a broker the caller did not pin.
+    """
+    for call in (
+        lambda w: w.quotes.quote("IDX:NIFTY", "Yahoo"),
+        lambda w: w.quotes.quotes(["NSE:RELIANCE", "IDX:NIFTY"], " YAHOO "),
+        lambda w: w.history.history("IDX:NIFTY", "1d", _START, _END, broker="YAHOO"),
+        lambda w: w.depth.depth("IDX:NIFTY", 5, "Yahoo"),
+        lambda w: w.chains.option_chain("IDX:NIFTY", "2026-12-25", broker="YAHOO"),
+        lambda w: w.chains.futures("IDX:NIFTY", "Yahoo"),
+        lambda w: w.expired.option_contracts("IDX:NIFTY", "2026-12-25", "YAHOO"),
+        lambda w: w.expired.candles("NSE:TCS", "day", date(2026, 1, 1), date(2026, 2, 1), "Yahoo"),
+        lambda w: w.news.news(["NSE:RELIANCE"], "YAHOO", None),
+    ):
+        wired = _wired_all_caps()
+        with pytest.raises(BadRequest) as excinfo:
+            call(wired)
+        assert excinfo.value.status == 400
+        assert wired.http.calls == []  # never silently served by a peer
+        assert wired.dhan.calls == [] and wired.upstox.calls == []
+        assert wired.events == []
+
+
+def test_a_mixed_case_broker_pin_selects_that_broker():
+    """A pin the router cannot find is dropped, and the primary answers instead.
+
+    ``order`` looks ``preferred`` up in the runtimes dict verbatim, so `` DHAN ``
+    fell through to the capability's primary: the caller was served by a broker it
+    did not ask for and the payload named the wrong one.
+    """
+    wired = _wired_all_caps()
+    assert wired.quotes.quote("IDX:NIFTY")["broker"] == "upstox"  # the quotes primary
+    for spelling in _PIN_SPELLINGS:
+        assert wired.quotes.quote("IDX:NIFTY", spelling)["broker"] == "dhan", spelling
+
+    wired.dhan.expired_candles = lambda *_a: ["dhan-row"]
+    wired.upstox.expired_candles = lambda *_a: ["upstox-row"]
+    pinned = wired.expired.candles(
+        "NSE:TCS", "day", date(2026, 1, 1), date(2026, 2, 1), " UPSTOX "
+    )
+    assert pinned["broker"] == "upstox"  # the pin asked, not the primary it would drop to
+
+
+def test_a_mixed_case_pin_names_the_lot_size_of_that_broker():
+    """Contract metadata is looked up by the same normalized name as the read."""
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+    dhan.registry.lot_sizes["NSE:RELIANCE"] = 250
+    upstox.registry.lot_sizes["NSE:RELIANCE"] = 500
+    directory = InstrumentDirectory(
+        {
+            "dhan": BrokerRuntime("dhan", dhan),
+            "upstox": BrokerRuntime("upstox", upstox),
+        }
+    )
+    assert directory.lot_size("NSE:RELIANCE", " UPSTOX ") == 500
+    assert directory.lot_size("NSE:RELIANCE", "dhan") == 250
+    # ``FakeRegistry`` answers with the tick block once one exists, so the lot
+    # assertions go first and the tick pair reads its own field.
+    dhan.registry.tick_sizes["NSE:RELIANCE"] = 0.025
+    upstox.registry.tick_sizes["NSE:RELIANCE"] = 0.05
+    assert directory.tick_size("NSE:RELIANCE", "Upstox") == 0.05
+
+
 @pytest.mark.parametrize("capability", ["depth", "chain", "expired", "live"])
 def test_a_yh_id_is_unsupported_for_every_other_capability(capability: str):
     wired = _wired()

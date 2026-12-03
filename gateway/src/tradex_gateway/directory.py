@@ -25,6 +25,18 @@ _SOURCE_SYMBOL = re.compile(r"[A-Z0-9^.\-=&]{1,24}")
 register_exchange(SOURCE_EXCHANGE, "Yahoo")
 
 
+def _pin(broker: str | None) -> str | None:
+    """A ``broker=`` pin as this layer keys runtimes: stripped and lower-cased.
+
+    ``_runtimes`` keys and ``ResolvedInstrument.source`` are lowercase by
+    construction (``GatewayConfig.brokers`` is lower-cased when read from the
+    environment and validated against the lowercase known-broker set, and the
+    external source is registered as the literal ``"yahoo"``), so the caller's
+    spelling is what needs normalizing — not the lookup side.
+    """
+    return None if broker is None else broker.strip().lower()
+
+
 def parse_canonical(text: str, asset_class: str | None = None) -> InstrumentId:
     """Parse an external ID; ``asset_class=index`` normalizes to ``IDX``."""
     raw = text.strip().upper()
@@ -153,28 +165,36 @@ class InstrumentDirectory:
 
     def route(self, resolved: ResolvedInstrument, broker: str | None) -> str | None:
         """The runtime a request must go to, or ``broker`` when it is free to choose."""
+        wanted = _pin(broker)
         if resolved.source is not None:
-            if broker is not None and broker != resolved.source:
+            if wanted is not None and wanted != resolved.source:
                 raise BadRequest(f"{resolved.instrument_id} is served by {resolved.source} only")
             return resolved.source
         self.refuse_exclusive(broker, str(resolved.instrument_id))
-        return broker
+        return wanted
 
-    def refuse_exclusive(self, broker: str | None, subject: str | None = None) -> None:
+    def refuse_exclusive(self, broker: str | None, subject: str | None = None) -> str | None:
         """Refuse a request pinned to an external source, which serves no broker id.
 
         ``route`` is the instrument-aware form of this verdict; paths that resolve
         no instrument (expired candles) call it directly. Without it a pinned
         ``broker=yahoo`` reaches a broker-only capability and the adapter's
         ``AttributeError`` becomes a 503 that benches a healthy source.
+
+        Answers with the pin as this layer keys it, so a caller that forwards it as
+        ``preferred`` pins the runtime the caller named instead of silently falling
+        back to the capability's primary: the comparison is case-insensitive on both
+        sides, so ``?broker=Yahoo`` is refused rather than served by a peer.
         """
-        runtime = self._runtimes.get(broker) if broker else None
+        wanted = _pin(broker)
+        runtime = self._runtimes.get(wanted) if wanted else None
         if runtime is not None and runtime.exclusive:
             raise BadRequest(
-                f"{subject} is not served by {broker}"
+                f"{subject} is not served by {wanted}"
                 if subject is not None
-                else f"{broker} serves {SOURCE_EXCHANGE}: instruments only"
+                else f"{wanted} serves {SOURCE_EXCHANGE}: instruments only"
             )
+        return wanted
 
     def instrument(self, text: str, asset_class: str | None = None) -> Instrument:
         return self.resolve(text, asset_class).instrument
@@ -199,8 +219,9 @@ class InstrumentDirectory:
             except BadRequest:
                 return None
         names: list[str] = []
-        if broker and broker in self._runtimes:
-            names.append(broker)
+        wanted = _pin(broker)
+        if wanted and wanted in self._runtimes:
+            names.append(wanted)
         names.extend(name for name in self._runtimes if name not in names)
         for name in names:
             value = getattr(self._runtimes[name], field_name)(iid)
