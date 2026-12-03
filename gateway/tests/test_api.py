@@ -6,6 +6,7 @@ import time
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 from gateway_support import (
     FakeBroker,
@@ -763,3 +764,124 @@ def test_allow_stale_serves_the_snapshot_on_the_route():
         body = served.json()
         assert body["stale"] is True
         assert "age_seconds" in body
+
+
+def _asks(broker) -> list:
+    """What an adapter was actually asked, ignoring the shutdown the app performs."""
+    return [call for call in broker.calls if call != ("close",)]
+
+
+def _unbenched(app) -> None:
+    for name, runtime in app.state.runtimes.items():
+        for capability, row in runtime.health.snapshot().items():
+            assert row["available"] is True, (name, capability)
+            assert row["last_error"] is None, (name, capability)
+            assert row["consecutive_failures"] == 0, (name, capability)
+
+
+#: ``broker=`` on every surface that takes one. The typo transposes the letters of a
+#: runtime that exists, because that is the case the gateway used to get silently
+#: wrong. ``POST /v1/history/batch`` carries its pin per item and is tested apart; the
+#: WebSocket stream takes no ``broker=`` at all, so there is nothing to refuse there.
+_PINNED_ROUTES: list[tuple[str, str, dict[str, str], dict[str, object] | None]] = [
+    ("POST", "/v1/quotes", {}, {"instruments": ["NSE:RELIANCE", "IDX:NIFTY"]}),
+    ("GET", "/v1/quote/IDX:NIFTY", {}, None),
+    ("GET", "/v1/history/IDX:NIFTY", {"timeframe": "1d"}, None),
+    ("GET", "/v1/depth/IDX:NIFTY", {}, None),
+    ("GET", "/v1/option-chain/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    ("GET", "/v1/futures/IDX:NIFTY", {}, None),
+    ("GET", "/v1/expired/options/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    ("GET", "/v1/expired/futures/IDX:NIFTY", {"expiry": "2026-12-25"}, None),
+    (
+        "GET",
+        "/v1/expired/candles",
+        {"key": "NSE:TCS", "from": "2026-01-01", "to": "2026-02-01"},
+        None,
+    ),
+    ("GET", "/v1/news", {"instruments": "NSE:RELIANCE"}, None),
+    # The one door that already told the truth, kept in the table so they stay agreed.
+    ("GET", "/v1/portfolio", {}, None),
+]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "query", "body"),
+    _PINNED_ROUTES,
+    ids=[f"{row[0]} {row[1]}" for row in _PINNED_ROUTES],
+)
+def test_every_broker_surface_refuses_a_pin_that_names_no_runtime(method, path, query, body):
+    """A pin no configured runtime answers to is a 400, at every door, before any call.
+
+    Measured on the live gateway before this rule: ``?broker=dahn`` on ``/v1/quote``
+    answered 200 served by **upstox**, and ``?broker=nosuch`` on ``/v1/depth`` answered
+    200 too, because ``router.order`` drops a ``preferred`` it cannot find and the
+    capability's primary answers instead. The caller read the other broker's book
+    believing it had named its own — while ``/v1/portfolio``, the one surface that
+    checked the name, returned 400 for the identical request.
+    """
+    app, dhan, upstox = _app()
+    with TestClient(app) as client:
+        reply = client.request(method, path, params={**query, "broker": "dahn"}, json=body)
+        assert reply.status_code == 400, reply.text
+        error = reply.json()["error"]
+        assert error["code"] == "invalid_request"
+        assert error["message"] == "unknown broker: 'dahn'"
+        assert _asks(dhan) == [] and _asks(upstox) == []  # refused before a runtime was picked
+        # A caller's typo is not an outage: no failure counter, and nothing to see in
+        # ``/v1/health`` for it either, which is the assertion below.
+        assert "broker_failures_total" not in app.state.metrics.render()
+        assert "no_healthy_broker_total" not in app.state.metrics.render()
+    _unbenched(app)
+
+
+def test_an_unknown_pin_in_a_history_batch_is_that_items_error():
+    """The batch has no instrument of its own to route, so each item answers for itself.
+
+    Same verdict and words as the single reads; the unpinned item beside it is still
+    served, and the group still answers 200 with a per-item envelope.
+    """
+    app, dhan, upstox = _app()
+    window = {"from": "2026-11-06T09:15:00Z", "to": "2026-11-06T09:16:00Z"}
+    with TestClient(app) as client:
+        reply = client.post(
+            "/v1/history/batch",
+            json={
+                "requests": [
+                    {"instrument_id": "IDX:NIFTY", "timeframe": "1d", "broker": "dahn", **window},
+                    {"instrument_id": "IDX:NIFTY", "timeframe": "1d", **window},
+                ]
+            },
+        )
+    assert reply.status_code == 200, reply.text
+    refused, served = reply.json()
+    assert refused["instrument_id"] == "IDX:NIFTY"
+    assert refused["error"]["code"] == "invalid_request"
+    assert refused["error"]["message"] == "unknown broker: 'dahn'"
+    assert "error" not in served, served
+    assert _asks(dhan) == []  # the refused pin reached no adapter
+    _unbenched(app)
+
+
+def test_the_unknown_pin_rule_runs_after_the_pin_is_normalized():
+    """Refusing an unknown name must not undo the casing rule, or the source verdict.
+
+    ``?broker=DHAN`` is Dhan rather than an unknown name, ``?broker=`` stays the empty
+    pin that reads as unpinned, and a source pin keeps its own message — exclusivity is
+    compared first, so ``?broker=Yahoo`` on a broker id is told the id is not served by
+    yahoo, not that yahoo is no runtime.
+    """
+    app, dhan, upstox = _app()
+    with TestClient(app) as client:
+        for spelling in ("dhan", "DHAN", " Dhan "):
+            reply = client.get("/v1/quote/IDX:NIFTY", params={"broker": spelling})
+            assert reply.status_code == 200, (spelling, reply.text)
+            assert reply.json()["broker"] == "dhan", spelling
+        assert _asks(upstox) == []
+
+        empty = client.get("/v1/quote/IDX:NIFTY", params={"broker": ""})
+        assert empty.status_code == 200, empty.text
+        assert empty.json()["broker"] == "upstox"  # the unpinned answer, not a 400
+
+        mis = client.get("/v1/quote/IDX:NIFTY", params={"broker": "Yahoo"})
+        assert mis.status_code == 400, mis.text
+        assert mis.json()["error"]["message"] == "IDX:NIFTY is not served by yahoo"

@@ -185,6 +185,12 @@ class InstrumentDirectory:
         ``preferred`` pins the runtime the caller named instead of silently falling
         back to the capability's primary: the comparison is case-insensitive on both
         sides, so ``?broker=Yahoo`` is refused rather than served by a peer.
+
+        A pin naming no configured runtime is refused here too, after that comparison
+        (an empty ``?broker=`` stays the unpinned request it reads as). Dropped instead,
+        ``router.order`` loses it and the capability's primary answers — so a typo like
+        ``?broker=dahn`` silently reads the *other* broker's data, while
+        ``/v1/portfolio`` already answered that same request with 400.
         """
         wanted = _pin(broker)
         runtime = self._runtimes.get(wanted) if wanted else None
@@ -194,6 +200,9 @@ class InstrumentDirectory:
                 if subject is not None
                 else f"{wanted} serves {SOURCE_EXCHANGE}: instruments only"
             )
+        if wanted and runtime is None:
+            # The caller's own spelling, as ``/v1/portfolio`` echoes it.
+            raise BadRequest(f"unknown broker: {broker!r}")
         return wanted
 
     def instrument(self, text: str, asset_class: str | None = None) -> Instrument:

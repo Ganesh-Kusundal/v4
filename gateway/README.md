@@ -117,9 +117,12 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   A pin's spelling is not significant: it is stripped and lower-cased at the routing
   seam, so `?broker=YAHOO` on a `YH:` id is served and `?broker=Yahoo` on a broker id is
   refused, and a `?broker= DHAN ` pin reaches Dhan rather than the capability's primary.
-  `POST /v1/history/batch` has no instrument of its own to route, so each request in it
-  carries its own optional `broker` and a refused one is that item's error envelope, not
-  the group's verdict.
+  A name that matches no configured runtime is refused the same way (`?broker=dahn` is
+  400 `invalid_request`, `unknown broker: 'dahn'`), because dropping it instead hands the
+  request to the capability's primary: the caller reads the other broker's book and
+  believes it named its own. `POST /v1/history/batch` has no instrument of its own to
+  route, so each request in it carries its own optional `broker` and a refused one is that
+  item's error envelope, not the group's verdict.
 - Quotes are cached for 60 s and history for 10 minutes, single-flighted per key. The
   last good quote is kept for 24 h and served with `stale: true` when Yahoo fails or
   rate-limits; a failure with no last good value is 503 (`no_healthy_broker`,
