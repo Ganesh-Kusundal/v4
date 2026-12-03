@@ -471,6 +471,7 @@ def test_history_maps_bars_and_coverage():
         "requested": 3,
         "returned": 3,
         "complete": True,
+        "truncated": False,
     }
     assert list(result) == [
         "instrument",
@@ -1303,6 +1304,7 @@ def test_yahoo_quote_and_history_over_http():
             "requested": 3,
             "returned": 3,
             "complete": True,
+            "truncated": False,
         }
 
         bad = client.get(

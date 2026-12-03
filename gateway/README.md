@@ -92,6 +92,16 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   The 5000-bar cap is enforced at the same place, so a datalake or broker reply is
   bounded too, and the chunk walk opens at the newest window so the bars a cap keeps
   are the recent end of the request rather than a decade-old tail.
+- `coverage` on a history reply carries `from`, `to`, `requested`, `returned`,
+  `complete` and `truncated`. `complete` is a **right-edge** test only: the newest bar
+  reaches `to` within two timeframes. `truncated` is the cut test — true when the chunk
+  walk stopped on the 5000-bar cap or the reply came back longer than it, meaning the
+  range shipped is the recent end and the older part of the window is missing. The two
+  are independent: a 10-year `1m` answer that kept its newest 5000 bars is
+  `complete: true` *and* `truncated: true`. `requested` is the naive wall-clock count
+  for the window (ten years of `1m` is ~5.26M bars, session gaps and all), so it is not
+  a truncation test — `returned < requested` holds for every Indian trading day, capped
+  or not.
 - `GET /v1/news?instruments=YH:<symbol>[,...]` answers from Yahoo's news search
   (one call per symbol) as `{"items": [...], "broker": "yahoo"}`. Items carry the
   broker news fields — `id`, `heading`, `article_link`, `publisher`, `published_time`

@@ -255,18 +255,24 @@ class HistoryService:
             if bars:
                 if fill_gaps:
                     bars = self._fill_tail(instrument, tf, bars, end, preferred=broker)
-                return self._result(instrument, tf, start, end, bars, "datalake", None)
+                return self._result(
+                    instrument, tf, start, end, bars, "datalake", None, chunk_stopped=False
+                )
             if source == "datalake":
-                return self._result(instrument, tf, start, end, [], "none", None)
+                return self._result(
+                    instrument, tf, start, end, [], "none", None, chunk_stopped=False
+                )
 
-        series, broker_name = self._router.call(
+        (series, chunk_stopped), broker_name = self._router.call(
             "history",
             lambda adapter: self._broker_series(adapter, instrument, tf, start, end),
             preferred=broker,
         )
         bars = [_bar_dict(candle) for candle in series.candles]
         origin = external if external is not None else "broker"
-        return self._result(instrument, tf, start, end, bars, origin, broker_name)
+        return self._result(
+            instrument, tf, start, end, bars, origin, broker_name, chunk_stopped=chunk_stopped
+        )
 
     def _from_datalake(
         self, instrument: Instrument, tf: Timeframe, start: datetime, end: datetime
@@ -297,13 +303,18 @@ class HistoryService:
             return bars
         tail_start = datetime.fromtimestamp(last_ms / 1000, tz=UTC)
         try:
-            series, _ = self._router.call(
+            (series, _tail_stopped), _tail_broker = self._router.call(
                 "history",
                 lambda adapter: self._broker_series(adapter, instrument, tf, tail_start, end),
                 preferred=preferred,
             )
         except GatewayError:
             return bars
+        # The tail's own cap verdict is dropped on purpose: ``_fill_tail`` returns bars,
+        # not a verdict, and those bars are merged into the datalake ones, so the merged
+        # length is what ``_result`` compares against ``MAX_BARS``. An over-cap tail
+        # therefore still reports ``truncated``; only a tail that stopped at the cap and
+        # then deduped below it would not, and that needs a gap of 5000+ raw candles.
         merged = {bar["t"]: bar for bar in bars}
         for candle in series.candles:
             bar = _bar_dict(candle)
@@ -317,15 +328,23 @@ class HistoryService:
         tf: Timeframe,
         start: datetime,
         end: datetime,
-    ) -> HistoricalSeries:
+    ) -> tuple[HistoricalSeries, bool]:
+        """The candles for the window, and whether the chunk walk stopped at the cap.
+
+        The pair is returned, not unpacked, on the direct leg: this ``except ValueError``
+        exists so a broker that rejects a timeframe falls back to resampling, and an
+        unpack written *inside* the ``try`` would turn a threading mistake into a
+        ``ValueError`` that same handler swallows — a silent wrong-timeframe fallback
+        instead of a crash.
+        """
         try:
             return _fetch_chunks(broker, instrument, tf, start, end)
         except ValueError:
             fallback = _RESAMPLE_FROM.get(tf)
             if fallback is None:
                 raise
-            base = _fetch_chunks(broker, instrument, fallback, start, end)
-            return base.resample(tf)
+            base, stopped = _fetch_chunks(broker, instrument, fallback, start, end)
+            return base.resample(tf), stopped
 
     def _result(
         self,
@@ -336,6 +355,8 @@ class HistoryService:
         bars: list[dict[str, Any]],
         source: str,
         broker: str | None,
+        *,
+        chunk_stopped: bool,
     ) -> dict[str, Any]:
         expected = _expected_bars(tf, start, end)
         # Every source passes through here, so this is the only place the cap can
@@ -344,10 +365,24 @@ class HistoryService:
         # datalake reply is never chunked at all: truncating only inside the walk
         # left both over the cap. The newest bars are kept, because the newest-first
         # walk exists so the cap holds the recent end of the window a chart renders.
+        #
+        # ``truncated`` is the honest half of that sentence, and it needs both tests:
+        # ``chunk_stopped`` because a walk that stopped at the cap can still land
+        # *below* it once duplicate boundary timestamps are dropped — the raw walk hit
+        # the cap, so the window it covers is not the one asked for — and the length
+        # test because the sources that are never chunked can exceed the cap in one
+        # answer. A ``>=`` on the length alone would miss the first case, which is the
+        # under-report this key exists to remove. A reply that under-reports the cut is
+        # the same lie ``complete`` used to tell.
+        truncated = chunk_stopped or len(bars) > MAX_BARS
         if len(bars) > MAX_BARS:
             bars = bars[-MAX_BARS:]
         last_ms = bars[-1]["t"] if bars else None
         tolerance = 2 * _tf_millis(tf)
+        # ``complete`` is a right-edge test only: the newest bar reaches the requested
+        # end. It says nothing about the left edge or about a cap cut, which is why a
+        # 10-year ``1m`` reply that kept its newest 5000 bars is ``complete`` and
+        # ``truncated`` in the same breath.
         complete = bool(bars) and last_ms is not None and last_ms >= to_epoch_ms(end) - tolerance
         return {
             "instrument": str(instrument.instrument_id),
@@ -361,6 +396,7 @@ class HistoryService:
                 "requested": expected,
                 "returned": len(bars),
                 "complete": complete,
+                "truncated": truncated,
             },
             "degraded": source == "none",
             "cached": False,
@@ -377,7 +413,7 @@ def _fetch_chunks(
     tf: Timeframe,
     start: datetime,
     end: datetime,
-) -> HistoricalSeries:
+) -> tuple[HistoricalSeries, bool]:
     """Collect the newest ``MAX_BARS`` from a chunked window, inside the request window.
 
     Chunks are walked newest first: the forward walk had to ask for every chunk in
@@ -387,8 +423,14 @@ def _fetch_chunks(
     ones — and the ambient request budget (:mod:`tradex_gateway.budget`) bounds the
     walk in time as well, because a broker that answers slowly would otherwise hold
     its executor thread for the whole fan-out.
+
+    The second value is that stop: whether the walk ended on the cap rather than on the
+    window's oldest chunk. It cannot be read back out of the series, because the dedupe
+    below drops the chunks a broker returned twice at a boundary, so a walk that asked
+    for 5000 bars can hand back 4980 of them and still not cover the window.
     """
     candles: list[Candle] = []
+    stopped_at_cap = False
     step = timedelta(seconds=interval_seconds(tf))
     max_history_days = getattr(getattr(broker, "capabilities", None), "max_history_days", None)
     budget = current_budget()
@@ -414,17 +456,21 @@ def _fetch_chunks(
             if _candle_utc(candle) + step > lo and _candle_utc(candle) <= hi
         )
         if len(candles) >= MAX_BARS:
+            stopped_at_cap = True
             break
     unique: dict[datetime, Candle] = {}
     for candle in candles:
         unique[candle.timestamp] = candle
     ordered = [unique[key] for key in sorted(unique)]
-    return HistoricalSeries(
-        instrument=instrument,
-        timeframe=tf,
-        candles=ordered,
-        start=start,
-        end=end,
+    return (
+        HistoricalSeries(
+            instrument=instrument,
+            timeframe=tf,
+            candles=ordered,
+            start=start,
+            end=end,
+        ),
+        stopped_at_cap,
     )
 
 

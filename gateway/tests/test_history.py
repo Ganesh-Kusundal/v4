@@ -369,6 +369,198 @@ def test_a_ten_year_minute_request_is_capped_in_chunks_and_in_bars():
     assert result["coverage"]["complete"] is True
 
 
+def _doubled_history(
+    windows: list[tuple[datetime, datetime]],
+    unique_per_chunk: int,
+):
+    """Record each chunk window and answer it with every bar served twice.
+
+    A broker that hands the boundary bar back from both chunks it belongs to is what
+    makes the raw walk and the reply diverge: :func:`_fetch_chunks` counts the candles
+    it *collected* when it decides to stop and dedupes by timestamp afterwards, so a
+    walk can break on ``MAX_BARS`` and still ship half as many unique bars.
+    """
+
+    def history(instrument, tf, start, end):
+        windows.append((start, end))
+        step = timedelta(minutes=1)
+        candles = [
+            make_candle(instrument, end - step * (index + 1)) for index in range(unique_per_chunk)
+        ]
+        return HistoricalSeries(
+            instrument=instrument,
+            timeframe=tf,
+            candles=[bar for candle in candles for bar in (candle, candle)],
+            start=start,
+            end=end,
+        )
+
+    return history
+
+
+def test_a_capped_ten_year_minute_reply_reports_itself_truncated():
+    """A 10-year ``1m`` reply cut to ``MAX_BARS`` must say so on the wire.
+
+    ``coverage.complete`` is a right-edge test, so the reply that kept its newest 5000
+    bars of a 5.26M-bar window reads ``complete: true``. That is the lie Decision A
+    exists to remove; ``truncated`` is the honest half, and the kept range still has to
+    be the recent end a chart renders.
+    """
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    start = end - timedelta(days=3650)
+    windows: list[tuple[datetime, datetime]] = []
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=30)
+    upstox.history_impl = _dense_history(windows, MAX_BARS + 1000)
+    service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox)
+    result = service.history("IDX:NIFTY", "1m", start, end, broker="upstox")
+    coverage = result["coverage"]
+
+    assert coverage["truncated"] is True
+    assert coverage["returned"] == MAX_BARS == len(result["bars"])
+    assert coverage["complete"] is True
+    # ``bars[0]`` is the oldest bar that survived the cut: MAX_BARS minutes before the
+    # newest one, i.e. the recent end of the window, not a decade-old tail.
+    assert result["bars"][0]["t"] == int((end - timedelta(minutes=MAX_BARS)).timestamp() * 1000)
+
+
+def test_a_reply_that_fits_under_the_cap_reports_no_cut():
+    """Nothing dropped, nothing reported as dropped — on both halves of the test.
+
+    The first shape is a broker window the walk never reaches the cap on. The second is
+    a datalake reply of *exactly* ``MAX_BARS`` bars: the lake is never chunked, so its
+    verdict is the length alone, and a ``len(bars) >= MAX_BARS`` heuristic would call
+    an exact fill a cut.
+    """
+    end = datetime(2026, 11, 6, 9, 15, tzinfo=UTC)
+    windows: list[tuple[datetime, datetime]] = []
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=30)
+    upstox.history_impl = _dense_history(windows, MAX_BARS - 1000)
+    service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox)
+    result = service.history("IDX:NIFTY", "1m", end - timedelta(days=3), end, broker="upstox")
+    assert len(windows) == 1
+    assert result["coverage"]["returned"] == MAX_BARS - 1000
+    assert result["coverage"]["truncated"] is False
+
+    loader = FakeWindowLoader(
+        tuple(
+            make_candle(equity(), end - timedelta(minutes=MAX_BARS - index))
+            for index in range(MAX_BARS)
+        )
+    )
+    served = _service(loader, FakeBroker("dhan"), FakeBroker("upstox")).history(
+        "NSE:RELIANCE", "1m", end - timedelta(days=10), end
+    )
+    assert served["source"] == "datalake"
+    assert served["coverage"]["returned"] == MAX_BARS
+    assert served["coverage"]["truncated"] is False
+
+
+def test_a_datalake_reply_over_the_cap_reports_truncated():
+    """The source that is never chunked can only be caught by the length test.
+
+    ``chunk_stopped`` is false on the datalake path — the capped walk is the broker
+    fan-out — so without ``len(bars) > MAX_BARS`` a lake window of 10000 bars would
+    ship 5000 of them and report no cut.
+    """
+    end = datetime(2026, 11, 6, 9, 15, tzinfo=UTC)
+    loader = FakeWindowLoader(
+        tuple(
+            make_candle(equity(), end - timedelta(minutes=2 * MAX_BARS - index))
+            for index in range(2 * MAX_BARS)
+        )
+    )
+    service = _service(loader, FakeBroker("dhan"), FakeBroker("upstox"))
+    result = service.history("NSE:RELIANCE", "1m", end - timedelta(days=10), end)
+    assert result["source"] == "datalake"
+    assert result["coverage"]["returned"] == MAX_BARS
+    assert result["coverage"]["truncated"] is True
+
+
+def test_a_walk_stopped_at_the_cap_reports_truncated_below_it():
+    """The case the heuristic misses, and the reason the exact variant was chosen.
+
+    Every bar here is served twice, so the raw walk breaks on ``MAX_BARS`` while the
+    dedupe lands the reply at half the cap. ``returned`` says nothing was cut and
+    ``complete`` says the window is covered, yet the older 3646 days of the request
+    were never fetched: only the walk's own verdict can report that.
+    """
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    start = end - timedelta(days=3650)
+    windows: list[tuple[datetime, datetime]] = []
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=30)
+    upstox.history_impl = _doubled_history(windows, MAX_BARS // 2 + 100)
+    service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox)
+    result = service.history("IDX:NIFTY", "1m", start, end, broker="upstox")
+    coverage = result["coverage"]
+
+    # One chunk was enough to hit the cap, so the walk stopped with the window unfetched.
+    assert len(windows) == 1
+    assert coverage["returned"] == MAX_BARS // 2 + 100 < MAX_BARS
+    assert coverage["truncated"] is True
+
+
+def test_a_cached_replay_keeps_the_truncated_flag():
+    """Truncation must not depend on whether this reply came from the cache.
+
+    ``history`` answers a hit with ``{**cached, "cached": True}``, so the key has to
+    ride along in the stored payload rather than be recomputed on the load path.
+    """
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    start = end - timedelta(days=3650)
+    windows: list[tuple[datetime, datetime]] = []
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=30)
+    upstox.history_impl = _dense_history(windows, MAX_BARS + 1000)
+    service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox)
+
+    first = service.history("IDX:NIFTY", "1m", start, end, broker="upstox")
+    second = service.history("IDX:NIFTY", "1m", start, end, broker="upstox")
+    assert second["cached"] is True
+    assert first["coverage"]["truncated"] is True
+    assert second["coverage"] == first["coverage"]
+    assert second["coverage"]["returned"] == MAX_BARS
+    assert sum(1 for call in upstox.calls if call[0] == "history") == 1
+
+
+def test_the_resample_leg_keeps_the_cap_verdict():
+    """The pair survives both legs of :meth:`HistoryService._broker_series`.
+
+    The ``except ValueError`` there exists so a broker that rejects a timeframe falls
+    back to resampling, and ``HistoricalSeries`` iterates its candles — so an unpack
+    added inside that ``try`` is either swallowed into a silent wrong-timeframe answer
+    or folds into two ``Candle`` objects. The shape of the pair is pinned here instead,
+    on the direct leg and on the ``_RESAMPLE_FROM`` leg.
+    """
+    end = datetime(2026, 11, 6, 9, 15, tzinfo=UTC)
+    start = end - timedelta(days=4)
+    windows: list[tuple[datetime, datetime]] = []
+    dense = _dense_history(windows, MAX_BARS + 100)
+
+    def history(instrument, tf, window_start, window_end):
+        if tf is Timeframe.M30:
+            raise ValueError("unsupported timeframe")
+        return dense(instrument, tf, window_start, window_end)
+
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=90)
+    upstox.history_impl = history
+    service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox)
+
+    direct, direct_stopped = service._broker_series(
+        upstox, equity(), Timeframe.M15, start, end
+    )
+    resampled, resampled_stopped = service._broker_series(
+        upstox, equity(), Timeframe.M30, start, end
+    )
+    assert direct_stopped is True
+    assert resampled_stopped is True
+    assert direct.timeframe is Timeframe.M15
+    assert resampled.timeframe is Timeframe.M30
+
+
 def test_a_slow_chunk_walk_refuses_with_the_typed_budget_error():
     """A broker that spends the window mid-fan-out is refused with a typed 429.
 
@@ -650,5 +842,5 @@ def test_fetch_chunks_tolerates_naive_candle_timestamp():
         start=ws,
         end=we,
     )
-    series = _fetch_chunks(broker, equity(), Timeframe.M1, start, end)
+    series, _stopped = _fetch_chunks(broker, equity(), Timeframe.M1, start, end)
     assert len(series.candles) == 1
