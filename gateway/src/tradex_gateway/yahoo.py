@@ -43,6 +43,7 @@ from tradex_gateway.budget import (
 )
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.config import _as_bool, _as_positive_int
+from tradex_gateway.history import MAX_BARS
 
 # Process-wide: one Yahoo per process, whichever service asks.
 _CACHE = TTLCache(maxsize=4096)
@@ -53,7 +54,6 @@ EXCHANGE = "YH"
 CAPABILITIES = ("quotes", "history", "news")
 BUDGET_CATEGORY = "chart"
 DEFAULT_BASE_URL = "https://query1.finance.yahoo.com"
-MAX_BARS = 5000
 QUOTE_TTL_SECONDS = 60.0
 HISTORY_TTL_SECONDS = 600.0
 NEWS_TTL_SECONDS = 120.0

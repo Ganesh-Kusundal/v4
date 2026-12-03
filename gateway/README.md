@@ -89,6 +89,9 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   and capped at 5000 bars; the bar shape matches the broker path exactly. The ten-year
   window is enforced by the history service for every source: a wider request is
   clipped to the newest ten years and `coverage.from` reports the window served.
+  The 5000-bar cap is enforced at the same place, so a datalake or broker reply is
+  bounded too, and the chunk walk opens at the newest window so the bars a cap keeps
+  are the recent end of the request rather than a decade-old tail.
 - `GET /v1/news?instruments=YH:<symbol>[,...]` answers from Yahoo's news search
   (one call per symbol) as `{"items": [...], "broker": "yahoo"}`. Items carry the
   broker news fields — `id`, `heading`, `article_link`, `publisher`, `published_time`

@@ -2,26 +2,45 @@ from __future__ import annotations
 
 import dataclasses
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from gateway_support import FakeBroker, FakeWindowLoader, equity, gateway_config, make_candle
+from gateway_support import (
+    FakeBroker,
+    FakeClock,
+    FakeWindowLoader,
+    equity,
+    gateway_config,
+    make_candle,
+)
 from tradex_domain import Timeframe
 from tradex_domain.market import HistoricalSeries
 from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.budget import REQUEST_BUDGET_SECONDS, request_budget
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.history import HistoryService
+from tradex_gateway.errors import BudgetExhausted, GatewayError
+from tradex_gateway.history import MAX_BARS, HistoryService
 from tradex_gateway.router import MarketDataRouter
 
 
 def _service(
-    loader: FakeWindowLoader, *brokers: FakeBroker, executor: object | None = None
+    loader: FakeWindowLoader,
+    *brokers: FakeBroker,
+    executor: object | None = None,
+    clock: Callable[[], float] | None = None,
 ) -> HistoryService:
     runtimes = {broker.name: BrokerRuntime(broker.name, broker) for broker in brokers}
     directory = InstrumentDirectory(runtimes)
     router = MarketDataRouter(gateway_config(), runtimes)
-    return HistoryService(directory, router, window_loader=loader, executor=executor)
+    return HistoryService(
+        directory,
+        router,
+        window_loader=loader,
+        executor=executor,
+        clock=time.monotonic if clock is None else clock,
+    )
 
 
 def test_datalake_hit_serves_without_broker():
@@ -198,9 +217,13 @@ def test_upstox_still_chunks_at_its_30_day_cap():
     upstox.history_impl = _recording_history(windows)
     service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox)
     service.history("IDX:NIFTY", "1m", start, end, broker="upstox")
+    # Order is the newest-first walk (see the 10-year cap tests); the split is the
+    # declared cap either way, so compare the windows themselves.
     assert len(windows) == 2
-    assert windows[0] == (start, start + timedelta(days=30))
-    assert windows[1] == (start + timedelta(days=30), end)
+    assert sorted(windows) == [
+        (start, start + timedelta(days=30)),
+        (start + timedelta(days=30), end),
+    ]
 
 
 def test_a_non_default_cap_reaches_the_window_split_through_the_capability():
@@ -218,7 +241,7 @@ def test_a_non_default_cap_reaches_the_window_split_through_the_capability():
     dhan.history_impl = _recording_history(windows)
     service = _service(FakeWindowLoader(()), dhan, FakeBroker("upstox"))
     service.history("IDX:NIFTY", "1m", start, end, broker="dhan")
-    assert windows == [
+    assert sorted(windows) == [
         (start, start + timedelta(days=45)),
         (start + timedelta(days=45), start + timedelta(days=90)),
         (start + timedelta(days=90), end),
@@ -274,6 +297,176 @@ def test_a_clipped_window_shares_one_cache_entry():
         "IDX:NIFTY", "1d", end - timedelta(days=12 * 365), end, source="broker", broker="dhan"
     )
     assert len(windows) == 1
+
+
+def _dense_history(
+    windows: list[tuple[datetime, datetime]],
+    bars_per_chunk: int,
+    clock: FakeClock | None = None,
+    seconds_per_chunk: float = 0.0,
+):
+    """Record each chunk window and answer it with a dense minute-bar run.
+
+    Unlike :func:`_recording_history` this answers bars rather than an empty series,
+    because a cap that only stops the loop *between* chunks is invisible to an empty
+    source: the overshoot has to be inside one chunk to show up in the reply.
+    """
+
+    def history(instrument, tf, start, end):
+        windows.append((start, end))
+        if clock is not None:
+            clock.advance(seconds_per_chunk)
+        step = timedelta(minutes=1)
+        return HistoricalSeries(
+            instrument=instrument,
+            timeframe=tf,
+            candles=[
+                make_candle(instrument, end - step * (index + 1))
+                for index in range(bars_per_chunk)
+            ],
+            start=start,
+            end=end,
+        )
+
+    return history
+
+
+def test_a_ten_year_minute_request_is_capped_in_chunks_and_in_bars():
+    """A legal 10-year ``1m`` request costs one chunk and ships at most ``MAX_BARS``.
+
+    Two separate runaway, both reachable from ``GET /v1/history/{id}?timeframe=1m``
+    and ``POST /v1/history/batch``:
+
+    * the forward chunk walk asked for every one of the 122 windows a 10-year ``1m``
+      range splits into on a 30-day adapter before it could truncate, and
+    * the ``>= MAX_BARS`` check sat *after* a whole chunk, so the reply carried that
+      chunk in full — one Upstox 30-day ``1m`` chunk is ~11k bars, more than twice
+      the cap, and a datalake or broker reply never passed a cap at all.
+
+    The walk now goes newest first and :meth:`HistoryService._result` truncates, so
+    the reply is the recent end of the window in exactly ``MAX_BARS`` bars.
+    """
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    start = end - timedelta(days=3650)
+    windows: list[tuple[datetime, datetime]] = []
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=30)
+    upstox.history_impl = _dense_history(windows, MAX_BARS + 1000)
+    service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox)
+    result = service.history("IDX:NIFTY", "1m", start, end, broker="upstox")
+
+    # A single chunk already overshoots the cap, so the walk stops after one call:
+    # 1 where the forward walk needed all 122 windows in the clipped range.
+    assert len(windows) == 1
+    # And the chunk it asked for is the newest end of the window, not the decade-ago
+    # start a forward walk would have opened with.
+    assert windows[0][1] == end
+    assert len(result["bars"]) <= 5000
+    assert len(result["bars"]) == MAX_BARS
+    assert result["coverage"]["returned"] == len(result["bars"])
+    # The kept bars are the recent ones a chart renders, so the reply still covers
+    # the end of the window (a forward walk plus truncation would not).
+    assert result["coverage"]["complete"] is True
+
+
+def test_a_slow_chunk_walk_refuses_with_the_typed_budget_error():
+    """A broker that spends the window mid-fan-out is refused with a typed 429.
+
+    The walk raised ``tradex_domain.errors.BudgetExhaustedError``, an ``SDKError``
+    rather than a ``GatewayError``: ``batch()``'s ``except GatewayError`` could not
+    see it, so the refused instrument fell into the ``except Exception`` branch and
+    was reported as ``internal_error`` with ``retry_after: null`` instead of a
+    retryable ``budget_exhausted``.
+    """
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    start = end - timedelta(days=3650)
+    clock = FakeClock()
+    windows: list[tuple[datetime, datetime]] = []
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=30)
+    # Below the cap, so the walk keeps going and the budget is what stops it.
+    upstox.history_impl = _dense_history(
+        windows, 60, clock=clock, seconds_per_chunk=REQUEST_BUDGET_SECONDS / 2
+    )
+    service = _service(FakeWindowLoader(()), FakeBroker("dhan"), upstox, clock=clock)
+    with pytest.raises(BudgetExhausted) as excinfo:
+        service.history("IDX:NIFTY", "1m", start, end, broker="upstox")
+    assert excinfo.value.status == 429
+    assert excinfo.value.retry_after == REQUEST_BUDGET_SECONDS
+    # It stopped on the deadline, not by walking out the fan-out.
+    assert len(windows) < 122
+
+
+def test_batch_reports_a_spent_budget_per_item_and_still_serves_the_rest():
+    """One instrument out of time must not become ``internal_error``, nor sink the batch."""
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    start = end - timedelta(days=3650)
+    clock = FakeClock()
+    slow_windows: list[tuple[datetime, datetime]] = []
+    fast_windows: list[tuple[datetime, datetime]] = []
+    slow = FakeBroker("upstox")
+    slow.capabilities = dataclasses.replace(slow.capabilities, max_history_days=30)
+    slow.history_impl = _dense_history(
+        slow_windows, 60, clock=clock, seconds_per_chunk=REQUEST_BUDGET_SECONDS / 2
+    )
+    fast = FakeBroker("dhan")
+    fast.history_impl = _dense_history(fast_windows, 60)
+    service = _service(FakeWindowLoader(()), slow, fast, clock=clock)
+    results = service.batch(
+        [
+            {
+                "instrument_id": "IDX:NIFTY",
+                "timeframe": "1m",
+                "broker": "upstox",
+                "from_": start.isoformat(),
+                "to": end.isoformat(),
+            },
+            {
+                # A one-day window: cheap enough to answer after the first item
+                # spent the shared fake clock, which is the point — a refused
+                # instrument must not take the served one down with it.
+                "instrument_id": "IDX:NIFTY",
+                "timeframe": "1m",
+                "broker": "dhan",
+                "from_": (end - timedelta(days=1)).isoformat(),
+                "to": end.isoformat(),
+            },
+        ]
+    )
+    refused = results[0]["error"]
+    assert refused["code"] == "budget_exhausted"
+    assert refused["retryable"] is True
+    assert refused["retry_after"] == REQUEST_BUDGET_SECONDS
+    assert results[1]["bars"]
+    assert len(slow_windows) < 122
+
+
+def test_the_chunk_walk_refuses_with_a_gateway_error_not_an_sdk_error():
+    """The budget raise is typed where it is made, not only where it happens to pass.
+
+    The walk raised ``tradex_domain.errors.BudgetExhaustedError`` (an ``SDKError``)
+    and relied on ``MarketDataRouter.call`` translating it, which is the only reason
+    the route answered 429 at all. ``_fetch_chunks`` is a module function with callers
+    outside the router, and for those the same raise is an unmapped 500 with no
+    ``retry_after`` — or ``internal_error`` in a batch envelope.
+    """
+    from tradex_gateway.history import _fetch_chunks
+
+    end = datetime(2026, 1, 1, tzinfo=UTC)
+    clock = FakeClock()
+    windows: list[tuple[datetime, datetime]] = []
+    upstox = FakeBroker("upstox")
+    upstox.capabilities = dataclasses.replace(upstox.capabilities, max_history_days=30)
+    upstox.history_impl = _dense_history(
+        windows, 60, clock=clock, seconds_per_chunk=REQUEST_BUDGET_SECONDS
+    )
+    with request_budget(REQUEST_BUDGET_SECONDS, clock):
+        with pytest.raises(GatewayError) as excinfo:
+            _fetch_chunks(upstox, equity(), Timeframe.M1, end - timedelta(days=3650), end)
+    assert isinstance(excinfo.value, BudgetExhausted)
+    assert excinfo.value.status == 429
+    assert excinfo.value.retry_after == REQUEST_BUDGET_SECONDS
+    assert len(windows) < 122
 
 
 class _Completed:

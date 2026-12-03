@@ -122,13 +122,18 @@ class MarketDataRouter:
             attempted = True
             try:
                 result = fn(runtime.broker)
-            except BudgetExhaustedError as exc:
-                # Nothing reached this broker, so there is nothing to bench.
+            except (BudgetExhaustedError, BudgetExhausted) as exc:
+                # Nothing reached this broker, so there is nothing to bench. The
+                # gateway-typed refusal is listed beside the SDK one because the
+                # catch-all below would cool the runtime down for a generic 5 s and
+                # answer 503 for a budget the gateway itself declared spent.
                 last = exc
-                if budget_retry_after is None:
-                    budget_retry_after = exc.retry_after
-                else:
-                    budget_retry_after = min(budget_retry_after, exc.retry_after)
+                if exc.retry_after is not None:
+                    budget_retry_after = (
+                        exc.retry_after
+                        if budget_retry_after is None
+                        else min(budget_retry_after, exc.retry_after)
+                    )
                 continue
             except (
                 ValueError,
@@ -158,7 +163,7 @@ class MarketDataRouter:
             raise NoHealthyBroker(
                 f"all {capability} brokers are cooling down", retry_after=retry_after
             )
-        if isinstance(last, BudgetExhaustedError):
+        if isinstance(last, (BudgetExhaustedError, BudgetExhausted)):
             waits = [wait for wait in (retry_after, budget_retry_after) if wait is not None]
             raise BudgetExhausted(
                 f"the local request budget for every {capability} broker is spent",

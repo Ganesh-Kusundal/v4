@@ -17,21 +17,35 @@ from tradex_domain.timeframe import TIMEFRAMES, interval_seconds
 from tradex_domain.timezones import IST_ZONE
 from tradex_market_data.window_loader import MarketSource, MarketWindowLoader
 
+from tradex_gateway.budget import REQUEST_BUDGET_SECONDS, current_budget, request_budget
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.errors import BadRequest, BrokerUnavailable, GatewayError, UnsupportedTimeframe
+from tradex_gateway.errors import (
+    BadRequest,
+    BrokerUnavailable,
+    BudgetExhausted,
+    GatewayError,
+    UnsupportedTimeframe,
+)
 from tradex_gateway.router import MarketDataRouter
 
 SOURCE_TTL_SECONDS = 600.0
 
 #: The longest window one history request may span, in days (ten years). It is
-#: enforced here, before the chunk fan-out, for every source: the adapter splits
-#: whatever it is given at its own cap (Dhan 90 days, Upstox 30 intraday, 3650
-#: daily), so an over-wide request used to fan into a dozen-plus upstream calls
-#: and return an unbounded payload. Ten years of daily bars is under the
-#: 5000-bar response cap the Yahoo source declares, which is what keeps a
-#: multi-decade ``YH:`` request to a single chart call.
+#: clipped in :meth:`HistoryService.history`, before the cache key and before the
+#: chunk fan-out, for every source. What that bound does *not* do is limit the
+#: reply: ten years of ``1m`` is 122 Upstox chunks (its declared cap is 30 days)
+#: and hundreds of thousands of bars, so the window bound alone only stops
+#: multi-decade requests. ``MAX_BARS`` below is the bound that stops a payload.
 MAX_WINDOW_DAYS = 3650
+
+#: Bars one history reply may carry, for every source. The bound used to live only
+#: in the Yahoo adapter's own slice, so a broker or datalake source had none at all
+#: and the service shipped whatever the fan-out collected. It is applied in
+#: :meth:`HistoryService._result` — which every source passes through — and the chunk
+#: walk goes *newest first* so the bars a cap keeps are the recent ones a chart
+#: wants rather than a decade-old tail.
+MAX_BARS = 5000
 
 _RESAMPLE_FROM: dict[Timeframe, Timeframe] = {
     Timeframe.M30: Timeframe.M15,
@@ -129,16 +143,19 @@ class HistoryService:
             cached = self._cache.get(key, now)
             if cached is not None:
                 return {**cached, "cached": True}
-            result = self._load(
-                instrument,
-                tf,
-                start_utc,
-                end_utc,
-                source=source,
-                broker=broker,
-                fill_gaps=fill_gaps,
-                external=resolved.source,
-            )
+            with request_budget(REQUEST_BUDGET_SECONDS, self._clock):
+                # The window the transport loop honours, so a broker that answers a
+                # chunk in a second cannot hold this thread for the whole fan-out.
+                result = self._load(
+                    instrument,
+                    tf,
+                    start_utc,
+                    end_utc,
+                    source=source,
+                    broker=broker,
+                    fill_gaps=fill_gaps,
+                    external=resolved.source,
+                )
             if resolved.source is not None:
                 # An external source keeps daily history for ten minutes, no
                 # matter how old the window is.
@@ -321,6 +338,14 @@ class HistoryService:
         broker: str | None,
     ) -> dict[str, Any]:
         expected = _expected_bars(tf, start, end)
+        # Every source passes through here, so this is the only place the cap can
+        # actually bound the reply. The chunk walk stops at the cap *between*
+        # chunks, but one Upstox 30-day ``1m`` chunk is ~11k bars on its own, and a
+        # datalake reply is never chunked at all: truncating only inside the walk
+        # left both over the cap. The newest bars are kept, because the newest-first
+        # walk exists so the cap holds the recent end of the window a chart renders.
+        if len(bars) > MAX_BARS:
+            bars = bars[-MAX_BARS:]
         last_ms = bars[-1]["t"] if bars else None
         tolerance = 2 * _tf_millis(tf)
         complete = bool(bars) and last_ms is not None and last_ms >= to_epoch_ms(end) - tolerance
@@ -353,10 +378,31 @@ def _fetch_chunks(
     start: datetime,
     end: datetime,
 ) -> HistoricalSeries:
+    """Collect the newest ``MAX_BARS`` from a chunked window, inside the request window.
+
+    Chunks are walked newest first: the forward walk had to ask for every chunk in
+    the window before it could truncate, so a legal 10-year ``1m`` request cost 122
+    Upstox calls and returned a decade of data no chart renders. Stopping at the
+    response cap keeps the same request to ``MAX_BARS`` worth of chunks — the recent
+    ones — and the ambient request budget (:mod:`tradex_gateway.budget`) bounds the
+    walk in time as well, because a broker that answers slowly would otherwise hold
+    its executor thread for the whole fan-out.
+    """
     candles: list[Candle] = []
     step = timedelta(seconds=interval_seconds(tf))
     max_history_days = getattr(getattr(broker, "capabilities", None), "max_history_days", None)
-    for window_start, window_end in _windows(tf, start, end, max_history_days):
+    budget = current_budget()
+    windows = _windows(tf, start, end, max_history_days)
+    for window_start, window_end in reversed(windows):
+        if budget is not None and budget.spent():
+            # The gateway's own typed refusal, not ``tradex_domain``'s SDK error:
+            # the request budget is a gateway concept, and an SDK-typed raise is
+            # only answerable because ``MarketDataRouter.call`` happens to translate
+            # it. Raised anywhere else it would reach a route as an unmapped 500 or
+            # land in ``batch``'s ``except Exception`` as ``internal_error``.
+            raise BudgetExhausted(
+                "history request window spent", retry_after=budget.retry_after
+            )
         series = broker.history(instrument, tf, window_start, window_end)
         # Brokers widen an intraday request to the whole day; keep only bars
         # that overlap the requested window. A bar is included when its span
@@ -367,6 +413,8 @@ def _fetch_chunks(
             for candle in series.candles
             if _candle_utc(candle) + step > lo and _candle_utc(candle) <= hi
         )
+        if len(candles) >= MAX_BARS:
+            break
     unique: dict[datetime, Candle] = {}
     for candle in candles:
         unique[candle.timestamp] = candle
