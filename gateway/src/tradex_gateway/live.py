@@ -270,6 +270,11 @@ class LiveHub:
         resolved: dict[str, Instrument] = {}
         for raw in instrument_ids:
             try:
+                # ``capability="live"`` is the whole ``YH:`` guard on this path: the WS
+                # surface has no ``broker=`` pin, so ``route()``/``refuse_exclusive()``
+                # never run and the refusal comes from Yahoo not declaring "live" in
+                # ``yahoo.CAPABILITIES``. Pinned by
+                # ``test_yahoo.py::test_the_live_capability_tuple_is_what_refuses_yh``.
                 item = self._directory.resolve(raw, capability="live")
             except Exception as exc:  # noqa: BLE001 - one bad ID must not fail the rest
                 errors[raw] = str(exc)

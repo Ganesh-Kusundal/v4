@@ -1207,6 +1207,20 @@ def test_a_yh_id_over_the_live_hub_is_rejected_without_touching_a_broker():
     assert http.calls == []
 
 
+def test_the_live_capability_tuple_is_what_refuses_yh():
+    """The WS refusal above is this tuple's doing, so the tuple is the contract.
+
+    ``LiveHub.subscribe`` resolves with ``capability="live"`` and the stream surface
+    carries no ``broker=`` pin, so neither ``route()`` nor ``refuse_exclusive()`` runs:
+    the only thing keeping a ``YH:`` id out of the fan-out is that Yahoo does not
+    declare "live". Adding the word opens both directions — a broker's instrument to
+    Yahoo's transport, and a ``YH:`` id into the feed a broker is asked to stream — so
+    it is refused here by name rather than left as one word in a tuple.
+    """
+    assert "live" not in yahoo_module.CAPABILITIES
+    assert YahooBroker.capabilities == yahoo_module.CAPABILITIES
+
+
 # ------------------------------------------------------------------ disabled
 
 

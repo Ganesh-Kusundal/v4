@@ -282,7 +282,13 @@ class InstrumentDirectory:
         today = to_ist_naive(datetime.now(UTC)).date()
         best: date | None = None
         for runtime in self._runtimes.values():
-            if not runtime.available:
+            # ``exclusive`` is load-bearing, not decoration: an external source has no
+            # options, and the only reason a Yahoo runtime used to be unable to corrupt
+            # this answer was that ``BrokerRuntime.search`` swallows every exception the
+            # adapter raises for an unsupported lookup. A source that ever grows a real
+            # symbol ``search`` would feed candidate expiries through the
+            # underlying-name comparison below and decide which chain a broker answers.
+            if not runtime.available or runtime.exclusive:
                 continue
             for instrument in runtime.search(underlying.symbol):
                 if not isinstance(instrument, Option):
