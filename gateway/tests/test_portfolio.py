@@ -301,9 +301,12 @@ def test_a_quote_batch_that_raises_costs_the_price_and_nothing_else():
     The empty batch above covers "no quote to be had"; this covers the call blowing
     up. One broker with no failover peer is the shape that actually reaches
     ``_apply_prices``' guard - with a second configured broker the router simply
-    fails over and the guard is never exercised. The row goes out unpriced, the
-    route stays 200, and the provider URL the broker put in the message stays out
-    of the body.
+    fails over and the guard is never exercised. The row goes out unpriced and the
+    route stays 200. The two host assertions below are the router's contract, not
+    this layer's: ``MarketDataRouter.call`` replaces broker text with its own
+    ``NoHealthyBroker`` before ``_apply_prices`` sees it, so they would pass whatever
+    the guard did with the message. The guard's own hygiene is pinned by
+    :func:`test_a_quote_failure_the_portfolio_layer_is_last_to_clean_leaks_nowhere`.
     """
     dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
 
@@ -326,6 +329,46 @@ def test_a_quote_batch_that_raises_costs_the_price_and_nothing_else():
     assert row["quantity"] == 10  # the row itself survives, only its price is missing
     assert "broker.example" not in response.text
     assert "segments=RELIANCE" not in response.text
+
+
+def test_a_quote_failure_the_portfolio_layer_is_last_to_clean_leaks_nowhere(caplog, monkeypatch):
+    """The guard's own text, not the router's sanitised one.
+
+    The test above raises the broker's ``RateLimitError`` from the adapter, but the
+    router replaces broker text with its canonical ``NoHealthyBroker`` before
+    ``_apply_prices`` sees it, so asserting the provider host away there proves the
+    router worked, not the guard. Patching ``QuoteService.quotes`` itself is the only
+    shape where this layer is the last line of defence: the raw broker message lands
+    in its ``except``, and ``type(exc).__name__`` is the single thing keeping the token
+    off the body and the log.
+    """
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+
+    def leaky_quotes(
+        self: QuoteService, instrument_ids: list[str], broker: str | None = None
+    ) -> dict[str, Any]:
+        raise RuntimeError(
+            "401 token=Faketok-not-a-real-credential-000000 at https://api.broker.example/x"
+        )
+
+    monkeypatch.setattr(QuoteService, "quotes", leaky_quotes)
+    app = _app({"dhan": BrokerRuntime("dhan", dhan)}, brokers=("dhan",), primary_quotes="dhan")
+    with TestClient(app, raise_server_exceptions=False) as client, caplog.at_level(
+        logging.WARNING, logger="tradex_gateway.portfolio"
+    ):
+        response = client.get("/v1/portfolio")
+    assert response.status_code == 200, response.text
+    row = _entry(response.json(), "dhan")["holdings"][0]
+    assert row["quantity"] == 10 and row["priced"] is False
+    assert row["ltp"] is None
+    # Asserted before the record text: a revert has to fail on the leak itself.
+    assert "api.broker.example" not in response.text
+    assert "Faketok-not-a-real-credential-000000" not in response.text
+    assert "api.broker.example" not in caplog.text
+    assert "Faketok-not-a-real-credential-000000" not in caplog.text
+    assert [r.getMessage() for r in caplog.records if "portfolio quotes" in r.getMessage()] == [
+        "portfolio quotes failed for dhan: RuntimeError"
+    ]
 
 
 def test_a_zero_average_price_is_not_reported_as_profit():
