@@ -175,10 +175,11 @@ That whole fan-out happens once per 15 s window, not once per request.
   plain equity: no caller has to parse an instrument id to tell two strikes apart.
   Zero-quantity rows are dropped, shorts are kept (negative quantity).
   `ltp` is the gateway quote, and that is the live path: no adapter marks a
-  position, so every row asks for a price. A row that does carry a broker mark is
-  priced from it and is left out of the batch — supported, not expected. With no
-  price available `ltp`, `market_value`,
-  `unrealized_pnl` and `pnl_pct` are null and `priced` is `false`.
+  position, so every row that carries a gateway id asks for a price — an unmappable
+  one, with `instrument` null, never asks and never prices. A row that does carry a
+  broker mark is priced from it and is left out of the batch — supported, not
+  expected. With no price available `ltp`, `market_value`, `unrealized_pnl` and
+  `pnl_pct` are null and `priced` is `false`.
   `market_value = quantity × ltp`, `unrealized_pnl = (ltp − avg_price) × quantity`,
   `pnl_pct = unrealized_pnl ÷ |avg_price × quantity| × 100` (null when the
   average is zero or missing).
