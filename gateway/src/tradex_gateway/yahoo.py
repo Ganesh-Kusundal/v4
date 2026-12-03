@@ -36,6 +36,11 @@ from tradex_domain.rate_limiting import (
 from tradex_domain.value_objects import InstrumentId, Price, Quantity
 
 from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.budget import (
+    REQUEST_BUDGET_SECONDS,
+    current_budget,
+    request_budget,
+)
 from tradex_gateway.cache import SingleFlight, TTLCache
 from tradex_gateway.config import _as_bool, _as_positive_int
 
@@ -54,15 +59,13 @@ HISTORY_TTL_SECONDS = 600.0
 NEWS_TTL_SECONDS = 120.0
 DEFAULT_NEWS_COUNT = 10
 MAX_NEWS_COUNT = 20
+#: Seconds one upstream attempt may spend on a single socket operation (connect or
+#: read). The request budget bounds how many attempts a request opens; this is what one
+#: attempt already under way can still cost, so a reply that drips bytes one read at a
+#: time is the residual the budget cannot reach.
+SOCKET_TIMEOUT_SECONDS = 10.0
 UNAVAILABLE_RETRY_AFTER = 30.0
 RATE_LIMIT_RETRY_AFTER = 60.0
-#: Seconds one news request may spend on upstream calls. The route runs it inside
-#: a ``request_timeout`` (30 s) wait on the shared request pool, and one search
-#: can take its full 10 s socket timeout, so the loop has to stop early enough to
-#: answer with the failure it can explain (429) rather than a timed-out worker
-#: that keeps running after the caller is gone. A refused symbol is not an
-#: outage: whatever was fetched stays in the 120 s news cache for the retry.
-NEWS_BUDGET_SECONDS = 15.0
 #: Plausible bounds for a news publish stamp, in epoch milliseconds. Yahoo documents
 #: ``providerPublishTime`` as seconds but serves milliseconds too, so the scale is
 #: inferred from the size of the value: at or above a year-5138 stamp it can only be
@@ -103,7 +106,7 @@ class YahooConfig:
 def _urllib_transport(url: str, headers: Mapping[str, str]) -> tuple[int, bytes, dict[str, str]]:
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     try:
-        with urllib.request.urlopen(request, timeout=10.0) as reply:
+        with urllib.request.urlopen(request, timeout=SOCKET_TIMEOUT_SECONDS) as reply:
             return reply.status, reply.read(), dict(reply.headers.items())
     except urllib.error.HTTPError as exc:
         body = exc.read()
@@ -503,19 +506,20 @@ class YahooBroker:
 
         Yahoo has no multi-symbol news search, so one call is made per symbol
         and every article is tagged with the instrument it was asked for. The
-        fan-out is bounded by :data:`NEWS_BUDGET_SECONDS`: ``MAX_INSTRUMENTS``
-        symbols at a second each would outlast the caller's deadline and hold a
-        shared request-pool worker long after it answered.
+        fan-out runs inside a request budget (see
+        :mod:`tradex_gateway.budget`): ``MAX_INSTRUMENTS`` symbols at a second
+        each would outlast the caller's deadline and hold a shared request-pool
+        worker long after it answered.
         """
         count = _news_count(page_size)
-        deadline = self._clock() + NEWS_BUDGET_SECONDS
-        rows: list[dict[str, Any]] = []
-        for instrument in instruments or ():
-            for row in self._news(self._symbol(instrument), count, deadline):
-                rows.append({**row, "instrument_id": instrument.instrument_id})
+        with request_budget(REQUEST_BUDGET_SECONDS, self._clock):
+            rows: list[dict[str, Any]] = []
+            for instrument in instruments or ():
+                for row in self._news(self._symbol(instrument), count):
+                    rows.append({**row, "instrument_id": instrument.instrument_id})
         return rows
 
-    def _news(self, symbol: str, count: int, deadline: float) -> list[dict[str, Any]]:
+    def _news(self, symbol: str, count: int) -> list[dict[str, Any]]:
         key = f"{self._config.base_url}|news|{symbol}|{count}"
         cached = _CACHE.get(key, self._clock())
         if cached is not None:
@@ -524,12 +528,6 @@ class YahooBroker:
             cached = _CACHE.get(key, self._clock())
             if cached is not None:
                 return cast(list[dict[str, Any]], cached)
-            # Checked here, after the cache lookups: a symbol already fetched is
-            # free, so the budget must not refuse work that costs no call.
-            if self._clock() >= deadline:
-                raise BudgetExhaustedError(
-                    "yahoo news window spent", retry_after=NEWS_BUDGET_SECONDS
-                )
             rows = self._fetch(
                 lambda base: search_url(base, symbol, news_count=count),
                 parse=_news_items,
@@ -554,9 +552,21 @@ class YahooBroker:
 
         *parse* runs inside the same try, so a reply a host cannot read well
         moves to the second host instead of ending the request.
+
+        The request budget is checked before *each* host, not once per symbol: an
+        attempt that already spent its socket timeout is not worth a second one
+        after the caller's deadline passed. A budget spent this way is a local
+        refusal, so it raises ``BudgetExhaustedError`` rather than the outage
+        *outcome* -- an upstream that is merely slow must not be benched for the
+        request that outran it.
         """
         outcome: Exception | None = None
+        budget = current_budget()
         for base in (self._config.base_url, self._config.fallback_base_url):
+            if budget is not None and budget.spent():
+                raise BudgetExhaustedError(
+                    "yahoo request window spent", retry_after=budget.retry_after
+                )
             self._acquire()
             try:
                 _, body, _ = _request(self._transport, build_url(base), not_found=not_found)

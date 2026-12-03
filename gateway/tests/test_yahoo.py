@@ -17,6 +17,7 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.errors import InstrumentNotFoundError
 from tradex_domain.rate_limiting import clear_registered_limiters
 from tradex_domain.value_objects import InstrumentId
+from tradex_gateway import budget
 from tradex_gateway import yahoo as yahoo_module
 from tradex_gateway.app import create_app
 from tradex_gateway.brokers import BrokerRuntime
@@ -1438,10 +1439,44 @@ def test_a_slow_news_fan_out_stops_at_its_budget_and_benches_nothing():
     with pytest.raises(BudgetExhausted) as excinfo:
         wired.news.news(["YH:AAPL", "YH:MSFT", "YH:GOOG", "YH:NVDA", "YH:TSLA"])
     assert excinfo.value.status == 429  # a spent local window, not an outage
-    assert excinfo.value.retry_after == yahoo_module.NEWS_BUDGET_SECONDS
+    assert excinfo.value.retry_after == budget.REQUEST_BUDGET_SECONDS
     assert len(http.calls) == 3  # stopped at the bound instead of fetching all five
-    assert clock.now - started <= yahoo_module.NEWS_BUDGET_SECONDS + 6.0
+    assert clock.now - started <= budget.REQUEST_BUDGET_SECONDS + 6.0
     assert wired.runtime.health.available("news", clock.now)  # nothing was benched
+
+
+def test_a_spent_news_budget_never_opens_a_second_host():
+    """The budget bounds the transport loop, not only the loop between symbols.
+
+    ``_news`` refused the next *symbol* once the window was spent, but ``_fetch``
+    then tried query1 and query2 with no check of its own, each with the 10 s
+    socket timeout -- so the last symbol the window permitted could still add two
+    timeouts (~35 s of a request-pool worker) after the caller had been answered
+    503. Here every host times out: the request must stop after the one attempt
+    the budget still allowed, and it must read as a spent window, not as a Yahoo
+    outage. Reverting the check in ``_fetch`` makes this fail three ways: a fourth
+    call (query2 for the third symbol), 24 s elapsed instead of 18 s, and
+    ``NoHealthyBroker`` (503, with Yahoo benched) instead of ``BudgetExhausted``.
+    """
+    clock = FakeClock()
+    timeout = TimeoutError("read timed out")
+    http = FakeYahooHTTP(search_body(article()), clock=clock, delay=6.0)
+    # Two symbols fit the window, then every host spends a socket timeout on nothing.
+    http.script(
+        "query1",
+        (200, search_body(article()), {}),
+        (200, search_body(article(ident="b2")), {}),
+        (timeout, {}, {}),
+    )
+    http.script("query2", (timeout, {}, {}))
+    wired = _wired(http, clock)
+    started = clock.now
+    with pytest.raises(BudgetExhausted) as excinfo:
+        wired.news.news(["YH:AAPL", "YH:MSFT", "YH:GOOG"])
+    assert clock.now - started <= budget.REQUEST_BUDGET_SECONDS + 6.0  # one attempt, not two
+    assert excinfo.value.status == 429
+    assert len(http.calls) == 3  # query1 three times; query2 was never worth a timeout
+    assert wired.runtime.health.available("news", clock.now)  # a slow host is not an outage
 
 
 def test_a_warm_news_batch_is_served_even_after_the_budget_was_spent():
