@@ -1,0 +1,279 @@
+"""Read-only portfolio: holdings, F&O positions and account, one entry per broker.
+
+Every non-exclusive runtime answers for itself — no failover, because a broker
+entry that carries another broker's book would be a lie. A failing broker
+collapses to ``{"broker": name, "error": "<ExceptionName>"}``: the class only,
+never the message, which can carry tokens or provider URLs.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+from tradex_domain.errors import CapabilityNotSupportedError
+
+from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.cache import SingleFlight, TTLCache
+from tradex_gateway.config import GatewayConfig
+from tradex_gateway.errors import BadRequest
+from tradex_gateway.history import to_epoch_ms
+from tradex_gateway.market import QuoteService
+
+log = logging.getLogger(__name__)
+
+#: One broker fan-out serves the whole window, so a polling app cannot hammer it.
+PORTFOLIO_TTL_SECONDS = 15.0
+CURRENCY = "INR"
+
+#: Upstox reports funds per segment (equity, commodity, currency); a portfolio is
+#: priced from the equity block. Every other runtime answers flat.
+_FUNDS_SEGMENTS: Mapping[str, tuple[str, ...]] = {"upstox": ("equity", "available_to_trade")}
+
+#: Candidate keys per number, in the order the providers spell them. The v2 and
+#: v3 Upstox spellings differ, so both are listed. ``availabelBalance`` is Dhan's
+#: own spelling, not a typo. ``total`` (Upstox v3) is last: it counts collateral
+#: as spendable, so it is only used when no cash-only field is reported.
+_BALANCE_KEYS = (
+    "available_balance",
+    "cash_available_to_trade",
+    "availabelBalance",
+    "availableBalance",
+    "sodLimit",
+    "cash",
+    "total",
+)
+_MARGIN_KEYS = ("used_margin", "utilizedMargin", "margin_used")
+_COLLATERAL_KEYS = (
+    "collateral_addition",
+    "collateral_available_to_trade",
+    "collateral_amount",
+    "collateralAmount",
+    "collateral",
+)
+_EQUITY_KEYS = ("available_margin", "availableMargin")
+
+#: One broker's rows that still need a price, keyed by canonical instrument id.
+_Unpriced = dict[str, list[dict[str, Any]]]
+#: Per broker: a row is priced by the runtime that owns the book, whose registry
+#: is the one that resolved the instrument, so a peer is not asked for a key it
+#: may not carry.
+_Books = dict[str, _Unpriced]
+
+
+def _number(value: Any) -> float | None:
+    """The float behind a domain ``Price``/``Quantity``/``Money`` or a raw number."""
+    inner = getattr(value, "value", value)
+    if isinstance(inner, bool) or inner is None:
+        return None
+    try:
+        number = float(inner)
+    except (TypeError, ValueError):
+        return None
+    return round(number, 2) if math.isfinite(number) else None
+
+
+def _whole(value: float) -> float:
+    """Quantity is a count of shares or lots; an integral one goes out as an int."""
+    return int(value) if value.is_integer() else value
+
+
+def _pick(row: Mapping[str, Any], keys: tuple[str, ...]) -> float | None:
+    for key in keys:
+        number = _number(row.get(key))
+        if number is not None:
+            return number
+    return None
+
+
+def _funds_row(broker: str, raw: Any) -> Mapping[str, Any]:
+    """The balance row inside a provider's funds payload (``data`` may be unwrapped)."""
+    document = raw.get("data", raw) if isinstance(raw, Mapping) else {}
+    if not isinstance(document, Mapping):
+        return {}
+    for segment in _FUNDS_SEGMENTS.get(broker, ()):
+        block = document.get(segment)
+        if isinstance(block, Mapping):
+            return block
+    return document
+
+
+def _account(broker: str, raw: Any) -> dict[str, float | None]:
+    """Available cash, margin used and equity (cash + collateral) as reported."""
+    row = _funds_row(broker, raw)
+    balance = _pick(row, _BALANCE_KEYS)
+    margin = _pick(row, _MARGIN_KEYS)
+    equity = _pick(row, _EQUITY_KEYS)
+    if equity is None:
+        collateral = _pick(row, _COLLATERAL_KEYS)
+        equity = None if balance is None else round(balance + (collateral or 0.0), 2)
+    return {"balance": balance, "margin": margin, "equity": equity}
+
+
+def _read(adapter: Any, method: str) -> Any:
+    """One portfolio read; a session without it is a capability failure, not a 500."""
+    call = getattr(adapter, method, None)
+    if not callable(call):
+        raise CapabilityNotSupportedError(f"{method} is not supported by this broker")
+    return call()
+
+
+def _row(runtime: BrokerRuntime, position: Any) -> dict[str, Any] | None:
+    """One holdings or position row, unpriced. Flat rows and dropped zeros included."""
+    quantity = _number(getattr(position, "quantity", None))
+    if not quantity:
+        return None
+    instrument = getattr(position, "instrument", None)
+    instrument_id = getattr(instrument, "instrument_id", None)
+    canonical = runtime.instrument(instrument_id) if instrument_id is not None else None
+    meta = getattr(instrument, "meta", None)
+    description = getattr(meta, "description", None)
+    return {
+        "instrument": str(canonical.instrument_id) if canonical is not None else None,
+        "symbol": getattr(instrument, "symbol", None),
+        "name": str(description) if description else None,
+        "quantity": _whole(quantity),
+        "avg_price": _number(getattr(position, "avg_price", None)),
+        "ltp": None,
+        "market_value": None,
+        "unrealized_pnl": None,
+        "pnl_pct": None,
+        "priced": False,
+    }
+
+
+def _price(row: dict[str, Any], ltp: float) -> None:
+    """Fill the derived fields; a row never reaches the wire half-priced."""
+    quantity = float(row["quantity"])
+    average = row["avg_price"]
+    row["ltp"] = ltp
+    row["market_value"] = round(quantity * ltp, 2)
+    if average is not None:
+        pnl = (ltp - average) * quantity
+        row["unrealized_pnl"] = round(pnl, 2)
+        cost = abs(average * quantity)
+        row["pnl_pct"] = round(pnl / cost * 100, 2) if cost else None
+    row["priced"] = True
+
+
+class PortfolioService:
+    def __init__(
+        self,
+        config: GatewayConfig,
+        runtimes: Mapping[str, BrokerRuntime],
+        quotes: QuoteService,
+        *,
+        ttl: float = PORTFOLIO_TTL_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._config = config
+        self._runtimes = dict(runtimes)
+        self._quotes = quotes
+        self._ttl = ttl
+        self._clock = clock
+        self._cache = TTLCache(maxsize=8)
+        self._flight = SingleFlight()
+
+    def portfolio(self, broker: str | None = None) -> dict[str, Any]:
+        names = self._select(broker)
+        key = broker or "*"
+        cached = self._cache.get(key, self._clock())
+        if cached is not None:
+            return cached
+        with self._flight.lock(key):
+            cached = self._cache.get(key, self._clock())
+            if cached is not None:
+                return cached
+            payload = self._build(names)
+            self._cache.put(key, payload, self._ttl, self._clock())
+            return payload
+
+    def _select(self, broker: str | None) -> list[str]:
+        """Configured broker order, external sources excluded."""
+        names = [
+            name
+            for name in self._config.brokers
+            if (runtime := self._runtimes.get(name)) is not None and not runtime.exclusive
+        ]
+        if broker is None:
+            return names
+        wanted = broker.strip().lower()
+        if wanted not in names:
+            raise BadRequest(f"unknown broker: {broker!r}")
+        return [wanted]
+
+    def _build(self, names: Iterable[str]) -> dict[str, Any]:
+        pending: _Books = {}
+        entries = [self._entry(name, pending) for name in names]
+        self._apply_prices(pending)
+        return {"ts": to_epoch_ms(datetime.now(UTC)), "brokers": entries}
+
+    def _entry(self, name: str, pending: _Books) -> dict[str, Any]:
+        runtime = self._runtimes[name]
+        adapter = runtime.broker
+        if adapter is None:
+            # Boot failure: the class name recorded by ``build_runtimes``.
+            return {"broker": name, "error": runtime.error or "BrokerUnavailableError"}
+        unpriced: _Unpriced = {}
+        try:
+            account = _account(name, _read(adapter, "fund_limits"))
+            holdings = self._rows(runtime, _read(adapter, "get_holdings"), unpriced)
+            positions = self._rows(runtime, _read(adapter, "get_positions"), unpriced)
+        except Exception as exc:  # noqa: BLE001 - one broker outage must not sink the page
+            log.exception("portfolio read failed for %s", name)
+            # The entry is an error row: a half-read book is not worth pricing.
+            return {"broker": name, "error": type(exc).__name__}
+        if unpriced:
+            pending[name] = unpriced
+        return {
+            "broker": name,
+            "currency": CURRENCY,
+            "account": account,
+            "holdings": holdings,
+            "positions": positions,
+        }
+
+    def _rows(
+        self,
+        runtime: BrokerRuntime,
+        rows: Any,
+        pending: _Unpriced,
+    ) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        if not isinstance(rows, Iterable):
+            return out
+        for position in rows:
+            row = _row(runtime, position)
+            if row is None:
+                continue
+            out.append(row)
+            marked = _number(getattr(position, "mark_price", None))
+            if marked is not None:
+                _price(row, marked)
+            elif row["instrument"] is not None:
+                pending.setdefault(row["instrument"], []).append(row)
+        return out
+
+    def _apply_prices(self, pending: _Books) -> None:
+        """Rows the broker did not mark are priced from the gateway quote."""
+        for name, rows_by_instrument in pending.items():
+            if not rows_by_instrument:
+                continue
+            try:
+                answers = self._quotes.quotes(list(rows_by_instrument), broker=name)
+            except Exception as exc:  # noqa: BLE001 - an unpriced row beats a failed page
+                # Class name only: broker messages carry provider URLs.
+                log.warning("portfolio quotes failed for %s: %s", name, type(exc).__name__)
+                continue
+            quotes = answers.get("quotes", {})
+            for instrument, rows in rows_by_instrument.items():
+                payload = quotes.get(instrument)
+                ltp = payload.get("ltp") if isinstance(payload, dict) else None
+                if ltp is None:
+                    continue  # no price to be had: the row stays null-priced
+                for row in rows:
+                    _price(row, float(ltp))

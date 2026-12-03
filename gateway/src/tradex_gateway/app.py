@@ -24,6 +24,7 @@ from tradex_gateway.history import HistoryService
 from tradex_gateway.live import LiveHub
 from tradex_gateway.market import ChainService, DepthService, QuoteService
 from tradex_gateway.news import NewsService
+from tradex_gateway.portfolio import PortfolioService
 from tradex_gateway.router import MarketDataRouter
 from tradex_gateway.routes import (
     chains,
@@ -35,6 +36,7 @@ from tradex_gateway.routes import (
     instruments,
     metrics,
     news,
+    portfolio,
     quotes,
     stream,
 )
@@ -216,6 +218,7 @@ def create_app(
     app.include_router(stream.router)
     app.include_router(expired.router)
     app.include_router(news.router)
+    app.include_router(portfolio.router)
     app.include_router(fundamentals.router)
 
     return app
@@ -255,6 +258,7 @@ def _wire(app: FastAPI) -> None:
     app.state.chains = ChainService(directory, router, quotes)
     app.state.expired = ExpiredService(directory, router)
     app.state.news = NewsService(directory, router)
+    app.state.portfolio = PortfolioService(cfg, runtimes, quotes)
     fund_cfg = getattr(app.state, "fund_config", None) or FundamentalsConfig.from_env()
     if fund_cfg.enabled:
         from tradex_market_data.fundamentals.providers import build_providers

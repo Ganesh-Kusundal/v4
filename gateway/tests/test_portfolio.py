@@ -1,0 +1,403 @@
+"""``GET /v1/portfolio`` — read-only holdings, F&O positions and account per broker."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+
+from fastapi.testclient import TestClient
+from gateway_support import FakeBroker, FakeClock, gateway_config, make_quote
+from tradex_domain.errors import AuthenticationError, RateLimitError
+from tradex_domain.execution import Position
+from tradex_domain.instruments import Equity, Option
+from tradex_domain.value_objects import InstrumentId, Money, Price, Quantity
+from tradex_gateway.app import create_app
+from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.directory import InstrumentDirectory
+from tradex_gateway.market import QuoteService
+from tradex_gateway.portfolio import PortfolioService
+from tradex_gateway.router import MarketDataRouter
+
+RELIANCE = "NSE:RELIANCE"
+
+
+def _equity(symbol: str) -> Equity:
+    return Equity.of("NSE", symbol)
+
+
+def _position(instrument: Any, quantity: str, avg_price: str, mark_price: str | None = None):
+    return Position(
+        instrument=instrument,
+        quantity=Quantity(Decimal(quantity)),
+        avg_price=Price(Decimal(avg_price)),
+        realized_pnl=Money(amount=Decimal("0")),
+        unrealized_pnl=Money(amount=Decimal("0")),
+        mark_price=None if mark_price is None else Price(Decimal(mark_price)),
+    )
+
+
+class BookBroker(FakeBroker):
+    """A FakeBroker with the three portfolio reads a booted session exposes."""
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        holdings: list[Any] | None = None,
+        positions: list[Any] | None = None,
+        funds: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(name)
+        self.holdings = holdings or []
+        self.positions = positions or []
+        self.funds = funds if funds is not None else {"availabelBalance": 1000.0}
+        self.reads = 0
+
+    def get_holdings(self) -> list[Any]:
+        self.reads += 1
+        return list(self.holdings)
+
+    def get_positions(self) -> list[Any]:
+        self.reads += 1
+        return list(self.positions)
+
+    def fund_limits(self) -> dict[str, Any]:
+        self.reads += 1
+        return dict(self.funds)
+
+
+def _offline_yahoo(url: str, headers: dict[str, str]) -> tuple[int, bytes, dict[str, str]]:
+    raise AssertionError(f"offline test asked Yahoo for {url}")
+
+
+def _prices(broker: FakeBroker, values: dict[str, float]) -> list[str]:
+    """Answer gateway quotes for the listed ids, recording what was asked for."""
+    asked: list[str] = []
+
+    def quote_batch(instruments):
+        asked.extend(str(item.instrument_id) for item in instruments)
+        return {
+            item.instrument_id: make_quote(item, ltp=values[str(item.instrument_id)])
+            for item in instruments
+            if str(item.instrument_id) in values
+        }
+
+    broker.quote_batch = quote_batch
+    return asked
+
+
+def _app(runtimes: dict[str, BrokerRuntime], **overrides):
+    app = create_app(gateway_config(**overrides), runtimes)
+    app.state.yahoo_transport = _offline_yahoo
+    return app
+
+
+def _payload(dhan: FakeBroker, upstox: FakeBroker, **params):
+    app = _app({"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)})
+    with TestClient(app) as client:
+        return client.get("/v1/portfolio", params=params)
+
+
+def _entry(body: dict[str, Any], broker: str) -> dict[str, Any]:
+    return next(row for row in body["brokers"] if row["broker"] == broker)
+
+
+def test_payload_shape_numbers_and_broker_order():
+    contract = Option.of("NFO", "NIFTY", date(2026, 12, 24), Decimal("24500"), "CE")
+    dhan = BookBroker(
+        "dhan",
+        holdings=[_position(_equity("RELIANCE"), "10", "2412.5", mark_price="2450.0")],
+        positions=[_position(contract, "-75", "120.5", mark_price="110.0")],
+        funds={
+            "availabelBalance": 123456.75,
+            "utilizedMargin": 26000.25,
+            "collateralAmount": 14000.0,
+            "totalBalance": 200000.0,
+        },
+    )
+    upstox = BookBroker(
+        "upstox",
+        funds={"equity": {"available_balance": 5000.0, "used_margin": 0.0}},
+    )
+    response = _payload(dhan, upstox)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [row["broker"] for row in body["brokers"]] == ["dhan", "upstox"]
+    assert body["ts"] > 1_700_000_000_000  # epoch milliseconds
+    assert _entry(body, "upstox") == {
+        "broker": "upstox",
+        "currency": "INR",
+        "account": {"balance": 5000.0, "margin": 0.0, "equity": 5000.0},
+        "holdings": [],
+        "positions": [],
+    }
+    assert _entry(body, "dhan") == {
+        "broker": "dhan",
+        "currency": "INR",
+        "account": {"balance": 123456.75, "margin": 26000.25, "equity": 137456.75},
+        "holdings": [
+            {
+                "instrument": RELIANCE,
+                "symbol": "RELIANCE",
+                "name": None,
+                "quantity": 10,
+                "avg_price": 2412.5,
+                "ltp": 2450.0,
+                "market_value": 24500.0,
+                "unrealized_pnl": 375.0,
+                "pnl_pct": 1.55,
+                "priced": True,
+            }
+        ],
+        "positions": [
+            {
+                "instrument": str(contract.instrument_id),
+                "symbol": "NIFTY",
+                "name": None,
+                "quantity": -75,
+                "avg_price": 120.5,
+                "ltp": 110.0,
+                "market_value": -8250.0,
+                "unrealized_pnl": 787.5,
+                "pnl_pct": 8.71,
+                "priced": True,
+            }
+        ],
+    }
+
+
+def test_equity_balance_is_the_reported_margin_when_the_broker_gives_one():
+    upstox = BookBroker(
+        "upstox",
+        funds={
+            "equity": {
+                "available_balance": 10000.0,
+                "used_margin": 250.0,
+                "collateral_addition": 4000.0,
+                "available_margin": 14000.0,
+            }
+        },
+    )
+    account = _entry(_payload(BookBroker("dhan"), upstox).json(), "upstox")["account"]
+    assert account == {"balance": 10000.0, "margin": 250.0, "equity": 14000.0}
+
+
+def test_rows_the_broker_did_not_mark_take_a_gateway_quote():
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+    asked = _prices(dhan, {RELIANCE: 2450.0})  # a broker's own rows ask that broker first
+    row = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")["holdings"][0]
+    assert asked == [RELIANCE]
+    assert (row["ltp"], row["market_value"], row["unrealized_pnl"], row["priced"]) == (
+        2450.0,
+        24500.0,
+        375.0,
+        True,
+    )
+
+
+def test_a_broker_marked_row_asks_the_gateway_for_nothing():
+    dhan = BookBroker(
+        "dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5", mark_price="2450.0")]
+    )
+    upstox = BookBroker("upstox", holdings=[_position(_equity("TCS"), "1", "3000")])
+    dhan_asked = _prices(dhan, {RELIANCE: 1.0})
+    upstox_asked = _prices(upstox, {"NSE:TCS": 3100.0})
+    body = _payload(dhan, upstox).json()
+    assert dhan_asked == []  # only the unmarked row went looking for a price
+    assert upstox_asked == ["NSE:TCS"]
+    assert _entry(body, "dhan")["holdings"][0]["ltp"] == 2450.0
+
+
+def test_zero_quantity_rows_are_dropped_and_shorts_are_kept():
+    dhan = BookBroker(
+        "dhan",
+        holdings=[_position(_equity("TCS"), "0", "3000"), _position(_equity("INFY"), "-5", "1500")],
+    )
+    body = _payload(dhan, BookBroker("upstox")).json()
+    assert [row["quantity"] for row in _entry(body, "dhan")["holdings"]] == [-5]
+
+
+def test_unmappable_row_keeps_its_symbol_and_nulls_the_instrument():
+    # A derivative id the registry cannot turn into an instrument: the row is
+    # still shown, with the broker's own symbol and no gateway id.
+    stripped = InstrumentId(
+        exchange="NFO", underlying="NIFTY", expiry=date(2026, 12, 24), right="CE"
+    )
+    orphan = SimpleNamespace(instrument_id=stripped, symbol="NIFTY", meta=None)
+    dhan = BookBroker("dhan", positions=[_position(orphan, "75", "120")])
+    entry = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")
+    assert entry["positions"][0]["instrument"] is None
+    assert entry["positions"][0]["symbol"] == "NIFTY"
+    assert entry["positions"][0]["priced"] is False
+
+
+def test_unpriced_row_is_null_and_flagged():
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+    _prices(dhan, {})  # the gateway has no quote either
+    row = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")["holdings"][0]
+    assert row["priced"] is False
+    assert [row[key] for key in ("ltp", "market_value", "unrealized_pnl", "pnl_pct")] == [
+        None,
+        None,
+        None,
+        None,
+    ]
+
+
+def test_pnl_pct_is_null_when_the_average_price_is_zero():
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "0")])
+    _prices(dhan, {RELIANCE: 2450.0})
+    row = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")["holdings"][0]
+    assert (row["avg_price"], row["ltp"], row["unrealized_pnl"], row["pnl_pct"]) == (
+        0.0,
+        2450.0,
+        24500.0,
+        None,
+    )
+
+
+def test_one_failing_broker_still_leaves_the_other():
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+
+    def reject() -> dict[str, Any]:
+        raise AuthenticationError("token rejected at https://api.broker.example/fundlimit")
+
+    dhan.fund_limits = reject
+    response = _payload(dhan, BookBroker("upstox"))
+    assert response.status_code == 200, response.text
+    assert _entry(response.json(), "dhan") == {"broker": "dhan", "error": "AuthenticationError"}
+    assert _entry(response.json(), "upstox")["currency"] == "INR"
+    assert "broker.example" not in response.text
+
+
+def test_every_broker_failing_is_still_200_with_only_errors():
+    dhan, upstox = BookBroker("dhan"), BookBroker("upstox")
+    dhan.get_positions = lambda: (_ for _ in ()).throw(RateLimitError("slow down"))
+    upstox.fund_limits = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+    response = _payload(dhan, upstox)
+    assert response.status_code == 200
+    brokers = response.json()["brokers"]
+    assert [(row["broker"], row["error"]) for row in brokers] == [
+        ("dhan", "RateLimitError"),
+        ("upstox", "RuntimeError"),
+    ]
+    assert all("holdings" not in row and "account" not in row for row in brokers)
+
+
+def test_session_without_a_portfolio_surface_reports_the_capability():
+    response = _payload(FakeBroker("dhan"), FakeBroker("upstox"))
+    assert response.status_code == 200
+    assert [row["error"] for row in response.json()["brokers"]] == [
+        "CapabilityNotSupportedError",
+        "CapabilityNotSupportedError",
+    ]
+
+
+def test_account_numbers_are_null_when_the_broker_does_not_report_them():
+    dhan = BookBroker("dhan", funds={"unSpentTradeValue": 12.0})
+    account = _entry(_payload(dhan, BookBroker("upstox")).json(), "dhan")["account"]
+    assert account == {"balance": None, "margin": None, "equity": None}
+
+
+def test_the_upstox_v3_funds_block_is_read_by_its_own_field_names():
+    # v3 renames the equity block and its fields; both spellings are mapped.
+    upstox = BookBroker(
+        "upstox",
+        funds={
+            "available_to_trade": {
+                "cash_available_to_trade": 8000.0,
+                "margin_used": 1200.0,
+                "collateral_available_to_trade": 5000.0,
+                "total": 13000.0,
+            }
+        },
+    )
+    account = _entry(_payload(BookBroker("dhan"), upstox).json(), "upstox")["account"]
+    assert account == {"balance": 8000.0, "margin": 1200.0, "equity": 13000.0}
+
+
+def test_broker_filter_returns_only_that_broker():
+    body = _payload(BookBroker("dhan"), BookBroker("upstox"), broker="upstox").json()
+    assert [row["broker"] for row in body["brokers"]] == ["upstox"]
+
+
+def test_unknown_or_external_broker_name_is_a_bad_request():
+    for name in ("zerodha", "yahoo"):
+        response = _payload(BookBroker("dhan"), BookBroker("upstox"), broker=name)
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_an_external_source_is_never_a_portfolio_broker():
+    yahoo = BrokerRuntime("yahoo", FakeBroker("yahoo"))
+    yahoo.exclusive = True  # as ``YahooRuntime`` declares for the ``YH:`` source
+    app = _app(
+        {
+            "dhan": BrokerRuntime("dhan", BookBroker("dhan")),
+            "upstox": BrokerRuntime("upstox", BookBroker("upstox")),
+            "yahoo": yahoo,
+        }
+    )
+    with TestClient(app) as client:
+        assert [row["broker"] for row in client.get("/v1/portfolio").json()["brokers"]] == [
+            "dhan",
+            "upstox",
+        ]
+
+
+def test_the_second_request_is_replayed_from_the_cache():
+    dhan, upstox = BookBroker("dhan"), BookBroker("upstox")
+    app = _app({"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)})
+    with TestClient(app) as client:
+        first = client.get("/v1/portfolio").json()
+        reads = dhan.reads + upstox.reads
+        assert client.get("/v1/portfolio").json() == first
+        assert dhan.reads + upstox.reads == reads == 6  # funds, holdings, positions, once each
+
+
+def test_the_cache_expires_after_fifteen_seconds():
+    clock = FakeClock()
+    dhan = BookBroker("dhan", holdings=[_position(_equity("RELIANCE"), "10", "2412.5")])
+    runtimes = {"dhan": BrokerRuntime("dhan", dhan)}
+    config = gateway_config(brokers=("dhan",), primary_quotes="dhan")
+    service = PortfolioService(
+        config,
+        runtimes,
+        QuoteService(InstrumentDirectory(runtimes), MarketDataRouter(config, runtimes)),
+        clock=clock,
+    )
+    assert service.portfolio()["brokers"][0]["holdings"][0]["ltp"] == 100.0
+    assert dhan.reads == 3
+    service.portfolio()
+    assert dhan.reads == 3  # inside the window: no broker call at all
+    clock.advance(15.1)
+    service.portfolio()
+    assert dhan.reads == 6
+
+
+def test_an_unavailable_runtime_is_an_error_entry():
+    upstox = BookBroker("upstox")
+    app = _app(
+        {
+            "dhan": BrokerRuntime("dhan", None, error="AuthenticationError"),
+            "upstox": BrokerRuntime("upstox", upstox),
+        }
+    )
+    with TestClient(app) as client:
+        body = client.get("/v1/portfolio").json()
+    assert body["brokers"][0] == {"broker": "dhan", "error": "AuthenticationError"}
+    assert body["brokers"][1]["broker"] == "upstox"
+
+
+def test_the_route_is_behind_the_same_api_key_as_the_other_v1_routes():
+    app = _app(
+        {"dhan": BrokerRuntime("dhan", BookBroker("dhan"))},
+        brokers=("dhan",),
+        api_key="secret",
+        allow_anon=False,
+    )
+    with TestClient(app) as client:
+        assert client.get("/v1/portfolio").status_code == 401
+        assert client.get("/v1/portfolio", headers={"X-API-Key": "secret"}).status_code == 200

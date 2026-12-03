@@ -397,6 +397,7 @@ def test_no_response_contains_internal_ids():
         "/v1/instruments/resolve?q=NSE:RELIANCE",
         "/v1/health",
         "/v1/brokers",
+        "/v1/portfolio",
     ]
     with TestClient(app) as client:
         for url in urls:
@@ -431,6 +432,11 @@ def test_market_data_surface_parity():
         (DhanBroker, "get_option_chain"): "/v1/option-chain/{underlying}",
         (UpstoxBroker, "get_option_chain"): "/v1/option-chain/{underlying}",
         (BaseBroker, "future_chain"): "/v1/futures/{underlying}",
+        # The account reads are one route: the gateway never places, squares or
+        # margin-requests anything, whatever the broker adapter can do.
+        (BaseBroker, "get_holdings"): "/v1/portfolio",
+        (BaseBroker, "get_positions"): "/v1/portfolio",
+        (BaseBroker, "fund_limits"): "/v1/portfolio",
     }
     for (cls, method), route in expected.items():
         assert hasattr(cls, method), f"{cls.__name__}.{method}"

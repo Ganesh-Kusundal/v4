@@ -2,9 +2,9 @@
 
 `tradex_gateway` is TradeX v4's data-only service: one process that owns both
 live brokers (Dhan + Upstox) and exposes a single stable HTTP/WebSocket
-contract for historical bars, quotes, market depth, option chains and live
-feeds. It never places orders — brokers are built with
-`allow_order_operations=False`.
+contract for historical bars, quotes, market depth, option chains, the account's
+own holdings and positions, and live feeds. It never places orders — brokers are
+built with `allow_order_operations=False`.
 
 ## What it is
 
@@ -16,8 +16,9 @@ feeds. It never places orders — brokers are built with
   `tradex_strategy`, `tradex_replay`, `tradex_application` or `duck_analytics`.
 - Single process only: startup refuses `workers > 1` because two processes
   would hold independent broker limiters and multiply the vendor quota.
-- Read-only guarantee: no order, portfolio or execution code path is reachable;
-  only market data is served.
+- Read-only guarantee: no order or execution code path is reachable; the account
+  reads of `/v1/portfolio` are the holdings, positions and funds/margin
+  endpoints only, and only market data leaves the process.
 
 ## `/v1` policy
 
@@ -98,6 +99,41 @@ and every symbol Yahoo does not know — is 404 `instrument_not_found`.
   default 60/min): a local refusal is 429 `budget_exhausted` and costs no Yahoo request.
   `query1` is tried first and `query2` takes the request when `query1` fails in a way
   that says nothing about the symbol.
+
+## Portfolio (`/v1/portfolio`)
+
+`GET /v1/portfolio` (and `GET /v1/portfolio?broker=dhan`) reports the account as
+the brokers hold it: holdings, F&O positions and funds. It is read-only — the
+holdings, positions and balance calls of each session, nothing else.
+
+- Response is `{"ts": <epoch ms>, "brokers": [...]}` with one entry per
+  configured broker, in `GATEWAY_BROKERS` order. `YH:` is never an entry, and
+  `?broker=yahoo` (or any name that is not a configured broker) is 400
+  `invalid_request`.
+- A broker entry is
+  `{"broker", "currency": "INR", "account", "holdings": [...], "positions": [...]}`.
+  `account` is `{"balance": available cash, "margin": margin used, "equity":
+  available cash + available collateral}` from that broker's funds endpoint; any
+  of the three is null when the broker does not report it.
+- A row is
+  `{"instrument", "symbol", "name", "quantity", "avg_price", "ltp",
+  "market_value", "unrealized_pnl", "pnl_pct", "priced"}`. `instrument` is the
+  canonical gateway id when the broker's symbol maps through the registry, else
+  null; `symbol`/`name` are the broker's own trading symbol and display name.
+  Zero-quantity rows are dropped, shorts are kept (negative quantity).
+  `ltp` is the broker's mark price when the row carries one, otherwise the
+  gateway quote; with no price available `ltp`, `market_value`,
+  `unrealized_pnl` and `pnl_pct` are null and `priced` is `false`.
+  `market_value = quantity × ltp`, `unrealized_pnl = (ltp − avg_price) × quantity`,
+  `pnl_pct = unrealized_pnl ÷ |avg_price × quantity| × 100` (null when the
+  average is zero or missing).
+- A broker that fails answers `{"broker": "dhan", "error": "AuthenticationError"}`
+  — the exception class name only, never the message, which can carry tokens or
+  provider URLs — and the response is still HTTP 200 even when every broker
+  fails. A session that exposes no portfolio surface reports
+  `CapabilityNotSupportedError`.
+- The whole payload is cached for 15 s per broker selection, so a polling app
+  cannot fan out to both brokers on every tick. `force` is not exposed.
 
 ## Fundamentals (`/v1/fundamentals`)
 
