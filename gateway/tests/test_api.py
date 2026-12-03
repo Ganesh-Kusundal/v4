@@ -16,9 +16,10 @@ from gateway_support import (
     make_quote,
 )
 from tradex_domain.errors import BudgetExhaustedError, CapabilityNotSupportedError
-from tradex_domain.instruments import Future, Option
+from tradex_domain.execution import Position
+from tradex_domain.instruments import Future, Instrument, Option
 from tradex_domain.market import HistoricalSeries
-from tradex_domain.value_objects import Price
+from tradex_domain.value_objects import Money, Price, Quantity
 from tradex_gateway.app import create_app
 from tradex_gateway.brokers import BrokerRuntime
 
@@ -448,10 +449,35 @@ def test_search_resolve_chain_and_futures_include_lot_size():
 INTERNAL_ID_PATTERNS = [r"NSE_EQ\|", r"NSE_OPT\|", r"\bINE\d{5}[A-Z]{2}\d{4}\b", r"provider key"]
 
 
+def _book_row(instrument: Instrument, quantity: str, avg_price: str) -> Position:
+    """One holdings or position row, as an adapter hands it over (unmarked)."""
+    return Position(
+        instrument=instrument,
+        quantity=Quantity(Decimal(quantity)),
+        avg_price=Price(Decimal(avg_price)),
+        realized_pnl=Money(amount=Decimal("0")),
+        unrealized_pnl=Money(amount=Decimal("0")),
+        mark_price=None,
+    )
+
+
 def test_no_response_contains_internal_ids():
     import re
 
-    app, _, _ = _app()
+    app, dhan, upstox = _app()
+    # The portfolio line used to run against brokers with no portfolio surface at all:
+    # the route answered two CapabilityNotSupportedError entries and zero rows, so the
+    # sweep checked an error list instead of the account payload. Give it a book, and
+    # put provider noise in the funds payload the route must not echo.
+    contract = Option.of("NFO", "NIFTY", date(2026, 12, 24), Decimal("24500"), "CE")
+    for broker in (dhan, upstox):
+        broker.get_holdings = lambda: [_book_row(equity("RELIANCE"), "10", "2412.5")]
+        broker.get_positions = lambda: [_book_row(contract, "-75", "120.5")]
+        broker.fund_limits = lambda: {
+            "availabelBalance": 123456.75,
+            "collateralAmount": 14000.0,
+            "securityId": "NSE_EQ|INE002A01018",
+        }
     urls = [
         "/v1/quote/NSE:RELIANCE",
         "/v1/depth/NSE:RELIANCE",
@@ -470,6 +496,11 @@ def test_no_response_contains_internal_ids():
             body = response.text
             for pattern in INTERNAL_ID_PATTERNS:
                 assert not re.search(pattern, body), f"{pattern} leaked in {url}"
+        # And keep the promise honest: the sweep means nothing on a page of errors.
+        payload = client.get("/v1/portfolio").json()
+        assert [row["broker"] for row in payload["brokers"]] == ["dhan", "upstox"]
+        assert all(row.get("holdings") and row.get("positions") for row in payload["brokers"])
+        assert all("error" not in row for row in payload["brokers"])
 
 
 def test_market_data_surface_parity():
