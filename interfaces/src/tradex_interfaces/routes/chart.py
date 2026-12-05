@@ -361,14 +361,6 @@ def create_chart_router(
 
     # ---------------------------------------------------------------- symbols
 
-    @router.get(
-        "/symbols",
-        response_model=SymbolsResponse,
-        # The datalake branch has no ``universe`` key at all; without this the
-        # model would inject ``"universe": null`` and change the wire shape.
-        response_model_exclude_none=True,
-
-    )
     def _list_symbols_sync(
         q: str | None, source: str, universe: str
     ) -> SymbolsResponse:
@@ -411,6 +403,14 @@ def create_chart_router(
         ]
         return SymbolsResponse(symbols=results[:500], source="datalake")
 
+    @router.get(
+        "/symbols",
+        response_model=SymbolsResponse,
+        # The datalake branch has no ``universe`` key at all; without this the
+        # model would inject ``"universe": null`` and change the wire shape.
+        response_model_exclude_none=True,
+
+    )
     async def list_symbols(
         q: str | None = None, source: str = "datalake", universe: str = "nifty50"
     ) -> SymbolsResponse:
