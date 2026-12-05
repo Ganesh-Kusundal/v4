@@ -435,7 +435,23 @@ class ParquetStorage:
         )
         table = pa.Table.from_pandas(df, preserve_index=False)
         pq.write_table(table, str(tmp), use_dictionary=False)
+        # fsync the tmp file before the rename and the parent dir after
+        # it (Task 20 item 4): without both, a crash/OS failure can lose
+        # the renamed data even though replace() returned — tmp+replace
+        # alone only guarantees atomicity, not durability.
+        fd = os.open(tmp, os.O_RDWR)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         tmp.replace(path)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        except OSError:  # some filesystems refuse directory fsync
+            pass
+        finally:
+            os.close(dir_fd)
 
     def _write_parquet(self, df: pd.DataFrame, path: Path) -> None:
         """Write a DataFrame to parquet (append + dedupe if file exists).
