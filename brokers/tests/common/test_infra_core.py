@@ -56,14 +56,15 @@ def test_ws_reconnect_manager_basic() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Transport convenience methods
+# Transport holder attributes
 # ---------------------------------------------------------------------------
 
 
-def test_transport_convenience_methods_exist() -> None:
+def test_transport_holder_attributes() -> None:
+    # HttpTransport is a holder only: ProviderHttpClient reads these
+    # attributes and issues every request through the injected fetch.
     transport = HttpTransport(base_url="https://api.example.com")
-    assert hasattr(transport, "request")
-    assert hasattr(transport, "get")
-    assert hasattr(transport, "post")
-    assert hasattr(transport, "put")
-    assert hasattr(transport, "delete")
+    assert transport._base_url == "https://api.example.com"
+    assert transport._token_provider is None
+    assert transport._auth_headers is None
+    assert transport._on_auth_failure is None
