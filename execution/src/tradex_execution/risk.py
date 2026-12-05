@@ -222,7 +222,9 @@ class RiskManager:
         signed quantity to the matching position — the same per-side
         arithmetic as :meth:`_increases_exposure`. With no matching
         position (or no book at all) the order's own notional is added:
-        it opens a new position.
+        it opens a new position. A matched position whose mark and
+        avg_price are both zero (e.g. a cleared row) is priced at the
+        trade mark, so the quantity it would carry is not valued at zero.
         """
         signed = (
             request.quantity.value
@@ -239,11 +241,16 @@ class RiskManager:
                 if qty is None or avg is None:
                     continue
                 resulting = qty.value
-                if pos.instrument == request.instrument:
+                is_match = pos.instrument == request.instrument
+                if is_match:
                     resulting += signed
                     matched = True
                 mark = self._mark_price(getattr(pos, "instrument", None))
                 price = mark if mark is not None else avg.value
+                if price == 0 and is_match:
+                    trade_mark = self._mark_for_trade(request)
+                    if trade_mark is not None:
+                        price = trade_mark
                 gross += abs(resulting) * price
                 net += resulting * price
         if not matched:
@@ -549,10 +556,14 @@ class RiskManager:
                         if incoming > Decimal(str(cash)):
                             return self._deny("insufficient_cash", now=now)
 
-            # Position value check (per-strategy or global)
+            # Position value check (per-strategy or global). Compare the
+            # book *resulting from this order* (gross, as for the gross/net
+            # caps below), not current exposure plus incoming notional:
+            # the additive form denied reductions and made an over-cap
+            # book (price moved / cap lowered) impossible to flatten.
             if max_position_value is not None:
-                exposure = self._position_exposure() + self._incoming_exposure(request)
-                if exposure > max_position_value:
+                resulting_exposure, _ = self._resulting_exposures(request)
+                if resulting_exposure > max_position_value:
                     return self._deny("position_value_exceeded", now=now)
 
             # Gross / net exposure limits (global). Deny when the book

@@ -1360,6 +1360,46 @@ def test_seams_still_adopt_when_the_engine_has_no_order_listing_at_all() -> None
     assert cache.written_ids() == ["NSE:RELIANCE"]
 
 
+def test_seams_adopt_when_the_venue_omits_only_a_flat_local_row() -> None:
+    """A qty-0 retained row must not make every later read "partial" forever.
+
+    Closing a position leaves a flat row in the cache, and the venue does
+    not report flat rows. Deriving ``known_instruments`` from *all* local
+    rows made that row's absence read as a silently-dropped half of the
+    book, refusing adoption on every poll after the first close. Flat rows
+    are not evidence of a partial read; open rows still are (next test).
+    """
+    cache = _Cache([
+        _position(_RELIANCE, Decimal("3")),
+        _position(_TCS, Decimal("0")),
+    ])
+    seams = build_reconciliation_monitor_seams(
+        broker=_Broker([_position(_RELIANCE, Decimal("7"))]),
+        cache=cache,
+    )
+    outcome = seams.adopt()
+    assert outcome.applied, (
+        f"adoption refused over a flat row the venue rightly omits: "
+        f"{outcome.refusal}"
+    )
+    assert cache.written_ids() == ["NSE:RELIANCE"]
+
+
+def test_seams_still_refuse_when_the_venue_omits_an_open_row() -> None:
+    """The partial-read guard itself is unchanged for open instruments."""
+    cache = _Cache([
+        _position(_RELIANCE, Decimal("3")),
+        _position(_TCS, Decimal("2")),
+    ])
+    seams = build_reconciliation_monitor_seams(
+        broker=_Broker([_position(_RELIANCE, Decimal("7"))]),
+        cache=cache,
+    )
+    outcome = seams.adopt()
+    assert not outcome.applied
+    assert cache.writes == [], "a partial read must still write nothing"
+
+
 # -- the local realized-P&L ledger survives adoption (P0-Q1) -------------------
 
 
@@ -1432,6 +1472,35 @@ def test_adopt_quantizes_the_venue_avg_price_onto_the_local_grid() -> None:
         "ROUND_HALF_UP to paisa, matching every other booked average"
     )
     assert written.avg_price.value == written.avg_price.value.quantize(Decimal("0.01"))
+
+
+def test_adopt_clear_preserves_the_local_realized_pnl() -> None:
+    """Clearing to flat must not wipe the local realized ledger.
+
+    The adopted branch preserves local realized (P0-Q1); the clear branch
+    built its flat row with a hard-coded zero, so a position the venue
+    reported flat lost its booked fees/round-trips exactly as the old
+    adopted branch did — total P&L jumped by the wiped amount.
+    """
+    local = replace(
+        _position(_RELIANCE, Decimal("3"), realized=Decimal("-500")),
+        realized_pnl=Money(amount=Decimal("-500"), currency="USD"),
+    )
+    cache = _Cache([local])
+    outcome = adopt_venue_positions(
+        broker=_Broker([_position(_RELIANCE, Decimal("0"), realized=Decimal("0"))]),
+        local_positions=[local],
+        cache=cache,
+        known_instruments=["NSE:RELIANCE"],
+    )
+    assert outcome.applied
+    cleared = outcome.adoption.cleared["NSE:RELIANCE"]
+    assert cleared.quantity.value == Decimal("0")
+    assert cleared.realized_pnl.amount == Decimal("-500"), (
+        "an adoption-clear wiped the local realized ledger to zero"
+    )
+    assert cleared.realized_pnl.currency == "USD"
+    assert cache.writes[0].realized_pnl.amount == Decimal("-500")
 
 
 def test_adopt_preserves_the_local_currency_on_realized_pnl() -> None:

@@ -570,6 +570,12 @@ def _flat_position(reference: Any) -> Any:
 
     Constructed from the domain value objects so the cleared row is a real
     :class:`Position` the cache can store, not a hand-rolled mapping.
+
+    The reference's realized P&L is carried over, amount and currency:
+    clearing to flat retires the *position*, not the ledger of booked
+    fees and round-trips behind it. Hard-coding zero here wiped that
+    ledger on every adoption-clear (the adopted branch already preserves
+    it via :func:`_adopted_realized` — this branch must behave the same).
     """
     from tradex_domain.execution import Position
     from tradex_domain.value_objects import Money, Price, Quantity
@@ -578,11 +584,23 @@ def _flat_position(reference: Any) -> Any:
     if instrument is None:
         return None
     currency = getattr(instrument, "currency", "INR")
+    realized = _attr(reference, "realized_pnl")
+    realized_amount = getattr(realized, "amount", None)
+    if realized_amount is None:
+        realized_money = Money(amount=Decimal("0"), currency=currency)
+    else:
+        try:
+            realized_money = Money(
+                amount=Decimal(str(realized_amount)),
+                currency=getattr(realized, "currency", currency),
+            )
+        except (ArithmeticError, TypeError, ValueError):
+            realized_money = Money(amount=Decimal("0"), currency=currency)
     return Position(
         instrument=instrument,
         quantity=Quantity(value=Decimal("0")),
         avg_price=Price(value=Decimal("0")),
-        realized_pnl=Money(amount=Decimal("0"), currency=currency),
+        realized_pnl=realized_money,
         unrealized_pnl=Money(amount=Decimal("0"), currency=currency),
         mark_price=None,
         marked_at=None,

@@ -85,6 +85,12 @@ class CashManager:
             self._ledger = CashLedger(
                 initial=cash, allow_negative=self._allow_negative,
             )
+            # A first restore is the production restart shape (engine built
+            # without ``cash=``, recovery folding balance + fees into a
+            # manager with no ledger yet): the folded fee total must land
+            # on the newborn ledger exactly as ``restore`` puts it on an
+            # existing one, or every restart silently zeroes total fees.
+            self._ledger.restore(cash, total_fees)
         else:
             self._ledger.restore(cash, total_fees)
         if re_anchor:

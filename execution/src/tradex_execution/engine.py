@@ -921,11 +921,18 @@ class ExecutionEngine:
             # Guard: skip position update if fill source owns projection
             # (PaperBroker projects positions itself). Idempotent against
             # _apply_fill: the order is FILLED before OrderFilled is published.
-            charged_fee = Decimal(0)
+            # No fee is quoted here any more: quoting is pure but the
+            # accrual commit must wait until the fill lands durably
+            # (inside _apply_fill_to_book), or a refused/non-durable
+            # fill spends cap headroom it never used. None means
+            # "quote inside"; a projection-owning source charges 0.
+            charged_fee: Decimal | None = (
+                None
+                if not getattr(self._fill, "position_projection_owned", False)
+                else Decimal(0)
+            )
             if fill.correlation_id is None and cid is not None:
                 fill = replace(fill, correlation_id=cid)
-            if not getattr(self._fill, "position_projection_owned", False):
-                charged_fee = self._fee_processor.compute_fee(fill)
             try:
                 order = self._apply_fill_to_book(order, fill, charged_fee, cid)
             except Exception:
@@ -1015,7 +1022,7 @@ class ExecutionEngine:
         return self._cash_manager.snapshot()
 
     def _apply_fill_to_book(
-        self, order: Order, fill: Fill, charged_fee: Decimal, cid: CorrelationId | None
+        self, order: Order, fill: Fill, charged_fee: Decimal | None, cid: CorrelationId | None
     ) -> Order:
         """Make one fill's effect real: book, charge, advance the OMS, publish.
 
@@ -1027,31 +1034,58 @@ class ExecutionEngine:
         the terminal state rather than the pre-fill ACK.
         """
         event_cid = fill.correlation_id or cid
-        _filled_event = OrderFilled(
-            fill=fill, fee_amount=charged_fee, correlation_id=event_cid,
-        )
-        # Persist BEFORE mutating. The event is authoritative and the cache
-        # is a projection: if the write fails after the book has moved, the
-        # two disagree permanently and a restart rebuilds a book missing a
-        # fill the venue already executed. A failed write therefore aborts
-        # the projection update — the kill switch has already halted new
-        # admission, and the venue's fill is recovered by reconciliation.
-        if not self._append(_filled_event):
-            # The kill switch has already halted admission; the venue's
-            # fill is recovered by reconciliation, so the book stays
-            # consistent with the log.
-            log.error(
-                "Fill not durable; leaving the book unchanged for %s",
-                fill.order_id,
+        owns_projection = getattr(self._fill, "position_projection_owned", False)
+        # Mirror the inbound door (_apply_fill): hold the ledger's ONE lock
+        # across proof -> append -> book, and prove affordability BEFORE
+        # the durable append. Appending first left a refused fill in the
+        # log, where recovery folded it into a position the live book
+        # never had. ``_require_cash_for_fill`` only reads, so "persist
+        # before mutating" still holds for the first mutation (the
+        # booking). With no ledger there is no cash state to guard.
+        #
+        # The fee is quoted pure inside this same lock (``charged_fee``
+        # None from the pipeline) and its accrual committed only after
+        # the append and booking below succeed — a refused or
+        # non-durable fill must not spend per-order cap headroom.
+        ledger = self._cash_ledger
+        scope = ledger.transaction() if ledger is not None else nullcontext()
+        fee_accrued_after: Decimal | None = None
+        effective_fee = charged_fee
+        with scope:
+            if not owns_projection and effective_fee is None:
+                effective_fee, fee_accrued_after = self._fee_processor.quote_fee(fill)
+            _filled_event = OrderFilled(
+                fill=fill, fee_amount=effective_fee, correlation_id=event_cid,
             )
-            raise RuntimeError(f"fill {fill.order_id.value} not durable")
+            if not owns_projection:
+                assert effective_fee is not None  # noqa: S101 - quoted above or passed in
+                self._require_cash_for_fill(fill, effective_fee)
+            # Persist BEFORE mutating. The event is authoritative and the cache
+            # is a projection: if the write fails after the book has moved, the
+            # two disagree permanently and a restart rebuilds a book missing a
+            # fill the venue already executed. A failed write therefore aborts
+            # the projection update — the kill switch has already halted new
+            # admission, and the venue's fill is recovered by reconciliation.
+            if not self._append(_filled_event):
+                # The kill switch has already halted admission; the venue's
+                # fill is recovered by reconciliation, so the book stays
+                # consistent with the log.
+                log.error(
+                    "Fill not durable; leaving the book unchanged for %s",
+                    fill.order_id,
+                )
+                raise RuntimeError(f"fill {fill.order_id.value} not durable")
 
-        if not getattr(self._fill, "position_projection_owned", False):
-            # Position, notional and fee as ONE operation under the ledger's
-            # single lock (AC-21). The affordability proof now lives inside
-            # apply_fill, so it cannot be separated from the debits it guards
-            # by a concurrent submit that read the same balance.
-            self._apply_fill_effect(fill, charged_fee)
+            if not owns_projection:
+                # Position, notional and fee as ONE operation under the
+                # same lock that just proved affordability (AC-21), so a
+                # concurrent submit cannot slip between proof and debits.
+                assert effective_fee is not None  # noqa: S101 - quoted above or passed in
+                self._apply_fill_effect(fill, effective_fee)
+                # The fill is durable and booked: only now does its fee
+                # advance the capped-brokerage accrual.
+                if fee_accrued_after is not None:
+                    self._fee_processor.commit_fee(fill, fee_accrued_after)
         order = self._order_manager.on_order_filled(order, fill)
         # G3: record the fingerprint in the applied-fills set BEFORE
         # publishing so that any re-publish from the live-fill bridge
@@ -1092,14 +1126,13 @@ class ExecutionEngine:
 
         Both fill doors prove affordability the same way, and they must: this
         bug existed on the second door precisely because it had been fixed on
-        the first and the two copies drifted apart. The inbound bus bridge
-        (``_apply_fill``) calls this directly, because there the proof must run
-        ahead of the durable write so a refused fill never reaches the log. The
-        synchronous pipeline (``_apply_fill_to_book``) appends first and then
-        hands the same formula to ``CashLedger.apply_fill`` as its first step,
-        so the proof and the debits it guards run under one lock (AC-21) and
-        cannot be separated by a concurrent submit. One formula, two doors,
-        one lock.
+        the first and the two copies drifted apart. Both call this directly,
+        ahead of the durable write, so a refused fill never reaches the log
+        for recovery to fold into a phantom position. Each door holds the
+        ledger lock across proof -> append -> book (AC-21), so the proof
+        cannot go stale before the debits it guards, and
+        ``CashLedger.apply_fill`` re-proves the same formula under that
+        same lock when it books. One formula, two doors, one lock.
 
         A SELL is gated on net proceeds: max(0, fee - notional), so a sell
         whose proceeds cover its fee needs no idle cash (sells self-fund from
@@ -1235,14 +1268,12 @@ class ExecutionEngine:
             return
         # Honour the fee recorded on the event. Replaying a historical fill
         # under today's rate table would charge a different number than the one
-        # the venue actually applied.
+        # the venue actually applied. When the event carries no fee, quoting
+        # is deferred until after the dedup check below (inside the ledger
+        # lock): quoting used to run here, before the check, so a skipped
+        # duplicate still advanced the capped-brokerage accrual.
         charged_fee = event.fee_amount
-        if charged_fee is None:
-            charged_fee = (
-                Decimal(0)
-                if getattr(self._fill, "position_projection_owned", False)
-                else self._fee_processor.compute_fee(fill)
-            )
+        fee_accrued_after: Decimal | None = None
         owns_projection = getattr(self._fill, "position_projection_owned", False)
         # AC-21: hold the ledger's ONE lock across this door's entire critical
         # section -- the affordability proof, the durable append, the dedup
@@ -1263,8 +1294,16 @@ class ExecutionEngine:
             # duplicate forever. Runs inside the ledger lock (when present) so the
             # check->append->record window cannot be interleaved by another thread.
             if self._seen_applied_fill(fill):
-                # Re-published fingerprint. Skip silently.
+                # Re-published fingerprint. Skip silently — before any
+                # fee is quoted, so the skip leaves no accrual trace.
                 return
+            if charged_fee is None:
+                # Quote pure against the current accrual; the advance is
+                # committed only after the append and booking below land.
+                if owns_projection:
+                    charged_fee = Decimal(0)
+                else:
+                    charged_fee, fee_accrued_after = self._fee_processor.quote_fee(fill)
             _unaffordable = False
             if not owns_projection:
                 # Prove affordability BEFORE booking anything, and BEFORE the two
@@ -1275,8 +1314,8 @@ class ExecutionEngine:
                 # and the raise swallowed by the bus's subscriber isolation -- the
                 # live book and the recovered book disagreeing for good (AC-2).
                 #
-                # This sits ahead of the durable write and the dedup fingerprint,
-                # which is where the synchronous door differs and why: a refused
+                # This sits ahead of the durable write and the dedup fingerprint
+                # (the synchronous door now proves ahead of its write too): a refused
                 # fill in the log is folded by recovery into a position this book
                 # never had, and a refused fill whose fingerprint is committed has
                 # its own re-delivery skipped as a duplicate, so the fill is lost
@@ -1358,6 +1397,11 @@ class ExecutionEngine:
                     )
                 else:
                     self._apply_fill_effect(fill, charged_fee)
+                # Durable and booked: only now does the quoted fee advance
+                # the capped-brokerage accrual. The append-failure and
+                # duplicate-at-apply returns above never reach here.
+                if fee_accrued_after is not None:
+                    self._fee_processor.commit_fee(fill, fee_accrued_after)
         with self._cid_for_order_lock:
             if existing is not None:
                 # Existing order (any non-rejected status). G3: a
@@ -1589,8 +1633,18 @@ class ExecutionEngine:
             # venue or OMS write happens.
             cancelled = order.transition_to(OrderStatus.CANCELLED)
             event_cid = cid or order.correlation_id
-            # Wave C1: persist cancel intent before venue dispatch
-            self._append(CancelRequested(order_id=order_id.value, correlation_id=event_cid))
+            # Wave C1: persist cancel intent before venue dispatch, and
+            # gate on it like submit's dispatch intent: a failed write
+            # stops here — venue untouched, OMS unchanged, and the
+            # except below hands the reservation back for a retry.
+            if not self._append(
+                CancelRequested(order_id=order_id.value, correlation_id=event_cid)
+            ):
+                log.error(
+                    "Cancel intent not durable; order not sent to venue for %s",
+                    order_id,
+                )
+                raise RuntimeError("cancel_intent_not_durable")
             if _is_bracket_order(order):
                 # A bracket is a composite at the venue: cancel the whole
                 # super order (entry + protective legs) through the fill
@@ -1625,8 +1679,23 @@ class ExecutionEngine:
         event_cid = cid or order.correlation_id
         _cancelled_event = OrderCancelled(order=cancelled, correlation_id=event_cid)
         self._bus.publish(_cancelled_event)
-        # Wave C1: persist cancel ack
-        self._append(_cancelled_event)
+        # Wave C1: persist cancel ack — gated like submit's placement
+        # appends. The venue already changed, so a failed write raises
+        # loudly (the kill switch has already tripped inside _append);
+        # silently returning a cancelled order a restart cannot rebuild
+        # would report success the log contradicts. Both reservations
+        # are handed back: the order is terminal locally, so a retry
+        # re-derives state from the cache instead of stranding on
+        # "reserved".
+        if not self._append(_cancelled_event):
+            log.error("OrderCancelled not durable for %s", order_id)
+            with self._cid_for_order_lock:
+                _submit_cid = self._cid_for_order.pop(order_id, None)
+            if self._guard is not None and _submit_cid is not None:
+                self._guard.release(_submit_cid)
+            if self._guard is not None and cid is not None:
+                self._guard.release(cid)
+            raise RuntimeError("order_cancelled_not_durable")
         # M2: release the idempotency reservation that was made for
         # this order. release() is idempotent (discard on a missing
         # key), so this is safe even if the pipeline already released
@@ -1651,6 +1720,12 @@ class ExecutionEngine:
         venue agree — previously modifications went straight to the broker
         and silently desynced the engine cache.
 
+        A halted kill switch refuses the modify at entry, submit-style
+        (see the gate below), and the outcome append is gated: its
+        failure raises rather than reporting a success a restart would
+        revert. (Modify has no intent append — unlike cancel, whose
+        intent write gates the venue dispatch.)
+
         H5: re-runs ``RiskManager.check()`` on the modified request
         *before* the broker-side dispatch. An order within limits at entry
         could be modified to exceed ``max_position_value``; without this
@@ -1660,6 +1735,14 @@ class ExecutionEngine:
         the venue for real money).
         """
         log.info("Modifying order %s", order_id)
+        # Kill switch first, submit-style: checked before reserving the
+        # idempotency key so a halted modify neither dispatches nor
+        # leaks a reservation. (Cancel is deliberately NOT gated this
+        # way — the trip path itself cancels through it.)
+        if self._kill_switch.active:
+            raise OrderRejectedError(
+                f"Order {order_id.value}: kill_switch_active"
+            )
         # N2: reserve the modification's idempotency key (bound to the
         # request hash) first. A completed key replays the original
         # modified Order — no second venue dispatch; a key reused with a
@@ -1729,8 +1812,14 @@ class ExecutionEngine:
             self._bus.publish(_modified_event)
             # Persist: without this a restart rebuilds the order from its
             # pre-modification snapshot, and the process comes back believing a
-            # price or quantity the venue has already changed.
-            self._append(_modified_event)
+            # price or quantity the venue has already changed. Gated like
+            # submit's placement appends: the venue already changed, so a
+            # failed write raises loudly (the except below hands the
+            # reservation back) instead of reporting a silent success the
+            # durable log contradicts.
+            if not self._append(_modified_event):
+                log.error("OrderModified not durable for %s", order_id)
+                raise RuntimeError("order_modified_not_durable")
         except Exception:
             # Any failure — unknown order, terminal order, risk denial, venue
             # refusal — frees the key for a genuinely new attempt. Never leave
@@ -1749,11 +1838,14 @@ class ExecutionEngine:
 
     @kill_switch.setter
     def kill_switch(self, value: bool) -> None:
-        """Activate or deactivate the kill switch."""
-        if value:
-            self._kill_switch.set()
-        else:
-            self._kill_switch.clear()
+        """Activate or deactivate the kill switch.
+
+        Delegates to the ``KillSwitch.active`` setter so the boot path
+        (``kill_switch_default``) disables the risk master gate exactly
+        as a trip does; deactivation clears only the event (see the
+        setter's docstring for the deliberate re-arm step).
+        """
+        self._kill_switch.active = value
 
     @property
     def kill_switch_reason(self) -> str:

@@ -748,6 +748,35 @@ def build_reconciliation_monitor_seams(
             log.warning("could not read local positions for adoption")
             return []
 
+    def _open_known(positions: Sequence[Any]) -> list[str]:
+        """Instrument ids of *open* local rows — the partial-read yardstick.
+
+        Flat (qty-0) rows are retained in the cache after a close, and the
+        venue does not report them, so including one makes its absence
+        read as a silently-dropped half of the book and refuses adoption
+        on every poll after the first close. Only open rows are evidence
+        a venue answer is partial. An unreadable quantity counts as open:
+        excluding a row we cannot read would weaken the guard in exactly
+        the direction it must never fail.
+        """
+        known: list[str] = []
+        for position in positions:
+            iid = position_instrument_id(position)
+            if iid is None:
+                continue
+            quantity = getattr(position, "quantity", None)
+            value = getattr(quantity, "value", quantity)
+            qty: Decimal | None = None
+            if value is not None:
+                try:
+                    qty = Decimal(str(value))
+                except (ArithmeticError, TypeError, ValueError):
+                    qty = None
+            if qty is not None and qty == 0:
+                continue
+            known.append(iid)
+        return known
+
     #: The venue snapshot for the current poll, and the thread that took it.
     #: ``get_positions`` is rate-limited and the two seams must see the same
     #: snapshot, so it is read once and replayed (P0-F1).
@@ -805,13 +834,7 @@ def build_reconciliation_monitor_seams(
         local_positions = _local()
         read = read_venue_positions(
             broker,
-            known_instruments=[
-                iid
-                for iid in (
-                    position_instrument_id(p) for p in local_positions
-                )
-                if iid is not None
-            ],
+            known_instruments=_open_known(local_positions),
             now=stamp,
         )
         _read_cache["read"] = read
@@ -849,13 +872,7 @@ def build_reconciliation_monitor_seams(
             local_positions=local_positions,
             cache=cache,
             unsettled_instruments=unsettled,
-            known_instruments=[
-                iid
-                for iid in (
-                    position_instrument_id(p) for p in local_positions
-                )
-                if iid is not None
-            ],
+            known_instruments=_open_known(local_positions),
             last_read_at=last_read_at,
             now=clock() if clock is not None else None,
             adopt=adopt,

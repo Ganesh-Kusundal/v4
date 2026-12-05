@@ -101,7 +101,14 @@ class KillSwitch:
         return self._event.is_set()
 
     def set(self) -> None:
-        """Halt new submissions. Idempotent."""
+        """Halt new submissions. Idempotent.
+
+        Pure event gate only — deliberately NOT the risk propagation:
+        engine ``shutdown()`` also calls this, and disabling the risk
+        master gate there would poison a RiskManager shared with a
+        later run (the parity suite's shared-manager backtests).
+        Risk disabling lives in :meth:`trip` and the ``active`` setter.
+        """
         self._event.set()
 
     def clear(self) -> None:
@@ -119,9 +126,21 @@ class KillSwitch:
 
     @active.setter
     def active(self, value: bool) -> None:
-        """Activate or deactivate the switch (engine property back-compat)."""
+        """Activate or deactivate the switch (engine property back-compat).
+
+        Activating through the setter disables the risk master gate
+        exactly as :meth:`trip` does — boot arms the switch this way
+        (``kill_switch_default``), and a setter-halt that left risk
+        enabled was a production shape of the modify-under-halt defect.
+        Deactivating clears only the event, deliberately NOT
+        re-enabling risk: re-arming live orders stays the operator's
+        separate, explicit step (runbook: risk-halt.md), exactly as
+        after a trip.
+        """
         if value:
             self.set()
+            if self._risk is not None:
+                self._risk.live_orders_enabled = False
         else:
             self.clear()
 
