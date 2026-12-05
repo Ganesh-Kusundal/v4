@@ -65,7 +65,7 @@ def test_build_order_request_missing_field_is_key_error() -> None:
 def _existing(**kw):
     base = dict(
         side=OrderSide.BUY, order_type=OrderType.LIMIT, quantity=Quantity(Decimal(1)), price=None,
-        trigger_price=None,
+        trigger_price=None, product_type=ProductType.INTRADAY,
         time_in_force=TimeInForce.DAY, instrument="inst",
         stop_loss_price=None, target_price=None, trailing_jump=None,
     )
@@ -136,6 +136,67 @@ def test_build_modify_request_stop_trigger_preserved_and_updatable() -> None:
 
     moved = build_modify_request(
         existing, {"quantity": 5, "trigger_price": "96"}, "inst", CID
+    )
+    assert moved.trigger_price.value == Decimal("96")
+
+
+def test_build_modify_request_plain_product_explicit_and_preserved() -> None:
+    """Product is shaped like every other field (route key: ``product``).
+
+    Explicit CNC becomes the DELIVERY enum; omitted/None keeps the
+    existing order's product instead of silently defaulting INTRADAY
+    (the venue payload sends request.product_type while the OMS keeps
+    the old one — an unshaped product desyncs the two).
+    """
+    intraday = _existing()
+    explicit = build_modify_request(
+        intraday, {"quantity": 5, "product": "CNC"}, "inst", CID
+    )
+    assert type(explicit) is OrderRequest
+    assert explicit.product_type is ProductType.DELIVERY
+
+    delivery = _existing(product_type=ProductType.DELIVERY)
+    dense_none = build_modify_request(
+        delivery, {"quantity": 5, "product": None}, "inst", CID
+    )
+    assert dense_none.product_type is ProductType.DELIVERY
+    sparse = build_modify_request(delivery, {"quantity": 5}, "inst", CID)
+    assert sparse.product_type is ProductType.DELIVERY
+
+
+def _bracket_existing(**kw):
+    base = dict(
+        price=Price(Decimal("100")),
+        stop_loss_price=Price(Decimal("90")),
+        target_price=Price(Decimal("120")),
+        trailing_jump=Price(Decimal("0")),
+    )
+    base.update(kw)
+    return _existing(**base)
+
+
+def test_build_modify_request_bracket_product_explicit_and_preserved() -> None:
+    explicit = build_modify_request(
+        _bracket_existing(), {"product": "CNC"}, "inst", CID
+    )
+    assert isinstance(explicit, BracketOrderRequest)
+    assert explicit.product_type is ProductType.DELIVERY
+
+    delivery = _bracket_existing(product_type=ProductType.DELIVERY)
+    kept = build_modify_request(delivery, {"product": None}, "inst", CID)
+    assert kept.product_type is ProductType.DELIVERY
+    sparse = build_modify_request(delivery, {}, "inst", CID)
+    assert sparse.product_type is ProductType.DELIVERY
+
+
+def test_build_modify_request_bracket_trigger_preserved_and_updatable() -> None:
+    existing = _bracket_existing(trigger_price=Price(Decimal("95")))
+    kept = build_modify_request(existing, {"target_price": "130"}, "inst", CID)
+    assert isinstance(kept, BracketOrderRequest)
+    assert kept.trigger_price.value == Decimal("95")
+
+    moved = build_modify_request(
+        existing, {"target_price": "130", "trigger_price": "96"}, "inst", CID
     )
     assert moved.trigger_price.value == Decimal("96")
 

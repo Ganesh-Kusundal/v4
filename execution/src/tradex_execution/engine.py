@@ -1721,9 +1721,10 @@ class ExecutionEngine:
         and silently desynced the engine cache.
 
         A halted kill switch refuses the modify at entry, submit-style
-        (see the gate below), and both durable appends are gated: the
-        intent/outcome writes failing raises rather than dispatching or
-        reporting a success a restart would revert.
+        (see the gate below), and the outcome append is gated: its
+        failure raises rather than reporting a success a restart would
+        revert. (Modify has no intent append — unlike cancel, whose
+        intent write gates the venue dispatch.)
 
         H5: re-runs ``RiskManager.check()`` on the modified request
         *before* the broker-side dispatch. An order within limits at entry
