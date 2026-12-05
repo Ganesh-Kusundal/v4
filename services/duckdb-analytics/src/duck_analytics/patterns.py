@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from duck_analytics._sql import quote_literal
+from duck_analytics.resample import canonical_timestamp
 
 
 def znorm(x: np.ndarray) -> np.ndarray:
@@ -83,6 +84,9 @@ def load_daily_closes(
     symbols: list[str] | None = None,
 ) -> tuple[pd.DataFrame, list[str]]:
     """Per-symbol daily close series ending at ``end`` (point-in-time safe)."""
+    # ``end`` arrives MCP-user-controlled (as_of); canonicalize before it
+    # is interpolated into the DATE literal so a quote cannot break out.
+    end = canonical_timestamp(end)
     sym_clause = ""
     if symbols is not None:
         quoted = ", ".join(quote_literal(s) for s in symbols)

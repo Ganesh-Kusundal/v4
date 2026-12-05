@@ -129,3 +129,270 @@ class TestFileReadGuard:
         # ohlcv and ohlcv_raw must still work
         res = service.execute("SELECT count(*) FROM ohlcv LIMIT 1")
         assert res.rows[0][0] >= 0
+
+
+class TestTableAllowlistDepth:
+    """FROM/JOIN targets are validated at every paren depth + quoted paths."""
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT * FROM (SELECT * FROM information_schema.tables) t",
+        "SELECT count(*) FROM ohlcv JOIN (SELECT * FROM pg_tables) p ON true",
+        "WITH c AS (SELECT * FROM pg_tables) SELECT count(*) FROM c",
+        "SELECT * FROM (SELECT * FROM (SELECT * FROM pg_tables) t) u",
+        "SELECT count(*) FROM ohlcv WHERE EXISTS (SELECT 1 FROM pg_tables)",
+    ])
+    def test_subquery_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    def test_quoted_parquet_path_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+            service.execute(f"SELECT count(*) FROM '{path}'")
+
+    def test_quoted_path_inside_subquery_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(f"SELECT count(*) FROM (SELECT * FROM '{path}') t")
+
+    def test_quoted_path_inside_cte_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(f"WITH c AS (SELECT * FROM '{path}') SELECT count(*) FROM c")
+
+    def test_subquery_over_allowed_table_still_works(self, service):
+        res = service.execute("SELECT count(*) FROM (SELECT * FROM ohlcv) t")
+        assert res.rows[0][0] > 0
+
+    def test_join_subquery_over_allowed_table_still_works(self, service):
+        res = service.execute(
+            "SELECT count(*) FROM ohlcv o JOIN (SELECT DISTINCT symbol FROM ohlcv) s "
+            "USING (symbol)"
+        )
+        assert res.rows[0][0] > 0
+
+
+class TestGuardBypassesRound1:
+    """Reviewer-executed bypasses: comma joins, comment gluing, TABLE terms."""
+
+    def test_spaced_comma_join_foreign_table_rejected(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                "SELECT count(*) FROM ohlcv , information_schema.tables"
+            )
+
+    def test_spaced_comma_join_quoted_path_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+            service.execute(f"SELECT count(*) FROM ohlcv , '{path}'")
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT * FROM/**/pg_tables",
+        "SELECT count(*) FROM ohlcv JOIN/**/pg_tables ON true",
+    ])
+    def test_comment_glued_from_join_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT count(*) FROM ( /*x*/ SELECT * FROM information_schema.tables) t",
+        "( /*x*/ SELECT * FROM information_schema.tables)",
+    ])
+    def test_comment_first_paren_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT * FROM pg_tables /* WITH pg_tables AS (SELECT 1 AS x) */",
+        "SELECT * FROM pg_tables /* , pg_tables AS (SELECT 1 AS x) */",
+    ])
+    def test_fake_cte_in_comment_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT count(*) FROM (TABLE information_schema.tables) t",
+        "SELECT count(*) FROM ohlcv WHERE EXISTS (TABLE information_schema.tables)",
+    ])
+    def test_table_term_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    def test_extract_from_allowed(self, service):
+        res = service.execute("SELECT EXTRACT(year FROM ts) AS y FROM ohlcv LIMIT 1")
+        assert res.rows[0][0] == 2026
+
+    def test_subquery_over_allowed_table_allowed(self, service):
+        res = service.execute("SELECT count(*) FROM (SELECT * FROM ohlcv) t")
+        assert res.rows[0][0] > 0
+
+    def test_spaced_comma_join_allowlisted_allowed(self, service):
+        res = service.execute("SELECT count(*) FROM ohlcv , ohlcv_raw")
+        assert res.rows[0][0] > 0
+
+    def test_apostrophe_in_line_comment_does_not_hide_comma_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                "SELECT count(*) FROM ohlcv -- don't\n, pg_tables WHERE symbol='TCS'"
+            )
+
+    def test_apostrophe_in_line_comment_legit_query_allowed(self, service):
+        res = service.execute(
+            "SELECT count(*) AS n FROM ohlcv -- don't drop anything\n"
+            "WHERE symbol='TCS'"
+        )
+        assert res.rows[0][0] > 0
+
+    def test_table_term_allowlisted_allowed(self, service):
+        res = service.execute("SELECT count(*) FROM (TABLE ohlcv) t")
+        assert res.rows[0][0] > 0
+
+
+class TestGuardBypassesRound2:
+    """Double-quoted identifiers are opaque: nothing inside ``"…"`` may
+    swallow, split, or fabricate guard-visible syntax."""
+
+    def test_line_comment_marker_inside_quoted_alias_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT count(*) FROM ohlcv AS "x--y" , information_schema.tables'
+            )
+
+    def test_block_comment_marker_inside_quoted_alias_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT count(*) FROM ohlcv AS "x/*y" , information_schema.tables /*z*/'
+            )
+
+    def test_line_comment_marker_inside_quoted_alias_does_not_hide_quoted_path(
+        self, service, lake
+    ):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+            service.execute(
+                f"SELECT count(*) FROM ohlcv AS \"x--y\" , '{path}'"
+            )
+
+    def test_fake_cte_inside_quoted_alias_info_schema_rejected(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT * FROM information_schema.tables AS "a, tables AS (b"'
+            )
+
+    def test_fake_cte_inside_quoted_alias_pg_tables_rejected(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT * FROM pg_tables AS "a, pg_tables AS (b"'
+            )
+
+    def test_apostrophe_inside_quoted_alias_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                "SELECT count(*) FROM ohlcv AS \"don't\" , "
+                "information_schema.tables WHERE symbol='TCS'"
+            )
+
+    def test_dollar_quoted_apostrophe_does_not_hide_join(self, service):
+        # DuckDB $$…$$ strings are real: an apostrophe inside one must not
+        # open a phantom literal in the guard.
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute("SELECT $$x'$$ AS s FROM ohlcv, pg_tables")
+
+    def test_e_string_escaped_quote_does_not_hide_join(self, service):
+        # DuckDB E'…\'…' escapes are real the same way.
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(r"SELECT E'x\'y' FROM ohlcv, pg_tables")
+
+    def test_unicode_dollar_tag_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute("SELECT $café$x'$café$ AS s FROM ohlcv, pg_tables")
+
+    def test_dollar_quoted_path_after_comma_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+            service.execute(f"SELECT count(*) FROM ohlcv , $${path}$$")
+
+    @pytest.mark.parametrize("sql", [
+        'SELECT * FROM "information_schema"."tables"',
+        'SELECT * FROM "pg_tables"',
+    ])
+    def test_quoted_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    def test_legit_quoted_alias_allowed(self, service):
+        res = service.execute(
+            "SELECT count(*) AS n FROM ohlcv AS \"my alias\" WHERE symbol='TCS'"
+        )
+        assert res.rows[0][0] > 0
+
+    def test_quoted_column_identifier_allowed(self, service):
+        res = service.execute('SELECT "close" FROM ohlcv LIMIT 1')
+        assert res.columns == ["close"]
+        assert len(res.rows) == 1
+
+    def test_quoted_allowlisted_view_allowed(self, service):
+        res = service.execute('SELECT count(*) FROM "ohlcv"')
+        assert res.rows[0][0] > 0
+
+    def test_quoted_identifier_escape_alias_allowed(self, service):
+        res = service.execute('SELECT count(*) AS n FROM ohlcv AS "a""b"')
+        assert res.rows[0][0] > 0
+
+    def test_quoted_cte_name_allowed(self, service):
+        res = service.execute(
+            'WITH "c" AS (SELECT * FROM ohlcv) SELECT count(*) FROM "c"'
+        )
+        assert res.rows[0][0] > 0
+
+    def test_dollar_quoted_literal_allowed(self, service):
+        res = service.execute(
+            "SELECT count(*) AS n FROM ohlcv WHERE symbol = $$TCS$$"
+        )
+        assert res.rows[0][0] > 0
+
+    def test_e_string_literal_allowed(self, service):
+        res = service.execute(r"SELECT E'x\'y' AS s FROM ohlcv LIMIT 1")
+        assert res.rows[0][0] == "x'y"
+
+
+class TestPatternsDateInjection:
+    def test_quote_bearing_end_rejected(self, service):
+        from duck_analytics.patterns import load_daily_closes
+
+        with pytest.raises(ValueError):
+            load_daily_closes(
+                service, end="2026-08-05' OR '1'='1", min_history=1
+            )
+
+    def test_legit_end_still_bounds(self, service):
+        from duck_analytics.patterns import load_daily_closes
+
+        df, dates = load_daily_closes(service, end="2026-08-05", min_history=1)
+        assert dates == ["2026-08-05"]
+        assert sorted(df["symbol"].unique()) == ["RELIANCE", "TCS"]
+
+
+class TestCountTimeout:
+    def test_truncated_count_rerun_is_time_bounded(self, catalog, lake):
+        # The limited execution returns after 2 rows; the true-count re-run
+        # must enumerate the whole cross join. It must be interrupted by the
+        # same statement timeout (total reported unknown), not run unbounded
+        # inside the execution lock.
+        import time
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        cfg = AnalyticsConfig(base_path=lake, statement_timeout_s=0.2)
+        svc = QueryService(catalog, cfg)
+        start = time.perf_counter()
+        res = svc.execute(
+            "SELECT a.symbol FROM ohlcv a CROSS JOIN ohlcv b CROSS JOIN ohlcv c "
+            "WHERE sin(sin(sin(a.close * b.close * c.close))) > -2.0",
+            limit=2,
+        )
+        elapsed = time.perf_counter() - start
+        assert res.truncated is True
+        assert res.total_row_count is None
+        assert elapsed < 5.0

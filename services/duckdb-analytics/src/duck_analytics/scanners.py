@@ -29,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from duck_analytics._sql import symbol_in_list
-from duck_analytics.resample import resample_sql
+from duck_analytics.resample import canonical_timestamp, resample_sql
 from duck_analytics.rs_score import rs_score_ctes
 
 
@@ -178,6 +178,7 @@ def scan_screener(
         confirmation (OBV > SMA20 & rising) — validated +0.88%/signal
         mean vs +0.30% without, P(top10) 15% vs 11% at 0.5 sig/day.
     """
+    as_of = canonical_timestamp(as_of)
     day = as_of.split(" ")[0]
     # RS through yesterday close only — midnight boundary avoids
     # leaking even the 09:15 bar of the signal day.
@@ -351,6 +352,7 @@ ORDER BY l.v30x DESC
 
 def breadth(as_of: str, *, dma: int = 20, timeframe: str = "1d") -> ScanQuery:
     """Market breadth per day: % of symbols closing above their N-bar DMA."""
+    as_of = canonical_timestamp(as_of)
     bars = resample_sql(timeframe, start="1900-01-01", end=as_of)
     sql = f"""
 WITH bars AS (

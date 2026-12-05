@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from duck_analytics.scanners import breadth, scan_screener
 
 
@@ -36,6 +38,10 @@ class TestScreener:
             assert row[5] >= 3.0                         # rel volume
             assert row[6] > 0                            # RS above median
 
+    def test_quote_bearing_as_of_rejected(self):
+        with pytest.raises(ValueError):
+            scan_screener("2026-08-12 09:45:00' OR '1'='1")
+
     def test_asof_bound_excludes_future(self, service):
         # First fixture day: no ADX/RS history -> screener must be empty,
         # proving no future bars leak into the decision.
@@ -59,6 +65,10 @@ class TestScreener:
 
 
 class TestBreadth:
+    def test_quote_bearing_as_of_rejected(self):
+        with pytest.raises(ValueError):
+            breadth("2026-08-12' OR '1'='1")
+
     def test_breadth_returns_per_day_rows(self, service):
         from duck_analytics.testing import DAYS
 

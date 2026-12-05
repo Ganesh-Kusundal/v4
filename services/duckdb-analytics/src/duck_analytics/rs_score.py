@@ -21,6 +21,7 @@ configurable) — this is a fresh indicator definition, so no parity claim to
 from __future__ import annotations
 
 from duck_analytics._sql import quote_literal
+from duck_analytics.resample import canonical_timestamp
 
 # ln(4) == 2 * ln(2); W_i = 4 ** (j / bars) with j in [1..bars]
 _W_BASE = "exp(ln(4.0) * ({}::DOUBLE / {}))"
@@ -41,6 +42,7 @@ def rs_score_ctes(
     Ends with ``rs_scored(symbol, i, n_raw, wgt)`` — one row per scored bar.
     Composable into larger scans that need RS context inline.
     """
+    end = canonical_timestamp(end)
     ma_s, ma_m, ma_l = (int(x) for x in ma_lens)
     bars = int(days) * int(bars_per_day)
     need = bars + ma_l + 1          # MA warmup + one extra bar for prev close
