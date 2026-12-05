@@ -708,11 +708,78 @@ class ParquetStorage:
     def date_range(
         self, symbol: str, timeframe: str | None = None
     ) -> tuple[datetime, datetime] | None:
-        """Min/max timestamp for a symbol."""
-        df = self.read(symbols=[symbol], timeframe=timeframe)
-        if df.empty:
+        """Min/max timestamp for a symbol.
+
+        Reads only the extreme month partitions, walking inward from both
+        ends until a partition carries a row that survives the same filters
+        ``read()`` applies (timeframe equality, then the session mask), so
+        the result — including ``None`` for an empty symbol and quarantine
+        of a corrupt extreme partition — is identical to the former
+        full-history ``read()``. Parquet row-group statistics were rejected
+        for this: they cannot express the timeframe/session filters, so
+        they would change which rows bound the range.
+        """
+        validate_path_symbol(symbol)
+        sym_dir = self._assert_inside_root(self._ohlcv_root / f"symbol={symbol}")
+        if not sym_dir.exists():
             return None
-        return df["timestamp"].min(), df["timestamp"].max()
+
+        def _partition_key(path: Path) -> tuple[int, int, str]:
+            year = month = 0
+            for part in path.parts:
+                try:
+                    if part.startswith("year="):
+                        year = int(part[5:])
+                    elif part.startswith("month="):
+                        month = int(part[6:])
+                except ValueError:
+                    pass  # a malformed segment sorts first, as read() would scan it
+            return year, month, str(path)
+
+        partitions = sorted(
+            (self._assert_inside_root(p) for p in sym_dir.rglob("month=*") if p.is_dir()),
+            key=_partition_key,
+        )
+        if not partitions:
+            return None
+
+        def _matching_stamps(partition_dir: Path) -> pd.Series | None:
+            table = self._read_partition(partition_dir)
+            if table is None or table.num_rows == 0:
+                return None
+            df = table.to_pandas()
+            stamps = pd.to_datetime(df["timestamp"])
+            if getattr(stamps.dt, "tz", None) is not None:
+                stamps = stamps.dt.tz_convert(IST_ZONE).dt.tz_localize(None)
+            if timeframe is not None:
+                stamps = stamps[df["timeframe"] == timeframe]
+            stamps = stamps[market_session_mask(stamps)]
+            return stamps if not stamps.empty else None
+
+        first_stamps: pd.Series | None = None
+        lo = None
+        first_idx = len(partitions) - 1
+        for idx, partition_dir in enumerate(partitions):
+            first_stamps = _matching_stamps(partition_dir)
+            if first_stamps is not None:
+                lo = first_stamps.min()
+                first_idx = idx
+                break
+        if lo is None or first_stamps is None:
+            return None
+
+        hi = None
+        for idx in range(len(partitions) - 1, first_idx - 1, -1):
+            if idx == first_idx:
+                hi = first_stamps.max()
+                break
+            stamps = _matching_stamps(partitions[idx])
+            if stamps is not None:
+                hi = stamps.max()
+                break
+        if hi is None:  # pragma: no cover - first partition already matched
+            return None
+        return lo, hi
 
     def clear(self) -> None:
         """Wipe all stored data."""

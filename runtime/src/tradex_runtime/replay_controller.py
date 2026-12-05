@@ -36,7 +36,7 @@ import logging
 import math
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from tradex_domain.enums import Timeframe
@@ -254,6 +254,14 @@ class _RunState:
     params: ReplayStartParams
     candles: tuple[Candle, ...]
     target_keys: tuple[int, ...]
+    #: O(1) lookups built once per run (see ``_ensure_target_index`` /
+    #: ``_ensure_floor_index``): first-occurrence position per target key,
+    #: first candle per epoch-floored bucket, and the bucket width. Lazily
+    #: built so a manually constructed run behaves like a started one.
+    target_index: dict[int, int] = field(default_factory=dict)
+    epoch_floor_index: dict[int, int] = field(default_factory=dict)
+    interval_secs: int | None = None
+    indexes_built: bool = False
     cursor: int = 0
     paused: bool = False
     step_requested: bool = False
@@ -602,18 +610,59 @@ class ReplayController:
         return tuple(keys)
 
     @staticmethod
+    def _ensure_target_index(run: _RunState) -> dict[int, int]:
+        """First-occurrence position per target key, built once per run.
+
+        ``setdefault`` keeps the first position, matching ``tuple.index``
+        exactly even if a non-monotonic dataset ever repeats a key.
+        """
+        if not run.target_index and run.target_keys:
+            index: dict[int, int] = {}
+            for position, key in enumerate(run.target_keys):
+                index.setdefault(key, position)
+            run.target_index = index
+        return run.target_index
+
+    @staticmethod
+    def _ensure_floor_index(run: _RunState) -> dict[int, int]:
+        """First candle index per epoch-floored bucket, built once per run.
+
+        This is the seek scan's first-match rule, indexed: the bucket width
+        is resolved once instead of per candle. Note the epoch floor is a
+        different grid from the session-anchored target keys for some
+        timeframes (e.g. H1) — both indexes are kept, in the original order.
+        """
+        if run.indexes_built:
+            return run.epoch_floor_index
+        seconds = run.interval_secs
+        if seconds is None:
+            seconds = interval_seconds(run.params.timeframe)
+            run.interval_secs = seconds
+        index: dict[int, int] = {}
+        for position, candle in enumerate(run.candles):
+            timestamp = getattr(candle, "timestamp", None)
+            if timestamp is None:
+                continue
+            epoch = candle_epoch(timestamp)
+            index.setdefault(epoch - (epoch % seconds), position)
+        run.epoch_floor_index = index
+        run.indexes_built = True
+        return index
+
+    @staticmethod
     def _index_for_key(run: _RunState, key: int) -> int:
         needle = int(key)
-        for index, candle in enumerate(run.candles):
-            if candle.timestamp is not None:
-                seconds = interval_seconds(run.params.timeframe)
-                epoch = candle_epoch(candle.timestamp)
-                if epoch - (epoch % seconds) == needle:
-                    return index
+        floor_index = ReplayController._ensure_floor_index(run)
+        # Built alongside the floor index so both caches exist after the
+        # first seek, whichever branch this particular key takes.
+        target_index = ReplayController._ensure_target_index(run)
+        position = floor_index.get(needle)
+        if position is not None:
+            return position
         try:
-            return run.target_keys.index(needle)
-        except ValueError as exc:
-            raise KeyError(needle) from exc
+            return target_index[needle]
+        except KeyError:
+            raise KeyError(needle) from None
 
     def _bar_frame(self, run: _RunState, frame: Any) -> None:
         """Publish one bar frame from this run's aggregator.
@@ -631,9 +680,13 @@ class ReplayController:
         ):
             run.step_closed = True
             try:
-                run.last_closed_bar_index = run.target_keys.index(int(frame.time))
+                needle = int(frame.time)
+                position = self._ensure_target_index(run).get(needle)
             except ValueError:
                 pass
+            else:
+                if position is not None:
+                    run.last_closed_bar_index = position
         self._emit_bar(            {
                 "type": "bar",
                 "instrument": frame.instrument,
