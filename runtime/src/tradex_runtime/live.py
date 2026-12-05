@@ -407,27 +407,26 @@ def _upstox_token_manager(
     # Tier 1: OAuth refresh-token grant.  The factory is network-free; the POST
     # happens only when the persisted token is missing/expired/rejected.
     if env_refresh and client_id and client_secret:
-
-        def build(refresh: str) -> MintTokenManager:
-            return MintTokenManager(
-                state_path=token_path,
-                mint=upstox_refresh_mint(
-                    fetch=cast(JsonFetch, fetch),
-                    client_id=client_id,
-                    client_secret=client_secret,
-                    redirect_uri=_redirect_uri,
-                    refresh_token=refresh,
-                    clock=clock,
-                ),
-                refresh_buffer_seconds=REFRESH_BUFFER_SECONDS,
+        # Upstox rotates refresh tokens on every mint. The mint resolves the
+        # token from the persisted state file at mint time (falling back to
+        # the env value before the first mint persists one), so a second
+        # in-process mint sends the rotated token instead of replaying the
+        # spent env token captured here.
+        return MintTokenManager(
+            state_path=token_path,
+            mint=upstox_refresh_mint(
+                fetch=cast(JsonFetch, fetch),
+                client_id=client_id,
+                client_secret=client_secret,
+                redirect_uri=_redirect_uri,
+                refresh_token=env_refresh,
                 clock=clock,
-                cooldown=guard,
-            )
-
-        manager = build(env_refresh)
-        # Upstox rotates refresh tokens — prefer the latest persisted one.
-        persisted = manager.persisted_refresh_token()
-        return build(persisted) if persisted and persisted != env_refresh else manager
+                token_state_path=token_path,
+            ),
+            refresh_buffer_seconds=REFRESH_BUFFER_SECONDS,
+            clock=clock,
+            cooldown=guard,
+        )
 
     # Tier 2: TOTP self-mint (requires the optional ``upstox-totp`` package;
     # its absence surfaces as a typed AuthenticationError on first mint).

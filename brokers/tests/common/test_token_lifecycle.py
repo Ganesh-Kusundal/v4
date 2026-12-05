@@ -11,7 +11,9 @@ import json
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
+from tradex_brokers.common.auth_flow import upstox_refresh_mint
 from tradex_brokers.common.token_lifecycle import (
     MintTokenManager,
     TokenBroadcast,
@@ -454,3 +456,43 @@ class TestMintTokenManagerDirect:
     def test_mint_mode_basic(self) -> None:
         mgr = MintTokenManager(mint=lambda: "compat")
         assert mgr.ensure_token() == "compat"
+
+
+class TestUpstoxRefreshMintResolvesPersistedTokenAtMintTime:
+    """Upstox rotates refresh tokens: a second in-process mint must send the
+    rotated token the manager persisted after mint #1, not the env token the
+    mint closure captured at construction (rt-1 would already be spent)."""
+
+    def test_second_mint_sends_rotated_persisted_refresh_token(self) -> None:
+        sent: list[str] = []
+        rotated = {"rt-1": "rt-2", "rt-2": "rt-3"}
+
+        def fetch(method: str, url: str, **kwargs: object) -> tuple[int, object]:
+            fields = parse_qs(str(kwargs.get("data") or ""))
+            sent_token = fields["refresh_token"][0]
+            sent.append(sent_token)
+            return 200, {
+                "access_token": f"tok-for-{sent_token}",
+                "expires_in": 3600,
+                "refresh_token": rotated[sent_token],
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "upstox-token-state.json"
+            mgr = MintTokenManager(
+                state_path=state_path,
+                mint=upstox_refresh_mint(
+                    fetch=fetch,
+                    client_id="key",
+                    client_secret="secret",
+                    redirect_uri="http://127.0.0.1:18080/callback",
+                    refresh_token="rt-1",
+                    token_state_path=state_path,
+                ),
+            )
+            assert mgr.ensure_token(force_refresh=True) == "tok-for-rt-1"
+            # Mint #1 persisted rt-2; mint #2 must resolve it at mint time.
+            assert mgr.ensure_token(force_refresh=True) == "tok-for-rt-2"
+            assert mgr.persisted_refresh_token() == "rt-3"
+
+        assert sent == ["rt-1", "rt-2"]

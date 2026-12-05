@@ -6,8 +6,10 @@ All factories are fetch-injected and network-free at construction.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from tradex_domain import AuthenticationError, RateLimitError
@@ -86,6 +88,26 @@ def dhan_totp_mint(
     return mint
 
 
+def _persisted_refresh_token(token_state_path: str | Path | None) -> str | None:
+    """Return the ``refresh_token`` persisted in a MintTokenManager state file.
+
+    ``None`` when no path was given or the file is missing/unreadable/carries
+    no refresh token — the caller then falls back to the captured env value.
+    This mirrors the ``refresh_token`` key ``MintTokenManager._save`` writes
+    and ``_load`` reads, so the mint and the manager agree on the shape.
+    """
+    if token_state_path is None:
+        return None
+    try:
+        data = json.loads(Path(token_state_path).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("refresh_token")
+    return str(raw) if raw else None
+
+
 def upstox_refresh_mint(
     *,
     fetch: _AuthFetch,
@@ -95,11 +117,21 @@ def upstox_refresh_mint(
     refresh_token: str,
     token_url: str = "https://api.upstox.com/v2/login/authorization/token",
     clock: Callable[[], float] = time.time,
+    token_state_path: str | Path | None = None,
 ) -> MintStrategy:
     """Build an Upstox token mint that exchanges the refresh token for a fresh
-    access token via ``grant_type=refresh_token`` (form-encoded POST)."""
+    access token via ``grant_type=refresh_token`` (form-encoded POST).
+
+    Upstox rotates the refresh token on every mint and the manager persists
+    the rotated value, so the captured ``refresh_token`` (the env value at
+    boot) is spent after the first mint. When ``token_state_path`` is given,
+    each mint re-resolves the token from that persisted state — the file the
+    ``MintTokenManager`` wrote after the previous mint — and only falls back
+    to the captured value when nothing is persisted yet.
+    """
 
     def mint() -> TokenMintResult:
+        current_refresh = _persisted_refresh_token(token_state_path) or refresh_token
         status, body = _form_post(
             fetch,
             token_url,
@@ -108,7 +140,7 @@ def upstox_refresh_mint(
                 "client_secret": client_secret,
                 "redirect_uri": redirect_uri,
                 "grant_type": "refresh_token",
-                "refresh_token": refresh_token,
+                "refresh_token": current_refresh,
             },
         )
         data = _require_mapping(body, "Upstox")
@@ -131,7 +163,7 @@ def upstox_refresh_mint(
         return TokenMintResult(
             token=str(token),
             expires_at=expires_at,
-            refresh_token=str(data.get("refresh_token") or refresh_token),
+            refresh_token=str(data.get("refresh_token") or current_refresh),
         )
 
     return mint
@@ -234,6 +266,7 @@ def authenticate(
                 redirect_uri=redirect_uri,
                 refresh_token=credentials["refresh_token"],
                 clock=clock,
+                token_state_path=credentials.get("token_state_path") or None,
             )
         else:
             mint = upstox_totp_mint(
