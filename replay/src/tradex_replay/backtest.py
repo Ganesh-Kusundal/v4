@@ -1100,10 +1100,13 @@ class BacktestEngine:
         # next capture event queues it — the original rescan-per-event timing
         # (a cross-instrument signal queues at its own instrument's next
         # event, not eagerly at discovery). The protocol does NOT promise
-        # append-only, so the cursor is validated each capture: if the list
-        # shrank, or signals[cursor-1] is no longer the last-seen object
-        # (shrink+regrow / same-length replacement / removal), discovery
-        # resets and re-reads the CURRENT list. Already-bridged signals are
+        # append-only, so the cursor is validated each capture by length +
+        # last-seen identity at signals[cursor-1]: shrink, clear+regrow,
+        # replace-last, and most replacements reset discovery to re-read the
+        # CURRENT list. Documented residual (sublinear-check tradeoff, as in
+        # the provider probes): a middle-only replacement preserving length
+        # AND the last element goes undetected; in-tree strategies append-only.
+        # Already-bridged signals are
         # skipped by bridged_signal_ids on rediscovery, and signals removed
         # from the list are never queued from the cleared holdback — exactly
         # what the old full rescan did. A strong ref to the last-seen signal
