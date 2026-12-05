@@ -32,3 +32,8 @@ docs/superpowers/
 # build copies the tree, so without this line `COPY . .` would bake the API
 # key into the image layers.
 deploy/secrets/
+# deploy/.env carries TRADEX_API_KEY, which compose.yml requires operators
+# to set there. The root-anchored `.env` above does not match it — moby
+# patternmatcher matches patterns against the full path — so name the
+# explicit path or `COPY . .` bakes the key into image layers.
+deploy/.env

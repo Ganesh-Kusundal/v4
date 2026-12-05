@@ -1554,6 +1554,12 @@ def test_dockerignore_excludes_secrets_and_runtime_state() -> None:
         "**/.venv",
         ".env",
         ".env.*",
+        # Root-anchored `.env` does not match deploy/.env under moby
+        # patternmatcher semantics, and compose mandates the API key be
+        # supplied from deploy/.env — it must be named explicitly or
+        # `COPY . .` bakes it into image layers.
+        "deploy/.env",
+        "deploy/secrets/",
         "**/__pycache__",
         "**/*.pyc",
         "runtime/",
