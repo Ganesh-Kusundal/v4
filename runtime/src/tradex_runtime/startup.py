@@ -541,7 +541,12 @@ def boot(
         # gateway used to boot the full live spine behind a single flag and
         # could block the trading process on the writer lock while writing
         # the trading event DB. ``data_only`` never constructs that spine.
-        return _boot_data_only(cfg, ctx, bus=bus, broker=broker)
+        from tradex_runtime.data_only import boot_data_only
+
+        # DataOnlySession duck-types the data-plane surface (broker/bus/
+        # stop); the cast keeps boot()'s TradingSession annotation for its
+        # many full-spine callers (see tradex_runtime.data_only).
+        return cast("TradingSession", boot_data_only(cfg, bus=bus, broker=broker))
     # AC-10 / lane 2f: in paper as well as live, no risk limit is optional. A
     # limit left at None refuses the boot; an operator who genuinely wants one
     # unlimited says so with the explicit UNBOUNDED sentinel. Backtest and
@@ -710,97 +715,6 @@ def boot(
             session=session, broker=broker, bus=bus, writer_lock=None,
             handles=boot_handles,
         )
-        raise
-
-
-def _boot_data_only(
-    cfg: AppConfig,
-    ctx: RuntimeContext,
-    *,
-    bus: ReactiveBus | ThreadSafeReactiveBus | None,
-    broker: Any | None,
-) -> TradingSession:
-    """Data-plane boot: broker + bus in a started session, nothing else.
-
-    No engine/risk/MTM/event-store/idempotency/writer-lock is constructed
-    (see ``boot(data_only=True)``). The returned session exposes
-    ``session.broker``/``session.bus`` and the broker interface
-    (``history``/``ltp``/subscriptions); ``session.engine``/``cache``/
-    ``event_store`` are ``None``. The gateway's LiveHub subscribes on the
-    broker adapter directly, so no market feed is composed here either.
-    """
-    if cfg.live_orders_enabled:
-        raise ValueError(
-            "data_only boot refused: live_orders_enabled is true — a session "
-            "that can submit live orders must boot the full trading spine"
-        )
-    # The secret-permission gates are about credentials, not trading, so a
-    # data plane reading the same credential files keeps them.
-    for _secret in cfg.secret_files():
-        assert_secret_file_mode(_secret)
-    assert_runtime_secret_permissions(cfg.runtime_dir)
-
-    injected = broker is not None
-    if broker is None:
-        if ctx.is_live:
-            from tradex_runtime.live import build_broker_from_env
-
-            # Order operations are structurally off: the adapter is built
-            # with the live-order capability disabled, not merely gated.
-            broker = cast(
-                Any,
-                build_broker_from_env(
-                    cfg.broker_id.value, allow_order_operations=False
-                ),
-            )
-        else:
-            broker = {
-                BrokerId.PAPER: PaperBroker,
-                BrokerId.DHAN: DhanBroker,
-                BrokerId.UPSTOX: UpstoxBroker,
-            }[cfg.broker_id]()
-
-    metrics = MetricsRegistry()
-    if bus is None:
-        bus = ReactiveBus(metrics=metrics)
-        if ctx.threadsafe_bus:
-            bus = ThreadSafeReactiveBus(cast(ReactiveBus, bus))
-
-    session: TradingSession | None = None
-    try:
-        broker.connect()
-        if ctx.is_live:
-            # Same wire-auth proof as the full boot, for adapters that
-            # expose the probe. An adapter built from the environment must
-            # expose it; an injected test double without one is trusted.
-            verify = getattr(broker, "verify_connection", None)
-            if callable(verify):
-                if not verify():
-                    raise RuntimeError(
-                        "live broker failed wire authentication probe "
-                        "(verify_connection)"
-                    )
-            elif not injected:
-                raise RuntimeError(
-                    "live broker failed wire authentication probe "
-                    "(verify_connection)"
-                )
-        from tradex_runtime.session_impl import TradingSession
-
-        session = TradingSession(
-            broker=broker,
-            bus=bus,
-            engine=None,
-            cache=None,
-            broker_id=cfg.broker_id,
-            mode=cfg.mode,
-            metrics=metrics,
-            live_orders_enabled=False,
-        )
-        session.start()
-        return session
-    except BaseException:
-        _safe_teardown(session=session, broker=broker, bus=bus, writer_lock=None)
         raise
 
 
