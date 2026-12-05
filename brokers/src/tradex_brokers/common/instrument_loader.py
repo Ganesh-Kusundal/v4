@@ -27,6 +27,7 @@ import csv
 import gzip
 import io
 import json
+import logging
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -41,7 +42,7 @@ from tradex_domain.constants import (
 )
 from tradex_domain.instrument_lifecycle import row_status
 from tradex_domain.instruments import Future, Instrument, Option
-from tradex_domain.value_objects import InstrumentId
+from tradex_domain.value_objects import InstrumentId, validate_path_symbol
 from tradex_domain.wire import InstrumentRegistry, normalize_symbol
 
 from tradex_brokers.common.instruments import (
@@ -49,6 +50,8 @@ from tradex_brokers.common.instruments import (
     canonical_size_str,
 )
 from tradex_brokers.common.transport import Fetch
+
+log = logging.getLogger(__name__)
 
 DHAN_INSTRUMENT_MASTER_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
 UPSTOX_INSTRUMENT_MASTER_URL = (
@@ -178,8 +181,25 @@ def parse_dhan_master(raw: object, *, strict: bool) -> list[dict[str, Any]]:
         # spelling, and ``None`` when the column is absent or says nothing we
         # recognise — "unknown" must never be mistaken for "exempt".
         status = row_status(row)
+        # Task 20 item 13: a dirty row (empty/traversal symbol) must not
+        # abort the whole master downstream in build_instrument_from_row.
+        # Parity with the Upstox parser: skip+log non-strict, raise strict.
+        effective_symbol = symbol or instrument_name
+        try:
+            validate_path_symbol(effective_symbol)
+        except ValueError as exc:
+            if strict:
+                raise SDKError(
+                    f"Dhan instrument master row has invalid symbol "
+                    f"{effective_symbol!r}: {exc}"
+                ) from exc
+            log.warning(
+                "skipping Dhan master row with invalid symbol %r: %s",
+                effective_symbol, exc,
+            )
+            continue
         normalized.append({
-            "symbol": symbol or instrument_name,
+            "symbol": effective_symbol,
             "exchange": canonical,
             "key": key,
             "asset_class": asset_class,
@@ -259,7 +279,21 @@ def parse_upstox_master(raw: object, *, strict: bool) -> list[dict[str, Any]]:
         segment = str(row.get("segment", "")).strip().upper()
         exchange = UPSTOX_SEGMENT_CANONICAL.get(segment, exchange_raw)
         symbol = str(row.get("trading_symbol", "")).strip().upper()
-        if not symbol:
+        # Task 20 item 13: empty/traversal symbols skip+log non-strict
+        # (parity with the Dhan parser) and raise under strict, instead
+        # of aborting the whole master at build time.
+        try:
+            validate_path_symbol(symbol)
+        except ValueError as exc:
+            if strict:
+                raise SDKError(
+                    f"Upstox instrument master row has invalid symbol "
+                    f"{symbol!r}: {exc}"
+                ) from exc
+            log.warning(
+                "skipping Upstox master row with invalid symbol %r: %s",
+                symbol, exc,
+            )
             continue
         # Derivatives structure — Upstox masters carry instrument_type
         # (FUT/CE/PE/FUTIDX/...), ms-epoch expiry, strike and underlying root.
@@ -421,7 +455,21 @@ def load_instruments(fetch: Fetch, broker: str, *, strict: bool = True) -> list[
     except KeyError:
         raise ValueError(f"unknown broker for instrument loading: {broker!r}") from None
     raw = download(fetch, strict=strict)()
-    return [build_instrument_from_row(row) for row in parse(raw, strict=strict)]
+    # Task 20 item 13: build per-row so one dirty row (invalid symbol /
+    # exchange reaching the equity fallback) cannot abort the whole
+    # master. Strict re-raises; non-strict skips and logs the row.
+    instruments: list[Instrument] = []
+    for row in parse(raw, strict=strict):
+        try:
+            instruments.append(build_instrument_from_row(row))
+        except ValueError as exc:
+            if strict:
+                raise
+            log.warning(
+                "skipping %s master row with invalid symbol %r: %s",
+                broker, row.get("symbol"), exc,
+            )
+    return instruments
 
 
 __all__ = [
