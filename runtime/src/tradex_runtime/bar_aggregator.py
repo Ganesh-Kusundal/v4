@@ -145,22 +145,46 @@ class BarFrame:
 
 
 class _Bucket:
-    """One accumulating bar."""
+    """One accumulating bar.
 
-    __slots__ = ("start", "open", "high", "low", "close", "volume")
+    ``last_tick`` is the stamp of the print that set ``close`` (Task 10
+    (13)). A bar's close belongs to its chronologically last print, not to
+    whichever print happened to arrive last: an out-of-order print stamped
+    earlier inside the bar widens high/low and adds volume, but must not
+    rewrite the close. ``None`` when no stamp is known (a seeded bucket, or
+    a bar ingested from history), in which case the next stamped print sets
+    both.
+    """
 
-    def __init__(self, start: datetime, o: float, h: float, low: float, c: float, v: float) -> None:
+    __slots__ = ("start", "open", "high", "low", "close", "volume", "last_tick")
+
+    def __init__(
+        self,
+        start: datetime,
+        o: float,
+        h: float,
+        low: float,
+        c: float,
+        v: float,
+        last_tick: datetime | None = None,
+    ) -> None:
         self.start = start
         self.open = o
         self.high = h
         self.low = low
         self.close = c
         self.volume = v
+        self.last_tick = last_tick
 
-    def absorb(self, price: float, volume: float) -> None:
+    def absorb(
+        self, price: float, volume: float, ts: datetime | None = None
+    ) -> None:
         self.high = max(self.high, price)
         self.low = min(self.low, price)
-        self.close = price
+        if ts is None or self.last_tick is None or ts >= self.last_tick:
+            self.close = price
+            if ts is not None:
+                self.last_tick = ts
         self.volume += volume
 
     def copy(self) -> _Bucket:
@@ -171,19 +195,30 @@ class _Bucket:
         whichever bucket is forming, and a revision computed from a moving
         target is not a revision of anything.
         """
-        return _Bucket(self.start, self.open, self.high, self.low, self.close, self.volume)
+        return _Bucket(
+            self.start,
+            self.open,
+            self.high,
+            self.low,
+            self.close,
+            self.volume,
+            last_tick=self.last_tick,
+        )
 
 
-def _apply_late_tick(bucket: _Bucket, price: float, volume: float) -> _Bucket:
+def _apply_late_tick(
+    bucket: _Bucket, price: float, volume: float, ts: datetime | None = None
+) -> _Bucket:
     """A copy of *bucket* with one more print absorbed into it.
 
-    The print lands where any other would have: high/low widen, close becomes
-    this print's price, volume adds. It does not touch ``open`` — the first
-    print in the bar still sets it, and a print that arrived late is not the
-    first one.
+    The print lands where any other would have: high/low widen and volume
+    adds, and the close becomes this print's price only if it is stamped at
+    or after the bar's last print (see :class:`_Bucket`). It does not touch
+    ``open`` — the first print in the bar still sets it, and a print that
+    arrived late is not the first one.
     """
     revised = bucket.copy()
-    revised.absorb(price, volume)
+    revised.absorb(price, volume, ts)
     return revised
 
 
@@ -509,7 +544,7 @@ class BarAggregator:
         starting_new = False
         if self._bucket is not None:
             if start < self._bucket.start:
-                self._revise_closed(start, now, p, v, source)
+                self._revise_closed(start, now, p, v, source, ts_ist)
                 return
             self._source = source
             if start > self._bucket.start:
@@ -539,10 +574,10 @@ class BarAggregator:
             self._provisional = (
                 self._provisional_default if not self._has_streamed_bucket else False
             )
-            self._bucket = _Bucket(start, p, p, p, p, v)
+            self._bucket = _Bucket(start, p, p, p, p, v, last_tick=ts_ist)
         else:
             assert self._bucket is not None
-            self._bucket.absorb(p, v)
+            self._bucket.absorb(p, v, ts_ist)
         self._has_streamed_bucket = True
 
         # Forming-bar updates are throttled for live broker quotes; simulation / replay
@@ -602,6 +637,7 @@ class BarAggregator:
         price: float,
         volume: float,
         source: str,
+        ts: datetime,
     ) -> None:
         """Offer a late print that arrived at monotonic *now* to the bar at *start*.
 
@@ -617,8 +653,13 @@ class BarAggregator:
            against the old one — the bar would change identity and the freeze
            would have missed it.
         2. **Is the bar in the ledger at all?** No — this aggregator never
-           published it, so there is nothing to revise and the print opens a
-           new bucket instead (a cold boot replaying an old tape).
+           published it, so there is nothing to revise: the print is emitted
+           as a standalone closed bar of its own (recorded in the ledger, so
+           a further print for it revises normally), provided that does not
+           put it behind the closed series already on the wire. The bucket
+           currently forming is never touched -- replacing it with the late
+           print's bucket was the Task 10 (13) defect that silently
+           discarded every print of the forming bar.
         3. **Is the bar behind the newest bar already revised?** Then re-sending
            it would put an *older* bar on the wire after a newer one, and a
            chart or a consumer that applies frames in order would read a time
@@ -638,16 +679,66 @@ class BarAggregator:
             return
 
         if not self._ledger.is_closed(key):
-            # Answer 2: reopen as a NEW bar rather than revise. This is the
-            # cold-boot / replay-after-restart case, where the aggregator has
-            # no memory of the bar because it never saw it, and treating the
-            # print as the first tick of a new bucket is the honest reading.
-            self._source = source
-            self._provisional = self._provisional_default
-            self._bucket = _Bucket(start, price, price, price, price, volume)
-            self._has_streamed_bucket = True
-            self._last_forming_emit = float("-inf")
-            self._emit(closed=False)
+            # Answer 2: standalone emission rather than revision -- and
+            # rather than the old "reopen", which installed this print as
+            # ``self._bucket`` and threw the forming bar's prints away.
+            # The closed series stays in order only while this bar is ahead
+            # of everything already published closed or revised, so behind
+            # either the print is stale like any other out-of-order bar.
+            if (
+                self._seeded_closed_start is not None
+                and start <= self._seeded_closed_start
+            ):
+                self._count_late_drop(
+                    REASON_WINDOW_EXPIRED,
+                    start=start,
+                    price=price,
+                    volume=volume,
+                    detail="at or before the seeded last closed bar",
+                )
+                return
+            if self._last_revised is not None and key[2] < self._last_revised:
+                self._count_late_drop(
+                    REASON_STALE,
+                    start=start,
+                    price=price,
+                    volume=volume,
+                    detail=f"behind the newest revised bar {self._last_revised}",
+                )
+                return
+            if self._last_closed is not None and key[2] <= self._last_closed:
+                self._count_late_drop(
+                    REASON_STALE,
+                    start=start,
+                    price=price,
+                    volume=volume,
+                    detail=f"behind the newest closed bar {self._last_closed}",
+                )
+                return
+            standalone = _Bucket(
+                start, price, price, price, price, volume, last_tick=ts
+            )
+            self._record_and_emit_closed(
+                key,
+                standalone,
+                BarFrame(
+                    instrument=self._instrument_id,
+                    timeframe=self._timeframe.value,
+                    time=key[2],
+                    open=price,
+                    high=price,
+                    low=price,
+                    close=price,
+                    volume=volume,
+                    closed=True,
+                    source=source,
+                    run_id=self._run_id,
+                    provisional=self._provisional_default,
+                    feed_id=self._feed_id,
+                    connection_generation=self._connection_generation,
+                    quality_flags=self._quality_flags,
+                ),
+            )
             return
 
         if self._last_revised is not None and key[2] < self._last_revised:
@@ -686,7 +777,7 @@ class BarAggregator:
                 detail="bar state no longer retained",
             )
             return
-        revised = _apply_late_tick(original, price, volume)
+        revised = _apply_late_tick(original, price, volume, ts)
         # The stored original becomes the new original: a second late print for
         # the same bar must see the first one's effect, or the two would each
         # rebuild from the pre-window bar and the second would erase the first.

@@ -151,9 +151,10 @@ def test_late_tick_inside_the_window_revises_the_closed_bar() -> None:
 
     A print stamped 10:00:40 lands in the 10:00 bar, which the 10:01 tick has
     already closed. The bar must come back with the print absorbed: the new
-    high, the new volume, and the late print as the bar's close — because the
-    late print is the most recent print *for that bar*, which is the only
-    ordering a bar has.
+    high and the added volume -- but *not* the close. The bar's last print
+    was stamped 10:00:50, after this one, so the close stays at that print's
+    price (Task 10 (13)): a print's position inside its bar, not its arrival
+    order, decides the close.
     """
     agg, out = _agg()
     closed = _open_and_close_first_bar(agg, out, close=101.0, volume=Decimal("5"))
@@ -165,7 +166,7 @@ def test_late_tick_inside_the_window_revises_the_closed_bar() -> None:
     revised = out.revisions[0]
     assert revised.frame.time == closed.time, "the revision must be the same bar"
     assert revised.frame.closed is True
-    assert (revised.frame.high, revised.frame.low, revised.frame.close) == (105.0, 100.0, 105.0)
+    assert (revised.frame.high, revised.frame.low, revised.frame.close) == (105.0, 100.0, 101.0)
     assert revised.frame.open == 100.0, "a late print must not become the bar's open"
     assert revised.frame.volume == 18.0, "the late print's volume must be added"
     assert revised.reason == "late_tick"
@@ -311,7 +312,10 @@ def test_the_window_runs_from_the_moment_the_bar_closed_not_from_its_stamp() -> 
 
     assert len(out.revisions) == 1
     assert out.revisions[0].frame.time == closed.time
-    assert out.revisions[0].frame.close == 107.0
+    # The late print is stamped 10:00:30, before the bar's last print at
+    # 10:00:50, so it widens the high but must not rewrite the close.
+    assert out.revisions[0].frame.close == 101.0
+    assert out.revisions[0].frame.high == 107.0
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +449,10 @@ def test_a_fill_on_one_instrument_never_freezes_another_instruments_bar() -> Non
     agg.on_quote(_ist(10, 0, 30), Decimal("150"), Decimal("1"))
     assert len(out.revisions) == 1, "another instrument's fill froze this bar"
     assert out.revisions[0].frame.time == mine.time
-    assert out.revisions[0].frame.close == 150.0
+    # Stamped 10:00:30, before the bar's last print (10:00:50 @ 101): the
+    # high absorbs the print, the close does not move.
+    assert out.revisions[0].frame.close == 101.0
+    assert out.revisions[0].frame.high == 150.0
 
 
 def test_mark_filled_refuses_a_frame_from_a_different_aggregator() -> None:
@@ -469,17 +476,20 @@ def test_mark_filled_refuses_a_frame_from_a_different_aggregator() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_a_print_for_a_bar_this_aggregator_never_published_opens_a_new_bar() -> None:
-    """The cold-boot case: the aggregator has no memory of the bar, so there is
-    nothing to revise and the honest reading is that this print is the first
-    tick of a new bucket.
+def test_a_print_for_a_bar_this_aggregator_never_published_emits_standalone() -> None:
+    """The cold-boot case, corrected (Task 10 (13)): a print for a bar this
+    aggregator never published is emitted as a standalone closed bar -- and
+    the bucket currently forming is untouched.
 
-    Kept as a new FORMING bar rather than a closed one: the aggregator has
-    seen exactly one print for that bucket and cannot claim the bar is complete,
-    and emitting a closed bar here would be the same "final bar flush" look-ahead
-    AC-1 is about.
+    The old reading replaced ``self._bucket`` with the late print's bucket,
+    which silently discarded every print of the forming bar (here the 10:05
+    bar's). The print is instead published on its own: the closed-bar series
+    stays chronological because the forming bar has not closed yet, the
+    standalone bar joins the ledger so a further print for it revises
+    normally, and the forming bucket goes on accumulating.
     """
-    agg, out = _agg()
+    tick_clock = _Clock(1000.0)
+    agg, out = _agg(tick_clock=tick_clock)
     agg.on_quote(_ist(10, 5, 0), Decimal("300"), Decimal("1"))
     out.frames.clear()
 
@@ -487,11 +497,117 @@ def test_a_print_for_a_bar_this_aggregator_never_published_opens_a_new_bar() -> 
 
     assert out.revisions == []
     assert len(out.frames) == 1
-    reopened = out.frames[0]
-    assert reopened.time == _chart_time(_ist(9, 30))
-    assert reopened.closed is False
-    assert (reopened.open, reopened.high, reopened.low, reopened.close) == (100.0,) * 4
-    assert agg.revision_stats() == (0, 0, 0), "reopening is not a late-tick drop"
+    standalone = out.frames[0]
+    assert standalone.time == _chart_time(_ist(9, 30))
+    assert standalone.closed is True
+    assert (standalone.open, standalone.high, standalone.low, standalone.close) == (100.0,) * 4
+    assert standalone.volume == 4.0
+    assert agg.revision_stats() == (0, 0, 0), "a standalone emission is not a drop"
+
+    # The forming 10:05 bucket survived: its next print joins it, and the
+    # boundary closes it with both prints -- in wire order after 09:30.
+    tick_clock.advance(2)
+    agg.on_quote(_ist(10, 5, 30), Decimal("310"), Decimal("2"))
+    agg.on_quote(_ist(10, 6, 0), Decimal("320"), Decimal("1"))
+    closed = out.closed_frames
+    assert [f.time for f in closed] == [
+        _chart_time(_ist(9, 30)),
+        _chart_time(_ist(10, 5)),
+    ]
+    assert (closed[1].open, closed[1].high, closed[1].low, closed[1].close) == (
+        300.0,
+        310.0,
+        300.0,
+        310.0,
+    )
+    assert closed[1].volume == 3.0
+
+
+def test_a_late_print_for_a_skipped_minute_preserves_the_forming_bar() -> None:
+    """Task 10 (13), the verified shape: an illiquid minute with no prints,
+    a forming bar after it, then one print stamped inside the skipped minute.
+
+    The 09:17 bucket (102 x 7, then more) must not be lost to the late
+    09:16 print, and the wire must not carry a bogus replacement bar for
+    09:17: the standalone 09:16 bar closes the gap in order, and 09:17
+    closes afterwards with every one of its prints.
+    """
+    agg, out = _agg()
+    agg.on_quote(_ist(9, 15, 5), Decimal("100"), Decimal("10"))
+    agg.on_quote(_ist(9, 17, 10), Decimal("102"), Decimal("7"))
+    agg.on_quote(_ist(9, 17, 30), Decimal("103"), Decimal("3"))
+
+    agg.on_quote(_ist(9, 16, 20), Decimal("101"), Decimal("2"))
+
+    assert [f.time for f in out.closed_frames] == [
+        _chart_time(_ist(9, 15)),
+        _chart_time(_ist(9, 16)),
+    ], "the late print destroyed or replaced the forming 09:17 bucket"
+    skipped = out.closed_frames[-1]
+    assert (skipped.open, skipped.high, skipped.low, skipped.close) == (101.0,) * 4
+    assert skipped.volume == 2.0
+
+    agg.on_quote(_ist(9, 17, 45), Decimal("104"), Decimal("1"))
+    agg.on_quote(_ist(9, 18, 0), Decimal("110"), Decimal("1"))
+    closed = out.closed_frames
+    assert [f.time for f in closed] == [
+        _chart_time(_ist(9, 15)),
+        _chart_time(_ist(9, 16)),
+        _chart_time(_ist(9, 17)),
+    ]
+    forming_bar = closed[-1]
+    assert (forming_bar.open, forming_bar.high, forming_bar.low, forming_bar.close) == (
+        102.0,
+        104.0,
+        102.0,
+        104.0,
+    )
+    assert forming_bar.volume == 11.0, "a 09:17 print was lost with the old bucket"
+
+
+def test_an_early_print_inside_the_forming_bar_does_not_rewrite_its_close() -> None:
+    """Task 10 (13): within one bucket, the close belongs to the print with
+    the latest stamp, not the print that arrived last.
+
+    10:00:50 @ 101 sets the close; an out-of-order 10:00:40 @ 99 arriving
+    after it widens the low and adds volume but leaves the close at 101,
+    and a genuinely later 10:00:55 @ 102 then advances it.
+    """
+    agg, out = _agg()
+    agg.on_quote(_ist(10, 0, 5), Decimal("100"), Decimal("10"))
+    agg.on_quote(_ist(10, 0, 50), Decimal("101"), Decimal("5"))
+    agg.on_quote(_ist(10, 0, 40), Decimal("99"), Decimal("2"))
+
+    bucket = agg._bucket
+    assert bucket is not None
+    assert bucket.close == 101.0, "an early-stamped print rewrote the close"
+    assert (bucket.high, bucket.low, bucket.volume) == (101.0, 99.0, 17.0)
+
+    agg.on_quote(_ist(10, 0, 55), Decimal("102"), Decimal("1"))
+    assert agg._bucket is not None
+    assert agg._bucket.close == 102.0, "a later-stamped print must advance the close"
+
+
+def test_a_late_print_stamped_after_the_bars_last_print_advances_its_close() -> None:
+    """Positive control for the close rule: there is no 'never move close'.
+
+    The bar's last own print is stamped 10:00:50 @ 101; a late print stamped
+    10:00:55 arrives inside the window and *is* the bar's last print by
+    stamp, so the revision's close is its price.
+    """
+    agg, out = _agg()
+    _open_and_close_first_bar(agg, out, close=101.0, volume=Decimal("5"))
+
+    agg.on_quote(_ist(10, 0, 55), Decimal("105"), Decimal("3"))
+
+    assert len(out.revisions) == 1
+    revised = out.revisions[0].frame
+    assert (revised.high, revised.low, revised.close, revised.volume) == (
+        105.0,
+        100.0,
+        105.0,
+        18.0,
+    )
 
 
 def test_a_print_behind_the_newest_revised_bar_is_refused_as_stale(
@@ -719,7 +835,9 @@ def test_a_filled_bar_stays_frozen_even_after_its_state_is_evicted() -> None:
     # 10:01 is still in the ledger, so it is still revisable.
     tick_clock.advance(5)
     agg.on_quote(_ist(10, 1, 30), Decimal("160"), Decimal("1"))
-    assert len(out.revisions) == 1 and out.revisions[0].frame.close == 160.0
+    # Stamped 10:01:30, before that bar's last print (10:01:50 @ 111).
+    assert len(out.revisions) == 1 and out.revisions[0].frame.close == 111.0
+    assert out.revisions[0].frame.high == 160.0
 
     # 10:00's state is gone, but its bar is still frozen, so the print is
     # refused rather than turned into a new bucket. (Its window has also shut —
