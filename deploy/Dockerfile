@@ -78,8 +78,10 @@ RUN test -x /app/.venv/bin/tradex \
 
 # Non-root. The SQLite event log, workspace.sqlite and the parquet datalake are
 # all bind-mounted state, so the uid is an operator decision; 10001 is arbitrary
-# but stable. Compose maps it to the host uid, so a volume the container writes
-# stays readable on the host.
+# but stable. Compose does NOT remap it automatically: compose.yml sets
+# `user: "${HOST_UID:-10001}:${HOST_GID:-10001}"` on the api/gateway services so
+# bind-mounted state stays writable/readable by its host owner on Linux (where
+# an unmapped 10001 against host-owned files is EACCES; macOS masks this).
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin tradex \
  && chown -R tradex:tradex /app
 

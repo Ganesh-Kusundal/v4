@@ -47,6 +47,8 @@ and the same refusal to accept a config that parses into something useless.
 
 from __future__ import annotations
 
+import io
+import json
 import re
 import socket
 import threading
@@ -1886,3 +1888,155 @@ def test_gateway_cli_loopback_override_of_nonloopback_env_is_accepted(monkeypatc
         f"uvicorn was told to bind {captured.get('host')!r}, not the "
         "validated effective host 127.0.0.1"
     )
+
+
+# ---------------------------------------------------------------------------
+# 6. Infra hardening (F5/F10/F13): host-uid mounts, webhook, log caps, backup
+# ---------------------------------------------------------------------------
+
+
+def test_api_and_gateway_run_as_the_host_uid() -> None:
+    """F5: bind-mounted state must be writable by the container uid.
+
+    The image user is 10001; on a Linux host a bind mount of a host-owned
+    ``runtime/``/``data/`` tree then fails EACCES (macOS masks this). Compose
+    must map the container user to the host uid/gid explicitly -- the
+    Dockerfile previously claimed it did, falsely.
+    """
+    compose = _compose_doc()
+    services = compose.get("services") or {}
+    for name in ("api", "gateway"):
+        assert services[name].get("user") == "${HOST_UID:-10001}:${HOST_GID:-10001}", (
+            f"{name} service user is {services[name].get('user')!r}; bind-mounted "
+            "state needs the host uid/gid mapping"
+        )
+    assert "Compose maps it to the host uid" not in _dockerfile_text(), (
+        "the Dockerfile still claims compose maps the uid; it does not unless "
+        "the compose `user:` above says so"
+    )
+
+
+def test_every_service_caps_container_logs() -> None:
+    """F13: json-file logging is capped on every service, or a chatty loop
+    fills the host disk with container logs nobody rotates."""
+    compose = _compose_doc()
+    for name, service in (compose.get("services") or {}).items():
+        logging_cfg = service.get("logging") or {}
+        assert logging_cfg.get("driver") == "json-file", f"{name}: logging driver"
+        options = logging_cfg.get("options") or {}
+        assert options.get("max-size") == "10m", f"{name}: logging max-size {options!r}"
+        assert options.get("max-file") == "3", f"{name}: logging max-file {options!r}"
+
+
+def test_webhook_service_runs_as_nobody() -> None:
+    """F10: the webhook sink mounts one ro file and needs no uid; it must not
+    run as root. ``nobody`` exists in the python:3.12-slim (Debian) passwd."""
+    compose = _compose_doc()
+    webhook = (compose.get("services") or {}).get("alertmanager-webhook") or {}
+    assert webhook.get("user") == "nobody", (
+        f"alertmanager-webhook user is {webhook.get('user')!r}, expected 'nobody'"
+    )
+
+
+def test_backup_script_and_dockerignore_state_dirs() -> None:
+    """F13: there is a backup path for the >90d-irrecoverable lake, and the
+    image build context excludes operator state dirs."""
+    script = REPO_ROOT / "scripts" / "backup.sh"
+    assert script.is_file(), "scripts/backup.sh is missing"
+    assert script.stat().st_mode & 0o111, "scripts/backup.sh is not executable"
+    text = script.read_text(encoding="utf-8")
+    for needle in ("data/ohlcv", "--apply", "rsync"):
+        assert needle in text, f"backup.sh does not mention {needle!r}"
+    dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
+    for entry in ("trading/runtime/", "backups/", "deploy/logs/"):
+        assert entry in dockerignore, f".dockerignore does not exclude {entry!r}"
+
+
+def _load_receiver_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "tradex_deploy_receiver_hardening", RECEIVER_PATH
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _invoke_post(module, path: str, headers: dict, body: bytes) -> tuple[int, dict]:
+    """Drive WebhookHandler.do_POST directly with a fake rfile/wfile."""
+    handler = object.__new__(module.WebhookHandler)
+    captured: dict = {}
+    handler.path = path
+    handler.headers = headers
+    handler.rfile = io.BytesIO(body)
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda code, *a, **k: captured.update(status=code)  # noqa: E731
+    handler.send_header = lambda *a, **k: None  # noqa: E731
+    handler.end_headers = lambda *a, **k: None  # noqa: E731
+    handler.do_POST()
+    raw = handler.wfile.getvalue()
+    payload = json.loads(raw) if raw else {}
+    return int(captured["status"]), payload
+
+
+def test_webhook_unknown_path_is_404_before_reading_the_body() -> None:
+    module = _load_receiver_module()
+    status, payload = _invoke_post(
+        module, "/nope", {"Content-Length": "999999999"}, b""
+    )
+    assert status == 404
+    assert payload["ok"] is False
+
+
+def test_webhook_known_path_with_valid_json_is_200() -> None:
+    module = _load_receiver_module()
+    body = json.dumps(
+        {"alerts": [{"labels": {"alertname": "x"}, "status": "firing"}]}
+    ).encode()
+    status, payload = _invoke_post(
+        module, "/ticket", {"Content-Length": str(len(body))}, body
+    )
+    assert status == 200
+    assert payload == {"ok": True, "received": 1}
+
+
+def test_webhook_malformed_content_length_is_400_not_a_crash() -> None:
+    module = _load_receiver_module()
+    status, _ = _invoke_post(module, "/ticket", {"Content-Length": "abc"}, b"")
+    assert status == 400
+
+
+def test_webhook_negative_content_length_is_400() -> None:
+    module = _load_receiver_module()
+    status, _ = _invoke_post(module, "/ticket", {"Content-Length": "-5"}, b"{}")
+    assert status == 400
+
+
+def test_webhook_oversized_content_length_is_400() -> None:
+    module = _load_receiver_module()
+    assert module.MAX_CONTENT_LENGTH == 1_048_576
+    status, _ = _invoke_post(
+        module, "/ticket", {"Content-Length": str(1_048_576 + 1)}, b""
+    )
+    assert status == 400
+
+
+def test_webhook_unparseable_json_body_is_400() -> None:
+    module = _load_receiver_module()
+    status, _ = _invoke_post(module, "/ticket", {"Content-Length": "8"}, b"not json")
+    assert status == 400
+
+
+def test_webhook_server_is_threading() -> None:
+    """One slow POST must not wedge /healthz (alertmanager startup depends
+    on it): serve() must run a ThreadingHTTPServer."""
+    import inspect
+
+    module = _load_receiver_module()
+    assert hasattr(module, "ThreadingHTTPServer"), (
+        "webhook-receiver.py has no ThreadingHTTPServer; a single slow POST "
+        "blocks every other request including /healthz"
+    )
+    assert "ThreadingHTTPServer" in inspect.getsource(module.serve)

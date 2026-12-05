@@ -37,3 +37,8 @@ deploy/secrets/
 # patternmatcher matches patterns against the full path — so name the
 # explicit path or `COPY . .` bakes the key into image layers.
 deploy/.env
+# Operator state that must never be baked into an image (F13): legacy runtime
+# state under trading/, local backups, and container log bind-mount output.
+trading/runtime/
+backups/
+deploy/logs/

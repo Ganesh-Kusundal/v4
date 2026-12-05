@@ -25,6 +25,13 @@
 #   curl -fsS localhost:8080/health/live
 #   curl -fsS localhost:8080/health/ready
 #
+# Restart state loss (F13): `docker compose restart`/`up` recreates the api
+# process, and everything held only in memory -- live sessions, rate-limit
+# windows and the paper book -- is LOST. Only bind-mounted state survives
+# (runtime/ SQLite + token files, data/ lake). Back the lake up with
+# scripts/backup.sh; there is no in-repo recovery for history older than the
+# broker serves (~90d), so an unbacked lake loss is permanent.
+#
 # Validated by observability/tests/test_deploy_artifacts.py, which asserts the
 # probe paths against the routes the app actually registers, the port in all
 # three artifacts against each other, and the alertmanager wiring against
@@ -44,6 +51,10 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     image: tradex-api:local
+    # The image user is 10001; bind mounts are host-owned, so on Linux an
+    # unmapped 10001 gets EACCES writing runtime/ + data/ (macOS masks it).
+    # Map to the operator's host uid/gid (F5); defaults keep the image uid.
+    user: "${HOST_UID:-10001}:${HOST_GID:-10001}"
     # Overrides the Dockerfile CMD, which is the same invocation; kept explicit
     # because the port here is one of the three the test cross-checks and a
     # reader of this file should not have to open the Dockerfile to see it.
@@ -106,6 +117,11 @@ services:
     # SQLite handle, and 10s is the ceiling before Docker escalates past it.
     stop_grace_period: 10s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - tradex
 
@@ -118,6 +134,8 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     image: tradex-gateway:local
+    # Same host-uid mapping as api (F5): ../runtime is a bind mount.
+    user: "${HOST_UID:-10001}:${HOST_GID:-10001}"
     entrypoint: ["tradex-gateway"]
     command: ["serve"]
     environment:
@@ -183,6 +201,11 @@ services:
       start_period: 10s
     stop_grace_period: 10s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - tradex
 
@@ -203,6 +226,10 @@ services:
   # resolve would be worse than no sink.
   alertmanager-webhook:
     image: python:3.12-slim
+    # Non-root (F10): the sink only reads its ro-mounted script and writes to
+    # stdout. `nobody` is the name form; python:3.12-slim (Debian) ships it
+    # (uid 65534) -- verified by `docker compose config` render only.
+    user: "nobody"
     working_dir: /app
     # Block sequence, same reason as the api service's command above.
     command:
@@ -223,6 +250,11 @@ services:
       retries: 3
       start_period: 5s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - tradex
 
@@ -250,6 +282,11 @@ services:
       # that needs to see it is this one.
       - "127.0.0.1:9093:9093"
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - tradex
     depends_on:
@@ -280,6 +317,11 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - tradex
     depends_on:
