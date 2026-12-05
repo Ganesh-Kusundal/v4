@@ -14,7 +14,7 @@ import time
 import warnings
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -85,6 +85,41 @@ def _env_with_deprecated_fallback(new_name: str, deprecated_name: str, default: 
 _environment = provider_environment
 
 
+def _is_timeout_error(exc: BaseException) -> bool:
+    """True when *exc* (or a cause/reason it wraps) is a timeout failure."""
+    current: BaseException | None = exc
+    for _ in range(5):
+        if current is None:
+            return False
+        if isinstance(current, TimeoutError):
+            return True
+        if "timeout" in type(current).__name__.lower():
+            return True
+        text = str(current).lower()
+        if "timeout" in text or "timed out" in text:
+            return True
+        reason = getattr(current, "reason", None)
+        if isinstance(reason, BaseException):
+            current = reason
+        else:
+            current = current.__cause__
+    return False
+
+
+def _raise_transport_failure(exc: Exception) -> NoReturn:
+    """Re-raise a fetch failure preserving its transport classification.
+
+    ``TimeoutError`` / ``ConnectionError`` (both ``OSError``) are what the
+    downstream guards discriminate on: ``RetryableHttpClient`` retries safe
+    methods on them and refuses mutations, and ``submit_mutation`` maps them
+    to an uncertain submission. Wrapping every failure in ``SDKError`` erases
+    that signal and frees the correlation key for a duplicate order.
+    """
+    if _is_timeout_error(exc):
+        raise TimeoutError(str(exc) or "live provider request timed out") from exc
+    raise ConnectionError(str(exc) or "live provider request failed") from exc
+
+
 def _urllib_fetch(timeout: float = FETCH_TIMEOUT) -> Fetch:
     """Create a JSON HTTP fetch callable; response bodies are decoded only.
 
@@ -130,7 +165,7 @@ def _urllib_fetch(timeout: float = FETCH_TIMEOUT) -> Fetch:
                 except (UnicodeDecodeError, json.JSONDecodeError):
                     body = {"error": "provider request failed"}
                 return status, body
-            raise SDKError("live provider request failed") from exc
+            _raise_transport_failure(exc)
 
     return fetch  # type: ignore[return-value]
 
@@ -170,8 +205,8 @@ def _curl_cffi_fetch(timeout: float = FETCH_TIMEOUT) -> Fetch:
                 impersonate=IMPERSONATE,
                 timeout=timeout,
             )
-        except Exception as exc:  # noqa: BLE001 — surface as SDKError, never leak
-            raise SDKError("live provider request failed") from exc
+        except Exception as exc:  # noqa: BLE001 — preserve transport type (see helper)
+            _raise_transport_failure(exc)
         if raw_response:
             body: object = response.content
         else:

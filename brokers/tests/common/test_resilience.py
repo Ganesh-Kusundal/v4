@@ -25,7 +25,10 @@ then bucket cooldown (never ``max_attempts`` immediate retries).
 from __future__ import annotations
 
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable
+from io import BytesIO
 from typing import Any
 
 import pytest
@@ -516,6 +519,30 @@ def test_retry_never_retries_mutation() -> None:
     result = client.send("DELETE", "https://x.test/order")
     assert attempts["n"] == 1  # mutations are never auto-retried
     assert result["_http_status"] == 503
+
+
+def test_retry_default_client_attempts_mutation_http_500_exactly_once(
+    monkeypatch: Any,
+) -> None:
+    """Default-constructed client (urllib branch): POST HTTP 500 tries once.
+
+    The urllib branch surfaces a 500 as ``HTTPError``; the non-retryable
+    mutation guard must apply there too, not only on the injected-transport
+    branch, or a creating POST is sent ``max_attempts`` times.
+    """
+    attempts = {"n": 0}
+
+    def fake_urlopen(request: Any, timeout: float | None = None) -> Any:
+        attempts["n"] += 1
+        raise urllib.error.HTTPError(
+            request.full_url, 500, "boom", hdrs=None, fp=BytesIO(b"{}")
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    client = RetryableHttpClient()
+    with pytest.raises(urllib.error.HTTPError):
+        client.send("POST", "https://x.test/orders", json={"symbol": "RELIANCE"})
+    assert attempts["n"] == 1
 
 
 # ---------------------------------------------------------------------------
