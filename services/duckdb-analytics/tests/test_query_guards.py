@@ -248,6 +248,114 @@ class TestGuardBypassesRound1:
         assert res.rows[0][0] > 0
 
 
+class TestGuardBypassesRound2:
+    """Double-quoted identifiers are opaque: nothing inside ``"…"`` may
+    swallow, split, or fabricate guard-visible syntax."""
+
+    def test_line_comment_marker_inside_quoted_alias_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT count(*) FROM ohlcv AS "x--y" , information_schema.tables'
+            )
+
+    def test_block_comment_marker_inside_quoted_alias_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT count(*) FROM ohlcv AS "x/*y" , information_schema.tables /*z*/'
+            )
+
+    def test_line_comment_marker_inside_quoted_alias_does_not_hide_quoted_path(
+        self, service, lake
+    ):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+            service.execute(
+                f"SELECT count(*) FROM ohlcv AS \"x--y\" , '{path}'"
+            )
+
+    def test_fake_cte_inside_quoted_alias_info_schema_rejected(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT * FROM information_schema.tables AS "a, tables AS (b"'
+            )
+
+    def test_fake_cte_inside_quoted_alias_pg_tables_rejected(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                'SELECT * FROM pg_tables AS "a, pg_tables AS (b"'
+            )
+
+    def test_apostrophe_inside_quoted_alias_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                "SELECT count(*) FROM ohlcv AS \"don't\" , "
+                "information_schema.tables WHERE symbol='TCS'"
+            )
+
+    def test_dollar_quoted_apostrophe_does_not_hide_join(self, service):
+        # DuckDB $$…$$ strings are real: an apostrophe inside one must not
+        # open a phantom literal in the guard.
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute("SELECT $$x'$$ AS s FROM ohlcv, pg_tables")
+
+    def test_e_string_escaped_quote_does_not_hide_join(self, service):
+        # DuckDB E'…\'…' escapes are real the same way.
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(r"SELECT E'x\'y' FROM ohlcv, pg_tables")
+
+    def test_unicode_dollar_tag_does_not_hide_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute("SELECT $café$x'$café$ AS s FROM ohlcv, pg_tables")
+
+    def test_dollar_quoted_path_after_comma_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+            service.execute(f"SELECT count(*) FROM ohlcv , $${path}$$")
+
+    @pytest.mark.parametrize("sql", [
+        'SELECT * FROM "information_schema"."tables"',
+        'SELECT * FROM "pg_tables"',
+    ])
+    def test_quoted_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    def test_legit_quoted_alias_allowed(self, service):
+        res = service.execute(
+            "SELECT count(*) AS n FROM ohlcv AS \"my alias\" WHERE symbol='TCS'"
+        )
+        assert res.rows[0][0] > 0
+
+    def test_quoted_column_identifier_allowed(self, service):
+        res = service.execute('SELECT "close" FROM ohlcv LIMIT 1')
+        assert res.columns == ["close"]
+        assert len(res.rows) == 1
+
+    def test_quoted_allowlisted_view_allowed(self, service):
+        res = service.execute('SELECT count(*) FROM "ohlcv"')
+        assert res.rows[0][0] > 0
+
+    def test_quoted_identifier_escape_alias_allowed(self, service):
+        res = service.execute('SELECT count(*) AS n FROM ohlcv AS "a""b"')
+        assert res.rows[0][0] > 0
+
+    def test_quoted_cte_name_allowed(self, service):
+        res = service.execute(
+            'WITH "c" AS (SELECT * FROM ohlcv) SELECT count(*) FROM "c"'
+        )
+        assert res.rows[0][0] > 0
+
+    def test_dollar_quoted_literal_allowed(self, service):
+        res = service.execute(
+            "SELECT count(*) AS n FROM ohlcv WHERE symbol = $$TCS$$"
+        )
+        assert res.rows[0][0] > 0
+
+    def test_e_string_literal_allowed(self, service):
+        res = service.execute(r"SELECT E'x\'y' AS s FROM ohlcv LIMIT 1")
+        assert res.rows[0][0] == "x'y"
+
+
 class TestPatternsDateInjection:
     def test_quote_bearing_end_rejected(self, service):
         from duck_analytics.patterns import load_daily_closes

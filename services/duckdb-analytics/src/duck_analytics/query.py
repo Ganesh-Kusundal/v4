@@ -53,6 +53,15 @@ _TABLE_TERM_PREVIOUS = frozenset({
     "", "(", "EXISTS", "UNION", "EXCEPT", "INTERSECT", "ALL",
 })
 
+# DuckDB dollar-quoted string opener: ``$$`` or ``$tag$`` (tag follows
+# identifier rules — unicode letters allowed — and cannot start with a
+# digit: ``$1`` is a parameter, not an opener).
+_DOLLAR_QUOTE_RE = re.compile(r"\$(?:[^\W\d]\w*)?\$")
+
+# A transformed double-quoted identifier span (see _guard_code), blanked
+# before the file-read pattern scan so inert alias text cannot trip it.
+_QUOTED_IDENT_RE = re.compile(r'"(?:[^"]|"")*"')
+
 
 class QueryNotAllowedError(ValueError):
     """Raised when a statement fails the read-only guard."""
@@ -81,10 +90,19 @@ def _guard_code(sql: str) -> str:
     """Guard-only view of *sql*: literals blanked, comments removed.
 
     Single left-to-right scan handling whichever construct starts first:
-    a single-quoted literal (doubled ``''`` are escapes) becomes the
-    placeholder ``''``; a ``/* ... */`` comment (non-nested; unterminated
-    runs to end) or ``--`` comment to end-of-line becomes one space. One
-    pass matters: two sequential passes let an apostrophe inside a
+
+    - ``'...'`` plain literal (doubled ``''`` escapes) → placeholder ``''``.
+    - ``E'...'`` escape string (backslash escapes apply) → ``''``.
+    - ``$$...$$`` / ``$tag$...$tag$`` dollar-quoted string → ``''``.
+    - ``"..."`` quoted identifier (doubled ``""`` escapes) → one atomic
+      token, inner text preserved except whitespace/``(),;`` become
+      ``_`` so nothing inside it — comment markers, quotes, commas,
+      parens, CTE syntax — can affect any downstream guard scan, while
+      the inner name stays available for table validation.
+    - ``/* ... */`` comment (non-nested; unterminated runs to end) or
+      ``--`` comment to end-of-line → one space.
+
+    One pass matters: two sequential passes let an apostrophe inside a
     comment (``-- don't``) open a phantom literal that swallows the code
     up to the next quote — exactly where a hidden table reference could
     sit — and let a ``--`` inside a block comment eat the rest of the
@@ -97,7 +115,8 @@ def _guard_code(sql: str) -> str:
     out: list[str] = []
     i = 0
     while i < len(sql):
-        if sql[i] == "'":
+        c = sql[i]
+        if c == "'":
             i += 1
             while i < len(sql):
                 if sql[i] != "'":
@@ -108,6 +127,49 @@ def _guard_code(sql: str) -> str:
                     i += 1
                     break
             out.append("''")
+        elif (
+            c in "eE"
+            and sql[i + 1 : i + 2] == "'"
+            and not (i > 0 and (sql[i - 1].isalnum() or sql[i - 1] in "_$"))
+        ):
+            # E'...' escape string: backslash escapes the next char.
+            i += 2
+            while i < len(sql):
+                if sql[i] == "\\":
+                    i += 2
+                elif sql[i] == "'":
+                    if sql[i + 1 : i + 2] == "'":
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+            out.append("''")
+        elif c == '"':
+            i += 1
+            inner: list[str] = []
+            closed = False
+            while i < len(sql):
+                if sql[i] != '"':
+                    inner.append(sql[i])
+                    i += 1
+                elif sql[i + 1 : i + 2] == '"':  # doubled quote = escape
+                    inner.append('""')
+                    i += 2
+                else:
+                    i += 1
+                    closed = True
+                    break
+            sanitized = "".join(
+                "_" if (ch.isspace() or ch in "(),;") else ch
+                for ch in "".join(inner)
+            )
+            out.append(f'"{sanitized}"' if closed else f'"{sanitized}')
+        elif c == "$" and (m := _DOLLAR_QUOTE_RE.match(sql, i)):
+            end = sql.find(m.group(0), m.end())
+            out.append("''")
+            i = len(sql) if end < 0 else end + len(m.group(0))
         elif sql.startswith("/*", i):
             end = sql.find("*/", i + 2)
             out.append(" ")
@@ -117,9 +179,44 @@ def _guard_code(sql: str) -> str:
             out.append(" ")
             i = len(sql) if end < 0 else end
         else:
-            out.append(sql[i])
+            out.append(c)
             i += 1
     return "".join(out)
+
+
+def _table_component(tok: str) -> str:
+    """Last dot-separated component of a table token, quotes removed.
+
+    Dots inside a double-quoted span do not split (``"a.b"`` is one
+    identifier), and ``""`` unescapes to ``"`` — so ``"ohlcv"`` validates
+    as ``ohlcv`` and ``"information_schema"."tables"`` as ``tables``.
+    """
+    parts: list[str] = []
+    cur: list[str] = []
+    in_quote = False
+    i = 0
+    while i < len(tok):
+        c = tok[i]
+        if c == '"':
+            if in_quote and tok[i + 1 : i + 2] == '"':
+                cur.append('""')
+                i += 2
+                continue
+            in_quote = not in_quote
+            cur.append(c)
+            i += 1
+        elif c == "." and not in_quote:
+            parts.append("".join(cur))
+            cur = []
+            i += 1
+        else:
+            cur.append(c)
+            i += 1
+    parts.append("".join(cur))
+    name = parts[-1]
+    if len(name) >= 2 and name.startswith('"') and name.endswith('"'):
+        name = name[1:-1]
+    return name.replace('""', '"')
 
 
 def _next_significant(tokens: list[str], i: int) -> str:
@@ -167,8 +264,11 @@ class QueryService:
         forbidden = _contains_forbidden(sql)
         if forbidden is not None:
             raise QueryNotAllowedError(f"forbidden keyword: {forbidden}")
-        # Deny arbitrary file-read functions (Phase 0 security).
-        code_upper = code.upper()
+        # Deny arbitrary file-read functions (Phase 0 security). Quoted
+        # identifier spans are blanked first: inert alias text such as
+        # ``AS "read_parquet"`` is not a function call (a quoted *table*
+        # with such a name is still rejected by the allowlist below).
+        code_upper = _QUOTED_IDENT_RE.sub('""', code).upper()
         for pattern in _FILE_READ_PATTERNS:
             if pattern in code_upper:
                 raise QueryNotAllowedError(
@@ -196,14 +296,24 @@ class QueryService:
         inside a nested paren are not table separators. A ``TABLE <name>``
         query term (``(TABLE t)``, ``EXISTS (TABLE t)``, a UNION branch)
         is validated the same way, since it carries no FROM/JOIN keyword.
+
+        Double-quoted identifiers arrive as single sanitized tokens (see
+        ``_guard_code``); ``_table_component`` strips the quotes (dots
+        inside a span do not split), so ``"ohlcv"`` validates by its
+        inner name and ``"information_schema"."tables"`` is rejected.
         """
         code = _guard_code(sql).upper()
-        # Collect CTE names so FROM <cte_alias> is not rejected.
+        # Collect CTE names so FROM <cte_alias> is not rejected. Names may
+        # be double-quoted (``WITH "my cte" AS (…`` — guard code has the
+        # inner space sanitized to ``_``). Quoted-span *contents* cannot
+        # fabricate a match here: guard code contains no whitespace,
+        # comma or paren from inside a quoted identifier.
         cte_names: set[str] = set()
-        for m in re.finditer(r"\bWITH\b(?:\s+RECURSIVE)?\s+(\w+)(?:\s*\([^)]*\))?\s+AS\s*\(", code):
+        with_re = r'\bWITH\b(?:\s+RECURSIVE)?\s+"?(\w+)"?(?:\s*\([^)]*\))?\s+AS\s*\('
+        for m in re.finditer(with_re, code):
             cte_names.add(m.group(1))
         # Also match subsequent CTE definitions: , name AS (
-        for m in re.finditer(r",\s*(\w+)\s+AS\s*\(", code):
+        for m in re.finditer(r',\s*"?(\w+)"?\s+AS\s*\(', code):
             cte_names.add(m.group(1))
 
         # Individual tokens: parens and commas are their own tokens, so
@@ -274,7 +384,7 @@ class QueryService:
                         "quoted-string table references are not allowed "
                         f"(table allowlist: {_ALLOWED_TABLES})"
                     )
-                table = tok.split(".")[-1] if "." in tok else tok
+                table = _table_component(tok)
                 if table not in cte_names and table.lower() not in _ALLOWED_TABLES:
                     raise QueryNotAllowedError(
                         f"table {table!r} not in allowlist {_ALLOWED_TABLES}"
