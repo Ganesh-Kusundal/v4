@@ -25,6 +25,10 @@ class TestRsScoreSql:
         assert "TIMESTAMP '2026-08-21 15:30:00'" in sql   # as_of bound
         assert "HAVING count(*) = 500" in sql             # days*bars_per_day
 
+    def test_quote_bearing_end_rejected(self):
+        with pytest.raises(ValueError):
+            rs_score_sql(end="2026-08-21' OR '1'='1")
+
     def test_unsupported_bars_guard(self):
         sql = rs_score_sql(end="2026-08-21", symbols=[])
         assert "AND false" in sql

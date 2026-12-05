@@ -129,3 +129,69 @@ class TestFileReadGuard:
         # ohlcv and ohlcv_raw must still work
         res = service.execute("SELECT count(*) FROM ohlcv LIMIT 1")
         assert res.rows[0][0] >= 0
+
+
+class TestTableAllowlistDepth:
+    """FROM/JOIN targets are validated at every paren depth + quoted paths."""
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT * FROM (SELECT * FROM information_schema.tables) t",
+        "SELECT count(*) FROM ohlcv JOIN (SELECT * FROM pg_tables) p ON true",
+        "WITH c AS (SELECT * FROM pg_tables) SELECT count(*) FROM c",
+        "SELECT * FROM (SELECT * FROM (SELECT * FROM pg_tables) t) u",
+        "SELECT count(*) FROM ohlcv WHERE EXISTS (SELECT 1 FROM pg_tables)",
+    ])
+    def test_subquery_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    def test_quoted_parquet_path_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(f"SELECT count(*) FROM '{path}'")
+
+    def test_quoted_path_inside_subquery_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(f"SELECT count(*) FROM (SELECT * FROM '{path}') t")
+
+    def test_quoted_path_inside_cte_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(f"WITH c AS (SELECT * FROM '{path}') SELECT count(*) FROM c")
+
+    def test_subquery_over_allowed_table_still_works(self, service):
+        res = service.execute("SELECT count(*) FROM (SELECT * FROM ohlcv) t")
+        assert res.rows[0][0] > 0
+
+    def test_join_subquery_over_allowed_table_still_works(self, service):
+        res = service.execute(
+            "SELECT count(*) FROM ohlcv o JOIN (SELECT DISTINCT symbol FROM ohlcv) s "
+            "USING (symbol)"
+        )
+        assert res.rows[0][0] > 0
+
+
+class TestCountTimeout:
+    def test_truncated_count_rerun_is_time_bounded(self, catalog, lake):
+        # The limited execution returns after 2 rows; the true-count re-run
+        # must enumerate the whole cross join. It must be interrupted by the
+        # same statement timeout (total reported unknown), not run unbounded
+        # inside the execution lock.
+        import time
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        cfg = AnalyticsConfig(base_path=lake, statement_timeout_s=0.2)
+        svc = QueryService(catalog, cfg)
+        start = time.perf_counter()
+        res = svc.execute(
+            "SELECT a.symbol FROM ohlcv a CROSS JOIN ohlcv b CROSS JOIN ohlcv c "
+            "WHERE sin(sin(sin(a.close * b.close * c.close))) > -2.0",
+            limit=2,
+        )
+        elapsed = time.perf_counter() - start
+        assert res.truncated is True
+        assert res.total_row_count is None
+        assert elapsed < 5.0

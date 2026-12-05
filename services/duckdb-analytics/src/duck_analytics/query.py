@@ -7,7 +7,8 @@ Guards:
 - Server-side row cap: an extra ``LIMIT`` is appended when the user's SQL has
   none; results beyond the cap are reported as ``truncated``.
 - Statement timeout: the query is interrupted after
-  ``AnalyticsConfig.statement_timeout_s`` seconds.
+  ``AnalyticsConfig.statement_timeout_s`` seconds. The truncated-result
+  count re-run is bounded by the same timeout.
 - Retry-once on read IO errors (backfills rewrite partition files in place;
   a concurrent reader can observe a torn file).
 """
@@ -71,6 +72,15 @@ def _strip_literals(sql: str) -> str:
     return _LITERAL_RE.sub("''", sql)
 
 
+def _next_significant(tokens: list[str], i: int) -> str:
+    """First non-empty token after index *i* (paren separators included)."""
+    for raw in tokens[i + 1:]:
+        tok = raw.strip()
+        if tok:
+            return tok
+    return ""
+
+
 def _contains_forbidden(sql: str) -> str | None:
     code = _strip_literals(sql).upper()
     tokens = code.replace("(", " ").replace(")", " ").replace(";", " ").split()
@@ -117,7 +127,17 @@ class QueryService:
         self._check_table_allowlist(sql)
 
     def _check_table_allowlist(self, sql: str) -> None:
-        """Reject SQL that references tables outside the allowlist."""
+        """Reject SQL that references tables outside the allowlist.
+
+        Every FROM/JOIN target is checked at every nesting depth — a
+        subquery, CTE body, or EXISTS clause is not a hiding place. A FROM
+        inside a non-query parenthesised expression (``EXTRACT(x FROM y)``,
+        ``TRIM(... FROM ...)``) is not a table source and is ignored: a
+        paren group counts as a query context when its first token is
+        SELECT or WITH. Quoted-string table references (``FROM '<file>'``)
+        are rejected explicitly — after literal stripping they appear as
+        the placeholder token ``''``.
+        """
         code = _strip_literals(sql).upper()
         # Collect CTE names so FROM <cte_alias> is not rejected.
         cte_names: set[str] = set()
@@ -127,48 +147,44 @@ class QueryService:
         for m in re.finditer(r",\s*(\w+)\s+AS\s*\(", code):
             cte_names.add(m.group(1))
 
-        # Walk through tokens tracking paren depth.
-        # After FROM/JOIN at depth 0, the next real token is either:
-        # - '(' → subquery, skip until matching ')' then skip alias
-        # - a table name → must be in allowlist or a CTE name
         tokens = re.split(r"([\s()]+)", code)  # keep parens; split on whitespace
         expect_table = False
-        paren_depth = 0
-        in_subquery = False
-        for tok in tokens:
-            tok = tok.strip()
+        # Stack over open parens: True = query context (SELECT/WITH ...).
+        paren_is_query: list[bool] = []
+        for i, raw in enumerate(tokens):
+            tok = raw.strip()
             if not tok:
                 continue
             if tok == "(":
-                if expect_table:
-                    # Subquery — skip until matching close paren
-                    paren_depth = 1
-                    expect_table = False
-                    in_subquery = True
-                else:
-                    paren_depth += 1
+                paren_is_query.append(
+                    _next_significant(tokens, i) in ("SELECT", "WITH")
+                )
+                # Parenthesised table source (subquery): the FROM/JOIN
+                # targets inside are validated as tokens arrive; the alias
+                # after the matching ")" is an ordinary ignored token.
+                expect_table = False
                 continue
             if tok == ")":
-                if paren_depth > 0:
-                    paren_depth -= 1
-                if paren_depth == 0 and in_subquery:
-                    in_subquery = False
-                    # Next tokens may be AS <alias> — skip them
-                    expect_table = False  # consumed
+                if paren_is_query:
+                    paren_is_query.pop()
                 continue
-            if paren_depth > 0:
-                continue  # inside a subquery
             if tok in ("FROM", "JOIN"):
-                expect_table = True
+                if not paren_is_query or paren_is_query[-1]:
+                    expect_table = True
                 continue
             if expect_table:
                 expect_table = False
                 if tok == "AS":
                     continue  # skip alias keyword + next token is alias name
+                if tok == "''":
+                    raise QueryNotAllowedError(
+                        "quoted-string table references are not allowed "
+                        f"(table allowlist: {_ALLOWED_TABLES})"
+                    )
                 table = tok.split(".")[-1] if "." in tok else tok
                 if table in cte_names:
                     continue
-                if table and table.lower() not in _ALLOWED_TABLES:
+                if table.lower() not in _ALLOWED_TABLES:
                     raise QueryNotAllowedError(
                         f"table {table!r} not in allowlist {_ALLOWED_TABLES}"
                     )
@@ -233,11 +249,23 @@ class QueryService:
           if truncated:
               # Best-effort true count so callers know what they missed.
               # Runs inside the lock to avoid racing with schema changes.
+              # Re-arm the same interrupt timer (the first timer was
+              # cancelled above): an unbounded re-run of caller SQL inside
+              # the lock would outlive statement_timeout_s. On timeout the
+              # count is reported unknown (None).
+              count_timer: threading.Timer | None = None
               try:
+                  if timeout_s and timeout_s > 0:
+                      count_timer = threading.Timer(timeout_s, con.interrupt)
+                      count_timer.daemon = True
+                      count_timer.start()
                   count_sql = f"SELECT count(*) FROM ({sql.rstrip().rstrip(';')}) AS _q"
                   total = int(con.execute(count_sql, args).fetchone()[0])  # type: ignore[index]
               except Exception:
                   total = None
+              finally:
+                  if count_timer is not None:
+                      count_timer.cancel()
           if truncated and require_complete:
               raise QueryNotAllowedError(f"query result truncated at {cap} rows")
 

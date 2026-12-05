@@ -12,6 +12,34 @@ pandas ``resample(...).agg(...)`` labels bins by default.
 
 from __future__ import annotations
 
+from datetime import datetime
+
+
+def canonical_timestamp(value: str) -> str:
+    """Parse *value* as an ISO date/datetime; return canonical SQL-safe text.
+
+    Only digits and ``-``, space, ``:``, ``.`` separators survive, so the
+    result cannot break out of a ``TIMESTAMP '…'`` literal. Naive values
+    only (the lake is IST-naive); date-only and minute-precision inputs
+    keep their precision, leaving generated SQL unchanged for valid
+    callers. Anything else raises ``ValueError``.
+    """
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except (AttributeError, ValueError):
+        raise ValueError(f"invalid timestamp {value!r}") from None
+    if parsed.tzinfo is not None:
+        raise ValueError(f"timestamp {value!r} must be timezone-naive")
+    text = value.strip()
+    if ":" not in text:
+        return parsed.date().isoformat()
+    if parsed.microsecond:
+        return parsed.isoformat(sep=" ")
+    if text.count(":") == 1:
+        return parsed.strftime("%Y-%m-%d %H:%M")
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
+
+
 RESAMPLE_SQL = """
 SELECT
     symbol,
@@ -56,6 +84,8 @@ def resample_sql(
     interval = TF_TO_INTERVAL.get(timeframe)
     if interval is None:
         raise ValueError(f"unsupported timeframe {timeframe!r}; expected {sorted(TF_TO_INTERVAL)}")
+    start = canonical_timestamp(start)
+    end = canonical_timestamp(end)
     symbols_clause = ""
     if symbols is not None:
         if not symbols:
@@ -72,4 +102,4 @@ def resample_sql(
     )
 
 
-__all__ = ["RESAMPLE_SQL", "TF_TO_INTERVAL", "resample_sql"]
+__all__ = ["RESAMPLE_SQL", "TF_TO_INTERVAL", "canonical_timestamp", "resample_sql"]

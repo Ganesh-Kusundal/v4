@@ -59,6 +59,16 @@ class TestResampleParity:
         sql = resample_sql("5m", "2026-08-05", "2026-08-06", symbols=[])
         assert service.execute(sql).rows == []
 
+    def test_quote_bearing_start_rejected(self):
+        import pytest
+        with pytest.raises(ValueError):
+            resample_sql("5m", "2026-08-05' OR '1'='1", "2026-08-06")
+
+    def test_quote_bearing_end_rejected(self):
+        import pytest
+        with pytest.raises(ValueError):
+            resample_sql("5m", "2026-08-05", "2026-08-06' OR '1'='1")
+
     def test_unsupported_timeframe_rejected(self):
         import pytest
         with pytest.raises(ValueError):
