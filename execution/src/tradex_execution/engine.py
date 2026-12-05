@@ -1800,6 +1800,17 @@ class ExecutionEngine:
                 price=request.price,
                 trigger_price=request.trigger_price,
                 time_in_force=request.time_in_force,
+                # Task 20 item 12: project product_type and side too. Both
+                # venue modify payloads carry them (Dhan productType +
+                # transactionType, Upstox product + transaction_type via
+                # the shared _order_payload), and this projection runs
+                # only after the venue dispatch above returned without
+                # raising — so it mirrors exactly what the venue accepted
+                # and cannot desync on a venue rejection (which raises
+                # before we get here). Omitting them left the OMS on the
+                # old product/side while the venue held the new ones.
+                product_type=request.product_type,
+                side=request.side,
                 # Protective legs project onto the OMS record so a modified
                 # bracket keeps its identity and reflects the new stop/target.
                 stop_loss_price=request.stop_loss_price,
