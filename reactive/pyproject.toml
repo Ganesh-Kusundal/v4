@@ -10,6 +10,8 @@ requires-python = ">=3.12"
 
 dependencies = [
     "tradex-domain>=0.1.0,<0.2",
+    # bus.py / thread_safe_bus.py import rx at top level (F9).
+    "rx>=3.2,<4",
 ]
 
 [tool.hatch.build.targets.wheel]

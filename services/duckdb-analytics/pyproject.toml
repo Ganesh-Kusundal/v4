@@ -14,7 +14,16 @@ dependencies = [
 
 [project.optional-dependencies]
 # mcp 2.0 removed mcp.server.fastmcp; stay on the stable 1.x line.
-mcp = ["mcp>=1.0,<2", "pydantic>=2"]
+# mcp/server.py imports tradex_domain.paths (also screener.py) and
+# duck_analytics.patterns, which imports pandas/numpy at top level -- the
+# [mcp] extra must carry all of them or the MCP entrypoint cannot import (F9).
+mcp = [
+    "mcp>=1.0,<2",
+    "pydantic>=2",
+    "tradex-domain>=0.1.0,<0.2",
+    "pandas>=2",
+    "numpy>=1.26",
+]
 analytics = ["pandas>=2", "numpy>=1.26"]
 test = ["pytest>=8"]
 

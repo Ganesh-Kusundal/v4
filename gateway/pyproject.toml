@@ -15,6 +15,9 @@ dependencies = [
     "tradex-brokers>=0.1.0,<0.2",
     "tradex-market-data>=0.1.0,<0.2",
     "tradex-runtime>=0.1.0,<0.2",
+    # Top-level pydantic imports (models/routes); previously arrived only
+    # transitively via fastapi (F9).
+    "pydantic>=2,<3",
     "fastapi>=0.110,<1",
     "uvicorn>=0.29,<1",
 ]

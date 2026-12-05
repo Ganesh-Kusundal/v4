@@ -17,6 +17,9 @@ dependencies = [
     "tradex-market-data>=0.1.0,<0.2",
     "tradex-reactive>=0.1.0,<0.2",
     "tradex-observability>=0.1.0,<0.2",
+    # replay_controller.py imports tradex_replay.synthetic_ticks on the replay
+    # path (function-level, real runtime dep -- same class as interfaces->brokers).
+    "tradex-replay>=0.1.0,<0.2",
     "rx>=3.2,<4",
 ]
 
