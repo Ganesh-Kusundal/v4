@@ -512,14 +512,16 @@ class WSIndicatorSubRequest(_Strict):
     """``{type: "indicator-sub", indicators: [{instrument, interval, ids, mode?}]}``"""
 
     type: str = "indicator-sub"
-    indicators: list[dict[str, Any]]
+    # Same per-connection bound as subscribe_bars (MAX_SUBSCRIBE_BARS):
+    # each entry is one subscription's worth of registry + compute state.
+    indicators: list[dict[str, Any]] = Field(max_length=MAX_SUBSCRIBE_BARS)
 
 
 class WSIndicatorUnsubRequest(_Strict):
     """``{type: "indicator-unsub", indicators: [{instrument, interval, ids?}]}``"""
 
     type: str = "indicator-unsub"
-    indicators: list[dict[str, Any]]
+    indicators: list[dict[str, Any]] = Field(max_length=MAX_SUBSCRIBE_BARS)
 
 
 class WSReplayStartRequest(_Strict):

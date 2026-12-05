@@ -464,6 +464,73 @@ def test_a_new_bucket_is_not_served_from_a_stale_tail(lake, monkeypatch):
     assert len(loads) == 2
 
 
+def test_lagging_lake_stale_tail_never_drops_a_live_bucket(lake, monkeypatch):
+    """Reviewer regression (Task 13 fix round 1): serving a stale tail must
+    MERGE it with the live window by timestamp, not rebuild from
+    stale+[live].
+
+    Sim: the lake lags two buckets — a load kicked at bucket N returns
+    bars through N-2 (the async lake write has not landed the last two
+    closed buckets yet, the normal production lag). Frames 300..305 keep
+    arriving closed. Every frame from 302 on must see the TRUE series
+    0..N: the lagged buckets are known by then (299 via the load kicked
+    at 301, everything earlier via tail or live), so there is no excuse
+    for a hole.
+
+    Pre-fix, each frame rebuilt the window from stale-tail+[live],
+    discarding the previous live bar(s) the stale tail did not contain:
+    at 302 the window was [0..299, 302] (300/301 dropped) and the pushed
+    SMA20 was silently wrong, with a rolling hole that never recovered
+    while the lake kept lagging. The warm-equivalence test below cannot
+    see this because it builds its reference from `series.bars()` itself;
+    here the reference is the independent true series.
+    """
+    def _lagging_load(instrument, timeframe, now):
+        bucket = round((now - _T0) / _BAR_SECONDS)
+        return [_bar(j) for j in range(max(0, bucket - 1))]  # through bucket-2
+
+    monkeypatch.setattr(si, "_load_datalake_tail", _lagging_load)
+    tails = IndicatorTailCache()
+    store = SeriesCacheStore(tails)
+    pushed: list[dict] = []
+    reg = IndicatorStreamRegistry(push=pushed.append, tail_cache=tails, series_cache=store)
+    key = ("NSE:RELIANCE", "1m")
+    reg.add(*key, ["sma"], "bar-close")
+
+    # Preload through bucket 300 (content ..298: lagging lake, bucket 299
+    # and 300 not in the lake yet). Live frames supply them from here on.
+    tails.ensure_loaded(key, _frame(300).time)
+    _wait_for_tail(tails, key, _frame(300).time)
+
+    for i in range(300, 306):
+        reg.handle_bar_frame(_frame(i))
+        # Let the load this frame kicked publish before the next frame, so
+        # the stale tail served next frame is deterministic.
+        _wait_for_tail(tails, key, _frame(i).time)
+        if i >= 302:
+            # (a) No gaps: every bucket 0..i is in the window. 299 arrives
+            # via the load kicked at 301 (content through 299); all other
+            # buckets are in the preload tail or were fed live.
+            window_times = [b["time"] for b in store.peek(key).window.bars()]
+            expected_times = [_bar(j)["time"] for j in range(i + 1)]
+            assert window_times == expected_times, (
+                f"bucket {i}: window has holes; "
+                f"missing={[j for j in range(i + 1) if _bar(j)['time'] not in window_times]}"
+            )
+
+    # (b) Pushed values equal a reference computed over the TRUE series.
+    true_bars = [_bar(j) for j in range(306)]
+    reference = si.compute_indicator("sma", si._candles_from_bars(true_bars))["value"]
+    last_push = pushed[-1]
+    assert [p["time"] for p in last_push["points"]] == [b["time"] for b in true_bars[-2:]]
+    for point, want in zip(last_push["points"], reference[-2:], strict=True):
+        assert point["value"] == want, (
+            f"pushed SMA at {point['time']} is {point['value']}, true-series "
+            f"reference is {want} (a dropped live bucket shifts the window)"
+        )
+        assert point["value"] is not None
+
+
 # ---------------------------------------------------------------------------
 # (b) incremental compute == full recompute
 # ---------------------------------------------------------------------------
@@ -637,10 +704,14 @@ def test_incremental_rebuilds_on_a_gap_or_rewind(lake, monkeypatch):
     series = store.peek(("NSE:RELIANCE", "1m"))
     window = series.window
     reg.handle_bar_frame(_frame(51))
-    # tail[0..49] + live bucket 50, then live bucket 51. The window is the
-    # merged series, not the tail.
+    # tail[0..49] + live buckets 50 AND 51. Bucket 50 was fed live at the
+    # previous frame; the stale tail served at 51 (loaded at 50, content
+    # ..49 in this mock) must not drop it — that rolling hole is exactly
+    # the F1 regression pinned by
+    # test_lagging_lake_stale_tail_never_drops_a_live_bucket.
     assert [b["time"] for b in window.bars()] == [_bar(i)["time"] for i in range(50)] + [
-        _bar(51)["time"]
+        _bar(50)["time"],
+        _bar(51)["time"],
     ]
 
     # A rewind: bucket 40 after 51. The window must be rebuilt, not appended.
@@ -722,8 +793,10 @@ def test_lookahead_indicators_still_get_the_exact_full_recompute(lake, monkeypat
     reg.handle_bar_frame(_frame(301))
     series = store.peek(("NSE:RELIANCE", "1m"))
     window = series.window
-    assert len(window.shims()) == 301, (
-        "tail[0..299] + live 300 + live 301; the window is the merged series"
+    assert len(window.shims()) == 302, (
+        "tail[0..299] + live 300 + live 301; the window is the merged series. "
+        "(302, not 301: live 300 must survive the stale tail served at 301 "
+        "— the F1 dropped-bucket regression.)"
     )
     # The shims are the shims of the window's bars, in order — there is no
     # per-indicator buffer that could hold a stale value.
@@ -921,6 +994,32 @@ def test_a_slow_load_does_not_degrade_the_push(monkeypatch):
     while len(tails) == 0 and time.monotonic() < deadline:
         time.sleep(0.01)
     assert len(tails) == 1, "an abandoned load must still publish its result"
+
+
+def test_failed_thread_start_releases_the_single_flight_claim(monkeypatch):
+    """If ``worker.start()`` itself raises, the claim must not leak.
+
+    A leaked claim would make every later ``ensure_loaded`` for the key
+    serve empty forever (the waiting branch), with no load ever retried.
+    """
+    monkeypatch.setattr(si, "_load_datalake_tail", lambda *a: [_bar(i) for i in range(10)])
+    tails = IndicatorTailCache()
+    key = ("NSE:RELIANCE", "1m")
+
+    real_thread = threading.Thread
+
+    class _ExplodingThread(real_thread):
+        def start(self):  # noqa: D102 - test double
+            raise RuntimeError("cannot start thread")
+
+    monkeypatch.setattr(threading, "Thread", _ExplodingThread)
+    with pytest.raises(RuntimeError, match="cannot start thread"):
+        tails.ensure_loaded(key, _T0)
+
+    monkeypatch.setattr(threading, "Thread", real_thread)
+    tails.ensure_loaded(key, _T0)
+    _wait_for_tail(tails, key, _T0)
+    assert tails.stats()["loads"] == 1
 
 
 # ---------------------------------------------------------------------------

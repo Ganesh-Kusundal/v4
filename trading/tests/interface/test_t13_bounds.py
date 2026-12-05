@@ -178,6 +178,27 @@ def test_contract_caps_on_subscribe_messages() -> None:
         )
 
 
+def test_indicator_subscribe_caps() -> None:
+    """Indicator sub/unsub lists capped like subscribe_bars (64): each entry
+    is one (instrument, interval, ids) subscription state + compute stream
+    on this connection, so the same per-connection bound applies."""
+    from pydantic import ValidationError
+    from tradex_interfaces.contracts import (
+        WSIndicatorSubRequest,
+        WSIndicatorUnsubRequest,
+    )
+
+    item = {"instrument": "NSE:X", "interval": "1m", "ids": ["sma"]}
+    with pytest.raises(ValidationError):
+        WSIndicatorSubRequest.model_validate(
+            {"type": "indicator-sub", "indicators": [item] * 65}
+        )
+    with pytest.raises(ValidationError):
+        WSIndicatorUnsubRequest.model_validate(
+            {"type": "indicator-unsub", "indicators": [item] * 65}
+        )
+
+
 def test_gateway_subscribe_message_cap() -> None:
     from pydantic import ValidationError
     from tradex_gateway.models import SubscribeMessage

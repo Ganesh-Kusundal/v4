@@ -239,7 +239,7 @@ class IndicatorTailCache:
     - **Single flight.** Two connections opening the same series at the same
       moment would otherwise both miss and both dispatch a read of the same
       400 bars — the duplication the lane removes, reintroduced by a race.
-      A per-key in-flight event means the second caller serves the stale
+      A per-key in-flight claim means the second caller serves the stale
       or empty tail immediately instead of starting its own read (and
       instead of waiting on the first).
     - **No truncated tail.** A read that loses the race publishes second;
@@ -258,8 +258,10 @@ class IndicatorTailCache:
         self._lock = threading.Lock()
         # (instrument, timeframe) -> Tail, ordered least-recently-used first
         self._entries: OrderedDict[tuple[str, str], Tail] = OrderedDict()
-        # key -> Event, the single in-flight read for that key
-        self._inflight: dict[tuple[str, str], threading.Event] = {}
+        # Keys with a single-flight read in progress. A plain set: nobody
+        # waits on a load any more (Task 13), so there is no event to
+        # signal — membership is the whole claim.
+        self._inflight: set[tuple[str, str]] = set()
         self._hits = 0
         self._misses = 0
         self.loads = 0
@@ -293,25 +295,24 @@ class IndicatorTailCache:
 
     # -- reads ------------------------------------------------------------
 
-    def _claim(self, key: tuple[str, str]) -> threading.Event | None:
+    def _claim(self, key: tuple[str, str]) -> bool:
         """Claim the single in-flight read for *key*.
 
-        Returns the in-flight event if another caller already claimed it
-        (the caller serves stale/empty and does not wait on it), or
-        ``None`` if this caller is the one that must dispatch the read.
+        Returns ``True`` if another caller already claimed it (this caller
+        serves stale/empty and does not wait on it), or ``False`` if this
+        caller is the one that must dispatch the read. The claim is
+        released by ``_finish`` — from the worker on completion, or by the
+        dispatcher if thread start itself fails.
         """
         with self._lock:
-            claimed = self._inflight.get(key)
-            if claimed is not None:
-                return claimed
-            self._inflight[key] = threading.Event()
-            return None
+            if key in self._inflight:
+                return True
+            self._inflight.add(key)
+            return False
 
     def _finish(self, key: tuple[str, str]) -> None:
         with self._lock:
-            event = self._inflight.pop(key, None)
-        if event is not None:
-            event.set()
+            self._inflight.discard(key)
 
     def acquire(self, key: tuple[str, str], at: int) -> Tail | None:
         """Return a tail for *key* that already covers bar-time *at*, else
@@ -383,8 +384,7 @@ class IndicatorTailCache:
         if existing is not None:
             return existing
         stale = self._stale_tail(key)
-        waiting = self._claim(key)
-        if waiting is not None:
+        if self._claim(key):
             # Another caller is already reading this key; do not wait on it.
             return stale if stale is not None else Tail(bars=[], through=now)
 
@@ -395,10 +395,15 @@ class IndicatorTailCache:
             finally:
                 self._finish(key)
 
-        worker = threading.Thread(
-            target=_work, name=f"tail-load:{key[0]}:{key[1]}", daemon=True
-        )
-        worker.start()
+        try:
+            threading.Thread(
+                target=_work, name=f"tail-load:{key[0]}:{key[1]}", daemon=True
+            ).start()
+        except BaseException:
+            # Thread start failed before _work could run: release the
+            # claim here or every later caller serves empty forever.
+            self._finish(key)
+            raise
         return stale if stale is not None else Tail(bars=[], through=now)
 
     # -- writes -----------------------------------------------------------
@@ -561,6 +566,55 @@ class IncrementalIndicator:
         self._shims = []
 
 
+def _merge_tail_window(
+    tail_bars: list[dict[str, Any]],
+    window_bars: list[dict[str, Any]],
+    live_bar: dict[str, Any],
+    *,
+    live_closed: bool,
+) -> list[dict[str, Any]]:
+    """Union of tail, accumulated window and live bar, keyed by timestamp.
+
+    This is the F1 fix: when the lake lags, the stale tail served for a
+    frame does not contain the most recent live buckets, so assembling the
+    window as ``tail + [live]`` and rebuilding silently drops those live
+    bars — every bucket, rolling, with no recovery while the lag lasts.
+    Unioning by ``time`` keeps every bucket any source has ever supplied
+    for this series.
+
+    Winner for a duplicated timestamp, by source semantics:
+
+    - **Tail bars are closed lake bars** (the lake only ever holds closed
+      bars), i.e. final/corrected values. They win duplicates over
+      accumulated live versions: if a load completed after a live bucket
+      closed and the lake now carries that bucket, the lake version is
+      the final one.
+    - **A forming live bar wins its own timestamp**: it is the current
+      tick-aggregated state of a bucket that has not closed yet, and tick
+      mode pushes must reflect the latest ticks. (A lake bar for a
+      still-forming bucket can only be a load-start snapshot; the live
+      aggregator revises it again on every tick and finalises it on close,
+      at which point the closed rule below applies.)
+    - **A closed live bar only fills gaps**: for its timestamp the closed
+      lake version (if any) already won above; where the lake lags, the
+      closed live bar is the only version and is kept.
+
+    The caller handles the rewind case separately (a frame older than the
+    window tail restarts the series from ``tail + [live]``); this helper
+    is the forward/monotonic assembly.
+    """
+    by_time: dict[int, dict[str, Any]] = {}
+    for bar in window_bars:
+        by_time[bar["time"]] = bar
+    for bar in tail_bars:
+        by_time[bar["time"]] = bar
+    if live_closed:
+        by_time.setdefault(live_bar["time"], live_bar)
+    else:
+        by_time[live_bar["time"]] = live_bar
+    return [by_time[t] for t in sorted(by_time)]
+
+
 class IndicatorSeriesCache:
     """Process-level warm state for one ``(instrument, timeframe)``.
 
@@ -569,9 +623,14 @@ class IndicatorSeriesCache:
     state that genuinely has to be shared between connections on the same
     series, and the state that genuinely has to be released.
 
-    Bars are assembled as *tail* (the reproducible spine) plus the live bar,
-    and the merge is what lets a closed bar roll out of the tail and into
-    the window without the series being rebuilt.
+    Bars are assembled as the timestamp *union* of the tail (the
+    reproducible spine), the bars this window has accumulated live, and
+    the current live bar (:func:`_merge_tail_window`). The union — not
+    ``tail + [live]`` — is what stops a lagging lake from dropping the
+    most recent live buckets out of every window. A rewound frame (older
+    than the window tail) instead restarts the series from
+    ``tail + [live]``, the pre-existing rebuild semantics for a
+    gap/rewind/correction.
     """
 
     def __init__(self, tail_cache: IndicatorTailCache) -> None:
@@ -604,12 +663,30 @@ class IndicatorSeriesCache:
     # -- compute ----------------------------------------------------------
 
     def bars(self, key: tuple[str, str], frame: Any) -> list[dict[str, Any]]:
-        """Merged window for *frame*: the cached tail plus the live bar."""
+        """Merged window for *frame*: tail ∪ accumulated lives ∪ live bar.
+
+        Forward frames union by timestamp so a stale (lagging-lake) tail
+        can never drop a live bucket the window already holds. A rewound
+        frame — its time is older than the window's last bar — restarts
+        from ``tail + [live]`` instead: the accumulated lives belong to
+        the pre-rewind series and must not leak into the rewound one.
+        """
         tail = self._tail_cache.ensure_loaded(key, frame.time)
+        live = _live_bar(frame)
         with self._lock:
             if self._window is None:
                 self._window = IncrementalIndicator()
-            return self._window.extend((tail.bars if tail else []) + [_live_bar(frame)])
+            window_bars = self._window.bars()
+            if window_bars and frame.time < window_bars[-1]["time"]:
+                merged = list(tail.bars) + [live]
+            else:
+                merged = _merge_tail_window(
+                    tail.bars,
+                    window_bars,
+                    live,
+                    live_closed=bool(getattr(frame, "closed", True)),
+                )
+            return self._window.extend(merged)
 
     def compute(
         self, indicator_id: str, key: tuple[str, str], frame: Any
