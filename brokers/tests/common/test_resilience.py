@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import time
 import urllib.error
-import urllib.request
 from collections.abc import Callable
 from io import BytesIO
 from typing import Any
@@ -521,25 +520,24 @@ def test_retry_never_retries_mutation() -> None:
     assert result["_http_status"] == 503
 
 
-def test_retry_default_client_attempts_mutation_http_500_exactly_once(
-    monkeypatch: Any,
-) -> None:
-    """Default-constructed client (urllib branch): POST HTTP 500 tries once.
+def test_retry_transport_client_attempts_mutation_http_500_exactly_once() -> None:
+    """Transport-raised HTTP 500 on a POST mutation tries exactly once.
 
-    The urllib branch surfaces a 500 as ``HTTPError``; the non-retryable
-    mutation guard must apply there too, not only on the injected-transport
-    branch, or a creating POST is sent ``max_attempts`` times.
+    A transport raising ``HTTPError`` 500 surfaces it as an exception; the
+    non-retryable mutation guard must raise after the first attempt, or a
+    creating POST is sent ``max_attempts`` times.  (Formerly exercised the
+    deleted default-constructor urllib branch; migrated to a transport
+    fake raising the same error.)
     """
     attempts = {"n": 0}
 
-    def fake_urlopen(request: Any, timeout: float | None = None) -> Any:
+    def transport(method: str, url: str, **kwargs: Any) -> Any:
         attempts["n"] += 1
         raise urllib.error.HTTPError(
-            request.full_url, 500, "boom", hdrs=None, fp=BytesIO(b"{}")
+            url, 500, "boom", hdrs=None, fp=BytesIO(b"{}")
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    client = RetryableHttpClient()
+    client = RetryableHttpClient(transport=transport)
     with pytest.raises(urllib.error.HTTPError):
         client.send("POST", "https://x.test/orders", json={"symbol": "RELIANCE"})
     assert attempts["n"] == 1
