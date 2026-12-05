@@ -118,16 +118,21 @@ def _excursions(
     exit_time: datetime,
     entry_price: Decimal,
     is_long: bool,
+    times: Sequence[datetime] | None = None,
 ) -> tuple[Decimal | None, Decimal | None]:
     """Return ``(mae, mfe)`` price distances, or ``(None, None)`` without bars.
 
     Walks only the bars inside ``[entry_time, exit_time]`` via binary search on
     the (assumed time-sorted) series, so this stays O(log n + bars_in_trade).
+    ``times`` is the caller's once-per call timestamp list for this symbol;
+    ``round_trip_trades`` hoists it so a multi-trade call does not rebuild the
+    full list per trade. Direct callers omit it and pay the build, as before.
     """
     series = bars.get(symbol)
     if not series:
         return None, None
-    times = [b.timestamp for b in series]
+    if times is None:
+        times = [b.timestamp for b in series]
     lo = bisect_left(times, entry_time)
     hi = bisect_right(times, exit_time)
     window = series[lo:hi]
@@ -179,6 +184,12 @@ def round_trip_trades(
     costs = cost_by_order or {}
     reasons = reason_by_order or {}
     bars = bars_by_symbol or {}
+    # Hoisted once per call (was rebuilt inside _excursions per trade):
+    # O(bars) total instead of O(trades x bars). The sequences are read-only
+    # for the duration of this pure computation, so the lists stay valid.
+    times_by_symbol: dict[str, list[datetime]] = {
+        symbol: [b.timestamp for b in series] for symbol, series in bars.items() if series
+    }
     open_lots: dict[str, deque[_Lot]] = {}
     trades: list[Trade] = []
 
@@ -202,7 +213,10 @@ def round_trip_trades(
             # lot.price, bought back at price.
             gross = q2((price - lot.price) * matched if is_long else (lot.price - price) * matched)
             trade_cost = q2((lot.cost_per_unit + cost_per_unit) * matched)
-            mae, mfe = _excursions(bars, symbol, lot.time, fill.timestamp, lot.price, is_long)
+            mae, mfe = _excursions(
+                bars, symbol, lot.time, fill.timestamp, lot.price, is_long,
+                times=times_by_symbol.get(symbol),
+            )
             trades.append(
                 Trade(
                     symbol=symbol,
