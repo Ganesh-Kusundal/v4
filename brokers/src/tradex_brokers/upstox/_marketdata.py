@@ -11,6 +11,7 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.errors import CapabilityNotSupportedError
 from tradex_domain.instruments import Instrument, Option
 from tradex_domain.market import OHLC, Candle, Depth, HistoricalSeries, Quote
+from tradex_domain.market_calendar import IST
 from tradex_domain.options import Expiry, OptionChain, OptionPair
 from tradex_domain.value_objects import InstrumentId, Price
 
@@ -91,13 +92,15 @@ def _candles_from_rows(
 def _aware_utc(value: datetime) -> datetime:
     """Normalize a timestamp for window comparison (all comparisons in UTC).
 
-    Aware values (``+05:30`` strings, UTC epoch) convert to UTC; naive values
-    are pinned to UTC, mirroring :func:`parse_timestamp`'s handling of naive
-    wire strings — so a naive bound/candle compares against aware ones
-    instead of raising ``TypeError``.
+    Aware values (``+05:30`` strings, UTC epoch) convert to UTC. Naive values
+    are pinned to IST — the domain convention for naive timestamps
+    (``candle_epoch``: naive = IST) and the same reading ``history()``'s
+    routing already gives naive bounds — so a naive bound/candle compares
+    against aware ones instead of raising ``TypeError`` or silently shifting
+    the window by 5.5 hours.
     """
     if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
+        return value.replace(tzinfo=IST).astimezone(UTC)
     return value.astimezone(UTC)
 
 

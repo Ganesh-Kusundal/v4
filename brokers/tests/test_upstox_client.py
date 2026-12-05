@@ -766,6 +766,35 @@ class TestMarketData:
         assert series.start == start
         assert series.end == end
 
+    def test_history_naive_bounds_are_ist_in_clip(self):
+        """Naive bounds follow the routing convention (naive = IST wall
+        clock), not UTC: a naive 09:15-10:00 window must retain the 09:30
+        IST candle instead of shifting the window 5.5h later."""
+        from tradex_domain.market_calendar import to_ist_naive
+
+        today = to_ist_naive(datetime.now(UTC)).date()
+
+        def row(hour: int, minute: int, close: float) -> list:
+            return [f"{today}T{hour:02d}:{minute:02d}:00+05:30", close, close, close, close, 100, 0]
+
+        response = {
+            "data": {
+                "candles": [
+                    row(8, 0, 99.0),  # before the naive-IST window
+                    row(9, 30, 100.0),  # inside it (04:00Z instant)
+                    row(15, 0, 102.0),  # after it
+                ]
+            }
+        }
+        client, _, _ = _make_client([response])
+        start = datetime.combine(today, datetime.min.time()).replace(hour=9, minute=15)
+        end = datetime.combine(today, datetime.min.time()).replace(hour=10, minute=0)
+        assert start.tzinfo is None and end.tzinfo is None
+        series = client.history(_equity(), Timeframe.M5, start, end)
+        assert [c.ohlc.close.value for c in series.candles] == [100.0]
+        assert series.start == start
+        assert series.end == end
+
     def test_history_unsupported_timeframe(self):
         client, _, _ = _make_client()
         with pytest.raises(ValueError, match="unsupported"):
