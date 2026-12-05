@@ -89,7 +89,7 @@ from tradex_domain.bar_source import BarSource
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import OHLC, Candle, Quote
 from tradex_domain.market_calendar import IST, to_ist_naive
-from tradex_domain.timeframe import bucket_start, interval_seconds
+from tradex_domain.timeframe import bucket_start, candle_epoch, interval_seconds
 from tradex_domain.value_objects import InstrumentId, Price, Quantity
 
 log = logging.getLogger(__name__)
@@ -432,7 +432,13 @@ class BarAggregator:
         start = self._seed_start(bar.time)
         if self._seeded_closed_start is not None and start <= self._seeded_closed_start:
             raise ValueError("current bucket must follow the last closed bucket")
-        self._bucket = _Bucket(start, bar.open, bar.high, bar.low, bar.close, bar.volume)
+        # `last_tick` bound is the bar open (Task 10 fix round 1): the true
+        # last-print stamp of a seeded candle is unknown, and None would let
+        # the first arriving stamped print overwrite the seeded close
+        # regardless of its stamp.
+        self._bucket = _Bucket(
+            start, bar.open, bar.high, bar.low, bar.close, bar.volume, last_tick=start
+        )
         self._provisional = self._provisional_default if provisional is None else bool(provisional)
         self._has_streamed_bucket = True
         self._last_forming_emit = float("-inf")
@@ -475,13 +481,17 @@ class BarAggregator:
             return False
         if self._bucket is not None and key[2] >= self._chart_time(self._bucket.start):
             return False
+        bucket_start = self._seed_start(frame.time)
         bucket = _Bucket(
-            self._seed_start(frame.time),
+            bucket_start,
             frame.open,
             frame.high,
             frame.low,
             frame.close,
             frame.volume,
+            # Same bound as a seeded bucket: bar open is the available
+            # last-print bound for a history bar of unknown print stamps.
+            last_tick=bucket_start,
         )
         self._record_and_emit_closed(key, bucket, frame)
         return True
@@ -552,6 +562,21 @@ class BarAggregator:
                 starting_new = True
 
         if self._bucket is None:
+            # A print for a bar already published closed (live, flushed, or
+            # ingested from recovery history) is a late tick for that bar,
+            # not the first print of a new bucket: route it to the revision
+            # path, which decides fill-freeze/window/order. Without this a
+            # same-minute live print after a recovery ingest opened a fresh
+            # bucket and eventually published a second Candle for the
+            # recovered minute (Task 10 fix round 1).
+            _key = (
+                self._instrument_id,
+                self._timeframe.value,
+                self._chart_time(start),
+            )
+            if self._ledger.is_closed(_key):
+                self._revise_closed(start, now, p, v, source, ts_ist)
+                return
             if self._seeded_closed_start is not None and start <= self._seeded_closed_start:
                 # A bucket that was seeded CLOSED is history the feed promised
                 # it would not reopen, and it is not in ``_ledger`` either: the
@@ -1015,12 +1040,15 @@ def _frame_from_recovered_bar(bar: Any) -> BarFrame | None:
             return None
         timeframe = getattr(bar, "timeframe", None)
         timeframe_value = str(getattr(timeframe, "value", timeframe) or Timeframe.M1.value)
-        aware = timestamp if timestamp.tzinfo is not None else timestamp.replace(tzinfo=UTC)
         volume = getattr(bar, "volume", 0.0)
         return BarFrame(
             instrument=instrument_id,
             timeframe=timeframe_value,
-            time=int(aware.timestamp()),
+            # Canonical candle stamp → chart epoch (naive stamps are IST
+            # wall time, the lake's contract). Reading naive as UTC here
+            # published recovered bars +19800s from their real minute,
+            # past every live frame (Task 10 fix round 1).
+            time=candle_epoch(timestamp),
             open=float(ohlc.open.value),
             high=float(ohlc.high.value),
             low=float(ohlc.low.value),

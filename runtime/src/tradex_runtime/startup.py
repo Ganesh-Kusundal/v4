@@ -192,6 +192,16 @@ def _compose_live_feed(
     except Exception:
         log.warning("live history provider unavailable", exc_info=True)
         history_provider = None
+    # Task 10 (11) / fix round 1 (C1): no `on_history` here — the bar
+    # aggregator does not exist yet at composition time. `boot()` binds the
+    # hook to it after `wire_bar_aggregation`, but only in the shape that
+    # wires strategies: the aggregator block is gated on `strategy_engine`,
+    # so the serve shape with strategies unwired (`TradingSession.live()`,
+    # `tradex serve` without strategy ids) has genuinely no aggregator and
+    # no bus-Candle consumer to deliver to. In that shape recovery still
+    # fail-closed gates READY on hole/tail continuity, and recovered bars
+    # are discarded — loudly, per recovery, in
+    # `FeedRecoveryCoordinator.recover`, never silently.
     feed_recovery = FeedRecoveryCoordinator(
         market_feed,
         supervisor=feed_supervisor,

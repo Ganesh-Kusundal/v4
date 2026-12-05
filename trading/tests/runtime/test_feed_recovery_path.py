@@ -42,8 +42,11 @@ from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
 from tradex_runtime.market_feed import MarketFeed
 
 _RELIANCE = Equity.of("NSE", "RELIANCE")
-#: 2026-09-24T10:00Z — a Thursday session minute, the stamp the lake is seeded on.
-_EVENT_AT = datetime(2026, 9, 24, 10, 0, tzinfo=UTC)
+#: 2026-09-24T04:30Z == 10:00 IST — the instant of the naive-IST stamp the
+#: lake is seeded on. The provider returns naive IST candles, so the event
+#: instant must be the IST reading of that stamp (Task 10 fix round 1:
+#: `candle_epoch`), not the same wall numbers read as UTC.
+_EVENT_AT = datetime(2026, 9, 24, 4, 30, tzinfo=UTC)
 #: Recovery instant for the limit of these scenarios: five minutes after the
 #: seeded bar, so the tail hole (four closed buckets) stays inside the
 #: default allowance and the tests keep exercising the path they name -- a

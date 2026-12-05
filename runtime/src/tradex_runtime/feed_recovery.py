@@ -30,7 +30,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.events import FeedRecovered
-from tradex_domain.timeframe import bucket_seconds, interval_seconds
+from tradex_domain.timeframe import bucket_seconds, candle_epoch, interval_seconds
 
 from tradex_runtime.feed_supervisor import FeedSupervisor
 
@@ -91,15 +91,23 @@ class FeedRecoveryOutcome:
 
 
 def _bar_epoch(bar: Any) -> int | None:
-    """Extract a UTC epoch-seconds bucket start from a Candle or BarFrame."""
+    """Extract the chart epoch (UTC seconds of the IST bucket) from a bar.
+
+    A `BarFrame` already carries that epoch in ``time``. A `Candle` carries
+    a wall-clock ``timestamp`` — tz-naive IST exactly as the parquet lake
+    stores it (the sole production provider's shape), or aware — and the
+    one canonical conversion for both is
+    :func:`tradex_domain.timeframe.candle_epoch`. Reading a naive stamp as
+    UTC instead would shift every recovered bar by +19800s against the
+    recovery instant, the anchors and live frames, silently defeating the
+    tail gate and inflating head gaps (Task 10 fix round 1).
+    """
     time_value = getattr(bar, "time", None)
     if isinstance(time_value, (int, float)):
         return int(time_value)
     ts = getattr(bar, "timestamp", None)
     if isinstance(ts, datetime):
-        if ts.tzinfo is None:
-            return int(ts.replace(tzinfo=UTC).timestamp())
-        return int(ts.timestamp())
+        return candle_epoch(ts)
     return None
 
 
@@ -204,7 +212,10 @@ class FeedRecoveryCoordinator:
         """
         if getattr(frame, "closed", True) is False:
             return
-        iid = str(getattr(frame, "instrument", "") or "")
+        # `_bar_instrument`, not `str(frame.instrument)`: a Candle's
+        # instrument is the domain object, whose str() is a dataclass repr,
+        # not the instrument id every lookup here keys on.
+        iid = _bar_instrument(frame)
         epoch = _bar_epoch(frame)
         if not iid or epoch is None:
             return
@@ -276,14 +287,34 @@ class FeedRecoveryCoordinator:
             ts = datetime.fromtimestamp(epoch, tz=UTC)
             if recovered_through is None or ts > recovered_through:
                 recovered_through = ts
-        if self._on_history is not None and recovered:
-            try:
-                self._on_history(tuple(recovered))
-            except Exception as exc:  # noqa: BLE001 - seeding is part of recovery
-                return self._fail(supervisor, f"history seeding failed: {exc}", started)
-            # Delivered bars are now closed bars this process has seen: the
+        if recovered:
+            if self._on_history is not None:
+                try:
+                    self._on_history(tuple(recovered))
+                except Exception as exc:  # noqa: BLE001 - seeding is part of recovery
+                    return self._fail(
+                        supervisor, f"history seeding failed: {exc}", started
+                    )
+            else:
+                # No delivery sink is wired in this boot shape (serve with
+                # strategies unwired: no bar aggregator, no Candle consumer
+                # — see startup._compose_live_feed). The continuity gate
+                # above still decides READY, but the recovered bars go
+                # nowhere: say so at WARNING on every such recovery rather
+                # than discarding them silently (Task 10 fix round 1, C1).
+                log.warning(
+                    "recovered bars discarded: no history hook wired in this "
+                    "boot shape (%d bars replayed for %d instrument(s)); "
+                    "recovery gates READY on continuity but nothing "
+                    "delivers these bars to any aggregator/strategy",
+                    len(recovered),
+                    len(names),
+                )
+            # Recovered bars are now closed bars this process has seen: the
             # next recovery resumes after them instead of re-fetching and
-            # re-counting the same window.
+            # re-counting the same window. Recorded whether or not a hook
+            # delivered them — the anchor is a continuity fact, not a
+            # delivery receipt.
             for bar in recovered:
                 self.record_closed_bar(bar)
         generation = int(getattr(supervisor, "generation", 0) or 0)

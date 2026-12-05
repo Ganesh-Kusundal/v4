@@ -698,6 +698,34 @@ def test_a_print_at_or_before_a_seeded_closed_bar_is_counted_but_not_applied() -
     assert registry.get(LATE_TICKS_DROPPED_METRIC) == 1.0
 
 
+def test_a_seeded_current_bucket_begins_with_last_tick_at_its_open() -> None:
+    """Task 10 fix round 1 (minor): a seeded bucket's close ordering bound is
+    its bar open, not ``None``.
+
+    With ``last_tick=None`` the first stamped print to arrive would overwrite
+    the seeded close whatever its stamp. Seeding sets the bound to the
+    bucket's open stamp (the available bound for a bar whose true last print
+    is unknown); prints stamped later inside the bar still advance it.
+    """
+    agg, _out = _agg()
+    agg.seed_current_bucket(
+        BarFrame(
+            instrument=INSTRUMENT,
+            timeframe="1m",
+            time=_chart_time(_ist(10, 0)),
+            open=100.0,
+            high=105.0,
+            low=99.0,
+            close=102.0,
+            volume=10.0,
+            closed=False,
+        )
+    )
+
+    assert agg._bucket is not None
+    assert agg._bucket.last_tick == _ist(10, 0)
+
+
 def test_a_late_tick_never_writes_to_the_datalake() -> None:
     """"Revision is in memory only; the lake stays append only."
 
