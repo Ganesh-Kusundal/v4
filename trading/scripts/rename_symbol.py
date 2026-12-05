@@ -18,6 +18,7 @@ for sub in ("domain/src", "brokers/src", "trading/src"):
     sys.path.insert(0, str(ROOT / sub))
 
 import pandas as pd  # noqa: E402
+from tradex_domain.value_objects import validate_path_symbol  # noqa: E402
 from tradex_market_data.paths import datalake_root  # noqa: E402
 
 
@@ -30,6 +31,15 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     src, dst = args.src.strip().upper(), args.dst.strip().upper()
+    # Refuse traversal names before any path is built: below sit a copy
+    # loop and shutil.rmtree(src_dir). Same shared validator as the lake
+    # code paths (consistency hardening; the operator already has shell).
+    try:
+        validate_path_symbol(src)
+        validate_path_symbol(dst)
+    except ValueError as exc:
+        print(f"invalid symbol: {exc}")
+        return 1
     if src == dst:
         print("from == to — nothing to do")
         return 0
