@@ -22,6 +22,7 @@ import pytest
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle
+from tradex_domain.timeframe import candle_epoch, interval_seconds
 from tradex_domain.value_objects import Price, Quantity
 from tradex_runtime.bar_aggregator import BarAggregator
 from tradex_runtime.replay_controller import (
@@ -29,6 +30,7 @@ from tradex_runtime.replay_controller import (
     ReplayStartParams,
     ReplayState,
     ReplayTransitionError,
+    _RunState,
     parse_replay_start,
 )
 
@@ -306,6 +308,86 @@ class TestTerminalFrames:
 
         _run(scenario())
         assert h.purged, "the transport was never asked to drop the run's queued bars"
+
+
+class TestTargetKeyIndexing:
+    """O(1) target-key lookups must reproduce the old linear scans exactly.
+
+    The oracle below is the pre-existing ``_index_for_key`` algorithm stated
+    plainly: first candle whose *epoch-floored* bucket equals the needle,
+    else the first position of the needle in ``target_keys``, else KeyError.
+    The epoch-floor and the session-anchored bucket disagree for H1, so both
+    paths are exercised — a dict that kept only one would change seek targets.
+    """
+
+    @staticmethod
+    def _oracle(run: _RunState, key: int) -> int:
+        needle = int(key)
+        for index, candle in enumerate(run.candles):
+            if candle.timestamp is not None:
+                seconds = interval_seconds(run.params.timeframe)
+                epoch = candle_epoch(candle.timestamp)
+                if epoch - (epoch % seconds) == needle:
+                    return index
+        return run.target_keys.index(needle)  # ValueError mirrors the old tail
+
+    def _run_state(self, timeframe, count=90):
+        candles = tuple(_candles(count))
+        params = _params(timeframe=timeframe)
+        keys = ReplayController._target_keys(candles, timeframe)
+        return _RunState(
+            run_id="t15", params=params, candles=candles, target_keys=keys
+        )
+
+    @pytest.mark.parametrize("timeframe", [Timeframe.M1, Timeframe.M5, Timeframe.H1])
+    def test_index_for_key_matches_linear_oracle(self, timeframe) -> None:
+        run = self._run_state(timeframe)
+        needles = list(run.target_keys)
+        # An epoch-floored bucket that mostly is not a session target key.
+        needles.append(candle_epoch(run.candles[7].timestamp))
+        for needle in needles:
+            try:
+                expected = self._oracle(run, needle)
+            except ValueError:
+                with pytest.raises(KeyError):
+                    ReplayController._index_for_key(run, needle)
+            else:
+                assert ReplayController._index_for_key(run, needle) == expected
+
+    def test_index_for_key_missing_key_raises_key_error(self) -> None:
+        run = self._run_state(Timeframe.M1)
+        with pytest.raises(KeyError):
+            ReplayController._index_for_key(run, 12345)
+
+    def test_indexes_are_built_once_and_cached_on_the_run(self) -> None:
+        run = self._run_state(Timeframe.M5)
+        ReplayController._index_for_key(run, run.target_keys[-1])
+        target_index = run.target_index
+        floor_index = run.epoch_floor_index
+        assert run.interval_secs == interval_seconds(Timeframe.M5)
+        # First-occurrence positions, exactly what tuple.index returned.
+        assert target_index[run.target_keys[3]] == run.target_keys.index(run.target_keys[3])
+        ReplayController._index_for_key(run, run.target_keys[0])
+        assert run.target_index is target_index
+        assert run.epoch_floor_index is floor_index
+
+    def test_bar_frame_uses_cached_index_and_ignores_unknown_times(self) -> None:
+        from types import SimpleNamespace
+
+        harness = _Harness()
+        controller = harness.controller()
+        run = self._run_state(Timeframe.M1, count=6)
+        frame = SimpleNamespace(
+            closed=True, run_id=run.run_id, instrument=INSTRUMENT, timeframe="1m",
+            time=run.target_keys[4], open=1.0, high=1.0, low=1.0, close=1.0,
+            volume=1.0, source="replay", provisional=False,
+        )
+        controller._bar_frame(run, frame)
+        assert run.last_closed_bar_index == 4
+
+        unknown = SimpleNamespace(**{**frame.__dict__, "time": 999999999})
+        controller._bar_frame(run, unknown)
+        assert run.last_closed_bar_index == 4  # unchanged, as the ValueError pass did
 
 
 class TestSpeedAndErrors:
