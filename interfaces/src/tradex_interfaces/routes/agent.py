@@ -153,7 +153,9 @@ def list_models() -> dict[str, Any]:
     return {"models": models, "default": default, "provider": key}
 
 
-@router.post("/sessions", status_code=201)
+@router.post(
+    "/sessions", status_code=201, dependencies=[Depends(require_csrf_if_session)]
+)
 def create_session(
     payload: SessionCreate | None = Body(default=None),
     store: AgentStore = Depends(get_agent_store),

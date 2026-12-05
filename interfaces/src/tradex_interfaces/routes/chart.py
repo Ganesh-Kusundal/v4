@@ -28,7 +28,7 @@ from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 from tradex_domain.timezones import IST_ZONE
 from tradex_execution.projection import execution_projection
 
-from tradex_interfaces.auth.deps import require_csrf_if_session
+from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     BacktestRequest,
     BookResponse,
@@ -887,7 +887,10 @@ def create_chart_router(
             return SafetyWireResponse.model_validate(build_safety_report(None).to_wire())
         return SafetyWireResponse.model_validate(build_safety_report(session).to_wire())
 
-    @router.post("/backtest", dependencies=[Depends(require_csrf_if_session)])
+    @router.post(
+        "/backtest",
+        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+    )
     async def run_backtest(body: BacktestRequest) -> Any:
         """Backtest one strategy over a datalake window via BacktestEngine.
 
@@ -1003,7 +1006,10 @@ def create_chart_router(
             "trades": trades,
         }
 
-    @router.post("/scanner/run", dependencies=[Depends(require_csrf_if_session)])
+    @router.post(
+        "/scanner/run",
+        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+    )
     async def run_scanner(body: ScannerRunRequest) -> Any:
         """Run one discovered scanner across its universe via ScannerEngine.
 
@@ -1108,15 +1114,11 @@ def create_chart_router(
 
     workspace = WorkspaceStore(workspace_db_path)
 
-    # The workspace surface is deliberately unauthenticated (no `require_auth`
-    # on any of its four routes, reads or writes). A layout blob is local
-    # per-workspace state, not user or account data, and the server is
-    # loopback-only by construction: `serve` defaults to 127.0.0.1 and live mode
-    # is refused on any other bind (`_require_live_bind_loopback`). `require_auth`
-    # is additionally fail-open in paper/dev (no API key configured -> allowed),
-    # so gating this surface would buy nothing in the only mode it runs in.
-    # Kept consistent on purpose: an earlier revision authed the reads and not
-    # the writes, which read as an oversight rather than a decision.
+    # Reads stay unauthenticated; writes carry `require_auth` +
+    # `require_csrf_if_session`. `require_auth` is fail-open in paper/dev (no
+    # API key configured -> allowed), preserving local behaviour, and fails
+    # closed with 401 the moment a key is configured — an anonymous caller
+    # must never be able to write state the moment a deployment turns auth on.
     @router.get("/workspace")
     async def list_workspaces() -> Any:
         """Workspace metadata (no blobs): layout ids with revision + updated_at."""
@@ -1130,7 +1132,10 @@ def create_chart_router(
             raise HTTPException(status_code=404, detail=f"no workspace {layout_id!r}")
         return stored
 
-    @router.put("/workspace/{layout_id}", dependencies=[Depends(require_csrf_if_session)])
+    @router.put(
+        "/workspace/{layout_id}",
+        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+    )
     async def put_workspace(layout_id: str, body: WorkspacePutBody) -> Any:
         _validate_layout_id(layout_id)
         new_revision, conflicted = workspace.put(
@@ -1150,7 +1155,7 @@ def create_chart_router(
     @router.delete(
         "/workspace/{layout_id}",
         status_code=204,
-        dependencies=[Depends(require_csrf_if_session)],
+        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     )
     async def delete_workspace(layout_id: str) -> None:
         _validate_layout_id(layout_id)
