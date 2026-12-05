@@ -419,6 +419,12 @@ class MetricsRegistry:
     """
 
     def __init__(self) -> None:
+        # One lock guards all three family dicts (creation is a
+        # check-then-act, reads iterate them). A plain Lock suffices: no
+        # public registry method calls another while holding it — readers
+        # copy the family list under the lock and call per-metric methods
+        # (which take the metric's own lock) after releasing it.
+        self._lock = threading.Lock()
         self._counters: dict[str, _Counter] = {}
         self._gauges: dict[str, _Gauge] = {}
         self._histograms: dict[str, _Histogram] = {}
@@ -427,19 +433,21 @@ class MetricsRegistry:
 
     def counter(self, name: str, help_text: str = "") -> _Counter:
         """Return (or create) a named counter family."""
-        metric = self._counters.get(name)
-        if metric is None:
-            metric = _Counter(name, help_text)
-            self._counters[name] = metric
-        return metric
+        with self._lock:
+            metric = self._counters.get(name)
+            if metric is None:
+                metric = _Counter(name, help_text)
+                self._counters[name] = metric
+            return metric
 
     def gauge(self, name: str, help_text: str = "") -> _Gauge:
         """Return (or create) a named gauge family."""
-        metric = self._gauges.get(name)
-        if metric is None:
-            metric = _Gauge(name, help_text)
-            self._gauges[name] = metric
-        return metric
+        with self._lock:
+            metric = self._gauges.get(name)
+            if metric is None:
+                metric = _Gauge(name, help_text)
+                self._gauges[name] = metric
+            return metric
 
     def histogram(
         self,
@@ -448,11 +456,12 @@ class MetricsRegistry:
         buckets: tuple[float, ...] = DEFAULT_BUCKETS,
     ) -> _Histogram:
         """Return (or create) a named histogram family."""
-        metric = self._histograms.get(name)
-        if metric is None:
-            metric = _Histogram(name, help_text, buckets)
-            self._histograms[name] = metric
-        return metric
+        with self._lock:
+            metric = self._histograms.get(name)
+            if metric is None:
+                metric = _Histogram(name, help_text, buckets)
+                self._histograms[name] = metric
+            return metric
 
     def get(self, name: str, **labels: object) -> float:
         """Get the value of any named metric, or of one label series of it.
@@ -460,17 +469,25 @@ class MetricsRegistry:
         Searches counter, gauge and histogram families. Returns 0 for unknown
         metrics.
         """
-        for bucket in (self._counters, self._gauges, self._histograms):
-            if name in bucket:
-                return bucket[name].value(**labels)
-        return 0.0
+        with self._lock:
+            metric: _Counter | _Gauge | _Histogram | None = None
+            for bucket in (self._counters, self._gauges, self._histograms):
+                if name in bucket:
+                    metric = bucket[name]
+                    break
+        return metric.value(**labels) if metric is not None else 0.0
 
     def snapshot(self) -> dict[str, float]:
         """Snapshot every metric, one entry per family (labelled series summed)."""
+        with self._lock:
+            families: list[tuple[str, _Counter | _Gauge | _Histogram]] = [
+                *self._counters.items(),
+                *self._gauges.items(),
+                *self._histograms.items(),
+            ]
         out: dict[str, float] = {}
-        for bucket in (self._counters, self._gauges, self._histograms):
-            for name, metric in bucket.items():
-                out[name] = metric.value()
+        for name, metric in families:
+            out[name] = metric.value()
         return out
 
     def series_snapshot(self) -> dict[str, float]:
@@ -480,11 +497,12 @@ class MetricsRegistry:
         per-family one. An unlabelled series keys to just ``"<name>"``.
         """
         out: dict[str, float] = {}
-        families: list[tuple[str, _Metric[Any]]] = [
-            *self._counters.items(),
-            *self._gauges.items(),
-            *self._histograms.items(),
-        ]
+        with self._lock:
+            families: list[tuple[str, _Metric[Any]]] = [
+                *self._counters.items(),
+                *self._gauges.items(),
+                *self._histograms.items(),
+            ]
         for name, metric in families:
             with metric._lock:
                 for key, series in sorted(metric._series.items()):
@@ -497,18 +515,20 @@ class MetricsRegistry:
 
     def reset(self) -> None:
         """Reset all metrics."""
-        self._counters.clear()
-        self._gauges.clear()
-        self._histograms.clear()
+        with self._lock:
+            self._counters.clear()
+            self._gauges.clear()
+            self._histograms.clear()
 
     def render_prometheus(self) -> str:
         """Render all metrics in Prometheus text exposition format."""
         lines: list[str] = []
-        families: list[tuple[str, _Metric[Any]]] = [
-            *self._counters.items(),
-            *self._gauges.items(),
-            *self._histograms.items(),
-        ]
+        with self._lock:
+            families: list[tuple[str, _Metric[Any]]] = [
+                *self._counters.items(),
+                *self._gauges.items(),
+                *self._histograms.items(),
+            ]
         for _, metric in sorted(families, key=lambda item: item[0]):
             lines.extend(metric._render())
         return "\n".join(lines) + ("\n" if lines else "")
