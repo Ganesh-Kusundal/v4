@@ -134,11 +134,11 @@ def build_modify_request(
     a bracket cannot be modified into a bare entry). Otherwise a plain
     ``OrderRequest``. ``ValueError``/``KeyError`` are client errors.
     """
-    if existing.stop_loss_price is not None or existing.target_price is not None:
-        def _opt(key: str, current: Any) -> Any:
-            raw = body.get(key)
-            return parse_price(raw, key) if raw is not None else current
+    def _opt(key: str, current: Any) -> Any:
+        raw = body.get(key)
+        return parse_price(raw, key) if raw is not None else current
 
+    if existing.stop_loss_price is not None or existing.target_price is not None:
         side_raw = body.get("side")
         type_raw = body.get("order_type")
         qty_raw = body.get("quantity")
@@ -166,10 +166,6 @@ def build_modify_request(
     # defaults to the existing order's value. Omitted arrives as None (the
     # route passes a dense model_dump), never as an absent key, so dict
     # presence must not drive this — `body.get(k) is None` is the test.
-    def _opt(key: str, current: Any) -> Any:
-        raw = body.get(key)
-        return parse_price(raw, key) if raw is not None else current
-
     side_raw = body.get("side")
     type_raw = body.get("order_type")
     qty_raw = body.get("quantity")
