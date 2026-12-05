@@ -45,10 +45,26 @@ CASH_SERIES = frozenset({"EQ", "BE"})
 
 
 def _load_csv(path: Path) -> list[dict[str, str]]:
-    """Read a Nifty constituent CSV into a list of row dicts."""
+    """Read a Nifty constituent CSV into a list of row dicts.
+
+    Task 20 item 6 (fail-loud loading):
+    - ``utf-8-sig`` so a BOM export with ``Symbol`` first does not turn
+      the header into ``\\ufeffSymbol`` and KeyError downstream.
+    - ``Symbol``/``Series`` headers are required; a missing/renamed
+      column raises listing what is missing instead of silently
+      producing an empty (or all-skipped) universe.
+    """
     rows: list[dict[str, str]] = []
-    with open(path, newline="", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        fields = reader.fieldnames or []
+        missing = [h for h in ("Symbol", "Series") if h not in fields]
+        if missing:
+            raise ValueError(
+                f"Universe CSV {path} is missing required column(s): "
+                f"{', '.join(missing)} (found: {', '.join(fields)})"
+            )
+        for row in reader:
             rows.append(row)
     return rows
 
@@ -67,12 +83,34 @@ def load_universe(
         raise FileNotFoundError(f"Universe CSV not found: {csv_path}")
 
     instruments: list[Equity] = []
+    seen_isins: dict[str, str | None] = {}
     for row in _load_csv(csv_path):
-        symbol = normalize_symbol(row["Symbol"])
-        series = row.get("Series", "").strip().upper()
+        symbol = normalize_symbol(str(row.get("Symbol") or ""))
+        series = str(row.get("Series") or "").strip().upper()
         if series not in CASH_SERIES:
             continue
+        # Task 20 item 6: a blank symbol on a cash row raises rather than
+        # building Equity(symbol="") — that is the ``symbol=`` partition
+        # whose history silently resolves to the wrong security. Raise
+        # (not skip): a skipped row hides vendor breakage, and the cash
+        # series filter above already discharged the non-cash rows.
+        if not symbol:
+            raise ValueError(
+                f"Universe CSV {csv_path} has a blank Symbol on a "
+                f"cash-series row: {row!r}"
+            )
         isin = (row.get("ISIN Code") or row.get("ISIN") or "").strip().upper() or None
+        # Duplicate symbols: identical rows dedupe to the first;
+        # conflicting ISINs are two different securities under one
+        # trading symbol and must fail loud instead of last-wins.
+        if symbol in seen_isins:
+            if seen_isins[symbol] != isin:
+                raise ValueError(
+                    f"Universe CSV {csv_path} lists symbol {symbol} with "
+                    f"conflicting ISINs ({seen_isins[symbol]!r} vs {isin!r})"
+                )
+            continue
+        seen_isins[symbol] = isin
         instruments.append(Equity(
             instrument_id=InstrumentId.equity(_NSE, symbol),
             symbol=symbol,

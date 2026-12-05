@@ -29,9 +29,28 @@ from tradex_config.schema import (
 )
 
 
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
 def _parse_bool(value: str) -> bool:
-    """Parse a boolean string (1/true/yes/on → True, anything else → False)."""
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    """Parse a boolean string (1/true/yes/on → True, 0/false/no/off → False).
+
+    Task 20 item 6: an unrecognised value RAISES instead of returning
+    False. These gates are the kill switch, live-enable, fees and log
+    format — ``TRADEX_KILL_SWITCH=flase`` must fail the boot loudly, not
+    silently leave the kill switch off. Every call site is a boot-time
+    ``from_env`` read, so raising here is fail-closed at startup.
+    """
+    normalized = value.strip().lower()
+    if normalized in _TRUE_VALUES:
+        return True
+    if normalized in _FALSE_VALUES:
+        return False
+    raise ValueError(
+        f"unrecognised boolean value {value!r} "
+        "(expected 1/0, true/false, yes/no or on/off)"
+    )
 
 
 def from_env() -> AppConfig:

@@ -93,7 +93,11 @@ class TestEnvPorts:
             assert _parse_bool(v) is True, f"expected True for {v!r}"
 
     def test_parse_bool_false_values(self) -> None:
-        for v in ("0", "false", "no", "off", "", "anything"):
+        # Task 20 item 6: only recognised spellings are False; "" and
+        # "anything" used to return False silently (kill switch off on a
+        # typo) and now raise — covered in
+        # domain/tests/test_universe_loader_strict.py.
+        for v in ("0", "false", "no", "off"):
             assert _parse_bool(v) is False, f"expected False for {v!r}"
 
 
