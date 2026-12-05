@@ -155,18 +155,26 @@ def build_modify_request(
             time_in_force=TimeInForce(tif_raw) if tif_raw else existing.time_in_force,
             correlation_id=correlation_id,
         )
-    price = body.get("price")
+    # Plain branch mirrors the bracket branch above: every omitted field
+    # defaults to the existing order's value. Omitted arrives as None (the
+    # route passes a dense model_dump), never as an absent key, so dict
+    # presence must not drive this — `body.get(k) is None` is the test.
+    def _opt(key: str, current: Any) -> Any:
+        raw = body.get(key)
+        return parse_price(raw, key) if raw is not None else current
+
+    side_raw = body.get("side")
+    type_raw = body.get("order_type")
+    qty_raw = body.get("quantity")
+    tif_raw = body.get("time_in_force")
     return OrderRequest(
         instrument=instrument,
-        side=OrderSide(body["side"]) if "side" in body else existing.side,
-        order_type=OrderType(body.get("order_type", "LIMIT")),
-        quantity=parse_quantity(body["quantity"]),
-        price=parse_price(price, "price") if price is not None else None,
-        time_in_force=(
-            TimeInForce(body["time_in_force"])
-            if body.get("time_in_force")
-            else TimeInForce.DAY
-        ),
+        side=OrderSide(side_raw) if side_raw is not None else existing.side,
+        order_type=OrderType(type_raw) if type_raw is not None else existing.order_type,
+        quantity=parse_quantity(qty_raw) if qty_raw is not None else existing.quantity,
+        price=_opt("price", existing.price),
+        trigger_price=_opt("trigger_price", existing.trigger_price),
+        time_in_force=TimeInForce(tif_raw) if tif_raw else existing.time_in_force,
         correlation_id=correlation_id,
     )
 

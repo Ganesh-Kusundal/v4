@@ -13,9 +13,14 @@ from tradex_application.orders import (
     parse_price,
     parse_product,
 )
-from tradex_domain.enums import OrderSide, OrderType, ProductType
+from tradex_domain.enums import OrderSide, OrderType, ProductType, TimeInForce
 from tradex_domain.execution import BracketOrderRequest, OrderRequest
-from tradex_domain.value_objects import CorrelationId, OrderId, Quantity
+from tradex_domain.value_objects import (
+    CorrelationId,
+    OrderId,
+    Price,
+    Quantity,
+)
 
 CID = CorrelationId(value="k1")
 
@@ -60,7 +65,8 @@ def test_build_order_request_missing_field_is_key_error() -> None:
 def _existing(**kw):
     base = dict(
         side=OrderSide.BUY, order_type=OrderType.LIMIT, quantity=Quantity(Decimal(1)), price=None,
-        time_in_force="DAY", instrument="inst",
+        trigger_price=None,
+        time_in_force=TimeInForce.DAY, instrument="inst",
         stop_loss_price=None, target_price=None, trailing_jump=None,
     )
     base.update(kw)
@@ -73,6 +79,65 @@ def test_build_modify_request_plain_branch() -> None:
     )
     assert type(req) is OrderRequest
     assert req.price.value == Decimal("99")
+
+
+def test_build_modify_request_dense_none_payload_preserves_existing() -> None:
+    """Route-shaped payload: model_dump() sends None, not absent keys.
+
+    Every omitted field must default to the existing order's value (as the
+    bracket branch already does), not crash on OrderSide(None) or silently
+    retype the order.
+    """
+    existing = _existing(
+        order_type=OrderType.STOP,
+        quantity=Quantity(Decimal(10)),
+        price=Price(Decimal("100")),
+        trigger_price=Price(Decimal("95")),
+    )
+    dense_none = {
+        "instrument_id": None, "exchange": None, "symbol": None,
+        "side": None, "order_type": None, "quantity": None,
+        "price": None, "trigger_price": None, "time_in_force": None,
+        "product": None, "stop_loss_price": None, "target_price": None,
+        "trailing_jump": None,
+    }
+    req = build_modify_request(existing, dense_none, "inst", CID)
+    assert type(req) is OrderRequest
+    assert req.side is OrderSide.BUY
+    assert req.order_type is OrderType.STOP
+    assert req.quantity.value == Decimal("10")
+    assert req.price.value == Decimal("100")
+    assert req.trigger_price.value == Decimal("95")
+    assert req.time_in_force is TimeInForce.DAY
+
+
+def test_build_modify_request_sparse_market_modify_keeps_market() -> None:
+    """Sparse {"quantity": 10} on a MARKET order must not silently LIMIT it."""
+    existing = _existing(order_type=OrderType.MARKET, price=None)
+    req = build_modify_request(existing, {"quantity": 10}, "inst", CID)
+    assert type(req) is OrderRequest
+    assert req.order_type is OrderType.MARKET
+    assert req.side is OrderSide.BUY
+    assert req.quantity.value == Decimal("10")
+    assert req.price is None
+    assert req.trigger_price is None
+    assert req.time_in_force is TimeInForce.DAY
+
+
+def test_build_modify_request_stop_trigger_preserved_and_updatable() -> None:
+    existing = _existing(
+        order_type=OrderType.STOP,
+        price=Price(Decimal("100")),
+        trigger_price=Price(Decimal("95")),
+    )
+    kept = build_modify_request(existing, {"quantity": 5}, "inst", CID)
+    assert kept.order_type is OrderType.STOP
+    assert kept.trigger_price.value == Decimal("95")
+
+    moved = build_modify_request(
+        existing, {"quantity": 5, "trigger_price": "96"}, "inst", CID
+    )
+    assert moved.trigger_price.value == Decimal("96")
 
 
 def test_build_modify_request_picks_bracket_when_legs_exist() -> None:

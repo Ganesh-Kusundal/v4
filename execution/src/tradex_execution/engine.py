@@ -1600,8 +1600,18 @@ class ExecutionEngine:
             # venue or OMS write happens.
             cancelled = order.transition_to(OrderStatus.CANCELLED)
             event_cid = cid or order.correlation_id
-            # Wave C1: persist cancel intent before venue dispatch
-            self._append(CancelRequested(order_id=order_id.value, correlation_id=event_cid))
+            # Wave C1: persist cancel intent before venue dispatch, and
+            # gate on it like submit's dispatch intent: a failed write
+            # stops here — venue untouched, OMS unchanged, and the
+            # except below hands the reservation back for a retry.
+            if not self._append(
+                CancelRequested(order_id=order_id.value, correlation_id=event_cid)
+            ):
+                log.error(
+                    "Cancel intent not durable; order not sent to venue for %s",
+                    order_id,
+                )
+                raise RuntimeError("cancel_intent_not_durable")
             if _is_bracket_order(order):
                 # A bracket is a composite at the venue: cancel the whole
                 # super order (entry + protective legs) through the fill
@@ -1636,8 +1646,23 @@ class ExecutionEngine:
         event_cid = cid or order.correlation_id
         _cancelled_event = OrderCancelled(order=cancelled, correlation_id=event_cid)
         self._bus.publish(_cancelled_event)
-        # Wave C1: persist cancel ack
-        self._append(_cancelled_event)
+        # Wave C1: persist cancel ack — gated like submit's placement
+        # appends. The venue already changed, so a failed write raises
+        # loudly (the kill switch has already tripped inside _append);
+        # silently returning a cancelled order a restart cannot rebuild
+        # would report success the log contradicts. Both reservations
+        # are handed back: the order is terminal locally, so a retry
+        # re-derives state from the cache instead of stranding on
+        # "reserved".
+        if not self._append(_cancelled_event):
+            log.error("OrderCancelled not durable for %s", order_id)
+            with self._cid_for_order_lock:
+                _submit_cid = self._cid_for_order.pop(order_id, None)
+            if self._guard is not None and _submit_cid is not None:
+                self._guard.release(_submit_cid)
+            if self._guard is not None and cid is not None:
+                self._guard.release(cid)
+            raise RuntimeError("order_cancelled_not_durable")
         # M2: release the idempotency reservation that was made for
         # this order. release() is idempotent (discard on a missing
         # key), so this is safe even if the pipeline already released
@@ -1662,6 +1687,11 @@ class ExecutionEngine:
         venue agree — previously modifications went straight to the broker
         and silently desynced the engine cache.
 
+        A halted kill switch refuses the modify at entry, submit-style
+        (see the gate below), and both durable appends are gated: the
+        intent/outcome writes failing raises rather than dispatching or
+        reporting a success a restart would revert.
+
         H5: re-runs ``RiskManager.check()`` on the modified request
         *before* the broker-side dispatch. An order within limits at entry
         could be modified to exceed ``max_position_value``; without this
@@ -1671,6 +1701,14 @@ class ExecutionEngine:
         the venue for real money).
         """
         log.info("Modifying order %s", order_id)
+        # Kill switch first, submit-style: checked before reserving the
+        # idempotency key so a halted modify neither dispatches nor
+        # leaks a reservation. (Cancel is deliberately NOT gated this
+        # way — the trip path itself cancels through it.)
+        if self._kill_switch.active:
+            raise OrderRejectedError(
+                f"Order {order_id.value}: kill_switch_active"
+            )
         # N2: reserve the modification's idempotency key (bound to the
         # request hash) first. A completed key replays the original
         # modified Order — no second venue dispatch; a key reused with a
@@ -1740,8 +1778,14 @@ class ExecutionEngine:
             self._bus.publish(_modified_event)
             # Persist: without this a restart rebuilds the order from its
             # pre-modification snapshot, and the process comes back believing a
-            # price or quantity the venue has already changed.
-            self._append(_modified_event)
+            # price or quantity the venue has already changed. Gated like
+            # submit's placement appends: the venue already changed, so a
+            # failed write raises loudly (the except below hands the
+            # reservation back) instead of reporting a silent success the
+            # durable log contradicts.
+            if not self._append(_modified_event):
+                log.error("OrderModified not durable for %s", order_id)
+                raise RuntimeError("order_modified_not_durable")
         except Exception:
             # Any failure — unknown order, terminal order, risk denial, venue
             # refusal — frees the key for a genuinely new attempt. Never leave
@@ -1760,11 +1804,14 @@ class ExecutionEngine:
 
     @kill_switch.setter
     def kill_switch(self, value: bool) -> None:
-        """Activate or deactivate the kill switch."""
-        if value:
-            self._kill_switch.set()
-        else:
-            self._kill_switch.clear()
+        """Activate or deactivate the kill switch.
+
+        Delegates to the ``KillSwitch.active`` setter so the boot path
+        (``kill_switch_default``) disables the risk master gate exactly
+        as a trip does; deactivation clears only the event (see the
+        setter's docstring for the deliberate re-arm step).
+        """
+        self._kill_switch.active = value
 
     @property
     def kill_switch_reason(self) -> str:

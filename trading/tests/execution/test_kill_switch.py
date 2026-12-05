@@ -72,6 +72,38 @@ class TestKillSwitchState:
         switch.is_set = lambda: True  # type: ignore[method-assign]
         assert switch.active is True
 
+    def test_active_setter_disables_risk_like_trip(self) -> None:
+        """Setter-halt must disable the risk master gate, as trip does.
+
+        Boot arms the switch through the setter (``kill_switch_default``);
+        a setter-halted engine whose risk gate stayed enabled was the
+        production shape of the modify-under-halt defect.
+        """
+        risk = MagicMock()
+        risk.live_orders_enabled = True
+        switch = KillSwitch(risk=risk)
+
+        switch.active = True
+
+        assert risk.live_orders_enabled is False
+
+    def test_clearing_setter_does_not_reenable_risk(self) -> None:
+        """Reactivation stays a deliberate, separate step (runbook).
+
+        Clearing the switch clears the event only; re-enabling risk's
+        master gate remains the operator's explicit action, exactly as
+        after a trip. One assignment must not silently re-arm live orders.
+        """
+        risk = MagicMock()
+        risk.live_orders_enabled = True
+        switch = KillSwitch(risk=risk)
+        switch.active = True
+
+        switch.active = False
+
+        assert switch.is_set() is False
+        assert risk.live_orders_enabled is False
+
 
 class TestKillSwitchTrip:
     """trip — metrics, risk gate, and cancel-all."""
