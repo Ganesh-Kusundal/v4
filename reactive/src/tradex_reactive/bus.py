@@ -546,17 +546,6 @@ class ReactiveBus:
             )
         )
 
-    def replay_log(self) -> Any:
-        """Boot-replay seam: drain ``_pending`` first, then yield from the log.
-
-        Returns a plain iterator (not an Observable) so the caller can consume
-        it synchronously on startup. Used by the future boot-replay path that
-        asks "what did we think happened 5 minutes ago?" after a crash.
-        """
-        yield from list(self._pending)
-        if self._log is not None:
-            yield from self._log
-
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
