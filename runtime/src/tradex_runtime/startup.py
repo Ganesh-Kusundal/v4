@@ -144,6 +144,7 @@ def _compose_live_feed(
     feed_supervisor: FeedSupervisor | None,
     metrics: MetricsRegistry,
     order_watchdog: Any,
+    handles_sink: Any = None,
 ) -> _LiveFeedBundle:
     """Wire live-only feed services. Paper/backtest/replay skip this path."""
     from tradex_runtime.feed_integrity import FeedIntegrityTracker
@@ -165,6 +166,12 @@ def _compose_live_feed(
         )
     integrity = FeedIntegrityTracker(metrics=metrics)
     tape_recorder = open_tape_recorder(broker=str(cfg.broker_id))
+    # Fix round 1 (item 3 partial): register the tape AT CREATION. The
+    # recorder opens its file here; every compose step below (feed,
+    # monitors, recovery) can raise, and registering only after this
+    # function returns leaked the open FD on any such failure.
+    if handles_sink is not None:
+        handles_sink.append(tape_recorder)
     market_feed = MarketFeed(
         broker=broker,
         bus=bus,
@@ -577,9 +584,15 @@ def boot(
         writer_lock = SingleWriterLock(
             Path(cfg.runtime_dir) / "live" / f"{cfg.broker_id.value.lower()}.writer.lock"
         )
-        writer_lock.acquire()  # fail-closed if another live process is running
-        atexit.register(writer_lock.release)  # stale-PID auto-clear covers crashes
+        # Fix round 1 (item 3 partial): acquire INSIDE the try. The guard
+        # + event store above are already created and registered in
+        # boot_handles; an acquire outside the try propagated a
+        # lock-held failure straight past _safe_teardown and leaked
+        # both SQLite handles. On failure _held is False, so the
+        # teardown's writer_lock.release() is a safe no-op.
         try:
+            writer_lock.acquire()  # fail-closed if another live process is running
+            atexit.register(writer_lock.release)  # stale-PID auto-clear covers crashes
             return _boot_tail(
                 cfg, bus, broker, wire_strategies, writer_lock,
                 fill_source=fill_source, metrics=metrics, guard=guard,
@@ -1250,13 +1263,18 @@ def _boot_tail(
             feed_supervisor=feed_supervisor,
             metrics=metrics,
             order_watchdog=order_watchdog,
+            handles_sink=_handles_sink,
         )
         market_feed = live.market_feed
         master_scheduler = live.master_scheduler
         feed_monitor = live.feed_monitor
         feed_recovery = live.feed_recovery
+        # Tape handle registered at creation inside _compose_live_feed
+        # (fix round 1) — not here, where a compose failure would never
+        # reach. _safe_teardown dedups by identity, and the session's
+        # after-stop tape hook plus the handles loop both close the
+        # idempotent TapeRecorder on the session-built failure paths.
         tape_recorder = live.tape_recorder
-        _register_handle(tape_recorder)
 
     session = TradingSession(
         broker=broker,

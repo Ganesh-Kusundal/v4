@@ -570,8 +570,6 @@ def _merge_tail_window(
     tail_bars: list[dict[str, Any]],
     window_bars: list[dict[str, Any]],
     live_bar: dict[str, Any],
-    *,
-    live_closed: bool,
 ) -> list[dict[str, Any]]:
     """Union of tail, accumulated window and live bar, keyed by timestamp.
 
@@ -583,23 +581,22 @@ def _merge_tail_window(
     for this series.
 
     Winner for a duplicated timestamp, by source precedence (highest
-    first, Task 20 item 11): **tail > closed-live > forming-live >
-    window**.
+    first, Task 20 item 11 + fix round 1): **tail > live > window**.
+    There is a single live candidate per call — the frame's current bar,
+    closed or still forming — and the merge makes no distinction between
+    those shapes (the former ``live_closed`` parameter was dead).
 
     - **Tail bars are closed lake bars** (the lake only ever holds closed
       bars synced from broker history), i.e. final/corrected values.
       They win duplicates over every live version: if the lake carries
       the bucket, that version is the broker-final one.
-    - **A closed live bar beats the window**: it is the aggregator's
-      finalised bucket and may carry a revision (late ticks) for a
-      timestamp the window already holds from an earlier live version.
-      The pre-fix ``setdefault`` lost exactly that revision to the
-      stale window entry (reviewer probe: revised close 4242 ignored).
-      Where the lake lags and has no bar for the timestamp, the closed
-      live bar is the only version and is kept.
-    - **A forming live bar beats the window** for its own timestamp
-      (current tick-aggregated state vs stale accumulated), but loses
-      to a tail bar for the same timestamp per the order above.
+    - **The live bar beats the window**: it is the aggregator's current
+      bucket and may carry a revision (late ticks, or a forming update)
+      for a timestamp the window already holds from an earlier live
+      version. The pre-fix ``setdefault`` for closed bars lost exactly
+      that revision to the stale window entry (reviewer probe: revised
+      close 4242 ignored). Where the lake lags and has no bar for the
+      timestamp, the live bar is the only version and is kept.
     - **Window bars are the stale accumulated set** and win nothing
       they share with a fresher source.
 
@@ -685,7 +682,6 @@ class IndicatorSeriesCache:
                     tail.bars,
                     window_bars,
                     live,
-                    live_closed=bool(getattr(frame, "closed", True)),
                 )
             return self._window.extend(merged)
 
