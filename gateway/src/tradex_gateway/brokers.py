@@ -228,14 +228,20 @@ def _session_config(name: str):
 
 
 def _boot_session(name: str):
-    """Boot one live trading session; the session owns broker mapping/token."""
+    """Boot one data-only session; the session owns broker mapping/token.
+
+    ``data_only=True`` is structural, not a flag on the full trading boot:
+    no engine/risk/event-store/writer-lock is constructed, so this read-only
+    data plane can neither block the trading process on the single-writer
+    lock nor write the trading event DB. LiveHub owns subscriptions on the
+    broker adapter directly, so no tape-continuity gate is demanded either.
+    """
     from tradex_runtime.startup import boot
 
     config = _session_config(name)
-    # The gateway is data-only (LiveHub owns subscriptions), so this session
-    # must not demand a provable trading tape: that gate made serving quotes
-    # depend on intraday datalake history for a tape nobody reads.
-    return boot(config, wire_strategies=False, cold_start_feed=False)
+    return boot(
+        config, wire_strategies=False, cold_start_feed=False, data_only=True
+    )
 
 
 def build_runtimes(

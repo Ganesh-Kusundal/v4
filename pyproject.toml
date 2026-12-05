@@ -423,10 +423,15 @@ forbidden_modules = [
 name = "gateway layer"
 type = "forbidden"
 source_modules = ["tradex_gateway"]
-# Direct imports only: the gateway boots a runtime session (brokers.py), and
-# tradex_runtime itself imports execution/strategy. That transitive reach is
-# the accepted cost of reusing boot(); the gateway's own code must not import
-# these. The interfaces ban below stays transitive.
+# Direct imports only: the gateway boots a data-only runtime session
+# (brokers.py -> boot(data_only=True)), and tradex_runtime itself imports
+# execution/strategy at package level (tradex_runtime/__init__.py re-exports
+# startup.boot and TradingSession; startup.py/session_impl.py import
+# execution at module top). That transitive reach is therefore unavoidable
+# without a lazy-package restructure — but it is now runtime-inert for the
+# gateway: data_only boot constructs no engine/risk/event-store/writer-lock.
+# The gateway's own code must not import these directly (policed here and by
+# the T17 AST boundary test). The interfaces ban below stays transitive.
 allow_indirect_imports = true
 forbidden_modules = [
     "tradex_application",
