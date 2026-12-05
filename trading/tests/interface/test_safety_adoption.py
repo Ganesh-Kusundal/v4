@@ -1434,6 +1434,35 @@ def test_adopt_quantizes_the_venue_avg_price_onto_the_local_grid() -> None:
     assert written.avg_price.value == written.avg_price.value.quantize(Decimal("0.01"))
 
 
+def test_adopt_clear_preserves_the_local_realized_pnl() -> None:
+    """Clearing to flat must not wipe the local realized ledger.
+
+    The adopted branch preserves local realized (P0-Q1); the clear branch
+    built its flat row with a hard-coded zero, so a position the venue
+    reported flat lost its booked fees/round-trips exactly as the old
+    adopted branch did — total P&L jumped by the wiped amount.
+    """
+    local = replace(
+        _position(_RELIANCE, Decimal("3"), realized=Decimal("-500")),
+        realized_pnl=Money(amount=Decimal("-500"), currency="USD"),
+    )
+    cache = _Cache([local])
+    outcome = adopt_venue_positions(
+        broker=_Broker([_position(_RELIANCE, Decimal("0"), realized=Decimal("0"))]),
+        local_positions=[local],
+        cache=cache,
+        known_instruments=["NSE:RELIANCE"],
+    )
+    assert outcome.applied
+    cleared = outcome.adoption.cleared["NSE:RELIANCE"]
+    assert cleared.quantity.value == Decimal("0")
+    assert cleared.realized_pnl.amount == Decimal("-500"), (
+        "an adoption-clear wiped the local realized ledger to zero"
+    )
+    assert cleared.realized_pnl.currency == "USD"
+    assert cache.writes[0].realized_pnl.amount == Decimal("-500")
+
+
 def test_adopt_preserves_the_local_currency_on_realized_pnl() -> None:
     """The carried-over ledger keeps the local position's currency.
 

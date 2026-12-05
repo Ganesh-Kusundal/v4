@@ -27,6 +27,24 @@ def _request(side: OrderSide) -> OrderRequest:
     )
 
 
+def test_first_restore_preserves_total_fees() -> None:
+    """A first restore (no ledger yet) must keep the folded fee total.
+
+    Production restart is always this shape: the engine is built without
+    ``cash=`` and recovery restores the folded balance *and* fee total
+    into a manager holding no ledger. Creating the ledger with only the
+    cash figure silently dropped the fees to zero.
+    """
+    engine = ExecutionEngine(ReactiveBus(), SimulatedFillSource())
+    try:
+        engine.restore_cash(Decimal("500"), Decimal("123"))
+        snapshot = engine.cash_snapshot()
+        assert snapshot.cash == Decimal("500")
+        assert snapshot.total_fees == Decimal("123")
+    finally:
+        engine.shutdown()
+
+
 def test_cash_snapshot_debits_buys_and_credits_sells() -> None:
     engine = ExecutionEngine(
         ReactiveBus(),
