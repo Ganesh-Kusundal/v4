@@ -1,0 +1,4 @@
+# Operator-supplied scrape secret (see the `secrets:` block in compose.yml).
+# The file holds the TRADEX_API_KEY the api service runs with; it is state,
+# never code, and must reach neither git nor the image build context.
+secrets/

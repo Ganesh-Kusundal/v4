@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from tradex_gateway.brokers import build_runtimes
 from tradex_gateway.config import GatewayConfig, load_local_env
@@ -23,7 +23,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     load_local_env()
-    config = GatewayConfig.from_env().validate()
+    # Resolve the effective host/port BEFORE validation: the --host/--port
+    # flags override the env values uvicorn actually binds, so validating
+    # only the env config let `--host 0.0.0.0` sail past the loopback/key
+    # checks on a loopback env config, and refused configs the operator had
+    # already fixed with `--host 127.0.0.1` over a non-loopback env.
+    _env_config = GatewayConfig.from_env()
+    config = replace(
+        _env_config,
+        host=getattr(args, "host", None) or _env_config.host,
+        port=getattr(args, "port", None) or _env_config.port,
+    ).validate()
 
     if args.command == "check":
         runtimes = build_runtimes(config)
@@ -50,8 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     uvicorn.run(
         "tradex_gateway.app:create_app",
         factory=True,
-        host=args.host or config.host,
-        port=args.port or config.port,
+        host=config.host,
+        port=config.port,
         workers=1,
     )
     return 0

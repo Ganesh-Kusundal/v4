@@ -27,3 +27,8 @@ data/
 **/*.db
 graphify-out/
 docs/superpowers/
+# The Prometheus scrape secret (deploy/compose.yml `secrets:`). It lives
+# under deploy/secrets/ next to the compose file that mounts it; the image
+# build copies the tree, so without this line `COPY . .` would bake the API
+# key into the image layers.
+deploy/secrets/

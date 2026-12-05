@@ -367,3 +367,24 @@ groups:
         annotations:
           summary: "Corrupt datalake file quarantined"
           description: "A corrupt parquet file was moved to data/quarantine and counted in 15m. The affected symbol returns an empty series rather than failing every caller. Inspect data/quarantine/<mtime>-<symbol>.parquet and rebuild the partition with a backfill."
+
+  # ---------------------------------------------------------------------------
+  # Scrape liveness. `up` is synthesised by Prometheus itself for every
+  # target (1 for a successful scrape, 0 otherwise), so it is the one series
+  # that fires precisely when collection is broken — connection refused, the
+  # API down, or an auth rejection (401/403) from /metrics. Without this rule
+  # every other alert in this file stays green while nothing is collected,
+  # which reads exactly like a healthy quiet system.
+  # ---------------------------------------------------------------------------
+  - name: tradex.scrape
+    rules:
+      - alert: TradeXScrapeTargetDown
+        expr: up{job="tradex"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: trading
+          runbook: docs/operations/runbooks/broker-disconnect.md
+        annotations:
+          summary: "Prometheus cannot scrape the TradeX API"
+          description: "up{job=\"tradex\"} has been 0 for 1m: the scrape is failing (target unreachable, or /metrics rejecting the presented X-API-Key). Every other TradeX alert is blind until this clears — check the target health page for the scrape error, then the api service logs."

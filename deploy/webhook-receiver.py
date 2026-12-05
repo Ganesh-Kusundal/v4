@@ -2,8 +2,8 @@
 
 ``deploy/alertmanager.yml`` (lane 5b) points both receivers at
 
-    http://alertmanager-webhook.tradex.svc.cluster.local:8080/pager-critical
-    http://alertmanager-webhook.tradex.svc.cluster.local:8080/ticket
+    http://alertmanager-webhook:8080/pager-critical
+    http://alertmanager-webhook:8080/ticket
 
 That is deliberate on 5b's part: this repository does not implement a pager and
 should not, because the real PagerDuty/Slack credential belongs in a secret the
@@ -15,8 +15,8 @@ This module is what makes the route observable instead of imaginary. It is not a
 pager and pretends to be neither a pager nor a Slack integration: it is a sink
 that records what arrived, so ``docker compose logs alertmanager-webhook`` is
 evidence that an alert reached the route. Running the real thing means pointing
-``--webhook.url`` at the real thing, or replacing this file, and nothing else
-in deploy/ changes.
+the receiver URLs in ``deploy/alertmanager.yml`` at the real thing, or replacing
+this file, and nothing else in deploy/ changes.
 
 Deliberately stdlib-only, so it runs on the same ``python:3.12-slim`` base as
 the API image with no extra install step and no third-party dependency that
@@ -74,7 +74,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             # in the logs rather than have swallowed.
             print(
                 f"UNPARSEABLE body of {length}B on {self.path}; "
-                "is --webhook.url pointed at the wrong thing?",
+                "is the receiver URL pointed at the wrong thing?",
                 flush=True,
             )
             self._respond(400, {"ok": False, "error": "unparseable body"})
