@@ -22,6 +22,7 @@ plus ``engine``/``cache``/``event_store`` as ``None``).
 from __future__ import annotations
 
 import logging
+from enum import StrEnum
 from typing import Any, cast
 
 from tradex_brokers import DhanBroker, PaperBroker, UpstoxBroker
@@ -38,6 +39,22 @@ from tradex_runtime.context import RuntimeContext
 from tradex_runtime.metrics import MetricsRegistry
 
 log = logging.getLogger(__name__)
+
+
+class DataOnlySessionState(StrEnum):
+    """Lifecycle states for a data-only session, mirroring SessionState.
+
+    ``tradex_runtime.session_impl.SessionState`` is a ``StrEnum``, so
+    trading code compares ``session.state == SessionState.READY``. This
+    local mirror carries identical values without importing session_impl —
+    that import would drag execution/strategy into the severed gateway
+    graph (session_impl top-imports ExecutionEngine). StrEnum equality is
+    by value, so ``state == SessionState.READY`` and ``state == "READY"``
+    both hold; there is no domain ``SessionState`` to import instead.
+    """
+
+    READY = "READY"
+    STOPPED = "STOPPED"
 
 
 class DataOnlySession:
@@ -66,7 +83,7 @@ class DataOnlySession:
         self.engine: None = None
         self.cache: None = None
         self.event_store: None = None
-        self.state: str = "READY"
+        self.state: DataOnlySessionState = DataOnlySessionState.READY
         self._stopped = False
 
     def stop(self) -> None:
@@ -74,7 +91,7 @@ class DataOnlySession:
         if self._stopped:
             return
         self._stopped = True
-        self.state = "STOPPED"
+        self.state = DataOnlySessionState.STOPPED
         close = getattr(self.broker, "close", None)
         if callable(close):
             try:

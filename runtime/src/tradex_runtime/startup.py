@@ -308,6 +308,15 @@ def _compose_durability(
     writer entry point, and ``tradex_runtime`` never names the report class
     (it lives in ``tradex_analytics``, which this package may not import).
     """
+    # Task 20 item 3 / fix round 1: register each handle IMMEDIATELY after
+    # its construction, in construction order (guard, event store, baseline
+    # store, report store). A later constructor raising must not leak the
+    # SQLite connections built before it — boot()'s rollback closes the
+    # sink, deduped by identity to exactly-once (T20).
+    def _register(handle: Any) -> None:
+        if handles_sink is not None and handle is not None:
+            handles_sink.append(handle)
+
     guard: Any = MemoryIdempotencyGuard()
     event_store: Any = None
     if cfg.persistence.path:
@@ -315,7 +324,9 @@ def _compose_durability(
         from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
 
         guard = SQLiteIdempotencyGuard(cfg.persistence.path)
+        _register(guard)
         event_store = SQLiteEventStore(cfg.persistence.path)
+        _register(event_store)
     elif ctx.needs_durable_guard:
         # No explicit path: paper still gets a durable guard under the runtime
         # dir. Live boot has already refused to reach here without a path
@@ -325,12 +336,16 @@ def _compose_durability(
         guard = SQLiteIdempotencyGuard(
             Path(cfg.runtime_dir) / f"{cfg.broker_id.value.lower()}.idempotency.db"
         )
+        _register(guard)
+    else:
+        _register(guard)
 
     baseline_store: Any = None
     if cfg.persistence.path:
         from tradex_execution.risk_baseline_store import SQLiteRiskBaselineStore
 
         baseline_store = SQLiteRiskBaselineStore(cfg.persistence.path)
+        _register(baseline_store)
 
     if validation_report_store is None and cfg.persistence.path:
         from tradex_execution.validation_report_store import ValidationReportStore
@@ -339,14 +354,7 @@ def _compose_durability(
         validation_report_store = ValidationReportStore(
             cfg.persistence.path, rehydrate=rehydrate_report
         )
-
-    # Task 20 item 3: register SQLite-backed handles AT CREATION, in the
-    # order the original boot/_boot_tail constructed them (guard, event
-    # store, baseline store), so _safe_teardown closes them on any failure.
-    if handles_sink is not None:
-        for _handle in (guard, event_store, baseline_store, validation_report_store):
-            if _handle is not None:
-                handles_sink.append(_handle)
+        _register(validation_report_store)
 
     return _DurabilityBundle(
         guard=guard,
@@ -640,11 +648,23 @@ def boot(
     # (Task 20 item 3) so a boot failing inside _boot_tail before the
     # session reaches the sink still closes them via _safe_teardown.
     boot_handles: list[Any] = []
-    durability = _compose_durability(
-        cfg, ctx,
-        validation_report_store=validation_report_store,
-        handles_sink=boot_handles,
-    )
+    try:
+        durability = _compose_durability(
+            cfg, ctx,
+            validation_report_store=validation_report_store,
+            handles_sink=boot_handles,
+        )
+    except BaseException:
+        # Fix round 1: the composer runs BEFORE the rollback try blocks
+        # below, so a durability constructor failure rolls back here —
+        # handles registered per-construction are closed exactly once by
+        # _safe_teardown. Broker/bus stay untouched (neither is connected
+        # at step 4b), exactly as on the pre-fix propagation path.
+        _safe_teardown(
+            session=None, broker=None, bus=None, writer_lock=None,
+            handles=boot_handles,
+        )
+        raise
     guard = durability.guard
     event_store = durability.event_store
 
