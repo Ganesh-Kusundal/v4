@@ -9,13 +9,16 @@ on:
     branches: ["**"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   parity:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
           cache: "pip"
@@ -33,7 +36,7 @@ jobs:
       # `--frozen` keeps the lock authoritative: if a manifest has drifted from
       # uv.lock the sync fails loudly instead of silently re-resolving.
       - name: Install uv
-        run: pip install uv
+        run: pip install uv==0.11.18
 
       - name: Sync dependencies
         run: uv sync --frozen
@@ -59,6 +62,7 @@ jobs:
               "tradex_runtime",
               "duck_analytics",
               "tradex_gateway",
+              "tradex_http",
           ]
           for name in packages:
               importlib.import_module(name)

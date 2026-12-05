@@ -20,6 +20,13 @@ dependencies = [
     "tradex-analytics>=0.1.0,<0.2",
     "tradex-reactive>=0.1.0,<0.2",
     "tradex-runtime>=0.1.0,<0.2",
+    # Function-level imports on live paths (cli.py sync, routes/_market_helpers,
+    # routes/stream, routes/market_data) -- real runtime deps (F9), declared
+    # rather than allowlisted.
+    "tradex-brokers>=0.1.0,<0.2",
+    # Top-level pydantic imports (models/contracts/routes); previously arrived
+    # only transitively via fastapi (F9).
+    "pydantic>=2,<3",
     "fastapi>=0.110,<1",
     "uvicorn>=0.29,<1",
     "httpx>=0.27,<1",

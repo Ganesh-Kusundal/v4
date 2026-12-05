@@ -30,7 +30,7 @@ container is actually told to POST to.
 from __future__ import annotations
 
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 #: The port lane 5b's ``alertmanager.yml`` receiver URLs already name. Read by
@@ -41,6 +41,11 @@ BIND_PORT = 8080
 #: The two paths alertmanager.yml posts to. Accepting anything would make a
 #: typo in another lane's file look like a delivered alert.
 KNOWN_PATHS = ("/pager-critical", "/ticket")
+
+#: Hard cap on a POST body (1 MiB). Alertmanager notifications are small JSON;
+#: anything larger is not one, and an unbounded Content-Length would balloon
+#: memory or block the read forever on a lying header.
+MAX_CONTENT_LENGTH = 1_048_576
 
 
 class WebhookHandler(BaseHTTPRequestHandler):
@@ -63,7 +68,20 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 — BaseHTTPRequestHandler's naming
         """Record the notification. A truncated body is recorded as such."""
-        length = int(self.headers.get("Content-Length") or 0)
+        # Path first, before any body read: an unknown path is a 404 even if
+        # its Content-Length is garbage or huge (KNOWN_PATHS was declared but
+        # never enforced -- any POST used to return 200 "delivered").
+        if self.path not in KNOWN_PATHS:
+            self._respond(404, {"ok": False, "error": f"no such path: {self.path}"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            self._respond(400, {"ok": False, "error": "invalid Content-Length"})
+            return
+        if length < 0 or length > MAX_CONTENT_LENGTH:
+            self._respond(400, {"ok": False, "error": "Content-Length out of range"})
+            return
         raw = self.rfile.read(length) if length else b""
         try:
             body: dict[str, Any] = json.loads(raw or b"{}")
@@ -116,7 +134,9 @@ def serve(port: int = BIND_PORT) -> None:
     """Run the sink until killed. Bind all interfaces: the Alertmanager
     container reaches it across the compose network, not over loopback."""
     print(f"tradex webhook sink listening on 0.0.0.0:{port}", flush=True)
-    HTTPServer(("0.0.0.0", port), WebhookHandler).serve_forever()
+    # Threading: the single-threaded HTTPServer let one slow POST wedge
+    # delivery AND /healthz, which alertmanager's depends_on waits on.
+    ThreadingHTTPServer(("0.0.0.0", port), WebhookHandler).serve_forever()
 
 
 if __name__ == "__main__":

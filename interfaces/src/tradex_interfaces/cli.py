@@ -90,12 +90,23 @@ def _build_parser() -> argparse.ArgumentParser:
         "--workers",
         type=int,
         default=1,
-        help="uvicorn worker processes (default 1; >1 builds a fresh session per worker)",
+        help="uvicorn worker processes (default 1; >1 refused unless "
+        "--allow-split-brain-workers: each worker boots its own session "
+        "with an independent book)",
     )
     serve_parser.add_argument(
         "--reload",
         action="store_true",
-        help="uvicorn auto-reload on source changes (dev; rebuilds the session on each restart)",
+        help="uvicorn auto-reload on source changes (dev; refused unless "
+        "--allow-split-brain-workers: the reloaded process boots its own "
+        "session with an independent book)",
+    )
+    serve_parser.add_argument(
+        "--allow-split-brain-workers",
+        action="store_true",
+        help="allow --workers>1/--reload despite split-brain: every worker "
+        "process boots its own session with independent books and rate "
+        "limits while sharing the runtime files and datalake",
     )
     serve_parser.set_defaults(func=cmd_serve)
 
@@ -453,6 +464,24 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
     Live brokers always boot their own session from the environment; the
     explicit CLI invocation is the confirmation gate.
     """
+    # F15 split-brain guard: --workers>1/--reload spawn child processes that
+    # each boot their OWN session (independent paper books, rate limits and
+    # feed state) while sharing the runtime files and datalake, so orders
+    # land in different books per worker. Refuse for ALL modes by default,
+    # before any session boots; --allow-split-brain-workers is the explicit
+    # opt-in. The programmatic live refusal in start_fastapi_server remains.
+    if (getattr(args, "workers", 1) > 1 or getattr(args, "reload", False)) and not getattr(
+        args, "allow_split_brain_workers", False
+    ):
+        print(
+            "serve failed: --workers>1/--reload refused: each worker process "
+            "boots its own session with independent books and rate limits "
+            "while sharing runtime files and the datalake (split-brain). "
+            "Pass --allow-split-brain-workers to accept that explicitly, "
+            "or run separate `tradex serve` instances on different ports."
+        )
+        return 1
+
     from tradex_domain import BrokerId
     from tradex_runtime.startup import boot
 

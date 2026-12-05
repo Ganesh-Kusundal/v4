@@ -35,6 +35,7 @@ _TARGETS = (
     "runtime/src/tradex_runtime",
     "gateway/src/tradex_gateway",
     "services/duckdb-analytics/src/duck_analytics",
+    "httputil/src/tradex_http",
 )
 
 _ERRORS = re.compile(r"^Found (\d+) errors? in ", re.MULTILINE)
@@ -64,7 +65,19 @@ def main() -> int:
         print(f"mypy baseline set to {count}")
         return 0
 
-    baseline = int(_BASELINE.read_text(encoding="utf-8").strip())
+    # Fail closed like ruff_ratchet: a missing/empty/unparseable baseline is
+    # a message and exit 1, not an unguarded FileNotFoundError traceback.
+    baseline_text = _BASELINE.read_text(encoding="utf-8").strip() if _BASELINE.exists() else ""
+    try:
+        baseline = int(baseline_text)
+    except ValueError:
+        print(
+            f"mypy ratchet: FAIL — no baseline at {_BASELINE} "
+            "(missing, empty or unparseable). "
+            "Record one deliberately with --set-baseline.",
+            file=sys.stderr,
+        )
+        return 1
     if count > baseline:
         print(
             f"mypy errors grew: {baseline} -> {count}. "
