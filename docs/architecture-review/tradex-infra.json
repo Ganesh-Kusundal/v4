@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "TradeX v4 — Infrastructure Topology (as shipped)",
+    "output": "tradex-infra.html",
+    "quality_profile": "showcase",
+    "viewBox": [1370, 780]
+  },
+  "components": [
+    { "id": "operator", "type": "external", "label": "Operator / LAN", "sublabel": "host interfaces", "pos": [30, 140], "size": [140, 64] },
+    { "id": "api", "type": "backend", "label": "API — tradex serve", "sublabel": ":8080 paper, no key", "pos": [225, 140], "size": [140, 64], "tag": "all interfaces" },
+    { "id": "gateway", "type": "backend", "label": "Gateway", "sublabel": ":8100 profile only", "pos": [420, 140], "size": [140, 64], "tag": "crash-loops" },
+    { "id": "venue", "type": "external", "label": "Broker Venue", "sublabel": "Dhan · Upstox · Yahoo", "pos": [1190, 140], "size": [140, 64] },
+    { "id": "prometheus", "type": "backend", "label": "Prometheus", "sublabel": "scrape + rules", "pos": [225, 380], "size": [140, 64], "tag": "loopback 9090" },
+    { "id": "alertmanager", "type": "backend", "label": "Alertmanager", "sublabel": "9093 loopback", "pos": [615, 380], "size": [140, 64], "tag": "cannot start" },
+    { "id": "webhook", "type": "backend", "label": "Webhook Sink", "sublabel": "internal only, root", "pos": [1005, 380], "size": [140, 64] },
+    { "id": "runtime", "type": "database", "label": "Runtime State", "sublabel": "tokens · sqlite · lock", "pos": [225, 600], "size": [140, 64] },
+    { "id": "lake", "type": "database", "label": "Datalake", "sublabel": "parquet bind mount", "pos": [615, 600], "size": [140, 64], "tag": "no backup" },
+    { "id": "volumes", "type": "database", "label": "Named Volumes", "sublabel": "prometheus + alert data", "pos": [1005, 600], "size": [140, 64], "tag": "lost on down -v" }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Docker Compose network (tradex)", "wraps": ["api", "gateway", "prometheus", "alertmanager", "webhook"] }
+  ],
+  "connections": [
+    { "id": "i-operator-api", "from": "operator", "to": "api", "label": ":8080", "variant": "emphasis", "labelDy": -24 },
+    { "id": "i-api-venue", "from": "api", "to": "venue", "label": "REST + WS", "labelDy": -24 },
+    { "id": "i-gateway-venue", "from": "gateway", "to": "venue", "label": "live", "variant": "dashed", "labelDy": -24 },
+    { "id": "i-prom-api", "from": "prometheus", "to": "api", "label": "scrape /metrics", "variant": "dashed", "fromSide": "top", "toSide": "bottom", "labelDy": 24 },
+    { "id": "i-prom-am", "from": "prometheus", "to": "alertmanager", "label": "alerts", "variant": "dashed", "labelDy": -24 },
+    { "id": "i-am-webhook", "from": "alertmanager", "to": "webhook", "label": "webhook", "variant": "dashed", "labelDy": -24 },
+    { "id": "i-api-runtime", "from": "api", "to": "runtime", "label": "bind mount", "variant": "dashed", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "i-api-lake", "from": "api", "to": "lake", "label": "parquet", "variant": "dashed" },
+    { "id": "i-prom-volumes", "from": "prometheus", "to": "volumes", "label": "TSDB", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "Broken chain", "items": ["Alertmanager flags do not exist in v0.28.1 — it crash-loops", "Scrape gets 403 loopback; webhook DNS name never resolves"] },
+    { "dot": "amber", "title": "State risk", "items": ["Gateway has no volumes — tokens/logs vanish on recreate", "No lake backup; >90d history exists nowhere else"] },
+    { "dot": "emerald", "title": "Sound parts", "items": ["Frozen uv.lock everywhere; non-root uid 10001 API image", "Prometheus/Alertmanager ports loopback-only"] }
+  ]
+}

@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "TradeX v4 \u2014 Architecture and Main Flows",
+    "output": "tradex-architecture.html",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1370,
+      780
+    ]
+  },
+  "components": [
+    {
+      "id": "clients",
+      "type": "external",
+      "label": "Trader / Dashboard",
+      "sublabel": "HTTP + WebSocket",
+      "pos": [
+        30,
+        330
+      ],
+      "size": [
+        140,
+        64
+      ]
+    },
+    {
+      "id": "interfaces",
+      "type": "frontend",
+      "label": "Interfaces",
+      "sublabel": "FastAPI + /ws/stream",
+      "pos": [
+        225,
+        330
+      ],
+      "size": [
+        140,
+        64
+      ],
+      "tag": "tradex serve"
+    },
+    {
+      "id": "runtime",
+      "type": "backend",
+      "label": "Runtime Session",
+      "sublabel": "boot() \u00b7 feed \u00b7 bars",
+      "pos": [
+        420,
+        330
+      ],
+      "size": [
+        140,
+        64
+      ],
+      "tag": "composition root"
+    },
+    {
+      "id": "strategy",
+      "type": "backend",
+      "label": "Strategy Engine",
+      "sublabel": "signals + sizing",
+      "pos": [
+        615,
+        330
+      ],
+      "size": [
+        140,
+        64
+      ]
+    },
+    {
+      "id": "execution",
+      "type": "backend",
+      "label": "Execution + Risk",
+      "sublabel": "OMS \u00b7 idempotency",
+      "pos": [
+        810,
+        330
+      ],
+      "size": [
+        140,
+        64
+      ],
+      "tag": "single order door"
+    },
+    {
+      "id": "brokers",
+      "type": "backend",
+      "label": "Broker Adapters",
+      "sublabel": "Dhan \u00b7 Upstox \u00b7 Paper",
+      "pos": [
+        1005,
+        330
+      ],
+      "size": [
+        140,
+        64
+      ]
+    },
+    {
+      "id": "venue",
+      "type": "external",
+      "label": "Exchange Venue",
+      "sublabel": "NSE / BSE / NFO / MCX",
+      "pos": [
+        1200,
+        330
+      ],
+      "size": [
+        140,
+        64
+      ]
+    },
+    {
+      "id": "gateway",
+      "type": "backend",
+      "label": "Gateway",
+      "sublabel": "read-only /v1 data plane",
+      "pos": [
+        420,
+        130
+      ],
+      "size": [
+        140,
+        64
+      ],
+      "tag": "separate service"
+    },
+    {
+      "id": "bus",
+      "type": "messagebus",
+      "label": "Reactive Bus",
+      "sublabel": "RxPY topics",
+      "pos": [
+        615,
+        540
+      ],
+      "size": [
+        140,
+        64
+      ]
+    },
+    {
+      "id": "analytics",
+      "type": "backend",
+      "label": "Analytics + Replay",
+      "sublabel": "indicators \u00b7 backtest",
+      "pos": [
+        810,
+        540
+      ],
+      "size": [
+        140,
+        64
+      ]
+    },
+    {
+      "id": "lake",
+      "type": "database",
+      "label": "Parquet Datalake",
+      "sublabel": "data/ohlcv Hive layout",
+      "pos": [
+        1005,
+        540
+      ],
+      "size": [
+        140,
+        64
+      ],
+      "tag": "tradex sync"
+    },
+    {
+      "id": "duckdb",
+      "type": "database",
+      "label": "DuckDB Analytics",
+      "sublabel": "guardrailed SQL + MCP",
+      "pos": [
+        1200,
+        540
+      ],
+      "size": [
+        140,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Single-process session (loopback)",
+      "wraps": [
+        "interfaces",
+        "runtime",
+        "strategy",
+        "execution",
+        "brokers",
+        "bus"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-clients-interfaces",
+      "from": "clients",
+      "to": "interfaces",
+      "label": "HTTP + WS",
+      "variant": "emphasis",
+      "labelDy": 48
+    },
+    {
+      "id": "c-interfaces-runtime",
+      "from": "interfaces",
+      "to": "runtime",
+      "label": "submit",
+      "labelDy": 48
+    },
+    {
+      "id": "c-runtime-strategy",
+      "from": "runtime",
+      "to": "strategy",
+      "label": "bars",
+      "labelDy": 48
+    },
+    {
+      "id": "c-strategy-execution",
+      "from": "strategy",
+      "to": "execution",
+      "label": "signals",
+      "labelDy": 48
+    },
+    {
+      "id": "c-execution-brokers",
+      "from": "execution",
+      "to": "brokers",
+      "label": "orders",
+      "labelDy": 48
+    },
+    {
+      "id": "c-brokers-venue",
+      "from": "brokers",
+      "to": "venue",
+      "label": "REST + WS",
+      "labelDy": 48
+    },
+    {
+      "id": "c-runtime-bus",
+      "from": "runtime",
+      "to": "bus",
+      "label": "market data",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "c-execution-bus",
+      "from": "execution",
+      "to": "bus",
+      "label": "fills",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "c-brokers-lake",
+      "from": "brokers",
+      "to": "lake",
+      "label": "sync upsert",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "c-analytics-lake",
+      "from": "analytics",
+      "to": "lake",
+      "label": "bars",
+      "variant": "dashed",
+      "labelDy": -24
+    },
+    {
+      "id": "c-gateway-runtime",
+      "from": "gateway",
+      "to": "runtime",
+      "label": "boot()",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 24
+    },
+    {
+      "id": "c-duckdb-lake",
+      "from": "duckdb",
+      "to": "lake",
+      "label": "SQL scan",
+      "variant": "dashed",
+      "labelDy": -24
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Layering",
+      "items": [
+        "15 uv workspace packages; domain is the shared kernel",
+        "Import-linter contracts + boundary tests police edges"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Money path",
+      "items": [
+        "Strategy \u2192 ExecutionEngine.submit() is the only order door",
+        "Risk, idempotency and OMS live on that path"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "State",
+      "items": [
+        "In-memory session owns live orders/positions/feed",
+        "SQLite event store + parquet lake are the durable stores"
+      ]
+    }
+  ]
+}
