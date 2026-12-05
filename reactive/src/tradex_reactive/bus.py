@@ -258,7 +258,11 @@ class ReactiveBus:
     # Subscribing
     # ------------------------------------------------------------------
 
-    def of_type(self, msg_type: type) -> rx.Observable:
+    def of_type(
+        self,
+        msg_type: type,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
+    ) -> rx.Observable:
         """Typed stream — only messages of the given type.
 
         R2: routes to the lane-specific Subject for the requested type,
@@ -275,24 +279,40 @@ class ReactiveBus:
         starving every sibling observer on the same Subject. The engine
         (``engine.py:285/295/304``) and the durable fill store
         (``sqlite_store.py:587``) both subscribe this way.
+
+        ``on_subscriber_error`` is the money-path opt-out of *silent* isolation:
+        the hook receives each ``on_next`` exception (non-terminally, so the
+        subscription and its siblings survive) instead of the error existing
+        only as a log line. Chosen over ``isolate=False`` routing to
+        ``on_error``: rx ``on_error`` is terminal and would dispose the
+        engine's fill subscription after the first refused fill.
         """
         lane = _lane_for(msg_type)
         subject = self._lane_subjects.get(lane)
         if subject is not None and lane != _LANE_DEFAULT:
             return self._safe_observable(
                 subject.pipe(ops.filter(lambda m: isinstance(m, msg_type))),
+                on_subscriber_error=on_subscriber_error,
             )
         # Default lane or unknown type: use the all-lane Subject so
         # subscribers to non-domain types still work.
         return self._safe_observable(
             self._subject.pipe(ops.filter(lambda m: isinstance(m, msg_type))),
+            on_subscriber_error=on_subscriber_error,
         )
 
-    def stream(self) -> rx.Observable:
+    def stream(
+        self,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
+    ) -> rx.Observable:
         """Raw Observable of ALL messages."""
-        return self._safe_observable(self._subject)
+        return self._safe_observable(self._subject, on_subscriber_error=on_subscriber_error)
 
-    def _safe_observable(self, source: rx.Observable) -> rx.Observable:
+    def _safe_observable(
+        self,
+        source: rx.Observable,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
+    ) -> rx.Observable:
         """Wrap *source* so that every subscriber is error-isolated.
 
         Isolation is applied by wrapping the *inbound observer* rather than
@@ -307,8 +327,16 @@ class ReactiveBus:
         The lane/type filter stays *inside* ``source``, and the operator
         chain is not re-``share()``d, so a second ``of_type(X)`` subscriber
         cannot have its handler mangled by the first one's isolation.
+
+        With ``on_subscriber_error``, a raising ``on_next`` is still isolated
+        from siblings but is also reported to the hook (see :meth:`_isolate`).
         """
-        isolate = self._isolate
+        if on_subscriber_error is None:
+            isolate = self._isolate
+        else:
+
+            def isolate(fn: Any) -> Any:
+                return self._isolate(fn, on_subscriber_error)
 
         def subscribe_core(observer: Any, scheduler: Any = None) -> Any:
             # Dispatch through the *source's own* _subscribe_core: Subject
@@ -355,6 +383,7 @@ class ReactiveBus:
         max_queue_size: int | None = None,
         on_backpressure: Callable[[SubscriberType], None] | None = None,
         subscriber_type: SubscriberType | None = None,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
     ) -> Any:
         """Subscribe and track the disposable for cleanup on dispose().
 
@@ -364,10 +393,14 @@ class ReactiveBus:
         ``on_backpressure`` is called and the dropped message is
         counted under ``bus.messages.dropped``. A subscription
         without ``max_queue_size`` is unchanged.
+
+        ``on_subscriber_error``, when given, receives each ``on_next``
+        exception (non-terminally) in addition to the log/metrics reporting;
+        without it the default silent isolation is unchanged.
         """
         gating_key: int | None = None
         if on_next is not None:
-            on_next = self._isolate(on_next)
+            on_next = self._isolate(on_next, on_subscriber_error)
             if max_queue_size is not None:
                 gating_key = id(on_next)
                 on_next = self._gate(
@@ -459,16 +492,32 @@ class ReactiveBus:
             self._subscriber_backpressure.pop(key, None)
             self._subscriber_type.pop(key, None)
 
-    def _isolate(self, on_next: Any) -> Any:
-        """Wrap ``on_next`` so errors don't propagate to other subscribers."""
+    def _isolate(
+        self,
+        on_next: Any,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
+    ) -> Any:
+        """Wrap ``on_next`` so errors don't propagate to other subscribers.
+
+        A failure is logged with its traceback and counted; when an
+        ``on_subscriber_error`` hook is supplied it also receives the
+        exception (non-terminally — the subscription stays alive for later
+        messages). A failing hook is logged and swallowed for the same
+        sibling-protection reason.
+        """
 
         def safe(value: object) -> None:
             try:
                 on_next(value)
             except Exception as exc:  # noqa: BLE001 – subscriber isolation
-                log.error("Subscriber error: %s", exc)
+                log.exception("Subscriber error: %s", exc)
                 if self._metrics is not None:
                     self._metrics.counter("bus.messages.subscriber_errors").inc()
+                if on_subscriber_error is not None:
+                    try:
+                        on_subscriber_error(exc)
+                    except Exception:  # noqa: BLE001 – hook must not break delivery
+                        log.exception("on_subscriber_error hook failed")
 
         return safe
 

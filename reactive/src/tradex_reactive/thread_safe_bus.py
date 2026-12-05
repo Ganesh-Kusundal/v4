@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections import deque
+from collections.abc import Callable
 from typing import Any
 
 import rx
@@ -50,11 +51,18 @@ class ThreadSafeReactiveBus:
     # Delegated read-only methods
     # ------------------------------------------------------------------
 
-    def of_type(self, msg_type: type) -> rx.Observable:
-        return self._bus.of_type(msg_type)
+    def of_type(
+        self,
+        msg_type: type,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
+    ) -> rx.Observable:
+        return self._bus.of_type(msg_type, on_subscriber_error=on_subscriber_error)
 
-    def stream(self) -> rx.Observable:
-        return self._bus.stream()
+    def stream(
+        self,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
+    ) -> rx.Observable:
+        return self._bus.stream(on_subscriber_error=on_subscriber_error)
 
     def subscribe(
         self,
@@ -64,6 +72,7 @@ class ThreadSafeReactiveBus:
         max_queue_size: int | None = None,
         on_backpressure: Any = None,
         subscriber_type: str | None = None,
+        on_subscriber_error: Callable[[Exception], None] | None = None,
     ) -> Any:
         with self._lock:
             return self._bus.subscribe(
@@ -73,6 +82,7 @@ class ThreadSafeReactiveBus:
                 max_queue_size=max_queue_size,
                 on_backpressure=on_backpressure,
                 subscriber_type=subscriber_type,
+                on_subscriber_error=on_subscriber_error,
             )
 
     def replay(

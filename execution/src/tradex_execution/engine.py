@@ -343,7 +343,10 @@ class ExecutionEngine:
         # publish OrderFilled on the bus; the engine applies the fill to the
         # OMS idempotently. This is what makes live fills reach the position
         # manager (BrokerFillSource returns ACK-with-no-fill synchronously).
-        self._fill_disposable = self._bus.of_type(OrderFilled).subscribe(
+        self._fill_disposable = self._bus.of_type(
+            OrderFilled,
+            on_subscriber_error=lambda e: self._bus.publish(ErrorOccurred(error=e)),
+        ).subscribe(
             on_next=self._apply_fill,
             on_error=lambda e: self._bus.publish(ErrorOccurred(error=e)),
         )
