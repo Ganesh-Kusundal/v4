@@ -170,26 +170,56 @@ def _candles_timestamp_index(
     return index
 
 
+#: Entries a provider's timestamp cache may hold (one per instrument).
+#: FIFO-evicted, oldest inserted first — the run path uses one or two
+#: instruments, so this only bounds a long-lived public provider's memory
+#: (each entry holds a strong ref to its candle list, by design, below).
+_PROVIDER_CACHE_LIMIT: Final = 8
+
+#: (bars list, length, probe fingerprint, sorted timestamps or None).
+_ProviderCacheEntry = tuple[list, int, tuple[tuple[int, datetime, Any], ...], list[datetime] | None]
+
+
+def _provider_probes(bars: list) -> tuple[tuple[int, datetime, Any], ...]:
+    """Fingerprint probes at the first/middle/last bar: (index, ts, volume)."""
+    if not bars:
+        return ()
+    indices = sorted({0, len(bars) // 2, len(bars) - 1})
+    return tuple((i, bars[i].timestamp, bars[i].volume.value) for i in indices)
+
+
 def _provider_times(
-    cache: dict[Any, tuple[int, list[datetime] | None]],
+    cache: dict[Any, _ProviderCacheEntry],
     candles_by_id: dict[Any, list],
     iid: Any,
 ) -> tuple[list, list[datetime] | None]:
     """Cached timestamps for one provider series, ``None`` when unsorted.
 
-    Rebuilt only when the series length changes (append/truncate), so a
-    provider built before its caller appends more bars still sees them;
-    same-length in-place replacement is not detected — providers are built
-    over run-static candle lists, and that is the documented trade.
+    A cache hit requires ALL of: the same list object (identity — a
+    different list of the same length always rebuilds; the entry holds a
+    strong ref to its list so identity can never be spoofed by a recycled
+    ``id()``), the same length, and matching first/mid/last
+    ``(timestamp, volume)`` probes. Appends, replacements at a probe point,
+    and whole-list swaps therefore rebuild; a mutation that keeps the same
+    list and length while avoiding every probe position goes undetected —
+    see the immutability contract on the provider builders below.
     """
     bars = candles_by_id.get(iid, [])
+    probes = _provider_probes(bars)
     cached = cache.get(iid)
-    if cached is not None and cached[0] == len(bars):
-        return bars, cached[1]
+    if (
+        cached is not None
+        and cached[0] is bars
+        and cached[1] == len(bars)
+        and cached[2] == probes
+    ):
+        return bars, cached[3]
     times = [b.timestamp for b in bars]
     ordered = all(times[i] <= times[i + 1] for i in range(len(times) - 1))
     resolved = times if ordered else None
-    cache[iid] = (len(bars), resolved)
+    if iid not in cache and len(cache) >= _PROVIDER_CACHE_LIMIT:
+        cache.pop(next(iter(cache)))
+    cache[iid] = (bars, len(bars), probes, resolved)
     return bars, resolved
 
 
@@ -204,8 +234,15 @@ def adv_provider_from_candles(
     own timeframe, so ``quantity / adv`` in the impact model reads as a fraction
     of a typical bar's volume. Pass the returned callable as
     ``MarketImpactSlippageModel(adv_provider=...)`` to ``BacktestEngine``.
+
+    Candles are treated as an immutable snapshot for the provider's
+    lifetime; identity keying plus first/mid/last ``(timestamp, volume)``
+    probes guard common replacements (a different list object, a length
+    change, or a mutation at a probe point all rebuild the index). A
+    same-list, same-length mutation that avoids every probe position is
+    the documented residual and goes undetected.
     """
-    cache: dict[Any, tuple[int, list[datetime] | None]] = {}
+    cache: dict[Any, _ProviderCacheEntry] = {}
 
     def provider(instrument: Any, timestamp: datetime | None) -> Decimal:
         iid = getattr(instrument, "instrument_id", instrument)
@@ -237,9 +274,16 @@ def _bar_volume_provider(
     Returns the volume of the bar at or before *timestamp* (the bar an order
     fills against), or the last known bar when *timestamp* is ``None``. Used as
     the liquidity cap for P0.2 volume-capped partial fills.
+
+    Candles are treated as an immutable snapshot for the provider's
+    lifetime; identity keying plus first/mid/last ``(timestamp, volume)``
+    probes guard common replacements (a different list object, a length
+    change, or a mutation at a probe point all rebuild the index). A
+    same-list, same-length mutation that avoids every probe position is
+    the documented residual and goes undetected.
     """
 
-    cache: dict[Any, tuple[int, list[datetime] | None]] = {}
+    cache: dict[Any, _ProviderCacheEntry] = {}
 
     def provider(instrument: Any, timestamp: datetime | None) -> Decimal:
         iid = getattr(instrument, "instrument_id", instrument)
@@ -1044,13 +1088,28 @@ class BacktestEngine:
         # published. A signal recorded on bar N is queued *after* bar N is
         # processed, so the earliest bar it can fill against is N+1.
         bridged_signal_ids: set[int] = set()
+        # Strong refs to bridged signals, kept for the run: without them a
+        # flushed signal the strategy has since dropped from its list could
+        # be freed and its id() recycled by a NEW signal, which the id dedup
+        # would then falsely skip as already-bridged. Holding the objects
+        # makes the id set exact object identity (bounded by the number of
+        # bridged signals, like the fills list the run already retains).
+        bridged_signal_refs: list[Signal] = []
         # Cursor into ``strategy.signals``: each recorded signal is examined
         # once at discovery, then held per instrument until that instrument's
         # next capture event queues it — the original rescan-per-event timing
         # (a cross-instrument signal queues at its own instrument's next
-        # event, not eagerly at discovery). Append-only is the bridge
-        # contract every in-tree strategy follows; a shrinking list resets.
+        # event, not eagerly at discovery). The protocol does NOT promise
+        # append-only, so the cursor is validated each capture: if the list
+        # shrank, or signals[cursor-1] is no longer the last-seen object
+        # (shrink+regrow / same-length replacement / removal), discovery
+        # resets and re-reads the CURRENT list. Already-bridged signals are
+        # skipped by bridged_signal_ids on rediscovery, and signals removed
+        # from the list are never queued from the cleared holdback — exactly
+        # what the old full rescan did. A strong ref to the last-seen signal
+        # is kept for the identity compare (no id() reuse hazard).
         recorded_cursor = 0
+        last_seen_signal: Signal | None = None
         seen_by_instrument: dict[Any, list[Signal]] = {}
         # Deferred bridge signals, keyed by instrument, in arrival order.
         bridge_pending: dict[Any, list[tuple[int, Signal]]] = {}
@@ -1075,12 +1134,16 @@ class BacktestEngine:
             engine's next-open queue. Callers must pick one way to emit — this
             bridge is for recording-only strategies.
             """
-            nonlocal recorded_cursor
+            nonlocal recorded_cursor, last_seen_signal
             if claimed_signal_ids:
                 return
             signals = getattr(strategy, "signals", []) or []
-            if len(signals) < recorded_cursor:
+            if len(signals) < recorded_cursor or (
+                recorded_cursor > 0
+                and signals[recorded_cursor - 1] is not last_seen_signal
+            ):
                 recorded_cursor = 0
+                last_seen_signal = None
                 seen_by_instrument.clear()
             for idx in range(recorded_cursor, len(signals)):
                 signal = signals[idx]
@@ -1088,10 +1151,12 @@ class BacktestEngine:
                     signal.instrument.instrument_id, []
                 ).append(signal)
             recorded_cursor = len(signals)
+            last_seen_signal = signals[-1] if signals else None
             for signal in seen_by_instrument.pop(inst_id, []):
                 if id(signal) in bridged_signal_ids or id(signal) in claimed_signal_ids:
                     continue
                 bridged_signal_ids.add(id(signal))
+                bridged_signal_refs.append(signal)
                 bridge_pending.setdefault(inst_id, []).append((bar_index, signal))
 
         def _maybe_protective_exit(candle: Candle) -> None:

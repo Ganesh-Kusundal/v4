@@ -175,7 +175,9 @@ class TestVolumeProviders:
             volume(INST, as_of)
             adv(INST, as_of)
         total_reads = sum(b.timestamp_reads for b in bars)
-        assert total_reads <= 2 * len(bars)
+        # Two index builds (one per provider) + 3 probe reads per call
+        # (100 calls) — O(n + calls), never O(n x calls).
+        assert total_reads <= 2 * len(bars) + 3 * 100
 
     def test_provider_sees_appended_bars(self) -> None:
         bars = _probe_series(10)
@@ -275,6 +277,177 @@ class TestCaptureRecordedCursor:
         assert result.num_trades == 1
         assert result.fills[0]["price"] == 210.0
         assert result.fills[0]["time"] == BASE + timedelta(minutes=3)
+
+
+def _signal(inst, qty: str, reason: str, ts: datetime) -> Signal:
+    return Signal(
+        instrument=inst, direction=OrderSide.BUY, strength=1.0,
+        quantity=Quantity(value=Decimal(qty)), reason=reason, timestamp=ts,
+    )
+
+
+def _bar(inst, minute: int, price: str) -> Candle:
+    p = Price(value=Decimal(price))
+    return Candle(
+        instrument=inst, timeframe=Timeframe.M1,
+        ohlc=OHLC(open=p, high=p, low=p, close=p),
+        volume=Quantity(value=Decimal("1000")),
+        timestamp=BASE + timedelta(minutes=minute),
+    )
+
+
+class _ScriptedRecordingStrategy:
+    """Recording-only strategy driven by a per-bar script of list mutations.
+
+    ``script`` maps 1-based on_bar count (for candles of the script's
+    instrument filter, or all candles when filter is None) to a callable
+    mutating ``self.signals``. The protocol never promised append-only, so
+    the bridge must match the old rescan semantics under clear/replace too.
+    """
+
+    strategy_id = "scripted-recording"
+    version = "1"
+
+    def __init__(self, script, inst_filter=None) -> None:
+        self.signals: list[Signal] = []
+        self._script = script
+        self._filter = inst_filter
+        self._bar = 0
+
+    def on_bar(self, context, candle):
+        if self._filter is not None and candle.instrument.instrument_id != self._filter:
+            return None
+        self._bar += 1
+        action = self._script.get(self._bar)
+        if action is not None:
+            action(self.signals, candle)
+        return None
+
+    def on_quote(self, context, quote):
+        return None
+
+    def on_depth(self, context, depth):
+        return None
+
+    def on_fill(self, context, fill):
+        pass
+
+
+class TestCaptureRecordedCursorValidation:
+    """Reviewer blockers: shrink+regrow and same-length replacement between
+    captures must not silently drop (or resurrect) signals."""
+
+    def test_clear_and_regrow_bridges_all_new_signals_no_duplicates(self) -> None:
+        def seed_old(signals, candle):
+            for k in range(3):
+                signals.append(_signal(INST, "10", f"old{k}", candle.timestamp))
+
+        def clear_and_regrow(signals, candle):
+            signals.clear()
+            for k in range(4):
+                signals.append(_signal(INST, "10", f"new{k}", candle.timestamp))
+
+        strategy = _ScriptedRecordingStrategy({1: seed_old, 2: clear_and_regrow})
+        data = [_bar(INST, i, str(100 + i)) for i in range(10)]
+        result = BacktestEngine().run(strategy, data)
+        # Old rescan semantics: 3 old (queued at bar 1) + 4 new = 7 trades,
+        # filling at bars 2..8 opens, none duplicated.
+        assert result.num_trades == 7
+        assert [f["price"] for f in result.fills] == [
+            101.0, 102.0, 103.0, 104.0, 105.0, 106.0, 107.0
+        ]
+
+    def test_same_length_replacement_of_unbridged_signal(self) -> None:
+        def seed_old_b(signals, candle):
+            signals.append(_signal(TCS, "10", "old-b", candle.timestamp))
+
+        def replace_b(signals, candle):
+            signals[0] = _signal(TCS, "30", "new-b", candle.timestamp)
+
+        strategy = _ScriptedRecordingStrategy(
+            {1: seed_old_b, 2: replace_b}, inst_filter=INST.instrument_id
+        )
+        data = [
+            _bar(INST, 0, "100"),  # A1: old B signal recorded (unbridged-held)
+            _bar(INST, 1, "100"),  # A2: same-length replacement with new B
+            _bar(TCS, 2, "200"),   # B1: capture queues it
+            _bar(TCS, 3, "210"),   # B2: fills at its open
+            _bar(TCS, 4, "220"),
+        ]
+        result = BacktestEngine().run(strategy, data)
+        assert result.num_trades == 1
+        assert result.fills[0]["price"] == 210.0
+        assert result.fills[0]["qty"] == 30.0  # the replacement, not the old 10
+
+    def test_removed_unbridged_signal_is_not_queued_from_holdback(self) -> None:
+        def seed_old_b(signals, candle):
+            signals.append(_signal(TCS, "10", "old-b", candle.timestamp))
+
+        def remove_and_add_a(signals, candle):
+            signals.clear()
+            signals.append(_signal(INST, "10", "new-a", candle.timestamp))
+
+        strategy = _ScriptedRecordingStrategy(
+            {1: seed_old_b, 2: remove_and_add_a}, inst_filter=INST.instrument_id
+        )
+        data = [
+            _bar(INST, 0, "100"),  # A1: old B signal recorded (held, unbridged)
+            _bar(INST, 1, "100"),  # A2: removed, replaced by an A signal
+            _bar(TCS, 2, "200"),   # B1: must NOT queue the removed B signal
+            _bar(INST, 3, "130"),  # A3: new A signal fills here
+            _bar(TCS, 4, "210"),
+        ]
+        result = BacktestEngine().run(strategy, data)
+        assert result.num_trades == 1
+        assert "RELIANCE" in result.fills[0]["instrument"]
+        assert result.fills[0]["price"] == 130.0
+
+
+class TestProviderCacheIdentity:
+    """Reviewer blockers: identity-keyed cache + probe fingerprint."""
+
+    def test_new_list_same_length_replacement_rebuilds(self) -> None:
+        bars = _probe_series(10)
+        by_id = {INST.instrument_id: bars}
+        provider = _bar_volume_provider(by_id)
+        assert provider(INST, BASE + timedelta(minutes=4)) == Decimal("104")
+
+        replacement = list(bars)
+        replacement[4] = _ProbeCandle(BASE + timedelta(minutes=99), 9999)
+        by_id[INST.instrument_id] = replacement
+
+        # New list object, same length: identity must miss and rebuild. The
+        # series is now unsorted, so the scan fallback breaks at the 99m bar
+        # and the answer is bar 3's volume — not the stale-index 9999.
+        assert provider(INST, BASE + timedelta(minutes=4)) == Decimal("103")
+
+    def test_same_list_probe_point_mutation_rebuilds(self) -> None:
+        bars = _probe_series(10)
+        by_id = {INST.instrument_id: bars}
+        provider = _bar_volume_provider(by_id)
+        assert provider(INST, BASE + timedelta(minutes=9)) == Decimal("109")
+
+        # In-place mutation at the last-bar probe point (timestamp moved).
+        bars[-1] = _ProbeCandle(BASE + timedelta(minutes=99), 9999)
+
+        # Rebuilt as unsorted → scan: at ts=9m the last matching bar is
+        # minute 8 (vol 108); the stale index would have served 9999.
+        assert provider(INST, BASE + timedelta(minutes=9)) == Decimal("108")
+        assert provider(INST, None) == Decimal("9999")
+
+    def test_adv_same_list_probe_mutation_rebuilds(self) -> None:
+        bars = _probe_series(10)
+        by_id = {INST.instrument_id: bars}
+        provider = adv_provider_from_candles(by_id, lookback=20)
+        as_of = BASE + timedelta(minutes=9)
+        before = provider(INST, as_of)
+        assert before == Decimal("104.5")  # mean of vols 100..109
+
+        bars[-1] = _ProbeCandle(BASE + timedelta(minutes=99), 9999)
+
+        # Scan fallback excludes the moved bar at ts=9m: mean of 100..108.
+        expected = sum((Decimal(str(100 + i)) for i in range(9)), Decimal("0")) / Decimal(9)
+        assert provider(INST, as_of) == expected
 
 
 def test_bisect_right_sanity_for_index_shape() -> None:
