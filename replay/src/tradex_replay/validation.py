@@ -72,11 +72,27 @@ from tradex_replay.walk_forward import (
     run_walk_forward_by_date,
 )
 
+
+def rehydrate_report(kwargs: dict[str, Any]) -> TradeValidationReport:
+    """Rebuild a report from a stored row's kwargs (verdict recomputed).
+
+    The ``ValidationReportStore`` requires a rehydrator callable because the
+    store lives in ``tradex_execution``, which may not import the report class
+    from ``tradex_analytics``. This is that callable, provided by the single
+    writer module so composition roots (``tradex_runtime`` boot) can build a
+    store without naming the report class themselves. The report's own
+    ``__post_init__`` recomputes the verdict from the metrics, so a tampered
+    stored verdict cannot launder a promotion through the read path.
+    """
+    return TradeValidationReport(**kwargs)
+
+
 __all__ = [
     "COST_STRESS_MULTIPLIER",
     "ValidationRunError",
     "generate_validation_report",
     "generate_validation_report_by_date",
+    "rehydrate_report",
 ]
 
 #: A run function, in the shape ``run_walk_forward`` takes: the parameters a

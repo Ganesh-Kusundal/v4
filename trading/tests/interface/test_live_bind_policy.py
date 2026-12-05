@@ -210,9 +210,11 @@ def test_serve_app_passes_the_reconciliation_factory(
 ) -> None:
     """serve_app builds the sessions a uvicorn spawn reuses.
 
-    workers>1 and --reload delegate to serve_app, so a boot without the
-    factory here means those configurations run with no reconciliation
-    daemon. This pins the factory on every spawn-built session.
+    workers>1 and --reload delegate to serve_app, so every spawn-built
+    session must still carry a reconciliation daemon. boot() builds it by
+    default (T19b), so serve_app passes no factory — this pins that the
+    daemon is the composer's job on every spawn-built session, not a
+    per-call-site wiring that can be dropped.
     """
     monkeypatch.setenv("TRADEX_SERVE_BROKER", "PAPER")
     monkeypatch.setenv("TRADEX_SERVE_MODE", "paper")
@@ -228,9 +230,7 @@ def test_serve_app_passes_the_reconciliation_factory(
     ):
         fastapi_app.serve_app()
 
-    from tradex_interfaces.cli import build_reconciliation_monitor
-
-    assert (
-        boot.call_args.kwargs.get("reconciliation_monitor_factory")
-        is build_reconciliation_monitor
-    ), "serve_app must build the monitor for every session it boots"
+    assert boot.call_args.kwargs.get("reconciliation_monitor_factory") is None, (
+        "serve_app must not pass a factory: boot() builds the monitor for "
+        "every session it boots (T19b)"
+    )
