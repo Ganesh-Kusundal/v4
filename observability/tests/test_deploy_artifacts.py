@@ -1096,91 +1096,81 @@ def test_prometheus_is_told_where_the_alertmanager_is() -> None:
             )
 
 
-def test_alertmanager_delivers_to_a_name_compose_publishes() -> None:
-    """The last link in the alerting chain, and the one this stack relies on.
+def test_alertmanager_command_uses_only_flags_alertmanager_v0281_defines() -> None:
+    """Every flag in the alertmanager command must exist in v0.28.1.
 
-    Lane 5b's ``alertmanager.yml`` points both receivers at
-    ``http://alertmanager-webhook.tradex.svc.cluster.local:8080/...``. That
-    file is another lane's and is not edited here. The Alertmanager is
-    therefore started with ``--webhook.url=http://alertmanager-webhook:8080``:
-    the CLI flag overrides the config, and the flag wins, so lane 5b's routing
-    is consumed exactly as written while the thing that is actually listening
-    is a compose service. A receiver URL pointing at nothing is an alert that
-    fires, routes and is delivered nowhere — a stack that looks complete and
-    pages no one — so this asserts the host and the port it names are both real.
+    This stack previously passed ``--webhook.listen-address`` and
+    ``--webhook.url``. Neither flag exists in prom/alertmanager:v0.28.1
+    (its flag set is ``--config.file``, ``--storage.path``,
+    ``--web.listen-address`` from exporter-toolkit, and the ``--cluster.*``
+    family), so kingpin rejected the command line and the container
+    crash-looped before ever reading ``alertmanager.yml``: alerts were
+    silently dropped while the stack looked wired. Verified against the
+    v0.28.1 ``cmd/alertmanager/main.go`` flag definitions, not assumed.
 
-    The flag is the load-bearing part and is checked first. The FQDN from 5b's
-    file is checked second and more weakly, because making *that* string
-    resolve depends on a Docker aliasing behaviour that was checked against
-    the reference rather than against a live daemon; the network carrying 5b's
-    name is what the stack guarantees.
+    ``--cluster.listen-address=`` (empty) is the documented way to disable
+    HA gossip on a single node in that release ("Set to empty string to
+    disable HA mode"), so it is asserted present rather than merely allowed.
     """
     compose = _compose_doc()
     services = compose.get("services") or {}
     alertmanager = services.get("alertmanager") or {}
-    command = " ".join(str(c) for c in alertmanager.get("command") or [])
+    command = [str(c) for c in alertmanager.get("command") or []]
 
-    override = re.search(r"--webhook\.url=https?://([^/\s]+)", command)
-    assert override, (
-        "the alertmanager service does not pass --webhook.url, so lane 5b's "
-        "receiver URL is the one used verbatim and the route has to resolve on "
-        "its own"
+    webhook_flags = [c for c in command if c.startswith("--webhook.")]
+    assert not webhook_flags, (
+        f"the alertmanager command passes {webhook_flags}, which do not exist "
+        "in prom/alertmanager:v0.28.1; kingpin rejects unknown flags and the "
+        "container crash-loops, dropping every alert"
     )
-    target = override.group(1)
-    host, port = _host_of(target), _port_of(target)
-    assert host in services, (
-        f"--webhook.url points at {host!r}, which is not a compose service "
-        f"({sorted(services)}); every alert would be delivered to nothing"
+    assert "--cluster.listen-address=" in command, (
+        "the alertmanager command does not disable single-node gossip with "
+        "--cluster.listen-address= (empty disables HA mode in v0.28.1)"
     )
-    assert port == _receiver_port(), (
-        f"--webhook.url points at port {port} but deploy/webhook-receiver.py "
-        f"binds {_receiver_port()}"
-    )
-    assert "webhook-receiver.py" in " ".join(
-        str(c) for c in (services[host].get("command") or [])
-    ), (
-        f"the service on {host!r} is not the webhook receiver, so the "
-        "Alertmanager's POSTs would land on something else"
+    allowed_prefixes = ("--config.file", "--storage.path", "--cluster.listen-address")
+    unknown = [
+        c for c in command
+        if c.startswith("--") and not c.startswith(allowed_prefixes)
+    ]
+    assert not unknown, (
+        f"the alertmanager command passes flags outside the verified "
+        f"v0.28.1 set {allowed_prefixes}: {unknown}"
     )
 
 
-def test_lane_5bs_receiver_fqdn_names_this_stack_not_a_bare_cluster() -> None:
-    """The name in 5b's config must belong to this stack, by one route or another.
+def test_alertmanager_receivers_use_the_short_compose_service_name() -> None:
+    """Receiver URLs must use a name Docker actually resolves on the network.
 
-    Accepted: a compose service by that name, an explicit alias, the service
-    joined to a network whose name is the dotted tail, or a network carrying
-    the whole FQDN. Refused: a name nothing in ``deploy/`` accounts for, which
-    is the case where a stack reads as complete and pages no one.
+    They previously pointed at
+    ``alertmanager-webhook.tradex.svc.cluster.local:8080``, a Kubernetes-style
+    FQDN nothing resolves: naming a Docker network that string creates no
+    DNS entry for it, and Docker does not synthesise
+    ``<service>.<network-name>`` names on user-defined networks. The only
+    name compose guarantees on a shared user-defined network is the short
+    service name, so both receivers must use ``alertmanager-webhook``
+    verbatim, on the port ``webhook-receiver.py`` binds.
     """
     text = ALERTMANAGER_PATH.read_text(encoding="utf-8")
     urls = sorted(set(re.findall(r"https?://([^/\s\"']+)", text)))
-    assert urls, "no webhook URL found in lane 5b's alertmanager.yml"
+    assert urls, "no webhook URL found in deploy/alertmanager.yml"
 
     published = _compose_aliases()
-    networks = {
-        (value or {}).get("name") or key
-        for key, value in (_compose_doc().get("networks") or {}).items()
-    }
     receiver_port = _receiver_port()
 
-    unresolved: list[str] = []
     for hostport in urls:
         host, port = _host_of(hostport), _port_of(hostport)
-        if host in published:
-            if port != receiver_port:
-                unresolved.append(
-                    f"{hostport}: the service on that name binds "
-                    f"{receiver_port}, not {port}"
-                )
-            continue
-        if not any(host.endswith(f".{n}") or host == n for n in networks):
-            unresolved.append(
-                f"{host}: nothing in deploy/ publishes it. compose publishes "
-                f"{sorted(published)} and networks {sorted(networks)}"
-            )
-    assert not unresolved, (
-        "alertmanager receivers point at nothing:\n" + "\n".join(unresolved)
-    )
+        assert host == "alertmanager-webhook", (
+            f"receiver URL {hostport!r} does not use the short compose service "
+            f"name 'alertmanager-webhook'; dotted names are not resolved by "
+            f"Docker DNS on a user-defined network (published: {sorted(published)})"
+        )
+        assert host in published, (
+            f"receiver host {host!r} is not a service compose publishes"
+        )
+        assert port == receiver_port, (
+            f"receiver URL {hostport!r} targets port {port} but "
+            f"deploy/webhook-receiver.py binds {receiver_port}"
+        )
 
 
 def _receiver_port() -> int:
@@ -1564,6 +1554,12 @@ def test_dockerignore_excludes_secrets_and_runtime_state() -> None:
         "**/.venv",
         ".env",
         ".env.*",
+        # Root-anchored `.env` does not match deploy/.env under moby
+        # patternmatcher semantics, and compose mandates the API key be
+        # supplied from deploy/.env — it must be named explicitly or
+        # `COPY . .` bakes it into image layers.
+        "deploy/.env",
+        "deploy/secrets/",
         "**/__pycache__",
         "**/*.pyc",
         "runtime/",
@@ -1571,3 +1567,322 @@ def test_dockerignore_excludes_secrets_and_runtime_state() -> None:
         "**/*.db",
     }
     assert required <= patterns, f"missing ignore patterns: {sorted(required - patterns)}"
+
+
+# ---------------------------------------------------------------------------
+# 6. Remediation wiring: scrape auth, gateway boot, scrape-down alert
+# ---------------------------------------------------------------------------
+#
+# The checks above prove the artifacts agree with each other. These prove the
+# stack can actually run as shipped: /metrics is auth-when-a-key-is-configured
+# and loopback-only-when-not, so a Prometheus on a bridge network can never
+# scrape an unkeyed API (403); the gateway profile previously defaulted to a
+# non-loopback bind with no key (validate() refuses → crash loop) and carried
+# no TRADEX_RISK_* or credentials (every broker degraded forever); and there
+# was no `up == 0` alert, so a dead scrape pipeline looked exactly like a
+# healthy quiet system.
+
+
+def _service(name: str) -> dict:
+    compose = _compose_doc()
+    services = compose.get("services") or {}
+    assert name in services, f"compose.yml has no {name!r} service ({sorted(services)})"
+    return services[name] or {}
+
+
+def _environment_map(service: dict) -> dict[str, str]:
+    """Normalise either compose environment form (map or KEY=VALUE list)."""
+    env = service.get("environment") or {}
+    if isinstance(env, dict):
+        return {str(k): str(v) for k, v in env.items()}
+    out: dict[str, str] = {}
+    for entry in env:
+        key, _, value = str(entry).partition("=")
+        out[key] = value
+    return out
+
+
+_RISK_ENV_KEYS = (
+    "TRADEX_RISK_MAX_ORDER_VALUE",
+    "TRADEX_RISK_MAX_POSITION_VALUE",
+    "TRADEX_RISK_MAX_ORDERS_PER_MINUTE",
+    "TRADEX_RISK_MAX_DAILY_LOSS",
+    "TRADEX_RISK_MAX_DRAWDOWN_PCT",
+)
+
+
+def test_api_published_port_is_loopback_only() -> None:
+    """The API port must not be published on all host interfaces.
+
+    The key-required command below is the real guard; loopback publishing is
+    the smallest honest default for a one-operator machine and keeps the
+    unauthenticated-by-mistake case (key unset outside compose) off the LAN.
+    """
+    ports = [str(p) for p in _service("api").get("ports") or []]
+    assert ports, "the api service publishes no port"
+    for published in ports:
+        assert published.startswith("127.0.0.1:"), (
+            f"api port {published!r} is not loopback-only on the host; use "
+            "'127.0.0.1:8080:8080' unless a key is required (see --api-key)"
+        )
+        assert published.rsplit(":", 1)[1] == "8080"
+
+
+def test_api_command_requires_the_key_from_the_environment() -> None:
+    """``tradex serve`` must be given ``--api-key`` from an env interpolation.
+
+    Without a key, /metrics is loopback-only and Prometheus — scraping from a
+    bridge-network container IP — gets 403 forever. The `${...:?}` form makes
+    `docker compose up` fail loudly at interpolation time instead of booting
+    an API nothing can scrape. The value must be an interpolation, never a
+    literal secret in the compose file.
+    """
+    command = [str(c) for c in _service("api").get("command") or []]
+    assert "--api-key" in command, (
+        f"the api service does not pass --api-key: {command}; without a key "
+        "/metrics is loopback-only and the bridge-network scrape gets 403"
+    )
+    key_arg = command[command.index("--api-key") + 1]
+    assert "${TRADEX_API_KEY:?" in key_arg, (
+        f"--api-key is {key_arg!r}; it must be the required interpolation "
+        "'${TRADEX_API_KEY:?...}' so a missing key fails at compose time and "
+        "no secret is written into the repository"
+    )
+
+
+def test_prometheus_scrape_sends_the_api_key_from_a_mounted_secret() -> None:
+    """Prometheus must present the same key the API requires, from a file.
+
+    The app checks the ``X-API-Key`` header (auth/deps.py), so the scrape
+    config uses ``http_headers`` with a ``files:`` entry — a header
+    Prometheus v3.5.0 (prometheus/common v0.65.0) actually supports — rather
+    than ``authorization:`` Bearer credentials, which the app never reads.
+    The file is a compose secret sourced from outside the repo
+    (``TRADEX_SCRAPE_KEY_FILE``), never a committed literal.
+    """
+    job = _tradex_scrape_job()
+    headers = job.get("http_headers") or {}
+    api_key_header = headers.get("X-API-Key") or {}
+    files = [str(f) for f in api_key_header.get("files") or []]
+    assert files == ["/run/secrets/tradex_api_key"], (
+        f"the tradex scrape job sends X-API-Key from {files}; expected "
+        "['/run/secrets/tradex_api_key'] (the compose secret mount)"
+    )
+
+    compose = _compose_doc()
+    prometheus = (compose.get("services") or {}).get("prometheus") or {}
+    service_secrets = [str(s) for s in prometheus.get("secrets") or []]
+    assert "tradex_api_key" in service_secrets, (
+        f"the prometheus service mounts no tradex_api_key secret: {service_secrets}"
+    )
+    top_secrets = (compose.get("secrets") or {}).get("tradex_api_key") or {}
+    source = str(top_secrets.get("file") or "")
+    assert "TRADEX_SCRAPE_KEY_FILE" in source or "secrets/tradex_api_key" in source, (
+        f"the tradex_api_key secret is sourced from {source!r}; it must come "
+        "from an operator-supplied file outside git, never a literal here"
+    )
+
+
+def test_a_scrape_down_alert_exists() -> None:
+    """A dead scrape must page, not look like a quiet healthy system.
+
+    ``up`` is synthesised by Prometheus per target (``up{job="tradex"}`` is 0
+    when the scrape fails for any reason — connection refused, 401/403 auth,
+    or a dead API), which is exactly the failure that made every other rule
+    stay green while nothing was collected.
+    """
+    doc = _parse_yaml(RULES_PATH.read_text(encoding="utf-8"))
+    rules = [
+        rule
+        for group in doc.get("groups") or []
+        for rule in (group.get("rules") or [])
+    ]
+    matching = [
+        r for r in rules
+        if 'up{job="tradex"}' in str(r.get("expr") or "")
+        and "== 0" in str(r.get("expr") or "")
+    ]
+    assert matching, (
+        'no rule alerts on up{job="tradex"} == 0; a failed scrape (including '
+        "the 401/403 auth failures) would be indistinguishable from health"
+    )
+    for rule in matching:
+        assert (rule.get("labels") or {}).get("severity") == "critical", (
+            f"{rule.get('alert')!r} must page at critical severity: a blind "
+            "scrape pipeline is a blind operator"
+        )
+
+
+def test_gateway_has_risk_limits_runtime_volume_and_broker_credentials() -> None:
+    """The gateway must be able to boot brokers with state that survives.
+
+    ``build_runtimes`` boots each broker through ``from_env()``, which refuses
+    an incomplete TRADEX_RISK_* policy, so a gateway with none of the five
+    keys degrades every broker forever while looking up. Credentials must
+    pass through by interpolation (the api service's pattern), never as
+    literals, and ../runtime must be mounted or token state, the instrument
+    cache and the live SQLite book die with the container layer.
+    """
+    gateway = _service("gateway")
+    env = _environment_map(gateway)
+    api_env = _environment_map(_service("api"))
+
+    for key in _RISK_ENV_KEYS:
+        assert key in env, f"gateway environment has no {key}"
+        assert env[key] == api_env.get(key), (
+            f"gateway {key}={env[key]!r} differs from the api service's "
+            f"{api_env.get(key)!r}; copy the paper-safe defaults, do not drift"
+        )
+
+    for key in (
+        "DHAN_CLIENT_ID",
+        "DHAN_ACCESS_TOKEN",
+        "DHAN_PIN",
+        "DHAN_TOTP_SECRET",
+        "UPSTOX_ACCESS_TOKEN",
+        "UPSTOX_MOBILE",
+        "UPSTOX_PIN",
+        "UPSTOX_TOTP_SECRET",
+    ):
+        assert key in env, f"gateway environment does not pass through {key}"
+        assert "${" in env[key], (
+            f"gateway {key}={env[key]!r} looks like a literal credential; it "
+            "must be an interpolation of the operator's env, never committed"
+        )
+
+    volumes = [str(v) for v in gateway.get("volumes") or []]
+    assert any(
+        v.split(":")[0].endswith("runtime") and v.split(":")[1] == "/app/runtime"
+        for v in volumes
+        if ":" in v
+    ), (
+        f"gateway volumes {volumes} do not mount ../runtime at /app/runtime; "
+        "token state and caches would live in the ephemeral container layer"
+    )
+
+
+def test_gateway_publishes_loopback_only_and_never_anonymously() -> None:
+    """Host exposure is loopback; anonymous access is off by default.
+
+    The bind inside the container stays 0.0.0.0 because Docker port
+    publishing forwards to the container IP — a process bound to the
+    container's own loopback is unreachable through a published port. What
+    protects the host side is the loopback-only publish plus a required API
+    key (``GatewayConfig.validate`` refuses a non-loopback bind without one).
+    ``:?`` required interpolation is deliberately NOT used here: compose
+    interpolates profile-gated services even when the profile is inactive,
+    so a required gateway variable would break the default stack's
+    ``docker compose config``/``up`` (verified against Compose v5).
+    """
+    gateway = _service("gateway")
+    env = _environment_map(gateway)
+
+    assert env.get("GATEWAY_ALLOW_ANON", "").endswith(":-false}"), (
+        f"GATEWAY_ALLOW_ANON defaults to {env.get('GATEWAY_ALLOW_ANON')!r}; "
+        "anonymous gateway access must be opt-in"
+    )
+    assert "${GATEWAY_API_KEY" in env.get("GATEWAY_API_KEY", ""), (
+        "GATEWAY_API_KEY must be interpolated from the operator env, "
+        "never a literal and never absent"
+    )
+
+    ports = [str(p) for p in gateway.get("ports") or []]
+    assert ports, "the gateway service publishes no port"
+    for published in ports:
+        assert published.startswith("127.0.0.1:"), (
+            f"gateway port {published!r} is published on all host interfaces"
+        )
+
+
+def test_gateway_healthcheck_probes_the_gateway_health_route() -> None:
+    """The image HEALTHCHECK probes the API's :8080/health/* — wrong here.
+
+    The gateway serves :8100/v1/health, so the inherited probe would report
+    a healthy gateway permanently unhealthy. The compose override must probe
+    the gateway's own loopback health route, the way the webhook receiver's
+    override probes its own /healthz.
+    """
+    gateway = _service("gateway")
+    healthcheck = gateway.get("healthcheck") or {}
+    test_cmd = " ".join(str(t) for t in healthcheck.get("test") or [])
+    assert test_cmd, "the gateway service declares no healthcheck override"
+    assert "127.0.0.1" in test_cmd, (
+        f"gateway healthcheck {test_cmd!r} does not probe loopback"
+    )
+    assert "/v1/health" in test_cmd, (
+        f"gateway healthcheck {test_cmd!r} does not probe /v1/health, the "
+        "route gateway/src/tradex_gateway/routes/health.py serves"
+    )
+    assert ":8080/health" not in test_cmd and "healthcheck.py" not in test_cmd, (
+        f"gateway healthcheck {test_cmd!r} still probes the API image probe"
+    )
+    assert str(gateway.get("stop_grace_period") or "") == "10s", (
+        "the gateway declares no stop_grace_period: 10s, so docker SIGKILLs "
+        "it mid-shutdown instead of letting it close broker sessions"
+    )
+
+
+def _gateway_cli_main(monkeypatch, argv, env):
+    """Run the gateway CLI with a fake uvicorn, returning (code, run_kwargs)."""
+    import sys
+    import types
+
+    for key in list(env) + [
+        "GATEWAY_HOST", "GATEWAY_PORT", "GATEWAY_API_KEY", "GATEWAY_ALLOW_ANON",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    captured: dict = {}
+
+    class _FakeUvicorn:
+        @staticmethod
+        def run(app, **kwargs):
+            captured["app"] = app
+            captured.update(kwargs)
+
+    fake = types.ModuleType("uvicorn")
+    fake.run = _FakeUvicorn.run  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "uvicorn", fake)
+
+    import tradex_gateway.cli as gateway_cli
+
+    monkeypatch.setattr(gateway_cli, "load_local_env", lambda *a, **k: ())
+
+    code = gateway_cli.main(argv)
+    return code, captured
+
+
+def test_gateway_cli_validates_the_effective_host_not_the_env_host(monkeypatch) -> None:
+    """``--host 0.0.0.0`` must not bypass the loopback/anon validation.
+
+    Previously the CLI validated the env config first and applied ``--host``
+    afterwards at ``uvicorn.run``, so a loopback+anon env config passed
+    validation and then bound all interfaces anonymously.
+    """
+    with pytest.raises(ValueError, match="loopback|GATEWAY_API_KEY"):
+        _gateway_cli_main(
+            monkeypatch,
+            ["serve", "--host", "0.0.0.0"],
+            {"GATEWAY_HOST": "127.0.0.1", "GATEWAY_ALLOW_ANON": "true"},
+        )
+
+
+def test_gateway_cli_loopback_override_of_nonloopback_env_is_accepted(monkeypatch) -> None:
+    """The mirror image: ``--host 127.0.0.1`` must rescue a non-loopback env.
+
+    Validating the env host alone refused configs the operator had already
+    fixed on the command line. The effective (validated) host is also the
+    one uvicorn must bind.
+    """
+    code, captured = _gateway_cli_main(
+        monkeypatch,
+        ["serve", "--host", "127.0.0.1"],
+        {"GATEWAY_HOST": "0.0.0.0", "GATEWAY_ALLOW_ANON": "true"},
+    )
+    assert code == 0
+    assert captured.get("host") == "127.0.0.1", (
+        f"uvicorn was told to bind {captured.get('host')!r}, not the "
+        "validated effective host 127.0.0.1"
+    )

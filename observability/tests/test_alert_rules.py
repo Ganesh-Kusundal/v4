@@ -417,7 +417,13 @@ def test_every_referenced_metric_is_actually_emitted(
     under a family the code emits.
     """
     exact_emitted, families = emitted
-    known: set[str] = set(exact_emitted) | set(families)
+    # `up` (and the other scrape_* series) are synthesised by Prometheus for
+    # every target, not emitted by application code — the app cannot publish
+    # them, and a scrape-down alert on `up{job="tradex"} == 0` is the one rule
+    # that fires when collection itself is broken. They are known-good here
+    # for the same reason a scrape target's existence is: Prometheus defines
+    # them, so alerting on them is never vacuous.
+    known: set[str] = set(exact_emitted) | set(families) | {"up"}
     spec_text = SPEC_PATH.read_text(encoding="utf-8") if SPEC_PATH.is_file() else ""
 
     unknown: list[str] = []

@@ -64,11 +64,24 @@ scrape_configs:
   #
   # The path is /metrics and the scheme is http, both of which the validation
   # test reads back out of fastapi_app.py rather than trusting this comment:
-  # the route is registered by @app.get("/metrics") in create_app and
-  # unauthenticated on purpose, so a scrape needs no credential.
+  # the route is registered by @app.get("/metrics") in create_app. It is NOT
+  # unauthenticated when the API is started with --api-key (compose.yml now
+  # requires one): require_auth then demands the X-API-Key header, and with
+  # no key configured it allows loopback clients only — either way a scrape
+  # from a bridge-network container IP needs the credential below.
   - job_name: tradex
     metrics_path: /metrics
     scheme: http
+    # X-API-Key, not Authorization: Bearer. The app's require_auth checks the
+    # X-API-Key header only, so `http_config.authorization` credentials would
+    # be sent and ignored (401). http_headers with a files: entry is the
+    # spelling prometheus/common v0.65.0 (shipped in prom/prometheus:v3.5.0)
+    # supports for a custom header read from a secret file — the compose
+    # secret holding the same TRADEX_API_KEY the api service runs with.
+    http_headers:
+      X-API-Key:
+        files:
+          - /run/secrets/tradex_api_key
     # 15s here deliberately overrides the 15s global to the same value rather
     # than restating it — an override that agrees with the default is one more
     # place the two can drift apart silently, so it is stated once, globally.

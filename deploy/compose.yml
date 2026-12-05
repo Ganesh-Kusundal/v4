@@ -61,6 +61,16 @@ services:
       - "8080"
       - "--broker"
       - "PAPER"
+      # The API key is required, not optional: without one, /metrics is
+      # loopback-only (fastapi_app's _metrics_endpoint rejects non-loopback
+      # clients with 403) and Prometheus — scraping from a bridge-network
+      # container IP — collects nothing. `${...:?}` fails `compose up` loudly
+      # at interpolation time instead of booting un-scrapeable. The value comes
+      # from the operator's gitignored deploy/.env; the SAME value must be in
+      # the scrape secret file (deploy/secrets/tradex_api_key, see `secrets:`
+      # at the bottom of this file) or Prometheus still gets 401.
+      - "--api-key"
+      - "${TRADEX_API_KEY:?TRADEX_API_KEY must be set in deploy/.env (same value as secrets/tradex_api_key)}"
     environment:
       # AC-10: from_env() refuses to build a config whose risk policy is
       # incomplete, so a container with no TRADEX_RISK_* set exits at boot
@@ -76,12 +86,12 @@ services:
       # operator's own gitignored .env, and lane 5d owns the permission check.
       TRADEX_ENV_FILE: "${TRADEX_ENV_FILE:-}"
     ports:
-      # 8080:8080. Left on all host interfaces on purpose — the probe, the
-      # Prometheus scrape and the browser all have to reach it, and the app's
-      # own policy (_require_live_bind_loopback) is what refuses a non-loopback
-      # bind for a LIVE broker. For a loopback-only deployment, change the
-      # left-hand side to "127.0.0.1:8080:8080".
-      - "8080:8080"
+      # Loopback only on the host. The container still binds 0.0.0.0 (Docker
+      # publishing forwards to the container IP, so a container-loopback bind
+      # would be unreachable through the published port); what keeps this off
+      # the LAN is the host-side publish. The required --api-key above is the
+      # second guard. Widening this is an operator decision, not a default.
+      - "127.0.0.1:8080:8080"
     volumes:
       # The three pieces of state worth keeping across `down`/`up`:
       #   ../runtime  SQLite event log, orders, workspace.sqlite, broker token
@@ -111,6 +121,15 @@ services:
     entrypoint: ["tradex-gateway"]
     command: ["serve"]
     environment:
+      # The container bind stays 0.0.0.0: Docker publishing forwards to the
+      # container IP, so a gateway bound to the container's loopback would be
+      # unreachable through its published port. Host exposure is controlled
+      # by the loopback-only publish below, and a non-loopback bind requires
+      # GATEWAY_API_KEY (GatewayConfig.validate refuses otherwise — set it in
+      # deploy/.env; `${...:-}` rather than `${...:?}` because Compose
+      # interpolates profile-gated services even when the gateway profile is
+      # inactive, and a required variable here would break the default
+      # stack's `config`/`up`).
       GATEWAY_HOST: "${GATEWAY_HOST:-0.0.0.0}"
       GATEWAY_PORT: "${GATEWAY_PORT:-8100}"
       GATEWAY_API_KEY: "${GATEWAY_API_KEY:-}"
@@ -121,8 +140,48 @@ services:
       GATEWAY_PRIMARY_HISTORY: "${GATEWAY_PRIMARY_HISTORY:-upstox}"
       GATEWAY_PRIMARY_CHAIN: "${GATEWAY_PRIMARY_CHAIN:-dhan}"
       TRADEX_ENV_FILE: "${TRADEX_ENV_FILE:-}"
+      # Same paper-safe risk defaults as the api service: build_runtimes()
+      # boots brokers through from_env(), which refuses an incomplete
+      # TRADEX_RISK_* policy, so without these every broker degraded forever.
+      TRADEX_RISK_MAX_ORDER_VALUE: "${TRADEX_RISK_MAX_ORDER_VALUE:-200000}"
+      TRADEX_RISK_MAX_POSITION_VALUE: "${TRADEX_RISK_MAX_POSITION_VALUE:-1000000}"
+      TRADEX_RISK_MAX_ORDERS_PER_MINUTE: "${TRADEX_RISK_MAX_ORDERS_PER_MINUTE:-10}"
+      TRADEX_RISK_MAX_DAILY_LOSS: "${TRADEX_RISK_MAX_DAILY_LOSS:-50000}"
+      TRADEX_RISK_MAX_DRAWDOWN_PCT: "${TRADEX_RISK_MAX_DRAWDOWN_PCT:-5}"
+      # Broker credentials pass through by interpolation from the operator's
+      # gitignored env — the same pattern as the api service, never literals.
+      # An unset credential reaches the container as "" and the broker build
+      # treats it as unconfigured, which is the pre-existing behaviour.
+      DHAN_CLIENT_ID: "${DHAN_CLIENT_ID:-}"
+      DHAN_ACCESS_TOKEN: "${DHAN_ACCESS_TOKEN:-}"
+      DHAN_PIN: "${DHAN_PIN:-}"
+      DHAN_TOTP_SECRET: "${DHAN_TOTP_SECRET:-}"
+      DHAN_SANDBOX_CLIENT_ID: "${DHAN_SANDBOX_CLIENT_ID:-}"
+      UPSTOX_ACCESS_TOKEN: "${UPSTOX_ACCESS_TOKEN:-}"
+      UPSTOX_REFRESH_TOKEN: "${UPSTOX_REFRESH_TOKEN:-}"
+      UPSTOX_MOBILE: "${UPSTOX_MOBILE:-}"
+      UPSTOX_PIN: "${UPSTOX_PIN:-}"
+      UPSTOX_TOTP_SECRET: "${UPSTOX_TOTP_SECRET:-}"
+    volumes:
+      # Token state, instrument cache and the live SQLite book live here;
+      # without this mount they die with the container layer on recreate.
+      - "../runtime:/app/runtime"
     ports:
-      - "${GATEWAY_PORT:-8100}:${GATEWAY_PORT:-8100}"
+      - "127.0.0.1:${GATEWAY_PORT:-8100}:${GATEWAY_PORT:-8100}"
+    # The image HEALTHCHECK probes the API's :8080/health/*; the gateway
+    # serves :8100/v1/health (routes/health.py, auth-exempt), so override it
+    # the same way alertmanager-webhook overrides with its own /healthz.
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${GATEWAY_PORT:-8100}/v1/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 10s
     restart: unless-stopped
     networks:
       - tradex
@@ -131,30 +190,13 @@ services:
   # The sink behind lane 5b's receiver URLs.
   # ---------------------------------------------------------------------------
   # deploy/alertmanager.yml points both receivers at
-  #   http://alertmanager-webhook.tradex.svc.cluster.local:8080/pager-critical
-  #   http://alertmanager-webhook.tradex.svc.cluster.local:8080/ticket
-  # and this is the service listening there. How the name resolves, in order,
-  # because the first two are necessary and the third is belt-and-braces:
-  #
-  #   1. `--webhook.url=http://alertmanager-webhook:8080` on the Alertmanager
-  #      service. The CLI flag overrides the webhook receiver 5b's config
-  #      names, and the flag wins, so 5b's routing is consumed exactly as
-  #      written rather than edited into this file's idea of it. This alone is
-  #      what makes delivery work.
-  #   2. The compose service is named `alertmanager-webhook`, so that short
-  #      name resolves on the shared network and something is listening.
-  #   3. The network below is created as
-  #      `alertmanager-webhook.tradex.svc.cluster.local`, so the FQDN in 5b's
-  #      file is a name inside this stack rather than an unreachable Kubernetes
-  #      service DNS entry.
-  #
-  # No explicit `aliases:` entry is declared for (3), and that is a considered
-  # omission rather than a missed one: whether Docker synthesises a
-  # `<service>.<network-name>` name on a user-defined network was checked
-  # against the Docker reference rather than assumed (see the note in
-  # observability/tests/test_deploy_artifacts.py), and (1) means the alerting
-  # path never depends on the answer. Adding a second spelling of the same name
-  # would be a second thing to keep correct.
+  #   http://alertmanager-webhook:8080/pager-critical
+  #   http://alertmanager-webhook:8080/ticket
+  # and this is the service listening there. The short name is the point: it
+  # is the one name Docker DNS guarantees on a user-defined network. The
+  # previous `alertmanager-webhook.tradex.svc.cluster.local` FQDN resolved
+  # to nothing — naming a network that string creates no DNS entry for it,
+  # and Docker does not synthesise `<service>.<network-name>` names.
   #
   # python:3.12-slim, no install step. webhook-receiver.py is stdlib-only on
   # purpose — a sink that cannot start because a third-party wheel failed to
@@ -181,23 +223,25 @@ services:
       retries: 3
       start_period: 5s
     restart: unless-stopped
-    # Plain, with no `aliases:` block — see the numbered note above.
     networks:
       - tradex
 
   # ---------------------------------------------------------------------------
   # Lane 5b's Alertmanager.
   # ---------------------------------------------------------------------------
-  # `--config.file` mounts 5b's alertmanager.yml unchanged.
-  # `--webhook.url` overrides the webhook receiver 5b's file names, and the
-  # flag wins over the config. See note (1) above for why that matters.
+  # `--config.file` mounts 5b's alertmanager.yml unchanged, and that file
+  # names the receivers directly (short service name — see above). There are
+  # deliberately NO --webhook.* flags: they do not exist in
+  # prom/alertmanager:v0.28.1 (verified against that release's flag set:
+  # --config.file, --storage.path, --web.listen-address, --cluster.*), so
+  # kingpin rejected the command line and this container crash-looped.
+  # --cluster.listen-address= (empty) disables single-node gossip HA mode.
   alertmanager:
     image: prom/alertmanager:v0.28.1
     command:
       - "--config.file=/etc/alertmanager/alertmanager.yml"
       - "--storage.path=/alertmanager"
-      - "--webhook.listen-address=:8080"
-      - "--webhook.url=http://alertmanager-webhook:8080"
+      - "--cluster.listen-address="
     volumes:
       - "./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"
       - "alertmanager-data:/alertmanager"
@@ -228,6 +272,11 @@ services:
       - "./prometheus.yml:/etc/prometheus/prometheus.yml:ro"
       - "./prometheus-rules.yml:/etc/prometheus/prometheus-rules.yml:ro"
       - "prometheus-data:/prometheus"
+    # The API key the scrape presents as X-API-Key (see prometheus.yml),
+    # mounted at /run/secrets/tradex_api_key. The file must contain exactly
+    # the TRADEX_API_KEY the api service is started with.
+    secrets:
+      - tradex_api_key
     ports:
       - "127.0.0.1:9090:9090"
     restart: unless-stopped
@@ -238,13 +287,17 @@ services:
       - alertmanager
 
 networks:
-  # Created under the fully qualified name lane 5b's receiver URL uses, so the
-  # dotted name in that file is a name inside this stack rather than an
-  # unreachable Kubernetes service DNS entry. A network name may contain dots;
-  # a service name may not, which is why the FQDN is split across the network
-  # name here and the service name above rather than written whole.
   tradex:
-    name: alertmanager-webhook.tradex.svc.cluster.local
+    name: tradex
+
+# The scrape credential. The file is operator-supplied STATE, not code: it
+# holds one line — the same TRADEX_API_KEY as in deploy/.env — with 0600
+# permissions, and deploy/secrets/ is gitignored and dockerignored so it can
+# never be committed or baked into an image. Override the path with
+# TRADEX_SCRAPE_KEY_FILE if the key lives elsewhere.
+secrets:
+  tradex_api_key:
+    file: "${TRADEX_SCRAPE_KEY_FILE:-./secrets/tradex_api_key}"
 
 volumes:
   alertmanager-data:
