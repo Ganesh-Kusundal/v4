@@ -68,8 +68,13 @@ venv/
 .commandcode/
 .qoder/
 
-# Market data store (281MB+ binary churn; rebuild via backfill_parquet.py)
-data/ohlcv/
+# Market data store (binary churn; rebuild via backfill_parquet.py).
+# Task 20 item 10: the whole data/ tree is local state — fundamentals,
+# quarantine/, .sync.lock, .universe_metadata.json all leaked untracked
+# under the old piecemeal data/ohlcv/ line. The one tracked exception is
+# the sync blacklist (git ls-files data/ proves it).
+data/*
+!data/.sync_blacklist.json
 
 # Time-series model experiment scratch (single experiment home: poc/)
 poc/*
@@ -84,8 +89,6 @@ poc/data/*
 trading/runtime/
 trading/data/
 backups/
-data/logs/
-data/backfill_2025.json
 
 # Archify diagram build artifacts. The HTML deliverables and their JSON specs
 # are tracked; the visual-check sidecars (screenshots, receipts, contact
