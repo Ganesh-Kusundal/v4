@@ -56,9 +56,18 @@ def _reconcilable_history(monkeypatch) -> None:
         )
         for offset in (0, 60, 120)
     ]
-    monkeypatch.setattr(
-        ParquetHistoryProvider, "fetch_bars", lambda *a, **kw: list(bars)
-    )
+
+    def _fetch(*args: object, **kwargs: object) -> list:
+        # Serve the bars at the end of the window asked for, as a real lake
+        # would: the coordinator counts the tail to ``end``.
+        from dataclasses import replace
+
+        end = args[-1] if args else kwargs["end"]
+        latest = (int(end.timestamp()) // 60) * 60 - 60  # type: ignore[attr-defined]
+        delta = latest - (_EPOCH + 120)
+        return [replace(bar, time=bar.time + delta) for bar in bars]
+
+    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", _fetch)
 
 
 def _fake_live_broker() -> MagicMock:

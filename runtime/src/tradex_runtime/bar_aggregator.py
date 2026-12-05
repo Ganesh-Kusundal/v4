@@ -80,7 +80,7 @@ import math
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -401,6 +401,73 @@ class BarAggregator:
         self._provisional = self._provisional_default if provisional is None else bool(provisional)
         self._has_streamed_bucket = True
         self._last_forming_emit = float("-inf")
+
+    def ingest_closed_bar(self, frame: BarFrame) -> bool:
+        """Publish one already-closed recovered bar; ``True`` iff it was new.
+
+        This is the feed-recovery delivery path: history fetched after a
+        disconnect is seeded through here *before* the supervisor is allowed
+        to go READY, so a strategy's indicator ingests the outage window
+        instead of trading as if those minutes never happened. The frame
+        travels the ordinary ``on_frame`` path (``SessionBarAggregator``
+        publishes it as a ``Candle`` and runs its frame hook), and the bar
+        joins the booked-fill ledger exactly as a live-closed bar does, so a
+        late print can still revise it inside the window and a second
+        recovery replaying it is de-duplicated rather than re-published.
+
+        Refused (``False``, nothing published) when the bar is already in
+        the ledger, frozen by a booked fill, at or behind the last bar this
+        aggregator published closed, or owned by the bucket currently
+        forming -- the live bucket will close that minute from live prints,
+        and publishing a history snapshot of it as well would put two bars
+        for one minute on the wire. The live forming bucket is never
+        touched.
+        """
+        self._validate_seed(frame)
+        if not frame.closed:
+            raise ValueError("recovered bar must be closed")
+        key = (self._instrument_id, self._timeframe.value, int(frame.time))
+        if self._ledger.is_closed(key) or self._ledger.has_fill(key):
+            return False
+        if self._last_closed is not None and key[2] <= self._last_closed:
+            return False
+        if self._last_revised is not None and key[2] < self._last_revised:
+            return False
+        if (
+            self._seeded_closed_start is not None
+            and key[2] <= self._chart_time(self._seeded_closed_start)
+        ):
+            return False
+        if self._bucket is not None and key[2] >= self._chart_time(self._bucket.start):
+            return False
+        bucket = _Bucket(
+            self._seed_start(frame.time),
+            frame.open,
+            frame.high,
+            frame.low,
+            frame.close,
+            frame.volume,
+        )
+        self._record_and_emit_closed(key, bucket, frame)
+        return True
+
+    def _record_and_emit_closed(
+        self, key: tuple[str, str, int], bucket: _Bucket, frame: BarFrame
+    ) -> None:
+        """Record *bucket* in the ledger, open its revision window, emit *frame*.
+
+        Shared by every path that publishes a closed bar without going
+        through :meth:`_emit` on the live bucket (recovery ingest here; the
+        standalone late-tick emission), so the ledger, window and
+        last-closed bookkeeping cannot drift between them.
+        """
+        self._ledger.record_closed(key, bucket)
+        when = self._now()
+        self._closed_mono[key[2]] = when
+        self._prune_windows(when)
+        if self._last_closed is None or key[2] > self._last_closed:
+            self._last_closed = key[2]
+        self._on_frame(frame)
 
     def _validate_seed(self, bar: BarFrame) -> None:
         if bar.instrument != self._instrument_id or bar.timeframe != self._timeframe.value:
@@ -836,6 +903,59 @@ def candle_from_frame(frame: BarFrame, instrument: Any) -> Candle:
     )
 
 
+def _frame_from_recovered_bar(bar: Any) -> BarFrame | None:
+    """The closed :class:`BarFrame` for one recovered history bar, or ``None``.
+
+    History providers return ``Candle`` objects (the parquet lake path) or
+    frames already; both are the same closed bar in different dress. A bar
+    with no usable timestamp or OHLC is ``None`` and is skipped by the
+    caller rather than failing the whole recovery -- the coordinator has
+    already counted the replay, and one unconvertible bar must not discard
+    the rest of the window.
+    """
+    if isinstance(bar, BarFrame):
+        return bar if bar.closed else replace(bar, closed=True)
+    timestamp = getattr(bar, "timestamp", None)
+    ohlc = getattr(bar, "ohlc", None)
+    if isinstance(timestamp, datetime) and ohlc is not None:
+        instrument = getattr(bar, "instrument", None)
+        instrument_id = str(getattr(instrument, "instrument_id", instrument) or "")
+        if not instrument_id:
+            return None
+        timeframe = getattr(bar, "timeframe", None)
+        timeframe_value = str(getattr(timeframe, "value", timeframe) or Timeframe.M1.value)
+        aware = timestamp if timestamp.tzinfo is not None else timestamp.replace(tzinfo=UTC)
+        volume = getattr(bar, "volume", 0.0)
+        return BarFrame(
+            instrument=instrument_id,
+            timeframe=timeframe_value,
+            time=int(aware.timestamp()),
+            open=float(ohlc.open.value),
+            high=float(ohlc.high.value),
+            low=float(ohlc.low.value),
+            close=float(ohlc.close.value),
+            volume=float(getattr(volume, "value", volume) or 0.0),
+            closed=True,
+        )
+    chart_time = getattr(bar, "time", None)
+    if isinstance(chart_time, (int, float)) and hasattr(bar, "open"):
+        instrument_id = str(getattr(bar, "instrument", "") or "")
+        if not instrument_id:
+            return None
+        return BarFrame(
+            instrument=instrument_id,
+            timeframe=str(getattr(bar, "timeframe", None) or Timeframe.M1.value),
+            time=int(chart_time),
+            open=float(bar.open),
+            high=float(bar.high),
+            low=float(bar.low),
+            close=float(bar.close),
+            volume=float(getattr(bar, "volume", 0.0) or 0.0),
+            closed=True,
+        )
+    return None
+
+
 class SessionBarAggregator:
     """The whole ``Quote -> Candle`` bridge for a session's tape, owned.
 
@@ -978,9 +1098,59 @@ class SessionBarAggregator:
 
     # -- the seam the caller owns -------------------------------------------
 
-    def aggregator_for(self, instrument_id: str) -> BarAggregator | None:
-        """The aggregator for *instrument_id*, or ``None`` if it is not on the tape."""
-        return self._aggregators.get(instrument_id)
+    def aggregator_for(self, instrument_id: Any) -> BarAggregator | None:
+        """The aggregator for *instrument_id*, or ``None`` if it is not on the tape.
+
+        Keys are whatever ``instrument.instrument_id`` handed the
+        constructor (an ``InstrumentId`` for domain instruments), while
+        history bars arrive carrying the same id as a plain string, so a
+        miss falls back to comparing the string form rather than reporting
+        every recovered bar as off-tape.
+        """
+        direct = self._aggregators.get(instrument_id)  # type: ignore[arg-type]
+        if direct is not None:
+            return direct
+        wanted = str(instrument_id)
+        for key, aggregator in self._aggregators.items():
+            if str(key) == wanted:
+                return aggregator
+        return None
+
+    def ingest_recovered_bars(self, bars: Iterable[Any]) -> int:
+        """Seed recovered closed bars into their aggregators; return the count.
+
+        The feed-recovery coordinator's history hook (bound by the
+        composition root) calls this with the de-duplicated, time-sorted
+        replay, before the supervisor may go READY. Each bar goes through
+        its aggregator's ordinary frame path, so it is published as a
+        ``Candle`` on the session bus -- strategies and indicators ingest
+        the outage window -- and de-duplicated against bars already
+        published live or by an earlier recovery. Bars for instruments not
+        on this tape are skipped: recovery proves continuity for the feed's
+        subscriptions, and publishing a candle for an instrument with no
+        aggregator (hence no registered ``Instrument`` to build one from)
+        is impossible here by construction.
+        """
+        delivered = 0
+        seen = 0
+        for bar in bars or ():
+            frame = _frame_from_recovered_bar(bar)
+            if frame is None:
+                continue
+            seen += 1
+            aggregator = self.aggregator_for(frame.instrument)
+            if aggregator is None:
+                continue
+            # Publish under the aggregator's own instrument key, whatever
+            # type the history bar carried: its ledger and the candle
+            # registry key on that identity, and a string twin of it would
+            # be a second, divergent series.
+            if frame.instrument != aggregator._instrument_id:
+                frame = replace(frame, instrument=aggregator._instrument_id)
+            if aggregator.ingest_closed_bar(frame):
+                delivered += 1
+        log.info("recovered bars ingested: %d of %d converted", delivered, seen)
+        return delivered
 
     def mark_filled(self, frame: BarFrame) -> None:
         """Freeze the bar *frame* names, so no late print may revise it.

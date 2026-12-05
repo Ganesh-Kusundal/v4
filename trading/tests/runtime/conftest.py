@@ -41,11 +41,11 @@ _EPOCH = 1789946400
 TAPE = (Equity.of("NSE", "RELIANCE"),)
 
 
-def _reconcilable_bar(instrument_id: str) -> BarFrame:
+def _reconcilable_bar(instrument_id: str, epoch: int = _EPOCH) -> BarFrame:
     return BarFrame(
         instrument=instrument_id,
         timeframe="1m",
-        time=_EPOCH,
+        time=epoch,
         open=100.0,
         high=101.0,
         low=99.0,
@@ -66,7 +66,12 @@ class _ReconcilableHistory:
     def __call__(
         self, instrument: Any, timeframe: str, start: datetime, end: datetime
     ) -> list[BarFrame]:
-        return [_reconcilable_bar(str(instrument.instrument_id))]
+        # Serve the bar at the end of the window asked for, as a real lake
+        # would: the coordinator counts the tail between the last replayed
+        # bar and ``end``, so a fixed historical stamp reads as an outage
+        # lasting however long ago this fixture was written.
+        last_closed = (int(end.timestamp()) // 60) * 60 - 60
+        return [_reconcilable_bar(str(instrument.instrument_id), last_closed)]
 
 
 @pytest.fixture

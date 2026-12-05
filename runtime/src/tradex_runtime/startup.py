@@ -1280,7 +1280,30 @@ def _boot_tail(
                 tape,
                 Timeframe.M1,
                 metrics=metrics,
+                # Task 10 (11): every closed bar the aggregator publishes is
+                # the recovery coordinator's resume anchor. Without this
+                # hook ``record_closed_bar`` had no production caller, so
+                # recovery always fetched from a stale (or cold-start)
+                # window and re-counted holes already behind it. Forming
+                # frames are ignored by the coordinator itself.
+                on_bar_frame=(
+                    feed_recovery.record_closed_bar
+                    if feed_recovery is not None
+                    else None
+                ),
             )
+            if feed_recovery is not None:
+                # Task 10 (11): bind recovered-bar delivery now that the
+                # aggregator exists. The coordinator was composed earlier
+                # (``_compose_live_feed``) with no hook because there was
+                # nothing yet to hook to; binding it here -- before
+                # ``_cold_start_feed`` below and before ``session.start()``
+                # starts the stale monitor -- means the cold-start and
+                # reconnect recoveries both seed the aggregator (hence the
+                # bus ``Candle`` stream strategies read) before the
+                # supervisor may go READY. Unbound, recovered bars were
+                # counted and then discarded.
+                feed_recovery.set_on_history(bar_aggregator.ingest_recovered_bars)
         else:
             log.warning(
                 "no feed instruments named; bar aggregation is not wired, so no "

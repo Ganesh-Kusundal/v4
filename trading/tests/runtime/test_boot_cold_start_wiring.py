@@ -44,6 +44,7 @@ Two decisions these tests pin, both of which a later change could quietly undo:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -129,12 +130,24 @@ class _RecordingHistory:
     def __init__(self, bars: Any = ()) -> None:
         self._bars = bars
         self.calls: list[tuple[str, str]] = []
+        self.returned: list[Any] = []
 
     def __call__(self, instrument: Any, timeframe: str, start: Any, end: Any) -> Any:
         self.calls.append((str(instrument.instrument_id), timeframe))
         if isinstance(self._bars, Exception):
             raise self._bars
-        return self._bars
+        # Serve the bars at the end of the window asked for, as a real lake
+        # would: the coordinator counts the tail between the last replayed
+        # bar and ``end``, so fixed historical stamps would read as an
+        # outage lasting however long ago the fixture was written.
+        bars = self._bars
+        if bars:
+            latest = max(int(bar.time) for bar in bars)
+            target = (int(end.timestamp()) // 60) * 60 - 60
+            delta = target - latest
+            bars = [replace(bar, time=int(bar.time) + delta) for bar in bars]
+        self.returned = list(bars)
+        return bars
 
 
 def _bar(offset: int = 0) -> BarFrame:
@@ -259,6 +272,39 @@ def test_the_serve_shape_boot_cold_starts_too(tmp_path, monkeypatch) -> None:
         assert session.state == "READY"
         assert session.market_feed.supervisor.ready is True
         assert history.calls == [("NSE:RELIANCE", "1m")]
+    finally:
+        session.stop()
+
+
+def test_live_boot_wires_recovered_bars_into_aggregation(tmp_path, monkeypatch) -> None:
+    """Task 10 (11): the cold start's recovered bars are delivered, not counted
+    and discarded.
+
+    The coordinator is composed inside ``_compose_live_feed`` before the bar
+    aggregator exists, so boot must bind its history hook to the aggregator
+    once the aggregator is wired -- and wire the aggregator's frame hook back
+    into ``record_closed_bar``. Either binding missing leaves the bars
+    discarded (no hook) or the next recovery re-fetching from a stale anchor
+    (no record), while the gate still opens. The last-closed record is the
+    observable trace of the delivery path having run during the boot's own
+    cold start.
+    """
+    history = _RecordingHistory([_bar(), _bar(60)])
+    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+
+    session, _broker = _boot_live(
+        tmp_path, monkeypatch, feed_instruments=[INSTRUMENT]
+    )
+    try:
+        recovery = session.feed_recovery
+        assert recovery is not None
+        assert recovery._on_history is not None, (
+            "boot built the recovery coordinator with no history hook: "
+            "recovered bars are counted and discarded"
+        )
+        last = recovery.last_closed_bar("NSE:RELIANCE")
+        assert last is not None, "no closed bar was recorded during the cold start"
+        assert int(last.time) == max(int(bar.time) for bar in history.returned)
     finally:
         session.stop()
 

@@ -44,6 +44,11 @@ from tradex_runtime.market_feed import MarketFeed
 _RELIANCE = Equity.of("NSE", "RELIANCE")
 #: 2026-09-24T10:00Z — a Thursday session minute, the stamp the lake is seeded on.
 _EVENT_AT = datetime(2026, 9, 24, 10, 0, tzinfo=UTC)
+#: Recovery instant for the limit of these scenarios: five minutes after the
+#: seeded bar, so the tail hole (four closed buckets) stays inside the
+#: default allowance and the tests keep exercising the path they name -- a
+#: real run of the suite months later must not read as a three-month outage.
+_RECOVERY_NOW = _EVENT_AT + timedelta(minutes=5)
 
 
 def _wait_until(predicate: object, timeout: float = 3.0) -> bool:
@@ -107,7 +112,10 @@ def _make_stale(feed: MarketFeed) -> None:
 def test_degraded_feed_triggers_recovery_on_next_poll(tmp_path) -> None:
     feed = _ready_feed()
     coordinator = FeedRecoveryCoordinator(
-        feed, supervisor=feed.supervisor, history_provider=_history_provider(tmp_path)
+        feed,
+        supervisor=feed.supervisor,
+        history_provider=_history_provider(tmp_path),
+        clock=lambda: _RECOVERY_NOW,
     )
     feed.set_recovery(coordinator)
     monitor = FeedStaleMonitor(feed, interval_seconds=0.05, feed_recovery=coordinator)
@@ -137,6 +145,7 @@ def test_failed_recovery_halts_feed(tmp_path) -> None:
         supervisor=feed.supervisor,
         history_provider=ParquetHistoryProvider(store=store),
         max_missing_bars=0,
+        clock=lambda: _EVENT_AT + timedelta(minutes=6),
     )
     feed.set_recovery(coordinator)
     feed.set_recovery(coordinator)
@@ -179,7 +188,10 @@ def test_order_stream_degraded_is_not_recovered(tmp_path) -> None:
     """
     feed = _ready_feed()
     coordinator = FeedRecoveryCoordinator(
-        feed, supervisor=feed.supervisor, history_provider=_history_provider(tmp_path)
+        feed,
+        supervisor=feed.supervisor,
+        history_provider=_history_provider(tmp_path),
+        clock=lambda: _RECOVERY_NOW,
     )
     feed.set_recovery(coordinator)
     watchdog = OrderStreamWatchdog(feed.supervisor, stale_after=0.01)
@@ -222,7 +234,10 @@ def test_order_dead_with_stale_tape_is_not_recovered(tmp_path) -> None:
     """
     feed = _ready_feed()
     coordinator = FeedRecoveryCoordinator(
-        feed, supervisor=feed.supervisor, history_provider=_history_provider(tmp_path)
+        feed,
+        supervisor=feed.supervisor,
+        history_provider=_history_provider(tmp_path),
+        clock=lambda: _RECOVERY_NOW,
     )
     feed.set_recovery(coordinator)
     watchdog = OrderStreamWatchdog(feed.supervisor, stale_after=0.01)
@@ -258,7 +273,10 @@ def test_stopped_feed_is_not_recovered_into_halted(tmp_path) -> None:
     """
     feed = _ready_feed()
     coordinator = FeedRecoveryCoordinator(
-        feed, supervisor=feed.supervisor, history_provider=_history_provider(tmp_path)
+        feed,
+        supervisor=feed.supervisor,
+        history_provider=_history_provider(tmp_path),
+        clock=lambda: _RECOVERY_NOW,
     )
     feed.set_recovery(coordinator)
     monitor = FeedStaleMonitor(feed, interval_seconds=0.05, feed_recovery=coordinator)
@@ -288,7 +306,10 @@ def test_request_recovery_returns_false_while_one_is_in_flight(tmp_path) -> None
     """
     feed = _ready_feed()
     coordinator = FeedRecoveryCoordinator(
-        feed, supervisor=feed.supervisor, history_provider=_history_provider(tmp_path)
+        feed,
+        supervisor=feed.supervisor,
+        history_provider=_history_provider(tmp_path),
+        clock=lambda: _RECOVERY_NOW,
     )
     feed.set_recovery(coordinator)
 
@@ -313,7 +334,10 @@ def test_monitor_trigger_is_refused_while_the_feed_guard_is_held(tmp_path) -> No
     """
     feed = _ready_feed()
     coordinator = FeedRecoveryCoordinator(
-        feed, supervisor=feed.supervisor, history_provider=_history_provider(tmp_path)
+        feed,
+        supervisor=feed.supervisor,
+        history_provider=_history_provider(tmp_path),
+        clock=lambda: _RECOVERY_NOW,
     )
     feed.set_recovery(coordinator)
     monitor = FeedStaleMonitor(feed, interval_seconds=0.05, feed_recovery=coordinator)
