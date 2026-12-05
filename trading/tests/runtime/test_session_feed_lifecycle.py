@@ -75,6 +75,26 @@ def test_stop_stops_the_monitor_and_releases_it() -> None:
     assert monitor.stops == 1
 
 
+class _FakeEventStore:
+    """Records close() (Task 20 item 3: normal stop must close it)."""
+
+    def __init__(self) -> None:
+        self.closes = 0
+
+    def close(self) -> None:
+        self.closes += 1
+
+
+def test_stop_closes_the_event_store() -> None:
+    store = _FakeEventStore()
+    session = _session(event_store=store)
+    session.start()
+    session.stop()
+    assert store.closes == 1
+    session.stop()  # idempotent: no second close
+    assert store.closes == 1
+
+
 def test_session_without_monitor_still_stops_cleanly() -> None:
     session = _session()
 

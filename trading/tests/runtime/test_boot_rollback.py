@@ -180,6 +180,98 @@ def test_a_failed_session_start_stops_the_session(monkeypatch) -> None:
     assert stopped == [1], "the failed boot must stop the session it started"
 
 
+class _RecordingHandle:
+    """Fake SQLite store recording close() (Task 20 item 3)."""
+
+    def __init__(self) -> None:
+        self.closes = 0
+
+    def close(self) -> None:
+        self.closes += 1
+
+
+class _RecordingEngine:
+    """Engine-shaped fake: shutdown() only, no close()."""
+
+    def __init__(self) -> None:
+        self.shutdowns = 0
+
+    def shutdown(self) -> None:
+        self.shutdowns += 1
+
+
+def test_safe_teardown_closes_handles_registered_at_creation() -> None:
+    """Handles registered at creation are closed by the rollback, once.
+
+    Pre-fix _safe_teardown had no handles parameter at all: a boot that
+    failed before the session reached the sink leaked the guard /
+    event-store / risk-baseline SQLite connections and the tape handle.
+    """
+    store = _RecordingHandle()
+    engine = _RecordingEngine()
+    startup_mod._safe_teardown(
+        session=None,
+        broker=MagicMock(),
+        bus=MagicMock(),
+        writer_lock=None,
+        handles=[store, store, engine],
+    )
+    assert store.closes == 1, "same handle registered twice must close once"
+    assert engine.shutdowns == 1
+
+
+def test_failed_boot_closes_handles_registered_before_session_sink(
+    monkeypatch, tmp_path,
+) -> None:
+    """A boot failing inside _boot_tail closes the stores boot created.
+
+    boot() creates the idempotency guard + event store (real SQLite here)
+    BEFORE _boot_tail builds the session/sink. The fake tail captures the
+    handles sink boot hands it, registers its own fake handle in it (the
+    shape _boot_tail uses for engine/baseline/tape), then raises. After
+    the rollback, every captured handle must be closed — the real stores
+    provably so (their connections refuse work).
+    """
+    captured: dict[str, list] = {}
+
+    def fake_boot_tail(*args, **kwargs):
+        sink = kwargs.get("_handles_sink")
+        captured["handles"] = list(sink) if sink is not None else []
+        if sink is not None:
+            sink.append(_RecordingHandle())
+            captured["fake"] = sink[-1]
+        raise RuntimeError("simulated boot_tail failure")
+
+    monkeypatch.setattr("tradex_runtime.startup._boot_tail", fake_boot_tail)
+    cfg = AppConfig(
+        risk=permissive_risk(),
+        mode="paper",
+        persistence=PersistenceConfig(path=str(tmp_path / "orders.db")),
+    )
+    with pytest.raises(RuntimeError, match="simulated boot_tail failure"):
+        startup_mod.boot(cfg)
+
+    assert captured.get("fake") is not None, "boot must hand _boot_tail a handles sink"
+    assert captured["fake"].closes == 1
+    # Real guard + event store were registered at creation and are closed:
+    # a closed sqlite3 connection refuses further work.
+    import sqlite3
+
+    real_closed = 0
+    for handle in captured["handles"]:
+        conn = getattr(handle, "_conn", None)
+        if conn is None:
+            continue
+        try:
+            conn.execute("SELECT 1")
+        except sqlite3.ProgrammingError:
+            real_closed += 1
+    assert real_closed >= 2, (
+        f"expected guard+event_store closed, got {real_closed} of "
+        f"{captured['handles']!r}"
+    )
+
+
 def test_a_failing_rollback_does_not_mask_the_boot_error(monkeypatch) -> None:
     """The teardown's own failure must never replace the boot exception."""
     from tradex_runtime.session_impl import TradingSession

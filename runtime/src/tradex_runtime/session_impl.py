@@ -344,6 +344,17 @@ class TradingSession:
                 # still have a live bus. Nothing else may subscribe after this.
                 self._bus.dispose()
             finally:
+                # Close the durable event store (Task 20 item 3): normal
+                # stop() used to leave its SQLite connection open for the
+                # process life. After the bus dispose above (after-hooks
+                # may still read the log), before the writer-lock release.
+                if self._event_store is not None:
+                    _close = getattr(self._event_store, "close", None)
+                    if callable(_close):
+                        try:
+                            _close()
+                        except Exception:  # pragma: no cover – defensive teardown
+                            log.warning("event store close failed", exc_info=True)
                 # Release the single-writer lock (live only) LAST: the
                 # broker/feed/engine teardown above has completed, so no
                 # second process can trade the account through a still-open
