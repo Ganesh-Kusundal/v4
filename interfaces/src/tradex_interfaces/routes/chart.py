@@ -275,8 +275,16 @@ def _backtest_engine(initial_capital: Any = None) -> Any:
 
 
 def _ist_to_utc_seconds(ts: datetime) -> int:
-    """IST tz-naive datalake timestamp -> UTC epoch seconds for the chart."""
-    return int(ts.replace(tzinfo=IST_ZONE).timestamp())
+    """Timestamp -> UTC epoch seconds for the chart.
+
+    Naive input is the datalake contract (IST wall clock), so it is labelled
+    IST. Aware input is CONVERTED to IST first (mirroring ``_fill_time``
+    below): relabelling an aware stamp would move it by the zone offset —
+    09:15Z emitted as 09:15 IST is really 03:45Z.
+    """
+    if ts.tzinfo is None:
+        return int(ts.replace(tzinfo=IST_ZONE).timestamp())
+    return int(ts.astimezone(IST_ZONE).timestamp())
 
 
 @lru_cache(maxsize=4)

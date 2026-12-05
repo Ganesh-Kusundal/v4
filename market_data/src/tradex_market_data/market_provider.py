@@ -21,6 +21,7 @@ from typing import Any
 import pandas as pd
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import Candle, HistoricalSeries
+from tradex_domain.timezones import IST_ZONE
 
 from tradex_market_data.parquet_storage import (
     _BASE_COLUMNS,
@@ -194,13 +195,15 @@ class BulkPrefetchMarketProvider:
         ts_col = df["timestamp"]
         if not ts_col.empty and pd.api.types.is_datetime64_any_dtype(ts_col):
             if getattr(ts_col.dt, "tz", None) is not None:
-                ts_col = ts_col.dt.tz_localize(None)
+                ts_col = ts_col.dt.tz_convert(IST_ZONE).dt.tz_localize(None)
         lo = pd.Timestamp(start)
         hi = pd.Timestamp(end)
+        # Convert (never strip) so an aware UTC bound lands on its IST wall
+        # clock, matching the store's naive-IST stamps compared below.
         if lo.tzinfo is not None:
-            lo = lo.tz_localize(None)
+            lo = lo.tz_convert(IST_ZONE).tz_localize(None)
         if hi.tzinfo is not None:
-            hi = hi.tz_localize(None)
+            hi = hi.tz_convert(IST_ZONE).tz_localize(None)
         mask = (ts_col >= lo) & (ts_col <= hi)
         window = df.loc[mask]
         if window.empty:

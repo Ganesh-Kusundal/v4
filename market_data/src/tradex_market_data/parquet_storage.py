@@ -64,6 +64,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN
+from tradex_domain.timezones import IST_ZONE
 from tradex_domain.value_objects import validate_path_symbol
 
 if TYPE_CHECKING:  # pragma: no cover — import cycle avoidance only
@@ -394,7 +395,9 @@ class ParquetStorage:
                         existing = existing_table.to_pandas()
                         existing["timestamp"] = pd.to_datetime(existing["timestamp"])
                         if getattr(existing["timestamp"].dt, "tz", None) is not None:
-                            existing["timestamp"] = existing["timestamp"].dt.tz_localize(None)
+                            existing["timestamp"] = (
+                                existing["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
+                            )
                         key_cols = ["symbol", "timeframe", "timestamp"]
                         existing = existing[
                             ~existing.set_index(key_cols).index.isin(
@@ -454,7 +457,9 @@ class ParquetStorage:
                 existing = existing_table.to_pandas()
                 existing["timestamp"] = pd.to_datetime(existing["timestamp"])
                 if getattr(existing["timestamp"].dt, "tz", None) is not None:
-                    existing["timestamp"] = existing["timestamp"].dt.tz_localize(None)
+                    existing["timestamp"] = (
+                        existing["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
+                    )
                 # Same dedup semantics as upsert: new data replaces old for
                 # matching (symbol, timeframe, timestamp) keys.
                 key_cols = ["symbol", "timeframe", "timestamp"]
@@ -487,9 +492,11 @@ class ParquetStorage:
         for symbol in df["symbol"].unique():
             validate_path_symbol(symbol)
         df["timestamp"] = pd.to_datetime(df["timestamp"])
-        # ponytail: strip tz — storage contract is tz-naive wall time
+        # Storage contract is tz-naive IST wall time: CONVERT aware stamps
+        # to IST first — stripping alone would store 04:00 for a 04:00Z bar
+        # whose IST wall clock is 09:30 (a silent 5h30m corruption).
         if getattr(df["timestamp"].dt, "tz", None) is not None:
-            df["timestamp"] = df["timestamp"].dt.tz_localize(None)
+            df["timestamp"] = df["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
         for col in ("open", "high", "low", "close", "volume"):
             df[col] = pd.to_numeric(df[col], errors="coerce")
         df["volume"] = df["volume"].fillna(0).astype("int64")
@@ -557,11 +564,12 @@ class ParquetStorage:
 
         start_ts = pd.Timestamp(start) if start is not None else None
         end_ts = pd.Timestamp(end) if end is not None else None
-        # ponytail: normalize tz-aware inputs to naive
+        # Convert tz-aware bounds to naive IST (never strip: 04:30Z is
+        # 10:00 IST, and stripping would truncate the window by 5h30m).
         if start_ts is not None and start_ts.tzinfo is not None:
-            start_ts = start_ts.tz_localize(None)
+            start_ts = start_ts.tz_convert(IST_ZONE).tz_localize(None)
         if end_ts is not None and end_ts.tzinfo is not None:
-            end_ts = end_ts.tz_localize(None)
+            end_ts = end_ts.tz_convert(IST_ZONE).tz_localize(None)
 
         hive_paths = self._resolve_partitions(symbols, start_ts, end_ts)
         if not hive_paths:
@@ -589,7 +597,7 @@ class ParquetStorage:
         result = pd.concat(tables, ignore_index=True)
         result["timestamp"] = pd.to_datetime(result["timestamp"])
         if getattr(result["timestamp"].dt, "tz", None) is not None:
-            result["timestamp"] = result["timestamp"].dt.tz_localize(None)
+            result["timestamp"] = result["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
         if start_ts is not None:
             result = result[result["timestamp"] >= start_ts]
         if end_ts is not None:
@@ -736,12 +744,12 @@ class ParquetStorage:
             if start is not None:
                 ts_val = pd.Timestamp(start)
                 if ts_val.tzinfo is not None:
-                    ts_val = ts_val.tz_localize(None)
+                    ts_val = ts_val.tz_convert(IST_ZONE).tz_localize(None)
                 parts.append(f"timestamp >= TIMESTAMP '{ts_val.strftime('%Y-%m-%d %H:%M:%S')}'")
             if end is not None:
                 ts_val = pd.Timestamp(end)
                 if ts_val.tzinfo is not None:
-                    ts_val = ts_val.tz_localize(None)
+                    ts_val = ts_val.tz_convert(IST_ZONE).tz_localize(None)
                 parts.append(f"timestamp <= TIMESTAMP '{ts_val.strftime('%Y-%m-%d %H:%M:%S')}'")
             where = " WHERE " + " AND ".join(parts)
         con.execute(
