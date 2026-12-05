@@ -690,10 +690,13 @@ def test_a_shipped_strategy_that_declares_a_stop_is_sized_by_that_stop() -> None
 
     assert decision.source == "stop_distance"
     assert decision.risk_per_lot == risk_per_lot
+    # Whole lots, not whole shares: floor the lot count, then multiply by 10.
+    # (66.6 lots is 660 units — 666 was the pre-fix whole-share floor.)
     assert decision.quantity == Quantity(
-        (RISK_FRACTION * EQUITY_RS / risk_per_lot * Decimal("10")).to_integral_value(
+        (RISK_FRACTION * EQUITY_RS / risk_per_lot).to_integral_value(
             rounding="ROUND_FLOOR"
         )
+        * Decimal("10")
     )
     # and the order the engine builds carries both halves of that decision
     bus = ReactiveBus()
