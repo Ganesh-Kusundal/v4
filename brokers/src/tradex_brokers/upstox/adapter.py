@@ -17,7 +17,13 @@ from typing import Any, cast
 
 from tradex_domain.capabilities import require_capability
 from tradex_domain.enums import OrderSide, ProductType, Timeframe
-from tradex_domain.errors import BrokerUnavailableError, CapabilityNotSupportedError
+from tradex_domain.errors import (
+    BrokerUnavailableError,
+    BudgetExhaustedError,
+    CapabilityNotSupportedError,
+    ConnectionTimeoutError,
+    RateLimitError,
+)
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import OHLC, HistoricalSeries
 from tradex_domain.options import OptionChain
@@ -172,7 +178,12 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             )
         try:
             return self._require().get_option_chain(underlying, expiry)
-        except Exception as exc:  # noqa: BLE001 — fall back, never mask silently
+        except (
+            BrokerUnavailableError,
+            ConnectionTimeoutError,
+            RateLimitError,
+            BudgetExhaustedError,
+        ) as exc:  # transport only — never mask auth failures (Dhan parity)
             if allow_master_fallback and from_master.expiries():
                 log.warning(
                     "upstox REST option chain failed (%s); serving master chain", exc

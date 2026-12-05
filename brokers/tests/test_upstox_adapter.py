@@ -18,8 +18,10 @@ from tradex_domain.enums import (
     TimeInForce,
 )
 from tradex_domain.errors import (
+    AuthenticationError,
     BrokerUnavailableError,
     CapabilityNotSupportedError,
+    ConnectionTimeoutError,
     OrderRejectedError,
 )
 from tradex_domain.execution import (
@@ -438,6 +440,53 @@ class TestMarketDataDelegation:
 
         assert result is expected
         transport.get_option_chain.assert_called_once_with(tcs, "2026-11-26")
+
+    def _broker_with_tcs_master_chain(self):
+        """Connected broker whose loaded master carries a TCS 2026-11-26 chain.
+
+        The master rows matter: the fallback only masks a REST failure when
+        the master chain has expiries to serve, so an empty master would
+        make the masking regression undetectable.
+        """
+        broker, transport = _make_broker()
+        tcs = Equity.of("NSE", "TCS")
+        rows = [
+            {
+                "symbol": "TCS 2500 CE 26 NOV 26", "exchange": "NFO",
+                "key": "NFO_OPT|12345", "asset_class": "OPTION",
+                "instrument_type": "CE", "right": "CE", "expiry": "2026-11-26",
+                "strike": 2500.0, "underlying": "TCS",
+            },
+            {
+                "symbol": "TCS 2500 PE 26 NOV 26", "exchange": "NFO",
+                "key": "NFO_OPT|12346", "asset_class": "OPTION",
+                "instrument_type": "PE", "right": "PE", "expiry": "2026-11-26",
+                "strike": 2500.0, "underlying": "TCS",
+            },
+        ]
+        broker.load_instruments(rows)
+        return broker, transport, tcs
+
+    def test_get_option_chain_auth_failure_not_masked_by_master_fallback(self):
+        """An auth failure on the REST chain propagates — never the stale master.
+
+        Dhan parity (dhan/adapter.py): the fallback catches only
+        transport/local refusals. A bare ``except Exception`` here served the
+        master chain on a bad/expired token, hiding the auth problem behind
+        stale strikes with no OI/Greeks.
+        """
+        broker, transport, tcs = self._broker_with_tcs_master_chain()
+        transport.get_option_chain.side_effect = AuthenticationError("token expired")
+        with pytest.raises(AuthenticationError):
+            broker.get_option_chain(tcs, expiry="2026-11-26")
+
+    def test_get_option_chain_transport_failure_falls_back_to_master(self):
+        """Transport-class failures keep the master fallback (Dhan tuple parity)."""
+        broker, transport, tcs = self._broker_with_tcs_master_chain()
+        transport.get_option_chain.side_effect = ConnectionTimeoutError("timed out")
+        chain = broker.get_option_chain(tcs, expiry="2026-11-26")
+        assert len(chain.expiries()) == 1
+        assert len(chain.expiries()[0].pairs) == 1
 
     def test_search(self):
         broker, _ = _make_broker()
