@@ -11,6 +11,9 @@ Non-strict paths skip+log the row; strict paths raise.
 from __future__ import annotations
 
 import pytest
+from tradex_domain import SDKError
+from tradex_domain.capabilities import BrokerCapabilities
+
 import tradex_brokers.common.instrument_loader as loader_mod
 from tradex_brokers.common.base import BaseBroker
 from tradex_brokers.common.instrument_loader import (
@@ -18,8 +21,6 @@ from tradex_brokers.common.instrument_loader import (
     parse_dhan_master,
     parse_upstox_master,
 )
-from tradex_domain import SDKError
-from tradex_domain.capabilities import BrokerCapabilities
 
 CSV_HEADER = (
     "SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SERIES,SEM_TRADING_SYMBOL,"
@@ -55,9 +56,18 @@ def _upstox_rows() -> bytes:
     import json
 
     rows = [
-        {"segment": "NSE_EQ", "trading_symbol": "RELIANCE", "instrument_key": "NSE_EQ|INE002A01018", "exchange": "NSE"},
-        {"segment": "NSE_EQ", "trading_symbol": "", "instrument_key": "NSE_EQ|X", "exchange": "NSE"},
-        {"segment": "NSE_EQ", "trading_symbol": "../EVIL", "instrument_key": "NSE_EQ|Y", "exchange": "NSE"},
+        {
+            "segment": "NSE_EQ", "trading_symbol": "RELIANCE",
+            "instrument_key": "NSE_EQ|INE002A01018", "exchange": "NSE",
+        },
+        {
+            "segment": "NSE_EQ", "trading_symbol": "",
+            "instrument_key": "NSE_EQ|X", "exchange": "NSE",
+        },
+        {
+            "segment": "NSE_EQ", "trading_symbol": "../EVIL",
+            "instrument_key": "NSE_EQ|Y", "exchange": "NSE",
+        },
     ]
     return gzip.compress(json.dumps(rows).encode())
 

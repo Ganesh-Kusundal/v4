@@ -597,7 +597,10 @@ def boot(
             # leaves a connected transport, a stranded writer lockfile,
             # or a subscribed bus.
             session = session_sink[0] if session_sink else None
-            _safe_teardown(session=session, broker=broker, bus=bus, writer_lock=writer_lock, handles=boot_handles)
+            _safe_teardown(
+                session=session, broker=broker, bus=bus,
+                writer_lock=writer_lock, handles=boot_handles,
+            )
             raise
 
     # C3: non-live branch also rolls back. Pass the session (if built) so the
@@ -617,7 +620,10 @@ def boot(
         )
     except BaseException:
         session = session_sink[0] if session_sink else None
-        _safe_teardown(session=session, broker=broker, bus=bus, writer_lock=None, handles=boot_handles)
+        _safe_teardown(
+            session=session, broker=broker, bus=bus, writer_lock=None,
+            handles=boot_handles,
+        )
         raise
 
 

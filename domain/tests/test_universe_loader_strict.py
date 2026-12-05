@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pytest
 from tradex_config.env import _parse_bool, from_env
+
 from tradex_domain.universe import load_universe
 
 _HEADER = "Company Name,Industry,Symbol,Series,ISIN Code\n"

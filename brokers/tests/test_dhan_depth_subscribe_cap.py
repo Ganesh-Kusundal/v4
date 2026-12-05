@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 
-from tradex_brokers.dhan.ws_streams import DhanDepthStreamBackend
 from tradex_domain.instruments import Equity
+
+from tradex_brokers.dhan.ws_streams import DhanDepthStreamBackend
 
 
 class _FakeRegistry:

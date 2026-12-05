@@ -28,7 +28,6 @@ from tradex_config.schema import (
     default_runtime_dir_str,
 )
 
-
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
