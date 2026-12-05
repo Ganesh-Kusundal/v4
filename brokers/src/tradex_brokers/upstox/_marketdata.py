@@ -88,6 +88,42 @@ def _candles_from_rows(
     return candles
 
 
+def _aware_utc(value: datetime) -> datetime:
+    """Normalize a timestamp for window comparison (all comparisons in UTC).
+
+    Aware values (``+05:30`` strings, UTC epoch) convert to UTC; naive values
+    are pinned to UTC, mirroring :func:`parse_timestamp`'s handling of naive
+    wire strings — so a naive bound/candle compares against aware ones
+    instead of raising ``TypeError``.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _clip_to_window(
+    series: HistoricalSeries, start: datetime, end: datetime
+) -> HistoricalSeries:
+    """Drop candles outside ``[start, end]`` (inclusive), keeping the window.
+
+    The intraday endpoint takes no window and the historical endpoint only
+    takes dates, so neither can be trusted to honour intraday bounds: a
+    09:15–10:00 request would otherwise return candles up to the current
+    time — lookahead the caller cannot see from the series window it
+    claims. Clipping here is the one place both paths converge.
+    """
+    lo = _aware_utc(start)
+    hi = _aware_utc(end)
+    candles = [c for c in series.candles if lo <= _aware_utc(c.timestamp) <= hi]
+    return HistoricalSeries(
+        instrument=series.instrument,
+        timeframe=series.timeframe,
+        candles=candles,
+        start=start,
+        end=end,
+    )
+
+
 def _upstox_leg(leg: object) -> dict[str, object] | None:
     """Normalized option-chain leg dict (spec: greeks/IV exposure design)."""
     if not isinstance(leg, dict):
@@ -280,7 +316,11 @@ class MarketDataMixin(Protocol):
         end_ist = to_ist_naive(end) if end.tzinfo is not None else end
         today_ist = to_ist_naive(datetime.now(UTC)).date()
         if start_ist.date() >= today_ist:
-            return self.intraday_candles(instrument, timeframe)
+            # The intraday endpoint serves the whole current day and takes
+            # no window — clip to the requested [start, end].
+            return _clip_to_window(
+                self.intraday_candles(instrument, timeframe), start, end
+            )
         key = provider_key(self._registry, instrument.instrument_id)
         value = timeframe.value if isinstance(timeframe, Timeframe) else str(timeframe)
         unit, interval = _unit_interval(value)
@@ -289,23 +329,29 @@ class MarketDataMixin(Protocol):
             instrument, timeframe, path, "Upstox history", start=start, end=end
         )
         if end_ist.date() < today_ist:
-            return series
+            return _clip_to_window(series, start, end)
         # The historical endpoint excludes the current session; the intraday
         # endpoint is the only source for today. Merge both for a multi-day
         # request that reaches into today (weekly intraday is unsupported).
         try:
             intraday = self.intraday_candles(instrument, timeframe)
         except ValueError:
-            return series
+            return _clip_to_window(series, start, end)
         merged = {candle.timestamp: candle for candle in series.candles}
         merged.update({candle.timestamp: candle for candle in intraday.candles})
         ordered = [merged[stamp] for stamp in sorted(merged)]
-        return HistoricalSeries(
-            instrument=instrument,
-            timeframe=series.timeframe,
-            candles=ordered,
-            start=start,
-            end=end,
+        # The intraday leg is a whole current day — clip the merged series
+        # so today's later candles cannot leak past `end`.
+        return _clip_to_window(
+            HistoricalSeries(
+                instrument=instrument,
+                timeframe=series.timeframe,
+                candles=ordered,
+                start=start,
+                end=end,
+            ),
+            start,
+            end,
         )
 
     def intraday_candles(
