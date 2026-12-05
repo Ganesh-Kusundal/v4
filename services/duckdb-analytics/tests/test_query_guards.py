@@ -147,7 +147,7 @@ class TestTableAllowlistDepth:
 
     def test_quoted_parquet_path_rejected(self, service, lake):
         path = next(lake.rglob("data.parquet"))
-        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
             service.execute(f"SELECT count(*) FROM '{path}'")
 
     def test_quoted_path_inside_subquery_rejected(self, service, lake):
@@ -170,6 +170,99 @@ class TestTableAllowlistDepth:
             "USING (symbol)"
         )
         assert res.rows[0][0] > 0
+
+
+class TestGuardBypassesRound1:
+    """Reviewer-executed bypasses: comma joins, comment gluing, TABLE terms."""
+
+    def test_spaced_comma_join_foreign_table_rejected(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                "SELECT count(*) FROM ohlcv , information_schema.tables"
+            )
+
+    def test_spaced_comma_join_quoted_path_rejected(self, service, lake):
+        path = next(lake.rglob("data.parquet"))
+        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+            service.execute(f"SELECT count(*) FROM ohlcv , '{path}'")
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT * FROM/**/pg_tables",
+        "SELECT count(*) FROM ohlcv JOIN/**/pg_tables ON true",
+    ])
+    def test_comment_glued_from_join_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT count(*) FROM ( /*x*/ SELECT * FROM information_schema.tables) t",
+        "( /*x*/ SELECT * FROM information_schema.tables)",
+    ])
+    def test_comment_first_paren_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT * FROM pg_tables /* WITH pg_tables AS (SELECT 1 AS x) */",
+        "SELECT * FROM pg_tables /* , pg_tables AS (SELECT 1 AS x) */",
+    ])
+    def test_fake_cte_in_comment_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT count(*) FROM (TABLE information_schema.tables) t",
+        "SELECT count(*) FROM ohlcv WHERE EXISTS (TABLE information_schema.tables)",
+    ])
+    def test_table_term_foreign_table_rejected(self, service, sql):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(sql)
+
+    def test_extract_from_allowed(self, service):
+        res = service.execute("SELECT EXTRACT(year FROM ts) AS y FROM ohlcv LIMIT 1")
+        assert res.rows[0][0] == 2026
+
+    def test_subquery_over_allowed_table_allowed(self, service):
+        res = service.execute("SELECT count(*) FROM (SELECT * FROM ohlcv) t")
+        assert res.rows[0][0] > 0
+
+    def test_spaced_comma_join_allowlisted_allowed(self, service):
+        res = service.execute("SELECT count(*) FROM ohlcv , ohlcv_raw")
+        assert res.rows[0][0] > 0
+
+    def test_apostrophe_in_line_comment_does_not_hide_comma_join(self, service):
+        with pytest.raises(QueryNotAllowedError, match="allowlist"):
+            service.execute(
+                "SELECT count(*) FROM ohlcv -- don't\n, pg_tables WHERE symbol='TCS'"
+            )
+
+    def test_apostrophe_in_line_comment_legit_query_allowed(self, service):
+        res = service.execute(
+            "SELECT count(*) AS n FROM ohlcv -- don't drop anything\n"
+            "WHERE symbol='TCS'"
+        )
+        assert res.rows[0][0] > 0
+
+    def test_table_term_allowlisted_allowed(self, service):
+        res = service.execute("SELECT count(*) FROM (TABLE ohlcv) t")
+        assert res.rows[0][0] > 0
+
+
+class TestPatternsDateInjection:
+    def test_quote_bearing_end_rejected(self, service):
+        from duck_analytics.patterns import load_daily_closes
+
+        with pytest.raises(ValueError):
+            load_daily_closes(
+                service, end="2026-08-05' OR '1'='1", min_history=1
+            )
+
+    def test_legit_end_still_bounds(self, service):
+        from duck_analytics.patterns import load_daily_closes
+
+        df, dates = load_daily_closes(service, end="2026-08-05", min_history=1)
+        assert dates == ["2026-08-05"]
+        assert sorted(df["symbol"].unique()) == ["RELIANCE", "TCS"]
 
 
 class TestCountTimeout:

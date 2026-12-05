@@ -40,9 +40,18 @@ _FILE_READ_PATTERNS = (
     "SNIFF_CSV", "GLOB(", "_SCAN(",
 )
 
-# Single-quoted literal (doubled quotes are escapes) — stripped before the
-# keyword scan so values are never mistaken for statements.
-_LITERAL_RE = re.compile(r"'(?:[^']|'')*'")
+# Keywords that end a FROM/JOIN table list at the current query level: a
+# comma after one of these separates expressions, not table references.
+_CLAUSE_ENDERS = frozenset({
+    "WHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "WINDOW",
+    "UNION", "EXCEPT", "INTERSECT", "OFFSET", "FETCH",
+})
+
+# Previous significant token marking ``TABLE <name>`` as a query term (the
+# ``SELECT * FROM <name>`` shorthand) rather than an ordinary identifier.
+_TABLE_TERM_PREVIOUS = frozenset({
+    "", "(", "EXISTS", "UNION", "EXCEPT", "INTERSECT", "ALL",
+})
 
 
 class QueryNotAllowedError(ValueError):
@@ -68,8 +77,49 @@ def _first_keyword(sql: str) -> str:
     return stripped.split(None, 1)[0].upper() if stripped else ""
 
 
-def _strip_literals(sql: str) -> str:
-    return _LITERAL_RE.sub("''", sql)
+def _guard_code(sql: str) -> str:
+    """Guard-only view of *sql*: literals blanked, comments removed.
+
+    Single left-to-right scan handling whichever construct starts first:
+    a single-quoted literal (doubled ``''`` are escapes) becomes the
+    placeholder ``''``; a ``/* ... */`` comment (non-nested; unterminated
+    runs to end) or ``--`` comment to end-of-line becomes one space. One
+    pass matters: two sequential passes let an apostrophe inside a
+    comment (``-- don't``) open a phantom literal that swallows the code
+    up to the next quote — exactly where a hidden table reference could
+    sit — and let a ``--`` inside a block comment eat the rest of the
+    line. Every guard scan (first keyword, forbidden words, CTE
+    extraction, paren context, tokenizer) runs on this text, so comments
+    can neither glue tokens together (``FROM/**/pg_tables``), hide a
+    query context (``( /*x*/ SELECT ...``), nor smuggle a fake CTE name
+    past the allowlist. The original SQL is what executes.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(sql):
+        if sql[i] == "'":
+            i += 1
+            while i < len(sql):
+                if sql[i] != "'":
+                    i += 1
+                elif sql[i + 1 : i + 2] == "'":  # doubled quote = escape
+                    i += 2
+                else:
+                    i += 1
+                    break
+            out.append("''")
+        elif sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            out.append(" ")
+            i = len(sql) if end < 0 else end + 2
+        elif sql.startswith("--", i):
+            end = sql.find("\n", i + 2)
+            out.append(" ")
+            i = len(sql) if end < 0 else end
+        else:
+            out.append(sql[i])
+            i += 1
+    return "".join(out)
 
 
 def _next_significant(tokens: list[str], i: int) -> str:
@@ -82,7 +132,7 @@ def _next_significant(tokens: list[str], i: int) -> str:
 
 
 def _contains_forbidden(sql: str) -> str | None:
-    code = _strip_literals(sql).upper()
+    code = _guard_code(sql).upper()
     tokens = code.replace("(", " ").replace(")", " ").replace(";", " ").split()
     for word in _FORBIDDEN:
         if any(tok == word or tok.startswith(word + "(") for tok in tokens):
@@ -104,12 +154,13 @@ class QueryService:
     # ------------------------------------------------------------------ guard
 
     def _validate(self, sql: str) -> None:
-        first = _first_keyword(sql)
+        code = _guard_code(sql)
+        first = _first_keyword(code)
         if first not in ("SELECT", "WITH"):
             raise QueryNotAllowedError(
                 f"only SELECT/WITH queries are allowed (got {first!r})"
             )
-        body = sql.strip().rstrip(";")
+        body = code.strip().rstrip(";")
         if ";" in body:
             # Allow one trailing semicolon only.
             raise QueryNotAllowedError("multiple statements are not allowed")
@@ -117,7 +168,7 @@ class QueryService:
         if forbidden is not None:
             raise QueryNotAllowedError(f"forbidden keyword: {forbidden}")
         # Deny arbitrary file-read functions (Phase 0 security).
-        code_upper = _strip_literals(sql).upper()
+        code_upper = code.upper()
         for pattern in _FILE_READ_PATTERNS:
             if pattern in code_upper:
                 raise QueryNotAllowedError(
@@ -134,11 +185,19 @@ class QueryService:
         inside a non-query parenthesised expression (``EXTRACT(x FROM y)``,
         ``TRIM(... FROM ...)``) is not a table source and is ignored: a
         paren group counts as a query context when its first token is
-        SELECT or WITH. Quoted-string table references (``FROM '<file>'``)
-        are rejected explicitly — after literal stripping they appear as
-        the placeholder token ``''``.
+        SELECT, WITH or TABLE. Quoted-string table references
+        (``FROM '<file>'``) are rejected explicitly — after literal
+        stripping they appear as the placeholder token ``''``.
+
+        Commas are tokens too: a comma in a FROM/JOIN table list at the
+        current query level (``FROM ohlcv , pg_tables``) re-arms table
+        expectation, so the next reference is validated like any other.
+        Commas in a select list, a clause after WHERE/GROUP BY/..., or
+        inside a nested paren are not table separators. A ``TABLE <name>``
+        query term (``(TABLE t)``, ``EXISTS (TABLE t)``, a UNION branch)
+        is validated the same way, since it carries no FROM/JOIN keyword.
         """
-        code = _strip_literals(sql).upper()
+        code = _guard_code(sql).upper()
         # Collect CTE names so FROM <cte_alias> is not rejected.
         cte_names: set[str] = set()
         for m in re.finditer(r"\bWITH\b(?:\s+RECURSIVE)?\s+(\w+)(?:\s*\([^)]*\))?\s+AS\s*\(", code):
@@ -147,47 +206,80 @@ class QueryService:
         for m in re.finditer(r",\s*(\w+)\s+AS\s*\(", code):
             cte_names.add(m.group(1))
 
-        tokens = re.split(r"([\s()]+)", code)  # keep parens; split on whitespace
+        # Individual tokens: parens and commas are their own tokens, so
+        # spaced and attached forms (``ohlcv , t``, ``ohlcv,t``) alike
+        # surface the comma instead of gluing it to a neighbour.
+        tokens = re.findall(r"\(|\)|,|[^\s(),]+", code)
         expect_table = False
-        # Stack over open parens: True = query context (SELECT/WITH ...).
+        prev_tok = ""
+        # Stacks over open parens. paren_is_query: True = query context
+        # (SELECT/WITH/TABLE ...). table_active: whether the current level
+        # is inside a FROM/JOIN table list (a comma there re-arms
+        # expect_table). Index 0 is the top level; "(" pushes a level
+        # whose table_active starts False and ")" pops it, restoring the
+        # enclosing level's state (``FROM (SELECT ...) t , other``).
         paren_is_query: list[bool] = []
-        for i, raw in enumerate(tokens):
-            tok = raw.strip()
-            if not tok:
-                continue
+        table_active: list[bool] = [False]
+        for i, tok in enumerate(tokens):
             if tok == "(":
                 paren_is_query.append(
-                    _next_significant(tokens, i) in ("SELECT", "WITH")
+                    _next_significant(tokens, i) in ("SELECT", "WITH", "TABLE")
                 )
+                table_active.append(False)
                 # Parenthesised table source (subquery): the FROM/JOIN
                 # targets inside are validated as tokens arrive; the alias
                 # after the matching ")" is an ordinary ignored token.
                 expect_table = False
+                prev_tok = tok
                 continue
             if tok == ")":
                 if paren_is_query:
                     paren_is_query.pop()
+                if len(table_active) > 1:
+                    table_active.pop()
+                expect_table = False
+                prev_tok = tok
+                continue
+            if tok == ",":
+                if table_active[-1]:
+                    expect_table = True
+                prev_tok = tok
                 continue
             if tok in ("FROM", "JOIN"):
                 if not paren_is_query or paren_is_query[-1]:
                     expect_table = True
+                    table_active[-1] = True
+                prev_tok = tok
+                continue
+            if tok in _CLAUSE_ENDERS and not expect_table:
+                table_active[-1] = False
+                prev_tok = tok
+                continue
+            if (
+                tok == "TABLE"
+                and not expect_table
+                and prev_tok in _TABLE_TERM_PREVIOUS
+            ):
+                expect_table = True
+                prev_tok = tok
                 continue
             if expect_table:
                 expect_table = False
                 if tok == "AS":
-                    continue  # skip alias keyword + next token is alias name
+                    # skip alias keyword + next token is alias name
+                    prev_tok = tok
+                    continue
                 if tok == "''":
                     raise QueryNotAllowedError(
                         "quoted-string table references are not allowed "
                         f"(table allowlist: {_ALLOWED_TABLES})"
                     )
                 table = tok.split(".")[-1] if "." in tok else tok
-                if table in cte_names:
-                    continue
-                if table.lower() not in _ALLOWED_TABLES:
+                if table not in cte_names and table.lower() not in _ALLOWED_TABLES:
                     raise QueryNotAllowedError(
                         f"table {table!r} not in allowlist {_ALLOWED_TABLES}"
                     )
+            prev_tok = tok
 
     def _apply_limit(self, sql: str, limit: int) -> tuple[str, bool]:
         """Wrap SQL so the service cap cannot be bypassed by caller SQL."""
