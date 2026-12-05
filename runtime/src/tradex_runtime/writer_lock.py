@@ -157,9 +157,25 @@ class SingleWriterLock:
                 ) from None
 
             # We hold the claim on this inode; every other contender now
-            # sees it locked and refuses. The recorded pid is read through
-            # our own fd, so it is the pid of *this* inode even if the path
-            # was replaced a moment ago.
+            # sees it locked and refuses. But the path may no longer point
+            # at this inode: the previous holder's release unlinks first
+            # and unlocks second, so flock can succeed on an inode that
+            # has just been unlinked while a fresh inode was created at
+            # the path behind us. Claiming the unlinked inode would let a
+            # second process claim the path inode and trade the same
+            # account (Task 20 item 2). Verify the path still names the
+            # inode we locked; if not, drop it (finally closes the fd)
+            # and let acquire() retry against the path's current inode.
+            try:
+                path_ino = self._path.stat().st_ino
+            except OSError:
+                return None
+            if path_ino != os.fstat(fd).st_ino:
+                return None
+
+            # The recorded pid is read through our own fd, so it is the
+            # pid of *this* inode even if the path was replaced a moment
+            # ago.
             holder = self._read_pid_from_fd(fd)
             if holder is not None and self._pid_alive(holder):
                 # Lock written by an older build that never flocked, or a

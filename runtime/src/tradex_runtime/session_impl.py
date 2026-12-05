@@ -252,16 +252,13 @@ class TradingSession:
             return  # already stopped
         self._run_stop_hooks(self._before_stop_hooks, "before")
         try:
-            # Release the single-writer lock (live mode only) regardless of
-            # whether the session reached READY. Boot acquires the lock before
-            # session.start(); if boot fails partway (e.g. critical drift) the
-            # session stays NEW but the lock must still be released.
-            if self._writer_lock is not None:
-                try:
-                    self._writer_lock.release()  # type: ignore[attr-defined]
-                except Exception:  # pragma: no cover – defensive teardown
-                    log.warning("writer lock release failed", exc_info=True)
-                self._writer_lock = None
+            # The single-writer lock is released LAST (in the ``finally``
+            # below, after broker close): releasing it here, before the
+            # feed/engine/broker teardown, let a second process acquire
+            # the lock and trade the same account while this session was
+            # still connected (Task 20 item 2). It still releases for a
+            # NEW-state session (failed boot) — the finally runs either
+            # way, after the full teardown path below has run.
             if self._state == SessionState.NEW:
                 # Partially built sessions (failed boot) still own feed/monitor/
                 # broker resources wired before start(); fall through to the
@@ -342,9 +339,22 @@ class TradingSession:
             self._run_stop_hooks(self._after_stop_hooks, "after")
             self._before_stop_hooks.clear()
             self._after_stop_hooks.clear()
-            # Last, so ``after`` hooks that publish (the bar-aggregator flush)
-            # still have a live bus. Nothing else may subscribe after this.
-            self._bus.dispose()
+            try:
+                # So ``after`` hooks that publish (the bar-aggregator flush)
+                # still have a live bus. Nothing else may subscribe after this.
+                self._bus.dispose()
+            finally:
+                # Release the single-writer lock (live only) LAST: the
+                # broker/feed/engine teardown above has completed, so no
+                # second process can trade the account through a still-open
+                # connection of ours. In the inner finally so a dispose
+                # failure cannot strand the lock.
+                if self._writer_lock is not None:
+                    try:
+                        self._writer_lock.release()  # type: ignore[attr-defined]
+                    except Exception:  # pragma: no cover – defensive teardown
+                        log.warning("writer lock release failed", exc_info=True)
+                    self._writer_lock = None
 
     def _run_stop_hooks(self, hooks: list[Callable[[], None]], phase: str) -> None:
         for hook in hooks:
