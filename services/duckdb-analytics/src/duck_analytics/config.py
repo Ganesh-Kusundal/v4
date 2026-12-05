@@ -7,6 +7,7 @@ same files; it never writes them.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,12 +15,26 @@ MARKET_OPEN = "09:15:00"
 MARKET_CLOSE = "15:30:00"
 
 
+def _default_base_path() -> Path:
+    """``$TRADEX_DATALAKE_ROOT/ohlcv`` when set, else cwd-relative fallback.
+
+    Resolved at construction (not import) so the env override other consumers
+    honour (``tradex_market_data.paths``) applies however the process started,
+    instead of a literal that only works from the repo root (F14).
+    """
+    root = os.environ.get("TRADEX_DATALAKE_ROOT")
+    if root:
+        return Path(root) / "ohlcv"
+    return Path("data/ohlcv")
+
+
 @dataclass(frozen=True, slots=True)
 class AnalyticsConfig:
     """Paths + guardrails for the analytics connection."""
 
     #: Repo-root-relative or absolute path to the ``ohlcv`` hive root.
-    base_path: Path = field(default_factory=lambda: Path("data/ohlcv"))
+    #: Defaults to ``$TRADEX_DATALAKE_ROOT/ohlcv`` when set (F14).
+    base_path: Path = field(default_factory=_default_base_path)
     #: DuckDB memory cap — a runaway cross join must not starve the host.
     memory_limit: str = "4GB"
     #: DuckDB thread cap.
