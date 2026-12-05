@@ -3,7 +3,8 @@
 A strategy declaring ``instruments`` receives only that instrument's
 events; a strategy declaring none receives everything (wildcard).
 The routing guard must not disturb engine bookkeeping: ``_bar_count``
-and ``_flush_pending`` run for every strategy handler exactly as before.
+and ``_flush_pending`` run once per published candle (first sight),
+not once per strategy handler.
 """
 
 from __future__ import annotations
@@ -142,14 +143,20 @@ def test_candle_reaches_universal_strategy() -> None:
     assert len(universal.bars) == 2
 
 
-def test_bar_count_still_increments_for_all_handlers() -> None:
-    """The guard is after bookkeeping: every strategy handler increments
-    _bar_count, so with 2 strategies one candle increments it twice."""
+def test_bar_count_increments_once_per_candle_not_per_handler() -> None:
+    """Bookkeeping runs on first sight of a candle: with 2 strategies one
+    RELIANCE candle increments _bar_count once (and RELIANCE's per-instrument
+    count once), however many handlers it is delivered to. Counting per
+    handler is finding 6 — it let later handlers flush an order deferred
+    earlier in the same dispatch."""
     s1 = _RecordingStrategy("s1", [_eq("RELIANCE").instrument_id])
     s2 = _RecordingStrategy("s2", [_eq("TCS").instrument_id])
     engine = _engine([s1, s2])
     engine._bus.publish(_candle("RELIANCE"))
-    assert engine._bar_count == 2
+    assert engine._bar_count == 1
+    assert (
+        engine._bar_count_by_instrument[_eq("RELIANCE").instrument_id] == 1
+    )
 
 
 def test_quote_reaches_only_bound_strategy() -> None:

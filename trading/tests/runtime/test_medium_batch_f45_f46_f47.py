@@ -185,11 +185,15 @@ def test_order_failures_are_attributed_to_the_strategy() -> None:
     bus = ReactiveBus()
     engine = ReactiveStrategyEngine(bus, submit=_refuse)
     failing = _SignalsOnce("failing")
-    other = _SignalsOnce("other")
+    other = _Quiet("other")
     engine.register(failing)
     engine.register(other)
 
+    # next_open defers: the bar-1 signal reaches submit() on bar 2 (finding
+    # 6 — a single publish used to flush it during bar 1 via the second
+    # handler, which is the look-ahead this test must not rely on).
     bus.publish(_candle(1))
+    bus.publish(_candle(2))
 
     assert engine.order_stats("failing")["order_failures"] >= 1
     assert engine.order_stats("other")["order_failures"] == 0, (
@@ -232,6 +236,23 @@ def test_a_clean_strategy_reports_zero() -> None:
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+class _Quiet:
+    """Registered but never signals — the attribution control strategy."""
+
+    def __init__(self, strategy_id: str = "quiet") -> None:
+        self.strategy_id = strategy_id
+        self.version = "1.0.0"
+
+    def on_bar(self, ctx: Any, candle: Any) -> None:
+        return None
+
+    def on_quote(self, ctx: Any, quote: Any) -> None:
+        return None
+
+    def on_fill(self, ctx: Any, fill: Any) -> None:
+        return None
 
 
 class _SignalsOnce:

@@ -177,6 +177,21 @@ class ReactiveStrategyEngine:
         # alive so resume() re-attaches without re-registering.
         self._gated: set[str] = set()
         self._bar_count = 0
+        # Per-instrument bar counts (finding 6). ``_bar_count`` above is the
+        # engine-global count (StrategyContext.bar_count and the pending
+        # max-age sweep read it; single-strategy semantics are unchanged).
+        # A deferred order's ``release_at_bar`` is counted in bars of its OWN
+        # instrument, so neither a second handler for the same candle nor
+        # bars of other instruments can advance it. ``_last_candle_key``
+        # holds, per instrument, the candle object last booked: bus delivery
+        # is synchronous and hands the SAME published object to every
+        # strategy wrapper, so only the first sight of that object
+        # books/flushes. (Identity, not timestamp: distinct candle objects
+        # sharing a timestamp are established as distinct bars — e.g. the
+        # chained-candle construction in the order contracts — and Candle
+        # is frozen, so republishing one object is republishing one bar.)
+        self._bar_count_by_instrument: dict[InstrumentId, int] = {}
+        self._last_candle_key_by_instrument: dict[InstrumentId, Any] = {}
         # Per-signal nonce for deterministic correlation ids (seeded per
         # engine instance, so ids are stable within a replay run).
         self._signal_seq = 0
@@ -288,26 +303,51 @@ class ReactiveStrategyEngine:
         digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
         return CorrelationId(value=f"strat-{digest}")
 
+    def _first_sight_of_candle(self, candle: Any, inst_id: Any) -> bool:
+        """Whether *candle* still needs its once-per-bar bookkeeping.
+
+        Every registered strategy's wrapper receives the same published
+        candle object; only the first sight of that object books the bar.
+        A second sight is another handler for the same bar, not another
+        bar — counting it (the old behaviour) let handler N+1 flush what
+        handler 1 had just deferred, against the signal bar's own open.
+        Candles with no instrument (test fakes) cannot be keyed per
+        instrument and always count, as they did before.
+        """
+        if inst_id is None:
+            return True
+        if self._last_candle_key_by_instrument.get(inst_id) is candle:
+            return False
+        self._last_candle_key_by_instrument[inst_id] = candle
+        return True
+
     def _wrap_on_bar(self, strategy: Any) -> Any:
         """Wrap strategy.on_bar to inject context and bridge Signal→Order."""
         def handler(candle: Any) -> Any:
             if strategy.strategy_id in self._gated:
                 return None
-            # Increment first so ``deferred_at_bar`` (set when a signal is
-            # deferred) and the max-age sweep (which computes
-            # ``_bar_count - deferred_at_bar``) share a consistent index
-            # of the bar being processed. A deferred signal from bar N
-            # thus ages 1 on bar N+1, 2 on bar N+2, ...
-            self._bar_count += 1
-            if self._fill_reference == "next_open":
-                # Fill prior deferred orders at THIS bar's open, then let the
-                # strategy evaluate the bar (its own signal waits for the next).
-                self._flush_pending(candle)
+            inst_id = event_instrument_id(candle)
+            if self._first_sight_of_candle(candle, inst_id):
+                # Increment first so ``deferred_at_bar`` (set when a signal is
+                # deferred) and the max-age sweep (which computes
+                # ``_bar_count - deferred_at_bar``) share a consistent index
+                # of the bar being processed. A deferred signal from bar N
+                # thus ages 1 on bar N+1, 2 on bar N+2, ... Both counters
+                # advance here, once per candle — never per handler.
+                self._bar_count += 1
+                if inst_id is not None:
+                    self._bar_count_by_instrument[inst_id] = (
+                        self._bar_count_by_instrument.get(inst_id, 0) + 1
+                    )
+                if self._fill_reference == "next_open":
+                    # Fill prior deferred orders at THIS bar's open, then let the
+                    # strategy evaluate the bar (its own signal waits for the next).
+                    self._flush_pending(candle)
             # Routing guard (Phase 1): skip the strategy call for
             # instruments it is not subscribed to. Placed AFTER the
             # bookkeeping above so _bar_count and _flush_pending evolve
-            # exactly as before — only the strategy evaluation is skipped.
-            inst_id = event_instrument_id(candle)
+            # once per candle regardless of routing — only the strategy
+            # evaluation is skipped.
             if inst_id is not None and not self._router.delivers(
                 strategy.strategy_id, Candle, inst_id
             ):
@@ -406,9 +446,13 @@ class ReactiveStrategyEngine:
         pending_for_inst = self._pending.pop(inst_id, None)
         if pending_for_inst:
             # Split by release bar: orders not yet due (latency) stay queued for
-            # a later bar; due orders fill at THIS candle's open.
-            due = [p for p in pending_for_inst if p.get("release_at_bar", 0) <= self._bar_count]
-            waiting = [p for p in pending_for_inst if p.get("release_at_bar", 0) > self._bar_count]
+            # a later bar; due orders fill at THIS candle's open. Release bars
+            # are counted in this instrument's bars (see __init__), so compare
+            # against its counter — the global _bar_count would let other
+            # instruments' bars (or extra handlers) release the order early.
+            inst_bar_count = self._bar_count_by_instrument.get(inst_id, 0)
+            due = [p for p in pending_for_inst if p.get("release_at_bar", 0) <= inst_bar_count]
+            waiting = [p for p in pending_for_inst if p.get("release_at_bar", 0) > inst_bar_count]
             if waiting:
                 self._pending[inst_id] = waiting
             open_price = Price(value=Decimal(str(candle.ohlc.open.value)))
@@ -624,10 +668,20 @@ class ReactiveStrategyEngine:
                 "signal": result,
                 "quantity": provisional,
                 "correlation_id": correlation_id,
+                # Global bar index, for the max-age sweep only (its semantics
+                # are bars processed engine-wide, unchanged).
                 "deferred_at_bar": self._bar_count,
-                # The bar this order becomes eligible to fill at: the next bar
-                # (normal next_open) plus any configured latency.
-                "release_at_bar": self._bar_count + 1 + self._fill_delay_bars,
+                # The bar this order becomes eligible to fill at, counted in
+                # bars of the SIGNAL's instrument: the next such bar (normal
+                # next_open) plus any configured latency. Counting in the
+                # signal instrument's bars — not the global count, and never
+                # per handler — is what stops other instruments' bars or
+                # sibling strategies' wrappers from releasing it early.
+                "release_at_bar": (
+                    self._bar_count_by_instrument.get(inst_id, 0)
+                    + 1
+                    + self._fill_delay_bars
+                ),
             })
             # The deferred leg mints its CorrelationId here too, so the chain
             # point is emitted on this path as well — ``next_open`` is the
@@ -771,6 +825,10 @@ class ReactiveStrategyEngine:
         self._gated.discard(strategy_id)
         self._router.unsubscribe(strategy_id)
         self._dispose_strategy(strategy_id)
+        if not self._strategies:
+            # No handler remains that could book a candle; the next
+            # registration must see the next candle as a first sight.
+            self._last_candle_key_by_instrument.clear()
 
     def _dispose_strategy(self, strategy_id: str) -> None:
         """Dispose *only* this strategy's subscriptions (others untouched)."""
@@ -789,6 +847,8 @@ class ReactiveStrategyEngine:
         self._gated.clear()
         self._strategies.clear()
         self._pending.clear()
+        # A candle republished to a re-registered engine is a new sighting.
+        self._last_candle_key_by_instrument.clear()
 
     # ------------------------------------------------------------------
     # Per-strategy lifecycle control (AC-8)
