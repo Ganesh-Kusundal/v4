@@ -373,7 +373,11 @@ class ParquetStorage:
             for (year, month), grp in sub.groupby(
                 [sub["timestamp"].dt.year, sub["timestamp"].dt.month]
             ):
-                partition_dir = (
+                # Resolved-path assertion on the WRITE path too: the symbol
+                # is validated in _prepare_frame, but a planted symlink at
+                # any partition segment must not redirect the write (or the
+                # mkdir below) outside the lake.
+                partition_dir = self._assert_inside_root(
                     self._ohlcv_root
                     / f"symbol={symbol}"
                     / f"year={year}"
@@ -673,7 +677,9 @@ class ParquetStorage:
                 if sym_dir.exists():
                     hive_paths.extend(p for p in sym_dir.rglob("month=*") if p.is_dir())
         else:
-            hive_paths = list(self._ohlcv_root.rglob("month=*"))
+            hive_paths = [
+                self._assert_inside_root(p) for p in self._ohlcv_root.rglob("month=*")
+            ]
         return hive_paths
 
     # ------------------------------------------------------------------ metadata

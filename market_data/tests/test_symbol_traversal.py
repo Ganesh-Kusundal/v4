@@ -72,6 +72,42 @@ def test_parquet_upsert_still_accepts_ampersand_and_dash_symbols(tmp_path: Path)
 
 
 # ---------------------------------------------------------------------------
+# Symlink escape: a valid symbol whose partition dir is a planted symlink
+# pointing outside the lake. The validator cannot see this (the name is
+# clean) — the resolved-path assertion must catch it on write and read.
+# ---------------------------------------------------------------------------
+
+
+def test_parquet_upsert_rejects_symlinked_partition_escaping_lake(tmp_path: Path) -> None:
+    store = ParquetStorage(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (tmp_path / "ohlcv" / "symbol=EVIL").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError):
+        store.upsert(pd.DataFrame([_bar("EVIL")]))
+
+    assert not (outside / "year=2026" / "month=07" / "data.parquet").exists()
+    assert list(outside.rglob("data.parquet")) == []
+
+
+def test_parquet_read_all_rejects_symlinked_partition_escaping_lake(tmp_path: Path) -> None:
+    store = ParquetStorage(tmp_path)
+    # Outside month dir holding a real parquet the read-all path would serve.
+    outside_month = tmp_path / "outside" / "month=01"
+    outside_month.mkdir(parents=True)
+    pd.DataFrame([_bar("REAL", "2024-01-02 09:15:00")]).to_parquet(
+        outside_month / "data.parquet", index=False
+    )
+    year_dir = tmp_path / "ohlcv" / "symbol=REAL" / "year=2024"
+    year_dir.mkdir(parents=True)
+    (year_dir / "month=01").symlink_to(outside_month, target_is_directory=True)
+
+    with pytest.raises(ValueError):
+        store.read()
+
+
+# ---------------------------------------------------------------------------
 # DataCatalog: instrument.symbol is used raw as a directory component
 # ---------------------------------------------------------------------------
 
