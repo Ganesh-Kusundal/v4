@@ -921,11 +921,18 @@ class ExecutionEngine:
             # Guard: skip position update if fill source owns projection
             # (PaperBroker projects positions itself). Idempotent against
             # _apply_fill: the order is FILLED before OrderFilled is published.
-            charged_fee = Decimal(0)
+            # No fee is quoted here any more: quoting is pure but the
+            # accrual commit must wait until the fill lands durably
+            # (inside _apply_fill_to_book), or a refused/non-durable
+            # fill spends cap headroom it never used. None means
+            # "quote inside"; a projection-owning source charges 0.
+            charged_fee: Decimal | None = (
+                None
+                if not getattr(self._fill, "position_projection_owned", False)
+                else Decimal(0)
+            )
             if fill.correlation_id is None and cid is not None:
                 fill = replace(fill, correlation_id=cid)
-            if not getattr(self._fill, "position_projection_owned", False):
-                charged_fee = self._fee_processor.compute_fee(fill)
             try:
                 order = self._apply_fill_to_book(order, fill, charged_fee, cid)
             except Exception:
@@ -1015,7 +1022,7 @@ class ExecutionEngine:
         return self._cash_manager.snapshot()
 
     def _apply_fill_to_book(
-        self, order: Order, fill: Fill, charged_fee: Decimal, cid: CorrelationId | None
+        self, order: Order, fill: Fill, charged_fee: Decimal | None, cid: CorrelationId | None
     ) -> Order:
         """Make one fill's effect real: book, charge, advance the OMS, publish.
 
@@ -1027,9 +1034,6 @@ class ExecutionEngine:
         the terminal state rather than the pre-fill ACK.
         """
         event_cid = fill.correlation_id or cid
-        _filled_event = OrderFilled(
-            fill=fill, fee_amount=charged_fee, correlation_id=event_cid,
-        )
         owns_projection = getattr(self._fill, "position_projection_owned", False)
         # Mirror the inbound door (_apply_fill): hold the ledger's ONE lock
         # across proof -> append -> book, and prove affordability BEFORE
@@ -1038,11 +1042,24 @@ class ExecutionEngine:
         # never had. ``_require_cash_for_fill`` only reads, so "persist
         # before mutating" still holds for the first mutation (the
         # booking). With no ledger there is no cash state to guard.
+        #
+        # The fee is quoted pure inside this same lock (``charged_fee``
+        # None from the pipeline) and its accrual committed only after
+        # the append and booking below succeed — a refused or
+        # non-durable fill must not spend per-order cap headroom.
         ledger = self._cash_ledger
         scope = ledger.transaction() if ledger is not None else nullcontext()
+        fee_accrued_after: Decimal | None = None
+        effective_fee = charged_fee
         with scope:
+            if not owns_projection and effective_fee is None:
+                effective_fee, fee_accrued_after = self._fee_processor.quote_fee(fill)
+            _filled_event = OrderFilled(
+                fill=fill, fee_amount=effective_fee, correlation_id=event_cid,
+            )
             if not owns_projection:
-                self._require_cash_for_fill(fill, charged_fee)
+                assert effective_fee is not None  # noqa: S101 - quoted above or passed in
+                self._require_cash_for_fill(fill, effective_fee)
             # Persist BEFORE mutating. The event is authoritative and the cache
             # is a projection: if the write fails after the book has moved, the
             # two disagree permanently and a restart rebuilds a book missing a
@@ -1063,7 +1080,12 @@ class ExecutionEngine:
                 # Position, notional and fee as ONE operation under the
                 # same lock that just proved affordability (AC-21), so a
                 # concurrent submit cannot slip between proof and debits.
-                self._apply_fill_effect(fill, charged_fee)
+                assert effective_fee is not None  # noqa: S101 - quoted above or passed in
+                self._apply_fill_effect(fill, effective_fee)
+                # The fill is durable and booked: only now does its fee
+                # advance the capped-brokerage accrual.
+                if fee_accrued_after is not None:
+                    self._fee_processor.commit_fee(fill, fee_accrued_after)
         order = self._order_manager.on_order_filled(order, fill)
         # G3: record the fingerprint in the applied-fills set BEFORE
         # publishing so that any re-publish from the live-fill bridge
@@ -1246,14 +1268,12 @@ class ExecutionEngine:
             return
         # Honour the fee recorded on the event. Replaying a historical fill
         # under today's rate table would charge a different number than the one
-        # the venue actually applied.
+        # the venue actually applied. When the event carries no fee, quoting
+        # is deferred until after the dedup check below (inside the ledger
+        # lock): quoting used to run here, before the check, so a skipped
+        # duplicate still advanced the capped-brokerage accrual.
         charged_fee = event.fee_amount
-        if charged_fee is None:
-            charged_fee = (
-                Decimal(0)
-                if getattr(self._fill, "position_projection_owned", False)
-                else self._fee_processor.compute_fee(fill)
-            )
+        fee_accrued_after: Decimal | None = None
         owns_projection = getattr(self._fill, "position_projection_owned", False)
         # AC-21: hold the ledger's ONE lock across this door's entire critical
         # section -- the affordability proof, the durable append, the dedup
@@ -1274,8 +1294,16 @@ class ExecutionEngine:
             # duplicate forever. Runs inside the ledger lock (when present) so the
             # check->append->record window cannot be interleaved by another thread.
             if self._seen_applied_fill(fill):
-                # Re-published fingerprint. Skip silently.
+                # Re-published fingerprint. Skip silently — before any
+                # fee is quoted, so the skip leaves no accrual trace.
                 return
+            if charged_fee is None:
+                # Quote pure against the current accrual; the advance is
+                # committed only after the append and booking below land.
+                if owns_projection:
+                    charged_fee = Decimal(0)
+                else:
+                    charged_fee, fee_accrued_after = self._fee_processor.quote_fee(fill)
             _unaffordable = False
             if not owns_projection:
                 # Prove affordability BEFORE booking anything, and BEFORE the two
@@ -1369,6 +1397,11 @@ class ExecutionEngine:
                     )
                 else:
                     self._apply_fill_effect(fill, charged_fee)
+                # Durable and booked: only now does the quoted fee advance
+                # the capped-brokerage accrual. The append-failure and
+                # duplicate-at-apply returns above never reach here.
+                if fee_accrued_after is not None:
+                    self._fee_processor.commit_fee(fill, fee_accrued_after)
         with self._cid_for_order_lock:
             if existing is not None:
                 # Existing order (any non-rejected status). G3: a

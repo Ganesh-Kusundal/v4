@@ -1360,6 +1360,46 @@ def test_seams_still_adopt_when_the_engine_has_no_order_listing_at_all() -> None
     assert cache.written_ids() == ["NSE:RELIANCE"]
 
 
+def test_seams_adopt_when_the_venue_omits_only_a_flat_local_row() -> None:
+    """A qty-0 retained row must not make every later read "partial" forever.
+
+    Closing a position leaves a flat row in the cache, and the venue does
+    not report flat rows. Deriving ``known_instruments`` from *all* local
+    rows made that row's absence read as a silently-dropped half of the
+    book, refusing adoption on every poll after the first close. Flat rows
+    are not evidence of a partial read; open rows still are (next test).
+    """
+    cache = _Cache([
+        _position(_RELIANCE, Decimal("3")),
+        _position(_TCS, Decimal("0")),
+    ])
+    seams = build_reconciliation_monitor_seams(
+        broker=_Broker([_position(_RELIANCE, Decimal("7"))]),
+        cache=cache,
+    )
+    outcome = seams.adopt()
+    assert outcome.applied, (
+        f"adoption refused over a flat row the venue rightly omits: "
+        f"{outcome.refusal}"
+    )
+    assert cache.written_ids() == ["NSE:RELIANCE"]
+
+
+def test_seams_still_refuse_when_the_venue_omits_an_open_row() -> None:
+    """The partial-read guard itself is unchanged for open instruments."""
+    cache = _Cache([
+        _position(_RELIANCE, Decimal("3")),
+        _position(_TCS, Decimal("2")),
+    ])
+    seams = build_reconciliation_monitor_seams(
+        broker=_Broker([_position(_RELIANCE, Decimal("7"))]),
+        cache=cache,
+    )
+    outcome = seams.adopt()
+    assert not outcome.applied
+    assert cache.writes == [], "a partial read must still write nothing"
+
+
 # -- the local realized-P&L ledger survives adoption (P0-Q1) -------------------
 
 
