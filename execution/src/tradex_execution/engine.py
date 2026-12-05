@@ -1030,28 +1030,40 @@ class ExecutionEngine:
         _filled_event = OrderFilled(
             fill=fill, fee_amount=charged_fee, correlation_id=event_cid,
         )
-        # Persist BEFORE mutating. The event is authoritative and the cache
-        # is a projection: if the write fails after the book has moved, the
-        # two disagree permanently and a restart rebuilds a book missing a
-        # fill the venue already executed. A failed write therefore aborts
-        # the projection update — the kill switch has already halted new
-        # admission, and the venue's fill is recovered by reconciliation.
-        if not self._append(_filled_event):
-            # The kill switch has already halted admission; the venue's
-            # fill is recovered by reconciliation, so the book stays
-            # consistent with the log.
-            log.error(
-                "Fill not durable; leaving the book unchanged for %s",
-                fill.order_id,
-            )
-            raise RuntimeError(f"fill {fill.order_id.value} not durable")
+        owns_projection = getattr(self._fill, "position_projection_owned", False)
+        # Mirror the inbound door (_apply_fill): hold the ledger's ONE lock
+        # across proof -> append -> book, and prove affordability BEFORE
+        # the durable append. Appending first left a refused fill in the
+        # log, where recovery folded it into a position the live book
+        # never had. ``_require_cash_for_fill`` only reads, so "persist
+        # before mutating" still holds for the first mutation (the
+        # booking). With no ledger there is no cash state to guard.
+        ledger = self._cash_ledger
+        scope = ledger.transaction() if ledger is not None else nullcontext()
+        with scope:
+            if not owns_projection:
+                self._require_cash_for_fill(fill, charged_fee)
+            # Persist BEFORE mutating. The event is authoritative and the cache
+            # is a projection: if the write fails after the book has moved, the
+            # two disagree permanently and a restart rebuilds a book missing a
+            # fill the venue already executed. A failed write therefore aborts
+            # the projection update — the kill switch has already halted new
+            # admission, and the venue's fill is recovered by reconciliation.
+            if not self._append(_filled_event):
+                # The kill switch has already halted admission; the venue's
+                # fill is recovered by reconciliation, so the book stays
+                # consistent with the log.
+                log.error(
+                    "Fill not durable; leaving the book unchanged for %s",
+                    fill.order_id,
+                )
+                raise RuntimeError(f"fill {fill.order_id.value} not durable")
 
-        if not getattr(self._fill, "position_projection_owned", False):
-            # Position, notional and fee as ONE operation under the ledger's
-            # single lock (AC-21). The affordability proof now lives inside
-            # apply_fill, so it cannot be separated from the debits it guards
-            # by a concurrent submit that read the same balance.
-            self._apply_fill_effect(fill, charged_fee)
+            if not owns_projection:
+                # Position, notional and fee as ONE operation under the
+                # same lock that just proved affordability (AC-21), so a
+                # concurrent submit cannot slip between proof and debits.
+                self._apply_fill_effect(fill, charged_fee)
         order = self._order_manager.on_order_filled(order, fill)
         # G3: record the fingerprint in the applied-fills set BEFORE
         # publishing so that any re-publish from the live-fill bridge
@@ -1092,14 +1104,13 @@ class ExecutionEngine:
 
         Both fill doors prove affordability the same way, and they must: this
         bug existed on the second door precisely because it had been fixed on
-        the first and the two copies drifted apart. The inbound bus bridge
-        (``_apply_fill``) calls this directly, because there the proof must run
-        ahead of the durable write so a refused fill never reaches the log. The
-        synchronous pipeline (``_apply_fill_to_book``) appends first and then
-        hands the same formula to ``CashLedger.apply_fill`` as its first step,
-        so the proof and the debits it guards run under one lock (AC-21) and
-        cannot be separated by a concurrent submit. One formula, two doors,
-        one lock.
+        the first and the two copies drifted apart. Both call this directly,
+        ahead of the durable write, so a refused fill never reaches the log
+        for recovery to fold into a phantom position. Each door holds the
+        ledger lock across proof -> append -> book (AC-21), so the proof
+        cannot go stale before the debits it guards, and
+        ``CashLedger.apply_fill`` re-proves the same formula under that
+        same lock when it books. One formula, two doors, one lock.
 
         A SELL is gated on net proceeds: max(0, fee - notional), so a sell
         whose proceeds cover its fee needs no idle cash (sells self-fund from
@@ -1275,8 +1286,8 @@ class ExecutionEngine:
                 # and the raise swallowed by the bus's subscriber isolation -- the
                 # live book and the recovered book disagreeing for good (AC-2).
                 #
-                # This sits ahead of the durable write and the dedup fingerprint,
-                # which is where the synchronous door differs and why: a refused
+                # This sits ahead of the durable write and the dedup fingerprint
+                # (the synchronous door now proves ahead of its write too): a refused
                 # fill in the log is folded by recovery into a position this book
                 # never had, and a refused fill whose fingerprint is committed has
                 # its own re-delivery skipped as a duplicate, so the fill is lost
