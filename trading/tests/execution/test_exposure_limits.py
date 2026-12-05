@@ -31,21 +31,29 @@ def _request(side: OrderSide, qty: str = "100") -> OrderRequest:
     )
 
 
-def _position(qty: str = "0") -> Position:
+def _position(qty: str = "0", avg: str = "100") -> Position:
     return Position(
         instrument=_INST,
         quantity=Quantity(value=Decimal(qty)),
-        avg_price=Price(value=Decimal("100")),
+        avg_price=Price(value=Decimal(avg)),
         realized_pnl=Money(amount=Decimal("0")),
         unrealized_pnl=Money(amount=Decimal("0")),
     )
 
 
-def _rm(qty: str = "100", gross: str | None = None, net: str | None = None) -> RiskManager:
+def _rm(
+    qty: str = "100",
+    gross: str | None = None,
+    net: str | None = None,
+    position_value: str | None = None,
+) -> RiskManager:
     return RiskManager(
         positions_provider=lambda: [_position(qty)],
         max_gross_exposure=Decimal(gross) if gross is not None else None,
         max_net_exposure=Decimal(net) if net is not None else None,
+        max_position_value=(
+            Decimal(position_value) if position_value is not None else None
+        ),
     )
 
 
@@ -129,6 +137,61 @@ def test_net_deny_reason_is_exact() -> None:
     result = rm.check_order(_request(OrderSide.BUY, qty="60"))
     assert result.approved is False
     assert result.reason == "max_net_exposure_exceeded"
+
+
+# ---------------------------------------------------------------------------
+# max_position_value (resulting-book cap)
+# ---------------------------------------------------------------------------
+
+
+def test_position_value_allows_sell_trim_at_cap() -> None:
+    # Long 100 @ 100 = 10,000, cap 10,000. SELL 40 -> resulting 6,000: allowed.
+    # The old additive check compared 10,000 + 4,000 and denied the trim.
+    rm = _rm(qty="100", position_value="10000")
+    assert rm.check(_request(OrderSide.SELL, qty="40")) is True
+
+
+def test_position_value_allows_flatten_over_cap_book() -> None:
+    # Over-cap book (price moved / cap lowered): 10,000 against a 5,000 cap.
+    # SELL 100 -> resulting 0: flattening must never be blocked by the cap.
+    rm = _rm(qty="100", position_value="5000")
+    assert rm.check(_request(OrderSide.SELL, qty="100")) is True
+
+
+def test_position_value_denies_same_direction_increase() -> None:
+    # Long 100 @ 100 = 10,000, cap 10,000. BUY 40 -> resulting 14,000: denied.
+    rm = _rm(qty="100", position_value="10000")
+    assert rm.check(_request(OrderSide.BUY, qty="40")) is False
+
+
+def test_position_value_allows_reduction_to_exactly_cap() -> None:
+    # Long 150 @ 100 = 15,000, cap 10,000. SELL 50 -> resulting 10,000 == cap.
+    rm = _rm(qty="150", position_value="10000")
+    assert rm.check(_request(OrderSide.SELL, qty="50")) is True
+
+
+def test_position_value_denies_reduction_that_stays_over_cap() -> None:
+    # Resulting-book semantics (as for gross/net): SELL 10 -> 9,000 > 5,000 cap.
+    rm = _rm(qty="100", position_value="5000")
+    assert rm.check(_request(OrderSide.SELL, qty="10")) is False
+
+
+def test_position_value_cleared_row_priced_at_trade_mark() -> None:
+    # A cleared row (qty 0, avg_price 0) must be priced at the trade mark:
+    # BUY 60 @ 100 -> resulting 6,000 > 5,000 cap; BUY 40 -> 4,000 allowed.
+    rm = RiskManager(
+        positions_provider=lambda: [_position("0", avg="0")],
+        max_position_value=Decimal("5000"),
+    )
+    assert rm.check(_request(OrderSide.BUY, qty="60")) is False
+    assert rm.check(_request(OrderSide.BUY, qty="40")) is True
+
+
+def test_position_value_deny_reason_is_exact() -> None:
+    rm = _rm(qty="100", position_value="10000")
+    result = rm.check_order(_request(OrderSide.BUY, qty="40"))
+    assert result.approved is False
+    assert result.reason == "position_value_exceeded"
 
 
 # ---------------------------------------------------------------------------
