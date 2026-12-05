@@ -21,6 +21,7 @@ from typing import Any
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import Candle, HistoricalSeries
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import candle_epoch
 from tradex_domain.timezones import IST_ZONE
 
@@ -223,7 +224,7 @@ class MarketWindowLoader:
             )
             if high is None:
                 return window
-            now = high if getattr(high, "tzinfo", None) is None else high.replace(tzinfo=None)
+            now = high if getattr(high, "tzinfo", None) is None else to_ist_naive(high)
             if start_time is None:
                 from_dt = now - timedelta(minutes=minutes)
             else:
