@@ -48,8 +48,10 @@ class TestParquetMarketProvider:
         store = ParquetStorage(tmp_path)
         _upsert_minute_bars(store)
         provider = ParquetMarketProvider(store=store)
-        start = datetime(2026, 7, 1, 9, 15, tzinfo=UTC)
-        end = datetime(2026, 7, 2, 9, 15, tzinfo=UTC)
+        # 03:45Z is 09:15 IST — the same instants as the naive bounds above.
+        # (09:15Z would be 14:45 IST and would exclude the Jul 1 09:15 bar.)
+        start = datetime(2026, 7, 1, 3, 45, tzinfo=UTC)
+        end = datetime(2026, 7, 2, 3, 45, tzinfo=UTC)
 
         series = provider.history(Equity.of("NSE", "RELIANCE"), Timeframe.M1, start, end)
 

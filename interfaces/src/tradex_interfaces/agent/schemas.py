@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from tradex_domain.enums import ExchangeId
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 
 # Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
@@ -117,8 +118,14 @@ def validate_iso_date(value: Any, *, field: str, end_of_day: bool = False) -> da
 
 
 def _comparable(moment: datetime) -> datetime:
-    """Drop tzinfo for ordering only; the platform's wall clock is IST either way."""
-    return moment.replace(tzinfo=None) if moment.tzinfo is not None else moment
+    """Normalize to naive IST for ordering.
+
+    Aware input is CONVERTED to IST, never stripped: stripping would compare
+    wall clocks from different zones (04:00Z vs 09:00+05:30 reads ordered
+    while the instants are inverted). Naive input is the platform's IST wall
+    clock and passes through untouched.
+    """
+    return to_ist_naive(moment)
 
 
 def validate_window(start: datetime, end: datetime) -> None:

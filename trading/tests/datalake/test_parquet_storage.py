@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, time
+from datetime import UTC, datetime, time
 
 import pandas as pd
 from tradex_market_data.parquet_storage import ParquetStorage
@@ -257,3 +257,66 @@ class TestParquetStorage:
         result = store.read(symbols=["RELIANCE"], strip_post_market=False)
         assert len(result) == 1
         assert float(result.iloc[0]["open"]) == 999.0, "new data must replace old"
+
+    def test_upsert_converts_tzaware_utc_to_naive_ist(self, tmp_path):
+        """04:00Z is 09:30 IST: convert on write, never strip the tz and keep 04:00."""
+        store = ParquetStorage(tmp_path)
+        df = _frame([
+            dict(timestamp=datetime(2026, 1, 5, 4, 0, tzinfo=UTC),
+                 open=100, high=101, low=99, close=100),
+        ])
+        df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+        assert store.upsert(df) == 1
+
+        result = store.read(symbols=["RELIANCE"])
+        assert len(result) == 1
+        stamp = result.iloc[0]["timestamp"]
+        assert stamp.tzinfo is None
+        assert stamp == pd.Timestamp("2026-01-05 09:30:00")
+
+    def test_read_bounds_convert_tzaware_utc_to_ist(self, tmp_path):
+        """Aware bounds are IST-converted: 04:00Z..04:30Z is the 09:30..10:00 IST window."""
+        store = ParquetStorage(tmp_path)
+        df = _frame([
+            dict(timestamp="2026-01-05 09:30:00", open=100, high=101, low=99, close=100),
+            dict(timestamp="2026-01-05 10:00:00", open=100, high=101, low=99, close=100),
+            dict(timestamp="2026-01-05 10:01:00", open=100, high=101, low=99, close=100),
+        ])
+        assert store.upsert(df) == 3
+
+        result = store.read(
+            symbols=["RELIANCE"],
+            start=datetime(2026, 1, 5, 4, 0, tzinfo=UTC),   # 09:30 IST
+            end=datetime(2026, 1, 5, 4, 30, tzinfo=UTC),    # 10:00 IST
+        )
+        assert [str(t) for t in result["timestamp"]] == [
+            "2026-01-05 09:30:00",
+            "2026-01-05 10:00:00",
+        ]
+
+    def test_bulk_provider_history_converts_tzaware_bounds(self, tmp_path):
+        """BulkPrefetchMarketProvider.history converts aware bounds to IST, not strips."""
+        from tradex_domain.enums import Timeframe
+        from tradex_domain.instruments import Equity
+        from tradex_market_data.market_provider import BulkPrefetchMarketProvider
+
+        store = ParquetStorage(tmp_path)
+        df = _frame([
+            dict(timestamp="2026-01-05 09:30:00", open=100, high=101, low=99, close=100),
+            dict(timestamp="2026-01-05 10:00:00", open=100, high=101, low=99, close=100),
+        ])
+        assert store.upsert(df) == 2
+        provider = BulkPrefetchMarketProvider(
+            ["RELIANCE"],
+            datetime(2026, 1, 5, 9, 0), datetime(2026, 1, 5, 11, 0),
+            store=store,
+        )
+        series = provider.history(
+            Equity.of("NSE", "RELIANCE"), Timeframe.M1,
+            datetime(2026, 1, 5, 4, 0, tzinfo=UTC),   # 09:30 IST
+            datetime(2026, 1, 5, 4, 30, tzinfo=UTC),  # 10:00 IST
+        )
+        assert [c.timestamp for c in series.candles] == [
+            datetime(2026, 1, 5, 9, 30),
+            datetime(2026, 1, 5, 10, 0),
+        ]
