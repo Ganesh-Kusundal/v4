@@ -435,8 +435,17 @@ class ExecutionEngine:
         rejected_event = OrderRejected(
             order=order, reason=reason, correlation_id=request.correlation_id,
         )
+        # Durable-before-publish: the event log is the single persistence
+        # authority, so no observer may see this rejection before its append
+        # lands. A failed append publishes NOTHING and raises instead of
+        # returning a REJECTED receipt the log cannot account for.
+        if not self._append(rejected_event):
+            log.error(
+                "OrderRejected not durable for %s (cid=%s); nothing published",
+                order.order_id, request.correlation_id,
+            )
+            raise RuntimeError("order_rejected_not_durable")
         self._bus.publish(rejected_event)
-        self._append(rejected_event)
         if self._metrics is not None:
             self._metrics.counter("orders.rejected").inc()
         if sync:
@@ -664,17 +673,24 @@ class ExecutionEngine:
                 reason="risk_check_failed",
                 correlation_id=request.correlation_id,
             )
-            self._bus.publish(_rejected_event)
-            # Wave C1: persist risk verdict + rejection to durable store
-            self._append(
+            # Wave C1 + durable-before-publish: persist risk verdict +
+            # rejection FIRST; only a durable rejection may be published.
+            # A failed append publishes NOTHING and raises (the caller never
+            # receives a REJECTED receipt the log cannot account for).
+            if not self._append(
                 RiskDecision(
                     request=request,
                     approved=False,
                     reason="risk_check_failed",
                     correlation_id=request.correlation_id,
                 )
-            )
-            self._append(_rejected_event)
+            ) or not self._append(_rejected_event):
+                log.error(
+                    "Risk rejection not durable for %s (cid=%s); nothing published",
+                    order.order_id, request.correlation_id,
+                )
+                raise RuntimeError("order_rejected_not_durable")
+            self._bus.publish(_rejected_event)
             if self._metrics is not None:
                 self._metrics.counter("orders.rejected").inc()
                 self._metrics.counter("risk.rejected").inc()
@@ -859,9 +875,16 @@ class ExecutionEngine:
             _fill_err_event = OrderRejected(
                 order=order, reason=str(exc), correlation_id=request.correlation_id,
             )
+            # Wave C1 + durable-before-publish: persist the fill-source
+            # rejection FIRST; a failed append publishes NOTHING and raises.
+            if not self._append(_fill_err_event):
+                log.error(
+                    "Fill-source rejection not durable for %s (cid=%s); "
+                    "nothing published",
+                    order.order_id, request.correlation_id,
+                )
+                raise RuntimeError("order_rejected_not_durable")
             self._bus.publish(_fill_err_event)
-            # Wave C1: persist fill-source rejection
-            self._append(_fill_err_event)
             if self._metrics is not None:
                 self._metrics.counter("orders.rejected").inc()
             return (
@@ -878,7 +901,6 @@ class ExecutionEngine:
         # 4. OMS update
         self._order_manager.on_order_created(order)
         _placed_event = OrderPlaced(order=order, correlation_id=request.correlation_id)
-        self._bus.publish(_placed_event)
         # Wave C1: persist order placed + broker ack. Both writes GATE the
         # receipt: the venue has already accepted this order, so a failed
         # write here is not a rejection and must not be reported as one.
@@ -903,6 +925,12 @@ class ExecutionEngine:
                 order.order_id, cid,
             )
             raise RuntimeError("order_ack_not_durable")
+        # Durable-before-publish (mirrors the fill path): OrderPlaced is
+        # published only once both appends above are durable, so a WS/bus
+        # observer can never lead the event log — a crash before this point
+        # raises with nothing published, and recovery rebuilds exactly what
+        # observers were allowed to see. Content unchanged.
+        self._bus.publish(_placed_event)
         # M2: stamp the order_id → cid mapping so cancel() can release the
         # reservation. The order has just been created; from here forward the
         # cid is owned by this order. record_result() removes the entry from
