@@ -38,8 +38,10 @@ def test_indicator_short_inputs_and_option_expiry_edges() -> None:
     # ema emits from index 0, seeded from values[0] — even for short inputs
     assert ema([1.0], 2) == [1.0]
     assert rsi([1.0], 14) == [None]
-    # rsi with exactly period+1 values → first RSI appears at index period
-    assert rsi([1.0, 1.0, 1.0], 2) == [None, None, 100.0]
+    # rsi with exactly period+1 values → first RSI appears at index period;
+    # a flat series is undefined (None, Task 20 item 7), not 100.0
+    assert rsi([1.0, 1.0, 1.0], 2) == [None, None, None]
+    assert rsi([1.0, 2.0, 3.0], 2) == [None, None, 100.0]
     # sharpe_ratio with a single return → 0.0 (need ≥ 2 for std-dev)
     assert sharpe_ratio([100.0]) == 0.0
     assert max_drawdown([]) == 0.0

@@ -617,3 +617,102 @@ def test_each_boot_owns_its_writer_lock_and_releases_it_on_stop(
 
     session1.stop()
     assert locks[0].released
+
+
+def test_writer_lock_released_after_broker_close_on_stop(
+    named_tape, monkeypatch, tmp_path,
+) -> None:
+    """Task 20 item 2: ``session.stop()`` must release the writer lock LAST.
+
+    Pre-fix, stop() released the lock before feed/engine/broker teardown,
+    so a second process could acquire the lock and trade the same account
+    while the first was still connected through its not-yet-closed broker.
+    """
+    events: list[str] = []
+
+    class _RecordingLock:
+        def __init__(self, path):
+            self._lock = SingleWriterLock(path)
+
+        def acquire(self):
+            return self._lock.acquire()
+
+        def release(self):
+            events.append("writer-release")
+            return self._lock.release()
+
+    monkeypatch.setattr(
+        "tradex_runtime.writer_lock.SingleWriterLock", _RecordingLock,
+    )
+    broker = MagicMock()
+    broker.capabilities = MagicMock()
+    broker.capabilities.max_stream_instruments = 1000
+    broker.capabilities.depth_levels = 0
+    backend = MagicMock()
+    backend.subscribe_orders = MagicMock()
+    broker.stream_backend.return_value = backend
+    broker.master_loader = None
+    broker.connect = MagicMock()
+    broker.close = MagicMock(side_effect=lambda: events.append("broker-close"))
+    broker.disconnect = MagicMock()
+    broker.get_orderbook = MagicMock(return_value=[])
+    broker.get_positions = MagicMock(return_value=[])
+    monkeypatch.setattr(
+        "tradex_runtime.live.build_broker_from_env",
+        lambda _pid, **_kw: broker,
+    )
+    cfg = AppConfig(
+        risk=permissive_risk(),
+        mode="live",
+        broker_id=BrokerId.DHAN,
+        live_enabled=True,
+        persistence=PersistenceConfig(path=f"{tmp_path}/test-orders.db"),
+    )
+    session = startup_mod.boot(cfg, wire_strategies=False)
+    session.stop()
+
+    assert "broker-close" in events, events
+    assert "writer-release" in events, events
+    assert events.index("broker-close") < events.index("writer-release"), (
+        f"writer lock released before broker close: {events!r}"
+    )
+
+
+def test_takeover_rechecks_path_inode_after_flock(tmp_path, monkeypatch) -> None:
+    """Task 20 item 2: a takeover that flocked a just-unlinked inode must retry.
+
+    Sequence under test (the release race): the contender opens the lock
+    file, the previous holder releases (unlink-then-unlock) and a *new*
+    inode takes its place at the path, then the contender's flock succeeds
+    — on the OLD, unlinked inode. Without an inode re-check the contender
+    writes its pid into an inode nobody can see at the path, while another
+    process claims the new inode at the path: two live writers.
+    """
+    lock_path = tmp_path / "dhan.writer.lock"
+    _dead_writer_lock(lock_path)
+    inode_before = lock_path.stat().st_ino
+    orig_try_flock = SingleWriterLock._try_flock
+    calls = {"n": 0}
+
+    def racy_try_flock(fd: int) -> bool:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # Previous holder releases + a fresh lock file is created,
+            # exactly between the contender's open and its flock.
+            lock_path.unlink()
+            lock_path.write_text(str(_reaped_pid()))
+        return orig_try_flock(fd)
+
+    monkeypatch.setattr(SingleWriterLock, "_try_flock", staticmethod(racy_try_flock))
+    lock = SingleWriterLock(lock_path)
+    lock.acquire()
+    try:
+        held_ino = os.fstat(lock._fd).st_ino  # type: ignore[arg-type]
+        assert held_ino == lock_path.stat().st_ino, (
+            "acquired lock is on an inode no longer at the lock path "
+            f"(held {held_ino} vs path {lock_path.stat().st_ino}, "
+            f"was {inode_before}) — a second process can claim the path inode"
+        )
+        assert lock_path.read_text().strip() == str(os.getpid())
+    finally:
+        lock.release()

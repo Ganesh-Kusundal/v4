@@ -633,15 +633,20 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
             instrument_list.append({"ExchangeSegment": segment, "SecurityId": str(key)})
         if not instrument_list:
             return
-        ws.send(
-            json.dumps(
-                {
-                    "RequestCode": 23,
-                    "InstrumentCount": len(instrument_list),
-                    "InstrumentList": instrument_list,
-                }
+        # Task 20 item 9: same 100-cap chunking as the market-data
+        # backend — one RequestCode-23 frame must not exceed
+        # _DHAN_MAX_SUBSCRIBE_BATCH instruments.
+        for offset in range(0, len(instrument_list), _DHAN_MAX_SUBSCRIBE_BATCH):
+            chunk = instrument_list[offset : offset + _DHAN_MAX_SUBSCRIBE_BATCH]
+            ws.send(
+                json.dumps(
+                    {
+                        "RequestCode": 23,
+                        "InstrumentCount": len(chunk),
+                        "InstrumentList": chunk,
+                    }
+                )
             )
-        )
 
     def _receive_loop(self) -> None:
         ws = self._ws

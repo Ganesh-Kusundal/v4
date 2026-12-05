@@ -169,3 +169,85 @@ def test_bridge_latency_delays_a_recorded_signal() -> None:
     r2 = BacktestEngine(latency_bars=2).run(_RecordingBuy(), candles)
     assert _buy_fill(r0)["price"] == pytest.approx(101.0)
     assert _buy_fill(r2)["price"] == pytest.approx(103.0)
+
+
+# ---------------------------------------------------------------------------
+# Task 20 item 14: bridge latency counted per instrument (T6 parity)
+# ---------------------------------------------------------------------------
+
+_OTHER = Equity.of("NSE", "OTHER")
+
+
+def _bar(inst, open_: float, minute: int) -> Candle:
+    p = Price(Decimal(str(open_)))
+    return Candle(
+        instrument=inst,
+        timeframe=Timeframe.M1,
+        ohlc=OHLC(open=p, high=p, low=p, close=p),
+        volume=Quantity(Decimal("1000")),
+        timestamp=_T0 + timedelta(minutes=minute),
+    )
+
+
+class _RecordingBuyOnFirstA:
+    """Records one BUY for _INST on the first _INST bar (bridge path)."""
+
+    strategy_id = "rec-a"
+    version = "1.0.0"
+
+    def __init__(self) -> None:
+        self.signals: list[Signal] = []
+        self._done = False
+
+    @property
+    def instruments(self):
+        return [_INST.instrument_id, _OTHER.instrument_id]
+
+    def on_start(self, context) -> None:
+        return None
+
+    def on_stop(self, context) -> None:
+        return None
+
+    def on_quote(self, context, quote):
+        return None
+
+    def on_depth(self, context, depth):
+        return None
+
+    def on_fill(self, context, fill) -> None:
+        return None
+
+    def on_event(self, event) -> None:
+        return None
+
+    def on_bar(self, context, candle):
+        if self._done or candle.instrument.instrument_id != _INST.instrument_id:
+            return None
+        self._done = True
+        self.signals.append(
+            Signal(
+                instrument=_INST, direction=OrderSide.BUY, strength=1.0,
+                reason="entry", quantity=Quantity(Decimal("10")),
+                metadata={}, timestamp=candle.timestamp,
+            )
+        )
+        return None
+
+
+def test_bridge_latency_counts_only_the_signals_own_instrument_bars() -> None:
+    """Interleaved A/B tape, latency=2, recorded A signal on A-bar 0.
+
+    Per-instrument counting (the strategy engine's T6 semantics) releases
+    at A-bar 3 (open 103). The old global bar_index also counted B bars,
+    releasing one A-bar early at A-bar 2 (open 102).
+    """
+    candles = [
+        _bar(_INST, 100, 0), _bar(_OTHER, 900, 0),
+        _bar(_INST, 101, 1), _bar(_OTHER, 901, 1),
+        _bar(_INST, 102, 2), _bar(_OTHER, 902, 2),
+        _bar(_INST, 103, 3), _bar(_OTHER, 903, 3),
+        _bar(_INST, 104, 4),
+    ]
+    result = BacktestEngine(latency_bars=2).run(_RecordingBuyOnFirstA(), candles)
+    assert _buy_fill(result)["price"] == pytest.approx(103.0)

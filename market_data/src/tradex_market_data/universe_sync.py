@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,6 +17,33 @@ from tradex_domain.universe import load_universe
 from tradex_domain.value_objects import validate_path_symbol
 
 log = logging.getLogger(__name__)
+
+
+def _write_parquet_atomic(df: pd.DataFrame, path: Path) -> None:
+    """Write *df* to *path* via tmp+replace with fsync (Task 20 item 4).
+
+    The migration loop used to call ``df.to_parquet(path)`` in place,
+    which truncates the destination first: a crash mid-write left a
+    torn parquet in the *copy* being migrated. Tmp+replace (plus an
+    fsync of the tmp file before the rename and of the parent dir
+    after) keeps the old file intact until the new one is durable —
+    the same discipline as ``ParquetStorage._write_atomic``.
+    """
+    tmp = path.parent / f".tmp-{path.name}.{os.getpid()}.{threading.get_ident()}"
+    df.to_parquet(tmp, index=False)
+    fd = os.open(tmp, os.O_RDWR)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    tmp.replace(path)
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    except OSError:  # some filesystems refuse directory fsync
+        pass
+    finally:
+        os.close(dir_fd)
 
 
 @dataclass
@@ -168,7 +197,22 @@ class UniverseSyncManager:
             return True
 
     def _archive_symbol(self, symbol: str) -> None:
-        """Move symbol directory to data/archived/symbol={SYM}/."""
+        """Move symbol directory to data/archived/symbol={SYM}/.
+
+        Takes the lake ``sync_lock`` (Task 20 item 4): archiving while a
+        ``tradex sync`` process writes the same lake would move a
+        partition out from under it. If another holder owns the lock the
+        archive is skipped (logged), never forced.
+        """
+        from tradex_market_data.sync_service import SyncLocked, sync_lock
+
+        try:
+            with sync_lock(self._datalake_root):
+                self._archive_symbol_unlocked(symbol)
+        except SyncLocked as exc:
+            log.warning("Skipping archive of %s: %s", symbol, exc)
+
+    def _archive_symbol_unlocked(self, symbol: str) -> None:
         try:
             validate_path_symbol(symbol)
         except ValueError as exc:
@@ -289,6 +333,32 @@ class UniverseSyncManager:
         new_symbol: str,
         isin: str,
     ) -> MigrationResult:
+        """Rename lake directory, update parquet symbol column, log the rename.
+
+        Takes the lake ``sync_lock`` (Task 20 item 4): migrating while a
+        ``tradex sync`` process writes the same lake could copy/move a
+        partition mid-write. If another holder owns the lock the
+        migration is refused (``success=False``), never forced.
+        """
+        from tradex_market_data.sync_service import SyncLocked, sync_lock
+
+        try:
+            with sync_lock(self._datalake_root):
+                return self._migrate_symbol_lake_unlocked(
+                    old_symbol, new_symbol, isin
+                )
+        except SyncLocked as exc:
+            log.error(
+                "Refusing lake migration %s → %s: %s", old_symbol, new_symbol, exc
+            )
+            return MigrationResult(success=False, error=str(exc))
+
+    def _migrate_symbol_lake_unlocked(
+        self,
+        old_symbol: str,
+        new_symbol: str,
+        isin: str,
+    ) -> MigrationResult:
         """Rename lake directory, update parquet symbol column, log the rename."""
         # Validate BEFORE building any path: below this point sit
         # copytree(old_dir, new_dir) and shutil.rmtree(old_dir), so a
@@ -327,7 +397,7 @@ class UniverseSyncManager:
                 if "symbol" in df.columns:
                     row_count = len(df)
                     df["symbol"] = new_symbol
-                    df.to_parquet(parquet_file, index=False)
+                    _write_parquet_atomic(df, parquet_file)
                     total_rows += row_count
 
             # Verify copy succeeded

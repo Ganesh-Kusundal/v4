@@ -418,10 +418,22 @@ class BaseBroker:
         # "this broker has no data for the symbol". Registering
         # weakest-claim-first makes the strongest claimant the owner whatever
         # order the vendor used.
-        entries = [
-            (self._row_claim_priority(row), row, build_instrument_from_row(row))
-            for row in rows
-        ]
+        # Task 20 item 13: build per-row — one dirty row (empty/traversal
+        # symbol reaching the equity fallback) used to abort the WHOLE
+        # master load via ValueError through this comprehension. Rows
+        # reaching here already passed the parser's strict gate, so this
+        # last-resort guard skip+logs instead of raising.
+        entries = []
+        for row in rows:
+            try:
+                instrument = build_instrument_from_row(row)
+            except ValueError as exc:
+                log.warning(
+                    "skipping master row with invalid symbol %r: %s",
+                    row.get("symbol"), exc,
+                )
+                continue
+            entries.append((self._row_claim_priority(row), row, instrument))
         # The instrument list keeps master order; only registration is reordered.
         loaded: list[Instrument] = [instrument for _, _, instrument in entries]
         entries.sort(key=lambda entry: entry[0])

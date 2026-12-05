@@ -144,6 +144,7 @@ def _compose_live_feed(
     feed_supervisor: FeedSupervisor | None,
     metrics: MetricsRegistry,
     order_watchdog: Any,
+    handles_sink: Any = None,
 ) -> _LiveFeedBundle:
     """Wire live-only feed services. Paper/backtest/replay skip this path."""
     from tradex_runtime.feed_integrity import FeedIntegrityTracker
@@ -165,6 +166,12 @@ def _compose_live_feed(
         )
     integrity = FeedIntegrityTracker(metrics=metrics)
     tape_recorder = open_tape_recorder(broker=str(cfg.broker_id))
+    # Fix round 1 (item 3 partial): register the tape AT CREATION. The
+    # recorder opens its file here; every compose step below (feed,
+    # monitors, recovery) can raise, and registering only after this
+    # function returns leaked the open FD on any such failure.
+    if handles_sink is not None:
+        handles_sink.append(tape_recorder)
     market_feed = MarketFeed(
         broker=broker,
         bus=bus,
@@ -556,6 +563,15 @@ def boot(
             Path(cfg.runtime_dir) / f"{cfg.broker_id.value.lower()}.idempotency.db"
         )
 
+    # Task 20 item 3: SQLite-backed handles are registered AT CREATION, not
+    # when the session is built. A boot failing inside _boot_tail before
+    # the session reaches the sink used to leak the guard / event-store
+    # connections (and, inside _boot_tail, the risk-baseline store, engine
+    # and tape handle). _safe_teardown closes everything registered here.
+    boot_handles: list[Any] = [guard]
+    if event_store is not None:
+        boot_handles.append(event_store)
+
     # 4c. Single-writer guard (R2) — live only. Rate limiters are per-process;
     # two live writers on one account can jointly breach provider limits.
     writer_lock: Any = None
@@ -568,9 +584,15 @@ def boot(
         writer_lock = SingleWriterLock(
             Path(cfg.runtime_dir) / "live" / f"{cfg.broker_id.value.lower()}.writer.lock"
         )
-        writer_lock.acquire()  # fail-closed if another live process is running
-        atexit.register(writer_lock.release)  # stale-PID auto-clear covers crashes
+        # Fix round 1 (item 3 partial): acquire INSIDE the try. The guard
+        # + event store above are already created and registered in
+        # boot_handles; an acquire outside the try propagated a
+        # lock-held failure straight past _safe_teardown and leaked
+        # both SQLite handles. On failure _held is False, so the
+        # teardown's writer_lock.release() is a safe no-op.
         try:
+            writer_lock.acquire()  # fail-closed if another live process is running
+            atexit.register(writer_lock.release)  # stale-PID auto-clear covers crashes
             return _boot_tail(
                 cfg, bus, broker, wire_strategies, writer_lock,
                 fill_source=fill_source, metrics=metrics, guard=guard,
@@ -581,13 +603,17 @@ def boot(
                 reconciliation_monitor=reconciliation_monitor,
                 reconciliation_monitor_factory=reconciliation_monitor_factory,
                 _session_sink=session_sink,
+                _handles_sink=boot_handles,
             )
         except BaseException:
             # C3: best-effort rollback so a failed live boot never
             # leaves a connected transport, a stranded writer lockfile,
             # or a subscribed bus.
             session = session_sink[0] if session_sink else None
-            _safe_teardown(session=session, broker=broker, bus=bus, writer_lock=writer_lock)
+            _safe_teardown(
+                session=session, broker=broker, bus=bus,
+                writer_lock=writer_lock, handles=boot_handles,
+            )
             raise
 
     # C3: non-live branch also rolls back. Pass the session (if built) so the
@@ -603,10 +629,14 @@ def boot(
             reconciliation_monitor=reconciliation_monitor,
             reconciliation_monitor_factory=reconciliation_monitor_factory,
             _session_sink=session_sink,
+            _handles_sink=boot_handles,
         )
     except BaseException:
         session = session_sink[0] if session_sink else None
-        _safe_teardown(session=session, broker=broker, bus=bus, writer_lock=None)
+        _safe_teardown(
+            session=session, broker=broker, bus=bus, writer_lock=None,
+            handles=boot_handles,
+        )
         raise
 
 
@@ -615,11 +645,15 @@ def _safe_teardown(
     broker: Any,
     bus: Any,
     writer_lock: Any | None,
+    handles: Any = None,
 ) -> None:
     """Best-effort rollback used by every boot failure path (C3).
 
     Closes the broker, disposes the bus, stops the session (if
-    built), and releases the writer lock (if any). Every call is
+    built), closes every handle registered at creation (guard / event
+    store / risk-baseline store / engine / tape — Task 20 item 3, so a
+    failure before the session existed cannot leak their connections),
+    and releases the writer lock (if any). Every call is
     wrapped in its own try/except so one failure does not mask another.
     Used by both the live and non-live branches of :func:`boot`.
     """
@@ -644,6 +678,25 @@ def _safe_teardown(
                 stop()
             except Exception:
                 log.warning("session stop during boot rollback failed", exc_info=True)
+    # Close handles registered at creation (after the session stop, which
+    # may already have closed some of them via its own teardown — closes
+    # are idempotent, and dedup by identity keeps a doubly-registered
+    # handle to a single close here). Prefer close(); fall back to
+    # shutdown() for shapes like ExecutionEngine that expose only that.
+    if handles:
+        seen: set[int] = set()
+        for handle in handles:
+            if handle is None or id(handle) in seen:
+                continue
+            seen.add(id(handle))
+            close = getattr(handle, "close", None)
+            if not callable(close):
+                close = getattr(handle, "shutdown", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    log.warning("handle close during boot rollback failed", exc_info=True)
     if writer_lock is not None:
         try:
             writer_lock.release()
@@ -669,6 +722,7 @@ def _boot_tail(
     reconciliation_monitor: Any = None,
     reconciliation_monitor_factory: Any = None,
     _session_sink: Any = None,
+    _handles_sink: Any = None,
 ) -> TradingSession:
     """Steps 5→end of :func:`boot`, extracted so the live path can be
     rollback-wrapped. The body is the original ``boot()`` logic unchanged.
@@ -678,6 +732,13 @@ def _boot_tail(
     # not a cross-package layering edge).
     from tradex_runtime.feed_supervisor import FeedSupervisor
     from tradex_runtime.session_impl import TradingSession
+
+    def _register_handle(handle: Any) -> None:
+        # Task 20 item 3: register at creation so a failure before the
+        # session reaches the sink still gets the handle closed by
+        # boot's _safe_teardown rollback.
+        if _handles_sink is not None and handle is not None:
+            _handles_sink.append(handle)
 
     feed_supervisor = FeedSupervisor() if cfg.mode == Mode.LIVE else None
 
@@ -693,6 +754,7 @@ def _boot_tail(
         from tradex_execution.risk_baseline_store import SQLiteRiskBaselineStore
 
         baseline_store = SQLiteRiskBaselineStore(cfg.persistence.path)
+        _register_handle(baseline_store)
     # AC-10: ``UNBOUNDED`` becomes the RiskManager's own "no limit"
     # sentinel here, so the documented opt-out actually means unbounded instead
     # of -1, which would deny everything. See ``RiskConfig.effective_limits``.
@@ -764,6 +826,7 @@ def _boot_tail(
         require_feed=live_fail_closed,
         require_durable_events=durable_mode,
     )
+    _register_handle(engine)
     # Bind the OMS cache as the position source so ``max_position_value`` is
     # enforced against live cumulative exposure (qty * avg_price + incoming).
     risk_manager.set_positions_provider(engine.cache.all_positions)
@@ -1200,11 +1263,17 @@ def _boot_tail(
             feed_supervisor=feed_supervisor,
             metrics=metrics,
             order_watchdog=order_watchdog,
+            handles_sink=_handles_sink,
         )
         market_feed = live.market_feed
         master_scheduler = live.master_scheduler
         feed_monitor = live.feed_monitor
         feed_recovery = live.feed_recovery
+        # Tape handle registered at creation inside _compose_live_feed
+        # (fix round 1) — not here, where a compose failure would never
+        # reach. _safe_teardown dedups by identity, and the session's
+        # after-stop tape hook plus the handles loop both close the
+        # idempotent TapeRecorder on the session-built failure paths.
         tape_recorder = live.tape_recorder
 
     session = TradingSession(

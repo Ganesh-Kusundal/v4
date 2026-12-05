@@ -435,24 +435,34 @@ def _seeded_ema(values: list[float | None], period: int) -> list[float | None]:
 
 
 def _rolling_sum(values: Sequence[float | None], period: int) -> list[float | None]:
-    """Rolling sum over *period* bars.  None for leading window."""
+    """Rolling sum over *period* bars.  None for leading window.
+
+    Task 20 item 7: bad (None/non-finite) entries are counted in the
+    window exactly like ``_sma_skip_none`` — a window containing one is
+    None, but the sum resumes as soon as the window is clean again.
+    The old implementation returned all-None from the first interior
+    None to the end of the series, forever.
+    """
     n = len(values)
     out: list[float | None] = [None] * n
     if period <= 0 or n < period:
         return out
     acc = 0.0
+    bad = 0
     for i in range(n):
         v = values[i]
-        if v is None:
-            return out  # None encountered → gap
-        acc += v
+        if v is not None and _isfinite(v):
+            acc += v
+        else:
+            bad += 1
         if i >= period:
             pv = values[i - period]
-            if pv is None:
-                return out
-            acc -= pv
+            if pv is not None and _isfinite(pv):
+                acc -= pv
+            else:
+                bad -= 1
         if i >= period - 1:
-            out[i] = acc
+            out[i] = acc if bad == 0 else None
     return out
 
 

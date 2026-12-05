@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,54 +88,6 @@ class CorporateActionStore:
                 continue
             results.append(action)
         return results
-
-    def adjust_series(self, candles: list[Any], symbol: str) -> list[dict[str, Any]]:
-        """Return new candle-like dicts with prices adjusted for cumulative splits/bonus.
-
-        Looks up all SPLIT and BONUS typed actions for *symbol* and computes the
-        cumulative adjustment ratio.  Each candle's OHLC values are divided by that ratio.
-        """
-        splits = self.get_typed(symbol, "SPLIT") + self.get_typed(symbol, "BONUS")
-
-        def _price(c: Any, name: str) -> Any:
-            # Production candles store prices under c.ohlc.<name>.value; fall
-            # back to a flat attribute for legacy/mock shapes.
-            ohlc = getattr(c, "ohlc", None)
-            if ohlc is not None:
-                field = getattr(ohlc, name, None)
-                if field is not None:
-                    if hasattr(field, "value"):
-                        return field.value
-                    return field
-            return getattr(c, name, None)
-
-        if not splits:
-            return [
-                {
-                    "open": _price(c, "open"),
-                    "high": _price(c, "high"),
-                    "low": _price(c, "low"),
-                    "close": _price(c, "close"),
-                }
-                for c in candles
-            ]
-
-        # Cumulative ratio = product of all split ratios
-        cumulative_ratio = 1.0
-        for split in splits:
-            cumulative_ratio *= split.ratio
-
-        adjusted: list[dict[str, Any]] = []
-        for c in candles:
-            adjusted.append(
-                {
-                    "open": float(_price(c, "open") or 0) / cumulative_ratio,
-                    "high": float(_price(c, "high") or 0) / cumulative_ratio,
-                    "low": float(_price(c, "low") or 0) / cumulative_ratio,
-                    "close": float(_price(c, "close") or 0) / cumulative_ratio,
-                }
-            )
-        return adjusted
 
     # -- split ledger (ported from v3) ----------------------------------------
 

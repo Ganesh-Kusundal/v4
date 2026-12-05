@@ -175,7 +175,11 @@ class StreamingRSI:
                 self._avg_loss * (self._period - 1) + loss
             ) / self._period
 
-        if self._avg_loss == 0:
+        # Flat-series parity with batch rsi() (Task 20 item 7): both
+        # averages zero means RSI is undefined (None), not 100.
+        if self._avg_gain == 0 and self._avg_loss == 0:
+            self._value = None
+        elif self._avg_loss == 0:
             self._value = 100.0
         else:
             rs = self._avg_gain / self._avg_loss

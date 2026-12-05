@@ -159,6 +159,9 @@ class ReactiveBus:
         self._metrics = metrics
         self._pending: deque[Any] = deque()
         self._draining = False
+        #: Task 20 item 5: publish-time overflow drops report the
+        #: drain-exceeded log/metric once per episode, not per message.
+        self._overflow_reported = False
         #: ponytail: per-subscriber max_queue_size / on_backpressure are
         #: now wired (C5). Each subscription that opts in via
         #: max_queue_size gets a per-subscriber remaining-capacity
@@ -217,6 +220,24 @@ class ReactiveBus:
             raise RuntimeError(
                 "ReactiveBus.publish: cannot publish on a disposed bus"
             )
+        # Task 20 item 5: enforce the nested cap HERE, before appending.
+        # The drain-loop check alone never ran while a handler looped
+        # publishing — ``_pending`` grew unboundedly inside that one
+        # invocation. Drop semantics match the drain path: dropped
+        # counter per message, drain.exceeded + critical log once per
+        # overflow episode.
+        if self._draining and len(self._pending) >= _MAX_NESTED_DELIVERIES:
+            if self._metrics is not None:
+                self._metrics.counter("bus.messages.dropped").inc()
+                if not self._overflow_reported:
+                    self._metrics.counter("bus.drain.exceeded").inc()
+            if not self._overflow_reported:
+                log.critical(
+                    "Bus pending queue at cap %d during drain; dropping nested publish",
+                    _MAX_NESTED_DELIVERIES,
+                )
+            self._overflow_reported = True
+            return
         if self._log is not None:
             self._log.append(message)
         self._pending.append(message)
@@ -253,6 +274,7 @@ class ReactiveBus:
                     self._metrics.counter("bus.messages.published").inc()
         finally:
             self._draining = False
+            self._overflow_reported = False
 
     # ------------------------------------------------------------------
     # Subscribing

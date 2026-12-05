@@ -393,7 +393,21 @@ class FundamentalsStore:
         table = pa.Table.from_pandas(frame, schema=_SCHEMA, preserve_index=False)
         tmp = self._file.parent / f".tmp-{self._file.name}.{os.getpid()}.{threading.get_ident()}"
         pq.write_table(table, str(tmp), use_dictionary=False)
+        # Same durability discipline as ParquetStorage._write_atomic
+        # (Task 20 item 4): fsync tmp before rename, parent dir after.
+        fd = os.open(tmp, os.O_RDWR)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         tmp.replace(self._file)
+        dir_fd = os.open(self._file.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        except OSError:  # some filesystems refuse directory fsync
+            pass
+        finally:
+            os.close(dir_fd)
         with self._memo_lock:
             self._memo = None
 

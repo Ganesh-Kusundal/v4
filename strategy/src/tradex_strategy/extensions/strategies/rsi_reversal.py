@@ -53,8 +53,17 @@ class RsiReversalStrategy(StudyStrategyBase):
         else:
             closes = [float(c.ohlc.close.value) for c in candles]
             values = rsi(closes, self._length)
-        cur = float(values[-1])
-        prev = float(values[-2])
+        # Task 20 item 7 consequence: RSI is None while undefined (warmup
+        # or a perfectly flat window — avg_gain == avg_loss == 0). The old
+        # flat=100.0 pin hid this; float(None) would crash the strategy on
+        # any flat tape. Undefined RSI simply emits no signal.
+        cur_raw = values[-1] if values else None
+        prev_raw = values[-2] if len(values) > 1 else None
+        if cur_raw is None or prev_raw is None:
+            self._prev = float(cur_raw) if cur_raw is not None else None
+            return None
+        cur = float(cur_raw)
+        prev = float(prev_raw)
         ts = getattr(context, "timestamp", None)
         out = None
         if self._prev is not None:
