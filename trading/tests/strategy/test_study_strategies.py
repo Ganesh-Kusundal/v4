@@ -79,11 +79,12 @@ def test_macd_cross_param_validation():
 # --- RSI reversal -----------------------------------------------------------
 
 def test_rsi_reversal_signals_on_zone_transitions():
-    # flat open (RSI pinned 100) -> decline (falls through 70: SELL)
+    # rising open (RSI pinned 100 by all-gains; a flat open is now None,
+    # Task 20 item 7) -> decline (falls through 70: SELL)
     # -> deep selloff (RSI < 30) -> recovery (rises through 30: BUY)
-    closes = ([100.0] * 20
-              + [100.0 - 0.8 * i for i in range(1, 25)]     # decline
-              + [81.0 + 1.0 * i for i in range(1, 30)])     # recovery
+    closes = ([100.0 + 0.8 * i for i in range(20)]
+              + [115.2 - 0.8 * i for i in range(1, 25)]     # decline
+              + [96.0 + 1.0 * i for i in range(1, 30)])     # recovery
     strategy = RsiReversalStrategy("t", REL)
     signals = _feed(strategy, closes)
     assert [s.direction for s in signals] == [OrderSide.SELL, OrderSide.BUY]
