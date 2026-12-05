@@ -16,7 +16,10 @@ from tradex_http import keys_match
 
 #: One origin policy for the whole app: the CORS allow-list below and the CSRF
 #: guard in ``auth.deps`` both read this, so they cannot drift apart.
-from tradex_interfaces.auth.origin import resolve_ui_origin  # noqa: E402  (cycle-free leaf)
+from tradex_interfaces.auth.origin import (  # noqa: E402  (cycle-free leaf)
+    UI_ORIGIN_ENV_VAR,
+    resolve_ui_origin,
+)
 
 # Pydantic response models and WebSocket queue helpers live in sibling
 # modules. They are re-exported from here so existing callers and tests that
@@ -369,7 +372,7 @@ def create_app(
         if _origin is not None and _origin != _ui_origin:
             await ws.close(code=1008, reason="origin not allowed")
             return
-        if _origin is None and os.environ.get("TRADEX_UI_ORIGIN"):
+        if _origin is None and os.environ.get(UI_ORIGIN_ENV_VAR):
             await ws.close(code=1008, reason="origin required")
             return
 

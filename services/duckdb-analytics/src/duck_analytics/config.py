@@ -14,6 +14,10 @@ from pathlib import Path
 MARKET_OPEN = "09:15:00"
 MARKET_CLOSE = "15:30:00"
 
+#: Env var naming the datalake root override (F14), defined once here so the
+#: read below carries no inline env-name literal.
+_DATALAKE_ROOT_ENV_VAR = "TRADEX_DATALAKE_ROOT"
+
 
 def _default_base_path() -> Path:
     """``$TRADEX_DATALAKE_ROOT/ohlcv`` when set, else cwd-relative fallback.
@@ -22,7 +26,7 @@ def _default_base_path() -> Path:
     honour (``tradex_market_data.paths``) applies however the process started,
     instead of a literal that only works from the repo root (F14).
     """
-    root = os.environ.get("TRADEX_DATALAKE_ROOT")
+    root = os.environ.get(_DATALAKE_ROOT_ENV_VAR)
     if root:
         return Path(root) / "ohlcv"
     return Path("data/ohlcv")

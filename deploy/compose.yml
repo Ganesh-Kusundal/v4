@@ -227,9 +227,9 @@ services:
   alertmanager-webhook:
     image: python:3.12-slim
     # Non-root (F10): the sink only reads its ro-mounted script and writes to
-    # stdout. `nobody` is the name form; python:3.12-slim (Debian) ships it
-    # (uid 65534) -- verified by `docker compose config` render only.
-    user: "nobody"
+    # stdout. Numeric 65534 is nobody's uid in python:3.12-slim (Debian);
+    # numeric form is daemon-proof where the passwd name is not.
+    user: "65534"
     working_dir: /app
     # Block sequence, same reason as the api service's command above.
     command:
