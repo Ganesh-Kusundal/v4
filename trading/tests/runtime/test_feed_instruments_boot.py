@@ -69,11 +69,11 @@ def _order(instrument: Equity, cid: str) -> OrderRequest:
     )
 
 
-def _bar(instrument: str = "NSE:RELIANCE") -> BarFrame:
+def _bar(instrument: str = "NSE:RELIANCE", epoch: int = _EPOCH) -> BarFrame:
     return BarFrame(
         instrument=instrument,
         timeframe="1m",
-        time=_EPOCH,
+        time=epoch,
         open=100.0,
         high=101.0,
         low=99.0,
@@ -91,7 +91,10 @@ class _RecordingHistory:
 
     def __call__(self, instrument: Any, timeframe: str, start: Any, end: Any) -> Any:
         self.calls.append(str(instrument.instrument_id))
-        return [_bar(str(instrument.instrument_id))]
+        # Serve the bar at the end of the window asked for, as a real lake
+        # would: the coordinator counts the tail to ``end``.
+        last_closed = (int(end.timestamp()) // 60) * 60 - 60
+        return [_bar(str(instrument.instrument_id), last_closed)]
 
 
 def _fake_live_broker() -> MagicMock:

@@ -68,7 +68,11 @@ def test_sba_late_tick_parity(bus: ReactiveBus) -> None:
 
         assert len(bars_seen) == closed_bars, "a revision must not look like a new bar"
         assert revisions_seen, "revised bar did not reach any consumer (A4)"
-        assert revisions_seen[-1].frame.close == pytest.approx(103.0)
+        # The late print is stamped 10:15:10, before the bar's last print
+        # (10:15:20 @ 100.40): it widens the high but does not rewrite the
+        # close (Task 10 (13) close-ordering rule).
+        assert revisions_seen[-1].frame.close == pytest.approx(100.40)
+        assert revisions_seen[-1].frame.high == pytest.approx(103.0)
         assert revisions_seen[-1].reason == "late_tick"
     finally:
         aggregator.dispose()

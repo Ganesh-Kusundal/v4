@@ -15,6 +15,10 @@ from tradex_runtime.metrics import MetricsRegistry
 
 _EVENT_AT = datetime(2026, 9, 24, 4, 0, tzinfo=UTC)
 _BASE_EPOCH = int(_EVENT_AT.timestamp())
+#: The coordinator clock for scenarios that do not pin one: two minutes after
+#: the last event, so a replay ending at ``_BASE_EPOCH`` has no tail hole (the
+#: bucket that starts at the clock instant is still forming, never missing).
+_NOW = datetime(2026, 9, 24, 4, 2, tzinfo=UTC)
 
 
 def _reliance() -> Instrument:
@@ -75,6 +79,7 @@ def _feed_ready_for_recovery() -> _FakeFeed:
 
 
 def _coordinator(feed: _FakeFeed, **kwargs: object) -> FeedRecoveryCoordinator:
+    kwargs.setdefault("clock", lambda: _NOW)
     return FeedRecoveryCoordinator(feed, supervisor=feed.supervisor, **kwargs)
 
 
@@ -322,6 +327,72 @@ def test_empty_replay_with_prior_event_is_accepted() -> None:
 
     assert outcome.ok is True
     assert outcome.bars_replayed == 0
+    assert feed.supervisor.state is FeedState.READY
+
+
+def test_empty_replay_three_hours_after_last_event_fails_closed() -> None:
+    """Task 10 (11): the tail is a hole, not a quiet tape.
+
+    An empty replay with a prior event used to be accepted unconditionally, so
+    a three-hour outage whose history fetch came back empty still opened the
+    gate READY. The buckets that should have closed between the last event
+    and the recovery instant are missing bars like any interior hole.
+    """
+    feed = _feed_ready_for_recovery()
+    coordinator = _coordinator(
+        feed,
+        history_provider=_Provider([]),
+        clock=lambda: datetime(2026, 9, 24, 7, 0, tzinfo=UTC),
+    )
+
+    outcome = coordinator.recover()
+
+    assert outcome.ok is False
+    assert "missing bars" in str(outcome.error)
+    assert feed.supervisor.state is FeedState.HALTED
+    assert feed.supervisor.ready is False
+
+
+def test_replay_ending_long_before_the_recovery_instant_fails_closed() -> None:
+    """Task 10 (11): head/internal counting alone misses a stale tail.
+
+    Replay delivers the ``_BASE_EPOCH`` bar and nothing after it, yet the
+    recovery instant is three hours later: 179 buckets (the ones starting at
+    +60s through +10740s) should have closed by then and did not arrive.
+    """
+    feed = _feed_ready_for_recovery()
+    coordinator = _coordinator(
+        feed,
+        history_provider=_Provider([_bar(_BASE_EPOCH)]),
+        clock=lambda: datetime(2026, 9, 24, 7, 0, tzinfo=UTC),
+    )
+
+    outcome = coordinator.recover()
+
+    assert outcome.ok is False
+    assert "179 missing bars" in str(outcome.error)
+    assert feed.supervisor.state is FeedState.HALTED
+
+
+def test_tail_hole_within_allowance_still_reaches_ready() -> None:
+    """Positive control: a short tail inside the allowance is tolerated.
+
+    The last replayed bar is ``_BASE_EPOCH`` and the recovery instant is ten
+    minutes later, so the nine buckets that should have closed in between are
+    missing -- inside the default allowance of 20. (The bucket starting at
+    the recovery instant is still forming, so it is not missing.)
+    """
+    feed = _feed_ready_for_recovery()
+    coordinator = _coordinator(
+        feed,
+        history_provider=_Provider([_bar(_BASE_EPOCH)]),
+        clock=lambda: datetime(2026, 9, 24, 4, 10, tzinfo=UTC),
+    )
+
+    outcome = coordinator.recover()
+
+    assert outcome.ok is True
+    assert outcome.missing_bars == 9
     assert feed.supervisor.state is FeedState.READY
 
 

@@ -22,6 +22,7 @@ and the result would depend on when the suite runs.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -112,6 +113,15 @@ class _RecordingHistory:
         )
         if isinstance(self.bars, Exception):
             raise self.bars
+        # Serve the bars at the end of the window asked for, as a real lake
+        # would: the coordinator now counts the tail between the last
+        # replayed bar and ``end``, so fixed historical stamps would read
+        # as an outage lasting however long ago the fixture was written.
+        if self.bars:
+            latest = max(int(bar.time) for bar in self.bars)
+            target = (int(end.timestamp()) // 60) * 60 - 60
+            delta = target - latest
+            return [replace(bar, time=int(bar.time) + delta) for bar in self.bars]
         return self.bars
 
 
@@ -388,7 +398,11 @@ def test_start_returns_the_recovery_outcome() -> None:
     """A successful cold start hands the caller the coordinator's outcome."""
     feed = MarketFeed(broker=_QuoteOnlyBroker(), bus=ReactiveBus())
     feed.set_recovery(
-        FeedRecoveryCoordinator(feed, history_provider=_HistorySource([_bar()]))
+        FeedRecoveryCoordinator(
+            feed,
+            history_provider=_HistorySource([_bar()]),
+            clock=lambda: datetime.fromtimestamp(_EPOCH + 120, tz=UTC),
+        )
     )
 
     outcome = feed.start([_INST])
@@ -403,7 +417,13 @@ def test_recovery_window_is_a_full_lookback_not_a_socket_tick() -> None:
     """The cold start asks for real history: a window ending now, not one tick."""
     feed = MarketFeed(broker=_QuoteOnlyBroker(), bus=ReactiveBus())
     history = _HistorySource([_bar()])
-    feed.set_recovery(FeedRecoveryCoordinator(feed, history_provider=history))
+    feed.set_recovery(
+        FeedRecoveryCoordinator(
+            feed,
+            history_provider=history,
+            clock=lambda: datetime.fromtimestamp(_EPOCH + 120, tz=UTC),
+        )
+    )
 
     feed.start([_INST])
 

@@ -30,7 +30,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.events import FeedRecovered
-from tradex_domain.timeframe import bucket_seconds, interval_seconds
+from tradex_domain.timeframe import bucket_seconds, candle_epoch, interval_seconds
 
 from tradex_runtime.feed_supervisor import FeedSupervisor
 
@@ -91,15 +91,23 @@ class FeedRecoveryOutcome:
 
 
 def _bar_epoch(bar: Any) -> int | None:
-    """Extract a UTC epoch-seconds bucket start from a Candle or BarFrame."""
+    """Extract the chart epoch (UTC seconds of the IST bucket) from a bar.
+
+    A `BarFrame` already carries that epoch in ``time``. A `Candle` carries
+    a wall-clock ``timestamp`` — tz-naive IST exactly as the parquet lake
+    stores it (the sole production provider's shape), or aware — and the
+    one canonical conversion for both is
+    :func:`tradex_domain.timeframe.candle_epoch`. Reading a naive stamp as
+    UTC instead would shift every recovered bar by +19800s against the
+    recovery instant, the anchors and live frames, silently defeating the
+    tail gate and inflating head gaps (Task 10 fix round 1).
+    """
     time_value = getattr(bar, "time", None)
     if isinstance(time_value, (int, float)):
         return int(time_value)
     ts = getattr(bar, "timestamp", None)
     if isinstance(ts, datetime):
-        if ts.tzinfo is None:
-            return int(ts.replace(tzinfo=UTC).timestamp())
-        return int(ts.timestamp())
+        return candle_epoch(ts)
     return None
 
 
@@ -179,9 +187,35 @@ class FeedRecoveryCoordinator:
 
     # -- state fed by the live path -----------------------------------------
 
+    def set_on_history(
+        self, on_history: Callable[[tuple[Any, ...]], None] | None
+    ) -> None:
+        """Bind the history seeding hook after construction.
+
+        The composition root builds this coordinator inside the live-feed
+        bundle, before the session bar aggregator exists, so the hook cannot
+        always be a constructor argument. ``boot()`` binds it to the
+        aggregator's recovered-bar ingest immediately after wiring bar
+        aggregation -- still before the feed's cold start or the stale
+        monitor can trigger a recovery -- which is what makes this a wiring
+        seam rather than a constructor reshape.
+        """
+        self._on_history = on_history
+
     def record_closed_bar(self, frame: Any) -> None:
-        """Remember the newest closed bar so recovery knows where to resume."""
-        iid = str(getattr(frame, "instrument", "") or "")
+        """Remember the newest closed bar so recovery knows where to resume.
+
+        A forming frame is not a closed bar: the bar aggregator's frame hook
+        sees every frame, and recording the forming bucket's start as the
+        last closed bar would start the next recovery inside a minute that
+        never closed.
+        """
+        if getattr(frame, "closed", True) is False:
+            return
+        # `_bar_instrument`, not `str(frame.instrument)`: a Candle's
+        # instrument is the domain object, whose str() is a dataclass repr,
+        # not the instrument id every lookup here keys on.
+        iid = _bar_instrument(frame)
         epoch = _bar_epoch(frame)
         if not iid or epoch is None:
             return
@@ -229,7 +263,7 @@ class FeedRecoveryCoordinator:
                 continue
             deduped = self._dedupe(bars)
             recovered.extend(deduped)
-            missing += self._missing_between(inst, deduped, last_event_at)
+            missing += self._missing_between(inst, deduped, last_event_at, end)
         if errors:
             return self._fail(supervisor, "; ".join(errors), started)
         if not recovered and last_event_at is None:
@@ -253,11 +287,36 @@ class FeedRecoveryCoordinator:
             ts = datetime.fromtimestamp(epoch, tz=UTC)
             if recovered_through is None or ts > recovered_through:
                 recovered_through = ts
-        if self._on_history is not None and recovered:
-            try:
-                self._on_history(tuple(recovered))
-            except Exception as exc:  # noqa: BLE001 - seeding is part of recovery
-                return self._fail(supervisor, f"history seeding failed: {exc}", started)
+        if recovered:
+            if self._on_history is not None:
+                try:
+                    self._on_history(tuple(recovered))
+                except Exception as exc:  # noqa: BLE001 - seeding is part of recovery
+                    return self._fail(
+                        supervisor, f"history seeding failed: {exc}", started
+                    )
+            else:
+                # No delivery sink is wired in this boot shape (serve with
+                # strategies unwired: no bar aggregator, no Candle consumer
+                # — see startup._compose_live_feed). The continuity gate
+                # above still decides READY, but the recovered bars go
+                # nowhere: say so at WARNING on every such recovery rather
+                # than discarding them silently (Task 10 fix round 1, C1).
+                log.warning(
+                    "recovered bars discarded: no history hook wired in this "
+                    "boot shape (%d bars replayed for %d instrument(s)); "
+                    "recovery gates READY on continuity but nothing "
+                    "delivers these bars to any aggregator/strategy",
+                    len(recovered),
+                    len(names),
+                )
+            # Recovered bars are now closed bars this process has seen: the
+            # next recovery resumes after them instead of re-fetching and
+            # re-counting the same window. Recorded whether or not a hook
+            # delivered them — the anchor is a continuity fact, not a
+            # delivery receipt.
+            for bar in recovered:
+                self.record_closed_bar(bar)
         generation = int(getattr(supervisor, "generation", 0) or 0)
         if supervisor is not None:
             supervisor.recovery_succeeded(
@@ -329,10 +388,12 @@ class FeedRecoveryCoordinator:
         return out
 
     def _missing_between(
-        self, inst: Any, bars: list[Any], last_event_at: datetime | None
+        self,
+        inst: Any,
+        bars: list[Any],
+        last_event_at: datetime | None,
+        end: datetime | None = None,
     ) -> int:
-        if not bars:
-            return 0
         # An unsupported timeframe means no grid to count gaps on — skip the
         # count (the old private helper's ``None`` path) rather than fail a
         # recovery that history itself may have made continuous.
@@ -340,20 +401,44 @@ class FeedRecoveryCoordinator:
             step = interval_seconds(self._timeframe)
         except ValueError:
             return 0
-        epochs = sorted({e for e in (_bar_epoch(b) for b in bars) if e is not None})
-        if not epochs:
-            return 0
-        missing = 0
+        end_epoch: int | None = None
+        if isinstance(end, datetime):
+            aware = end if end.tzinfo is not None else end.replace(tzinfo=UTC)
+            end_epoch = int(aware.timestamp())
+
+        def _tail(last_epoch: int | None) -> int:
+            # Buckets after ``last_epoch`` that should have CLOSED by ``end``:
+            # a bucket starting at ``end`` itself is still forming, so it is
+            # not missing -- only starts at or before ``end - step`` count.
+            if end_epoch is None or last_epoch is None:
+                return 0
+            return max(0, (end_epoch - last_epoch) // step - 1)
+
         anchor_epoch: int | None = None
         bar = self.last_closed_bar(getattr(inst, "instrument_id", inst))
         if bar is not None:
             anchor_epoch = _bar_epoch(bar)
         if anchor_epoch is None and isinstance(last_event_at, datetime):
-            anchor_epoch = int(last_event_at.timestamp()) // step * step
+            aware = (
+                last_event_at
+                if last_event_at.tzinfo is not None
+                else last_event_at.replace(tzinfo=UTC)
+            )
+            anchor_epoch = int(aware.timestamp()) // step * step
+        if not bars:
+            # An empty replay proves nothing about the tail: every bucket
+            # that should have closed since the anchor is missing. (An
+            # outage whose history came back empty is exactly this case.)
+            return _tail(anchor_epoch)
+        epochs = sorted({e for e in (_bar_epoch(b) for b in bars) if e is not None})
+        if not epochs:
+            return _tail(anchor_epoch)
+        missing = 0
         if anchor_epoch is not None:
             missing += max(0, (epochs[0] - anchor_epoch) // step - 1)
         for previous, nxt in zip(epochs, epochs[1:]):
             missing += max(0, (nxt - previous) // step - 1)
+        missing += _tail(epochs[-1])
         return missing
 
     def _fail(

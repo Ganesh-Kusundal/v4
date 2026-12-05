@@ -80,7 +80,7 @@ import math
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -89,7 +89,7 @@ from tradex_domain.bar_source import BarSource
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import OHLC, Candle, Quote
 from tradex_domain.market_calendar import IST, to_ist_naive
-from tradex_domain.timeframe import bucket_start, interval_seconds
+from tradex_domain.timeframe import bucket_start, candle_epoch, interval_seconds
 from tradex_domain.value_objects import InstrumentId, Price, Quantity
 
 log = logging.getLogger(__name__)
@@ -145,22 +145,46 @@ class BarFrame:
 
 
 class _Bucket:
-    """One accumulating bar."""
+    """One accumulating bar.
 
-    __slots__ = ("start", "open", "high", "low", "close", "volume")
+    ``last_tick`` is the stamp of the print that set ``close`` (Task 10
+    (13)). A bar's close belongs to its chronologically last print, not to
+    whichever print happened to arrive last: an out-of-order print stamped
+    earlier inside the bar widens high/low and adds volume, but must not
+    rewrite the close. ``None`` when no stamp is known (a seeded bucket, or
+    a bar ingested from history), in which case the next stamped print sets
+    both.
+    """
 
-    def __init__(self, start: datetime, o: float, h: float, low: float, c: float, v: float) -> None:
+    __slots__ = ("start", "open", "high", "low", "close", "volume", "last_tick")
+
+    def __init__(
+        self,
+        start: datetime,
+        o: float,
+        h: float,
+        low: float,
+        c: float,
+        v: float,
+        last_tick: datetime | None = None,
+    ) -> None:
         self.start = start
         self.open = o
         self.high = h
         self.low = low
         self.close = c
         self.volume = v
+        self.last_tick = last_tick
 
-    def absorb(self, price: float, volume: float) -> None:
+    def absorb(
+        self, price: float, volume: float, ts: datetime | None = None
+    ) -> None:
         self.high = max(self.high, price)
         self.low = min(self.low, price)
-        self.close = price
+        if ts is None or self.last_tick is None or ts >= self.last_tick:
+            self.close = price
+            if ts is not None:
+                self.last_tick = ts
         self.volume += volume
 
     def copy(self) -> _Bucket:
@@ -171,19 +195,30 @@ class _Bucket:
         whichever bucket is forming, and a revision computed from a moving
         target is not a revision of anything.
         """
-        return _Bucket(self.start, self.open, self.high, self.low, self.close, self.volume)
+        return _Bucket(
+            self.start,
+            self.open,
+            self.high,
+            self.low,
+            self.close,
+            self.volume,
+            last_tick=self.last_tick,
+        )
 
 
-def _apply_late_tick(bucket: _Bucket, price: float, volume: float) -> _Bucket:
+def _apply_late_tick(
+    bucket: _Bucket, price: float, volume: float, ts: datetime | None = None
+) -> _Bucket:
     """A copy of *bucket* with one more print absorbed into it.
 
-    The print lands where any other would have: high/low widen, close becomes
-    this print's price, volume adds. It does not touch ``open`` — the first
-    print in the bar still sets it, and a print that arrived late is not the
-    first one.
+    The print lands where any other would have: high/low widen and volume
+    adds, and the close becomes this print's price only if it is stamped at
+    or after the bar's last print (see :class:`_Bucket`). It does not touch
+    ``open`` — the first print in the bar still sets it, and a print that
+    arrived late is not the first one.
     """
     revised = bucket.copy()
-    revised.absorb(price, volume)
+    revised.absorb(price, volume, ts)
     return revised
 
 
@@ -397,10 +432,87 @@ class BarAggregator:
         start = self._seed_start(bar.time)
         if self._seeded_closed_start is not None and start <= self._seeded_closed_start:
             raise ValueError("current bucket must follow the last closed bucket")
-        self._bucket = _Bucket(start, bar.open, bar.high, bar.low, bar.close, bar.volume)
+        # `last_tick` bound is the bar open (Task 10 fix round 1): the true
+        # last-print stamp of a seeded candle is unknown, and None would let
+        # the first arriving stamped print overwrite the seeded close
+        # regardless of its stamp.
+        self._bucket = _Bucket(
+            start, bar.open, bar.high, bar.low, bar.close, bar.volume, last_tick=start
+        )
         self._provisional = self._provisional_default if provisional is None else bool(provisional)
         self._has_streamed_bucket = True
         self._last_forming_emit = float("-inf")
+
+    def ingest_closed_bar(self, frame: BarFrame) -> bool:
+        """Publish one already-closed recovered bar; ``True`` iff it was new.
+
+        This is the feed-recovery delivery path: history fetched after a
+        disconnect is seeded through here *before* the supervisor is allowed
+        to go READY, so a strategy's indicator ingests the outage window
+        instead of trading as if those minutes never happened. The frame
+        travels the ordinary ``on_frame`` path (``SessionBarAggregator``
+        publishes it as a ``Candle`` and runs its frame hook), and the bar
+        joins the booked-fill ledger exactly as a live-closed bar does, so a
+        late print can still revise it inside the window and a second
+        recovery replaying it is de-duplicated rather than re-published.
+
+        Refused (``False``, nothing published) when the bar is already in
+        the ledger, frozen by a booked fill, at or behind the last bar this
+        aggregator published closed, or owned by the bucket currently
+        forming -- the live bucket will close that minute from live prints,
+        and publishing a history snapshot of it as well would put two bars
+        for one minute on the wire. The live forming bucket is never
+        touched.
+        """
+        self._validate_seed(frame)
+        if not frame.closed:
+            raise ValueError("recovered bar must be closed")
+        key = (self._instrument_id, self._timeframe.value, int(frame.time))
+        if self._ledger.is_closed(key) or self._ledger.has_fill(key):
+            return False
+        if self._last_closed is not None and key[2] <= self._last_closed:
+            return False
+        if self._last_revised is not None and key[2] < self._last_revised:
+            return False
+        if (
+            self._seeded_closed_start is not None
+            and key[2] <= self._chart_time(self._seeded_closed_start)
+        ):
+            return False
+        if self._bucket is not None and key[2] >= self._chart_time(self._bucket.start):
+            return False
+        bucket_start = self._seed_start(frame.time)
+        bucket = _Bucket(
+            bucket_start,
+            frame.open,
+            frame.high,
+            frame.low,
+            frame.close,
+            frame.volume,
+            # Same bound as a seeded bucket: bar open is the available
+            # last-print bound for a history bar of unknown print stamps.
+            last_tick=bucket_start,
+        )
+        self._record_and_emit_closed(key, bucket, frame)
+        return True
+
+    def _record_and_emit_closed(
+        self, key: tuple[str, str, int], bucket: _Bucket, frame: BarFrame
+    ) -> None:
+        """Record *bucket* in the ledger, open its revision window, emit *frame*.
+
+        Shared by every path that publishes a closed bar without going
+        through :meth:`_emit` on the live bucket (recovery ingest here; the
+        standalone late-tick emission), so the ledger, window and
+        last-closed bookkeeping cannot drift between them.
+        """
+        self._ledger.record_closed(key, bucket)
+        when = self._now()
+        self._closed_mono[key[2]] = when
+        self._prune_windows(when)
+        if self._last_closed is None or key[2] > self._last_closed:
+            self._last_closed = key[2]
+        self._on_frame(frame)
 
     def _validate_seed(self, bar: BarFrame) -> None:
         if bar.instrument != self._instrument_id or bar.timeframe != self._timeframe.value:
@@ -442,7 +554,7 @@ class BarAggregator:
         starting_new = False
         if self._bucket is not None:
             if start < self._bucket.start:
-                self._revise_closed(start, now, p, v, source)
+                self._revise_closed(start, now, p, v, source, ts_ist)
                 return
             self._source = source
             if start > self._bucket.start:
@@ -450,6 +562,21 @@ class BarAggregator:
                 starting_new = True
 
         if self._bucket is None:
+            # A print for a bar already published closed (live, flushed, or
+            # ingested from recovery history) is a late tick for that bar,
+            # not the first print of a new bucket: route it to the revision
+            # path, which decides fill-freeze/window/order. Without this a
+            # same-minute live print after a recovery ingest opened a fresh
+            # bucket and eventually published a second Candle for the
+            # recovered minute (Task 10 fix round 1).
+            _key = (
+                self._instrument_id,
+                self._timeframe.value,
+                self._chart_time(start),
+            )
+            if self._ledger.is_closed(_key):
+                self._revise_closed(start, now, p, v, source, ts_ist)
+                return
             if self._seeded_closed_start is not None and start <= self._seeded_closed_start:
                 # A bucket that was seeded CLOSED is history the feed promised
                 # it would not reopen, and it is not in ``_ledger`` either: the
@@ -472,10 +599,10 @@ class BarAggregator:
             self._provisional = (
                 self._provisional_default if not self._has_streamed_bucket else False
             )
-            self._bucket = _Bucket(start, p, p, p, p, v)
+            self._bucket = _Bucket(start, p, p, p, p, v, last_tick=ts_ist)
         else:
             assert self._bucket is not None
-            self._bucket.absorb(p, v)
+            self._bucket.absorb(p, v, ts_ist)
         self._has_streamed_bucket = True
 
         # Forming-bar updates are throttled for live broker quotes; simulation / replay
@@ -535,6 +662,7 @@ class BarAggregator:
         price: float,
         volume: float,
         source: str,
+        ts: datetime,
     ) -> None:
         """Offer a late print that arrived at monotonic *now* to the bar at *start*.
 
@@ -550,8 +678,13 @@ class BarAggregator:
            against the old one — the bar would change identity and the freeze
            would have missed it.
         2. **Is the bar in the ledger at all?** No — this aggregator never
-           published it, so there is nothing to revise and the print opens a
-           new bucket instead (a cold boot replaying an old tape).
+           published it, so there is nothing to revise: the print is emitted
+           as a standalone closed bar of its own (recorded in the ledger, so
+           a further print for it revises normally), provided that does not
+           put it behind the closed series already on the wire. The bucket
+           currently forming is never touched -- replacing it with the late
+           print's bucket was the Task 10 (13) defect that silently
+           discarded every print of the forming bar.
         3. **Is the bar behind the newest bar already revised?** Then re-sending
            it would put an *older* bar on the wire after a newer one, and a
            chart or a consumer that applies frames in order would read a time
@@ -571,16 +704,66 @@ class BarAggregator:
             return
 
         if not self._ledger.is_closed(key):
-            # Answer 2: reopen as a NEW bar rather than revise. This is the
-            # cold-boot / replay-after-restart case, where the aggregator has
-            # no memory of the bar because it never saw it, and treating the
-            # print as the first tick of a new bucket is the honest reading.
-            self._source = source
-            self._provisional = self._provisional_default
-            self._bucket = _Bucket(start, price, price, price, price, volume)
-            self._has_streamed_bucket = True
-            self._last_forming_emit = float("-inf")
-            self._emit(closed=False)
+            # Answer 2: standalone emission rather than revision -- and
+            # rather than the old "reopen", which installed this print as
+            # ``self._bucket`` and threw the forming bar's prints away.
+            # The closed series stays in order only while this bar is ahead
+            # of everything already published closed or revised, so behind
+            # either the print is stale like any other out-of-order bar.
+            if (
+                self._seeded_closed_start is not None
+                and start <= self._seeded_closed_start
+            ):
+                self._count_late_drop(
+                    REASON_WINDOW_EXPIRED,
+                    start=start,
+                    price=price,
+                    volume=volume,
+                    detail="at or before the seeded last closed bar",
+                )
+                return
+            if self._last_revised is not None and key[2] < self._last_revised:
+                self._count_late_drop(
+                    REASON_STALE,
+                    start=start,
+                    price=price,
+                    volume=volume,
+                    detail=f"behind the newest revised bar {self._last_revised}",
+                )
+                return
+            if self._last_closed is not None and key[2] <= self._last_closed:
+                self._count_late_drop(
+                    REASON_STALE,
+                    start=start,
+                    price=price,
+                    volume=volume,
+                    detail=f"behind the newest closed bar {self._last_closed}",
+                )
+                return
+            standalone = _Bucket(
+                start, price, price, price, price, volume, last_tick=ts
+            )
+            self._record_and_emit_closed(
+                key,
+                standalone,
+                BarFrame(
+                    instrument=self._instrument_id,
+                    timeframe=self._timeframe.value,
+                    time=key[2],
+                    open=price,
+                    high=price,
+                    low=price,
+                    close=price,
+                    volume=volume,
+                    closed=True,
+                    source=source,
+                    run_id=self._run_id,
+                    provisional=self._provisional_default,
+                    feed_id=self._feed_id,
+                    connection_generation=self._connection_generation,
+                    quality_flags=self._quality_flags,
+                ),
+            )
             return
 
         if self._last_revised is not None and key[2] < self._last_revised:
@@ -619,7 +802,7 @@ class BarAggregator:
                 detail="bar state no longer retained",
             )
             return
-        revised = _apply_late_tick(original, price, volume)
+        revised = _apply_late_tick(original, price, volume, ts)
         # The stored original becomes the new original: a second late print for
         # the same bar must see the first one's effect, or the two would each
         # rebuild from the pre-window bar and the second would erase the first.
@@ -836,6 +1019,62 @@ def candle_from_frame(frame: BarFrame, instrument: Any) -> Candle:
     )
 
 
+def _frame_from_recovered_bar(bar: Any) -> BarFrame | None:
+    """The closed :class:`BarFrame` for one recovered history bar, or ``None``.
+
+    History providers return ``Candle`` objects (the parquet lake path) or
+    frames already; both are the same closed bar in different dress. A bar
+    with no usable timestamp or OHLC is ``None`` and is skipped by the
+    caller rather than failing the whole recovery -- the coordinator has
+    already counted the replay, and one unconvertible bar must not discard
+    the rest of the window.
+    """
+    if isinstance(bar, BarFrame):
+        return bar if bar.closed else replace(bar, closed=True)
+    timestamp = getattr(bar, "timestamp", None)
+    ohlc = getattr(bar, "ohlc", None)
+    if isinstance(timestamp, datetime) and ohlc is not None:
+        instrument = getattr(bar, "instrument", None)
+        instrument_id = str(getattr(instrument, "instrument_id", instrument) or "")
+        if not instrument_id:
+            return None
+        timeframe = getattr(bar, "timeframe", None)
+        timeframe_value = str(getattr(timeframe, "value", timeframe) or Timeframe.M1.value)
+        volume = getattr(bar, "volume", 0.0)
+        return BarFrame(
+            instrument=instrument_id,
+            timeframe=timeframe_value,
+            # Canonical candle stamp → chart epoch (naive stamps are IST
+            # wall time, the lake's contract). Reading naive as UTC here
+            # published recovered bars +19800s from their real minute,
+            # past every live frame (Task 10 fix round 1).
+            time=candle_epoch(timestamp),
+            open=float(ohlc.open.value),
+            high=float(ohlc.high.value),
+            low=float(ohlc.low.value),
+            close=float(ohlc.close.value),
+            volume=float(getattr(volume, "value", volume) or 0.0),
+            closed=True,
+        )
+    chart_time = getattr(bar, "time", None)
+    if isinstance(chart_time, (int, float)) and hasattr(bar, "open"):
+        instrument_id = str(getattr(bar, "instrument", "") or "")
+        if not instrument_id:
+            return None
+        return BarFrame(
+            instrument=instrument_id,
+            timeframe=str(getattr(bar, "timeframe", None) or Timeframe.M1.value),
+            time=int(chart_time),
+            open=float(bar.open),
+            high=float(bar.high),
+            low=float(bar.low),
+            close=float(bar.close),
+            volume=float(getattr(bar, "volume", 0.0) or 0.0),
+            closed=True,
+        )
+    return None
+
+
 class SessionBarAggregator:
     """The whole ``Quote -> Candle`` bridge for a session's tape, owned.
 
@@ -978,9 +1217,59 @@ class SessionBarAggregator:
 
     # -- the seam the caller owns -------------------------------------------
 
-    def aggregator_for(self, instrument_id: str) -> BarAggregator | None:
-        """The aggregator for *instrument_id*, or ``None`` if it is not on the tape."""
-        return self._aggregators.get(instrument_id)
+    def aggregator_for(self, instrument_id: Any) -> BarAggregator | None:
+        """The aggregator for *instrument_id*, or ``None`` if it is not on the tape.
+
+        Keys are whatever ``instrument.instrument_id`` handed the
+        constructor (an ``InstrumentId`` for domain instruments), while
+        history bars arrive carrying the same id as a plain string, so a
+        miss falls back to comparing the string form rather than reporting
+        every recovered bar as off-tape.
+        """
+        direct = self._aggregators.get(instrument_id)  # type: ignore[arg-type]
+        if direct is not None:
+            return direct
+        wanted = str(instrument_id)
+        for key, aggregator in self._aggregators.items():
+            if str(key) == wanted:
+                return aggregator
+        return None
+
+    def ingest_recovered_bars(self, bars: Iterable[Any]) -> int:
+        """Seed recovered closed bars into their aggregators; return the count.
+
+        The feed-recovery coordinator's history hook (bound by the
+        composition root) calls this with the de-duplicated, time-sorted
+        replay, before the supervisor may go READY. Each bar goes through
+        its aggregator's ordinary frame path, so it is published as a
+        ``Candle`` on the session bus -- strategies and indicators ingest
+        the outage window -- and de-duplicated against bars already
+        published live or by an earlier recovery. Bars for instruments not
+        on this tape are skipped: recovery proves continuity for the feed's
+        subscriptions, and publishing a candle for an instrument with no
+        aggregator (hence no registered ``Instrument`` to build one from)
+        is impossible here by construction.
+        """
+        delivered = 0
+        seen = 0
+        for bar in bars or ():
+            frame = _frame_from_recovered_bar(bar)
+            if frame is None:
+                continue
+            seen += 1
+            aggregator = self.aggregator_for(frame.instrument)
+            if aggregator is None:
+                continue
+            # Publish under the aggregator's own instrument key, whatever
+            # type the history bar carried: its ledger and the candle
+            # registry key on that identity, and a string twin of it would
+            # be a second, divergent series.
+            if frame.instrument != aggregator._instrument_id:
+                frame = replace(frame, instrument=aggregator._instrument_id)
+            if aggregator.ingest_closed_bar(frame):
+                delivered += 1
+        log.info("recovered bars ingested: %d of %d converted", delivered, seen)
+        return delivered
 
     def mark_filled(self, frame: BarFrame) -> None:
         """Freeze the bar *frame* names, so no late print may revise it.
