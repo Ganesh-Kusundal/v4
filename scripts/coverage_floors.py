@@ -91,6 +91,15 @@ def _measure(report: dict) -> dict[str, list[int]]:
         if pkg is None:
             continue
         s = entry["summary"]
+        # Fail closed, not KeyError: a line-mode report (no --cov-branch) has
+        # no branch keys at all. That used to crash here and, in the vacuous
+        # _pct(0, 0) == 100 world, would otherwise have passed every floor.
+        if "missing_branches" not in s or "covered_branches" not in s:
+            raise ValueError(
+                "coverage report carries no branch data "
+                "(missing_branches/covered_branches); re-run pytest with "
+                "--cov-branch"
+            )
         acc = out.setdefault(pkg, [0, 0, 0, 0])
         acc[0] += s["missing_lines"]
         acc[1] += s["covered_lines"]
@@ -100,7 +109,10 @@ def _measure(report: dict) -> dict[str, list[int]]:
 
 
 def _pct(covered: int, total: int) -> float:
-    return 100.0 * covered / total if total else 100.0
+    # 0/0 is 0.0, never 100: absence must fail closed. evaluate() separately
+    # raises for any expected member missing from the report, so this only
+    # governs a present-but-branchless package -- still never a vacuous pass.
+    return 100.0 * covered / total if total else 0.0
 
 
 #: `gateway/` is a separate workspace member like duckdb — not one of the five
@@ -111,24 +123,42 @@ _GATEWAY_FLOOR = 75
 
 
 def evaluate(report: dict) -> list[tuple[str, float, int]]:
-    """Return [(target, branch_pct, floor)] for every target, plus duckdb/gateway."""
+    """Return [(target, branch_pct, floor)] for every target, plus duckdb/gateway.
+
+    Raises ValueError naming every expected member/package ABSENT from the
+    report: a package that drops out of the coverage data (renamed --cov
+    target, collection failure) must fail the gate, never pass vacuously
+    through ``_pct(0, 0)`` or an omitted duckdb/gateway row (F7).
+    """
     per_pkg = _measure(report)
+    missing: list[str] = []
     rows: list[tuple[str, float, int]] = []
     for target, members in _MEMBERS.items():
         bm = bc = 0
         for member in members:
             got = per_pkg.get(member)
             if got is None:
+                missing.append(member)
                 continue
             bm += got[2]
             bc += got[3]
         rows.append((target, _pct(bc, bc + bm), BASELINE[target]))
     duck = per_pkg.get("duckdb_analytics")
-    if duck is not None:
+    if duck is None:
+        missing.append("duckdb_analytics")
+    else:
         rows.append(("duckdb_analytics", _pct(duck[3], duck[2] + duck[3]), 55))
     gw = per_pkg.get("tradex_gateway")
-    if gw is not None:
+    if gw is None:
+        missing.append("tradex_gateway")
+    else:
         rows.append(("tradex_gateway", _pct(gw[3], gw[2] + gw[3]), _GATEWAY_FLOOR))
+    if missing:
+        raise ValueError(
+            "expected package(s) missing from coverage report: "
+            + ", ".join(sorted(set(missing)))
+            + " (a --cov target dropped out, or the report is truncated)"
+        )
     return rows
 
 
@@ -146,7 +176,12 @@ def main() -> int:
         print(f"coverage floors: no report at {args.json}", file=sys.stderr)
         return 2
     report = json.loads(args.json.read_text(encoding="utf-8"))
-    rows = evaluate(report)
+    try:
+        rows = evaluate(report)
+    except ValueError as exc:
+        # Fail closed with the reason named -- no traceback, no KeyError.
+        print(f"coverage floors: FAIL — {exc}", file=sys.stderr)
+        return 1
 
     if args.set_baseline:
         print("coverage floors: new baseline would be")

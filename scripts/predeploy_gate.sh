@@ -37,6 +37,7 @@ packages = [
     "tradex_runtime",
     "duck_analytics",
     "tradex_gateway",
+    "tradex_http",
 ]
 for name in packages:
     importlib.import_module(name)
@@ -50,7 +51,7 @@ echo "==> mypy ratchet"
 uv run --no-sync python scripts/mypy_ratchet.py
 
 echo "==> import-linter"
-uv run --no-sync --with import-linter lint-imports
+uv run --no-sync lint-imports
 
 echo "==> full test suite"
 uv run --no-sync python -m pytest -c pyproject.toml -q -p no:cacheprovider --timeout=300 -m "not live"

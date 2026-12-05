@@ -25,6 +25,10 @@ testpaths = [
     "config/tests",
     "services/duckdb-analytics/tests",
     "gateway/tests",
+    # httputil/tests (8 tests in test_keys.py) had the same omission: the
+    # package was installed and import-linted, but no gate ever collected
+    # its suite (F8).
+    "httputil/tests",
 ]
 # Editable installs own extracted packages; pythonpath keeps composition + shims.
 pythonpath = [

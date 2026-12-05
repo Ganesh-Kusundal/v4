@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.2
+    rev: v0.16.5
     hooks:
       - id: ruff
         args: [--fix]
@@ -18,7 +18,7 @@ repos:
 
       - id: no-hardcoded-literals
         name: no hardcoded literals
-        entry: grep -rn 'os.environ.get("TRADEX_' --include='*.py' domain/src/ config/src/ brokers/src/ execution/src/ replay/src/ strategy/src/ runtime/src/ interfaces/src/ analytics/src/ application/src/ services/ reactive/src/ observability/src/ | grep -v 'constants.py\|enums.py\|metrics.py' || true
+        entry: bash -c "grep -rn 'os.environ.get(\"TRADEX_' --include='*.py' domain/src/ config/src/ brokers/src/ execution/src/ replay/src/ strategy/src/ runtime/src/ interfaces/src/ analytics/src/ application/src/ services/ reactive/src/ observability/src/ | grep -v 'constants.py\|enums.py\|metrics.py' && exit 1 || exit 0"
         language: system
         pass_filenames: false
         types: [python]

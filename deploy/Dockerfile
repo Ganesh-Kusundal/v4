@@ -59,13 +59,14 @@ COPY market_data/pyproject.toml ./market_data/
 COPY interfaces/pyproject.toml ./interfaces/
 COPY runtime/pyproject.toml ./runtime/
 COPY gateway/pyproject.toml ./gateway/
+COPY httputil/pyproject.toml ./httputil/
 COPY services/duckdb-analytics/pyproject.toml ./services/duckdb-analytics/
 
 # The manifests alone are not a resolvable lock, so the sources come in too.
 # `uv sync` is what CI already uses (.github/workflows/quality-gate.yml), so
 # the image resolves dependencies exactly the way the gates do.
 COPY . .
-RUN pip install --no-cache-dir uv \
+RUN pip install --no-cache-dir uv==0.11.18 \
  && uv sync --frozen --no-dev
 
 # Two build-time assertions, because both of these are failures that would
