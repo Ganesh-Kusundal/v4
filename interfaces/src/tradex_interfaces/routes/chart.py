@@ -521,10 +521,16 @@ def create_chart_router(
         indicators = await asyncio.to_thread(indicator_catalogue)
         return IndicatorCatalogueResponse(indicators=indicators)
 
+    # Compute POSTs below require auth when a key is configured
+    # (require_auth is fail-open with no key configured, so keyless local
+    # behaviour is unchanged). They are read-shaped but CPU/lake-expensive;
+    # anonymous callers must not spend that work once auth is turned on.
+    # No CSRF dep: these mutate no state, and the browser chart posts them
+    # on a session cookie without a CSRF token.
     @router.post(
         "/indicators/compute",
         response_model=IndicatorComputeResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_indicator_endpoint(
         body: IndicatorComputeRequest,
@@ -609,7 +615,7 @@ def create_chart_router(
     @router.post(
         "/transforms/{transform_id}",
         response_model=SeriesTransformResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_transform_endpoint(
         transform_id: str, body: SeriesComputeRequest
@@ -641,7 +647,7 @@ def create_chart_router(
     @router.post(
         "/profiles/{profile_id}",
         response_model=ProfileResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_profile_endpoint(
         profile_id: str, body: SeriesComputeRequest
@@ -678,7 +684,7 @@ def create_chart_router(
     @router.post(
         "/seasonality",
         response_model=SeasonalityResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_seasonality_endpoint(
         body: SeasonalityRequest,
