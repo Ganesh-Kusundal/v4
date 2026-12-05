@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -150,6 +151,48 @@ def _stop_gap_price(
     return float(max(adverse, _MIN_FILL_PRICE))
 
 
+def _candles_timestamp_index(
+    candles_by_id: dict[Any, list],
+) -> dict[Any, list[datetime] | None]:
+    """Per-instrument timestamp lists for bisect lookups, ``None`` if unsorted.
+
+    A series earns an index only when its timestamps are non-decreasing;
+    anything else maps to ``None`` and callers fall back to the original
+    linear scan, preserving scan semantics on unsorted input. Built once
+    per run from the grouped candles (data order), this is the construction
+    point at which the time-ordered invariant the lookups assume is checked.
+    """
+    index: dict[Any, list[datetime] | None] = {}
+    for iid, bars in candles_by_id.items():
+        times = [b.timestamp for b in bars]
+        ordered = all(times[i] <= times[i + 1] for i in range(len(times) - 1))
+        index[iid] = times if ordered else None
+    return index
+
+
+def _provider_times(
+    cache: dict[Any, tuple[int, list[datetime] | None]],
+    candles_by_id: dict[Any, list],
+    iid: Any,
+) -> tuple[list, list[datetime] | None]:
+    """Cached timestamps for one provider series, ``None`` when unsorted.
+
+    Rebuilt only when the series length changes (append/truncate), so a
+    provider built before its caller appends more bars still sees them;
+    same-length in-place replacement is not detected — providers are built
+    over run-static candle lists, and that is the documented trade.
+    """
+    bars = candles_by_id.get(iid, [])
+    cached = cache.get(iid)
+    if cached is not None and cached[0] == len(bars):
+        return bars, cached[1]
+    times = [b.timestamp for b in bars]
+    ordered = all(times[i] <= times[i + 1] for i in range(len(times) - 1))
+    resolved = times if ordered else None
+    cache[iid] = (len(bars), resolved)
+    return bars, resolved
+
+
 def adv_provider_from_candles(
     candles_by_id: dict[Any, list], lookback: int = 20
 ) -> Callable[[Any, datetime | None], Decimal]:
@@ -162,13 +205,22 @@ def adv_provider_from_candles(
     of a typical bar's volume. Pass the returned callable as
     ``MarketImpactSlippageModel(adv_provider=...)`` to ``BacktestEngine``.
     """
+    cache: dict[Any, tuple[int, list[datetime] | None]] = {}
 
     def provider(instrument: Any, timestamp: datetime | None) -> Decimal:
         iid = getattr(instrument, "instrument_id", instrument)
-        bars = candles_by_id.get(iid, [])
-        if timestamp is not None:
-            bars = [b for b in bars if b.timestamp <= timestamp]
-        window = bars[-lookback:] if lookback > 0 else bars
+        bars, times = _provider_times(cache, candles_by_id, iid)
+        if times is None:
+            # Unsorted fallback: the original filter-everything scan.
+            if timestamp is not None:
+                bars = [b for b in bars if b.timestamp <= timestamp]
+            window = bars[-lookback:] if lookback > 0 else bars
+        else:
+            hi = len(bars) if timestamp is None else bisect_right(times, timestamp)
+            if lookback > 0:
+                window = bars[max(0, hi - lookback):hi]
+            else:
+                window = bars[:hi]
         if not window:
             return Decimal("0")
         total = sum((Decimal(str(b.volume.value)) for b in window), Decimal("0"))
@@ -187,13 +239,18 @@ def _bar_volume_provider(
     the liquidity cap for P0.2 volume-capped partial fills.
     """
 
+    cache: dict[Any, tuple[int, list[datetime] | None]] = {}
+
     def provider(instrument: Any, timestamp: datetime | None) -> Decimal:
         iid = getattr(instrument, "instrument_id", instrument)
-        bars = candles_by_id.get(iid, [])
+        bars, times = _provider_times(cache, candles_by_id, iid)
         if not bars:
             return Decimal("0")
         if timestamp is None:
             return Decimal(str(bars[-1].volume.value))
+        if times is not None:
+            idx = bisect_right(times, timestamp) - 1
+            return Decimal(str(bars[idx].volume.value)) if idx >= 0 else Decimal("0")
         chosen = None
         for bar in bars:
             if bar.timestamp <= timestamp:
@@ -635,6 +692,10 @@ class BacktestEngine:
         for event in data:
             if isinstance(event, Candle):
                 candles_by_id.setdefault(event.instrument.instrument_id, []).append(event)
+        # Built once here (the construction point above): per-instrument
+        # timestamp lists for the per-bar MTM bisect, ``None`` per instrument
+        # whose bars are not time-ordered (scan fallback preserves semantics).
+        mtm_timestamp_index = _candles_timestamp_index(candles_by_id)
         # ``self._fill_source`` is deliberately ``Any`` (fill sources vary). The
         # original ``self._fill_source or SimulatedFillSource(...)`` was ``Any``
         # only because the left operand was; with a supplied source the value
@@ -983,6 +1044,14 @@ class BacktestEngine:
         # published. A signal recorded on bar N is queued *after* bar N is
         # processed, so the earliest bar it can fill against is N+1.
         bridged_signal_ids: set[int] = set()
+        # Cursor into ``strategy.signals``: each recorded signal is examined
+        # once at discovery, then held per instrument until that instrument's
+        # next capture event queues it — the original rescan-per-event timing
+        # (a cross-instrument signal queues at its own instrument's next
+        # event, not eagerly at discovery). Append-only is the bridge
+        # contract every in-tree strategy follows; a shrinking list resets.
+        recorded_cursor = 0
+        seen_by_instrument: dict[Any, list[Signal]] = {}
         # Deferred bridge signals, keyed by instrument, in arrival order.
         bridge_pending: dict[Any, list[tuple[int, Signal]]] = {}
         #: Candle index, so a bridge signal can be released ``latency_bars``
@@ -1006,12 +1075,21 @@ class BacktestEngine:
             engine's next-open queue. Callers must pick one way to emit — this
             bridge is for recording-only strategies.
             """
+            nonlocal recorded_cursor
             if claimed_signal_ids:
                 return
-            for signal in getattr(strategy, "signals", []) or []:
+            signals = getattr(strategy, "signals", []) or []
+            if len(signals) < recorded_cursor:
+                recorded_cursor = 0
+                seen_by_instrument.clear()
+            for idx in range(recorded_cursor, len(signals)):
+                signal = signals[idx]
+                seen_by_instrument.setdefault(
+                    signal.instrument.instrument_id, []
+                ).append(signal)
+            recorded_cursor = len(signals)
+            for signal in seen_by_instrument.pop(inst_id, []):
                 if id(signal) in bridged_signal_ids or id(signal) in claimed_signal_ids:
-                    continue
-                if signal.instrument.instrument_id != inst_id:
                     continue
                 bridged_signal_ids.add(id(signal))
                 bridge_pending.setdefault(inst_id, []).append((bar_index, signal))
@@ -1211,7 +1289,10 @@ class BacktestEngine:
                 }
                 equity_curve_dec.append(
                     engine.cash_snapshot().cash
-                    + self._mark_to_market(positions_now, candles_by_id, event.timestamp)
+                    + self._mark_to_market(
+                        positions_now, candles_by_id, event.timestamp,
+                        timestamp_index=mtm_timestamp_index,
+                    )
                 )
             elif isinstance(event, Quote):
                 self._clock.set(event.timestamp)
@@ -1479,12 +1560,16 @@ class BacktestEngine:
         positions: dict,
         candles_by_id: dict,
         as_of: datetime | None,
+        timestamp_index: dict[Any, list[datetime] | None] | None = None,
     ) -> Decimal:
         """Sum position qty * latest close known at *as_of* across open positions.
 
         Point-in-time: only candles with ``timestamp <= as_of`` are used, so a
         position is never marked at a close from the future. Untimestamped
         (legacy) signals pass ``as_of=None`` and fall back to the full series.
+        ``timestamp_index`` (see :func:`_candles_timestamp_index`) turns the
+        per-bar scan into a bisect; absent, stale-length, or unsorted (``None``
+        per instrument) indexes fall back to the scan, unchanged.
         Positions are the shared-model ``Position`` objects.
 
         Both long and short positions are marked: long positions contribute
@@ -1504,10 +1589,19 @@ class BacktestEngine:
             if not inst_candles:
                 continue
             if as_of is not None:
-                known = [c for c in inst_candles if c.timestamp <= as_of]
-                if not known:
-                    continue
-                last_close = known[-1].ohlc.close.value
+                times = (
+                    timestamp_index.get(inst_id) if timestamp_index is not None else None
+                )
+                if times is not None and len(times) == len(inst_candles):
+                    idx = bisect_right(times, as_of)
+                    if idx == 0:
+                        continue
+                    last_close = inst_candles[idx - 1].ohlc.close.value
+                else:
+                    known = [c for c in inst_candles if c.timestamp <= as_of]
+                    if not known:
+                        continue
+                    last_close = known[-1].ohlc.close.value
             else:
                 last_close = inst_candles[-1].ohlc.close.value
             if not isinstance(last_close, Decimal):
