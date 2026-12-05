@@ -27,6 +27,7 @@ _SRC = {
     "runtime": _ROOT / "runtime/src",
     "gateway": _ROOT / "gateway/src",
     "httputil": _ROOT / "httputil/src",
+    "duck_analytics": _ROOT / "services/duckdb-analytics/src",
 }
 
 _INTERNAL = {
@@ -55,6 +56,13 @@ _INTERNAL = {
     "tradex_interfaces",
     "tradex_runtime",
     "tradex_gateway",
+    # ``tradex_http`` (the ``httputil`` leaf, imported by interfaces/gateway) and
+    # ``duck_analytics`` (the duckdb service) were previously omitted here, so
+    # no guard below ever forbade importing them (or, for their own trees,
+    # importing anything else). They are live packages now, not reintroduction
+    # guards: both are in ``_SRC``/``_ALLOWED`` under their package keys.
+    "tradex_http",
+    "duck_analytics",
 }
 # ``operations`` (``tradex_operations`` — a docs-path index) and ``persistence``
 # (``tradex_persistence`` — a re-export shim over ``tradex_execution``) had zero
@@ -72,7 +80,7 @@ _ALLOWED: dict[str, set[str]] = {
     "analytics": {"tradex_domain"},
     "reactive": {"tradex_domain"},
     "execution": {"tradex_domain", "tradex_reactive", "tradex_observability"},
-    "strategy": {"tradex_domain", "tradex_analytics", "tradex_market_data"},
+    "strategy": {"tradex_domain", "tradex_analytics"},
     "replay": {
         "tradex_domain",
         "tradex_execution",
@@ -85,8 +93,6 @@ _ALLOWED: dict[str, set[str]] = {
     "market_data": {
         "tradex_domain",
         "tradex_config",
-        "tradex_replay",
-        "tradex_runtime",
     },
     "interfaces": {
         "tradex_domain",
@@ -98,8 +104,8 @@ _ALLOWED: dict[str, set[str]] = {
         "tradex_replay",
         "tradex_market_data",
         "tradex_analytics",
-        "tradex_reactive",
         "tradex_runtime",
+        "tradex_http",
     },
     "runtime": {
         "tradex_domain",
@@ -115,7 +121,6 @@ _ALLOWED: dict[str, set[str]] = {
         # packages and the edge is acyclic. Revisit if it grows beyond that
         # one lazy import (dependency-injection would remove it entirely).
         "tradex_replay",
-        "tradex_trading",  # sdk session only (config → tradex_config)
     },
     "gateway": {
         "tradex_domain",
@@ -123,8 +128,46 @@ _ALLOWED: dict[str, set[str]] = {
         "tradex_config",
         "tradex_market_data",
         "tradex_runtime",
-        "tradex_observability",
+        "tradex_http",
     },
+    # Leaf: shared gateway/interfaces primitives (``keys_match``). Verified
+    # zero ``tradex_*`` imports outside itself — allowed = self only.
+    "httputil": set(),
+    # DuckDB analytics service: verified its only workspace edge is
+    # ``tradex_domain.paths`` (screener.py, mcp/server.py).
+    "duck_analytics": {"tradex_domain"},
+}
+
+# Package key → its own top-level module name. Every key except ``httputil``
+# follows ``tradex_<key>``; ``duck_analytics`` is its own module name.
+_SELF_MODULES: dict[str, str] = {
+    "domain": "tradex_domain",
+    "brokers": "tradex_brokers",
+    "config": "tradex_config",
+    "observability": "tradex_observability",
+    "analytics": "tradex_analytics",
+    "reactive": "tradex_reactive",
+    "execution": "tradex_execution",
+    "strategy": "tradex_strategy",
+    "replay": "tradex_replay",
+    "application": "tradex_application",
+    "market_data": "tradex_market_data",
+    "interfaces": "tradex_interfaces",
+    "runtime": "tradex_runtime",
+    "gateway": "tradex_gateway",
+    "httputil": "tradex_http",
+    "duck_analytics": "duck_analytics",
+}
+
+# Edges in ``_ALLOWED`` whose only import sits under ``TYPE_CHECKING``, so the
+# runtime scan in ``_imported_modules`` correctly sees no edge. Keeping the
+# edge in ``_ALLOWED`` sanctions the type-only reference; the freshness test
+# below requires each entry to still exist in the TYPE_CHECKING-inclusive
+# scan, so the exception itself cannot go silently stale.
+_CONDITIONAL_ALLOWED_EDGES: dict[str, set[str]] = {
+    # orders.py: ``from tradex_execution.engine import ExecutionEngine``
+    # under ``if TYPE_CHECKING:`` (annotation only, never executed).
+    "application": {"tradex_execution"},
 }
 # ``market_data`` never imported ``tradex_brokers`` (verified 2026-10-01: zero
 # matches under market_data/src), and the stale ``tradex-brokers`` dependency
@@ -136,6 +179,14 @@ _ALLOWED: dict[str, set[str]] = {
 # that is gone, and the composition-root allowlist went with it. ``tradex_trading``
 # stays in ``_INTERNAL`` (below) so every negative guard still fails if any package
 # imports it again.
+# Stale ceilings removed when ``test_allowed_edges_are_fresh`` started diffing
+# ``_ALLOWED`` against actual imports (AST-counted, TYPE_CHECKING excluded):
+# ``strategy -> tradex_market_data``, ``market_data -> {tradex_replay,
+# tradex_runtime}``, ``runtime -> tradex_trading`` (package deleted, see
+# above), ``interfaces -> tradex_reactive`` and ``gateway ->
+# tradex_observability`` all counted zero importing files. ``application ->
+# tradex_execution`` is the one kept-but-runtime-absent edge; it is
+# TYPE_CHECKING-only and recorded in ``_CONDITIONAL_ALLOWED_EDGES``.
 
 # file → extra allowed modules (for the documented importlib exception)
 _EXCEPTIONS = {
@@ -251,19 +302,7 @@ def test_extracted_packages_respect_allowed_internals() -> None:
         if pkg not in _SRC:
             continue
         forbidden = _INTERNAL - allowed
-        self_name = {
-            "observability": "tradex_observability",
-            "analytics": "tradex_analytics",
-            "reactive": "tradex_reactive",
-            "execution": "tradex_execution",
-            "strategy": "tradex_strategy",
-            "replay": "tradex_replay",
-            "application": "tradex_application",
-            "market_data": "tradex_market_data",
-            "interfaces": "tradex_interfaces",
-            "runtime": "tradex_runtime",
-            "gateway": "tradex_gateway",
-        }[pkg]
+        self_name = _SELF_MODULES[pkg]
         for path in _py_files(_SRC[pkg]):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             imported = _imported_modules(tree)
@@ -272,12 +311,98 @@ def test_extracted_packages_respect_allowed_internals() -> None:
             assert not violations, f"{path.relative_to(_ROOT)} imports {sorted(violations)}"
 
 
+def _actual_internal_edges(pkg: str, *, include_type_checking: bool) -> set[str]:
+    """Internal top-level modules *pkg* actually imports (self excluded)."""
+    self_name = _SELF_MODULES[pkg]
+    edges: set[str] = set()
+    for path in _py_files(_SRC[pkg]):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        if include_type_checking:
+            imported = {name.split(".")[0] for name in _imported_dotted(tree)}
+        else:
+            imported = _imported_modules(tree)
+        edges |= (imported & _INTERNAL) - {self_name}
+    return edges
+
+
+def test_allowed_edges_are_fresh() -> None:
+    """``_ALLOWED`` must describe the code as it is, in both directions.
+
+    A permissive ceiling (allowed-but-absent) is future coupling that needs
+    no allowlist edit to land, so stale entries fail here. An actual edge
+    missing from ``_ALLOWED`` also fails (the per-package tests above catch
+    the same edge file-by-file; this states the package-level diff). Edges
+    in ``_CONDITIONAL_ALLOWED_EDGES`` are allowed to be runtime-absent only
+    while their TYPE_CHECKING-inclusive import still exists.
+    """
+    stale: list[str] = []
+    unallowed: list[str] = []
+    conditional_problems: list[str] = []
+    for pkg, allowed in sorted(_ALLOWED.items()):
+        if pkg not in _SRC:
+            continue
+        actual = _actual_internal_edges(pkg, include_type_checking=False)
+        conditional = _CONDITIONAL_ALLOWED_EDGES.get(pkg, set())
+        for module in sorted(allowed - actual - conditional):
+            stale.append(f"{pkg} -> {module}")
+        for module in sorted(actual - allowed):
+            unallowed.append(f"{pkg} -> {module}")
+        if conditional:
+            with_tc = _actual_internal_edges(pkg, include_type_checking=True)
+            for module in sorted(conditional):
+                if module not in allowed:
+                    conditional_problems.append(
+                        f"{pkg} -> {module} is conditional but not in _ALLOWED"
+                    )
+                elif module in actual:
+                    conditional_problems.append(
+                        f"{pkg} -> {module} now imports at runtime; drop it from "
+                        "_CONDITIONAL_ALLOWED_EDGES (it is a plain _ALLOWED edge now)"
+                    )
+                elif module not in with_tc:
+                    conditional_problems.append(
+                        f"{pkg} -> {module} has no TYPE_CHECKING import left; drop "
+                        "the _ALLOWED entry and the conditional exception"
+                    )
+    offenders = [f"stale (allowed but absent): {e}" for e in stale]
+    offenders += [f"unallowed (actual but not allowed): {e}" for e in unallowed]
+    offenders += [f"conditional: {e}" for e in conditional_problems]
+    assert not offenders, (
+        "_ALLOWED ceilings must match actual imports exactly (remove stale "
+        "edges, or record a legitimately conditional one in "
+        "_CONDITIONAL_ALLOWED_EDGES):\n" + "\n".join(offenders)
+    )
+
+
+def test_reactive_only_imports_domain_constants() -> None:
+    """Reactive's sole workspace edge is ``tradex_domain.constants``.
+
+    ``bus.py`` and ``thread_safe_bus.py`` import ``MAX_LOG_SIZE`` from it.
+    Package-level contracts (import-linter) cannot express a
+    constants-only restriction, so it is enforced here at module level:
+    any other ``tradex_domain`` submodule from reactive fails the build.
+    """
+    offenders: list[str] = []
+    for path in _py_files(_SRC["reactive"]):
+        dotted = _imported_dotted(
+            ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        )
+        for name in sorted(dotted):
+            if name == "tradex_domain" or name.startswith("tradex_domain."):
+                if name != "tradex_domain.constants":
+                    offenders.append(f"{path.relative_to(_ROOT)}: {name}")
+    assert not offenders, (
+        "tradex_reactive may import only tradex_domain.constants from the "
+        "workspace:\n" + "\n".join(offenders)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Extension-strategy boundaries (Phase 8)
 # ---------------------------------------------------------------------------
 #
 # The package-level rules above cap ``tradex_strategy`` at
-# ``{tradex_domain, tradex_analytics, tradex_market_data}``. That is the right
+# ``{tradex_domain, tradex_analytics}``. That is the right
 # ceiling for the framework *core*, but an *extension strategy* is a leaf: the
 # code a user drops into ``extensions/strategies/``. A leaf that reaches into
 # the execution engine, a broker adapter, the runtime composition layer, or the
@@ -777,8 +902,8 @@ def test_retired_events_stack_is_actually_gone() -> None:
 # ---------------------------------------------------------------------------
 #
 # Every test above checks *edges*: which package may import which. None of them
-# check *cycles*. ``_ALLOWED`` admits ``market_data -> replay`` and
-# ``replay -> market_data`` in the same breath, because each edge is legal in
+# check *cycles*. An allowlist can admit both directions of a pair (as it
+# once did for ``market_data <-> replay``) because each edge is legal in
 # isolation, so a real import cycle could be introduced and the boundary suite
 # would stay green. Cycles matter at package level for a reason the edge rules
 # cannot express: a partially initialised import cycle leaves module-level
@@ -792,7 +917,13 @@ def test_retired_events_stack_is_actually_gone() -> None:
 # layering concern.
 
 #: module name → package key, so ``tradex_market_data`` maps to ``market_data``.
-_MODULE_TO_PKG = {name: name[len("tradex_"):] for name in _INTERNAL}
+#: The suffix derivation only works for ``tradex_<key>`` modules; the two
+#: exceptions are spelled out, or the cycle graph would invent bogus
+#: ``http``/``alytics`` nodes for the httputil and duckdb packages.
+_MODULE_TO_PKG = {
+    name: name[len("tradex_") :] for name in _INTERNAL if name.startswith("tradex_")
+}
+_MODULE_TO_PKG.update({"tradex_http": "httputil", "duck_analytics": "duck_analytics"})
 
 #: Known cycles, canonicalised so each ring starts at its lexicographically
 #: smallest member. A cycle is covered when *every* edge of the listed ring is

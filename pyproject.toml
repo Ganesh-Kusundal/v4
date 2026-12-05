@@ -146,14 +146,20 @@ ignore_errors = true
 # above it in this list, never the ones below.
 #
 # `tradex_reactive` and `tradex_observability` are deliberately ABSENT from every
-# layer's `forbidden_modules`, and that is not an oversight. Both import nothing
-# from the workspace (verified: zero tradex_* imports in either package), so they
-# are leaves in the strict sense — depending on them cannot create a cycle or an
-# upward edge, which is the only thing these contracts exist to prevent. The event
-# bus and the metric/tracing sinks are infrastructure every layer is *expected* to
-# use, exactly as `logging` is. Their own two contracts, at the end of this
-# section, still forbid them from importing anything, which is the constraint that
-# actually matters: the leaves must stay leaves, and must not reach each other.
+# layer's `forbidden_modules`, and that is not an oversight. `tradex_observability`
+# imports nothing from the workspace (verified: zero tradex_* imports).
+# `tradex_reactive` is a leaf except for one constants-only edge: `bus.py` and
+# `thread_safe_bus.py` import `MAX_LOG_SIZE` from `tradex_domain.constants`.
+# Package-level contracts cannot express constants-only, so that module-level
+# restriction is enforced by the AST boundary test
+# (`test_reactive_only_imports_domain_constants`) instead. Depending on either
+# cannot create a cycle or an upward edge, which is the only thing these contracts
+# exist to prevent. The event bus and the metric/tracing sinks are infrastructure
+# every layer is *expected* to use, exactly as `logging` is. Their own contracts,
+# at the end of this section, still forbid them from importing the layers above
+# them (and each other); reactive's retains the `tradex_domain` edge for the
+# constants import above, which is the constraint that actually matters: the
+# leaves must stay leaves, and must not reach each other.
 #
 # They were listed as forbidden in every layer until 2026-09-30, which reported 6
 # broken contracts while every one of those edges was architecturally correct.
@@ -193,6 +199,7 @@ forbidden_modules = [
     "tradex_analytics",
     "duck_analytics",
     "tradex_application",
+    "tradex_gateway",
 ]
 
 [[tool.importlinter.contracts]]
