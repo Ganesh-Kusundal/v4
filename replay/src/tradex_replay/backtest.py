@@ -1150,9 +1150,13 @@ class BacktestEngine:
         seen_by_instrument: dict[Any, list[Signal]] = {}
         # Deferred bridge signals, keyed by instrument, in arrival order.
         bridge_pending: dict[Any, list[tuple[int, Signal]]] = {}
-        #: Candle index, so a bridge signal can be released ``latency_bars``
-        #: after the bar it was recorded on (P1.5).
-        bar_index = 0
+        #: Per-instrument candle counts, so a bridge signal can be released
+        #: ``latency_bars`` after the bar of ITS OWN instrument it was
+        #: recorded on (P1.5). Task 20 item 14: mirror the strategy
+        #: engine's per-instrument release bars (T6) — a single global
+        #: index let other instruments' bars release this instrument's
+        #: deferred signal early whenever latency_bars > 0.
+        bar_count_by_instrument: dict[Any, int] = {}
         bridge_seq = 0
 
         def _capture_claimed() -> None:
@@ -1194,7 +1198,9 @@ class BacktestEngine:
                     continue
                 bridged_signal_ids.add(id(signal))
                 bridged_signal_refs.append(signal)
-                bridge_pending.setdefault(inst_id, []).append((bar_index, signal))
+                bridge_pending.setdefault(inst_id, []).append((
+                    bar_count_by_instrument.get(inst_id, 0), signal,
+                ))
 
         def _maybe_protective_exit(candle: Candle) -> None:
             nonlocal protective_seq
@@ -1337,9 +1343,14 @@ class BacktestEngine:
             if not queued:
                 return
             queued_at, signal = queued[0]
-            # Not yet due: a recorded signal fills one bar after it was
-            # recorded, plus any configured latency (P1.5).
-            if bar_index < queued_at + 1 + self._latency_bars:
+            # Not yet due: a recorded signal fills one bar of its own
+            # instrument after it was recorded, plus any configured
+            # latency (P1.5), counted in that instrument's bars (T6
+            # semantics — see bar_count_by_instrument).
+            inst_bar_count = bar_count_by_instrument.get(
+                candle.instrument.instrument_id, 0
+            )
+            if inst_bar_count < queued_at + 1 + self._latency_bars:
                 return
             queued.pop(0)
             _bridge_signal(signal, candle)
@@ -1401,7 +1412,10 @@ class BacktestEngine:
             if isinstance(event, Candle):
                 # Apply due corporate actions BEFORE the bar's open fill.
                 self._clock.set(event.timestamp)
-                bar_index += 1
+                _event_inst_id = event.instrument.instrument_id
+                bar_count_by_instrument[_event_inst_id] = (
+                    bar_count_by_instrument.get(_event_inst_id, 0) + 1
+                )
                 _apply_ca_for(event.timestamp)
                 _flush_bridge_pending(event)
                 _flush_remainder(event)
