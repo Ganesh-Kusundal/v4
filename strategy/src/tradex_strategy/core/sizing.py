@@ -106,11 +106,11 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from typing import Any, Final
 
-from tradex_domain.enums import AssetClass
+from tradex_domain.enums import AssetClass, OrderSide
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
 
-from tradex_strategy.core.brackets import declared_levels
+from tradex_strategy.core.brackets import declared_levels, is_valid_bracket
 
 log = logging.getLogger(__name__)
 
@@ -336,6 +336,23 @@ def _whole_lots(units: Decimal, lot: Decimal | None) -> tuple[Decimal, str | Non
     return lots * lot, CLAMP_LOT_ROUND
 
 
+def _declared_bracket_ok(
+    signal: Signal, price: Decimal, stop: Price | None, target: Price | None
+) -> bool:
+    """Whether the declared levels are a pair ``protective_request`` would carry.
+
+    The sizer must size against a stop the order actually carries: a lone leg
+    or a pair that does not bracket *price* on the signal's side is dropped by
+    ``brackets.protective_request``, so it is no risk distance here either.
+    """
+    if stop is None or target is None:
+        return False
+    side = getattr(signal, "direction", None)
+    if side not in (OrderSide.BUY, OrderSide.SELL):
+        return False
+    return is_valid_bracket(side, Price(value=price), stop, target)
+
+
 class PositionSizer:
     """Sizes a signal, with a target fixed by the spec and no discretion.
 
@@ -547,8 +564,12 @@ class PositionSizer:
                 f"{self._label}: stated quantity {stated} of {symbol} rounds to no "
                 f"whole lot of {lot}"
             )
-        stop, _target = declared_levels(getattr(signal, "metadata", None))
-        distance = abs(price - stop.value) if stop is not None else None
+        stop, target = declared_levels(getattr(signal, "metadata", None))
+        distance = (
+            abs(price - stop.value)
+            if stop is not None and _declared_bracket_ok(signal, price, stop, target)
+            else None
+        )
         return self._cap(
             units=units, lot=lot, price=price, symbol=symbol,
             source=SOURCE_SIGNAL,
@@ -568,7 +589,7 @@ class PositionSizer:
     ) -> SizingDecision:
         """The risk formula against the declared stop, or the honest fallback."""
         equity = self.equity()
-        stop, _target = declared_levels(getattr(signal, "metadata", None))
+        stop, target = declared_levels(getattr(signal, "metadata", None))
         distance = abs(price - stop.value) if stop is not None else None
         missing: list[str] = []
         if self._risk_fraction is None:
@@ -579,6 +600,11 @@ class PositionSizer:
             missing.append(f"no lot size recorded for {symbol}")
         if stop is None:
             missing.append("no stop declared, so there is no risk distance")
+        elif not _declared_bracket_ok(signal, price, stop, target):
+            missing.append(
+                "no valid protective pair declared, so the declared stop is "
+                "not a risk distance the order carries"
+            )
         elif distance is None or distance <= 0:
             missing.append("the declared stop is at the entry, so there is no risk distance")
 
@@ -593,7 +619,9 @@ class PositionSizer:
         risk_per_lot = ticks * (tick if tick is not None else Decimal(1)) * lot
         budget = self._risk_fraction * equity  # type: ignore[operator]
         lots = budget / risk_per_lot
-        units = (lots * lot).to_integral_value(rounding=ROUND_FLOOR)
+        # Whole **lots**, not whole shares: 7.9992 lots at lot 50 is 350
+        # units the venue will take, not the 399 whole shares it rejects.
+        units = lots.to_integral_value(rounding=ROUND_FLOOR) * lot
         return self._cap(
             units=units, lot=lot, price=price, symbol=symbol,
             source=SOURCE_STOP_DISTANCE,
@@ -643,9 +671,16 @@ class PositionSizer:
         tick: Decimal | None, tick_defaulted: bool,
     ) -> SizingDecision:
         """Apply the notional ceiling, then the one-lot floor. Order matters."""
+        # Every path funnels through here, so the invariant lives here too:
+        # the final quantity is a whole number of lots whenever a lot size
+        # is known. (Callers already round; this makes _cap the guarantee
+        # rather than the assumption, and is a no-op when they did.)
+        units, rounded_by = _whole_lots(units, lot)
+        if rounded_by is not None and clamped_by is None:
+            clamped_by = rounded_by
         cap = (self._max_order_value / price).to_integral_value(rounding=ROUND_FLOOR)
         if lot is not None:
-            cap = (cap / lot * lot).to_integral_value(rounding=ROUND_FLOOR)
+            cap = (cap / lot).to_integral_value(rounding=ROUND_FLOOR) * lot
         if units > cap:
             units, clamped_by = cap, CLAMP_MAX_ORDER_VALUE
         if units <= 0:
