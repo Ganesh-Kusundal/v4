@@ -11,7 +11,9 @@ be unit-tested without spinning up FastAPI. Three outbound lanes:
   fresh snapshot. The writer drains the control queue before the tick queue.
 - **barrier** queue: control-class frames that must not overtake queued ticks
   (e.g. a step ack that asserts a bar is already on the wire). Drained only
-  when the tick queue is empty.
+  when the tick queue is empty. Bounded (``BARRIER_QUEUE_MAX``) with the
+  control lane's never-evict overflow policy: a lost step ack is a hung
+  client, so overflow closes the connection for resync instead.
 
 The queues have independent capacities; a full control queue cannot be
 relieved by evicting ticks. This is intentional — they live on different
@@ -32,6 +34,14 @@ from tradex_domain.constants import (
 
 #: Fraction of capacity at which ``stats`` reports pressure ``warn``.
 QUEUE_HEALTH_WARN_RATIO = 0.75
+
+#: Hard cap on the barrier lane (Task 13). Barrier frames are replay
+#: lifecycle assertions (``replay_stepped``/``replay_paused``), produced at
+#: human step rate and drained only when the tick queue empties — the old
+#: unbounded queue let a stalled writer accumulate them without limit.
+#: Sized with the tick lane (``OUTBOUND_QUEUE_MAX``): far above any
+#: legitimate in-flight step count, still a hard bound.
+BARRIER_QUEUE_MAX = 1024
 
 
 class OutboundLane(StrEnum):
@@ -97,6 +107,7 @@ def outbound_queue_stats(
     queued_barrier: int = 0,
     tick_cap: int = OUTBOUND_QUEUE_MAX,
     control_cap: int = CONTROL_QUEUE_MAX,
+    barrier_cap: int = BARRIER_QUEUE_MAX,
     resync_required: bool = False,
 ) -> dict[str, Any]:
     """Build the ``stats`` / health payload for one connection.
@@ -113,6 +124,7 @@ def outbound_queue_stats(
         "queued_barrier": int(queued_barrier),
         "tick_cap": int(tick_cap),
         "control_cap": int(control_cap),
+        "barrier_cap": int(barrier_cap),
         "tick_pressure": _pressure(queued_ticks, tick_cap),
         "control_pressure": _pressure(queued_control, control_cap),
         "resync_required": bool(resync_required),
@@ -162,12 +174,35 @@ def _enqueue_control(
         return False
 
 
+def _enqueue_barrier(
+    barrier: asyncio.Queue[dict[str, Any]], payload: dict[str, Any]
+) -> bool:
+    """Enqueue a barrier message, reporting overflow instead of evicting.
+
+    Barrier frames follow the *control* lane's policy, not the tick lane's
+    drop-oldest: a barrier frame asserts something about bars already on
+    the wire (``replay_stepped`` = "the bar you stepped over has arrived"),
+    so silently dropping the oldest one would leave a client waiting on an
+    ack that will never come, and dropping the newest is the same loss.
+    Returns ``False`` on overflow; the caller MUST treat that as fatal for
+    the connection (close with ``WS_CLOSE_CONTROL_OVERFLOW`` so the client
+    reconnects and re-syncs), exactly as for a control overflow.
+    """
+    try:
+        barrier.put_nowait(payload)
+        return True
+    except asyncio.QueueFull:
+        return False
+
+
 __all__ = [
+    "BARRIER_QUEUE_MAX",
     "CONTROL_QUEUE_MAX",
     "OUTBOUND_QUEUE_MAX",
     "OutboundLane",
     "QUEUE_HEALTH_WARN_RATIO",
     "WS_CLOSE_CONTROL_OVERFLOW",
+    "_enqueue_barrier",
     "_enqueue_control",
     "_enqueue_drop_oldest",
     "classify_outbound",

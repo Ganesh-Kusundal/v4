@@ -1186,7 +1186,7 @@ def create_chart_router(
 
     # ------------------------------------------------------------- workspace
 
-    from tradex_interfaces.workspace_store import WorkspaceStore
+    from tradex_interfaces.workspace_store import WorkspaceBlobTooLarge, WorkspaceStore
 
     workspace = WorkspaceStore(workspace_db_path)
 
@@ -1230,7 +1230,10 @@ def create_chart_router(
                 updated_at = stored["updated_at"] if stored is not None else None
             return new_revision, conflicted, updated_at
 
-        new_revision, conflicted, updated_at = await asyncio.to_thread(_put_sync)
+        try:
+            new_revision, conflicted, updated_at = await asyncio.to_thread(_put_sync)
+        except WorkspaceBlobTooLarge as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
         if conflicted:
             raise HTTPException(
                 status_code=409,

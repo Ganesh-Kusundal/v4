@@ -58,8 +58,10 @@ from tradex_interfaces.contracts import (
     WSUnsubscribeRequest,
 )
 from tradex_interfaces.queueing import (
+    BARRIER_QUEUE_MAX,
     CONTROL_QUEUE_MAX,
     WS_CLOSE_CONTROL_OVERFLOW,
+    _enqueue_barrier,
     _enqueue_control,
     _enqueue_drop_oldest,
     outbound_queue_stats,
@@ -175,7 +177,7 @@ async def ws_stream(
     # receives the ack first and can act on a bar it has not got. A barrier
     # frame is therefore not a normal control frame: it is a control frame
     # that additionally waits for the tick queue to be empty.
-    barrier: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    barrier: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=BARRIER_QUEUE_MAX)
     dropped: list[int] = [0]  # closure cell — incremented by producers
     # Set when a control frame could not be enqueued. The writer drains
     # what it can, then closes the socket rather than leaving the client
@@ -278,7 +280,8 @@ async def ws_stream(
                         kept.append((priority, payload))
                 if deferred and kept:
                     for payload in deferred:
-                        barrier.put_nowait(payload)
+                        if not _enqueue_barrier(barrier, payload):
+                            control_overflow[0] = True
                     batch = kept
                 elif deferred and not kept:
                     # Barrier alone is fine only when ticks is empty — which
@@ -286,7 +289,8 @@ async def ws_stream(
                     # them. Re-check in case a race slipped a tick in.
                     if not ticks.empty():
                         for payload in deferred:
-                            barrier.put_nowait(payload)
+                            if not _enqueue_barrier(barrier, payload):
+                                control_overflow[0] = True
                         batch = []
                         continue
                     batch = [(2, p) for p in deferred]
@@ -608,6 +612,7 @@ async def ws_stream(
                     queued_barrier=barrier.qsize(),
                     tick_cap=outbound_max,
                     control_cap=CONTROL_QUEUE_MAX,
+                    barrier_cap=BARRIER_QUEUE_MAX,
                     resync_required=control_overflow[0],
                 ))
             elif msg_type == "feed_status":
@@ -981,8 +986,21 @@ async def ws_stream(
             it. The writer will not send one until the tick queue is empty,
             which is what makes "the bar you stepped over has arrived" true on
             the wire rather than only inside the controller.
+
+            Bounded with the control lane's never-evict policy: on overflow
+            the frame is refused and the connection is flagged for the
+            resync close, rather than the queue growing without limit or a
+            step ack being silently evicted.
             """
-            barrier.put_nowait(frame)
+            if not _enqueue_barrier(barrier, frame) and not control_overflow[0]:
+                control_overflow[0] = True
+                _track_drop(1)
+                log.error(
+                    "barrier queue overflow (cap=%d) type=%s; closing "
+                    "client to force resync",
+                    BARRIER_QUEUE_MAX,
+                    frame.get("type"),
+                )
 
         async def _await_ticks_idle() -> None:
             """Block until the tick queue is empty (writer has drained bars).

@@ -32,7 +32,9 @@ class QuotesRequest(BaseModel):
 
 class SubscribeMessage(BaseModel):
     op: Literal["subscribe"]
-    instruments: list[str] = Field(min_length=1)
+    # Cap mirrors QuotesRequest.instruments above (500): one message must
+    # not demand unbounded per-connection subscription state (Task 13).
+    instruments: list[str] = Field(min_length=1, max_length=500)
     mode: Literal["quote", "depth", "option_greeks", "bars"] = "quote"
     levels: int = Field(default=5, ge=1, le=30)
     timeframe: str = "1m"
@@ -41,7 +43,7 @@ class SubscribeMessage(BaseModel):
 class UnsubscribeMessage(BaseModel):
     op: Literal["unsubscribe"]
     subscription_id: str | None = None
-    instruments: list[str] | None = None
+    instruments: list[str] | None = Field(default=None, max_length=500)
 
 
 class PingMessage(BaseModel):
