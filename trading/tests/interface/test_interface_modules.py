@@ -178,12 +178,19 @@ class TestRunCli:
         assert kwargs["reload"] is False
 
     def test_serve_forwards_workers_and_reload(self) -> None:
-        """serve --workers/--reload should reach start_fastapi_server."""
+        """serve --workers/--reload reach start_fastapi_server only behind the
+        explicit --allow-split-brain-workers opt-in (F15): each worker boots
+        its own session/book, so forwarding them by default silently splits
+        the paper book across processes. Without the flag cmd_serve refuses
+        before boot (see test_cli_serve.py)."""
         pytest.importorskip("fastapi")
         with patch(
             "tradex_interfaces.fastapi_app.start_fastapi_server"
         ) as start:
-            result = run_cli(["serve", "--workers", "3", "--reload", "--api-key", "k"])
+            result = run_cli(
+                ["serve", "--workers", "3", "--reload", "--api-key", "k",
+                 "--allow-split-brain-workers"]
+            )
         assert result == 0
         _session, kwargs = start.call_args
         assert kwargs["workers"] == 3
