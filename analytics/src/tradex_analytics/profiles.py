@@ -32,10 +32,32 @@ def bucket_price(p: float, step: float) -> float:
     return _round_half_up((_round_half_up(p / step) * step) * 1e8) / 1e8
 
 
+#: Upper bound on buckets materialised for one bar/period range. A
+#: corrupt bar (e.g. high=1e9 on a 0.05 tick) would otherwise allocate
+#: billions of floats — the count is checked arithmetically up front.
+_MAX_PROFILE_BUCKETS = 100_000
+
+
 def price_buckets(low: float, high: float, step: float) -> list[float]:
-    """Inclusive list of bucket prices spanning [low, high] on the tick grid."""
+    """Inclusive list of bucket prices spanning [low, high] on the tick grid.
+
+    Task 20 item 7: a non-positive (or non-finite) step raises
+    ``ValueError`` — step<0 looped forever (``p += step`` never reaches
+    ``hi``) and step=0 divided by zero. A range spanning more than
+    ``_MAX_PROFILE_BUCKETS`` buckets also raises instead of
+    materialising an unbounded list.
+    """
+    if not math.isfinite(step) or step <= 0:
+        raise ValueError(f"tick step must be positive, got {step!r}")
     lo = bucket_price(low, step)
     hi = bucket_price(high, step)
+    if not (math.isfinite(lo) and math.isfinite(hi)):
+        raise ValueError(f"price range must be finite, got [{low!r}, {high!r}]")
+    if hi > lo and (hi - lo) / step + 1 > _MAX_PROFILE_BUCKETS:
+        raise ValueError(
+            f"price range [{low!r}, {high!r}] on a {step!r} tick spans more "
+            f"than {_MAX_PROFILE_BUCKETS} buckets; refusing to materialise it"
+        )
     out: list[float] = []
     p = lo
     while p <= hi + step / 2:

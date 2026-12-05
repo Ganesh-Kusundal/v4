@@ -1205,7 +1205,8 @@ class TestStudiesSignals:
         for v in result["rsi"]:
             if v is not None:
                 assert 0.0 <= v <= 100.0
-        assert result["rsi"][-1] == pytest.approx(100.0)
+        # Task 20 item 7: flat-series RSI is undefined (None), not 100.
+        assert result["rsi"][-1] is None
         # Flat series: no strict RSI pivots, so every signal column is null.
         for key in ("bull", "bear", "hiddenBull", "hiddenBear"):
             assert all(v is None for v in result[key])

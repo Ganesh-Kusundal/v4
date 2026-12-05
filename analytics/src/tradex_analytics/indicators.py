@@ -69,7 +69,12 @@ def rsi(values: list, period: int) -> list:
     avg_gain = sum(gains[:period]) / period
     avg_loss = sum(losses[:period]) / period
 
-    if avg_loss == 0:
+    # Task 20 item 7: a flat series has avg_gain == avg_loss == 0; RSI is
+    # undefined there and must be None, not 100 ("maximally overbought"
+    # for a market that never moved). All-gains (loss 0, gain > 0) stays 100.
+    if avg_gain == 0 and avg_loss == 0:
+        result.append(None)
+    elif avg_loss == 0:
         result.append(100.0)
     else:
         rs = avg_gain / avg_loss
@@ -80,7 +85,9 @@ def rsi(values: list, period: int) -> list:
         avg_gain = (avg_gain * (period - 1) + gains[i]) / period
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
 
-        if avg_loss == 0:
+        if avg_gain == 0 and avg_loss == 0:
+            result.append(None)
+        elif avg_loss == 0:
             result.append(100.0)
         else:
             rs = avg_gain / avg_loss
