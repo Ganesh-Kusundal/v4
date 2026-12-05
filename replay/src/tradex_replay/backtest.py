@@ -803,7 +803,10 @@ class BacktestEngine:
         # back when their fills arrive. `OrderPlaced` is published before the
         # `OrderFilled` of the same submit, so the entry is always there first.
         order_legs: dict[str, tuple[float | None, float | None, float | None]] = {}
-        active_brackets: dict[Any, _OpenBracket] = {}
+        # FIFO lots per instrument (Task 20 item 1): keying by instrument
+        # alone meant a second bracketed entry overwrote the first lot's
+        # stop/target and qty, erasing its protection entirely.
+        active_brackets: dict[Any, list[_OpenBracket]] = {}
         protective_seq = 0
         remainder_seq = 0
         #: Bar each instrument's current lot was opened on, so a corporate
@@ -852,7 +855,9 @@ class BacktestEngine:
                 target_p = Price(value=Decimal(str(target)))
                 if not is_valid_bracket(f.side, f.price, stop_p, target_p):
                     return
-            active_brackets[f.instrument.instrument_id] = _OpenBracket(
+            active_brackets.setdefault(
+                f.instrument.instrument_id, []
+            ).append(_OpenBracket(
                 instrument=f.instrument,
                 side=f.side,
                 quantity=f.quantity,
@@ -861,7 +866,7 @@ class BacktestEngine:
                 trailing_jump=trailing,
                 high_water=entry,
                 low_water=entry,
-            )
+            ))
 
         def _rebase_bracket(inst_id: Any, ratio: Decimal) -> None:
             """Re-scale an open bracket's legs and size by a split/bonus ratio.
@@ -878,25 +883,28 @@ class BacktestEngine:
             same pre-split scale, so they re-base by the same ratio; leaving the
             trail unscaled would make the stop jump on the next bar.
             """
-            bracket = active_brackets.get(inst_id)
-            if bracket is None or ratio <= 0:
+            lots = active_brackets.get(inst_id)
+            if not lots or ratio <= 0:
                 return
             r = float(ratio)
-            active_brackets[inst_id] = _OpenBracket(
-                instrument=bracket.instrument,
-                side=bracket.side,
-                quantity=Quantity(
-                    value=bracket.quantity.value * ratio
-                ),
-                stop=bracket.stop / r,
-                target=None if bracket.target is None else bracket.target / r,
-                trailing_jump=(
-                    None if bracket.trailing_jump is None
-                    else bracket.trailing_jump / r
-                ),
-                high_water=bracket.high_water / r,
-                low_water=bracket.low_water / r,
-            )
+            active_brackets[inst_id] = [
+                _OpenBracket(
+                    instrument=bracket.instrument,
+                    side=bracket.side,
+                    quantity=Quantity(
+                        value=bracket.quantity.value * ratio
+                    ),
+                    stop=bracket.stop / r,
+                    target=None if bracket.target is None else bracket.target / r,
+                    trailing_jump=(
+                        None if bracket.trailing_jump is None
+                        else bracket.trailing_jump / r
+                    ),
+                    high_water=bracket.high_water / r,
+                    low_water=bracket.low_water / r,
+                )
+                for bracket in lots
+            ]
 
         def _on_fill(ev: OrderFilled) -> None:
             f = ev.fill
@@ -937,9 +945,35 @@ class BacktestEngine:
             if stop is not None or trailing is not None:
                 _register_bracket(f, stop, target, trailing)
             else:
-                bracket = active_brackets.get(inst_id)
-                if bracket is not None and f.side is not bracket.side:
-                    active_brackets.pop(inst_id, None)
+                # A reducing fill with no legs shrinks the oldest opposite
+                # lots FIFO; it must not pop the whole book and leave the
+                # remainder unprotected. Protective-exit fills are tagged
+                # and already accounted for at trigger time (the lot was
+                # shrunk/removed before submit), so they never shrink a
+                # second lot here.
+                fill_order = cache.get_order(f.order_id.value)
+                is_protective_exit = (
+                    fill_order is not None
+                    and getattr(fill_order, "tag", None) == "backtest-protective-exit"
+                )
+                lots = active_brackets.get(inst_id)
+                if lots and not is_protective_exit:
+                    remaining = f.quantity.value
+                    kept: list[_OpenBracket] = []
+                    for lot in lots:
+                        if remaining > 0 and lot.side is not f.side:
+                            if lot.quantity.value <= remaining:
+                                remaining -= lot.quantity.value
+                                continue
+                            lot.quantity = Quantity(
+                                value=lot.quantity.value - remaining
+                            )
+                            remaining = Decimal("0")
+                        kept.append(lot)
+                    if kept:
+                        active_brackets[inst_id] = kept
+                    else:
+                        active_brackets.pop(inst_id, None)
             pos = cache.get_position(f.instrument)
             if pos is None or pos.quantity.value == Decimal("0"):
                 active_brackets.pop(inst_id, None)
@@ -1165,8 +1199,8 @@ class BacktestEngine:
         def _maybe_protective_exit(candle: Candle) -> None:
             nonlocal protective_seq
             inst_id = candle.instrument.instrument_id
-            bracket = active_brackets.get(inst_id)
-            if bracket is None:
+            lots = active_brackets.get(inst_id)
+            if not lots:
                 return
             pos = cache.get_position(candle.instrument)
             if pos is None or pos.quantity.value == Decimal("0"):
@@ -1174,29 +1208,35 @@ class BacktestEngine:
                 return
             high = float(candle.ohlc.high.value)
             low = float(candle.ohlc.low.value)
-            # Test the trigger against the stop as it stood at the bar's open
-            # (i.e. ratcheted by *prior* bars), THEN ratchet the trailing stop
-            # using this bar's extreme for subsequent bars. Ratcheting first
-            # would stop a long out on the very bar that made the new high,
-            # because the same bar's low is compared against a stop derived
-            # from that same bar's high — an intrabar impossibility.
-            kind, level = _protective_trigger(
-                candle, bracket.side, bracket.stop, bracket.target,
-            )
-            if level is None or kind is None:
-                # Not triggered: advance the trailing stop for the next bar.
-                if bracket.trailing_jump is not None:
-                    jump = bracket.trailing_jump
-                    if bracket.side is OrderSide.BUY:
-                        bracket.high_water = max(bracket.high_water, high)
-                        bracket.stop = max(
-                            bracket.stop, bracket.high_water - jump
-                        )
-                    else:
-                        bracket.low_water = min(bracket.low_water, low)
-                        bracket.stop = min(
-                            bracket.stop, bracket.low_water + jump
-                        )
+            # Test each lot FIFO against the stop as it stood at the bar's
+            # open (i.e. ratcheted by *prior* bars), THEN ratchet trailing
+            # stops using this bar's extreme for subsequent bars. Ratcheting
+            # first would stop a long out on the very bar that made the new
+            # high, because the same bar's low is compared against a stop
+            # derived from that same bar's high — an intrabar impossibility.
+            # One exit per bar (the pre-existing throttle): the first lot
+            # whose leg pierces exits; other lots stay protected.
+            bracket: _OpenBracket | None = None
+            kind: str | None = None
+            level: float | None = None
+            for lot in lots:
+                lot_kind, lot_level = _protective_trigger(
+                    candle, lot.side, lot.stop, lot.target,
+                )
+                if lot_level is not None and lot_kind is not None:
+                    bracket, kind, level = lot, lot_kind, lot_level
+                    break
+            if bracket is None or level is None or kind is None:
+                # Not triggered: advance every lot's trailing stop.
+                for lot in lots:
+                    if lot.trailing_jump is not None:
+                        jump = lot.trailing_jump
+                        if lot.side is OrderSide.BUY:
+                            lot.high_water = max(lot.high_water, high)
+                            lot.stop = max(lot.stop, lot.high_water - jump)
+                        else:
+                            lot.low_water = min(lot.low_water, low)
+                            lot.stop = min(lot.stop, lot.low_water + jump)
                 return
             # A triggered stop does not fill at its own level: it fills at the
             # worse of the modelled slippage past the trigger and the worst
@@ -1205,7 +1245,25 @@ class BacktestEngine:
             exit_price = _stop_gap_price(
                 kind, bracket.side, level, low, high, self._stop_gap_bps,
             )
-            active_brackets.pop(inst_id, None)
+            # Size from the lot's remaining qty, capped by the live position:
+            # the lot book alone can overstate the position (e.g. a bracketed
+            # reducing fill registered its own lot), and submitting the raw
+            # lot qty would oversell/flip the book.
+            exit_qty = min(bracket.quantity.value, abs(pos.quantity.value))
+            if exit_qty <= 0:
+                return
+            remaining_qty = bracket.quantity.value - exit_qty
+            kept = [
+                lot for lot in lots
+                if lot is not bracket
+                or remaining_qty > 0
+            ]
+            if remaining_qty > 0:
+                bracket.quantity = Quantity(value=remaining_qty)
+            if kept:
+                active_brackets[inst_id] = kept
+            else:
+                active_brackets.pop(inst_id, None)
             protective_seq += 1
             exit_side = (
                 OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
@@ -1214,7 +1272,7 @@ class BacktestEngine:
                 instrument=bracket.instrument,
                 side=exit_side,
                 order_type=OrderType.MARKET,
-                quantity=bracket.quantity,
+                quantity=Quantity(value=exit_qty),
                 price=Price(value=Decimal(str(exit_price))),
                 correlation_id=CorrelationId(
                     value=mint_correlation_id("backtest-protect", protective_seq),
