@@ -74,8 +74,12 @@ class TradingSession:
         self,
         broker: BrokerAdapter,
         bus: ReactiveBus | ThreadSafeReactiveBus,
-        engine: ExecutionEngine,
-        cache: TradingCache,
+        # ``None`` only for a data-only session (``boot(data_only=True)``):
+        # the gateway data plane runs broker+bus with no trading spine, so
+        # there is no engine to hold and no OMS cache to project. Every
+        # trading session passes real objects, as before.
+        engine: ExecutionEngine | None,
+        cache: TradingCache | None,
         broker_id: BrokerId,
         mode: str = "paper",
         scanner_engine: object | None = None,
@@ -483,7 +487,7 @@ class TradingSession:
         return self._metrics
 
     @property
-    def cache(self) -> TradingCache:
+    def cache(self) -> TradingCache | None:
         """The OMS book the reconciliation monitor reads and adopts into.
 
         Exposed so a composition root outside ``tradex_runtime`` can build the
@@ -495,8 +499,8 @@ class TradingSession:
         return self._cache
 
     @property
-    def engine(self) -> ExecutionEngine:
-        """Execution engine."""
+    def engine(self) -> ExecutionEngine | None:
+        """Execution engine, or ``None`` on a data-only session."""
         return self._engine
 
     @property

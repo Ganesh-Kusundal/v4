@@ -248,7 +248,9 @@ def run_cli(argv: list[str] | None = None, runtime: Any | None = None) -> int:
                 quantity=Quantity(Decimal(str(args.quantity))),
                 price=Price(Decimal(str(args.price))) if args.price else None,
             )
-            receipt = session.engine.submit(req)
+            engine = session.engine
+            assert engine is not None  # full boot always constructs the engine
+            receipt = engine.submit(req)
             print(
                 json.dumps(
                     {"order_id": receipt.order_id.value, "status": receipt.status},
@@ -352,7 +354,9 @@ def cmd_positions(args: Any) -> int:
     session = TradingSession.paper()
     session.start()
     try:
-        positions = session.engine.cache.all_positions()
+        engine = session.engine
+        assert engine is not None  # paper() always constructs the engine
+        positions = engine.cache.all_positions()
 
         if not positions:
             print("No positions")
@@ -400,7 +404,9 @@ def cmd_orders(args: Any) -> int:
     session = TradingSession.paper()
     session.start()
     try:
-        orders = session.engine.all_orders()
+        engine = session.engine
+        assert engine is not None  # paper() always constructs the engine
+        orders = engine.all_orders()
 
         if not orders:
             print("No orders")

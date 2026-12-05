@@ -5,7 +5,9 @@ from tradex_gateway.brokers import BrokerRuntime, build_runtimes
 def test_build_runtimes_uses_session_factory_and_exposes_session_broker():
     broker = FakeBroker("dhan")
     session = FakeSession(broker)
-    runtimes = build_runtimes(gateway_config(brokers=("dhan",)), session_factory=lambda name: session)
+    runtimes = build_runtimes(
+        gateway_config(brokers=("dhan",)), session_factory=lambda name: session
+    )
     assert runtimes["dhan"].broker is broker
     assert runtimes["dhan"].available
 
@@ -78,3 +80,4 @@ def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
     assert gateway_brokers._boot_session("dhan") is not None
     assert seen["cold_start_feed"] is False
     assert seen["wire_strategies"] is False
+    assert seen["data_only"] is True
