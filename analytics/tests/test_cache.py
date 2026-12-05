@@ -36,6 +36,46 @@ def test_store_ingest_appends_and_bumps_version() -> None:
     assert series is not None and len(series.candles) == 2
 
 
+def test_store_ingest_appends_in_place_preserving_series_identity() -> None:
+    """Ingest mutates the existing series/list instead of copying it per bar.
+
+    Regression pin for the O(n^2) copy in ``BarStore.ingest``: a holder of the
+    series returned after the first bar sees later bars appended to the same
+    object and the same list, with ``end`` tracking the newest candle and
+    ``start`` unchanged. No consumer in the tree relies on copy-on-write
+    snapshots of a BarStore series (views re-fetch per call), and retaining
+    full history is required by the batch indicator fallback.
+    """
+    store = BarStore()
+    inst = Equity.of("NSE", "RELIANCE").instrument_id
+    first = _candle("RELIANCE", 0)
+    store.ingest(first)
+    series = store.series(inst, Timeframe.M1)
+    assert series is not None
+    candles_list = series.candles
+
+    second = _candle("RELIANCE", 1)
+    store.ingest(second)
+
+    held = store.series(inst, Timeframe.M1)
+    assert held is series
+    assert held.candles is candles_list
+    assert held.candles == [first, second]
+    assert held.start == first.timestamp
+    assert held.end == second.timestamp
+
+
+def test_store_retains_full_history_without_truncation() -> None:
+    """No retention cap is applied: indicator warmup/batch paths need it all."""
+    store = BarStore()
+    inst = Equity.of("NSE", "RELIANCE").instrument_id
+    for i in range(1000):
+        store.ingest(_candle("RELIANCE", i))
+    series = store.series(inst, Timeframe.M1)
+    assert series is not None and len(series.candles) == 1000
+    assert series.candles[0].timestamp < series.candles[-1].timestamp
+
+
 def test_store_separates_instruments_and_timeframes() -> None:
     store = BarStore()
     store.ingest(_candle("RELIANCE", 0))

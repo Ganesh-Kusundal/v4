@@ -35,13 +35,17 @@ class BarStore:
                 end=candle.timestamp,
             )
         else:
-            self._series[key] = HistoricalSeries(
-                instrument=series.instrument,
-                timeframe=series.timeframe,
-                candles=[*series.candles, candle],
-                start=series.start,
-                end=candle.timestamp,
-            )
+            # Append in place: rebuilding the series (and copying the whole
+            # candle list) on every bar made a live session O(n^2). The
+            # dataclass is frozen, so ``end`` goes through object.__setattr__;
+            # the list field itself is mutable. Retention is deliberately
+            # unbounded-but-linear: the batch indicator fallback and the
+            # incremental view's processed-offset both need the full history
+            # (a cap here would silently truncate indicator results), and no
+            # consumer relies on a copy-on-write snapshot of this series —
+            # views re-fetch it per call via ``series()`` above.
+            series.candles.append(candle)
+            object.__setattr__(series, "end", candle.timestamp)
 
     def series(self, instrument_id: InstrumentId, timeframe: Timeframe) -> HistoricalSeries | None:
         return self._series.get((instrument_id, timeframe))
