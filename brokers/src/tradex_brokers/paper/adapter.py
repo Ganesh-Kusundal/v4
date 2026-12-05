@@ -557,11 +557,13 @@ class PaperBroker(BaseBroker):
                 top_ask if top_ask is not None else _DEFAULT_LTP
             )
             self._set_quote_locked(instrument, ltp=ltp, bid=top_bid, ask=top_ask)
-            # Try to fill pending orders against the new depth
+            # Try to fill pending orders against the new depth. A partially
+            # filled order is still resting liquidity-seeking — retry it too,
+            # or the first partial fill would strand the remainder forever.
             for order in list(self._orders.values()):
                 if (
                     order.instrument.instrument_id == instrument.instrument_id
-                    and order.status is OrderStatus.ACK
+                    and order.status in (OrderStatus.ACK, OrderStatus.PARTIALLY_FILLED)
                 ):
                     self._attempt_fill(order)
 
@@ -587,11 +589,13 @@ class PaperBroker(BaseBroker):
             exchange=instrument.exchange.value,
             provider="paper",
         )
-        # Always try to fill pending orders when a new quote is set
+        # Always try to fill pending orders when a new quote is set,
+        # including partially filled ones (same resting-remainder rule as
+        # set_depth above).
         for order in list(self._orders.values()):
             if (
                 order.instrument.instrument_id == instrument.instrument_id
-                and order.status is OrderStatus.ACK
+                and order.status in (OrderStatus.ACK, OrderStatus.PARTIALLY_FILLED)
             ):
                 self._attempt_fill(order)
 
@@ -791,9 +795,12 @@ class PaperBroker(BaseBroker):
                 self._fill_order(order)
             return
 
-        remaining_qty = order.quantity.value
-        if order.status is OrderStatus.PARTIALLY_FILLED:
-            remaining_qty = order.quantity.value - order.filled_quantity.value
+        already_filled_qty = (
+            order.filled_quantity.value
+            if order.status is OrderStatus.PARTIALLY_FILLED
+            else Decimal("0")
+        )
+        remaining_qty = order.quantity.value - already_filled_qty
         if remaining_qty <= Decimal("0"):
             return
 
@@ -889,8 +896,10 @@ class PaperBroker(BaseBroker):
             )
         self._depths[inst_key] = new_depth
 
-        # Apply the fill
-        if filled_qty >= order.quantity.value:
+        # Apply the fill. Completion is CUMULATIVE: a later increment only
+        # has to cover the remainder of an already-partially-filled order,
+        # not its total quantity again.
+        if already_filled_qty + filled_qty >= order.quantity.value:
             # Full fill — keep original limit price, record fill average
             # separately (M4: limit price is never overwritten for LIMIT
             # orders; MARKET orders have no limit so we stamp the fill price
@@ -909,7 +918,21 @@ class PaperBroker(BaseBroker):
             )
             cash_before = self._cash
             try:
-                self._apply_fill(filled)
+                if already_filled_qty > Decimal("0"):
+                    # Completing a prior partial: earlier increments already
+                    # moved cash/position, so _apply_fill sees only this
+                    # increment (at its marginal price, as the partial branch
+                    # below does) — applying the cumulative `filled` order
+                    # would book the earlier quantity a second time.
+                    incremental = replace(
+                        order,
+                        price=Price(value=marginal_price),
+                        avg_price_traded=Price(value=overall_avg),
+                        filled_quantity=Quantity(value=filled_qty),
+                    )
+                    self._apply_fill(incremental)
+                else:
+                    self._apply_fill(filled)
             except Exception:
                 self._cash = cash_before
                 raise
