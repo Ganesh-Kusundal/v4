@@ -698,11 +698,102 @@ class TestMarketData:
         }
         intraday = {"data": {"candles": [[today, 101, 102, 100, 101.5, 500, 0]]}}
         client, _, _ = _make_client([historical, intraday])
+        # End a day out so the 15:20 IST "today" candle is inside the
+        # requested window at any UTC run time (history() clips to it).
         series = client.history(
-            _equity(), Timeframe.M5, now - timedelta(days=2), now
+            _equity(), Timeframe.M5, now - timedelta(days=2), now + timedelta(days=1)
         )
         assert len(series.candles) == 2
         assert series.candles[-1].ohlc.close.value == 101.5
+
+    def test_history_same_day_clips_intraday_candles_to_window(self):
+        """Same-day requests must not leak candles after `end` (lookahead).
+
+        The intraday endpoint takes no window, so a 09:15-10:00 request made
+        at 15:00 would otherwise return the whole day while the series
+        claims the requested window. Boundaries are inclusive.
+        """
+        from tradex_domain.market_calendar import to_ist_naive
+
+        today = to_ist_naive(datetime.now(UTC)).date()
+
+        def row(hour: int, minute: int, close: float) -> list:
+            return [f"{today}T{hour:02d}:{minute:02d}:00+05:30", close, close, close, close, 100, 0]
+
+        response = {
+            "data": {
+                "candles": [
+                    row(9, 0, 99.0),  # before start
+                    row(9, 15, 100.0),  # at start
+                    row(10, 0, 101.0),  # at end
+                    row(15, 0, 102.0),  # after end — future relative to the window
+                ]
+            }
+        }
+        client, _, _ = _make_client([response])
+        start = datetime.fromisoformat(f"{today}T09:15:00+05:30")
+        end = datetime.fromisoformat(f"{today}T10:00:00+05:30")
+        series = client.history(_equity(), Timeframe.M5, start, end)
+        assert [c.ohlc.close.value for c in series.candles] == [100.0, 101.0]
+        assert series.start == start
+        assert series.end == end
+        assert all(start <= c.timestamp <= end for c in series.candles)
+
+    def test_history_merge_clips_intraday_candles_after_end(self):
+        """The multi-day merge path clips today's intraday leg to the window too."""
+        from tradex_domain.market_calendar import to_ist_naive
+
+        today = to_ist_naive(datetime.now(UTC)).date()
+        yesterday = today - timedelta(days=1)
+        historical = {
+            "data": {
+                "candles": [[f"{yesterday}T15:15:00+05:30", 100, 101, 99, 100.5, 1000, 0]]
+            }
+        }
+        intraday = {
+            "data": {
+                "candles": [
+                    [f"{today}T09:30:00+05:30", 101, 102, 100, 101.5, 500, 0],
+                    [f"{today}T15:00:00+05:30", 102, 103, 101, 102.5, 500, 0],
+                ]
+            }
+        }
+        client, _, _ = _make_client([historical, intraday])
+        start = datetime.fromisoformat(f"{yesterday}T09:15:00+05:30")
+        end = datetime.fromisoformat(f"{today}T10:00:00+05:30")
+        series = client.history(_equity(), Timeframe.M5, start, end)
+        assert [c.ohlc.close.value for c in series.candles] == [100.5, 101.5]
+        assert series.start == start
+        assert series.end == end
+
+    def test_history_naive_bounds_are_ist_in_clip(self):
+        """Naive bounds follow the routing convention (naive = IST wall
+        clock), not UTC: a naive 09:15-10:00 window must retain the 09:30
+        IST candle instead of shifting the window 5.5h later."""
+        from tradex_domain.market_calendar import to_ist_naive
+
+        today = to_ist_naive(datetime.now(UTC)).date()
+
+        def row(hour: int, minute: int, close: float) -> list:
+            return [f"{today}T{hour:02d}:{minute:02d}:00+05:30", close, close, close, close, 100, 0]
+
+        response = {
+            "data": {
+                "candles": [
+                    row(8, 0, 99.0),  # before the naive-IST window
+                    row(9, 30, 100.0),  # inside it (04:00Z instant)
+                    row(15, 0, 102.0),  # after it
+                ]
+            }
+        }
+        client, _, _ = _make_client([response])
+        start = datetime.combine(today, datetime.min.time()).replace(hour=9, minute=15)
+        end = datetime.combine(today, datetime.min.time()).replace(hour=10, minute=0)
+        assert start.tzinfo is None and end.tzinfo is None
+        series = client.history(_equity(), Timeframe.M5, start, end)
+        assert [c.ohlc.close.value for c in series.candles] == [100.0]
+        assert series.start == start
+        assert series.end == end
 
     def test_history_unsupported_timeframe(self):
         client, _, _ = _make_client()

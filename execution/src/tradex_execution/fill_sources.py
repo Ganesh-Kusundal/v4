@@ -230,16 +230,16 @@ class PaperFillSource(FillModel):
     nominal value. Mirrors ``SimulatedFillSource``: optional slippage and
     deterministic fill timestamps from the request's reference timestamp.
 
-    **Intentional divergence from PaperBroker** (GAP-3):
+    **Convergence with PaperBroker** (GAP-3, closed by Task 12):
     ``PaperFillSource`` fills at LTP from the reactive cache (used by the
-    ``ExecutionEngine`` pipeline). ``PaperBroker`` fills at LTP, limit
-    price, or by walking a multi-level order book (used as a standalone
-    ``BrokerAdapter``). Both converge for MARKET orders with seeded LTP
-    quotes — the common case proven by
-    ``test_paper_fill_convergence.py``. The divergence is intentional:
-    ``PaperFillSource`` participates in the unified FillModel price
-    resolution (shared with backtest), while ``PaperBroker``
-    simulates broker-specific order-book mechanics.
+    ``ExecutionEngine`` pipeline) through the unified FillModel price
+    resolution shared with backtest. ``PaperBroker`` (standalone
+    ``BrokerAdapter``) now matches it for seeded quotes: its quote path
+    fills at the quote price improved-vs-limit, clamped by the limit
+    (BUY ``min(quote, limit)``, SELL ``max(quote, limit)``), its book walk
+    books execution prices, and only with no quote seeded does it fill at
+    the limit. Both paths converge for MARKET and LIMIT orders with seeded
+    quotes — proven by ``test_paper_fill_convergence.py``.
     """
 
     #: Never contacts a venue: every failure here is definitively local, so the
