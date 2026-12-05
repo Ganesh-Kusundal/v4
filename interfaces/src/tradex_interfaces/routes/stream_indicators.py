@@ -582,22 +582,26 @@ def _merge_tail_window(
     Unioning by ``time`` keeps every bucket any source has ever supplied
     for this series.
 
-    Winner for a duplicated timestamp, by source semantics:
+    Winner for a duplicated timestamp, by source precedence (highest
+    first, Task 20 item 11): **tail > closed-live > forming-live >
+    window**.
 
     - **Tail bars are closed lake bars** (the lake only ever holds closed
-      bars), i.e. final/corrected values. They win duplicates over
-      accumulated live versions: if a load completed after a live bucket
-      closed and the lake now carries that bucket, the lake version is
-      the final one.
-    - **A forming live bar wins its own timestamp**: it is the current
-      tick-aggregated state of a bucket that has not closed yet, and tick
-      mode pushes must reflect the latest ticks. (A lake bar for a
-      still-forming bucket can only be a load-start snapshot; the live
-      aggregator revises it again on every tick and finalises it on close,
-      at which point the closed rule below applies.)
-    - **A closed live bar only fills gaps**: for its timestamp the closed
-      lake version (if any) already won above; where the lake lags, the
-      closed live bar is the only version and is kept.
+      bars synced from broker history), i.e. final/corrected values.
+      They win duplicates over every live version: if the lake carries
+      the bucket, that version is the broker-final one.
+    - **A closed live bar beats the window**: it is the aggregator's
+      finalised bucket and may carry a revision (late ticks) for a
+      timestamp the window already holds from an earlier live version.
+      The pre-fix ``setdefault`` lost exactly that revision to the
+      stale window entry (reviewer probe: revised close 4242 ignored).
+      Where the lake lags and has no bar for the timestamp, the closed
+      live bar is the only version and is kept.
+    - **A forming live bar beats the window** for its own timestamp
+      (current tick-aggregated state vs stale accumulated), but loses
+      to a tail bar for the same timestamp per the order above.
+    - **Window bars are the stale accumulated set** and win nothing
+      they share with a fresher source.
 
     The caller handles the rewind case separately (a frame older than the
     window tail restarts the series from ``tail + [live]``); this helper
@@ -606,12 +610,9 @@ def _merge_tail_window(
     by_time: dict[int, dict[str, Any]] = {}
     for bar in window_bars:
         by_time[bar["time"]] = bar
+    by_time[live_bar["time"]] = live_bar
     for bar in tail_bars:
         by_time[bar["time"]] = bar
-    if live_closed:
-        by_time.setdefault(live_bar["time"], live_bar)
-    else:
-        by_time[live_bar["time"]] = live_bar
     return [by_time[t] for t in sorted(by_time)]
 
 
