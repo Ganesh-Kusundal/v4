@@ -37,13 +37,10 @@ limiters with a shared store if that constraint ever changes.
 from __future__ import annotations
 
 import enum
-import json
 import logging
 import threading
 import time
 import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
@@ -462,32 +459,32 @@ def _normalize_transport_result(result: Any) -> Any:
 class RetryableHttpClient:
     """HTTP client with automatic retry on transient failures.
 
-    Uses only ``urllib`` from the standard library — no external HTTP deps.
+    Always delegates to an injected ``transport`` fetch callable —
+    production binds it in ``client_shared.build_provider_client`` and
+    there is no ``urllib`` fallback branch.
 
     Parameters
     ----------
     config:
         Retry configuration (attempts, backoff, jitter, retryable exceptions).
     transport:
-        Optional injected fetch seam (used by tests / replay backends).
-        When provided, ``send()`` delegates to ``transport(method, url,
-        **kwargs)`` instead of ``urllib`` and normalises the result exactly
-        like ``FetchResiliencePipeline``: a ``(status, body)``
+        Injected fetch callable.  ``send()`` delegates to
+        ``transport(method, url, **kwargs)`` and normalises the result
+        exactly like ``FetchResiliencePipeline``: a ``(status, body)``
         tuple carries ``_http_status`` (merged into dict bodies), plain
         dicts pass through, and anything else is wrapped in
-        ``{"data": ...}``.  This keeps network calls out of tests while
-        preserving the downstream ``_http_status`` contract.  The transport
-        branch shares the same retry loop as the urllib branch: a 5xx
-        ``_http_status`` (or a raised transport exception) is retried with
-        backoff on idempotent methods (GET/HEAD/OPTIONS) only; 429 returns
-        immediately after a single call so the pipeline can trigger cooldown;
-        mutations return/raise after the first attempt.
+        ``{"data": ...}``.  A 5xx ``_http_status`` (or a raised transport
+        exception) is retried with backoff on idempotent methods
+        (GET/HEAD/OPTIONS) only; 429 returns immediately after a single
+        call so the pipeline can trigger cooldown; mutations
+        return/raise after the first attempt.
     """
 
     def __init__(
         self,
         config: RetryConfig | None = None,
-        transport: Callable[..., Any] | None = None,
+        *,
+        transport: Callable[..., Any],
     ) -> None:
         self._config = config or HTTP_RETRY_CONFIG
         self._transport = transport
@@ -540,67 +537,36 @@ class RetryableHttpClient:
             After all retry attempts are exhausted (subclass of
             ``BrokerUnavailableError`` for zero-parity with the transport layer).
         """
-        headers: dict[str, str] = kwargs.get("headers") or {}
-        body: bytes | None = None
-        timeout: float = kwargs.get("timeout", 30.0)
         last_exc: Exception | None = None
         last_result: Any = None
         transport = self._transport
-        use_transport = transport is not None
 
-        # urllib-only request preparation: the injected transport receives the
-        # original URL + kwargs untouched (params stay in kwargs for it to use).
-        if not use_transport:
-            json_payload = kwargs.get("json")
-            if json_payload is not None:
-                body = json.dumps(json_payload).encode()
-                headers.setdefault("Content-Type", "application/json")
-            params = kwargs.get("params")
-            if params:
-                qs = urllib.parse.urlencode(params)
-                sep = "&" if "?" in url else "?"
-                url = f"{url}{sep}{qs}"
-
+        # The injected transport receives the original URL + kwargs
+        # untouched (params stay in kwargs for it to use).
         for attempt in range(self._config.max_attempts):
             retryable_status: int | None = None
             last_result = None
             try:
-                if transport is not None:
-                    result = _normalize_transport_result(
-                        transport(method, url, **kwargs)
-                    )
-                    # Status-based safe retry: 5xx/429 on idempotent methods
-                    # (GET/HEAD/OPTIONS) are retried; mutations and non-5xx/429
-                    # responses return after the first attempt.
-                    if retryable(method) and self._retryable_status(
-                        result.get("_http_status")
-                    ):
-                        last_result = result
-                        retryable_status = result.get("_http_status")  # type: ignore[assignment]
-                    else:
-                        return result
+                result = _normalize_transport_result(
+                    transport(method, url, **kwargs)
+                )
+                # Status-based safe retry: 5xx/429 on idempotent methods
+                # (GET/HEAD/OPTIONS) are retried; mutations and non-5xx/429
+                # responses return after the first attempt.
+                if retryable(method) and self._retryable_status(
+                    result.get("_http_status")
+                ):
+                    last_result = result
+                    retryable_status = result.get("_http_status")  # type: ignore[assignment]
                 else:
-                    req = urllib.request.Request(
-                        url,
-                        data=body,
-                        headers=headers,
-                        method=method.upper(),
-                    )
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        raw = resp.read().decode()
-                        try:
-                            result = json.loads(raw)
-                        except (json.JSONDecodeError, ValueError):
-                            result = {"data": raw}
-                        result["_http_status"] = resp.status
-                        return result
+                    return result
             except tuple(self._config.retryable_exceptions) as exc:
                 # Non-retryable 4xx client errors (except 408 Timeout, 429 Rate Limit)
                 if isinstance(exc, urllib.error.HTTPError) and 400 <= exc.code < 500:
                     if exc.code not in (408, 429):
                         raise  # e.g. 401 Unauthorized, 403 Forbidden
-                # Mutations never retry on exceptions, on either branch — a
-                # 5xx/timeout on a mutation raises so reconciliation resolves it.
+                # Mutations never retry on exceptions — a 5xx/timeout on a
+                # mutation raises so reconciliation resolves it.
                 if not retryable(method):
                     raise
                 last_exc = exc
@@ -642,9 +608,9 @@ class RetryableHttpClient:
                         last_exc,
                     )
 
-        # Transport branch: every attempt returned a retryable status — hand the
-        # final result back so the downstream status chain classifies it.
-        if use_transport and last_result is not None:
+        # Every attempt returned a retryable status — hand the final result
+        # back so the downstream status chain classifies it.
+        if last_result is not None:
             return last_result
 
         raise RetryExhaustedError(

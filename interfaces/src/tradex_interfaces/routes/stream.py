@@ -1021,15 +1021,6 @@ async def ws_stream(
             }
             if run_id is not None:
                 frame["run_id"] = run_id
-            dropped[0] += _track_drop(_enqueue_drop_oldest(ticks, frame))
-
-        def _replay_error(message: str, run_id: str | None = None) -> None:
-            frame: dict[str, Any] = {
-                "type": "replay-error",
-                "message": str(message),
-            }
-            if run_id is not None:
-                frame["run_id"] = run_id
             _replay_control(frame)
 
         def _send_replay_bar(frame: dict[str, Any]) -> None:

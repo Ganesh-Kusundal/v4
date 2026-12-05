@@ -1,13 +1,16 @@
 """Tests for the ``_http_status`` embedding and status-code visibility chain.
 
-Covers transport, require_success, AuthRetryPolicy, provider_client
-submit_mutation, and _FetchResiliencePipeline.
+Covers require_success, AuthRetryPolicy, provider_client
+submit_mutation, and _FetchResiliencePipeline.  (The former
+``TestTransportHttpStatus`` tests certified ``HttpTransport.request``,
+which production never calls; ``_http_status`` embedding now happens in
+the injected-fetch pipeline, covered by ``TestFetchResiliencePipeline``
+below and the resilience suite.)
 """
 
 from __future__ import annotations
 
-import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from tradex_domain import (
@@ -24,48 +27,6 @@ from tradex_brokers.common.provider_client import (
 )
 from tradex_brokers.common.provider_common import require_success
 from tradex_brokers.common.transport import HttpTransport
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _mock_urlopen_response(status: int, body: str | dict) -> MagicMock:
-    """Build a mock context-manager returned by ``urllib.request.urlopen``."""
-    if isinstance(body, dict):
-        raw = json.dumps(body).encode()
-    else:
-        raw = body.encode()
-    resp = MagicMock()
-    resp.status = status
-    resp.read.return_value = raw
-    resp.__enter__ = MagicMock(return_value=resp)
-    resp.__exit__ = MagicMock(return_value=False)
-    return resp
-
-
-# ===========================================================================
-# Transport _http_status embedding
-# ===========================================================================
-
-
-class TestTransportHttpStatus:
-    """HttpTransport.request embeds ``_http_status`` in the result dict."""
-
-    @patch("urllib.request.urlopen")
-    def test_transport_embeds_http_status_on_success(self, mock_urlopen):
-        mock_urlopen.return_value = _mock_urlopen_response(200, {"data": "ok"})
-        transport = HttpTransport()
-        result = transport.request("GET", "https://example.com/test")
-        assert result["_http_status"] == 200
-
-    @patch("urllib.request.urlopen")
-    def test_transport_embeds_http_status_for_non_json(self, mock_urlopen):
-        mock_urlopen.return_value = _mock_urlopen_response(201, "created")
-        transport = HttpTransport()
-        result = transport.request("POST", "https://example.com/create")
-        assert result == {"data": "created", "_http_status": 201}
-
 
 # ===========================================================================
 # require_success with _http_status

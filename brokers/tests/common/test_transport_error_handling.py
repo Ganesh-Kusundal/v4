@@ -1,88 +1,45 @@
-"""Tests for HttpTransport error wrapping, URL building, and header merging."""
+"""Tests for the ``HttpTransport`` holder attributes.
+
+``HttpTransport`` no longer issues HTTP requests (production routes every
+call through the injected ``fetch``); it only carries the base URL and auth
+callables ``ProviderHttpClient`` reads.  The former error-wrapping /
+URL-building / header-merging tests certified that dead stack and were
+replaced by holder-attribute assertions.
+"""
 
 from __future__ import annotations
 
-import urllib.error
-import urllib.request
-from unittest.mock import MagicMock, patch
-
-import pytest
-from tradex_domain import BrokerUnavailableError
-
 from tradex_brokers.common.transport import HttpTransport
 
-# ---------------------------------------------------------------------------
-# Error wrapping
-# ---------------------------------------------------------------------------
 
+class TestHttpTransportHolder:
+    """HttpTransport stores exactly the attributes ProviderHttpClient reads."""
 
-class TestTransportErrorHandling:
-    """HttpTransport wraps all transport errors into BrokerUnavailableError."""
+    def test_base_url_trailing_slash_is_stripped(self) -> None:
+        transport = HttpTransport(base_url="https://api.example.com/")
+        assert transport._base_url == "https://api.example.com"
 
-    def test_http_error_wraps_to_broker_unavailable_with_body(self) -> None:
-        """HTTPError → BrokerUnavailableError with the error body in the message."""
+    def test_auth_callables_default_to_none(self) -> None:
         transport = HttpTransport(base_url="https://api.example.com")
-        err = urllib.error.HTTPError(
-            url="https://api.example.com/orders",
-            code=500,
-            msg="Internal Server Error",
-            hdrs=MagicMock(),
-            fp=None,
-        )
-        # Provide a readable body
-        err.read = MagicMock(return_value=b'{"error": "boom"}')
+        assert transport._token_provider is None
+        assert transport._auth_headers is None
+        assert transport._on_auth_failure is None
 
-        with patch.object(urllib.request, "urlopen", side_effect=err):
-            with pytest.raises(BrokerUnavailableError, match="HTTP 500"):
-                transport.request("POST", "/orders")
+    def test_auth_callables_are_stored(self) -> None:
+        def token_provider() -> str:
+            return "tok"
 
-    def test_url_error_wraps_to_broker_unavailable(self) -> None:
-        """URLError → BrokerUnavailableError."""
-        transport = HttpTransport(base_url="https://api.example.com")
-        err = urllib.error.URLError(reason="connection refused")
+        def auth_headers(token: str) -> dict[str, str]:
+            return {"Authorization": f"Bearer {token}"}
 
-        with patch.object(urllib.request, "urlopen", side_effect=err):
-            with pytest.raises(BrokerUnavailableError, match="URL error"):
-                transport.request("GET", "/quotes")
+        def on_auth_failure(rejected: str) -> None:
+            return None
 
-    def test_connection_timeout_os_error_wraps_to_broker_unavailable(self) -> None:
-        """TimeoutError → ConnectionTimeoutError (subclass of BrokerUnavailableError)."""
-        transport = HttpTransport(base_url="https://api.example.com")
-
-        # TimeoutError is distinguished as ConnectionTimeoutError (subclass of
-        # BrokerUnavailableError) so callers can tell timeout from broker-down.
-        with patch.object(urllib.request, "urlopen", side_effect=TimeoutError("fail")):
-            with pytest.raises(BrokerUnavailableError, match="timed out"):
-                transport.request("GET", "/health")
-
-        # ConnectionError / OSError still wrap as plain BrokerUnavailableError
-        for exc_cls in (ConnectionError, OSError):
-            with patch.object(urllib.request, "urlopen", side_effect=exc_cls("fail")):
-                with pytest.raises(BrokerUnavailableError, match="Transport error"):
-                    transport.request("GET", "/health")
-
-    # ---------------------------------------------------------------------------
-    # URL building
-    # ---------------------------------------------------------------------------
-
-    def test_build_url_with_params_encodes_query(self) -> None:
-        """URL building with query params encodes them into the URL."""
-        transport = HttpTransport(base_url="https://api.example.com")
-        url = transport._build_url("/orders", params={"symbol": "AAPL", "limit": 10})
-        assert url.startswith("https://api.example.com/orders?")
-        assert "symbol=AAPL" in url
-        assert "limit=10" in url
-
-    # ---------------------------------------------------------------------------
-    # Header merging
-    # ---------------------------------------------------------------------------
-
-    def test_merge_headers_extra_overrides_defaults(self) -> None:
-        """Extra headers override default headers."""
         transport = HttpTransport(
-            base_url="https://api.example.com",
-            default_headers={"Authorization": "Bearer old-token", "Accept": "application/json"},
+            token_provider=token_provider,
+            auth_headers=auth_headers,
+            on_auth_failure=on_auth_failure,
         )
-        merged = transport._merge_headers({"Authorization": "Bearer new-token"})
-        assert merged["Authorization"] == "Bearer new-token"
-        assert merged["Accept"] == "application/json"
+        assert transport._token_provider is token_provider
+        assert transport._auth_headers is auth_headers
+        assert transport._on_auth_failure is on_auth_failure
