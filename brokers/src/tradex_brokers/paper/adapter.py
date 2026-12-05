@@ -756,7 +756,19 @@ class PaperBroker(BaseBroker):
         if order.order_type in (OrderType.LIMIT, OrderType.STOP_LIMIT):
             if order.price is None:
                 raise OrderRejectedError(f"{order.order_type.value} requires price")
-            return order.price
+            quote = self._quotes.get(str(order.instrument.instrument_id))
+            if quote is None:
+                # No tape seeded: the limit is the only price available, so
+                # the order fills at it (historical quote-less behaviour).
+                return order.price
+            # FillModel parity (execution/fill_model.py): the quote wins when
+            # it improves on the limit; the limit only bounds a worse quote.
+            # A limit is a bound, not the fill price — debiting it when the
+            # tape traded better would overstate cost basis exactly as the
+            # old book-walk full-fill path did.
+            if order.side is OrderSide.BUY:
+                return Price(value=min(quote.ltp.value, order.price.value))
+            return Price(value=max(quote.ltp.value, order.price.value))
         quote = self._quotes.get(str(order.instrument.instrument_id))
         if quote is None:
             raise ValueError("market or triggered stop order requires a tape quote")
@@ -896,14 +908,37 @@ class PaperBroker(BaseBroker):
             )
         self._depths[inst_key] = new_depth
 
-        # Apply the fill. Completion is CUMULATIVE: a later increment only
-        # has to cover the remainder of an already-partially-filled order,
-        # not its total quantity again.
+        # Apply THIS increment at its marginal (execution) price, then store
+        # the resulting order state. Cash/position therefore debit Σ per-
+        # increment execution prices — however the fills arrived. The old
+        # single-submit full-fill applied the stored order at its LIMIT
+        # price × total quantity, erasing price improvement and making a
+        # one-shot fill disagree with the identical fills split across
+        # depths (which always booked marginally). For a one-shot fill
+        # marginal == overall VWAP, so the debit is exactly total_cost.
+        # Position math in _update_position re-derives the correct weighted
+        # average from (old_avg, old_qty, marginal_price, filled_qty).
+        incremental = replace(
+            order,
+            price=Price(value=marginal_price),
+            avg_price_traded=Price(value=overall_avg),
+            filled_quantity=Quantity(value=filled_qty),
+        )
+        cash_before = self._cash
+        try:
+            self._apply_fill(incremental)
+        except Exception:
+            self._cash = cash_before
+            raise
+
+        # Completion is CUMULATIVE: a later increment only has to cover the
+        # remainder of an already-partially-filled order, not its total
+        # quantity again.
         if already_filled_qty + filled_qty >= order.quantity.value:
-            # Full fill — keep original limit price, record fill average
-            # separately (M4: limit price is never overwritten for LIMIT
-            # orders; MARKET orders have no limit so we stamp the fill price
-            # so _apply_fill can compute cash impact).
+            # Full fill — keep original limit price on the stored order,
+            # record fill average separately (M4: limit price is never
+            # overwritten for LIMIT orders; MARKET orders have no limit so
+            # stamp the VWAP as their price).
             filled = order.transition_to(OrderStatus.FILLED)
             fill_price_for_order = (
                 Price(value=overall_avg)
@@ -916,37 +951,8 @@ class PaperBroker(BaseBroker):
                 avg_price_traded=Price(value=overall_avg),
                 filled_quantity=order.quantity,
             )
-            cash_before = self._cash
-            try:
-                if already_filled_qty > Decimal("0"):
-                    # Completing a prior partial: earlier increments already
-                    # moved cash/position, so _apply_fill sees only this
-                    # increment (at its marginal price, as the partial branch
-                    # below does) — applying the cumulative `filled` order
-                    # would book the earlier quantity a second time.
-                    incremental = replace(
-                        order,
-                        price=Price(value=marginal_price),
-                        avg_price_traded=Price(value=overall_avg),
-                        filled_quantity=Quantity(value=filled_qty),
-                    )
-                    self._apply_fill(incremental)
-                else:
-                    self._apply_fill(filled)
-            except Exception:
-                self._cash = cash_before
-                raise
             self._orders[order.order_id.value] = filled
         else:
-            # Partial fill — apply only the incremental fill.
-            # The incremental uses the marginal price so cash impact is
-            # correct (C1: marginal_price * filled_qty, not overall avg).
-            # Position math in _update_position re-derives the correct
-            # weighted average from (old_avg, old_qty, marginal_price, filled_qty).
-            if order.status is OrderStatus.PARTIALLY_FILLED:
-                new_filled_qty = order.filled_quantity.value + filled_qty
-            else:
-                new_filled_qty = filled_qty
             partial = replace(
                 order,
                 status=OrderStatus.PARTIALLY_FILLED,
@@ -958,23 +964,21 @@ class PaperBroker(BaseBroker):
                     else order.price
                 ),
                 avg_price_traded=Price(value=overall_avg),
-                filled_quantity=Quantity(value=new_filled_qty),
+                filled_quantity=Quantity(value=already_filled_qty + filled_qty),
             )
-            cash_before = self._cash
-            try:
-                incremental = replace(
-                    order,
-                    price=Price(value=marginal_price),
-                    avg_price_traded=Price(value=overall_avg),
-                    filled_quantity=Quantity(value=filled_qty),
-                )
-                self._apply_fill(incremental)
-            except Exception:
-                self._cash = cash_before
-                raise
             self._orders[order.order_id.value] = partial
 
     def _fill_order(self, order: Order) -> None:
+        if order.status is OrderStatus.PARTIALLY_FILLED:
+            # _fill_order books the TOTAL quantity at the fill price; on an
+            # already-partial order that would double-book the filled
+            # increment. Partials must complete through the book walk, which
+            # books only the remaining increment. OrderRejectedError is the
+            # gate idiom _attempt_fill absorbs (order rests, warning logged).
+            raise OrderRejectedError(
+                f"cannot fill partially filled order {order.order_id.value} "
+                "via _fill_order; it must complete through the book walk"
+            )
         filled = order.transition_to(OrderStatus.FILLED)
         filled = replace(
             filled,

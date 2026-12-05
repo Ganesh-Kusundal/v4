@@ -3,13 +3,17 @@
 Documents and proves the convergence of the two paper fill paths for
 the common case: MARKET orders with seeded LTP quotes.
 
-**Intentional divergence:**
+**Intentional divergence (historical, GAP-3):**
 - ``PaperFillSource`` fills at LTP from the reactive cache (used by
   the ``ExecutionEngine`` pipeline). It participates in the unified
   ``FillModel`` price resolution shared with backtest/replay.
 - ``PaperBroker`` fills at LTP, limit price, or by walking a
   multi-level order book (used as a standalone ``BrokerAdapter``).
-  It simulates broker-specific order-book mechanics.
+  It simulates broker-specific order-book mechanics. Its quote/book
+  paths now also book execution prices (limit as a bound, clamped at
+  the limit only when the quote is worse), so the LIMIT case below
+  converges too; the limit price remains the fill only when no quote
+  is seeded at all.
 
 **Convergence:**
 For MARKET orders with a seeded LTP quote, both paths fill at the
@@ -123,10 +127,11 @@ class TestPaperFillConvergence:
 
         assert price_a == price_b == ltp.value
 
-    def test_limit_order_divergence_is_documented(self):
-        """LIMIT orders diverge: PaperFillSource uses FillModel (request
-        price), PaperBroker uses the order's limit price. This is the
-        documented intentional divergence (GAP-3)."""
+    def test_limit_order_converges_at_ltp_in_both_paths(self):
+        """LIMIT orders converge at the quote: FillModel prefers the market
+        price and only clamps worse-than-limit prices to the limit, and
+        PaperBroker's quote path now mirrors that (execution-price booking;
+        GAP-3 divergence closed for seeded quotes)."""
         limit = Price(value=Decimal("100"))
         ltp = Price(value=Decimal("99"))  # LTP below limit
 
@@ -154,14 +159,12 @@ class TestPaperFillConvergence:
         # PaperFillSource fills at LTP (99), not limit (100)
         assert fill.price.value == ltp.value
 
-        # PaperBroker: fills at limit price (100) for LIMIT orders
+        # PaperBroker: quote path also fills at the quote (99); the limit
+        # is a bound, not the fill price. (With no quote seeded it still
+        # fills at the limit — brokers/tests/test_v3_port.py.)
         broker = PaperBroker(auto_fill=True, clock=_session_clock)
         broker.set_quote(INSTRUMENT, ltp=ltp)
         broker.submit_order(request)
         positions = broker.get_positions()
         assert len(positions) == 1
-        # PaperBroker fills at the limit price
-        assert positions[0].avg_price.value == limit.value
-
-        # The divergence is documented: PaperFillSource uses FillModel
-        # (LTP wins), PaperBroker uses the order's limit price.
+        assert positions[0].avg_price.value == ltp.value
