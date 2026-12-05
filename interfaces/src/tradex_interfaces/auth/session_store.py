@@ -80,8 +80,24 @@ class InMemorySessionStore:
             idle_expires_at=now + SESSION_IDLE_TTL,
         )
         with self._lock:
+            self._purge_expired_locked(now)
             self._records[id_hash] = record
         return raw_id, record
+
+    @staticmethod
+    def _expired(record: SessionRecord, now: datetime) -> bool:
+        return now >= record.expires_at or now >= record.idle_expires_at
+
+    def _purge_expired_locked(self, now: datetime) -> None:
+        """Evict every time-expired record. Caller must hold ``_lock``.
+
+        Revoked-but-unexpired records stay (``revoke``/audit semantics are
+        observable until their natural expiry sweeps them); time-expired
+        ones are dead weight whatever their revoked flag.
+        """
+        dead = [h for h, r in self._records.items() if self._expired(r, now)]
+        for h in dead:
+            del self._records[h]
 
     def lookup(self, raw_id: str) -> SessionRecord | None:
         """Look up a session by its raw ID.
@@ -95,11 +111,13 @@ class InMemorySessionStore:
             record = self._records.get(id_hash)
             if record is None:
                 return None
+            if self._expired(record, now):
+                # Evict on the way out: an expired record can never become
+                # valid again (lookup only ever extends the idle window of
+                # a live record), so retaining it is unbounded growth.
+                del self._records[id_hash]
+                return None
             if record.revoked:
-                return None
-            if now >= record.expires_at:
-                return None
-            if now >= record.idle_expires_at:
                 return None
             # Refresh idle window on valid access
             record.last_seen = now
@@ -119,8 +137,13 @@ class InMemorySessionStore:
             return True
 
     def active_count(self) -> int:
-        """Return count of sessions that are not revoked."""
+        """Count sessions that are neither revoked nor expired.
+
+        Expired records are evicted as part of the count, so the store
+        cannot accumulate dead sessions that no lookup ever revisits.
+        """
         with self._lock:
+            self._purge_expired_locked(datetime.now(UTC))
             return sum(1 for r in self._records.values() if not r.revoked)
 
 

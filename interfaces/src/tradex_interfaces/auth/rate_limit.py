@@ -74,12 +74,21 @@ class InMemoryRateLimiter:
         now = time.monotonic()
         cutoff = now - self._window
         with self._lock:
-            if key not in self._buckets:
-                self._buckets[key] = deque()
-            bucket = self._buckets[key]
-            # Evict timestamps that have fallen outside the window.
-            while bucket and bucket[0] < cutoff:
-                bucket.popleft()
+            # Sweep every bucket: prune out-of-window timestamps and delete
+            # any bucket that drains empty, so identities that never return
+            # (rotating IPs) cannot grow ``_buckets`` without bound. This
+            # runs only on money mutations, and the identity set is the
+            # session/API-key/IP population of a single worker.
+            for other_key in list(self._buckets):
+                other = self._buckets[other_key]
+                while other and other[0] < cutoff:
+                    other.popleft()
+                if not other:
+                    del self._buckets[other_key]
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                bucket = deque()
+                self._buckets[key] = bucket
             if len(bucket) >= self._max:
                 # Oldest entry in the current window; caller must wait until it
                 # falls out of the window before a new slot opens.

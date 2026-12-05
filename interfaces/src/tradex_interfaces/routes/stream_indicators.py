@@ -19,10 +19,12 @@ Three things the per-connection cache got wrong, all fixed here:
 2. **Compute warms from the previous bar** (:class:`IncrementalIndicator`)
    instead of rebuilding every candle shim for a 400-bar window. See that
    class for why the warm path is bit-exact, not approximate.
-3. **The lake read is dispatched to a worker thread**
+3. **The lake read is dispatched to a worker thread, never joined**
    (:meth:`IndicatorTailCache.ensure_loaded`). ``ReactiveBus.publish``
    delivers synchronously, so :meth:`IndicatorStreamRegistry.handle_bar_frame`
-   runs on the event loop and must not block on parquet I/O.
+   runs on the event loop and must not block on parquet I/O — not even on a
+   bounded join. A cold key serves an empty/stale tail immediately and the
+   worker publishes asynchronously for the next push.
 """
 from __future__ import annotations
 
@@ -60,10 +62,9 @@ TAIL_CACHE_MAX_ENTRIES = 32
 #: drifted from disk.
 TAIL_CACHE_MAX_AGE_SECONDS = 900.0
 
-#: How long the caller waits for a detached tail-load thread. Bounded so a
-#: wedged parquet read cannot pin a thread for the life of the process, and
-#: long enough that an ordinary read always lands inside it (measured in
-#: single-digit milliseconds).
+#: Legacy bound from when ``ensure_loaded`` joined the tail-load thread.
+#: The push path no longer waits at all (see ``ensure_loaded``); the
+#: constant is retained for callers/tests that referenced the old bound.
 TAIL_LOAD_JOIN_SECONDS = 5.0
 
 
@@ -238,8 +239,9 @@ class IndicatorTailCache:
     - **Single flight.** Two connections opening the same series at the same
       moment would otherwise both miss and both dispatch a read of the same
       400 bars — the duplication the lane removes, reintroduced by a race.
-      A per-key in-flight event means the second caller waits on the first
-      read instead of starting its own.
+      A per-key in-flight claim means the second caller serves the stale
+      or empty tail immediately instead of starting its own read (and
+      instead of waiting on the first).
     - **No truncated tail.** A read that loses the race publishes second;
       :meth:`_publish` keeps whichever tail actually carries more history,
       so a racing pair cannot leave a shorter tail that would make the next
@@ -256,8 +258,10 @@ class IndicatorTailCache:
         self._lock = threading.Lock()
         # (instrument, timeframe) -> Tail, ordered least-recently-used first
         self._entries: OrderedDict[tuple[str, str], Tail] = OrderedDict()
-        # key -> Event, the single in-flight read for that key
-        self._inflight: dict[tuple[str, str], threading.Event] = {}
+        # Keys with a single-flight read in progress. A plain set: nobody
+        # waits on a load any more (Task 13), so there is no event to
+        # signal — membership is the whole claim.
+        self._inflight: set[tuple[str, str]] = set()
         self._hits = 0
         self._misses = 0
         self.loads = 0
@@ -291,24 +295,24 @@ class IndicatorTailCache:
 
     # -- reads ------------------------------------------------------------
 
-    def _claim(self, key: tuple[str, str]) -> threading.Event | None:
+    def _claim(self, key: tuple[str, str]) -> bool:
         """Claim the single in-flight read for *key*.
 
-        Returns the event to wait on if another caller already claimed it,
-        or ``None`` if this caller is the one that must do the read.
+        Returns ``True`` if another caller already claimed it (this caller
+        serves stale/empty and does not wait on it), or ``False`` if this
+        caller is the one that must dispatch the read. The claim is
+        released by ``_finish`` — from the worker on completion, or by the
+        dispatcher if thread start itself fails.
         """
         with self._lock:
-            claimed = self._inflight.get(key)
-            if claimed is not None:
-                return claimed
-            self._inflight[key] = threading.Event()
-            return None
+            if key in self._inflight:
+                return True
+            self._inflight.add(key)
+            return False
 
     def _finish(self, key: tuple[str, str]) -> None:
         with self._lock:
-            event = self._inflight.pop(key, None)
-        if event is not None:
-            event.set()
+            self._inflight.discard(key)
 
     def acquire(self, key: tuple[str, str], at: int) -> Tail | None:
         """Return a tail for *key* that already covers bar-time *at*, else
@@ -337,52 +341,70 @@ class IndicatorTailCache:
             self._hits += 1
             return entry
 
+    def _stale_tail(self, key: tuple[str, str]) -> Tail | None:
+        """The cached tail for *key* even if it does not cover a later bucket.
+
+        ``acquire`` has already dropped a wall-clock-stale entry for this
+        key by the time this runs on the ensure path, so any entry still
+        present is within the staleness budget and safe to serve as warmup
+        while a reload for a newer bucket is in flight.
+        """
+        with self._lock:
+            return self._entries.get(key)
+
     def ensure_loaded(self, key: tuple[str, str], now: int) -> Tail:
-        """Return a tail for *key*, reading the lake only when none is usable.
+        """Return a tail for *key* without ever blocking the caller on I/O.
 
-        The read is dispatched to a worker thread and joined with a bounded
-        timeout, so the blocking parquet I/O does not run on the caller's
-        thread — which, for the websocket path, is the event loop. The join
-        is what preserves the push contract (a subscriber sees a warm tail
-        on its very first bar); the thread is what keeps the loop free.
+        Contract change (Task 13): the previous implementation dispatched
+        the parquet read to a worker thread but then *joined* it for up to
+        ``TAIL_LOAD_JOIN_SECONDS`` on the caller's thread — which, for the
+        websocket push path, is the event loop serving every other client
+        on ``/ws/stream``. A slow or wedged lake read therefore stalled the
+        whole loop for up to five seconds per (instrument, timeframe).
 
-        Concurrent callers for one key do not each start a read: the second
-        waits on the first's event, so opening the same series from two
-        connections at once costs one parquet read, not two.
+        Now the caller never waits:
 
-        A load that outlives ``TAIL_LOAD_JOIN_SECONDS`` is abandoned, not
-        cancelled: its result is still published if it lands, so the next
-        push is warm, and the thread exits on its own rather than being
-        killed mid-read. The caller gets an empty tail, which is exactly the
-        shape a datalake miss already degrades to.
+        - a tail that already covers *now* is returned (the warm hit);
+        - otherwise a single-flight reload is dispatched to a named worker
+          thread and the caller immediately gets the previous tail if one
+          is cached and within the staleness budget (*stale*), else an
+          empty tail. Both shapes already existed as the datalake-miss /
+          slow-load degradation (the old code returned an empty tail after
+          its join timed out), so consumers already handle them: the push
+          computes over the live bar alone, or over stale warmup plus the
+          live bar, and the next push is warm once the reload publishes.
+
+        Thread safety: the worker publishes by rebinding a whole ``Tail``
+        under ``_lock`` (``_publish``) and only then releases the
+        single-flight claim, so concurrent callers for one key share one
+        read and never observe a half-built tail. ``Tail.bars`` is never
+        mutated after publication.
         """
         existing = self.acquire(key, now)
         if existing is not None:
             return existing
-        waiting = self._claim(key)
-        if waiting is not None:
-            # Another caller is already reading this key; share its result.
-            waiting.wait(TAIL_LOAD_JOIN_SECONDS)
-            shared = self.acquire(key, now)
-            return shared if shared is not None else Tail(bars=[], through=now)
-        try:
-            done = threading.Event()
-            captured: list[Tail] = []
+        stale = self._stale_tail(key)
+        if self._claim(key):
+            # Another caller is already reading this key; do not wait on it.
+            return stale if stale is not None else Tail(bars=[], through=now)
 
-            def _work() -> None:
+        def _work() -> None:
+            try:
                 tail = Tail(bars=_load_datalake_tail(key[0], key[1], now), through=now)
-                captured.append(tail)
                 self._publish(key, tail)
-                done.set()
+            finally:
+                self._finish(key)
 
-            worker = threading.Thread(
+        try:
+            threading.Thread(
                 target=_work, name=f"tail-load:{key[0]}:{key[1]}", daemon=True
-            )
-            worker.start()
-            done.wait(TAIL_LOAD_JOIN_SECONDS)
-            return captured[0] if captured else Tail(bars=[], through=now)
-        finally:
+            ).start()
+        except BaseException:
+            # Thread start failed before _work could run: release the
+            # claim here or every later caller serves empty forever.
             self._finish(key)
+            raise
+        return stale if stale is not None else Tail(bars=[], through=now)
 
     # -- writes -----------------------------------------------------------
 
@@ -544,6 +566,55 @@ class IncrementalIndicator:
         self._shims = []
 
 
+def _merge_tail_window(
+    tail_bars: list[dict[str, Any]],
+    window_bars: list[dict[str, Any]],
+    live_bar: dict[str, Any],
+    *,
+    live_closed: bool,
+) -> list[dict[str, Any]]:
+    """Union of tail, accumulated window and live bar, keyed by timestamp.
+
+    This is the F1 fix: when the lake lags, the stale tail served for a
+    frame does not contain the most recent live buckets, so assembling the
+    window as ``tail + [live]`` and rebuilding silently drops those live
+    bars — every bucket, rolling, with no recovery while the lag lasts.
+    Unioning by ``time`` keeps every bucket any source has ever supplied
+    for this series.
+
+    Winner for a duplicated timestamp, by source semantics:
+
+    - **Tail bars are closed lake bars** (the lake only ever holds closed
+      bars), i.e. final/corrected values. They win duplicates over
+      accumulated live versions: if a load completed after a live bucket
+      closed and the lake now carries that bucket, the lake version is
+      the final one.
+    - **A forming live bar wins its own timestamp**: it is the current
+      tick-aggregated state of a bucket that has not closed yet, and tick
+      mode pushes must reflect the latest ticks. (A lake bar for a
+      still-forming bucket can only be a load-start snapshot; the live
+      aggregator revises it again on every tick and finalises it on close,
+      at which point the closed rule below applies.)
+    - **A closed live bar only fills gaps**: for its timestamp the closed
+      lake version (if any) already won above; where the lake lags, the
+      closed live bar is the only version and is kept.
+
+    The caller handles the rewind case separately (a frame older than the
+    window tail restarts the series from ``tail + [live]``); this helper
+    is the forward/monotonic assembly.
+    """
+    by_time: dict[int, dict[str, Any]] = {}
+    for bar in window_bars:
+        by_time[bar["time"]] = bar
+    for bar in tail_bars:
+        by_time[bar["time"]] = bar
+    if live_closed:
+        by_time.setdefault(live_bar["time"], live_bar)
+    else:
+        by_time[live_bar["time"]] = live_bar
+    return [by_time[t] for t in sorted(by_time)]
+
+
 class IndicatorSeriesCache:
     """Process-level warm state for one ``(instrument, timeframe)``.
 
@@ -552,9 +623,14 @@ class IndicatorSeriesCache:
     state that genuinely has to be shared between connections on the same
     series, and the state that genuinely has to be released.
 
-    Bars are assembled as *tail* (the reproducible spine) plus the live bar,
-    and the merge is what lets a closed bar roll out of the tail and into
-    the window without the series being rebuilt.
+    Bars are assembled as the timestamp *union* of the tail (the
+    reproducible spine), the bars this window has accumulated live, and
+    the current live bar (:func:`_merge_tail_window`). The union — not
+    ``tail + [live]`` — is what stops a lagging lake from dropping the
+    most recent live buckets out of every window. A rewound frame (older
+    than the window tail) instead restarts the series from
+    ``tail + [live]``, the pre-existing rebuild semantics for a
+    gap/rewind/correction.
     """
 
     def __init__(self, tail_cache: IndicatorTailCache) -> None:
@@ -587,12 +663,30 @@ class IndicatorSeriesCache:
     # -- compute ----------------------------------------------------------
 
     def bars(self, key: tuple[str, str], frame: Any) -> list[dict[str, Any]]:
-        """Merged window for *frame*: the cached tail plus the live bar."""
+        """Merged window for *frame*: tail ∪ accumulated lives ∪ live bar.
+
+        Forward frames union by timestamp so a stale (lagging-lake) tail
+        can never drop a live bucket the window already holds. A rewound
+        frame — its time is older than the window's last bar — restarts
+        from ``tail + [live]`` instead: the accumulated lives belong to
+        the pre-rewind series and must not leak into the rewound one.
+        """
         tail = self._tail_cache.ensure_loaded(key, frame.time)
+        live = _live_bar(frame)
         with self._lock:
             if self._window is None:
                 self._window = IncrementalIndicator()
-            return self._window.extend((tail.bars if tail else []) + [_live_bar(frame)])
+            window_bars = self._window.bars()
+            if window_bars and frame.time < window_bars[-1]["time"]:
+                merged = list(tail.bars) + [live]
+            else:
+                merged = _merge_tail_window(
+                    tail.bars,
+                    window_bars,
+                    live,
+                    live_closed=bool(getattr(frame, "closed", True)),
+                )
+            return self._window.extend(merged)
 
     def compute(
         self, indicator_id: str, key: tuple[str, str], frame: Any

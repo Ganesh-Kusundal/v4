@@ -13,6 +13,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+#: Hard cap on the serialised workspace blob (Task 13). Chart state —
+#: panels, drawings, indicator settings — is orders of magnitude below
+#: this in every test fixture (the largest is a 100-char filler), and
+#: 1 MiB leaves generous headroom while bounding a single sqlite row a
+#: client can force the store to hold. Enforced at the store so every
+#: caller, not just the route, is bounded; the route maps it to 413.
+WORKSPACE_BLOB_MAX_BYTES = 1024 * 1024
+
+
+class WorkspaceBlobTooLarge(ValueError):
+    """The serialised workspace blob exceeds ``WORKSPACE_BLOB_MAX_BYTES``."""
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspace (
     layout_id TEXT PRIMARY KEY,
@@ -63,6 +76,10 @@ class WorkspaceStore:
         the stored revision is newer than the supplied one and ``force`` was
         not set — nothing was written in that case (caller answers 409)."""
         payload = json.dumps(data, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > WORKSPACE_BLOB_MAX_BYTES:
+            raise WorkspaceBlobTooLarge(
+                f"workspace blob exceeds {WORKSPACE_BLOB_MAX_BYTES} bytes"
+            )
         with self._lock, self._conn:
             row = self._conn.execute(
                 "SELECT revision FROM workspace WHERE layout_id = ?", (layout_id,)

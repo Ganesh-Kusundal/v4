@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -39,7 +40,8 @@ async def get_quote(
 
         iid = InstrumentId.parse(f"{exchange}:{symbol}")
         instrument = instrument_from_id(iid)
-        quote = session.broker.get_quote(instrument)
+        # Sync broker REST off the event loop; quote mapping below is pure.
+        quote = await asyncio.to_thread(session.broker.get_quote, instrument)
 
         if isinstance(quote, dict):
             # Dict-form quote (defensive: every broker returns a Quote object).
@@ -96,7 +98,7 @@ async def search_instruments(
     if session is None:
         return []
     try:
-        results = session.broker.search(q)
+        results = await asyncio.to_thread(session.broker.search, q)
         return [
             SearchResultItem(
                 instrument_id=str(instrument.instrument_id),
@@ -122,27 +124,42 @@ async def get_history(
 ) -> list[HistoryBar]:
     """Get historical bars for an instrument."""
     try:
-        from tradex_brokers.common.provider_common import instrument_from_id
-        from tradex_domain.enums import Timeframe
-        from tradex_domain.value_objects import InstrumentId
-
-        iid = InstrumentId.parse(instrument_id)
-        instrument = instrument_from_id(iid)
-        tf = Timeframe(timeframe)
-        history = session.broker.history(instrument, tf)
-        bars = []
-        for bar in history:
-            bars.append(HistoryBar(
-                timestamp=str(bar.timestamp),
-                open=float(bar.ohlc.open.value),
-                high=float(bar.ohlc.high.value),
-                low=float(bar.ohlc.low.value),
-                close=float(bar.ohlc.close.value),
-                volume=float(bar.volume.value) if bar.volume else 0,
-            ))
-        return bars[:limit]
+        return await asyncio.to_thread(
+            _load_history_bars, session, instrument_id, timeframe, limit
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+def _load_history_bars(
+    session: Any, instrument_id: str, timeframe: str, limit: int
+) -> list[HistoryBar]:
+    """Sync broker-history fetch + bar mapping, run on a worker thread.
+
+    ``broker.history`` is the sync REST call ``ParallelHistoryFetcher``
+    already makes from a ``ThreadPoolExecutor`` in production; the mapping
+    loop over the returned series rides along so a large series is also
+    built off the loop.
+    """
+    from tradex_brokers.common.provider_common import instrument_from_id
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.value_objects import InstrumentId
+
+    iid = InstrumentId.parse(instrument_id)
+    instrument = instrument_from_id(iid)
+    tf = Timeframe(timeframe)
+    history = session.broker.history(instrument, tf)
+    bars = []
+    for bar in history:
+        bars.append(HistoryBar(
+            timestamp=str(bar.timestamp),
+            open=float(bar.ohlc.open.value),
+            high=float(bar.ohlc.high.value),
+            low=float(bar.ohlc.low.value),
+            close=float(bar.ohlc.close.value),
+            volume=float(bar.volume.value) if bar.volume else 0,
+        ))
+    return bars[:limit]
 
 
 @router.get(
@@ -166,19 +183,34 @@ async def get_option_chain(
     LTP / OI / volume (best-effort batch quotes for the ATM region).
     """
     try:
-        inst = resolve_underlying_instrument(session, underlying)
-        chain = session.broker.get_option_chain(inst, expiry)
-        if live:
-            raw = enrich_chain_live(session, chain)
-            return OptionChainResponse(**raw)
-        raw = serialize_option_chain(chain)
-        return OptionChainResponse(**raw)
+        return await asyncio.to_thread(
+            _load_option_chain, session, underlying, expiry, live
+        )
     except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+def _load_option_chain(
+    session: Any, underlying: str, expiry: str | None, live: bool
+) -> OptionChainResponse:
+    """Sync chain resolution + broker REST + (live) enrichment, off-loop.
+
+    Resolution may fall back to ``broker.search``, the chain fetch is REST,
+    and live enrichment issues per-leg quote calls — all blocking work that
+    previously ran on the event loop. Broker calls from worker threads are
+    the ``ParallelHistoryFetcher`` precedent (see ``_load_history_bars``).
+    """
+    inst = resolve_underlying_instrument(session, underlying)
+    chain = session.broker.get_option_chain(inst, expiry)
+    if live:
+        raw = enrich_chain_live(session, chain)
+        return OptionChainResponse(**raw)
+    raw = serialize_option_chain(chain)
+    return OptionChainResponse(**raw)
 
 
 @router.get(
@@ -191,22 +223,27 @@ async def get_future_chain(
 ) -> FutureChainResponse:
     """Future contracts on an underlying, derived from the loaded master."""
     try:
-        inst = resolve_underlying_instrument(session, underlying)
-        futures = session.broker.future_chain(inst)
-        return FutureChainResponse(
-            underlying=str(inst.instrument_id),
-            futures=[
-                {
-                    "instrument": str(f.instrument_id),
-                    "symbol": f.symbol,
-                    "expiry": f.expiry.isoformat() if getattr(f, "expiry", None) else None,
-                }
-                for f in futures
-            ],
-        )
+        return await asyncio.to_thread(_load_future_chain, session, underlying)
     except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+def _load_future_chain(session: Any, underlying: str) -> FutureChainResponse:
+    """Sync master resolution + future-chain derivation, off-loop."""
+    inst = resolve_underlying_instrument(session, underlying)
+    futures = session.broker.future_chain(inst)
+    return FutureChainResponse(
+        underlying=str(inst.instrument_id),
+        futures=[
+            {
+                "instrument": str(f.instrument_id),
+                "symbol": f.symbol,
+                "expiry": f.expiry.isoformat() if getattr(f, "expiry", None) else None,
+            }
+            for f in futures
+        ],
+    )

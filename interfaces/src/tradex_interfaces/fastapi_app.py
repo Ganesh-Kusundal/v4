@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -31,14 +32,27 @@ from tradex_interfaces.models import (  # noqa: F401  (re-exported)
     PositionResponse,
 )
 from tradex_interfaces.queueing import (  # noqa: F401  (re-exported)
+    BARRIER_QUEUE_MAX,
     CONTROL_QUEUE_MAX,
     OUTBOUND_QUEUE_MAX,
+    _enqueue_barrier,
     _enqueue_control,
     _enqueue_drop_oldest,
 )
 from tradex_interfaces.replay_guard import ReplayGuard
 
 log = logging.getLogger(__name__)
+
+#: Hard cap on HTTP request-body size, enforced before any body parse.
+#: Sized from the legitimate payloads (Task 13 measurements): the largest
+#: chart test post is the 300-bar transforms/profiles fixture (~33 KB);
+#: a full 5,000-bar visible window posted to transforms/profiles is
+#: ~0.5 MB of JSON and the maximum 20,000-bar history window ~2.0 MB.
+#: 4 MiB covers the largest legitimate bars post with headroom, is >100x
+#: the largest test payload, and still bounds a body the old stack
+#: accepted without limit. Backtest/scanner/order/workspace payloads are
+#: all far below it (workspace blobs are separately capped at 1 MiB).
+MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +83,82 @@ class _StateResolvedCORSMiddleware(CORSMiddleware):
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+
+class _BodySizeLimitMiddleware:
+    """Reject oversized HTTP bodies with 413 before the app parses them.
+
+    Two paths: a declared ``Content-Length`` over the cap is refused
+    without calling the app at all; a body with no (or a lying) length is
+    counted as it streams through ``receive`` and refused the moment the
+    running total overruns, also before downstream parse completes.
+    WebSocket scopes pass through untouched (their messages are bounded
+    by the WS contract caps instead).
+    """
+
+    def __init__(self, app: Any, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = int(max_bytes)
+
+    async def _reject(self, send: Any) -> None:
+        body = json.dumps(
+            {
+                "error": {
+                    "code": "payload_too_large",
+                    "message": f"request body exceeds {self.max_bytes} bytes",
+                }
+            }
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {
+            k.decode("latin-1").lower(): v.decode("latin-1")
+            for k, v in scope.get("headers", [])
+        }
+        declared = headers.get("content-length")
+        if declared is not None:
+            try:
+                declared_len = int(declared)
+            except ValueError:
+                declared_len = None
+            if declared_len is not None and declared_len > self.max_bytes:
+                await self._reject(send)
+                return
+
+        seen = 0
+
+        async def counting_receive() -> Any:
+            nonlocal seen
+            message = await receive()
+            if message.get("type") == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > self.max_bytes:
+                    # HTTPException, not a private error: FastAPI's body
+                    # parse catches generic exceptions and re-raises
+                    # HTTPException as-is, so this surfaces through the
+                    # app's typed-error envelope as a 413 instead of a 400
+                    # "error parsing the body".
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"request body exceeds {self.max_bytes} bytes",
+                    )
+            return message
+
+        await self.app(scope, counting_receive, send)
 
 
 def _stop_bound_session(session: Any | None) -> None:
@@ -117,11 +207,13 @@ def create_app(
     api_key: str | None = None,
     outbound_max: int = OUTBOUND_QUEUE_MAX,
     replay_guard: ReplayGuard | None = None,
+    max_body_bytes: int = MAX_REQUEST_BODY_BYTES,
 ) -> FastAPI:
     """Create a FastAPI application backed by an optional TradingSession.
 
     ``outbound_max`` bounds each /ws/stream connection's outbound queue
     (drop-oldest on overflow) — small in tests to exercise backpressure.
+    ``max_body_bytes`` bounds HTTP request bodies (413 before parse).
     """
     app = FastAPI(
         title="TradeX v4 API",
@@ -145,6 +237,7 @@ def create_app(
         403: "csrf_missing",
         404: "not_found",
         409: "conflict",
+        413: "payload_too_large",
         422: "validation_error",
         429: "rate_limited",
         500: "internal",
@@ -212,6 +305,9 @@ def create_app(
     # middleware. The allow-list itself is resolved when Starlette builds the
     # stack on the first request, from the same resolver the CSRF guard uses —
     # see _StateResolvedCORSMiddleware.
+    # Body-size limit first (outermost): an oversized body is refused
+    # before CORS/router/body-parse work happens at all.
+    app.add_middleware(_BodySizeLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(_StateResolvedCORSMiddleware, origin_source=app)
     # Chart data plane (closed-bar history, indicator compute, strategy
     # backtests): one router the openalgo-charts frontend is built against.

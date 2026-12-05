@@ -12,6 +12,8 @@ subscription (see ``runtime/bar_aggregator``), never to this endpoint.
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -296,28 +298,37 @@ def _get_store(base_path: str) -> Any:
 
 
 class _HistoryCache:
-    """Tiny TTL cache over serialized history responses."""
+    """Tiny TTL cache over serialized history responses.
+
+    Lock-guarded so ``get``/``put`` stay safe even though the history
+    handlers now load bars on worker threads: the handlers themselves keep
+    ``get`` before the offload and ``put`` after it on the event-loop
+    thread, and the lock makes that belt-and-braces rather than load-bearing.
+    """
 
     def __init__(self, ttl_seconds: float = _CACHE_TTL_SECONDS, maxsize: int = 256) -> None:
         self._ttl = ttl_seconds
         self._maxsize = maxsize
+        self._lock = threading.Lock()
         self._entries: dict[tuple, tuple[float, list[dict[str, Any]]]] = {}
 
     def get(self, key: tuple) -> list[dict[str, Any]] | None:
-        hit = self._entries.get(key)
-        if hit is None:
-            return None
-        stamp, payload = hit
-        if time.monotonic() - stamp > self._ttl:
-            del self._entries[key]
-            return None
-        return payload
+        with self._lock:
+            hit = self._entries.get(key)
+            if hit is None:
+                return None
+            stamp, payload = hit
+            if time.monotonic() - stamp > self._ttl:
+                del self._entries[key]
+                return None
+            return payload
 
     def put(self, key: tuple, payload: list[dict[str, Any]]) -> None:
-        if len(self._entries) >= self._maxsize:
-            # Arbitrary eviction is fine: entries are cheap and refilled on miss.
-            self._entries.pop(next(iter(self._entries)))
-        self._entries[key] = (time.monotonic(), payload)
+        with self._lock:
+            if len(self._entries) >= self._maxsize:
+                # Arbitrary eviction is fine: entries are cheap and refilled on miss.
+                self._entries.pop(next(iter(self._entries)))
+            self._entries[key] = (time.monotonic(), payload)
 
 
 _history_cache = _HistoryCache()
@@ -350,23 +361,17 @@ def create_chart_router(
 
     # ---------------------------------------------------------------- symbols
 
-    @router.get(
-        "/symbols",
-        response_model=SymbolsResponse,
-        # The datalake branch has no ``universe`` key at all; without this the
-        # model would inject ``"universe": null`` and change the wire shape.
-        response_model_exclude_none=True,
-
-    )
-    async def list_symbols(
-        q: str | None = None, source: str = "datalake", universe: str = "nifty50"
+    def _list_symbols_sync(
+        q: str | None, source: str, universe: str
     ) -> SymbolsResponse:
-        """Symbols available to chart, type-ahead ready.
+        """Symbol listing body, run on a worker thread (see handler).
 
-        ``source=datalake`` (default): every symbol actually in the datalake —
-        the chart can only render what exists, so this is the honest list.
-        ``source=universe``: the universe CSV members (pre-datalake fallback).
-        Search (``q``) is a case-insensitive substring filter over the result.
+        ``store.read`` walks every matching partition and ``load_universe``
+        reads a CSV — both blocking I/O that must not sit on the event loop
+        ``/ws/stream`` shares. ``ParquetStorage`` reads are per-call (fresh
+        frames, no per-read instance state; partition locks guard only
+        writes/quarantine), so concurrent reads from worker threads are the
+        same shape the scanner's bulk prefetch already runs in a thread.
         """
         needle = (q or "").strip().upper()
         if source == "universe":
@@ -397,6 +402,26 @@ def create_chart_router(
             if str(exchange)
         ]
         return SymbolsResponse(symbols=results[:500], source="datalake")
+
+    @router.get(
+        "/symbols",
+        response_model=SymbolsResponse,
+        # The datalake branch has no ``universe`` key at all; without this the
+        # model would inject ``"universe": null`` and change the wire shape.
+        response_model_exclude_none=True,
+
+    )
+    async def list_symbols(
+        q: str | None = None, source: str = "datalake", universe: str = "nifty50"
+    ) -> SymbolsResponse:
+        """Symbols available to chart, type-ahead ready.
+
+        ``source=datalake`` (default): every symbol actually in the datalake —
+        the chart can only render what exists, so this is the honest list.
+        ``source=universe``: the universe CSV members (pre-datalake fallback).
+        Search (``q``) is a case-insensitive substring filter over the result.
+        """
+        return await asyncio.to_thread(_list_symbols_sync, q, source, universe)
 
     # ---------------------------------------------------------------- history
 
@@ -446,11 +471,24 @@ def create_chart_router(
                 bars=cached,
             )
 
-        bars, last_closed = _bars_from_datalake(instrument, tf, start, end, limit)
-        source = "datalake"
-        if not bars:
-            bars, last_closed = _bars_from_broker(session, instrument, tf, start, end, limit)
-            source = "broker" if bars else "none"
+        # Lake read (parquet + resample + serialize, up to ``limit`` bars) and
+        # the broker-history fallback (sync REST) run on a worker thread:
+        # this loop also serves /ws/stream. A fresh MarketWindowLoader (and
+        # provider) is built per call inside ``_bars_from_datalake``, so the
+        # thread gets its own loader; the broker call from a thread is the
+        # shape ParallelHistoryFetcher already uses in production
+        # (ThreadPoolExecutor -> broker.history). Cache get/put stay here.
+        def _load_sync() -> tuple[list[dict[str, Any]], int | None, str]:
+            bars_, last_closed_ = _bars_from_datalake(instrument, tf, start, end, limit)
+            source_ = "datalake"
+            if not bars_:
+                bars_, last_closed_ = _bars_from_broker(
+                    session, instrument, tf, start, end, limit
+                )
+                source_ = "broker" if bars_ else "none"
+            return bars_, last_closed_, source_
+
+        bars, last_closed, source = await asyncio.to_thread(_load_sync)
 
         if source != "none":
             _history_cache.put(cache_key, bars)
@@ -480,12 +518,19 @@ def create_chart_router(
         """
         from tradex_analytics.indicators import indicator_catalogue
 
-        return IndicatorCatalogueResponse(indicators=indicator_catalogue())
+        indicators = await asyncio.to_thread(indicator_catalogue)
+        return IndicatorCatalogueResponse(indicators=indicators)
 
+    # Compute POSTs below require auth when a key is configured
+    # (require_auth is fail-open with no key configured, so keyless local
+    # behaviour is unchanged). They are read-shaped but CPU/lake-expensive;
+    # anonymous callers must not spend that work once auth is turned on.
+    # No CSRF dep: these mutate no state, and the browser chart posts them
+    # on a session cookie without a CSRF token.
     @router.post(
         "/indicators/compute",
         response_model=IndicatorComputeResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_indicator_endpoint(
         body: IndicatorComputeRequest,
@@ -522,45 +567,55 @@ def create_chart_router(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         start, end = _window(body.from_utc, body.to_utc)
 
-        bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
-        if not bars:
-            return IndicatorComputeResponse(id=indicator_id, points=[], meta={"source": "none"})
+        # The 20k-bar lake read, candle rebuild, indicator compute and point
+        # alignment are the expensive part (CPU + parquet I/O) and run on a
+        # worker thread — /ws/stream shares this loop. ``compute_indicator``
+        # is a pure function over the candles built in the thread, and the
+        # HTTPException raised there propagates through to_thread unchanged.
+        def _compute_sync() -> IndicatorComputeResponse:
+            bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
+            if not bars:
+                return IndicatorComputeResponse(
+                    id=indicator_id, points=[], meta={"source": "none"}
+                )
 
-        # Compute over the exact candle list the serialized bars came from,
-        # so plot indexes and bar times cannot drift apart.
-        try:
-            from tradex_analytics.indicators import compute_indicator
+            # Compute over the exact candle list the serialized bars came
+            # from, so plot indexes and bar times cannot drift apart.
+            try:
+                from tradex_analytics.indicators import compute_indicator
 
-            values = compute_indicator(
-                indicator_id, _candles_for_bars(instrument, bars), merged_params
+                values = compute_indicator(
+                    indicator_id, _candles_for_bars(instrument, bars), merged_params
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            plot_keys = list(values.keys())
+            points: list[dict[str, Any]] = []
+            n = max((len(v) for v in values.values()), default=0)
+            # Indicators emit None-padded warmups of the input length; align
+            # each plot's list tail against the bar list so short outputs map.
+            for i in range(n):
+                point: dict[str, Any] = {}
+                for key in plot_keys:
+                    series_values = values[key]
+                    offset = len(series_values) - n
+                    idx = i + offset
+                    v = series_values[idx] if 0 <= idx < len(series_values) else None
+                    point[key] = None if v is None else round(float(v), 10)
+                points.append({"time": bars[i]["time"], **point})
+            return IndicatorComputeResponse(
+                id=indicator_id,
+                points=points,
+                meta={"source": "datalake", "params": params},
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        plot_keys = list(values.keys())
-        points: list[dict[str, Any]] = []
-        n = max((len(v) for v in values.values()), default=0)
-        # Indicators emit None-padded warmups of the input length; align each
-        # plot's list tail against the bar list so short outputs still map.
-        for i in range(n):
-            point: dict[str, Any] = {}
-            for key in plot_keys:
-                series_values = values[key]
-                offset = len(series_values) - n
-                idx = i + offset
-                v = series_values[idx] if 0 <= idx < len(series_values) else None
-                point[key] = None if v is None else round(float(v), 10)
-            points.append({"time": bars[i]["time"], **point})
-        return IndicatorComputeResponse(
-            id=indicator_id,
-            points=points,
-            meta={"source": "datalake", "params": params},
-        )
+        return await asyncio.to_thread(_compute_sync)
 
     @router.post(
         "/transforms/{transform_id}",
         response_model=SeriesTransformResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_transform_endpoint(
         transform_id: str, body: SeriesComputeRequest
@@ -571,16 +626,20 @@ def create_chart_router(
         No datalake or session is touched — the chart posts its visible
         window and gets the transformed bars back verbatim.
         """
-        from tradex_analytics.transforms import compute_transform
-
         bars = body.bars or []
         if not bars:
             raise HTTPException(
                 status_code=422, detail="transform requires a non-empty bars array"
             )
         params = body.params or {}
+
+        def _transform_sync() -> list[dict[str, Any]]:
+            from tradex_analytics.transforms import compute_transform
+
+            return compute_transform(transform_id, bars, params)
+
         try:
-            result = compute_transform(transform_id, bars, params)
+            result = await asyncio.to_thread(_transform_sync)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return SeriesTransformResponse(id=transform_id, bars=result)
@@ -588,7 +647,7 @@ def create_chart_router(
     @router.post(
         "/profiles/{profile_id}",
         response_model=ProfileResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_profile_endpoint(
         profile_id: str, body: SeriesComputeRequest
@@ -601,20 +660,23 @@ def create_chart_router(
         not a profile); every other id routes to ``compute_profile``. No
         datalake or session is touched — bars come from the request body.
         """
-        from tradex_analytics.profiles import compute_profile
-        from tradex_analytics.seasonality import compute_seasonality
-
         bars = body.bars or []
         if not bars:
             raise HTTPException(
                 status_code=422, detail="profile requires a non-empty bars array"
             )
         params = body.params or {}
-        try:
+
+        def _profile_sync() -> Any:
+            from tradex_analytics.profiles import compute_profile
+            from tradex_analytics.seasonality import compute_seasonality
+
             if profile_id == "seasonality":
-                result = compute_seasonality(bars, params)
-            else:
-                result = compute_profile(profile_id, bars, params)
+                return compute_seasonality(bars, params)
+            return compute_profile(profile_id, bars, params)
+
+        try:
+            result = await asyncio.to_thread(_profile_sync)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return ProfileResponse(id=profile_id, result=result)
@@ -622,7 +684,7 @@ def create_chart_router(
     @router.post(
         "/seasonality",
         response_model=SeasonalityResponse,
-
+        dependencies=[Depends(require_auth)],
     )
     async def compute_seasonality_endpoint(
         body: SeasonalityRequest,
@@ -676,17 +738,23 @@ def create_chart_router(
         instrument = _resolve_instrument(body.exchange, body.symbol)
         start, end = _window(body.from_utc, body.to_utc)
 
-        bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
-        if not bars:
+        def _seasonality_sync() -> SeasonalityResponse:
+            # 20k-bar lake read + seasonality tabulation off the loop.
+            bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
+            if not bars:
+                return SeasonalityResponse(
+                    table={"rows": [], "options": {}},
+                    meta={"source": "none", "params": params},
+                )
+            try:
+                table = compute_seasonality(bars, params)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             return SeasonalityResponse(
-                table={"rows": [], "options": {}},
-                meta={"source": "none", "params": params},
+                table=table, meta={"source": "datalake", "params": params}
             )
-        try:
-            table = compute_seasonality(bars, params)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return SeasonalityResponse(table=table, meta={"source": "datalake", "params": params})
+
+        return await asyncio.to_thread(_seasonality_sync)
 
     # ------------------------------------------------------------------ trading
 
@@ -765,7 +833,11 @@ def create_chart_router(
                 positions=[],
             )
         try:
-            acct = session.broker.get_account()
+            # Sync broker REST off the loop (broker calls already run on
+            # threads in ParallelHistoryFetcher and the WS snapshot path).
+            # The engine-cache reads below stay on the loop: they are
+            # in-memory snapshot reads over the held positions, not I/O.
+            acct = await asyncio.to_thread(session.broker.get_account)
         except Exception as exc:  # noqa: BLE001 — degrade to empty, not 500
             raise HTTPException(status_code=502, detail=f"account unavailable: {exc}") from exc
         positions = []
@@ -944,7 +1016,9 @@ def create_chart_router(
             body.params or {},
         )
 
-        candles = _backtest_candles(instrument, tf, start - timedelta(days=1), end)
+        candles = await asyncio.to_thread(
+            _backtest_candles, instrument, tf, start - timedelta(days=1), end
+        )
         if not candles:
             return {"metrics": None, "equity_curve": [], "trades": []}
 
@@ -1118,7 +1192,7 @@ def create_chart_router(
 
     # ------------------------------------------------------------- workspace
 
-    from tradex_interfaces.workspace_store import WorkspaceStore
+    from tradex_interfaces.workspace_store import WorkspaceBlobTooLarge, WorkspaceStore
 
     workspace = WorkspaceStore(workspace_db_path)
 
@@ -1127,15 +1201,20 @@ def create_chart_router(
     # API key configured -> allowed), preserving local behaviour, and fails
     # closed with 401 the moment a key is configured — an anonymous caller
     # must never be able to write state the moment a deployment turns auth on.
+    # WorkspaceStore serialises every statement on one lock over a
+    # check_same_thread=False connection, so its calls are thread-safe by
+    # construction; the handlers below still run it off the event loop
+    # (sqlite + JSON (de)serialisation of the blob is blocking work).
+
     @router.get("/workspace")
     async def list_workspaces() -> Any:
         """Workspace metadata (no blobs): layout ids with revision + updated_at."""
-        return workspace.list()
+        return await asyncio.to_thread(workspace.list)
 
     @router.get("/workspace/{layout_id}")
     async def get_workspace(layout_id: str) -> Any:
         _validate_layout_id(layout_id)
-        stored = workspace.get(layout_id)
+        stored = await asyncio.to_thread(workspace.get, layout_id)
         if stored is None:
             raise HTTPException(status_code=404, detail=f"no workspace {layout_id!r}")
         return stored
@@ -1146,9 +1225,21 @@ def create_chart_router(
     )
     async def put_workspace(layout_id: str, body: WorkspacePutBody) -> Any:
         _validate_layout_id(layout_id)
-        new_revision, conflicted = workspace.put(
-            layout_id, body.data, body.revision, bool(body.force)
-        )
+
+        def _put_sync() -> tuple[int, bool, str | None]:
+            new_revision, conflicted = workspace.put(
+                layout_id, body.data, body.revision, bool(body.force)
+            )
+            updated_at = None
+            if not conflicted:
+                stored = workspace.get(layout_id)
+                updated_at = stored["updated_at"] if stored is not None else None
+            return new_revision, conflicted, updated_at
+
+        try:
+            new_revision, conflicted, updated_at = await asyncio.to_thread(_put_sync)
+        except WorkspaceBlobTooLarge as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
         if conflicted:
             raise HTTPException(
                 status_code=409,
@@ -1157,7 +1248,7 @@ def create_chart_router(
         return {
             "layout_id": layout_id,
             "revision": new_revision,
-            "updated_at": workspace.get(layout_id)["updated_at"],  # type: ignore[index]
+            "updated_at": updated_at,
         }
 
     @router.delete(
@@ -1167,7 +1258,7 @@ def create_chart_router(
     )
     async def delete_workspace(layout_id: str) -> None:
         _validate_layout_id(layout_id)
-        workspace.delete(layout_id)
+        await asyncio.to_thread(workspace.delete, layout_id)
 
     return router
 

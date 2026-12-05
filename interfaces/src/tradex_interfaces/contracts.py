@@ -47,6 +47,16 @@ _Money = Annotated[Decimal, BeforeValidator(_to_decimal)]
 #: Optional money field (``price``, ``trigger_price``, protective legs).
 _MoneyOpt = Annotated[Decimal | None, BeforeValidator(_to_decimal)]
 
+#: Task 13 input bounds. The bars cap mirrors the chart history endpoint's
+#: own ``limit le=20000`` and the indicator-compute read cap, so a client
+#: can post back any window the history endpoint could have served it —
+#: and nothing larger. The subscribe caps bound per-connection state a
+#: single message can demand (aggregators, wanted sets); 500 instruments
+#: matches the gateway's existing ``QuotesRequest`` precedent.
+MAX_SERIES_BARS = 20_000
+MAX_SUBSCRIBE_INSTRUMENTS = 500
+MAX_SUBSCRIBE_BARS = 64
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -173,7 +183,7 @@ class SeriesComputeRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    bars: list[dict[str, Any]]
+    bars: list[dict[str, Any]] = Field(max_length=MAX_SERIES_BARS)
     params: dict[str, Any] | None = None
 
 
@@ -469,7 +479,7 @@ class WSSubscribeRequest(_Strict):
     """``{type: "subscribe", instruments: [...], depth: str, snapshot?: bool}``"""
 
     type: str = "subscribe"
-    instruments: list[str]
+    instruments: list[str] = Field(max_length=MAX_SUBSCRIBE_INSTRUMENTS)
     depth: str = "off"
     snapshot: bool = False
 
@@ -478,36 +488,40 @@ class WSUnsubscribeRequest(_Strict):
     """``{type: "unsubscribe", instruments: [...]}``"""
 
     type: str = "unsubscribe"
-    instruments: list[str]
+    instruments: list[str] = Field(max_length=MAX_SUBSCRIBE_INSTRUMENTS)
 
 
 class WSSubscribeBarsRequest(_Strict):
     """``{type: "subscribe_bars", bars: [{instrument, interval, ...}]}``"""
 
     type: str = "subscribe_bars"
-    bars: list[dict[str, Any]] | None = None
-    instruments: list[dict[str, Any]] | None = None
+    bars: list[dict[str, Any]] | None = Field(default=None, max_length=MAX_SUBSCRIBE_BARS)
+    instruments: list[dict[str, Any]] | None = Field(
+        default=None, max_length=MAX_SUBSCRIBE_BARS
+    )
 
 
 class WSUnsubscribeBarsRequest(_Strict):
     """``{type: "unsubscribe_bars", bars: [...]}``"""
 
     type: str = "unsubscribe_bars"
-    bars: list[dict[str, Any] | str]
+    bars: list[dict[str, Any] | str] = Field(max_length=MAX_SUBSCRIBE_BARS)
 
 
 class WSIndicatorSubRequest(_Strict):
     """``{type: "indicator-sub", indicators: [{instrument, interval, ids, mode?}]}``"""
 
     type: str = "indicator-sub"
-    indicators: list[dict[str, Any]]
+    # Same per-connection bound as subscribe_bars (MAX_SUBSCRIBE_BARS):
+    # each entry is one subscription's worth of registry + compute state.
+    indicators: list[dict[str, Any]] = Field(max_length=MAX_SUBSCRIBE_BARS)
 
 
 class WSIndicatorUnsubRequest(_Strict):
     """``{type: "indicator-unsub", indicators: [{instrument, interval, ids?}]}``"""
 
     type: str = "indicator-unsub"
-    indicators: list[dict[str, Any]]
+    indicators: list[dict[str, Any]] = Field(max_length=MAX_SUBSCRIBE_BARS)
 
 
 class WSReplayStartRequest(_Strict):
@@ -857,6 +871,9 @@ class WSErrorFrame(BaseModel):
 
 
 __all__ = [
+    "MAX_SERIES_BARS",
+    "MAX_SUBSCRIBE_BARS",
+    "MAX_SUBSCRIBE_INSTRUMENTS",
     "BacktestRequest",
     "BacktestResponse",
     "BookResponse",
