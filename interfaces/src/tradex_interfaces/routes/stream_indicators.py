@@ -19,10 +19,12 @@ Three things the per-connection cache got wrong, all fixed here:
 2. **Compute warms from the previous bar** (:class:`IncrementalIndicator`)
    instead of rebuilding every candle shim for a 400-bar window. See that
    class for why the warm path is bit-exact, not approximate.
-3. **The lake read is dispatched to a worker thread**
+3. **The lake read is dispatched to a worker thread, never joined**
    (:meth:`IndicatorTailCache.ensure_loaded`). ``ReactiveBus.publish``
    delivers synchronously, so :meth:`IndicatorStreamRegistry.handle_bar_frame`
-   runs on the event loop and must not block on parquet I/O.
+   runs on the event loop and must not block on parquet I/O — not even on a
+   bounded join. A cold key serves an empty/stale tail immediately and the
+   worker publishes asynchronously for the next push.
 """
 from __future__ import annotations
 
@@ -60,10 +62,9 @@ TAIL_CACHE_MAX_ENTRIES = 32
 #: drifted from disk.
 TAIL_CACHE_MAX_AGE_SECONDS = 900.0
 
-#: How long the caller waits for a detached tail-load thread. Bounded so a
-#: wedged parquet read cannot pin a thread for the life of the process, and
-#: long enough that an ordinary read always lands inside it (measured in
-#: single-digit milliseconds).
+#: Legacy bound from when ``ensure_loaded`` joined the tail-load thread.
+#: The push path no longer waits at all (see ``ensure_loaded``); the
+#: constant is retained for callers/tests that referenced the old bound.
 TAIL_LOAD_JOIN_SECONDS = 5.0
 
 
@@ -238,8 +239,9 @@ class IndicatorTailCache:
     - **Single flight.** Two connections opening the same series at the same
       moment would otherwise both miss and both dispatch a read of the same
       400 bars — the duplication the lane removes, reintroduced by a race.
-      A per-key in-flight event means the second caller waits on the first
-      read instead of starting its own.
+      A per-key in-flight event means the second caller serves the stale
+      or empty tail immediately instead of starting its own read (and
+      instead of waiting on the first).
     - **No truncated tail.** A read that loses the race publishes second;
       :meth:`_publish` keeps whichever tail actually carries more history,
       so a racing pair cannot leave a shorter tail that would make the next
@@ -294,8 +296,9 @@ class IndicatorTailCache:
     def _claim(self, key: tuple[str, str]) -> threading.Event | None:
         """Claim the single in-flight read for *key*.
 
-        Returns the event to wait on if another caller already claimed it,
-        or ``None`` if this caller is the one that must do the read.
+        Returns the in-flight event if another caller already claimed it
+        (the caller serves stale/empty and does not wait on it), or
+        ``None`` if this caller is the one that must dispatch the read.
         """
         with self._lock:
             claimed = self._inflight.get(key)
@@ -337,52 +340,66 @@ class IndicatorTailCache:
             self._hits += 1
             return entry
 
+    def _stale_tail(self, key: tuple[str, str]) -> Tail | None:
+        """The cached tail for *key* even if it does not cover a later bucket.
+
+        ``acquire`` has already dropped a wall-clock-stale entry for this
+        key by the time this runs on the ensure path, so any entry still
+        present is within the staleness budget and safe to serve as warmup
+        while a reload for a newer bucket is in flight.
+        """
+        with self._lock:
+            return self._entries.get(key)
+
     def ensure_loaded(self, key: tuple[str, str], now: int) -> Tail:
-        """Return a tail for *key*, reading the lake only when none is usable.
+        """Return a tail for *key* without ever blocking the caller on I/O.
 
-        The read is dispatched to a worker thread and joined with a bounded
-        timeout, so the blocking parquet I/O does not run on the caller's
-        thread — which, for the websocket path, is the event loop. The join
-        is what preserves the push contract (a subscriber sees a warm tail
-        on its very first bar); the thread is what keeps the loop free.
+        Contract change (Task 13): the previous implementation dispatched
+        the parquet read to a worker thread but then *joined* it for up to
+        ``TAIL_LOAD_JOIN_SECONDS`` on the caller's thread — which, for the
+        websocket push path, is the event loop serving every other client
+        on ``/ws/stream``. A slow or wedged lake read therefore stalled the
+        whole loop for up to five seconds per (instrument, timeframe).
 
-        Concurrent callers for one key do not each start a read: the second
-        waits on the first's event, so opening the same series from two
-        connections at once costs one parquet read, not two.
+        Now the caller never waits:
 
-        A load that outlives ``TAIL_LOAD_JOIN_SECONDS`` is abandoned, not
-        cancelled: its result is still published if it lands, so the next
-        push is warm, and the thread exits on its own rather than being
-        killed mid-read. The caller gets an empty tail, which is exactly the
-        shape a datalake miss already degrades to.
+        - a tail that already covers *now* is returned (the warm hit);
+        - otherwise a single-flight reload is dispatched to a named worker
+          thread and the caller immediately gets the previous tail if one
+          is cached and within the staleness budget (*stale*), else an
+          empty tail. Both shapes already existed as the datalake-miss /
+          slow-load degradation (the old code returned an empty tail after
+          its join timed out), so consumers already handle them: the push
+          computes over the live bar alone, or over stale warmup plus the
+          live bar, and the next push is warm once the reload publishes.
+
+        Thread safety: the worker publishes by rebinding a whole ``Tail``
+        under ``_lock`` (``_publish``) and only then releases the
+        single-flight claim, so concurrent callers for one key share one
+        read and never observe a half-built tail. ``Tail.bars`` is never
+        mutated after publication.
         """
         existing = self.acquire(key, now)
         if existing is not None:
             return existing
+        stale = self._stale_tail(key)
         waiting = self._claim(key)
         if waiting is not None:
-            # Another caller is already reading this key; share its result.
-            waiting.wait(TAIL_LOAD_JOIN_SECONDS)
-            shared = self.acquire(key, now)
-            return shared if shared is not None else Tail(bars=[], through=now)
-        try:
-            done = threading.Event()
-            captured: list[Tail] = []
+            # Another caller is already reading this key; do not wait on it.
+            return stale if stale is not None else Tail(bars=[], through=now)
 
-            def _work() -> None:
+        def _work() -> None:
+            try:
                 tail = Tail(bars=_load_datalake_tail(key[0], key[1], now), through=now)
-                captured.append(tail)
                 self._publish(key, tail)
-                done.set()
+            finally:
+                self._finish(key)
 
-            worker = threading.Thread(
-                target=_work, name=f"tail-load:{key[0]}:{key[1]}", daemon=True
-            )
-            worker.start()
-            done.wait(TAIL_LOAD_JOIN_SECONDS)
-            return captured[0] if captured else Tail(bars=[], through=now)
-        finally:
-            self._finish(key)
+        worker = threading.Thread(
+            target=_work, name=f"tail-load:{key[0]}:{key[1]}", daemon=True
+        )
+        worker.start()
+        return stale if stale is not None else Tail(bars=[], through=now)
 
     # -- writes -----------------------------------------------------------
 

@@ -112,6 +112,21 @@ def _frame(i: int = 0, instrument="NSE:RELIANCE", timeframe="1m", closed=True) -
     )
 
 
+def _wait_for_tail(tails, key, at: int) -> None:
+    """Poll until the async tail load for *key* has published.
+
+    Task 13 made ``ensure_loaded`` non-blocking: the push path serves a
+    stale/empty tail and the worker publishes asynchronously. Tests that
+    assert on the *warm* equivalence therefore establish the warm tail
+    explicitly first (the cold first-push degradation is covered by the
+    slow-load test below and by ``test_t13_off_loop``).
+    """
+    deadline = time.monotonic() + 5.0
+    while tails.acquire(key, at) is None:
+        assert time.monotonic() < deadline, f"tail for {key} never published"
+        time.sleep(0.01)
+
+
 def _candles(n: int) -> list:
     """n real candles across two sessions, via the production shim."""
     bars = [_bar(i) for i in range(n)]
@@ -315,6 +330,9 @@ def test_tail_is_shared_across_two_connections(lake, monkeypatch):
     barrier.set()
     for t in threads:
         t.join(timeout=5.0)
+    # The load is async now (Task 13): poll for its publication instead of
+    # assuming the joining caller thread waited for it.
+    _wait_for_tail(tails, key, _frame(200).time)
 
     assert tails.stats()["loads"] == 1, (
         f"expected the process-level tail to be read once and shared, got "
@@ -353,6 +371,13 @@ def test_two_connections_push_identical_points(lake, monkeypatch):
     conn_b = IndicatorStreamRegistry(push=pushed_b.append, tail_cache=tails, series_cache=store)
     for reg in (conn_a, conn_b):
         reg.add("NSE:RELIANCE", "1m", ["sma", "ema", "rsi"], "bar-close")
+
+    # Establish the warm tail before the measured sequence (Task 13: the
+    # load is async, so a cold first push legitimately differs between the
+    # connection that triggered it and one that arrives after it lands).
+    _key = ("NSE:RELIANCE", "1m")
+    tails.ensure_loaded(_key, _frame(150).time)
+    _wait_for_tail(tails, _key, _frame(150).time)
 
     # Interleave the two connections across several bars, so each one's push
     # lands inside the other's compute.
@@ -513,6 +538,11 @@ def test_warm_window_pushes_exactly_what_a_full_rebuild_pushes(lake, monkeypatch
     )
     for ind_id in ids:
         reg.add(*key, [ind_id], "bar-close")
+
+    # Warm tail established before the measured pushes (Task 13 async load;
+    # see _wait_for_tail). The equivalence asserted below is unchanged.
+    tails.ensure_loaded(key, _frame(n).time)
+    _wait_for_tail(tails, key, _frame(n).time)
 
     failures: list[str] = []
     for i in range(n, n + 3):
