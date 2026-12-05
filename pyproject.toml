@@ -200,6 +200,7 @@ forbidden_modules = [
     "duck_analytics",
     "tradex_application",
     "tradex_gateway",
+    "tradex_http",
 ]
 
 [[tool.importlinter.contracts]]
