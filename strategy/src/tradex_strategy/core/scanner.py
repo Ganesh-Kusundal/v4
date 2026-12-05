@@ -520,7 +520,7 @@ class ScannerEngine:
             self._limiter.acquire()
         try:
             return self._market.history(instrument, timeframe, start, end)
-        except (SDKError, NotImplementedError):
+        except (SDKError, NotImplementedError, OSError):
             # ``NotImplementedError`` is not an ``SDKError``: the paper broker
             # raises ``PaperHistoryNotImplemented`` (C5d) rather than fabricate
             # an empty series, which is right for a caller that would
@@ -529,7 +529,9 @@ class ScannerEngine:
             # and an empty answer is a legitimate one, not a wrong window. So
             # the refusal is absorbed here and degrades that one symbol to an
             # empty series, which is the same contract the SDKError branch
-            # already had.
+            # already had. Raw ``OSError`` transport failures (a
+            # ``TimeoutError``/``ConnectionError`` from a POST history read)
+            # degrade the same way instead of crashing the whole scan.
             return HistoricalSeries(
                 instrument=instrument,
                 timeframe=Timeframe.D1,

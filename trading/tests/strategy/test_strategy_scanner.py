@@ -137,6 +137,41 @@ class TestScannerEngine:
         cond = Condition(name="close", operator=">", threshold=None)
         assert ScannerEngine._matches(cond, 5.0) is False
 
+    @pytest.mark.parametrize("transport_exc", [TimeoutError, ConnectionError])
+    def test_scanner_degrades_one_symbol_on_history_transport_failure(
+        self, transport_exc: type[Exception]
+    ) -> None:
+        """One symbol's transport timeout must not crash the whole scan.
+
+        Dhan history is a POST read, so after the uncertain-submission fix a
+        timeout/connection failure there surfaces raw (not ``SDKError``).
+        The failing symbol degrades to an empty series (and so fails its
+        conditions) while the other symbol still scans and matches.
+        """
+        candles = _series([100.0, 101.0, 102.0, 103.0, 104.0])
+
+        class _FlakyMarket:
+            def history(self, instrument, timeframe, start, end):
+                if instrument.symbol == "RELIANCE":
+                    raise transport_exc("transport failed after send")
+                return HistoricalSeries(
+                    instrument=instrument,
+                    timeframe=timeframe,
+                    candles=candles,
+                    start=start,
+                    end=end,
+                )
+
+        engine = ScannerEngine(market=_FlakyMarket())
+        cond = Condition(name="close", operator=">", threshold=100.0)
+        defn = ScannerDefinition(
+            universe=[_eq(), Equity.of("NSE", "TCS")],
+            conditions=[cond],
+        )
+        results = engine.run(defn)  # must not raise
+        assert [r.instrument.symbol for r in results] == ["TCS"]
+        assert "close" in results[0].matched_conditions
+
 
 # ---------------------------------------------------------------------------
 # F11 — Strategy protocol

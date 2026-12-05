@@ -122,10 +122,18 @@ class OrdersMixin(Protocol):
                 }
             ],
         }
-        if request.correlation_id is not None:
-            payload["tag"] = str(request.correlation_id.value)
-        body = self._request(
-            "POST", "/order/gtt/place", host="hft", json=payload)
+        correlation = (
+            str(request.correlation_id.value) if request.correlation_id is not None else None
+        )
+        if correlation is not None:
+            payload["tag"] = correlation
+        body = self._http.submit_mutation(
+            "POST",
+            self._url("/order/gtt/place", host="hft"),
+            operation="Upstox GTT order placement",
+            correlation_id=correlation,
+            json=payload,
+        )
         self._invalidate_after_write()
         return self._response_order_id(body, "Upstox")
 

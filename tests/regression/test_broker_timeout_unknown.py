@@ -50,18 +50,25 @@ lifecycle so the intermediate ``UNKNOWN`` is checked, not just the endpoint.
 
 from __future__ import annotations
 
+import sys
+import types
 from decimal import Decimal
 from typing import Any
 
 import pytest
+import tradex_runtime.live as live
+from tradex_brokers.common.client_shared import build_provider_client
 from tradex_brokers.common.provider_client import ProviderHttpClient
 from tradex_brokers.common.transport import HttpTransport
+from tradex_brokers.dhan.client import DhanApiClient
+from tradex_brokers.upstox.client import UpstoxApiClient
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType
 from tradex_domain.errors import OrderSubmissionUnknownError
 from tradex_domain.events import OrderPlaced, UnknownSubmission
 from tradex_domain.execution import OrderRequest
 from tradex_domain.instruments import Equity
-from tradex_domain.value_objects import CorrelationId, Price, Quantity
+from tradex_domain.value_objects import CorrelationId, InstrumentId, Price, Quantity
+from tradex_domain.wire import InstrumentRegistry
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fill_sources import BrokerFillSource
 from tradex_execution.sqlite_event_store import SQLiteEventStore
@@ -321,3 +328,161 @@ def test_a_definitive_broker_rejection_is_still_a_rejection(tmp_path) -> None:
         assert not [e for e in store.replay("*") if isinstance(e, UnknownSubmission)]
     finally:
         store.close()
+
+
+# ---------------------------------------------------------------------------
+# Production wiring: the real live.py fetches, not a bare TimeoutError fake
+# ---------------------------------------------------------------------------
+#
+# The tests above inject a pipeline that raises TimeoutError directly, which
+# bypasses the wrapping in ``tradex_runtime.live`` (the only production
+# boundary that turns a socket failure into a transport result). The tests
+# below drive the REAL ``_urllib_fetch`` / ``_curl_cffi_fetch`` functions --
+# only their lowest network primitive (``urlopen`` / the curl_cffi request
+# callable) is stubbed to time out after send -- through the real
+# ``build_provider_client`` composition (ResiliencePipeline +
+# RetryableHttpClient + ProviderHttpClient).
+
+
+def _counting_timeout_urlopen(monkeypatch: Any, attempts: list[str]) -> None:
+    def fake_urlopen(request: Any, timeout: float | None = None) -> Any:
+        attempts.append(str(getattr(request, "full_url", request)))
+        raise TimeoutError("read timed out after the request was sent")
+
+    monkeypatch.setattr(live, "urlopen", fake_urlopen)
+
+
+def _stub_curl_cffi_timeout(monkeypatch: Any, attempts: list[str]) -> None:
+    def fake_request(method: str, url: str, **kwargs: Any) -> Any:
+        attempts.append(url)
+        raise TimeoutError("operation timed out after the request was sent")
+
+    requests_module = types.ModuleType("curl_cffi.requests")
+    setattr(requests_module, "request", fake_request)
+    curl_module = types.ModuleType("curl_cffi")
+    setattr(curl_module, "requests", requests_module)
+    monkeypatch.setitem(sys.modules, "curl_cffi", curl_module)
+    monkeypatch.setitem(sys.modules, "curl_cffi.requests", requests_module)
+
+
+@pytest.mark.parametrize("fetch_kind", ["urllib", "curl_cffi"])
+def test_live_fetch_timeout_after_send_marks_submission_unknown(
+    monkeypatch: Any, fetch_kind: str
+) -> None:
+    """A timeout inside the real live fetch must stay uncertain downstream.
+
+    ``live._urllib_fetch`` / ``live._curl_cffi_fetch`` wrap their transport
+    primitive; if that wrapping erases the timeout type (e.g. into a bare
+    ``SDKError``), ``submit_mutation``'s ``except Exception: commit()`` frees
+    the correlation key and a retry places a second live order.
+    """
+    attempts: list[str] = []
+    if fetch_kind == "urllib":
+        _counting_timeout_urlopen(monkeypatch, attempts)
+        fetch = live._urllib_fetch()
+    else:
+        _stub_curl_cffi_timeout(monkeypatch, attempts)
+        fetch = live._curl_cffi_fetch()
+    http, _ws = build_provider_client(
+        fetch=fetch,
+        base_url="https://api.example.test",
+        auth_headers=lambda token: {},
+        provider="dhan",
+    )
+
+    with pytest.raises(OrderSubmissionUnknownError):
+        http.submit_mutation(
+            "POST",
+            "/orders",
+            operation="place_order",
+            correlation_id="live-c1",
+            json={"symbol": "RELIANCE"},
+        )
+
+    assert http._uncertain.is_unresolved("live-c1"), (
+        "the timed-out submission freed its correlation key instead of "
+        "marking it unresolved for reconciliation"
+    )
+    assert len(attempts) == 1, f"the POST crossed the wire {attempts!r}, expected once"
+
+    with pytest.raises(OrderSubmissionUnknownError):
+        http.submit_mutation(
+            "POST",
+            "/orders",
+            operation="place_order",
+            correlation_id="live-c1",
+            json={"symbol": "RELIANCE"},
+        )
+    assert len(attempts) == 1, (
+        "a second submit under the unresolved correlation reached the wire"
+    )
+
+
+def _registry(key: str) -> InstrumentRegistry:
+    registry = InstrumentRegistry()
+    iid = InstrumentId.equity("NSE", "RELIANCE")
+    registry.register(iid, {"key": key, "asset_class": "EQUITY"})
+    registry.add_alias(key, iid)
+    registry.add_alias("RELIANCE", iid)
+    return registry
+
+
+def _extension_request(correlation: str) -> OrderRequest:
+    return OrderRequest(
+        instrument=_INSTRUMENT,
+        side=OrderSide.BUY,
+        order_type=OrderType.LIMIT,
+        quantity=Quantity(Decimal("10")),
+        price=Price(Decimal("100")),
+        correlation_id=CorrelationId(correlation),
+        target_price=Price(Decimal("110")),
+        stop_loss_price=Price(Decimal("95")),
+        trigger_price=Price(Decimal("99")),
+    )
+
+
+def _dhan_timeout_client(monkeypatch: Any, attempts: list[str]) -> DhanApiClient:
+    _counting_timeout_urlopen(monkeypatch, attempts)
+    return DhanApiClient.from_fetch(
+        fetch=live._urllib_fetch(), registry=_registry("2885"), client_id="TEST123"
+    )
+
+
+def test_dhan_super_order_timeout_is_unknown_submission(monkeypatch: Any) -> None:
+    """A creating POST that bypasses submit_mutation cannot be uncertain-safe."""
+    attempts: list[str] = []
+    client = _dhan_timeout_client(monkeypatch, attempts)
+    with pytest.raises(OrderSubmissionUnknownError):
+        client.submit_super_order(_extension_request("super-corr-1"))
+    assert len(attempts) == 1
+
+
+def test_dhan_forever_order_timeout_is_unknown_submission(monkeypatch: Any) -> None:
+    attempts: list[str] = []
+    client = _dhan_timeout_client(monkeypatch, attempts)
+    with pytest.raises(OrderSubmissionUnknownError):
+        client.submit_forever_order(_extension_request("forever-corr-1"))
+    assert len(attempts) == 1
+
+
+def test_dhan_slice_order_timeout_is_unknown_submission(monkeypatch: Any) -> None:
+    attempts: list[str] = []
+    client = _dhan_timeout_client(monkeypatch, attempts)
+    with pytest.raises(OrderSubmissionUnknownError):
+        client.submit_slice_order(
+            _extension_request("slice-corr-1"), slices=3, interval=None
+        )
+    assert len(attempts) == 1
+
+
+def test_upstox_gtt_timeout_is_unknown_submission(monkeypatch: Any) -> None:
+    attempts: list[str] = []
+    _counting_timeout_urlopen(monkeypatch, attempts)
+    client = UpstoxApiClient.from_fetch(
+        fetch=live._urllib_fetch(),
+        registry=_registry("NSE_EQ|INE002A01018"),
+        access_token="test-token",
+    )
+    with pytest.raises(OrderSubmissionUnknownError):
+        client.submit_forever_order(_extension_request("gtt-corr-1"))
+    assert len(attempts) == 1

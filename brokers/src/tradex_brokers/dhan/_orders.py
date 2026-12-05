@@ -143,7 +143,16 @@ class OrdersMixin(Protocol):
                 else 0.0,
             }
         )
-        body = self._request("POST", "/super/orders", json=payload)
+        correlation = (
+            str(request.correlation_id.value) if request.correlation_id is not None else None
+        )
+        body = self._http.submit_mutation(
+            "POST",
+            self._url("/super/orders"),
+            operation="Dhan super order placement",
+            correlation_id=correlation,
+            json=payload,
+        )
         self._invalidate_after_write()
         return self._response_order_id(body, "Dhan")
 
@@ -208,8 +217,15 @@ class OrdersMixin(Protocol):
                 "price": float(price.value),
             }
         )
-        body = self._request(
-            "POST", "/forever/orders", json=payload
+        correlation = (
+            str(request.correlation_id.value) if request.correlation_id is not None else None
+        )
+        body = self._http.submit_mutation(
+            "POST",
+            self._url("/forever/orders"),
+            operation="Dhan forever order placement",
+            correlation_id=correlation,
+            json=payload,
         )
         self._invalidate_after_write()
         return self._response_order_id(body, "Dhan")
@@ -273,7 +289,16 @@ class OrdersMixin(Protocol):
             )
         payload = self._order_payload(request)
         payload["sliceCount"] = slices
-        body = self._request("POST", "/orders/slicing", json=payload)
+        correlation = (
+            str(request.correlation_id.value) if request.correlation_id is not None else None
+        )
+        body = self._http.submit_mutation(
+            "POST",
+            self._url("/orders/slicing"),
+            operation="Dhan slice order placement",
+            correlation_id=correlation,
+            json=payload,
+        )
         row = first_mapping(unwrap_data(body))
         raw_ids = row.get("orderIds", row.get("order_ids"))
         if isinstance(raw_ids, list):

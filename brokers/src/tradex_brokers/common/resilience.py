@@ -599,9 +599,9 @@ class RetryableHttpClient:
                 if isinstance(exc, urllib.error.HTTPError) and 400 <= exc.code < 500:
                     if exc.code not in (408, 429):
                         raise  # e.g. 401 Unauthorized, 403 Forbidden
-                # Injected transport: mutations never retry on exceptions either —
-                # a 5xx/timeout on a mutation raises so reconciliation resolves it.
-                if use_transport and not retryable(method):
+                # Mutations never retry on exceptions, on either branch — a
+                # 5xx/timeout on a mutation raises so reconciliation resolves it.
+                if not retryable(method):
                     raise
                 last_exc = exc
 
