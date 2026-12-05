@@ -64,6 +64,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN
+from tradex_domain.value_objects import validate_path_symbol
 
 if TYPE_CHECKING:  # pragma: no cover — import cycle avoidance only
     from tradex_observability.metrics import MetricsRegistry
@@ -476,6 +477,11 @@ class ParquetStorage:
             if col not in df.columns:
                 df[col] = None
         df = df[_BASE_COLUMNS + [c for c in df.columns if c not in _BASE_COLUMNS]].copy()
+        # Path-traversal guard: this frame never constructed an instrument,
+        # so the domain choke point never saw these symbols. Validate every
+        # distinct symbol before any partition path is built from it.
+        for symbol in df["symbol"].unique():
+            validate_path_symbol(symbol)
         df["timestamp"] = pd.to_datetime(df["timestamp"])
         # ponytail: strip tz — storage contract is tz-naive wall time
         if getattr(df["timestamp"].dt, "tz", None) is not None:
@@ -630,6 +636,16 @@ class ParquetStorage:
             expr = expr & term
         return expr
 
+    def _assert_inside_root(self, path: Path) -> Path:
+        """Return *path* if it resolves inside the ohlcv root, else raise.
+
+        Defense in depth behind ``validate_path_symbol``: also catches a
+        symlinked partition dir inside the lake that points outside it.
+        """
+        if not path.resolve().is_relative_to(self._ohlcv_root.resolve()):
+            raise ValueError(f"Partition path escapes datalake root: {path}")
+        return path
+
     def _resolve_partitions(
         self,
         symbols: list[str] | None,
@@ -640,8 +656,9 @@ class ParquetStorage:
         hive_paths: list[Path] = []
         if start_ts is not None and end_ts is not None:
             for sym in symbols or self._all_symbols():
+                validate_path_symbol(sym)
                 for period in pd.period_range(start=start_ts, end=end_ts, freq="M"):
-                    pdir = (
+                    pdir = self._assert_inside_root(
                         self._ohlcv_root
                         / f"symbol={sym}"
                         / f"year={period.year}"
@@ -651,7 +668,8 @@ class ParquetStorage:
                         hive_paths.append(pdir)
         elif symbols is not None:
             for sym in symbols:
-                sym_dir = self._ohlcv_root / f"symbol={sym}"
+                validate_path_symbol(sym)
+                sym_dir = self._assert_inside_root(self._ohlcv_root / f"symbol={sym}")
                 if sym_dir.exists():
                     hive_paths.extend(p for p in sym_dir.rglob("month=*") if p.is_dir())
         else:

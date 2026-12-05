@@ -9,13 +9,20 @@ from typing import Any
 
 from tradex_domain import Candle
 from tradex_domain.serialization import parse_timestamp
+from tradex_domain.value_objects import normalize_symbol, validate_path_symbol
 
 from tradex_market_data.paths import datalake_root
 
 
-def _safe_symbol(symbol: str) -> str:
-    """Sanitise a symbol for use as a filename component."""
-    return symbol.strip().upper().replace(":", "_").replace("/", "_")
+def _symbol_key(symbol: str) -> str:
+    """Canonical flat-store key for *symbol*: normalized, then validated.
+
+    Replaces ``_safe_symbol``'s silent ``/``/``:`` -> ``_`` rewriting — which
+    let the flat-file path accept names the directory path would happily
+    traverse with — with the one shared validator every symbol path now
+    goes through.
+    """
+    return validate_path_symbol(normalize_symbol(symbol, strip_provider_suffixes=False))
 
 
 def _parse_ts(value: str | datetime) -> datetime:
@@ -60,7 +67,8 @@ class DataCatalog:
             candle: Candle to write
         """
         # Create directory structure: root/exchange/symbol/timeframe/
-        symbol_dir = self._root / instrument.exchange / instrument.symbol / timeframe.value
+        symbol = validate_path_symbol(instrument.symbol)
+        symbol_dir = self._root / instrument.exchange / symbol / timeframe.value
         symbol_dir.mkdir(parents=True, exist_ok=True)
 
         # Write candle as JSON
@@ -95,7 +103,8 @@ class DataCatalog:
 
         from tradex_domain import OHLC, Price, Quantity
 
-        symbol_dir = self._root / instrument.exchange / instrument.symbol / timeframe.value
+        symbol = validate_path_symbol(instrument.symbol)
+        symbol_dir = self._root / instrument.exchange / symbol / timeframe.value
 
         if not symbol_dir.exists():
             return []
@@ -149,7 +158,7 @@ class DataCatalog:
 
     def _path(self, symbol: str) -> Path:
         """Return the JSONL path for a flat symbol store."""
-        return self._root / f"{_safe_symbol(symbol)}.jsonl"
+        return self._root / f"{_symbol_key(symbol)}.jsonl"
 
     def write_bars(self, symbol: str, bars: list[dict[str, Any]]) -> None:
         """Upsert bars by ISO timestamp; sorted, single-file rewrite."""
@@ -224,7 +233,7 @@ class DataCatalog:
         reconstruct past universes without survivorship bias.
         """
         ledger = self._load_delisted()
-        ledger[_safe_symbol(symbol)] = {
+        ledger[_symbol_key(symbol)] = {
             "delisted_on": delisted_on,
             "reason": reason,
         }
@@ -232,7 +241,7 @@ class DataCatalog:
 
     def is_delisted(self, symbol: str) -> bool:
         """Return True if the symbol has been marked as delisted."""
-        return _safe_symbol(symbol) in self._load_delisted()
+        return _symbol_key(symbol) in self._load_delisted()
 
     def delisted_instruments(self) -> dict[str, dict[str, str]]:
         """Return the full delisting ledger {symbol: {delisted_on, reason}}."""

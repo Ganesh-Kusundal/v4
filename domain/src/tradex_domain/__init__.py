@@ -112,6 +112,7 @@ from tradex_domain.value_objects import (
     OrderId,
     Price,
     Quantity,
+    validate_path_symbol,
 )
 from tradex_domain.wire import (
     InstrumentRegistry,
@@ -198,6 +199,7 @@ __all__ = [
     "OrderId",
     "Price",
     "Quantity",
+    "validate_path_symbol",
     # capabilities + protocols
     "BrokerAdapter",
     "BrokerCapabilities",

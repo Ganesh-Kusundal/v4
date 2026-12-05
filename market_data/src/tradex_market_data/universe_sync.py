@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 from tradex_domain.instruments import Equity
 from tradex_domain.universe import load_universe
+from tradex_domain.value_objects import validate_path_symbol
 
 log = logging.getLogger(__name__)
 
@@ -168,6 +169,11 @@ class UniverseSyncManager:
 
     def _archive_symbol(self, symbol: str) -> None:
         """Move symbol directory to data/archived/symbol={SYM}/."""
+        try:
+            validate_path_symbol(symbol)
+        except ValueError as exc:
+            log.warning("Refusing to archive invalid symbol %r: %s", symbol, exc)
+            return
         old_dir = self._datalake_root / "ohlcv" / f"symbol={symbol}"
         archive_dir = self._datalake_root / "archived" / f"symbol={symbol}"
 
@@ -284,6 +290,20 @@ class UniverseSyncManager:
         isin: str,
     ) -> MigrationResult:
         """Rename lake directory, update parquet symbol column, log the rename."""
+        # Validate BEFORE building any path: below this point sit
+        # copytree(old_dir, new_dir) and shutil.rmtree(old_dir), so a
+        # traversal name must be refused before either path exists —
+        # including the rollback rmtree in the except block.
+        try:
+            validate_path_symbol(old_symbol)
+            validate_path_symbol(new_symbol)
+        except ValueError as exc:
+            log.error(
+                "Refusing lake migration with invalid symbol (%s → %s): %s",
+                old_symbol, new_symbol, exc,
+            )
+            return MigrationResult(success=False, error=str(exc))
+
         old_dir = self._datalake_root / "ohlcv" / f"symbol={old_symbol}"
         new_dir = self._datalake_root / "ohlcv" / f"symbol={new_symbol}"
 

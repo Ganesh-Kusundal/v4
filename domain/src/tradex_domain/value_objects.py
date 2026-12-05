@@ -38,6 +38,40 @@ def normalize_symbol(value: str, *, strip_provider_suffixes: bool = True) -> str
     return symbol
 
 
+def validate_path_symbol(value: str) -> str:
+    """Reject a symbol that is unsafe to interpolate into a filesystem path.
+
+    The one validator every symbol-derived path goes through (Hive
+    partitions in ``ParquetStorage``, catalog directories, lake migration
+    in ``universe_sync``), enforced at the choke point in
+    ``InstrumentId.__post_init__`` so no construction path can mint a
+    traversal underlying. Rejects non-strings, NUL, both path separators
+    (``/`` and ``\\``), empty-after-normalize, and the pure ``.``/``..``
+    path segments.
+
+    Everything else passes unchanged — including legitimate NSE
+    characters such as ``&`` (``M&M``) and ``-`` (``BAJAJ-AUTO``), a dot
+    *inside* a segment (``BRK.B``), and spaces (``NIFTY 50``). This is
+    traversal defense, not a charset allowlist, so exchange-issued
+    tickers outside the universe CSVs keep working.
+
+    Returns *value* unchanged: callers keep their existing
+    canonicalization (``InstrumentId``/``Instrument`` normalize first).
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid symbol: {value!r}")
+    if "\x00" in value:
+        raise ValueError(f"Invalid symbol containing NUL: {value!r}")
+    if "/" in value or "\\" in value:
+        raise ValueError(f"Invalid symbol containing path separator: {value!r}")
+    normalized = value.strip().upper()
+    if not normalized:
+        raise ValueError("Invalid symbol: empty after normalization")
+    if normalized in {".", ".."}:
+        raise ValueError(f"Invalid symbol: {value!r}")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class InstrumentId:
     exchange: str
@@ -58,11 +92,11 @@ class InstrumentId:
         if exchange not in valid:
             raise ValueError(f"Invalid exchange: {self.exchange!r}")
         object.__setattr__(self, "exchange", exchange)
-        object.__setattr__(
-            self,
-            "underlying",
-            normalize_symbol(self.underlying, strip_provider_suffixes=False),
+        normalized_underlying = normalize_symbol(
+            self.underlying, strip_provider_suffixes=False
         )
+        validate_path_symbol(normalized_underlying)
+        object.__setattr__(self, "underlying", normalized_underlying)
         if self.strike is not None and not isinstance(self.strike, Decimal):
             object.__setattr__(self, "strike", Decimal(str(self.strike)))
         if self.right is not None:
@@ -452,4 +486,5 @@ __all__ = [
     "OrderId",
     "Price",
     "Quantity",
+    "validate_path_symbol",
 ]

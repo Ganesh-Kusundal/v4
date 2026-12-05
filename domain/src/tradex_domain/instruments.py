@@ -12,7 +12,12 @@ from decimal import Decimal
 
 from tradex_domain.enums import AssetClass, ExchangeId
 from tradex_domain.serialization import Serializable
-from tradex_domain.value_objects import InstrumentId, Price, normalize_symbol
+from tradex_domain.value_objects import (
+    InstrumentId,
+    Price,
+    normalize_symbol,
+    validate_path_symbol,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +47,11 @@ class Instrument(Serializable):
     meta: InstrumentMeta = field(default_factory=InstrumentMeta)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "symbol", normalize_symbol(self.symbol))
+        # ``instrument.symbol`` is used raw as a path component downstream
+        # (catalog directories), so it gets the same traversal validation
+        # as ``InstrumentId.underlying`` — ``Equity.of`` alone is not the
+        # only construction path.
+        object.__setattr__(self, "symbol", validate_path_symbol(normalize_symbol(self.symbol)))
 
     @property
     def underlying(self) -> str:
