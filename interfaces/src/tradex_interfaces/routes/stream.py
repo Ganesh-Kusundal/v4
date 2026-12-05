@@ -83,6 +83,142 @@ FEED_STATUS_POLL_SECONDS = 2.0
 _REPLAY_GUARD_LOCK = threading.Lock()
 
 
+# ---------------------------------------------------------------------------
+# Module-level helpers extracted from the ws_stream closure (T19b): pure
+# builders/loader with no per-connection state. The replay loader takes
+# its one closure capture (session metrics) explicitly.
+# ---------------------------------------------------------------------------
+
+
+def _seed_number(raw: Any, name: str, *, default: float | None = None) -> float:
+    if raw is None and default is not None:
+        raw = default
+    if isinstance(raw, bool):
+        raise ValueError(f"{name} must be a number")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be finite")
+    return value
+
+
+def _seed_frame(
+    raw: Any,
+    *,
+    iid: str,
+    interval: str,
+    provisional: bool,
+    closed: bool,
+) -> Any:
+    from tradex_runtime.bar_aggregator import BarFrame
+
+    if not isinstance(raw, dict):
+        raise ValueError("bar seed must be an object")
+    time_value = _seed_number(raw.get("time"), "time")
+    if time_value < 0 or not time_value.is_integer():
+        raise ValueError("time must be a non-negative integer")
+    return BarFrame(
+        instrument=iid,
+        timeframe=interval,
+        time=int(time_value),
+        open=_seed_number(raw.get("open"), "open"),
+        high=_seed_number(raw.get("high"), "high"),
+        low=_seed_number(raw.get("low"), "low"),
+        close=_seed_number(raw.get("close"), "close"),
+        volume=_seed_number(raw.get("volume"), "volume", default=0.0),
+        closed=closed,
+        source="live",
+        provisional=provisional,
+    )
+
+
+def _parse_bar_seed(
+    item: dict[str, Any],
+    *,
+    iid: str,
+    interval: str,
+) -> tuple[Any | None, Any | None, bool]:
+    has_provisional = "provisional" in item
+    provisional = item.get("provisional", True)
+    if not isinstance(provisional, bool):
+        raise ValueError("provisional must be a boolean")
+    raw_seed = item.get("seed")
+    if raw_seed is None:
+        raw_seed = {}
+    if not isinstance(raw_seed, dict):
+        raise ValueError("seed must be an object")
+    last_closed = raw_seed.get("lastClosed")
+    current_bucket = raw_seed.get("currentBucket")
+    if not has_provisional:
+        provisional = current_bucket is None
+    last_frame = (
+        _seed_frame(
+            last_closed,
+            iid=iid,
+            interval=interval,
+            provisional=False,
+            closed=True,
+        )
+        if last_closed is not None
+        else None
+    )
+    current_frame = (
+        _seed_frame(
+            current_bucket,
+            iid=iid,
+            interval=interval,
+            provisional=provisional,
+            closed=False,
+        )
+        if current_bucket is not None
+        else None
+    )
+    return last_frame, current_frame, provisional
+
+
+def _load_replay_candles(
+    params: ReplayStartParams, *, metrics: Any = None
+) -> tuple[Any, ...]:
+    """Resolve the replay dataset via the shared MarketWindowLoader.
+
+    Same resolution path as chart history/backtest, so a window that
+    one path sees the other path sees — the data gate's whole point.
+
+    The store is constructed here (not inside the loader's default)
+    so a test that monkeypatches ``ParquetStorage`` still reaches the
+    fake: ``ParquetMarketProvider`` binds the class at import time.
+    """
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_market_data.market_provider import ParquetMarketProvider
+    from tradex_market_data.parquet_storage import ParquetStorage
+    from tradex_market_data.paths import DATALAKE_ROOT
+    from tradex_market_data.window_loader import MarketSource, MarketWindowLoader
+
+    exchange, symbol = params.instrument.split(":", 1)
+    equity = Equity.of(exchange, symbol)
+    store = ParquetStorage(DATALAKE_ROOT, metrics=metrics)
+    loader = MarketWindowLoader(
+        provider=ParquetMarketProvider(store=store),
+    )
+    window = loader.load_replay_m1(
+        equity,
+        minutes=params.minutes,
+        start_time=params.start_time,
+    )
+    if window.source is MarketSource.NONE or not window.candles:
+        raise ValueError(
+            f"no datalake history in last {params.minutes}m for {symbol}"
+            if params.start_time is None
+            else f"no datalake history for {symbol}"
+        )
+    if any(candle.timeframe != Timeframe.M1 for candle in window.candles):
+        raise ValueError("replay dataset must contain M1 candles")
+    return window.candles
+
+
 async def ws_stream(
     app: Any,
     ws: WebSocket,
@@ -764,91 +900,6 @@ async def ws_stream(
                 provisional=provisional,
             )
 
-        def _seed_number(raw: Any, name: str, *, default: float | None = None) -> float:
-            if raw is None and default is not None:
-                raw = default
-            if isinstance(raw, bool):
-                raise ValueError(f"{name} must be a number")
-            try:
-                value = float(raw)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"{name} must be a number") from exc
-            if not math.isfinite(value):
-                raise ValueError(f"{name} must be finite")
-            return value
-
-        def _seed_frame(
-            raw: Any,
-            *,
-            iid: str,
-            interval: str,
-            provisional: bool,
-            closed: bool,
-        ) -> Any:
-            from tradex_runtime.bar_aggregator import BarFrame
-
-            if not isinstance(raw, dict):
-                raise ValueError("bar seed must be an object")
-            time_value = _seed_number(raw.get("time"), "time")
-            if time_value < 0 or not time_value.is_integer():
-                raise ValueError("time must be a non-negative integer")
-            return BarFrame(
-                instrument=iid,
-                timeframe=interval,
-                time=int(time_value),
-                open=_seed_number(raw.get("open"), "open"),
-                high=_seed_number(raw.get("high"), "high"),
-                low=_seed_number(raw.get("low"), "low"),
-                close=_seed_number(raw.get("close"), "close"),
-                volume=_seed_number(raw.get("volume"), "volume", default=0.0),
-                closed=closed,
-                source="live",
-                provisional=provisional,
-            )
-
-        def _parse_bar_seed(
-            item: dict[str, Any],
-            *,
-            iid: str,
-            interval: str,
-        ) -> tuple[Any | None, Any | None, bool]:
-            has_provisional = "provisional" in item
-            provisional = item.get("provisional", True)
-            if not isinstance(provisional, bool):
-                raise ValueError("provisional must be a boolean")
-            raw_seed = item.get("seed")
-            if raw_seed is None:
-                raw_seed = {}
-            if not isinstance(raw_seed, dict):
-                raise ValueError("seed must be an object")
-            last_closed = raw_seed.get("lastClosed")
-            current_bucket = raw_seed.get("currentBucket")
-            if not has_provisional:
-                provisional = current_bucket is None
-            last_frame = (
-                _seed_frame(
-                    last_closed,
-                    iid=iid,
-                    interval=interval,
-                    provisional=False,
-                    closed=True,
-                )
-                if last_closed is not None
-                else None
-            )
-            current_frame = (
-                _seed_frame(
-                    current_bucket,
-                    iid=iid,
-                    interval=interval,
-                    provisional=provisional,
-                    closed=False,
-                )
-                if current_bucket is not None
-                else None
-            )
-            return last_frame, current_frame, provisional
-
         def _on_bar_quote(quote: Quote) -> None:
             """Route a quote into any matching per-connection aggregator."""
             iid = str(quote.instrument.instrument_id)
@@ -1046,44 +1097,6 @@ async def ws_stream(
                 run_id=run_id,
             )
 
-        def _load_replay_candles(params: ReplayStartParams) -> tuple[Any, ...]:
-            """Resolve the replay dataset via the shared MarketWindowLoader.
-
-            Same resolution path as chart history/backtest, so a window that
-            one path sees the other path sees — the data gate's whole point.
-
-            The store is constructed here (not inside the loader's default)
-            so a test that monkeypatches ``ParquetStorage`` still reaches the
-            fake: ``ParquetMarketProvider`` binds the class at import time.
-            """
-            from tradex_domain.enums import Timeframe
-            from tradex_domain.instruments import Equity
-            from tradex_market_data.market_provider import ParquetMarketProvider
-            from tradex_market_data.parquet_storage import ParquetStorage
-            from tradex_market_data.paths import DATALAKE_ROOT
-            from tradex_market_data.window_loader import MarketSource, MarketWindowLoader
-
-            exchange, symbol = params.instrument.split(":", 1)
-            equity = Equity.of(exchange, symbol)
-            store = ParquetStorage(DATALAKE_ROOT, metrics=getattr(session, "metrics", None))
-            loader = MarketWindowLoader(
-                provider=ParquetMarketProvider(store=store),
-            )
-            window = loader.load_replay_m1(
-                equity,
-                minutes=params.minutes,
-                start_time=params.start_time,
-            )
-            if window.source is MarketSource.NONE or not window.candles:
-                raise ValueError(
-                    f"no datalake history in last {params.minutes}m for {symbol}"
-                    if params.start_time is None
-                    else f"no datalake history for {symbol}"
-                )
-            if any(candle.timeframe != Timeframe.M1 for candle in window.candles):
-                raise ValueError("replay dataset must contain M1 candles")
-            return window.candles
-
         async def _replay_start(
             req: WSReplayStartRequest, dataset: tuple[Any, ...] | None = None
         ) -> None:
@@ -1253,7 +1266,9 @@ async def ws_stream(
             emit_bar=_send_replay_bar,
             emit_barrier=_replay_barrier,
             await_ticks_idle=_await_ticks_idle,
-            load_candles=_load_replay_candles,
+            load_candles=lambda params: _load_replay_candles(
+                params, metrics=getattr(session, "metrics", None)
+            ),
             on_bar_frame=lambda frame: indicator_registry.handle_bar_frame(frame),
             guard=replay_guard,
             purge_run_frames=_drop_replay_frames,
