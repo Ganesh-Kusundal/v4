@@ -147,3 +147,29 @@ def test_data_only_boot_refuses_live_orders(tmp_path) -> None:
             broker=_FakeBroker(),
             data_only=True,
         )
+
+
+def test_data_only_session_state_is_str_enum_aligned(tmp_path) -> None:
+    """DataOnlySession.state carries the SessionState StrEnum shape.
+
+    ``SessionState`` (session_impl) is a ``StrEnum``: trading code compares
+    ``session.state == SessionState.READY``. The data-only session must
+    answer the same comparisons without importing session_impl (that would
+    drag execution/strategy into the severed gateway graph), so its state
+    is a local StrEnum with identical values.
+    """
+    from enum import StrEnum
+
+    from tradex_runtime.session_impl import SessionState
+
+    session = boot(_live_config(tmp_path), broker=_FakeBroker(), data_only=True)
+    try:
+        assert isinstance(session.state, StrEnum), (
+            f"state must be a StrEnum like SessionState's, got {type(session.state)!r}"
+        )
+        assert session.state == SessionState.READY
+        assert session.state == "READY"
+    finally:
+        session.stop()
+    assert session.state == SessionState.STOPPED
+    assert session.state == "STOPPED"

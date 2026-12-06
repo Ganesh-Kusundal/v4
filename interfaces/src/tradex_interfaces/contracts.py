@@ -556,53 +556,6 @@ class WSReplaySpeedRequest(_Strict):
     speed: float
 
 
-# ---------------------------------------------------------------------------
-# WebSocket stream response/frame DTOs (spec 0003 tranche 2)
-#
-# Models for every frame type the /ws/stream endpoint emits to clients.
-# These complement the request models above and complete the bidirectional
-# wire contract. The stream handler builds frames by constructing these
-# models rather than ad hoc dicts, so field renames are type errors in
-# Python instead of silent wire changes.
-# ---------------------------------------------------------------------------
-
-
-class WSSubscribeOrdersRequest(_Strict):
-    """Client -> server: opt into broker order updates."""
-
-    type: str = "subscribe_orders"
-
-
-class WSUnsubscribeOrdersRequest(_Strict):
-    """Client -> server: stop receiving broker order updates."""
-
-    type: str = "unsubscribe_orders"
-
-
-class WSReplayPauseRequest(_Strict):
-    """Client -> server: pause a running replay."""
-
-    type: str = "replay-pause"
-
-
-class WSReplayResumeRequest(_Strict):
-    """Client -> server: resume a paused replay."""
-
-    type: str = "replay-resume"
-
-
-class WSReplayStepRequest(_Strict):
-    """Client -> server: step one bar in replay."""
-
-    type: str = "replay-step"
-
-
-class WSReplayStopRequest(_Strict):
-    """Client -> server: stop a replay run."""
-
-    type: str = "replay-stop"
-
-
 __all__ = [
     "MAX_SERIES_BARS",
     "MAX_SUBSCRIBE_BARS",
@@ -645,18 +598,12 @@ __all__ = [
     "SymbolsResponse",
     "WSIndicatorSubRequest",
     "WSIndicatorUnsubRequest",
-    "WSReplayPauseRequest",
-    "WSReplayResumeRequest",
     "WSReplaySeekRequest",
     "WSReplaySpeedRequest",
     "WSReplayStartRequest",
-    "WSReplayStepRequest",
-    "WSReplayStopRequest",
     "WSSubscribeBarsRequest",
-    "WSSubscribeOrdersRequest",
     "WSSubscribeRequest",
     "WSUnsubscribeBarsRequest",
-    "WSUnsubscribeOrdersRequest",
     "WSUnsubscribeRequest",
     "WorkspaceDetail",
     "WorkspacePutResponse",

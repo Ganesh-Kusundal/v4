@@ -416,3 +416,91 @@ def test_a_failing_rollback_does_not_mask_the_boot_error(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match="simulated session.start failure"):
         startup_mod.boot(AppConfig(risk=permissive_risk(), mode="paper"))
+
+
+def test_durability_ctor_failure_closes_earlier_handles(
+    monkeypatch, tmp_path,
+) -> None:
+    """Fix round 1: durability handles registered PER-CONSTRUCTION.
+
+    _compose_durability constructs guard -> event store -> baseline ->
+    report store. If a later constructor raises, handles from earlier
+    constructions must already be in the sink AND closed exactly once by
+    boot's rollback. Pre-fix registration ran only after all four
+    constructions (and the composer call sat outside both rollback try
+    blocks), so a report-store ctor failure leaked the guard, event-store
+    and baseline SQLite connections.
+    """
+    guard = _RecordingHandle()
+    event_store = _RecordingHandle()
+    baseline = _RecordingHandle()
+    monkeypatch.setattr(
+        "tradex_execution.sqlite_store.SQLiteIdempotencyGuard",
+        lambda path: guard,
+    )
+    monkeypatch.setattr(
+        "tradex_execution.sqlite_event_store.SQLiteEventStore",
+        lambda path: event_store,
+    )
+    monkeypatch.setattr(
+        "tradex_execution.risk_baseline_store.SQLiteRiskBaselineStore",
+        lambda path: baseline,
+    )
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated report-store ctor failure")
+
+    monkeypatch.setattr(
+        "tradex_execution.validation_report_store.ValidationReportStore",
+        _boom,
+    )
+    cfg = AppConfig(
+        risk=permissive_risk(),
+        mode="paper",
+        persistence=PersistenceConfig(path=str(tmp_path / "orders.db")),
+    )
+    with pytest.raises(RuntimeError, match="report-store ctor failure"):
+        startup_mod.boot(cfg)
+
+    assert guard.closes == 1, "guard built before the failure must close once"
+    assert event_store.closes == 1
+    assert baseline.closes == 1
+
+
+def test_durability_baseline_ctor_failure_closes_guard_and_event_store(
+    monkeypatch, tmp_path,
+) -> None:
+    """Fix round 1 (middle-construction failure): baseline ctor raises.
+
+    Guard + event store were already constructed; per-construction
+    registration must have them in the sink and boot's rollback closes
+    each exactly once.
+    """
+    guard = _RecordingHandle()
+    event_store = _RecordingHandle()
+    monkeypatch.setattr(
+        "tradex_execution.sqlite_store.SQLiteIdempotencyGuard",
+        lambda path: guard,
+    )
+    monkeypatch.setattr(
+        "tradex_execution.sqlite_event_store.SQLiteEventStore",
+        lambda path: event_store,
+    )
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated baseline-store ctor failure")
+
+    monkeypatch.setattr(
+        "tradex_execution.risk_baseline_store.SQLiteRiskBaselineStore",
+        _boom,
+    )
+    cfg = AppConfig(
+        risk=permissive_risk(),
+        mode="paper",
+        persistence=PersistenceConfig(path=str(tmp_path / "orders.db")),
+    )
+    with pytest.raises(RuntimeError, match="baseline-store ctor failure"):
+        startup_mod.boot(cfg)
+
+    assert guard.closes == 1, "guard built before the failure must close once"
+    assert event_store.closes == 1

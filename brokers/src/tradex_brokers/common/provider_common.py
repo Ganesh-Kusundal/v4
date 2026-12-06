@@ -62,14 +62,6 @@ def is_token_rejection_response(status: int, body: object) -> bool:
     return status == 400 and _has_token_rejection_marker(str(body))
 
 
-def is_token_rejection_error(exc: Exception) -> bool:
-    """True when an adapter exception signals the broker rejected the token."""
-    lowered = str(exc).lower()
-    if any(phrase in lowered for phrase in ("http 401", "http 403", "http 400")):
-        return True
-    return _has_token_rejection_marker(lowered)
-
-
 def require_success(response: dict) -> dict:
     """Validate that a broker API response indicates success.
 
@@ -184,7 +176,6 @@ __all__ = [
     "first_mapping",
     "future_chain_from_master",
     "instrument_from_id",
-    "is_token_rejection_error",
     "is_token_rejection_response",
     "option_chain_from_master",
     "parse_date",

@@ -328,15 +328,12 @@ def main(argv: list[str] | None = None) -> int:
     # a literal AppConfig here cannot carry one (AC-10 refuses to boot without
     # a complete risk policy, which made every `tradex` command unusable).
     #
-    # The reconciliation monitor is built here, not in cmd_serve, because this
-    # is the session ``tradex serve`` reuses in paper mode: cmd_serve skips its
-    # own boot for a bound runtime, so a monitor built only there would never
-    # exist for a paper server. quote/order are one-shot commands and pass no
-    # factory — a daemon thread that outlives a single CLI call is not useful.
-    session = boot(
-        from_env(),
-        reconciliation_monitor_factory=build_reconciliation_monitor,
-    )
+    # The reconciliation monitor is built by boot() itself (T19b: the seam
+    # builder lives in tradex_runtime now), which matters here because this
+    # is the session ``tradex serve`` reuses in paper mode: cmd_serve skips
+    # its own boot for a bound runtime, so a monitor built only there would
+    # never exist for a paper server.
+    session = boot(from_env())
     runtime = types.SimpleNamespace(
         session=session,
         config=types.SimpleNamespace(environment=session.mode.upper()),
@@ -429,39 +426,6 @@ def cmd_orders(args: Any) -> int:
         session.stop()
 
 
-def build_reconciliation_monitor(broker, cache, engine, metrics):
-    """Build the reconciliation daemon for a live session.
-
-    The single composition helper for lane 5e. The two halves of the daemon sit
-    on opposite sides of the package boundary: ``build_reconciliation_monitor_seams``
-    is in ``tradex_interfaces`` (it binds the adoption policy to the OMS book)
-    and ``ReconciliationMonitor`` is in ``tradex_runtime``, which may not import
-    ``tradex_interfaces`` (see ``tests/test_import_boundaries.py``). This module
-    is the composition root that can see both.
-
-    Callers pass this as ``reconciliation_monitor_factory`` to ``boot()``, which
-    invokes it *before* ``session.start()`` — a monitor assigned post-hoc would
-    be constructed and never started, because ``boot()`` starts the session
-    before it returns.
-    """
-    from tradex_runtime.reconciliation_monitor import (
-        ReconciliationMonitor,
-    )
-
-    from tradex_interfaces.safety import (
-        build_reconciliation_monitor_seams,
-    )
-
-    seams = build_reconciliation_monitor_seams(
-        broker=broker, cache=cache, engine=engine,
-    )
-    return ReconciliationMonitor(
-        reconcile=seams.reconcile,
-        adopt=seams.adopt,
-        metrics=metrics,
-    )
-
-
 def cmd_serve(args: Any, runtime: Any = None) -> int:
     """Start the TradeX HTTP API (FastAPI + uvicorn) against a booted session.
 
@@ -518,19 +482,13 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
             from tradex_config.env import from_env, serve_config
 
             config = serve_config(from_env(), broker_id=broker_id, mode=mode)
-            # Build the reconciliation daemon from inside the boot, not after
-            # it: boot() calls session.start() before it returns, so a monitor
-            # assigned post-hoc would never be started. Passing a factory lets
-            # boot() construct it and hand it to the session, which then owns
-            # the lifecycle (start in start(), stop in stop() before the broker
-            # is torn down). See build_reconciliation_monitor for why the
-            # factory is defined here rather than in tradex_runtime.
+            # boot() builds and starts the reconciliation daemon itself
+            # (T19b) and hands it to the session, which owns its lifecycle.
             session = boot(
                 config,
                 wire_strategies=(
                     bool(config.execution.strategy_ids) if mode == "live" else False
                 ),
-                reconciliation_monitor_factory=build_reconciliation_monitor,
             )
         assert session is not None
         start_fastapi_server(

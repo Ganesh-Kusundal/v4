@@ -10,10 +10,11 @@ operator asked the safety route for it.
 
 These tests pin the attachment. Each one fails when the wiring is removed.
 
-The monitor is injected rather than built in ``boot()`` for the same reason
-``validation_report_store`` is: the seam builder
-``build_reconciliation_monitor_seams`` lives in ``tradex_interfaces``, which
-``tradex_runtime`` may not import (``tests/test_import_boundaries.py``).
+The monitor is built by ``boot()`` itself (T19b): the seam builder
+``build_reconciliation_monitor_seams`` lives in
+``tradex_runtime.reconciliation_monitor`` beside the timer, so no
+``tradex_interfaces`` import is needed. An injected monitor or factory
+still wins (pinned below).
 """
 
 from __future__ import annotations
@@ -208,14 +209,14 @@ def test_start_starts_the_monitor_and_stop_stops_it():
 # ---------------------------------------------------------------------------
 
 
-def test_build_reconciliation_monitor_is_importable_from_the_cli_root():
-    """The helper is the single composition point for the two package halves.
+def test_build_reconciliation_monitor_is_importable_from_the_runtime_monitor():
+    """The helper is the composition point boot() defaults to (T19b).
 
     A test that imported only ReconciliationMonitor would not pin the thing
-    that actually breaks: the seam builder and the monitor have to be joined by
-    a module that can see both, and this is that module.
+    that actually breaks: the seam builder and the monitor have to be joined
+    by the module boot() calls, and this is that module.
     """
-    from tradex_interfaces.cli import build_reconciliation_monitor
+    from tradex_runtime.reconciliation_monitor import build_reconciliation_monitor
 
     assert callable(build_reconciliation_monitor)
 
@@ -229,7 +230,7 @@ def test_main_boot_path_runs_the_monitor():
     that is to intercept boot and inspect the kwargs — the same style as
     test_cli_serve, which asserts boot is called at all.
     """
-    from tradex_interfaces.cli import build_reconciliation_monitor, main
+    from tradex_interfaces.cli import main
 
     # from_env is the only route that can carry a complete risk policy (AC-10
     # refuses to boot without one), so the test supplies the limits the way an
@@ -265,10 +266,10 @@ def test_main_boot_path_runs_the_monitor():
         except SystemExit:
             pass
 
-    assert (
-        captured.get("kwargs", {}).get("reconciliation_monitor_factory")
-        is build_reconciliation_monitor
-    ), "main() must pass the factory so the reused paper session carries a monitor"
+    assert captured.get("kwargs", {}).get("reconciliation_monitor_factory") is None, (
+        "main() must not pass a factory: boot() builds the monitor itself "
+        "(T19b), so the reused paper session carries one by default"
+    )
 
     # The session main() built is real and carried a running monitor at READY.
     # This is the object cmd_serve reuses in paper mode, so if the monitor was

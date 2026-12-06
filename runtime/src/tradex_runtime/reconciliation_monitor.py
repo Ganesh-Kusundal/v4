@@ -30,20 +30,20 @@ friends, surfaced through :mod:`tradex_interfaces.safety`):
   mid-flight is skipped, because the venue's snapshot cannot yet have seen the
   fill and adopting would undo it — silently, while logging a "correction".
 
-Why the safety surface owns the seam and this module owns the timer
--------------------------------------------------------------------
+Why this module owns both the seam and the timer (T19b)
+--------------------------------------------------------
 ``tradex_runtime`` may not import ``tradex_interfaces`` (``tests/test_import_boundaries.py``
-pins it), and the direction is the right one: ``interfaces`` is the layer that
-sees the execution book *and* the analytics promotion bar, so the join belongs
-there, not here. Since REF-12/REF-13 the adoption logic itself — the read, the
-plan, the refusal, the write — lives in :mod:`tradex_execution.reconciliation`
-and is exposed as
+pins it), so the seam builder — which needs only
+:mod:`tradex_execution.reconciliation` and the standard library — lives here
+beside the timer rather than in ``tradex_interfaces.safety`` (which re-exports
+it for its existing import surface). Since REF-12/REF-13 the adoption logic
+itself — the read, the plan, the refusal, the write — lives in
+:mod:`tradex_execution.reconciliation` and is exposed as
 :meth:`tradex_execution.engine.ExecutionEngine.adopt_venue_positions`; the
-seam builder (:func:`tradex_interfaces.safety.build_reconciliation_monitor_seams`)
-hands this module callables that prefer that engine entry. Nothing is
-duplicated: the same adoption path the monitor calls is the one the HTTP
-surface calls for a dry-run, so a "what would change" shown to an operator and
-a change written by the timer cannot disagree.
+seam builder hands this module callables that prefer that engine entry.
+Nothing is duplicated: the same adoption path the monitor calls is the one
+the HTTP surface calls for a dry-run, so a "what would change" shown to an
+operator and a change written by the timer cannot disagree.
 """
 
 from __future__ import annotations
@@ -51,10 +51,22 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from tradex_domain.constants import RECONCILIATION_INTERVAL
+from tradex_execution.reconciliation import (
+    REFUSAL_UNSETTLED_GUARD_UNAVAILABLE,
+    AdoptionOutcome,
+    VenueAdoption,
+    VenueRead,
+    adopt_venue_positions,
+    position_instrument_id,
+    read_venue_positions,
+    unsettled_local_instruments,
+)
 from tradex_observability.metrics import METRIC_ADOPTED as _METRIC_ADOPTED
 from tradex_observability.metrics import METRIC_CLEARED as _METRIC_CLEARED
 from tradex_observability.metrics import METRIC_LAST_ADOPTED as _METRIC_LAST_ADOPTED
@@ -384,8 +396,323 @@ class ReconciliationMonitor:
         bucket = getattr(plan, name, None) or ()
         return len(bucket)
 
+@dataclass(frozen=True, slots=True)
+class ReconciliationMonitorSeams:
+    """The two callables a reconciliation monitor needs, bound to a live session.
+
+    ``tradex_runtime`` owns the timer but may not import this module
+    (``tests/test_import_boundaries.py`` pins ``runtime`` below ``interfaces``),
+    so the adoption and the reconciliation are handed to the monitor as plain
+    callables and the binding lives here. This is the same layering as
+    :mod:`tradex_interfaces.safety_report_store`: ``interfaces`` is the layer that
+    sees the execution book and the analytics promotion bar, so the join belongs
+    here rather than in a package that can only see one side.
+
+    The seams are deliberately *closures over a session*, not a protocol the
+    monitor implements: the monitor's contract is "call these, never die", and a
+    class hierarchy here would be an indirection the runtime package could not
+    import anyway.
+    """
+
+    reconcile: Callable[[], Sequence[Any]]
+    adopt: Callable[[], AdoptionOutcome]
+
+
+def build_reconciliation_monitor_seams(
+    *,
+    broker: Any,
+    cache: Any,
+    engine: Any | None = None,
+    adopt: bool = True,
+    clock: Callable[[], datetime] | None = None,
+) -> ReconciliationMonitorSeams:
+    """Bind the adoption and the reconciliation to one live session.
+
+    The seams close over the objects that already own the state:
+
+    * :meth:`ExecutionEngine.reconcile` runs the drift comparison and returns the
+      items. It is side-effect free, so calling it from a timer changes nothing
+      until the adoption acts.
+    * :meth:`ExecutionEngine.adopt_venue_positions` is the mutation (REF-12: the
+      adoption logic lives in execution; this binding is the timer trigger). It
+      reads the venue through a sealed :class:`VenueRead`, refuses a
+      failed/partial/stale read, derives the plan and applies it to the book
+      atomically. An engine that does not offer the method (a paper or test
+      engine, or no engine at all) falls back to the same implementation as a
+      plain function — one implementation, two doors.
+
+    ``known_instruments`` is derived from the book on every adoption rather than
+    captured once, because the set the book holds is exactly what a partial read
+    must be measured against and it changes as positions open and close. The
+    unsettled set is derived from the engine's *orders* — the book's own in-flight
+    state, which the venue's snapshot cannot yet have seen.
+    """
+    last_read_at: datetime | None = None
+
+    def _unsettled() -> frozenset[str] | None:
+        """The instruments the book believes are mid-flight.
+
+        ``None`` means *unknown* — the order book could not be read — which is
+        deliberately not the same answer as an empty set. The caller refuses the
+        adoption on ``None`` (fail closed, P0-F2); an engine that cannot
+        *offer* an order listing at all (no engine, or a book with no such
+        method) is not a broken guard and yields an empty set, because a
+        session with no engine has nothing in flight.
+        """
+        if engine is None:
+            return frozenset()
+        orders = getattr(engine, "all_orders", None)
+        if not callable(orders):
+            orders = getattr(getattr(engine, "cache", None), "all_orders", None)
+        if not callable(orders):
+            return frozenset()
+        try:
+            return unsettled_local_instruments(list(orders()))
+        except Exception:  # noqa: BLE001 - unknown is not "nothing in flight"
+            log.warning("could not read orders for unsettled adoption guard")
+            return None
+
+    def _local() -> list[Any]:
+        positions = getattr(cache, "all_positions", None)
+        if not callable(positions):
+            return []
+        try:
+            return list(positions())
+        except Exception:  # noqa: BLE001 - never take the poll down
+            log.warning("could not read local positions for adoption")
+            return []
+
+    def _open_known(positions: Sequence[Any]) -> list[str]:
+        """Instrument ids of *open* local rows — the partial-read yardstick.
+
+        Flat (qty-0) rows are retained in the cache after a close, and the
+        venue does not report them, so including one makes its absence
+        read as a silently-dropped half of the book and refuses adoption
+        on every poll after the first close. Only open rows are evidence
+        a venue answer is partial. An unreadable quantity counts as open:
+        excluding a row we cannot read would weaken the guard in exactly
+        the direction it must never fail.
+        """
+        known: list[str] = []
+        for position in positions:
+            iid = position_instrument_id(position)
+            if iid is None:
+                continue
+            quantity = getattr(position, "quantity", None)
+            value = getattr(quantity, "value", quantity)
+            qty: Decimal | None = None
+            if value is not None:
+                try:
+                    qty = Decimal(str(value))
+                except (ArithmeticError, TypeError, ValueError):
+                    qty = None
+            if qty is not None and qty == 0:
+                continue
+            known.append(iid)
+        return known
+
+    #: The venue snapshot for the current poll, and the thread that took it.
+    #: ``get_positions`` is rate-limited and the two seams must see the same
+    #: snapshot, so it is read once and replayed (P0-F1).
+    _read_cache: dict[str, Any] = {}
+    _read_owner: dict[str, Any] = {}
+
+    def _read_clock() -> datetime:
+        return clock() if clock is not None else datetime.now(UTC)
+
+    def _record_check(drifts: Sequence[Any]) -> None:
+        """Retain *drifts* on the session, if there is one to retain them on.
+
+        The engine's durable ``ReconciliationResult`` is now appended only when
+        drift was found (see :meth:`ExecutionEngine.reconcile`), so the safety
+        surface's "last checked at" would otherwise mean "last time something
+        was found" and a quiet session would report as never reconciled. The
+        session's own record carries the check, and its type already separates
+        "never reconciled" (``None``) from "reconciled, found nothing" (``()``).
+        """
+        recorder = getattr(engine, "record_reconciliation", None)
+        if not callable(recorder):
+            return
+        try:
+            recorder(drifts)
+        except Exception:  # noqa: BLE001 - reporting must not break reconciling
+            log.warning("could not record the reconciliation check")
+
+    def _shared_read() -> VenueRead:
+        """This poll's venue read, taken once and replayed for the second seam.
+
+        The read is scoped to the calling *thread* and is good for exactly one
+        pair of seam calls: :meth:`ReconciliationMonitor.poll_once` calls
+        ``reconcile()`` then ``adopt()`` back to back on its own thread, so
+        both see one read. A third call, or a call from another thread, takes a
+        fresh one — so a second poll (30s later, same thread) never adopts from
+        a 30-second-old snapshot, which is exactly the staleness the
+        ``last_read_at`` guard exists to catch.
+
+        The stored read is only handed out *again* once the owner thread has
+        advanced the clock past it, which is what the freshness baseline
+        measures: reusing a read is only ever a de-duplication, never a
+        silent freeze of the snapshot.
+        """
+        owner = threading.current_thread()
+        stamp = _read_clock() if clock is not None else None
+        cached = _read_cache.get("read")
+        if (
+            cached is not None
+            and _read_owner.get("owner") is owner
+            and (stamp is None or _read_owner.get("at") == stamp)
+        ):
+            # Consume it: the pair is complete, so the next call re-reads.
+            _read_cache["read"] = None
+            return cached
+        local_positions = _local()
+        read = read_venue_positions(
+            broker,
+            known_instruments=_open_known(local_positions),
+            now=stamp,
+        )
+        _read_cache["read"] = read
+        _read_owner["owner"] = owner
+        _read_owner["at"] = stamp
+        return read
+
+    def _adopt() -> AdoptionOutcome:
+        nonlocal last_read_at
+        unsettled = _unsettled()
+        if unsettled is None:
+            # Fail closed (P0-F2): the guard is unknown, so no adoption is
+            # derived. Refused before the venue is read at all, which also means
+            # no read is consumed and the freshness baseline cannot advance on
+            # this poll.
+            log.warning(
+                "venue position adoption refused: %s (the local order book "
+                "could not be read, so what is in flight is unknown)",
+                REFUSAL_UNSETTLED_GUARD_UNAVAILABLE,
+            )
+            return AdoptionOutcome(
+                adoption=VenueAdoption(),
+                applied=False,
+                refusal=REFUSAL_UNSETTLED_GUARD_UNAVAILABLE,
+            )
+        # Share the poll's venue read with the reconcile seam (P0-F1): the two
+        # halves of a poll must describe the SAME snapshot, and get_positions is
+        # a rate-limited endpoint. The read is taken at most once per poll and
+        # replayed for the second seam, so the two cannot disagree about what
+        # the venue said and the request rate does not double.
+        read = _shared_read()
+        local_positions = _local()
+        adopt_kwargs: dict[str, Any] = dict(
+            broker=broker,
+            local_positions=local_positions,
+            cache=cache,
+            unsettled_instruments=unsettled,
+            known_instruments=_open_known(local_positions),
+            last_read_at=last_read_at,
+            now=clock() if clock is not None else None,
+            adopt=adopt,
+            read=read,
+        )
+        # REF-12: the engine owns the adoption, so the timer calls the engine
+        # entry when the engine offers one. An engine without the method (a
+        # paper/test engine, or no engine) still adopts through the same
+        # implementation as a plain function — one implementation, two doors.
+        engine_adopt = (
+            getattr(engine, "adopt_venue_positions", None)
+            if engine is not None
+            else None
+        )
+        if callable(engine_adopt):
+            outcome = engine_adopt(**adopt_kwargs)
+        else:
+            outcome = adopt_venue_positions(**adopt_kwargs)
+        # The freshness baseline advances only on a usable read. A failed or
+        # partial read must not become the bar a later read is judged stale
+        # against, or a read carrying no data would refuse every read after it.
+        read = outcome.read
+        if read is not None and read.ok and read.read_at is not None:
+            last_read_at = read.read_at
+        return outcome
+
+    def _reconcile() -> Sequence[Any]:
+        """Compare the local book against the venue, and report what was found.
+
+        The compare is what the monitor is for, so it must actually run
+        (P0-F1). :meth:`ExecutionEngine.reconcile` is keyword-only and each of
+        its two compare blocks is gated on the matching argument being
+        supplied, so a no-argument call compares nothing and returns ``[]`` —
+        which is what this seam used to do, leaving ``last_drifts`` permanently
+        empty while the adoption half did its work. The snapshots are passed
+        explicitly, from the same venue read the adoption uses.
+
+        An engine whose ``reconcile`` takes no keyword arguments at all (a
+        paper or test engine that owns its own comparison) is still called
+        with no arguments rather than skipped: its own compare is the
+        authoritative one, and refusing to call it would be a *different*
+        silent hole in the reporting.
+        """
+        if engine is None:
+            return ()
+        reconcile = getattr(engine, "reconcile", None)
+        if not callable(reconcile):
+            return ()
+        try:
+            read = _shared_read()
+            if read.ok:
+                try:
+                    drifts = tuple(
+                        reconcile(
+                            broker_positions=list(read.positions),
+                            local_positions=_local(),
+                            # The monitor polls on a timer: a durable event
+                            # per poll would be ~2,880 rows a day saying
+                            # "nothing found". Drift is still recorded by the
+                            # engine; the check itself is recorded below.
+                            record=False,
+                        ),
+                    )
+                except TypeError:
+                    # The engine does not accept snapshots (see docstring):
+                    # call its own no-argument comparison instead.
+                    drifts = tuple(reconcile())
+                _record_check(drifts)
+                return drifts
+            # A failed or partial read is not drift. Comparing half a book
+            # against the whole book is noise, and "we could not check" must
+            # never be reported as "we checked and found nothing" - the
+            # adoption half carries the refusal that distinguishes them.
+            return ()
+        except Exception:  # noqa: BLE001 - a monitor that dies stops reconciling
+            log.warning("reconciliation comparison failed", exc_info=True)
+            return ()
+
+    return ReconciliationMonitorSeams(reconcile=_reconcile, adopt=_adopt)
+
+
+def build_reconciliation_monitor(broker, cache, engine, metrics):
+    """Build the reconciliation daemon for a live session.
+
+    The composition helper formerly in ``tradex_interfaces.cli``: the seam
+    builder and ``ReconciliationMonitor`` now live in this module, so the
+    runtime composition root (``boot``) builds the daemon itself when the
+    caller injects neither a monitor nor a factory. ``boot()`` invokes this
+    *before* ``session.start()`` — a monitor assigned post-hoc would be
+    constructed and never started, because ``boot()`` starts the session
+    before it returns.
+    """
+    seams = build_reconciliation_monitor_seams(
+        broker=broker, cache=cache, engine=engine,
+    )
+    return ReconciliationMonitor(
+        reconcile=seams.reconcile,
+        adopt=seams.adopt,
+        metrics=metrics,
+    )
+
 
 __all__ = [
     "RECONCILIATION_INTERVAL_SECONDS",
     "ReconciliationMonitor",
+    "ReconciliationMonitorSeams",
+    "build_reconciliation_monitor",
+    "build_reconciliation_monitor_seams",
 ]

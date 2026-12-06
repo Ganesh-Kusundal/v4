@@ -370,13 +370,6 @@ class TestProviderCommon:
 
         assert is_token_rejection_response(400, "bad request") is False
 
-    def test_is_token_rejection_error(self) -> None:
-        from tradex_brokers.common.provider_common import is_token_rejection_error
-
-        assert is_token_rejection_error(Exception("failed with HTTP 401")) is True
-        assert is_token_rejection_error(Exception("DH-906")) is True
-        assert is_token_rejection_error(Exception("not found")) is False
-
     def test_as_price(self) -> None:
         from tradex_brokers.common.provider_common import as_price
 

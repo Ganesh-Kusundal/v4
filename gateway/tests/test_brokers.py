@@ -57,6 +57,13 @@ def test_runtime_reports_its_registered_limiter_budget():
 
 
 def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
+    """The gateway boots via the light data-only entry (T19b severance).
+
+    ``boot_data_only`` has no tape-continuity gate, no strategy wiring and
+    no trading spine by construction, so there are no kwargs to pin: the
+    pin is that _boot_session goes through data_only.boot_data_only with
+    the serve config, never the full startup.boot.
+    """
     from types import SimpleNamespace
 
     from tradex_gateway import brokers as gateway_brokers
@@ -66,11 +73,11 @@ def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
     class _Session:
         broker = object()
 
-    def fake_boot(config, **kwargs):
-        seen.update(kwargs)
+    def fake_boot_data_only(config):
+        seen["config"] = config
         return _Session()
 
-    monkeypatch.setattr("tradex_runtime.startup.boot", fake_boot)
+    monkeypatch.setattr("tradex_runtime.data_only.boot_data_only", fake_boot_data_only)
     monkeypatch.setattr(
         gateway_brokers,
         "_session_config",
@@ -78,6 +85,4 @@ def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
     )
 
     assert gateway_brokers._boot_session("dhan") is not None
-    assert seen["cold_start_feed"] is False
-    assert seen["wire_strategies"] is False
-    assert seen["data_only"] is True
+    assert seen["config"] is not None

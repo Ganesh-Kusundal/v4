@@ -276,6 +276,94 @@ def _compose_fill_source(
     raise ValueError(f"unknown mode: {cfg.mode}")
 
 
+@dataclass(frozen=True, slots=True)
+class _DurabilityBundle:
+    """Durability wiring output: idempotency guard, event log, risk
+    baselines and the validation-report store. Handles are registered at
+    creation (Task 20 item 3) so a failed boot closes every store opened
+    here even when no session was ever built."""
+
+    guard: Any
+    event_store: Any
+    baseline_store: Any
+    validation_report_store: Any
+
+
+def _compose_durability(
+    cfg: AppConfig,
+    ctx: RuntimeContext,
+    *,
+    validation_report_store: Any = None,
+    handles_sink: Any = None,
+) -> _DurabilityBundle:
+    """Wire the durable stores (R1/R2, AC-9, AC-17).
+
+    The event log is the single persistence authority (R1/R2): when a
+    persistence path is configured the idempotency guard, event log,
+    risk-baseline store and validation-report store all share that file;
+    paper still gets a durable guard under the runtime dir when no path is
+    configured. The validation-report store is built here (T19b) unless the
+    caller injected one — rejection of a second writer is structural: the
+    rehydrator is ``tradex_replay.validation.rehydrate_report``, the single
+    writer entry point, and ``tradex_runtime`` never names the report class
+    (it lives in ``tradex_analytics``, which this package may not import).
+    """
+    # Task 20 item 3 / fix round 1: register each handle IMMEDIATELY after
+    # its construction, in construction order (guard, event store, baseline
+    # store, report store). A later constructor raising must not leak the
+    # SQLite connections built before it — boot()'s rollback closes the
+    # sink, deduped by identity to exactly-once (T20).
+    def _register(handle: Any) -> None:
+        if handles_sink is not None and handle is not None:
+            handles_sink.append(handle)
+
+    guard: Any = MemoryIdempotencyGuard()
+    event_store: Any = None
+    if cfg.persistence.path:
+        from tradex_execution.sqlite_event_store import SQLiteEventStore
+        from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
+
+        guard = SQLiteIdempotencyGuard(cfg.persistence.path)
+        _register(guard)
+        event_store = SQLiteEventStore(cfg.persistence.path)
+        _register(event_store)
+    elif ctx.needs_durable_guard:
+        # No explicit path: paper still gets a durable guard under the runtime
+        # dir. Live boot has already refused to reach here without a path
+        # (`live mode requires persistence path`).
+        from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
+
+        guard = SQLiteIdempotencyGuard(
+            Path(cfg.runtime_dir) / f"{cfg.broker_id.value.lower()}.idempotency.db"
+        )
+        _register(guard)
+    else:
+        _register(guard)
+
+    baseline_store: Any = None
+    if cfg.persistence.path:
+        from tradex_execution.risk_baseline_store import SQLiteRiskBaselineStore
+
+        baseline_store = SQLiteRiskBaselineStore(cfg.persistence.path)
+        _register(baseline_store)
+
+    if validation_report_store is None and cfg.persistence.path:
+        from tradex_execution.validation_report_store import ValidationReportStore
+        from tradex_replay.validation import rehydrate_report
+
+        validation_report_store = ValidationReportStore(
+            cfg.persistence.path, rehydrate=rehydrate_report
+        )
+        _register(validation_report_store)
+
+    return _DurabilityBundle(
+        guard=guard,
+        event_store=event_store,
+        baseline_store=baseline_store,
+        validation_report_store=validation_report_store,
+    )
+
+
 def _select_strategies(
     cfg: AppConfig,
     all_strategies: Sequence[Any],
@@ -382,52 +470,42 @@ def boot(
         (or any object with the same read surface) to expose as
         ``session.validation_report_store`` for the AC-17 safety route.
 
-        **Injected, never constructed here.** The store's ``rehydrate`` seam has
-        to produce a validation report, and the report class lives in
-        ``tradex_analytics`` — a package ``tradex_runtime`` may not import (see
-        ``tests/test_import_boundaries.py``). A composition root that can see
-        both builds one with
-        :func:`tradex_interfaces.safety_report_store.build_validation_report_store`
-        and passes it here. ``None`` leaves the accessor ``None``, which the
-        safety surface reports as *absent* rather than as "not promotable".
+        **Injected wins; otherwise composer-built (T19b).**
+        ``_compose_durability`` builds the store over ``persistence.path``
+        with ``tradex_replay.validation.rehydrate_report`` — the single
+        writer entry point — so this package never names the report class
+        (it lives in ``tradex_analytics``, which ``tradex_runtime`` may not
+        import; see ``tests/test_import_boundaries.py``). ``None`` with no
+        persistence path leaves the accessor ``None``, which the safety
+        surface reports as *absent* rather than as "not promotable".
     reconciliation_monitor :
         A :class:`~tradex_runtime.reconciliation_monitor.ReconciliationMonitor`
         (or any object with the same ``start()``/``stop()`` surface) that
         continuously reconciles the OMS book against the venue and *adopts*
         venue positions when the read is clean.
 
-        **Injected, never constructed here.** The seams that drive it —
-        ``build_reconciliation_monitor_seams`` — live in ``tradex_interfaces``
-        because they bind the adoption policy to the OMS book and to
-        ``derive_venue_adoption``, and ``tradex_runtime`` may not import
-        ``tradex_interfaces`` (see ``tests/test_import_boundaries.py``). A
-        composition root that can see both builds one and passes it here, the
-        same shape as ``validation_report_store``.
-
-        ``None`` leaves reconciliation to the on-demand safety route, which
-        re-derives a venue read on each request. The daemon is not load-bearing
-        for the *correctness* of that route; it is load-bearing for its
-        *timeliness*, because without it drift is only ever observed when
-        somebody asks.
+        **Injected wins; otherwise composer-built (T19b).** The seam builder
+        (``build_reconciliation_monitor_seams``) now lives in
+        ``tradex_runtime.reconciliation_monitor`` beside the timer — it needs
+        only ``tradex_execution.reconciliation`` — so ``boot`` builds the
+        daemon itself when neither a monitor nor a factory is injected.
+        ``tradex_interfaces.safety`` re-exports the builder for its existing
+        import surface.
     reconciliation_monitor_factory :
         A callable ``(broker, cache, engine, metrics) -> monitor`` invoked inside
         the boot, *before* the session starts, so the returned monitor is
         running by the time ``boot()`` returns.
 
-        This exists because the two halves of the daemon live on opposite sides
-        of the package boundary: ``build_reconciliation_monitor_seams`` is in
-        ``tradex_interfaces`` and ``ReconciliationMonitor`` is in
-        ``tradex_runtime``, which may not import ``tradex_interfaces``. A
-        composition root that can see both passes a closure here; ``boot()``
-        supplies the components from the session it is already building, and the
-        session then owns the monitor's lifecycle.
+        Kept for callers that need a customised daemon: ``boot()`` supplies
+        the components from the session it is already building, and the
+        session owns the monitor's lifecycle. Overrides
+        ``reconciliation_monitor`` when both are given, because a factory is
+        strictly more capable: it sees the real broker and cache rather than
+        objects a caller had to construct separately.
 
-        Overrides ``reconciliation_monitor`` when both are given, because a
-        factory is strictly more capable: it sees the real broker and cache
-        rather than objects a caller had to construct separately.
-
-        ``None`` (the default) leaves the monitor unset unless
-        ``reconciliation_monitor`` is passed.
+        ``None`` (the default) uses the built-in
+        :func:`~tradex_runtime.reconciliation_monitor.build_reconciliation_monitor`
+        unless ``reconciliation_monitor`` is passed.
 
     Returns
     -------
@@ -471,7 +549,12 @@ def boot(
         # gateway used to boot the full live spine behind a single flag and
         # could block the trading process on the writer lock while writing
         # the trading event DB. ``data_only`` never constructs that spine.
-        return _boot_data_only(cfg, ctx, bus=bus, broker=broker)
+        from tradex_runtime.data_only import boot_data_only
+
+        # DataOnlySession duck-types the data-plane surface (broker/bus/
+        # stop); the cast keeps boot()'s TradingSession annotation for its
+        # many full-spine callers (see tradex_runtime.data_only).
+        return cast("TradingSession", boot_data_only(cfg, bus=bus, broker=broker))
     # AC-10 / lane 2f: in paper as well as live, no risk limit is optional. A
     # limit left at None refuses the boot; an operator who genuinely wants one
     # unlimited says so with the explicit UNBOUNDED sentinel. Backtest and
@@ -559,37 +642,31 @@ def boot(
     )
     ctx.fill_source = fill_source
 
-    # 4b. Durability (R1/R2) — the event log is the single persistence
-    # authority. When a persistence path is configured, the idempotency guard
-    # and the event log share that file; paper and live always get a guard so
-    # duplicate submissions are refused across process restarts. The order
-    # table and its bus mirror are gone: OMS recovery replays the log alone.
-    guard: Any = MemoryIdempotencyGuard()
-    event_store: Any = None
-    if cfg.persistence.path:
-        from tradex_execution.sqlite_event_store import SQLiteEventStore
-        from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
-
-        guard = SQLiteIdempotencyGuard(cfg.persistence.path)
-        event_store = SQLiteEventStore(cfg.persistence.path)
-    elif ctx.needs_durable_guard:
-        # No explicit path: paper still gets a durable guard under the runtime
-        # dir. Live boot has already refused to reach here without a path
-        # (`live mode requires persistence path`).
-        from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
-
-        guard = SQLiteIdempotencyGuard(
-            Path(cfg.runtime_dir) / f"{cfg.broker_id.value.lower()}.idempotency.db"
+    # 4b. Durability (R1/R2) — wired by _compose_durability: guard, event
+    # log, risk baselines and the validation-report store share the
+    # persistence file, and every SQLite handle is registered AT CREATION
+    # (Task 20 item 3) so a boot failing inside _boot_tail before the
+    # session reaches the sink still closes them via _safe_teardown.
+    boot_handles: list[Any] = []
+    try:
+        durability = _compose_durability(
+            cfg, ctx,
+            validation_report_store=validation_report_store,
+            handles_sink=boot_handles,
         )
-
-    # Task 20 item 3: SQLite-backed handles are registered AT CREATION, not
-    # when the session is built. A boot failing inside _boot_tail before
-    # the session reaches the sink used to leak the guard / event-store
-    # connections (and, inside _boot_tail, the risk-baseline store, engine
-    # and tape handle). _safe_teardown closes everything registered here.
-    boot_handles: list[Any] = [guard]
-    if event_store is not None:
-        boot_handles.append(event_store)
+    except BaseException:
+        # Fix round 1: the composer runs BEFORE the rollback try blocks
+        # below, so a durability constructor failure rolls back here —
+        # handles registered per-construction are closed exactly once by
+        # _safe_teardown. Broker/bus stay untouched (neither is connected
+        # at step 4b), exactly as on the pre-fix propagation path.
+        _safe_teardown(
+            session=None, broker=None, bus=None, writer_lock=None,
+            handles=boot_handles,
+        )
+        raise
+    guard = durability.guard
+    event_store = durability.event_store
 
     # 4c. Single-writer guard (R2) — live only. Rate limiters are per-process;
     # two live writers on one account can jointly breach provider limits.
@@ -618,7 +695,8 @@ def boot(
                 fee_calculator=fee_calculator,
                 event_store=event_store, feed_instruments=feed_instruments,
                 cold_start_feed=cold_start_feed,
-                validation_report_store=validation_report_store,
+                validation_report_store=durability.validation_report_store,
+                baseline_store=durability.baseline_store,
                 reconciliation_monitor=reconciliation_monitor,
                 reconciliation_monitor_factory=reconciliation_monitor_factory,
                 _session_sink=session_sink,
@@ -644,7 +722,8 @@ def boot(
             fee_calculator=fee_calculator,
             event_store=event_store, feed_instruments=feed_instruments,
             cold_start_feed=cold_start_feed,
-            validation_report_store=validation_report_store,
+            validation_report_store=durability.validation_report_store,
+            baseline_store=durability.baseline_store,
             reconciliation_monitor=reconciliation_monitor,
             reconciliation_monitor_factory=reconciliation_monitor_factory,
             _session_sink=session_sink,
@@ -656,97 +735,6 @@ def boot(
             session=session, broker=broker, bus=bus, writer_lock=None,
             handles=boot_handles,
         )
-        raise
-
-
-def _boot_data_only(
-    cfg: AppConfig,
-    ctx: RuntimeContext,
-    *,
-    bus: ReactiveBus | ThreadSafeReactiveBus | None,
-    broker: Any | None,
-) -> TradingSession:
-    """Data-plane boot: broker + bus in a started session, nothing else.
-
-    No engine/risk/MTM/event-store/idempotency/writer-lock is constructed
-    (see ``boot(data_only=True)``). The returned session exposes
-    ``session.broker``/``session.bus`` and the broker interface
-    (``history``/``ltp``/subscriptions); ``session.engine``/``cache``/
-    ``event_store`` are ``None``. The gateway's LiveHub subscribes on the
-    broker adapter directly, so no market feed is composed here either.
-    """
-    if cfg.live_orders_enabled:
-        raise ValueError(
-            "data_only boot refused: live_orders_enabled is true — a session "
-            "that can submit live orders must boot the full trading spine"
-        )
-    # The secret-permission gates are about credentials, not trading, so a
-    # data plane reading the same credential files keeps them.
-    for _secret in cfg.secret_files():
-        assert_secret_file_mode(_secret)
-    assert_runtime_secret_permissions(cfg.runtime_dir)
-
-    injected = broker is not None
-    if broker is None:
-        if ctx.is_live:
-            from tradex_runtime.live import build_broker_from_env
-
-            # Order operations are structurally off: the adapter is built
-            # with the live-order capability disabled, not merely gated.
-            broker = cast(
-                Any,
-                build_broker_from_env(
-                    cfg.broker_id.value, allow_order_operations=False
-                ),
-            )
-        else:
-            broker = {
-                BrokerId.PAPER: PaperBroker,
-                BrokerId.DHAN: DhanBroker,
-                BrokerId.UPSTOX: UpstoxBroker,
-            }[cfg.broker_id]()
-
-    metrics = MetricsRegistry()
-    if bus is None:
-        bus = ReactiveBus(metrics=metrics)
-        if ctx.threadsafe_bus:
-            bus = ThreadSafeReactiveBus(cast(ReactiveBus, bus))
-
-    session: TradingSession | None = None
-    try:
-        broker.connect()
-        if ctx.is_live:
-            # Same wire-auth proof as the full boot, for adapters that
-            # expose the probe. An adapter built from the environment must
-            # expose it; an injected test double without one is trusted.
-            verify = getattr(broker, "verify_connection", None)
-            if callable(verify):
-                if not verify():
-                    raise RuntimeError(
-                        "live broker failed wire authentication probe "
-                        "(verify_connection)"
-                    )
-            elif not injected:
-                raise RuntimeError(
-                    "live broker failed wire authentication probe "
-                    "(verify_connection)"
-                )
-        from tradex_runtime.session_impl import TradingSession
-
-        session = TradingSession(
-            broker=broker,
-            bus=bus,
-            engine=None,
-            cache=None,
-            broker_id=cfg.broker_id,
-            mode=cfg.mode,
-            metrics=metrics,
-            live_orders_enabled=False,
-        )
-        session.start()
-        return session
-    except BaseException:
-        _safe_teardown(session=session, broker=broker, bus=bus, writer_lock=None)
         raise
 
 
@@ -814,178 +802,23 @@ def _safe_teardown(
             log.warning("writer lock release during boot rollback failed", exc_info=True)
 
 
-def _boot_tail(
+def _compose_strategies(
     cfg: AppConfig,
-    bus: ReactiveBus | ThreadSafeReactiveBus,
-    broker: Any,
-    wire_strategies: bool,
-    writer_lock: Any,
     *,
-    fill_source: Any,
-    metrics: MetricsRegistry,
-    guard: Any,
-    fee_calculator: FeeCalculator | None,
-    event_store: Any = None,
-    feed_instruments: Sequence[Instrument] | None = None,
-    cold_start_feed: bool = True,
-    validation_report_store: Any = None,
-    reconciliation_monitor: Any = None,
-    reconciliation_monitor_factory: Any = None,
-    _session_sink: Any = None,
-    _handles_sink: Any = None,
-) -> TradingSession:
-    """Steps 5→end of :func:`boot`, extracted so the live path can be
-    rollback-wrapped. The body is the original ``boot()`` logic unchanged.
+    bus: Any,
+    broker: Any,
+    engine: Any,
+    limits: dict[str, Any],
+    feed_instruments: Sequence[Instrument] | None,
+    wire_strategies: bool,
+) -> tuple[Any, Any]:
+    """Wire the strategy engine + registry (step 6d of ``_boot_tail``).
+
+    Returns ``(strategy_engine, strategy_registry)`` — both ``None`` when
+    ``wire_strategies`` is false. Construction order, suppression of
+    definition-replaced module instances, per-binding instantiation and
+    fail-closed spec validation are unchanged from the inline block.
     """
-    # Function-local: keeps this module importable on its own and defers the
-    # session module until boot actually runs (it is same-package, so this is
-    # not a cross-package layering edge).
-    from tradex_runtime.feed_supervisor import FeedSupervisor
-    from tradex_runtime.session_impl import TradingSession
-
-    def _register_handle(handle: Any) -> None:
-        # Task 20 item 3: register at creation so a failure before the
-        # session reaches the sink still gets the handle closed by
-        # boot's _safe_teardown rollback.
-        if _handles_sink is not None and handle is not None:
-            _handles_sink.append(handle)
-
-    feed_supervisor = FeedSupervisor() if cfg.mode == Mode.LIVE else None
-
-    # 5. Create risk manager
-    # AC-9: the per-strategy budgets are resolved by the strategy identifier,
-    # not the ``name@version`` text, and are persisted so a restart does not
-    # reset a tripped daily-loss/drawdown breaker. The baseline store shares
-    # the same SQLite file as the event log (persistence.path) — one DB, one
-    # subsystem. In-memory (no persistence path) it stays None and the in-RAM
-    # baseline is used, exactly as before.
-    baseline_store = None
-    if cfg.persistence.path:
-        from tradex_execution.risk_baseline_store import SQLiteRiskBaselineStore
-
-        baseline_store = SQLiteRiskBaselineStore(cfg.persistence.path)
-        _register_handle(baseline_store)
-    # AC-10: ``UNBOUNDED`` becomes the RiskManager's own "no limit"
-    # sentinel here, so the documented opt-out actually means unbounded instead
-    # of -1, which would deny everything. See ``RiskConfig.effective_limits``.
-    limits = cfg.risk.effective_limits()
-    from tradex_domain import SystemClock
-
-    risk_manager = RiskManager(
-        max_order_value=cast("Decimal | None", limits["max_order_value"]),
-        max_position_value=cast("Decimal | None", limits["max_position_value"]),
-        max_orders_per_minute=cast("int | None", limits["max_orders_per_minute"]),
-        reject_unknown_market_value=cfg.risk.reject_unknown_market_value,
-        max_daily_loss_amt=cast("Decimal | None", limits["max_daily_loss_amt"]),
-        max_drawdown_pct=cast("Decimal | None", limits["max_drawdown_pct"]),
-        # Optional account-level exposure caps. ``None`` (the default) is
-        # "no cap", so these are wired straight from the config rather than
-        # through ``effective_limits`` — they are not boot-required limits.
-        max_gross_exposure=cfg.risk.max_gross_exposure,
-        max_net_exposure=cfg.risk.max_net_exposure,
-        allow_short=cfg.risk.allow_short,
-        # Live/paper evaluate risk on wall time. Backtests bind FakeClock
-        # (or pass now=) — RiskManager raises without an explicit clock.
-        clock=SystemClock(),
-        # AC-10 / lane 2f: the master gate. When False, ``check()`` refuses
-        # EVERY submit before any other gate runs. Bound to the same
-        # ``AppConfig.live_orders_enabled`` the session gate reads, so the
-        # documented "one config flip stops all order flow" is one flag.
-        #
-        # This gate is about order flow that leaves the machine, so it is bound
-        # in live only. Paper trading IS order flow against a simulated venue
-        # and is the whole point of the mode; closing its gate because the
-        # operator never set a LIVE flag would make paper unrunnable by default
-        # and would be a different control wearing this one name. The live
-        # default is False, so a live session comes up refusing every submit
-        # until the operator deliberately opens it.
-        live_orders_enabled=(cfg.live_orders_enabled or cfg.mode != Mode.LIVE),
-        # Live risk is never allowed to silently operate on an unmarked book.
-        require_fresh_marks=(cfg.mode == Mode.LIVE or cfg.risk.require_fresh_marks),
-        max_mark_age_seconds=cfg.risk.max_mark_age_seconds,
-        # AC-9: per-strategy risk budgets, resolved by strategy id.
-        budgets=cfg.risk.budgets,
-        # C3: same registry as /metrics — rejection reasons + exposure gauges.
-        metrics=metrics,
-        # AC-9: durable per-strategy capital/drawdown baselines.
-        baseline_store=baseline_store,
-    )
-
-    # 6. Create execution engine
-    live_fail_closed = cfg.mode == Mode.LIVE
-    durable_mode = cfg.mode in (Mode.PAPER, Mode.LIVE) and event_store is not None
-    # MP-1: pass the durable fill dedup explicitly when a store is present
-    # (plan Task 5 Step 5b). Mirror the engine's own construction branch so
-    # LRU eviction still ticks `bus.applied_fills.evicted` — without the
-    # hook the cap silently discarded fingerprints with no counter behind it.
-    _fill_dedup = None
-    if event_store is not None:
-        from tradex_execution.idempotency import DurableFillDedup
-
-        _fill_dedup = DurableFillDedup(
-            cast(Any, event_store),
-            on_evict=lambda: metrics.counter("bus.applied_fills.evicted").inc(),
-        )
-    engine = ExecutionEngine(
-        bus=bus, fill_source=fill_source, risk_manager=risk_manager, metrics=metrics,
-        idempotency_guard=guard, fee_calculator=fee_calculator,
-        feed_supervisor=feed_supervisor,
-        event_store=event_store,
-        fill_dedup=_fill_dedup,
-        require_risk=live_fail_closed,
-        require_feed=live_fail_closed,
-        require_durable_events=durable_mode,
-    )
-    _register_handle(engine)
-    # Bind the OMS cache as the position source so ``max_position_value`` is
-    # enforced against live cumulative exposure (qty * avg_price + incoming).
-    risk_manager.set_positions_provider(engine.cache.all_positions)
-    risk_manager.set_price_provider(engine.cache.get_quote)
-    # Quote-driven MTM is attached before the session is exposed. This keeps
-    # the cache, risk gate, API, and stream projections on one position book.
-    from tradex_execution.mark_to_market import MarkToMarketService
-
-    mark_to_market = MarkToMarketService(engine.cache, bus, metrics=metrics)
-    # Keep the service on the session so shutdown can detach its subscription.
-    # Paper MARKET fills reference the same cache quotes that drive MTM, so
-    # paper fills and marks share one market reference.
-    if cfg.mode == Mode.PAPER:
-        fill_source.bind_cache(engine.cache)
-    # Cash gate: live and paper must know the real balance. A BUY whose
-    # notional cannot be covered is denied, and an unavailable balance denies
-    # too (fail closed) rather than skipping the gate. Backtest/replay own
-    # their own CashLedger and bypass this gate.
-    if cfg.mode in (Mode.PAPER, Mode.LIVE):
-        provider = cfg.risk.cash_provider or (
-            lambda: _broker_available_cash(broker)
-        )
-        risk_manager.bind_cash_provider(provider)
-        risk_manager.fail_closed_cash = True
-    engine.kill_switch = cfg.kill_switch_default
-
-    # H7: pipeline errors must not be silent. The engine publishes
-    # ``ErrorOccurred`` on the bus (engine.py:517, 524, 533); without a
-    # subscriber those events are dropped. Wire a logger + counter so
-    # operators see pipeline failures and the runtime exposes a metric.
-    if metrics is not None:
-        errors_total = metrics.counter("engine.errors.total")
-        from tradex_domain.events import ErrorOccurred
-        def _on_error(event):
-            log.error("pipeline error: %s", event.error)
-            errors_total.inc()
-        # of_type() filters the bus stream to ErrorOccurred only;
-        # the bus.subscribe() raw form would receive every event.
-        bus.of_type(ErrorOccurred).subscribe(on_next=_on_error)
-
-    # 6b. Event-sourced OMS recovery (B2/C1) — replay the durable event log to
-    # rebuild the OMS projection. Runs BEFORE broker reconciliation (step 9)
-    # so the diff is computed against the freshest local book. There is no
-    # snapshot restore to follow; the log is the single persistence authority.
-    # New lifecycle events are appended by ExecutionEngine._append (store is
-    # injected above) — do not also bus-subscribe or classic events double-append.
-    if event_store is not None:
-        _recover_oms_from_events(event_store, engine.cache, engine)
-
     # 6d. Strategy engine — register every auto-discovered extension strategy
     # so user strategies (strategy/extensions) run without touching core.
     # Discovery already isinstance-filters against the Strategy protocol, so
@@ -1208,6 +1041,239 @@ def _boot_tail(
                     "set TRADEX_STRATEGY_IDS to name the strategies to trade"
                 )
 
+    return strategy_engine, strategy_registry
+
+
+def _compose_scanner(
+    cfg: AppConfig,
+    *,
+    broker: Any,
+    bus: Any,
+    metrics: Any,
+    wire_strategies: bool,
+) -> Any:
+    """Wire the scanner engine (step 7c of ``_boot_tail``).
+
+    Returns ``None`` when ``wire_strategies`` is false. Backtest/replay scan
+    the local parquet datalake; paper/live scan through the broker at the
+    venue's quota (AC-13/AC-15), exactly as the inline block did.
+    """
+    # 7c. Scanner engine — bind the market provider so the session can run
+    # every auto-discovered extension scanner. Backtest/replay modes scan
+    # the local parquet datalake (offline, full Nifty universe) instead of
+    # the broker; paper/live keep live data.
+    scanner_engine: Any = None
+    if wire_strategies:
+        if cfg.mode in (Mode.BACKTEST, Mode.REPLAY):
+            from tradex_market_data.market_provider import ParquetMarketProvider
+            from tradex_market_data.window_loader import MarketWindowLoader
+            # AC-15: the scanner's parquet store gets the session registry, so a
+            # corrupt partition quarantined while the scanner reads the local
+            # lake is counted on the very registry ``GET /metrics`` renders.
+            # Use MarketWindowLoader as the canonical data loading entry point.
+            scanner_market: Any = MarketWindowLoader(
+                provider=ParquetMarketProvider(metrics=metrics)
+            )
+            # Local disk: a scan here costs no venue quota, so pacing it
+            # would only add wall clock to a backtest.
+            scanner_call_interval = 0.0
+        else:
+            scanner_market = broker
+            # AC-13: paper/live scan through the *broker*, i.e. the same
+            # venue quota the live feed is drawing from.  A 500-symbol scan
+            # is 500 back-to-back calls into it, which is the degradation
+            # the scanner's own rate limit exists to stop.  The interval
+            # is stated here — the composition root is the only place that
+            # knows the provider is a venue — rather than inferred from the
+            # provider's class inside the engine.
+            scanner_call_interval = DEFAULT_SCANNER_CALL_INTERVAL
+        scanner_engine = ScannerEngine(
+            market=scanner_market,
+            min_call_interval=scanner_call_interval,
+        )
+        # G7: stream Candle events into the scanner's rolling buffer so
+        # _history() can serve incremental data instead of re-fetching.
+        from tradex_domain.market import Candle as _Candle
+        bus.of_type(_Candle).subscribe(on_next=scanner_engine.consume)
+
+    return scanner_engine
+
+
+def _boot_tail(
+    cfg: AppConfig,
+    bus: ReactiveBus | ThreadSafeReactiveBus,
+    broker: Any,
+    wire_strategies: bool,
+    writer_lock: Any,
+    *,
+    fill_source: Any,
+    metrics: MetricsRegistry,
+    guard: Any,
+    fee_calculator: FeeCalculator | None,
+    event_store: Any = None,
+    baseline_store: Any = None,
+    feed_instruments: Sequence[Instrument] | None = None,
+    cold_start_feed: bool = True,
+    validation_report_store: Any = None,
+    reconciliation_monitor: Any = None,
+    reconciliation_monitor_factory: Any = None,
+    _session_sink: Any = None,
+    _handles_sink: Any = None,
+) -> TradingSession:
+    """Steps 5→end of :func:`boot`, extracted so the live path can be
+    rollback-wrapped. The body is the original ``boot()`` logic unchanged.
+    """
+    # Function-local: keeps this module importable on its own and defers the
+    # session module until boot actually runs (it is same-package, so this is
+    # not a cross-package layering edge).
+    from tradex_runtime.feed_supervisor import FeedSupervisor
+    from tradex_runtime.reconciliation_monitor import build_reconciliation_monitor
+    from tradex_runtime.session_impl import TradingSession
+
+    def _register_handle(handle: Any) -> None:
+        # Task 20 item 3: register at creation so a failure before the
+        # session reaches the sink still gets the handle closed by
+        # boot's _safe_teardown rollback.
+        if _handles_sink is not None and handle is not None:
+            _handles_sink.append(handle)
+
+    feed_supervisor = FeedSupervisor() if cfg.mode == Mode.LIVE else None
+
+    # 5. Create risk manager
+    # AC-9: the per-strategy budgets are resolved by the strategy identifier,
+    # not the ``name@version`` text, and are persisted so a restart does not
+    # reset a tripped daily-loss/drawdown breaker. The baseline store shares
+    # the same SQLite file as the event log (persistence.path) — one DB, one
+    # subsystem. In-memory (no persistence path) it stays None and the in-RAM
+    # baseline is used, exactly as before.
+    # baseline_store is composed by _compose_durability in boot() and
+    # passed in (registered there at creation, Task 20 item 3).
+    # AC-10: ``UNBOUNDED`` becomes the RiskManager's own "no limit"
+    # sentinel here, so the documented opt-out actually means unbounded instead
+    # of -1, which would deny everything. See ``RiskConfig.effective_limits``.
+    limits = cfg.risk.effective_limits()
+    from tradex_domain import SystemClock
+
+    risk_manager = RiskManager(
+        max_order_value=cast("Decimal | None", limits["max_order_value"]),
+        max_position_value=cast("Decimal | None", limits["max_position_value"]),
+        max_orders_per_minute=cast("int | None", limits["max_orders_per_minute"]),
+        reject_unknown_market_value=cfg.risk.reject_unknown_market_value,
+        max_daily_loss_amt=cast("Decimal | None", limits["max_daily_loss_amt"]),
+        max_drawdown_pct=cast("Decimal | None", limits["max_drawdown_pct"]),
+        # Optional account-level exposure caps. ``None`` (the default) is
+        # "no cap", so these are wired straight from the config rather than
+        # through ``effective_limits`` — they are not boot-required limits.
+        max_gross_exposure=cfg.risk.max_gross_exposure,
+        max_net_exposure=cfg.risk.max_net_exposure,
+        allow_short=cfg.risk.allow_short,
+        # Live/paper evaluate risk on wall time. Backtests bind FakeClock
+        # (or pass now=) — RiskManager raises without an explicit clock.
+        clock=SystemClock(),
+        # AC-10 / lane 2f: the master gate. When False, ``check()`` refuses
+        # EVERY submit before any other gate runs. Bound to the same
+        # ``AppConfig.live_orders_enabled`` the session gate reads, so the
+        # documented "one config flip stops all order flow" is one flag.
+        #
+        # This gate is about order flow that leaves the machine, so it is bound
+        # in live only. Paper trading IS order flow against a simulated venue
+        # and is the whole point of the mode; closing its gate because the
+        # operator never set a LIVE flag would make paper unrunnable by default
+        # and would be a different control wearing this one name. The live
+        # default is False, so a live session comes up refusing every submit
+        # until the operator deliberately opens it.
+        live_orders_enabled=(cfg.live_orders_enabled or cfg.mode != Mode.LIVE),
+        # Live risk is never allowed to silently operate on an unmarked book.
+        require_fresh_marks=(cfg.mode == Mode.LIVE or cfg.risk.require_fresh_marks),
+        max_mark_age_seconds=cfg.risk.max_mark_age_seconds,
+        # AC-9: per-strategy risk budgets, resolved by strategy id.
+        budgets=cfg.risk.budgets,
+        # C3: same registry as /metrics — rejection reasons + exposure gauges.
+        metrics=metrics,
+        # AC-9: durable per-strategy capital/drawdown baselines.
+        baseline_store=baseline_store,
+    )
+
+    # 6. Create execution engine
+    live_fail_closed = cfg.mode == Mode.LIVE
+    durable_mode = cfg.mode in (Mode.PAPER, Mode.LIVE) and event_store is not None
+    # MP-1: pass the durable fill dedup explicitly when a store is present
+    # (plan Task 5 Step 5b). Mirror the engine's own construction branch so
+    # LRU eviction still ticks `bus.applied_fills.evicted` — without the
+    # hook the cap silently discarded fingerprints with no counter behind it.
+    _fill_dedup = None
+    if event_store is not None:
+        from tradex_execution.idempotency import DurableFillDedup
+
+        _fill_dedup = DurableFillDedup(
+            cast(Any, event_store),
+            on_evict=lambda: metrics.counter("bus.applied_fills.evicted").inc(),
+        )
+    engine = ExecutionEngine(
+        bus=bus, fill_source=fill_source, risk_manager=risk_manager, metrics=metrics,
+        idempotency_guard=guard, fee_calculator=fee_calculator,
+        feed_supervisor=feed_supervisor,
+        event_store=event_store,
+        fill_dedup=_fill_dedup,
+        require_risk=live_fail_closed,
+        require_feed=live_fail_closed,
+        require_durable_events=durable_mode,
+    )
+    _register_handle(engine)
+    # Bind the OMS cache as the position source so ``max_position_value`` is
+    # enforced against live cumulative exposure (qty * avg_price + incoming).
+    risk_manager.set_positions_provider(engine.cache.all_positions)
+    risk_manager.set_price_provider(engine.cache.get_quote)
+    # Quote-driven MTM is attached before the session is exposed. This keeps
+    # the cache, risk gate, API, and stream projections on one position book.
+    from tradex_execution.mark_to_market import MarkToMarketService
+
+    mark_to_market = MarkToMarketService(engine.cache, bus, metrics=metrics)
+    # Keep the service on the session so shutdown can detach its subscription.
+    # Paper MARKET fills reference the same cache quotes that drive MTM, so
+    # paper fills and marks share one market reference.
+    if cfg.mode == Mode.PAPER:
+        fill_source.bind_cache(engine.cache)
+    # Cash gate: live and paper must know the real balance. A BUY whose
+    # notional cannot be covered is denied, and an unavailable balance denies
+    # too (fail closed) rather than skipping the gate. Backtest/replay own
+    # their own CashLedger and bypass this gate.
+    if cfg.mode in (Mode.PAPER, Mode.LIVE):
+        provider = cfg.risk.cash_provider or (
+            lambda: _broker_available_cash(broker)
+        )
+        risk_manager.bind_cash_provider(provider)
+        risk_manager.fail_closed_cash = True
+    engine.kill_switch = cfg.kill_switch_default
+
+    # H7: pipeline errors must not be silent. The engine publishes
+    # ``ErrorOccurred`` on the bus (engine.py:517, 524, 533); without a
+    # subscriber those events are dropped. Wire a logger + counter so
+    # operators see pipeline failures and the runtime exposes a metric.
+    if metrics is not None:
+        errors_total = metrics.counter("engine.errors.total")
+        from tradex_domain.events import ErrorOccurred
+        def _on_error(event):
+            log.error("pipeline error: %s", event.error)
+            errors_total.inc()
+        # of_type() filters the bus stream to ErrorOccurred only;
+        # the bus.subscribe() raw form would receive every event.
+        bus.of_type(ErrorOccurred).subscribe(on_next=_on_error)
+
+    # 6b. Event-sourced OMS recovery (B2/C1) — replay the durable event log to
+    # rebuild the OMS projection. Runs BEFORE broker reconciliation (step 9)
+    # so the diff is computed against the freshest local book. There is no
+    # snapshot restore to follow; the log is the single persistence authority.
+    # New lifecycle events are appended by ExecutionEngine._append (store is
+    # injected above) — do not also bus-subscribe or classic events double-append.
+    if event_store is not None:
+        _recover_oms_from_events(event_store, engine.cache, engine)
+
+    strategy_engine, strategy_registry = _compose_strategies(
+        cfg, bus=bus, broker=broker, engine=engine, limits=limits,
+        feed_instruments=feed_instruments, wire_strategies=wire_strategies,
+    )
+
     # 7. Connect broker (loads instruments/registry for live brokers)
     broker.connect()
     # Live must prove wire auth before the session is READY. connect() only
@@ -1316,43 +1382,10 @@ def _boot_tail(
             # reach the OMS. Fail closed rather than run a diverging book.
             raise ValueError("live mode requires order-stream backend")
 
-    # 7c. Scanner engine — bind the market provider so the session can run
-    # every auto-discovered extension scanner. Backtest/replay modes scan
-    # the local parquet datalake (offline, full Nifty universe) instead of
-    # the broker; paper/live keep live data.
-    scanner_engine: Any = None
-    if wire_strategies:
-        if cfg.mode in (Mode.BACKTEST, Mode.REPLAY):
-            from tradex_market_data.market_provider import ParquetMarketProvider
-            from tradex_market_data.window_loader import MarketWindowLoader
-            # AC-15: the scanner's parquet store gets the session registry, so a
-            # corrupt partition quarantined while the scanner reads the local
-            # lake is counted on the very registry ``GET /metrics`` renders.
-            # Use MarketWindowLoader as the canonical data loading entry point.
-            scanner_market: Any = MarketWindowLoader(
-                provider=ParquetMarketProvider(metrics=metrics)
-            )
-            # Local disk: a scan here costs no venue quota, so pacing it
-            # would only add wall clock to a backtest.
-            scanner_call_interval = 0.0
-        else:
-            scanner_market = broker
-            # AC-13: paper/live scan through the *broker*, i.e. the same
-            # venue quota the live feed is drawing from.  A 500-symbol scan
-            # is 500 back-to-back calls into it, which is the degradation
-            # the scanner's own rate limit exists to stop.  The interval
-            # is stated here — the composition root is the only place that
-            # knows the provider is a venue — rather than inferred from the
-            # provider's class inside the engine.
-            scanner_call_interval = DEFAULT_SCANNER_CALL_INTERVAL
-        scanner_engine = ScannerEngine(
-            market=scanner_market,
-            min_call_interval=scanner_call_interval,
-        )
-        # G7: stream Candle events into the scanner's rolling buffer so
-        # _history() can serve incremental data instead of re-fetching.
-        from tradex_domain.market import Candle as _Candle
-        bus.of_type(_Candle).subscribe(on_next=scanner_engine.consume)
+    scanner_engine = _compose_scanner(
+        cfg, broker=broker, bus=bus, metrics=metrics,
+        wire_strategies=wire_strategies,
+    )
 
     # 8. Create session — strategies registered, scanner engine bound
     # so ``session._scanner_engine.run(definition)`` works.
@@ -1407,16 +1440,16 @@ def _boot_tail(
         writer_lock=writer_lock,
         feed_monitor=feed_monitor,
         feed_recovery=feed_recovery,
-        # Lane 5e: the reconciliation daemon. Injected for the same boundary
-        # reason as validation_report_store above — the seam builder lives in
-        # tradex_interfaces, which this package may not import. The session owns
-        # the lifecycle: started in start(), stopped in stop() before the broker
-        # is torn down.
+        # Lane 5e: the reconciliation daemon. Composer-built by default
+        # (T19b: the seam builder lives in tradex_runtime now); an injected
+        # monitor or factory still wins. The session owns the lifecycle:
+        # started in start(), stopped in stop() before the broker is torn
+        # down.
         reconciliation_monitor=reconciliation_monitor
         or (
-            reconciliation_monitor_factory(broker, engine.cache, engine, metrics)
-            if reconciliation_monitor_factory is not None
-            else None
+            (reconciliation_monitor_factory or build_reconciliation_monitor)(
+                broker, engine.cache, engine, metrics
+            )
         ),
         # AC-17 / lane 2e: the same store the engine appends to, handed to the
         # session so the safety surface can read the log it needs to date
@@ -1425,10 +1458,9 @@ def _boot_tail(
         # and every age it reported was ``None`` — an order of unknown age,
         # which is precisely the state an operator must not be shown as fresh.
         event_store=event_store,
-        # AC-17 / lane 2e: injected, not built. See ``boot``'s docstring — the
-        # store's rehydrator needs a report class from tradex_analytics, which
-        # this package may not import. The composition root builds it and
-        # passes it down.
+        # AC-17 / lane 2e: composed by _compose_durability (injected wins,
+        # else built over persistence.path with replay's rehydrator). See
+        # ``boot``'s docstring.
         validation_report_store=validation_report_store,
     # AC-10 / lane 2f: bind the documented "one config flip stops all
     # order flow" control. ``AppConfig.live_orders_enabled`` is read by
