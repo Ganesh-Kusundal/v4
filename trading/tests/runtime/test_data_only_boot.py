@@ -173,3 +173,17 @@ def test_data_only_session_state_is_str_enum_aligned(tmp_path) -> None:
         session.stop()
     assert session.state == SessionState.STOPPED
     assert session.state == "STOPPED"
+
+
+def test_data_only_session_live_orders_enabled_is_false(tmp_path) -> None:
+    """Data-only session must read as orders-disabled (interfaces default True).
+
+    ``create_app`` does ``getattr(session, "_live_orders_enabled",
+    getattr(session, "live_orders_enabled", True))`` — without the attr a
+    data-only session would silently read as live-orders-enabled.
+    """
+    session = boot(_live_config(tmp_path), broker=_FakeBroker(), data_only=True)
+    try:
+        assert getattr(session, "live_orders_enabled", None) is False
+    finally:
+        session.stop()

@@ -83,6 +83,9 @@ class DataOnlySession:
         self.engine: None = None
         self.cache: None = None
         self.event_store: None = None
+        # Interfaces' create_app defaults a missing attr to True; a
+        # data-only session can never submit live orders, so say so.
+        self.live_orders_enabled: bool = False
         self.state: DataOnlySessionState = DataOnlySessionState.READY
         self._stopped = False
 
