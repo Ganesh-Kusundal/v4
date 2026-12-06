@@ -1706,7 +1706,6 @@ class ExecutionEngine:
         self._cache.update_order(cancelled)
         event_cid = cid or order.correlation_id
         _cancelled_event = OrderCancelled(order=cancelled, correlation_id=event_cid)
-        self._bus.publish(_cancelled_event)
         # Wave C1: persist cancel ack — gated like submit's placement
         # appends. The venue already changed, so a failed write raises
         # loudly (the kill switch has already tripped inside _append);
@@ -1724,6 +1723,10 @@ class ExecutionEngine:
             if self._guard is not None and cid is not None:
                 self._guard.release(cid)
             raise RuntimeError("order_cancelled_not_durable")
+        # Durable-before-publish (mirrors placement): publish only once
+        # the outcome append above succeeded, so an observer can never
+        # see a terminal state a restart cannot rebuild from the log.
+        self._bus.publish(_cancelled_event)
         # M2: release the idempotency reservation that was made for
         # this order. release() is idempotent (discard on a missing
         # key), so this is safe even if the pipeline already released
@@ -1848,7 +1851,6 @@ class ExecutionEngine:
             self._cache.update_order(modified)
             event_cid = request.correlation_id or order.correlation_id
             _modified_event = OrderModified(order=modified, correlation_id=event_cid)
-            self._bus.publish(_modified_event)
             # Persist: without this a restart rebuilds the order from its
             # pre-modification snapshot, and the process comes back believing a
             # price or quantity the venue has already changed. Gated like
@@ -1859,6 +1861,9 @@ class ExecutionEngine:
             if not self._append(_modified_event):
                 log.error("OrderModified not durable for %s", order_id)
                 raise RuntimeError("order_modified_not_durable")
+            # Durable-before-publish (mirrors placement): publish only
+            # once the outcome append above succeeded.
+            self._bus.publish(_modified_event)
         except Exception:
             # Any failure — unknown order, terminal order, risk denial, venue
             # refusal — frees the key for a genuinely new attempt. Never leave

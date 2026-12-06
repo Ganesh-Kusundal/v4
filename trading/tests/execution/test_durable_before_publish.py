@@ -16,6 +16,7 @@ import pytest
 from tradex_domain import (
     CorrelationId,
     Equity,
+    OrderId,
     OrderRequest,
     OrderSide,
     OrderStatus,
@@ -23,7 +24,13 @@ from tradex_domain import (
     Price,
     Quantity,
 )
-from tradex_domain.events import DomainEvent, OrderPlaced, OrderRejected
+from tradex_domain.events import (
+    DomainEvent,
+    OrderCancelled,
+    OrderModified,
+    OrderPlaced,
+    OrderRejected,
+)
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fill_sources import SimulatedFillSource, make_order
 from tradex_execution.idempotency import MemoryIdempotencyGuard
@@ -96,6 +103,33 @@ class _RaisingFillSource(SimulatedFillSource):
     def submit(self, request: OrderRequest):
         self.submit_calls += 1
         raise ValueError("lot size invalid")
+
+
+class _RecordingVenueFillSource(_AckOnlyFillSource):
+    """ACK-only source that records venue cancel/modify dispatches."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancel_calls: list[OrderId] = []
+        self.modify_calls: list[tuple[OrderId, OrderRequest]] = []
+
+    def cancel(self, order_id: OrderId) -> None:
+        self.cancel_calls.append(order_id)
+
+    def modify(self, order_id: OrderId, request: OrderRequest) -> None:
+        self.modify_calls.append((order_id, request))
+
+
+def _seeded_engine(bus, store, fill_source) -> tuple[ExecutionEngine, OrderId]:
+    """Engine with one ACK order already in cache + OrderPlaced in store."""
+    engine = _engine(bus, store, fill_source=fill_source)
+    order_id = OrderId(value="durable-before-publish-1")
+    original = make_order(
+        _request(), status=OrderStatus.ACK, order_id=order_id,
+    )
+    store.append(OrderPlaced(order=original))
+    engine.cache.update_order(original)
+    return engine, order_id
 
 
 def _engine(bus, store, *, risk_manager=None, fill_source=None) -> ExecutionEngine:
@@ -229,4 +263,90 @@ def test_fill_source_rejection_success_appends_before_publish() -> None:
     assert receipt.status is OrderStatus.REJECTED
     assert shared.index(("append", "OrderRejected")) < shared.index(
         ("publish", "OrderRejected")
+    )
+
+
+def test_cancel_outcome_append_failure_publishes_no_order_cancelled() -> None:
+    """(a) Cancel outcome append fails → raises, nothing published.
+
+    The venue dispatch DID happen (cancel intent + dispatch precede the
+    outcome append by design), but no subscriber may observe a terminal
+    state the log cannot rebuild on restart.
+    """
+    shared: list[tuple[str, str]] = []
+    bus = ReactiveBus()
+    cancelled_seen: list[OrderCancelled] = []
+    bus.of_type(OrderCancelled).subscribe(cancelled_seen.append)
+    fill = _RecordingVenueFillSource()
+    engine, order_id = _seeded_engine(
+        bus, _RecordingStore(shared, fail_type=OrderCancelled), fill
+    )
+    shared.clear()
+
+    with pytest.raises(RuntimeError, match="order_cancelled_not_durable"):
+        engine.cancel(order_id)
+
+    assert cancelled_seen == []
+    assert len(fill.cancel_calls) == 1
+    assert ("append", "CancelRequested") in shared
+    assert ("append", "OrderCancelled") in shared
+
+
+def test_modify_outcome_append_failure_publishes_no_order_modified() -> None:
+    """(b) Modify outcome append fails → raises, nothing published."""
+    shared: list[tuple[str, str]] = []
+    bus = ReactiveBus()
+    modified_seen: list[OrderModified] = []
+    bus.of_type(OrderModified).subscribe(modified_seen.append)
+    fill = _RecordingVenueFillSource()
+    engine, order_id = _seeded_engine(
+        bus, _RecordingStore(shared, fail_type=OrderModified), fill
+    )
+    shared.clear()
+
+    with pytest.raises(RuntimeError, match="order_modified_not_durable"):
+        engine.modify(order_id, _request(cid="modify-durable-before-publish"))
+
+    assert modified_seen == []
+    assert len(fill.modify_calls) == 1
+    assert ("append", "OrderModified") in shared
+
+
+def test_cancel_success_appends_before_publish() -> None:
+    """(c) Cancel success ordering: outcome append precedes publish."""
+    shared: list[tuple[str, str]] = []
+    bus = ReactiveBus()
+    bus.of_type(OrderCancelled).subscribe(
+        lambda event: shared.append(("publish", "OrderCancelled"))
+    )
+    fill = _RecordingVenueFillSource()
+    engine, order_id = _seeded_engine(bus, _RecordingStore(shared), fill)
+    shared.clear()
+
+    cancelled = engine.cancel(order_id)
+
+    assert cancelled.status is OrderStatus.CANCELLED
+    assert shared.index(("append", "CancelRequested")) < shared.index(
+        ("append", "OrderCancelled")
+    ) < shared.index(("publish", "OrderCancelled"))
+
+
+def test_modify_success_appends_before_publish() -> None:
+    """(c) Modify success ordering: outcome append precedes publish."""
+    shared: list[tuple[str, str]] = []
+    bus = ReactiveBus()
+    bus.of_type(OrderModified).subscribe(
+        lambda event: shared.append(("publish", "OrderModified"))
+    )
+    fill = _RecordingVenueFillSource()
+    engine, order_id = _seeded_engine(bus, _RecordingStore(shared), fill)
+    shared.clear()
+
+    modified = engine.modify(
+        order_id, _request(cid="modify-durable-before-publish-success")
+    )
+
+    assert modified.status is not OrderStatus.CANCELLED
+    assert shared.index(("append", "OrderModified")) < shared.index(
+        ("publish", "OrderModified")
     )
