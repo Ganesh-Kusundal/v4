@@ -1051,6 +1051,11 @@ def _compose_scanner(
     bus: Any,
     metrics: Any,
     wire_strategies: bool,
+    #: Inc4 integration: live/paper snapshot scans anchor to this
+    #: clock. ``None`` (the production default path in ``_boot_tail``
+    #: passes the session ``SystemClock``) selects ``SystemClock``.
+    #: Backtest/replay never receive an anchor either way.
+    clock: Any = None,
 ) -> Any:
     """Wire the scanner engine (step 7c of ``_boot_tail``).
 
@@ -1087,9 +1092,24 @@ def _compose_scanner(
             # knows the provider is a venue — rather than inferred from the
             # provider's class inside the engine.
             scanner_call_interval = DEFAULT_SCANNER_CALL_INTERVAL
+        # Inc4 integration (X7): unanchored snapshot scans fetch nothing
+        # by design, so the live/paper composition root opts in with the
+        # live clock. A callable is passed (evaluated per scan), never a
+        # frozen boot-time instant. Backtest/replay stay unanchored:
+        # their windows anchor to streamed bar time, preserving replay
+        # determinism. The streaming path is unaffected either way.
+        if cfg.mode in (Mode.BACKTEST, Mode.REPLAY):
+            scanner_as_of = None
+        else:
+            if clock is None:
+                from tradex_domain import SystemClock
+
+                clock = SystemClock()
+            scanner_as_of = clock.now
         scanner_engine = ScannerEngine(
             market=scanner_market,
             min_call_interval=scanner_call_interval,
+            as_of=scanner_as_of,
         )
         # G7: stream Candle events into the scanner's rolling buffer so
         # _history() can serve incremental data instead of re-fetching.
@@ -1426,6 +1446,9 @@ def _boot_tail(
     scanner_engine = _compose_scanner(
         cfg, broker=broker, bus=bus, metrics=metrics,
         wire_strategies=wire_strategies,
+        # Same live clock the risk gate evaluates on (line ~1172): one
+        # wall-clock authority for the whole live/paper composition.
+        clock=SystemClock(),
     )
 
     # 8. Create session — strategies registered, scanner engine bound
