@@ -132,6 +132,10 @@ class RiskManager:
         #: that can name an in-flight intent before it lands in the OMS.
         #: Deduplicated against ``orders_provider`` by correlation id.
         self._explicit_reservations: dict[str, OrderRequest] = {}
+        #: I3: still-reserving residuals with no resolvable mark, as of the
+        #: last ``_reservation_entries`` snapshot. Counted, never zero:
+        #: ``check()`` denies exposure-increasing requests while > 0.
+        self._unmarkable_reservations: int = 0
         #: Callable mapping an instrument to its current market price (Price
         #: or Decimal). When None (or when it yields no usable price),
         #: exposure falls back to the position's avg_price.
@@ -306,8 +310,16 @@ class RiskManager:
         Only the *residual* (quantity minus filled_quantity) of a
         still-reserving order counts: the filled part is already in the
         position book, so counting the whole quantity would double-count
-        a partial fill. """
+        a partial fill.
+
+        I3: a still-reserving residual whose mark is unresolvable is
+        counted in ``self._unmarkable_reservations`` instead of being
+        silently skipped as zero — ``check()`` fails closed on it for
+        exposure-increasing requests. Skipping it (the old behaviour)
+        let an unpriced MARKET working order reserve nothing pre-tick.
+        """
         entries: list[tuple[Any, Decimal, Decimal]] = []
+        unmarkable = 0
         seen_keys: set[str] = set()
         if self._orders_provider is not None:
             try:
@@ -333,6 +345,7 @@ class RiskManager:
                     continue
                 mark = self._order_mark(order)
                 if mark is None:
+                    unmarkable += 1
                     continue
                 side = getattr(order, "side", None)
                 signed = residual if side is OrderSide.BUY else -residual
@@ -344,10 +357,14 @@ class RiskManager:
                 continue
             residual = request.quantity.value
             mark = self._mark_for_trade(request)
-            if mark is None or residual <= 0:
+            if residual <= 0:
+                continue
+            if mark is None:
+                unmarkable += 1
                 continue
             signed = residual if request.side is OrderSide.BUY else -residual
             entries.append((request.instrument, signed, mark))
+        self._unmarkable_reservations = unmarkable
         return entries
 
     def reserved_exposure(self) -> Decimal:
@@ -798,10 +815,16 @@ class RiskManager:
             # caps below), not current exposure plus incoming notional:
             # the additive form denied reductions and made an over-cap
             # book (price moved / cap lowered) impossible to flatten.
+            # I3 fail-closed: a working order whose residual cannot be
+            # marked must never reserve zero. Deny exposure-increasing
+            # requests while any exist; reductions/flattens stay allowed
+            # (same never-block-a-flatten semantics as the caps below).
             if max_position_value is not None:
                 resulting_exposure, _ = self._resulting_exposures(
                     request, exclude_order_id=exclude_order_id,
                 )
+                if self._unmarkable_reservations > 0 and self._increases_exposure(request):
+                    return self._deny("unmarkable_reservation", now=now)
                 if resulting_exposure > max_position_value:
                     return self._deny("position_value_exceeded", now=now)
 
@@ -817,6 +840,8 @@ class RiskManager:
                 gross, net = self._resulting_exposures(
                     request, exclude_order_id=exclude_order_id,
                 )
+                if self._unmarkable_reservations > 0 and self._increases_exposure(request):
+                    return self._deny("unmarkable_reservation", now=now)
                 if (
                     self._max_gross_exposure is not None
                     and gross > self._max_gross_exposure

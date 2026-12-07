@@ -46,7 +46,14 @@ let fileLoaded = false;
 
 function storeFilePath(): string | null {
   const custom = process.env.ORDER_PROPOSAL_PATH?.trim();
-  return custom ? path.resolve(custom) : null;
+  if (custom) return path.resolve(custom);
+  // Default persistence (C2): losing uncertain intent keys on restart is a
+  // duplicate-order hazard, so the store lives under the gitignored .data/
+  // state dir by default instead of memory-only. Tests running outside the
+  // app tree get a path under cwd/.data which stays ignored by the app's
+  // .gitignore only inside vibe-trading/; set ORDER_PROPOSAL_PATH to a tmp
+  // file in tests that need isolation (existing suites already do).
+  return path.resolve(process.cwd(), ".data", "order-proposals.json");
 }
 
 function persistProposals(): void {
@@ -74,14 +81,19 @@ function loadProposalsFromFile(): void {
     if (!Array.isArray(parsed)) return;
     const now = Date.now();
     for (const raw of parsed as StoredOrderProposal[]) {
+      // Uncertain intents survive expiry/restart by design (C2): their key
+      // is the only thing preventing a duplicate economic order, so they
+      // load regardless of the TTL and stay until reconciled. Proposed
+      // intents keep the TTL.
+      const isUncertain = raw && raw.state === "uncertain";
       if (
         raw &&
         typeof raw.token === "string" &&
         typeof raw.idempotencyKey === "string" &&
         typeof raw.expiresAtMs === "number" &&
-        raw.expiresAtMs > now
+        (raw.expiresAtMs > now || isUncertain)
       ) {
-        proposals.set(raw.token, { ...raw, state: raw.state === "uncertain" ? "uncertain" : "proposed" });
+        proposals.set(raw.token, { ...raw, state: isUncertain ? "uncertain" : "proposed" });
       }
     }
   } catch {
@@ -93,7 +105,10 @@ function pruneExpired(): void {
   const now = Date.now();
   let changed = false;
   for (const [token, proposal] of proposals) {
-    if (proposal.expiresAtMs <= now) {
+    // Never prune an uncertain intent (C2): expiring it silently would let a
+    // re-propose mint a fresh key and double the economic order. Uncertain
+    // entries leave only via an accepted/rejected reconciliation outcome.
+    if (proposal.state !== "uncertain" && proposal.expiresAtMs <= now) {
       proposals.delete(token);
       changed = true;
     }
@@ -132,7 +147,7 @@ export function getStoredOrderProposal(token: string): StoredOrderProposal | nul
   loadProposalsFromFile();
   const proposal = proposals.get(token);
   if (!proposal) return null;
-  if (proposal.expiresAtMs <= Date.now()) {
+  if (proposal.state !== "uncertain" && proposal.expiresAtMs <= Date.now()) {
     proposals.delete(token);
     persistProposals();
     return null;

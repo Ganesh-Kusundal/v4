@@ -189,6 +189,9 @@ interface OrderProposalItem {
   kind: "order_proposal";
   timestamp: number;
   proposal: ChatOrderProposal;
+  /** I5: settled receipt once confirmed; syncs the card so it cannot
+   *  re-arm after a remount and keeps the proposal out of the pending set. */
+  submitted?: { orderId: string; status: string } | null;
 }
 type LiveItem = ProposalItem | ScheduledProposalItem | LiveActionItem | OrderProposalItem;
 
@@ -1874,9 +1877,23 @@ export function Agent() {
                 );
               }
               if (row.item.kind === "order_proposal") {
+                const proposalToken = row.item.proposal.confirmation_token;
                 return (
                   <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
-                    <OrderProposalCard proposal={row.item.proposal} />
+                    <OrderProposalCard
+                      proposal={row.item.proposal}
+                      submitted={row.item.submitted ?? null}
+                      onConfirmed={(result) =>
+                        setLiveItems((items) =>
+                          items.map((item) =>
+                            item.kind === "order_proposal" &&
+                            item.proposal.confirmation_token === proposalToken
+                              ? { ...item, submitted: result }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
                   </div>
                 );
               }

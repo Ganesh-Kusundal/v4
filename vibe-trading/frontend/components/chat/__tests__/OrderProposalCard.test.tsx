@@ -65,6 +65,32 @@ describe("OrderProposalCard", () => {
     expect(await screen.findByText(/broker bracket unsupported/)).toBeInTheDocument();
   });
 
+  it("parent-settled submitted receipt keeps card settled and notifies parent (I5)", async () => {
+    mocked.confirmOrderProposal.mockResolvedValue({
+      order_id: "ord-7",
+      status: "OPEN",
+      proposal_id: "prop_test123",
+      source: "chat",
+    });
+    const onConfirmed = vi.fn();
+    const { rerender } = render(
+      <OrderProposalCard proposal={proposal()} submitted={null} onConfirmed={onConfirmed} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /confirm order/i }));
+    await waitFor(() => expect(onConfirmed).toHaveBeenCalledWith({ orderId: "ord-7", status: "OPEN" }));
+    // Parent syncs the receipt back down (remount-equivalent rerender): the
+    // card stays settled and Confirm never re-arms.
+    rerender(
+      <OrderProposalCard
+        proposal={proposal()}
+        submitted={{ orderId: "ord-7", status: "OPEN" }}
+        onConfirmed={onConfirmed}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /confirm order/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId("order-confirmed")).toBeInTheDocument();
+  });
+
   it("disables confirm for an expired proposal", () => {
     render(
       <OrderProposalCard

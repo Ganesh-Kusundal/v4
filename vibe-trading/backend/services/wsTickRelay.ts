@@ -293,10 +293,12 @@ export function attachWsTickRelay(
   };
 
   /**
-   * Upgrade auth (Inc5 / X4): when a BFF token is configured, require a valid
-   * Bearer/`x-bff-token` header or `?ticket=` (single-use SSE ticket, or the
-   * raw token for non-browser clients). When no token is configured, only
-   * loopback remotes upgrade. A present Origin must be same-host.
+   * Upgrade auth (Inc5 / X4; I1 tightened): when a BFF token is configured,
+   * require a valid Bearer/`x-bff-token` header or a single-use `?ticket=`
+   * SSE ticket. The raw token is NEVER accepted in the query string (URLs
+   * land in logs/proxies; reusable query credentials leak). When no token
+   * is configured, only loopback remotes upgrade. A present Origin must be
+   * same-host.
    */
   const isUpgradeAuthorized = (req: http.IncomingMessage, url: URL): boolean => {
     const origin = req.headers.origin;
@@ -321,7 +323,6 @@ export function attachWsTickRelay(
     const presented = bearer || (typeof req.headers["x-bff-token"] === "string" ? req.headers["x-bff-token"] : "");
     if (presented && timingSafeEqualStr(presented, expected)) return true;
     const ticket = url.searchParams.get("ticket");
-    if (ticket && timingSafeEqualStr(ticket, expected)) return true;
     if (ticket && consumeSseTicket(ticket)) return true;
     return false;
   };

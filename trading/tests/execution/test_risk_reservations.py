@@ -270,3 +270,51 @@ def test_reserve_release_roundtrip_on_explicit_manager() -> None:
     assert rm.check(_request("10")) is False
     rm.release("explicit-1")
     assert rm.check(_request("10")) is True
+
+
+# ---------------------------------------------------------------------------
+# I3: an unmarkable still-reserving residual (MARKET order pre-tick, no
+# price) must fail closed, never reserve zero. Exposure-increasing
+# requests are denied while one exists; reductions stay allowed.
+# ---------------------------------------------------------------------------
+
+
+def _market_order(order_id: str, qty: str = "10") -> Order:
+    return Order(
+        order_id=OrderId(value=order_id),
+        instrument=_INST,
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        quantity=Quantity(value=Decimal(qty)),
+        price=None,
+        time_in_force=TimeInForce.DAY,
+        status=OrderStatus.ACK,
+        filled_quantity=Quantity(value=Decimal("0")),
+    )
+
+
+def test_i3_unmarkable_market_reservation_denies_new_exposure() -> None:
+    rm = RiskManager(
+        positions_provider=lambda: [],
+        orders_provider=lambda: [_market_order("m1")],
+        max_gross_exposure=Decimal("1500"),
+    )
+    rm.bind_cash_provider(lambda: Decimal("100000"))
+    rm.fail_closed_cash = True
+    # The unpriced MARKET working order reserves nothing measurable,
+    # so the old silent-zero behaviour admitted this BUY.
+    assert rm.check(_request("10")) is False
+    assert rm.reserved_exposure() == Decimal("0")
+
+
+def test_i3_unmarkable_reservation_allows_reduction() -> None:
+    # A SELL flattening an existing long stays allowed (never block a
+    # flatten), even while an unmarkable reservation exists.
+    rm = RiskManager(
+        positions_provider=lambda: [_position("10", "100")],
+        orders_provider=lambda: [_market_order("m1")],
+        max_gross_exposure=Decimal("1500"),
+    )
+    rm.bind_cash_provider(lambda: Decimal("100000"))
+    rm.fail_closed_cash = True
+    assert rm.check(_request("5", side=OrderSide.SELL)) is True

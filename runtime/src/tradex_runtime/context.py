@@ -52,8 +52,13 @@ class RuntimeContext:
 
     @property
     def threadsafe_bus(self) -> bool:
-        """Live serializes publishes (feed thread + engine threads + API)."""
-        return self.mode is Mode.LIVE
+        """Online modes serialize publishes (feed + engine + API threads).
+
+        Paper publishes from the same concurrent threads as live, so it
+        gets the wrapper too — otherwise the bus-overflow fail-closed hook
+        (bound on the wrapper) is silently inactive in paper (review I2).
+        Backtest/replay stay single-threaded plain buses."""
+        return self.mode in (Mode.PAPER, Mode.LIVE)
 
     @property
     def needs_durable_guard(self) -> bool:

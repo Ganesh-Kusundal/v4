@@ -28,9 +28,17 @@ export default defineConfig(() => {
       },
     },
     server: {
-      host: "0.0.0.0",
+      // I4: dev server binds loopback only. 0.0.0.0 + allowedHosts:true
+      // exposed the standalone dev server to the LAN. Production serving
+      // is server.ts (middleware mode, loopback fail-fast); host exposure
+      // here is an explicit opt-in via VITE_DEV_HOST (e.g. a container dev
+      // shell), never the default.
+      host: process.env.VITE_DEV_HOST || "127.0.0.1",
       port: 3000,
-      allowedHosts: true,
+      allowedHosts:
+        process.env.VITE_DEV_HOST
+          ? true
+          : ["localhost", "127.0.0.1", "[::1]"],
       hmr: process.env.DISABLE_HMR !== "true",
       watch: process.env.DISABLE_HMR === "true" ? null : {},
     },

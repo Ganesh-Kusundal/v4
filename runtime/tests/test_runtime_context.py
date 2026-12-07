@@ -15,7 +15,9 @@ def _ctx(mode: Mode) -> RuntimeContext:
 def test_predicates_match_each_mode() -> None:
     paper = _ctx(Mode.PAPER)
     assert paper.is_paper and paper.is_online and paper.needs_durable_guard
-    assert not paper.is_live and not paper.threadsafe_bus
+    # I2: paper publishes from feed/engine/API threads like live, so it gets
+    # the threadsafe wrapper (and with it the bus-overflow halt hook).
+    assert not paper.is_live and paper.threadsafe_bus
 
     live = _ctx(Mode.LIVE)
     assert live.is_live and live.is_online and live.needs_durable_guard

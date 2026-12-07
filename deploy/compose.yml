@@ -141,6 +141,11 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "3090"
+      # Required: the BFF refuses a non-loopback bind without a token
+      # (fail-fast in server.ts). Set BFF_TOKEN in deploy/.env; the same
+      # value is the browser Bearer key. ${...:?} fails interpolation loudly
+      # instead of booting a vibe container that immediately exits.
+      BFF_TOKEN: "${BFF_TOKEN:?BFF_TOKEN must be set in deploy/.env for the vibe profile}"
       GATEWAY_URL: "http://gateway:8100"
       CORE_API_URL: "http://api:8080"
       CORE_SERVICE_TOKEN: "${CORE_SERVICE_TOKEN:-}"

@@ -4,6 +4,16 @@ import { cn } from "@/lib/utils";
 
 interface Props {
   proposal: ChatOrderProposal;
+  /**
+   * I5: parent-owned settled state. When the parent (chat timeline) records
+   * a confirmation, it passes the receipt back down so the card stays
+   * settled across remounts instead of re-arming its Confirm button from
+   * local state alone. Omit for uncontrolled (standalone) use.
+   */
+  submitted?: { orderId: string; status: string } | null;
+  /** Called once after a successful confirm so the parent can sync/settle
+   *  the pending proposal (clear it from the pending set). */
+  onConfirmed?: (result: { orderId: string; status: string }) => void;
 }
 
 /**
@@ -12,9 +22,11 @@ interface Props {
  * once with the proposal idempotency key. Nothing reaches a broker before
  * the user presses Confirm.
  */
-export const OrderProposalCard = memo(function OrderProposalCard({ proposal }: Props) {
+export const OrderProposalCard = memo(function OrderProposalCard({ proposal, submitted, onConfirmed }: Props) {
   const [busy, setBusy] = useState(false);
-  const [confirmed, setConfirmed] = useState<{ orderId: string; status: string } | null>(null);
+  const [confirmedLocal, setConfirmedLocal] = useState<{ orderId: string; status: string } | null>(null);
+  // Parent-settled state wins; local state is the uncontrolled fallback.
+  const confirmed = submitted ?? confirmedLocal;
   const [error, setError] = useState<string | null>(null);
   const expired = !confirmed && Date.parse(proposal.expires_at) <= Date.now();
 
@@ -23,7 +35,9 @@ export const OrderProposalCard = memo(function OrderProposalCard({ proposal }: P
     setError(null);
     try {
       const result = await api.confirmOrderProposal(proposal.confirmation_token);
-      setConfirmed({ orderId: result.order_id, status: result.status });
+      const next = { orderId: result.order_id, status: result.status };
+      if (submitted === undefined) setConfirmedLocal(next);
+      onConfirmed?.(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Confirmation failed.");
     } finally {
