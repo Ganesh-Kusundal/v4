@@ -5,6 +5,7 @@ import path from "node:path";
 import express from "express";
 import { createServer as createViteServer } from "vite";
 import { createBackendApp } from "./backend/app.ts";
+import { assertBindAllowed } from "./backend/services/config.ts";
 import { ensureSeededRuns } from "./backend/services/backtestData.ts";
 import { attachWsTickRelay } from "./backend/services/wsTickRelay.ts";
 
@@ -15,6 +16,11 @@ const isProd =
   (fs.existsSync(path.join(distDir, "index.html")) && process.argv.includes("--prod"));
 
 async function start() {
+  // Fail fast: non-loopback HOST without BFF_TOKEN would expose the
+  // unauthenticated BFF to the LAN. Loopback-only runs warn loudly in
+  // assertBindAllowed. Auth wiring itself lives in backend/app.ts.
+  const host = process.env.HOST || "127.0.0.1";
+  assertBindAllowed(host);
   await ensureSeededRuns();
 
   const app = createBackendApp();
@@ -35,7 +41,6 @@ async function start() {
   const httpServer = http.createServer(app);
   attachWsTickRelay(httpServer);
 
-  const host = process.env.HOST || "127.0.0.1";
   httpServer.listen(PORT, host, () => {
     console.log(`Vibe-Trading running on http://${host}:${PORT}`);
   });

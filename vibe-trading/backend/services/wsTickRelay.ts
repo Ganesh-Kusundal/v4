@@ -1,12 +1,22 @@
 import type http from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import { getGatewayApiKey, getGatewayUrl } from "./config.ts";
+import {
+  consumeSseTicket,
+  getBffToken,
+  getGatewayApiKey,
+  getGatewayUrl,
+  hasValidBffToken,
+  isLoopbackAddress,
+  timingSafeEqualStr,
+} from "./config.ts";
 
 export interface WsTickRelayOptions {
   path?: string;
   upstreamUrl?: string;
   apiKey?: string;
+  /** Override for tests/hosts that inject the BFF token out-of-band. */
+  bffToken?: string;
   idleCloseGraceMs?: number;
 }
 
@@ -114,7 +124,7 @@ export function attachWsTickRelay(
     const sep = baseWs.includes("?") ? "&" : "?";
     const targetUrl = key ? `${baseWs}${sep}api_key=${encodeURIComponent(key)}` : baseWs;
 
-    const ws = new WebSocket(targetUrl);
+    const ws = new WebSocket(targetUrl, key ? { headers: { "x-api-key": key, Authorization: `Bearer ${key}` } } : undefined);
     upstream = ws;
     upstreamReady = false;
 
@@ -273,15 +283,61 @@ export function attachWsTickRelay(
     });
   });
 
-  const onUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-    let pathname = "";
+  const denyUpgrade = (socket: Duplex, status: number, reason: string) => {
     try {
-      pathname = new URL(req.url ?? "", "http://localhost").pathname;
+      socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    } catch {
+      // socket already gone
+    }
+    socket.destroy();
+  };
+
+  /**
+   * Upgrade auth (Inc5 / X4): when a BFF token is configured, require a valid
+   * Bearer/`x-bff-token` header or `?ticket=` (single-use SSE ticket, or the
+   * raw token for non-browser clients). When no token is configured, only
+   * loopback remotes upgrade. A present Origin must be same-host.
+   */
+  const isUpgradeAuthorized = (req: http.IncomingMessage, url: URL): boolean => {
+    const origin = req.headers.origin;
+    if (typeof origin === "string" && origin.trim()) {
+      let originHost = "";
+      try {
+        originHost = new URL(origin).host;
+      } catch {
+        return false;
+      }
+      const hostHeader = req.headers.host ?? "";
+      if (originHost !== hostHeader) return false;
+    }
+    const expected = opts.bffToken ?? getBffToken();
+    if (!expected) {
+      return isLoopbackAddress(req.socket.remoteAddress);
+    }
+    if (hasValidBffToken(req)) return true;
+    // Covers an out-of-band opts.bffToken override (hasValidBffToken reads env only).
+    const authz = req.headers.authorization;
+    const bearer = typeof authz === "string" && authz.startsWith("Bearer ") ? authz.slice("Bearer ".length).trim() : "";
+    const presented = bearer || (typeof req.headers["x-bff-token"] === "string" ? req.headers["x-bff-token"] : "");
+    if (presented && timingSafeEqualStr(presented, expected)) return true;
+    const ticket = url.searchParams.get("ticket");
+    if (ticket && timingSafeEqualStr(ticket, expected)) return true;
+    if (ticket && consumeSseTicket(ticket)) return true;
+    return false;
+  };
+
+  const onUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(req.url ?? "", "http://localhost");
     } catch {
       return;
     }
-    if (pathname !== mountPath) return;
-
+    if (parsed.pathname !== mountPath) return;
+    if (!isUpgradeAuthorized(req, parsed)) {
+      denyUpgrade(socket, 401, "Unauthorized");
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit("connection", ws, req);
     });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { withWsAuthTicket } from "../lib/apiAuth";
 
 export interface LiveTickQuote {
   instrument: string;
@@ -138,11 +139,20 @@ export function useLiveQuotes(
       }
     };
 
-    const connect = () => {
+    const connect = async () => {
       if (disposed) return;
       setStatus(attempt === 0 ? "connecting" : "reconnecting");
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/ticks`);
+      let wsUrl = `${proto}//${window.location.host}/ws/ticks`;
+      try {
+        wsUrl = await withWsAuthTicket(wsUrl);
+      } catch {
+        // No stored key (loopback dev mode): connect bare; the relay admits
+        // loopback remotes without a ticket. Ticket-mode failures surface as
+        // a refused upgrade and the normal reconnect path retries.
+      }
+      if (disposed) return;
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {

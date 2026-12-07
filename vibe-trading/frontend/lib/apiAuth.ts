@@ -2,6 +2,18 @@ import { safeGet, safeRemove, safeSet } from "@/lib/storage";
 
 const STORAGE_KEY = "vibe_trading_api_auth_key";
 
+/**
+ * BFF token model (Inc5 / X4, single-operator):
+ * - The operator stores the shared secret once (Settings page); it is sent as
+ *   `Authorization: Bearer <token>` on API calls (`authHeaders`, merged
+ *   centrally in api.ts `request()`). The backend checks it against
+ *   `BFF_TOKEN` / `TRADEX_BFF_TOKEN` when configured.
+ * - No token stored/configured = loopback dev mode: the backend only allows
+ *   loopback remotes and warns at startup; non-loopback binds fail fast.
+ * - EventSource/WS cannot send headers, so callers exchange the stored key
+ *   for a single-use SSE ticket (below) or append it as `?ticket=` on the
+ *   WS relay URL. The raw key never goes in a URL for SSE.
+ */
 export function getApiAuthKey(): string {
   return safeGet(STORAGE_KEY) || "";
 }
@@ -50,4 +62,13 @@ export async function withAuthTicket(url: string): Promise<string> {
   }
   const sep = url.includes("?") ? "&" : "?";
   return `${url}${sep}ticket=${encodeURIComponent(ticket)}`;
+}
+
+/**
+ * URL for the `/ws/ticks` relay. Browsers cannot set WS upgrade headers, so
+ * when a key is stored we mint a single-use ticket and pass `?ticket=`
+ * (same flow as SSE); loopback dev mode connects without one.
+ */
+export async function withWsAuthTicket(url: string): Promise<string> {
+  return withAuthTicket(url);
 }

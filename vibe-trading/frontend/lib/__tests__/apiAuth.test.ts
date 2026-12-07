@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getApiAuthKey, setApiAuthKey, authHeaders, withAuthTicket } from "../apiAuth";
+import { getApiAuthKey, setApiAuthKey, authHeaders, withAuthTicket, withWsAuthTicket } from "../apiAuth";
 
 describe("apiAuth", () => {
   beforeEach(() => {
@@ -138,6 +138,27 @@ describe("apiAuth", () => {
         ),
       );
       await expect(withAuthTicket("http://api/stream")).rejects.toThrow(/missing ticket/);
+    });
+
+    it("withWsAuthTicket mints a ticket for the WS relay URL (Inc5)", async () => {
+      setApiAuthKey("token-xyz");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(JSON.stringify({ ticket: "WS-TICKET" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        ),
+      );
+      await expect(withWsAuthTicket("ws://host/ws/ticks")).resolves.toBe("ws://host/ws/ticks?ticket=WS-TICKET");
+    });
+
+    it("withWsAuthTicket passes through unchanged in loopback dev mode", async () => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      await expect(withWsAuthTicket("ws://host/ws/ticks")).resolves.toBe("ws://host/ws/ticks");
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
 });

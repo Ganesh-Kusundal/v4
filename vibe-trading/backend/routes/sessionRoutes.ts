@@ -18,6 +18,7 @@ import {
   sendSessionMessage,
 } from "../services/geminiAgent.ts";
 import { SWARM_PRESETS } from "../services/state.ts";
+import { getSseTicketTtlMs, mintSseTicket } from "../services/config.ts";
 import { listUploadedFiles, saveUploadedFile } from "../services/uploadStore.ts";
 import { asyncHandler } from "../utils/http.ts";
 
@@ -29,8 +30,12 @@ const upload = multer({
 export function createSessionRouter(): Router {
   const router = Router();
 
+  // Mint a single-use, short-lived SSE ticket stored server-side (config.ts).
+  // The app.ts gate consumes it on the SSE endpoint; minting itself rides the
+  // normal BFF auth gate (Bearer when a token is configured, loopback-only
+  // otherwise), so an unauthenticated caller cannot obtain a ticket.
   router.post("/auth/sse-ticket", (_req, res) => {
-    res.json({ ticket: crypto.randomBytes(12).toString("hex") });
+    res.json({ ticket: mintSseTicket(), expires_in_ms: getSseTicketTtlMs() });
   });
 
   router.post("/upload", upload.single("file"), (req, res) => {
