@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 from tradex_domain import IndicatorComputer, ScannerDefinition, ScannerResult
@@ -155,8 +155,10 @@ class ScannerEngine:
     * **Snapshot** (legacy): ``_history()`` fetches from the market provider
       on every scan.  Still used as fallback when no bars have been streamed.
     * **Streaming** (G7): call ``consume(candle)`` to append bars into a
-      per-instrument rolling buffer.  Once the buffer has data, ``_history()``
-      returns it directly — no market round-trip.
+      per-instrument, per-timeframe rolling buffer.  Once the buffer for the
+      definition's timeframe holds enough bars to warm its conditions,
+      ``_history()`` returns it directly — no market round-trip.  A shorter
+      buffer is topped up from the provider (see :meth:`_history`).
 
     The streaming buffer is sized from the definition it is asked to evaluate
     (:func:`warmup_bars`), not from a constant: a buffer shorter than an
@@ -190,6 +192,7 @@ class ScannerEngine:
         cache_ttl_seconds: float = _DEFAULT_CACHE_TTL_SECONDS,
         cache_max_entries: int = _DEFAULT_CACHE_MAX_ENTRIES,
         limiter: ScanRateLimiter | None = None,
+        as_of: datetime | Callable[[], datetime] | None = None,
     ) -> None:
         self._market = market
         if analytics is None:
@@ -200,8 +203,14 @@ class ScannerEngine:
         # Buffer size until the first definition run sizes it from the warmup.
         self._buffer_cap = _DEFAULT_MAX_BARS if max_bars is None else max_bars
         self._sized = False
-        # Per-instrument rolling buffer keyed by instrument symbol.
-        self._buffers: dict[str, deque[Candle]] = defaultdict(self._new_buffer)
+        # Per-(instrument, timeframe) rolling buffers, keyed by symbol AND
+        # bar timeframe.  Keying by instrument alone let any nonempty buffer
+        # be relabelled with the requested timeframe (Finding 8): one stray
+        # M1 candle satisfied a D1 scan.  Histories are a function of
+        # (instrument, timeframe, bar time) — never of arrival luck.
+        self._buffers: dict[tuple[str, Timeframe], deque[Candle]] = defaultdict(
+            self._new_buffer
+        )
         # AC-13 rate limit.  ``None`` means "decide from the provider",
         # which is the wiring-aware answer; an explicit 0.0 opts out.
         self._limiter = limiter if limiter is not None else ScanRateLimiter(
@@ -229,7 +238,29 @@ class ScannerEngine:
         # instead, which is the honest signal: a changed book changes the
         # digest, an unchanged one does not.
         self._bar_version = 0
+        #: Explicit snapshot anchor.  ``None`` (the default, and every
+        #: replay/backtest wiring) means provider windows anchor to the
+        #: latest streamed bar.  A live composition root that deliberately
+        #: wants wall-clock snapshot scans passes ``as_of`` (a value or a
+        #: zero-arg callable returning one) — the anchor is then the
+        #: caller's stated decision, never a hidden ``datetime.now``
+        #: inside the engine (X7).
+        self._as_of = as_of
+        #: Latest streamed bar timestamp across all buffers — the replay/bar
+        #: clock every provider window anchors to (X7).  ``None`` until the
+        #: first bar streams; while it is ``None`` there is no bar time to
+        #: anchor to, so the snapshot path fetches nothing rather than
+        #: falling back to the wall clock.
+        self._latest_bar_at: datetime | None = None
         self._portfolio: PortfolioSnapshot | None = None
+
+    def _anchor(self) -> datetime | None:
+        """Timestamp provider windows end at: explicit ``as_of`` if given,
+        else the latest streamed bar, else ``None`` (no bar time exists,
+        so no wall-clock fetch is made — replay determinism, X7)."""
+        if self._as_of is not None:
+            return self._as_of() if callable(self._as_of) else self._as_of
+        return self._latest_bar_at
 
     def _new_buffer(self) -> deque[Candle]:
         return deque(maxlen=self._buffer_cap)
@@ -254,21 +285,26 @@ class ScannerEngine:
     # -- streaming entry point ---------------------------------------------------
 
     def consume(self, candle: Candle) -> None:
-        """Append *candle* to the per-instrument rolling buffer.
+        """Append *candle* to its (instrument, timeframe) rolling buffer.
 
         This is the public entry point for the bar stream (bus subscription,
         aggregator callback, etc.).  The buffer is bounded by ``max_bars``
         until the first definition run resizes it to that definition's warmup
         (and grows for a later, longer one); oldest bars are dropped
-        automatically by the underlying ``deque``.
+        automatically by the underlying ``deque``.  A candle lands only in
+        its own timeframe's buffer — a D1 scan can never be served M1 bars
+        relabelled as D1.
 
         Also invalidates the result cache.  A streamed bar can change what a
         scan returns — a new D1 close, or a buffer that has just become long
         enough for an indicator to warm — and a cache that kept serving the
         pre-bar answer would report a setup the book has already moved past.
         """
-        key = _instrument_key(candle.instrument)
-        self._buffers[key].append(candle)
+        self._buffers[_buffer_key(candle.instrument, candle.timeframe)].append(candle)
+        if candle.timestamp is not None and (
+            self._latest_bar_at is None or candle.timestamp > self._latest_bar_at
+        ):
+            self._latest_bar_at = candle.timestamp
         self._bar_version += 1
 
     def set_portfolio(self, portfolio: PortfolioSnapshot | None) -> None:
@@ -361,10 +397,11 @@ class ScannerEngine:
         correlation_id: str | None = None,
     ) -> list[ScannerResult]:
         conditions = definition.conditions
-        self._size_buffers(warmup_bars(conditions))
+        needed_bars = warmup_bars(conditions)
+        self._size_buffers(needed_bars)
         results: list[tuple[ScannerResult, str | None]] = []
         for instrument in definition.universe:
-            series = self._history(instrument, definition.timeframe)
+            series = self._history(instrument, definition.timeframe, required_bars=needed_bars)
             result = self._evaluate(instrument, series, conditions)
             if conditions and not result.matched_conditions:
                 continue
@@ -445,6 +482,9 @@ class ScannerEngine:
         ``bar_version``  bumped by ``consume``.  This is the invalidation
             rule for streamed data: it makes a pre-bar entry unreachable, so
             a new D1 bar never serves a pre-close answer.
+        ``anchor``  the snapshot window's end (explicit ``as_of`` or latest
+            bar time), so two snapshots anchored at different bar times
+            can never share an entry.
         ``portfolio``  the book's *content*.  This is the invalidation rule
             for holdings: a different book is a different digest and must
             miss; an identical one is the same digest and must hit, which is
@@ -463,9 +503,9 @@ class ScannerEngine:
         request to learn something the counter already says.
 
         The TTL is the backstop for the one case a key cannot express: the
-        snapshot path's window is anchored to ``datetime.now(UTC)``, so with
-        no new bar streamed the key is identical while the data underneath
-        moves on.
+        snapshot path's window is anchored to the latest streamed bar, so
+        with no new bar streamed the key is identical while the data
+        underneath moves on.
         """
         return _fingerprint(
             {
@@ -476,6 +516,7 @@ class ScannerEngine:
                 "window_days": self._window_days,
                 "timeframe": str(timeframe),
                 "bar_version": self._bar_version,
+                "anchor": str(self._anchor()),
                 "portfolio": _portfolio_key(self._portfolio),
             }
         )
@@ -490,26 +531,50 @@ class ScannerEngine:
         self,
         instrument: Any,
         timeframe: Timeframe = Timeframe.D1,
+        *,
+        required_bars: int = 0,
     ) -> HistoricalSeries:
-        key = _instrument_key(instrument)
-        buf = self._buffers.get(key)
-        if buf:
-            # Streaming path — return buffered candles directly.  No provider
-            # call, so the rate limit does not apply (and must not: pacing
-            # an in-memory read would only slow a scan down).
-            candles = list(buf)
+        """History for (instrument, timeframe), from buffer or provider.
+
+        Streaming first: the (instrument, timeframe) buffer serves the scan
+        directly when it alone meets *required_bars* — the warmup the
+        definition's conditions need — so a warm scan makes no provider
+        call.  Below warmup the provider is asked for *matching-timeframe*
+        history ending at bar time, and the two are merged (provider bars
+        before the buffer's tail, de-duplicated by timestamp); history
+        replaces nothing the stream already said.
+
+        The provider window ends at the latest streamed bar timestamp,
+        never at the wall clock (X7): in replay a wall-clock window serves
+        bars from the future relative to the bar being scanned.  While no
+        bar has streamed there is no bar time to anchor to, so the snapshot
+        path fetches nothing and returns an empty series — the same scan
+        in replay is then a pure function of the bars fed.
+        """
+        buf = self._buffers.get(_buffer_key(instrument, timeframe))
+        buffered = list(buf) if buf else []
+        if buffered and len(buffered) >= required_bars:
             return HistoricalSeries(
                 instrument=instrument,
                 timeframe=timeframe,
-                candles=candles,
-                start=candles[0].timestamp,
-                end=candles[-1].timestamp,
+                candles=buffered,
+                start=buffered[0].timestamp,
+                end=buffered[-1].timestamp,
             )
-        # Snapshot fallback — no bars streamed yet; hit the market provider.
+        anchor = self._anchor()
+        if anchor is None:
+            return HistoricalSeries(
+                instrument=instrument,
+                timeframe=timeframe,
+                candles=buffered,
+                start=buffered[0].timestamp if buffered else datetime.min,
+                end=buffered[-1].timestamp if buffered else datetime.min,
+            )
+        # Snapshot fallback — short or empty buffer; hit the market provider.
         # This is the scanner's only outbound path, so this is the only place
         # the rate limit has to sit.  Paced *before* the call, not after, so
         # the throttled read is the one that waits.
-        end = datetime.now(UTC)
+        end = anchor
         start = end - timedelta(days=self._window_days)
         if self._limiter.min_interval > 0.0:
             # ``acquire`` blocks until the slot is free; it cannot fail.  If
@@ -519,7 +584,7 @@ class ScannerEngine:
             # has for a provider read that raises.
             self._limiter.acquire()
         try:
-            return self._market.history(instrument, timeframe, start, end)
+            fetched = self._market.history(instrument, timeframe, start, end)
         except (SDKError, NotImplementedError, OSError):
             # ``NotImplementedError`` is not an ``SDKError``: the paper broker
             # raises ``PaperHistoryNotImplemented`` (C5d) rather than fabricate
@@ -527,18 +592,35 @@ class ScannerEngine:
             # otherwise read "no data" as "the market was shut". A screener is
             # a different kind of caller — it asks "does anything score here?"
             # and an empty answer is a legitimate one, not a wrong window. So
-            # the refusal is absorbed here and degrades that one symbol to an
-            # empty series, which is the same contract the SDKError branch
-            # already had. Raw ``OSError`` transport failures (a
+            # the refusal is absorbed here and degrades that one symbol to the
+            # bars already buffered, which is the same contract the SDKError
+            # branch already had. Raw ``OSError`` transport failures (a
             # ``TimeoutError``/``ConnectionError`` from a POST history read)
             # degrade the same way instead of crashing the whole scan.
             return HistoricalSeries(
                 instrument=instrument,
-                timeframe=Timeframe.D1,
-                candles=[],
-                start=start,
-                end=end,
+                timeframe=timeframe,
+                candles=buffered,
+                start=buffered[0].timestamp if buffered else start,
+                end=buffered[-1].timestamp if buffered else end,
             )
+        fetched_candles = [
+            c for c in (fetched.candles or [])
+            if c.timeframe is timeframe and c.timestamp <= end
+        ]
+        tail_start = buffered[0].timestamp if buffered else None
+        merged = [
+            c for c in fetched_candles
+            if tail_start is None or c.timestamp < tail_start
+        ] + buffered
+        merged.sort(key=lambda c: c.timestamp)
+        return HistoricalSeries(
+            instrument=instrument,
+            timeframe=timeframe,
+            candles=merged,
+            start=merged[0].timestamp if merged else start,
+            end=merged[-1].timestamp if merged else end,
+        )
 
     def _annotate(self, result: ScannerResult) -> dict[str, Any]:
         """Attach portfolio context to one result.
@@ -569,9 +651,31 @@ class ScannerEngine:
         series: HistoricalSeries,
         conditions: list[Condition],
     ) -> ScannerResult:
-        values = {cond.name: self._value(series, cond.name, cond.params) for cond in conditions}
-        matched = [cond.name for cond in conditions if self._matches(cond, values.get(cond.name))]
-        score = len(matched) / len(conditions) if conditions else 1.0
+        # Identity is normalized name + parameters (Finding 9): two
+        # conditions on the same indicator with different params — SMA(20)
+        # and SMA(50) — are distinct computations and must never collapse
+        # onto one shared value.  Keys are disambiguated only where a name
+        # repeats with different params, so a single-parameterization scan
+        # keeps its legacy output keys (``sma``, not ``sma_period_20``).
+        keys = _condition_keys(conditions)
+        values: dict[str, float | None] = {}
+        for cond, key in zip(conditions, keys, strict=True):
+            if key not in values:
+                values[key] = self._value(series, cond.name, cond.params)
+        # Score counts each condition once: exact-duplicate conditions are
+        # rejected by the validator before this runs, and same-identity
+        # conditions with different thresholds are separate tests of one
+        # value.  ``matched_conditions`` lists each identity once, so a
+        # repeated name can never inflate either the list or the score
+        # (Report 2 X8).
+        matched: list[str] = []
+        matched_count = 0
+        for cond, key in zip(conditions, keys, strict=True):
+            if self._matches(cond, values.get(key)):
+                matched_count += 1
+                if key not in matched:
+                    matched.append(key)
+        score = matched_count / len(conditions) if conditions else 1.0
         return ScannerResult(
             instrument=instrument,
             score=score,
@@ -632,6 +736,72 @@ def _series_as_of(series: HistoricalSeries) -> str | None:
 def _instrument_key(instrument: Any) -> str:
     """Stable hashable key for per-instrument buffer lookup."""
     return getattr(instrument, "symbol", None) or str(instrument)
+
+
+def _buffer_key(instrument: Any, timeframe: Timeframe) -> tuple[str, Timeframe]:
+    """Buffer identity: instrument *and* timeframe (Finding 8)."""
+    return (_instrument_key(instrument), timeframe)
+
+
+def _condition_identity(cond: Condition) -> tuple[str, tuple[tuple[str, Any], ...]]:
+    """Normalized (name, params) identity of one condition's computation.
+
+    Params are sorted by key so dict order can never split one identity
+    into two (or merge two into one).  Values are compared by equality
+    upstream; only hashability is needed here, via the frozenset in
+    :func:`_condition_keys`.
+    """
+    return (cond.name, tuple(sorted((cond.params or {}).items())))
+
+
+def _condition_keys(conditions: list[Condition]) -> list[str]:
+    """Output key per condition: the bare name, disambiguated on collision.
+
+    A name used with a single parameterization keeps its legacy key
+    (``sma``) — that is what every existing consumer reads.  A name used
+    with several keeps each distinct: ``sma_period_20``, ``sma_period_50``,
+    so SMA(20) and SMA(50) can never overwrite one another whatever order
+    the conditions arrive in (Finding 9).  Same name + same params share
+    one key (one computation, possibly several threshold tests).
+    """
+    by_identity: dict[tuple[str, tuple[tuple[str, Any], ...]], str] = {}
+    names_with_params: set[str] = set()
+    seen_params_by_name: dict[str, list[tuple[tuple[str, Any], ...]]] = {}
+    for cond in conditions:
+        params_key = tuple(sorted((cond.params or {}).items()))
+        seen_params_by_name.setdefault(cond.name, [])
+        if params_key not in seen_params_by_name[cond.name]:
+            seen_params_by_name[cond.name].append(params_key)
+    for name, param_sets in seen_params_by_name.items():
+        if len(param_sets) > 1:
+            names_with_params.add(name)
+    keys: list[str] = []
+    taken: set[str] = set()
+    for cond in conditions:
+        identity = _condition_identity(cond)
+        if identity in by_identity:
+            keys.append(by_identity[identity])
+            continue
+        if cond.name not in names_with_params:
+            key = cond.name
+        else:
+            parts = [str(cond.name)]
+            for param_name, param_value in sorted((cond.params or {}).items()):
+                parts.append(f"{param_name}_{param_value}")
+            key = "_".join(parts)
+        if key in taken:
+            # Distinct identities rendering to one key (e.g. a literal
+            # ``sma_period_20`` condition besides SMA(20)): suffix until
+            # unique rather than silently merging two computations.
+            suffix = 2
+            base = key
+            while key in taken:
+                key = f"{base}_{suffix}"
+                suffix += 1
+        taken.add(key)
+        by_identity[identity] = key
+        keys.append(key)
+    return keys
 
 
 def _portfolio_key(portfolio: PortfolioSnapshot | None) -> Any:

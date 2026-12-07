@@ -8,6 +8,13 @@ timestamp order even when rows arrive unordered:
 
 Bucket labels are the bucket START (``time_bucket`` semantics), matching how
 pandas ``resample(...).agg(...)`` labels bins by default.
+
+The intraday origin is the 09:15 IST session open, passed explicitly so
+SQL buckets land on the domain grid (``tradex_domain.timeframe``): the
+unanchored midnight origin put 09:20 in a 09:00 M30/H1 bucket while the
+domain put it in 09:15 (Finding 10). Daily keeps the midnight origin
+(session-stripped M1 in, so one bucket is still one trading day) and
+weekly anchors to IST Monday 00:00, matching the domain weekly branch.
 """
 
 from __future__ import annotations
@@ -43,7 +50,7 @@ def canonical_timestamp(value: str) -> str:
 RESAMPLE_SQL = """
 SELECT
     symbol,
-    time_bucket(INTERVAL '{interval}', ts) AS bucket,
+    time_bucket(INTERVAL '{interval}', ts{origin_clause}) AS bucket,
     first(open  ORDER BY timestamp) AS open,
     max(high)                        AS high,
     min(low)                         AS low,
@@ -65,7 +72,30 @@ TF_TO_INTERVAL: dict[str, str] = {
     "30m": "30 minutes",
     "1h": "1 hour",
     "1d": "1 day",
+    "1w": "1 week",
 }
+
+#: Intraday ``time_bucket`` origin: the 09:15 IST session open (the domain
+#: grid's anchor).  1970-01-01 09:15 is a whole number of days plus the
+#: open offset, so every intraday width floors from the session open.
+SESSION_OPEN_ORIGIN = "1970-01-01 09:15:00"
+#: Weekly origin: Monday 1970-01-05 00:00 (the domain weekly branch floors
+#: to IST Monday; the epoch itself was a Thursday).
+WEEK_ORIGIN = "1970-01-05 00:00:00"
+
+
+def bucket_origin(timeframe: str, interval: str) -> str | None:
+    """``time_bucket`` origin clause for *timeframe*, or ``None`` (daily).
+
+    Intraday widths anchor at the session open; weekly at IST Monday;
+    daily stays unanchored (midnight), preserving the one-bucket-per-
+    trading-day semantics on session-stripped M1 input.
+    """
+    if timeframe in ("1m", "5m", "15m", "30m", "1h"):
+        return f", TIMESTAMP '{SESSION_OPEN_ORIGIN}'"
+    if timeframe == "1w" or interval == "1 week":
+        return f", TIMESTAMP '{WEEK_ORIGIN}'"
+    return None
 
 
 def resample_sql(
@@ -96,10 +126,19 @@ def resample_sql(
             symbols_clause = f"AND symbol IN ({quoted})"
     return RESAMPLE_SQL.format(
         interval=interval,
+        origin_clause=bucket_origin(timeframe, interval) or "",
         start=start,
         end=end,
         symbols_clause=symbols_clause,
     )
 
 
-__all__ = ["RESAMPLE_SQL", "TF_TO_INTERVAL", "canonical_timestamp", "resample_sql"]
+__all__ = [
+    "RESAMPLE_SQL",
+    "SESSION_OPEN_ORIGIN",
+    "TF_TO_INTERVAL",
+    "WEEK_ORIGIN",
+    "bucket_origin",
+    "canonical_timestamp",
+    "resample_sql",
+]

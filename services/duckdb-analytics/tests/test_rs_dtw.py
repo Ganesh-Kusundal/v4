@@ -21,7 +21,7 @@ class TestRsScoreSql:
     def test_sql_renders_and_bounds(self):
         sql = rs_score_sql(end="2026-08-21 15:30:00", days=20,
                            bars_per_day=25, interval="15 minutes")
-        assert "time_bucket(INTERVAL '15 minutes', ts)" in sql
+        assert "time_bucket(INTERVAL '15 minutes', ts, TIMESTAMP '1970-01-01 09:15:00')" in sql  # session-open origin (Inc4/F10)
         assert "TIMESTAMP '2026-08-21 15:30:00'" in sql   # as_of bound
         assert "HAVING count(*) = 500" in sql             # days*bars_per_day
 

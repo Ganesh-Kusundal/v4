@@ -815,6 +815,13 @@ class BacktestEngine:
         #: P0.2 remainder chase: unfilled quantity left by a volume-capped
         #: fill, re-submitted at each following bar's open until filled.
         pending_remainder: list[dict[str, Any]] = []
+        #: Protective exits awaiting their outcome, keyed by correlation id
+        #: (Finding 11).  A triggered lot is registered here *before*
+        #: submit and shrinks only when a fill confirms quantity; a
+        #: rejection or a zero-fill ACK restores it whole.  The correlation
+        #: id is the join key because it is minted per exit and stamped on
+        #: the order, the fill and the rejection alike.
+        pending_protective: dict[str, dict[str, Any]] = {}
 
         def _legs_of(
             order: Any,
@@ -829,6 +836,13 @@ class BacktestEngine:
             )
 
         def _on_placed(ev: OrderPlaced) -> None:
+            # Index the order's legs — except a protective exit's: those now
+            # describe the lot being exited, not a new position, and
+            # registering a bracket from the exit fill would resurrect the
+            # lot just settled (Finding 11).  The exit's levels ride the
+            # record through the pending registry instead.
+            if getattr(ev.order, "tag", None) == "backtest-protective-exit":
+                return
             order_legs[ev.order.order_id.value] = _legs_of(ev.order)
 
         bus.of_type(OrderPlaced).subscribe(_on_placed)
@@ -906,6 +920,93 @@ class BacktestEngine:
                 for bracket in lots
             ]
 
+        def _pending_key(correlation_id: Any) -> str | None:
+            return (
+                str(correlation_id.value)
+                if correlation_id is not None
+                else None
+            )
+
+        def _protective_legs_for_fill(
+            order_id: str, correlation_id: Any = None
+        ) -> tuple[float | None, float | None, float | None] | None:
+            """Bracket levels still owed by this fill's pending exit, if any.
+
+            Joins on correlation id first — the fill settles synchronously
+            inside submit, before the receipt's order id is known to the
+            registry — then on order id for later subscribers.
+            """
+            key = _pending_key(correlation_id)
+            if key is not None and key in pending_protective:
+                rec = pending_protective[key]
+                return (rec["stop"], rec["target"], rec["trailing_jump"])
+            for rec in pending_protective.values():
+                if rec["order_id"] is not None and rec["order_id"] == order_id:
+                    return (rec["stop"], rec["target"], rec["trailing_jump"])
+            return None
+
+        def _settle_protective_fill(f: Any) -> None:
+            """Shrink the pending lot by this fill's confirmed quantity.
+
+            Runs on every fill; only a fill whose correlation id matches a
+            pending protective exit settles, and only by ``f.quantity`` —
+            the executed amount, never the requested amount.  A partial
+            leaves the lot (levels intact) holding the unfilled remainder;
+            a full fill removes it.  The pending record outlives a partial
+            so the remainder chase settles against the same lot.
+            """
+            key = _pending_key(getattr(f, "correlation_id", None))
+            rec = pending_protective.get(key) if key is not None else None
+            if rec is None:
+                # A remainder-chase fill of a protective exit carries its
+                # own correlation id; join it to the pending lot by
+                # instrument + opposite side instead.
+                for cand_key, cand in pending_protective.items():
+                    lot_side = cand["lot"].side
+                    fill_side = getattr(f, "side", None)
+                    if (
+                        cand["inst_id"] == f.instrument.instrument_id
+                        and lot_side is not None
+                        and fill_side is not None
+                        and lot_side is not fill_side
+                    ):
+                        key, rec = cand_key, cand
+                        break
+            if rec is None:
+                return
+            lot = rec["lot"]
+            inst_id = rec["inst_id"]
+            filled = f.quantity.value
+            if filled <= 0:
+                return
+            remaining_lot = lot.quantity.value - filled
+            if remaining_lot > 0:
+                lot.quantity = Quantity(value=remaining_lot)
+            else:
+                lots = active_brackets.get(inst_id, [])
+                kept = [other for other in lots if other is not lot]
+                if kept:
+                    active_brackets[inst_id] = kept
+                else:
+                    active_brackets.pop(inst_id, None)
+                pending_protective.pop(key, None)
+
+        def _restore_protective(correlation_id: Any, order: Any) -> None:
+            """Undo a pending exit that will never fill (rejection/zero-fill).
+
+            The lot was never shrunk — shrinkage happens only in
+            ``_settle_protective_fill`` — so restoring is dropping the
+            pending record with the lot exactly as it stood: full size,
+            original stop/target, re-armed for the next pierce.  The
+            tag check keeps a plain order's rejection from touching the
+            registry.
+            """
+            if getattr(order, "tag", None) != "backtest-protective-exit":
+                return
+            key = _pending_key(correlation_id)
+            if key is not None:
+                pending_protective.pop(key, None)
+
         def _on_fill(ev: OrderFilled) -> None:
             f = ev.fill
             recorded_fill_objects.append(f)
@@ -918,6 +1019,15 @@ class BacktestEngine:
             stop, target, trailing = order_legs.get(
                 f.order_id.value, (None, None, None)
             )
+            # A protective exit's legs are excluded from ``order_legs`` (they
+            # describe the lot being exited, not a new bracket); the pending
+            # registry carries them, so the record still shows the levels
+            # this fill executed against (Finding 11).
+            pending_legs = _protective_legs_for_fill(
+                f.order_id.value, getattr(f, "correlation_id", None)
+            )
+            if pending_legs is not None:
+                stop, target, trailing = pending_legs
             recorded_fills.append({
                 "time": f.timestamp,
                 # Which instrument this record is about, stated by the record
@@ -942,20 +1052,38 @@ class BacktestEngine:
                 "trailing_jump": trailing,
             })
             inst_id = f.instrument.instrument_id
-            if stop is not None or trailing is not None:
+            # Confirmed protective quantity shrinks its lot now — and only
+            # now (Finding 11).  The protective branch registers the
+            # pending exit before submit; this fill is the first proof any
+            # of it executed, so the lot loses exactly the filled amount
+            # with its stop/target intact for whatever remains.  A
+            # remainder-chase fill carries the same correlation family
+            # through its order legs instead (see ``_flush_remainder``),
+            # so settlement by correlation id covers it too.
+            _settle_protective_fill(f)
+            # A remainder chase of a protective exit carries the bracket's
+            # legs for the record, but it is still the exit executing: it
+            # must settle the pending lot, never register a new one.  Its
+            # tag is the tell (the chase keeps ``backtest-remainder``).
+            fill_tag = getattr(cache.get_order(f.order_id.value), "tag", None)
+            is_remainder_chase = fill_tag == "backtest-remainder"
+            if (
+                (stop is not None or trailing is not None)
+                and not is_remainder_chase
+                and pending_legs is None
+            ):
                 _register_bracket(f, stop, target, trailing)
             else:
                 # A reducing fill with no legs shrinks the oldest opposite
                 # lots FIFO; it must not pop the whole book and leave the
                 # remainder unprotected. Protective-exit fills are tagged
-                # and already accounted for at trigger time (the lot was
-                # shrunk/removed before submit), so they never shrink a
-                # second lot here.
+                # and settled against their pending lot by confirmed
+                # quantity above, so they never shrink a second lot here.
                 fill_order = cache.get_order(f.order_id.value)
                 is_protective_exit = (
                     fill_order is not None
                     and getattr(fill_order, "tag", None) == "backtest-protective-exit"
-                )
+                ) or pending_legs is not None
                 lots = active_brackets.get(inst_id)
                 if lots and not is_protective_exit:
                     remaining = f.quantity.value
@@ -991,10 +1119,21 @@ class BacktestEngine:
                 if order is not None:
                     remaining = order.quantity.value - order.filled_quantity.value
                     if remaining > 0:
+                        # A protective remainder keeps the bracket's levels:
+                        # the chase order carries them, so its fill record
+                        # and any later settlement see the same stop/target
+                        # the unfilled remainder is still protected by
+                        # (Finding 11).  Plain orders carry None.
+                        legs = _protective_legs_for_fill(
+                            f.order_id.value, getattr(f, "correlation_id", None)
+                        )
                         pending_remainder.append({
                             "instrument": f.instrument,
                             "side": f.side,
                             "remaining": remaining,
+                            "stop_loss_price": legs[0] if legs else None,
+                            "target_price": legs[1] if legs else None,
+                            "trailing_jump": legs[2] if legs else None,
                         })
 
         bus.of_type(OrderFilled).subscribe(_on_fill)
@@ -1002,6 +1141,11 @@ class BacktestEngine:
         def _on_rejected(ev: OrderRejected) -> None:
             ts = getattr(ev.order, "reference_timestamp", None)
             stop, target, trailing = _legs_of(ev.order)
+            # A rejected protective exit never executed: its lot stays at
+            # full size with its levels intact and re-arms on the next
+            # pierce (Finding 11).  Dropping the pending record without
+            # restoring was the naked-position defect.
+            _restore_protective(ev.correlation_id, ev.order)
             recorded_fills.append({
                 "time": ts or self._clock.now(),
                 # The same key the filled record carries, and for the same
@@ -1226,6 +1370,11 @@ class BacktestEngine:
             kind: str | None = None
             level: float | None = None
             for lot in lots:
+                # A stop-out on an already-submitted exit waits: its outcome
+                # (fill/reject/zero-fill) is still being settled, and a second
+                # submit against the same lot would double-exit the remainder.
+                if any(rec["lot"] is lot for rec in pending_protective.values()):
+                    continue
                 lot_kind, lot_level = _protective_trigger(
                     candle, lot.side, lot.stop, lot.target,
                 )
@@ -1258,19 +1407,25 @@ class BacktestEngine:
             exit_qty = min(bracket.quantity.value, abs(pos.quantity.value))
             if exit_qty <= 0:
                 return
-            remaining_qty = bracket.quantity.value - exit_qty
-            kept = [
-                lot for lot in lots
-                if lot is not bracket
-                or remaining_qty > 0
-            ]
-            if remaining_qty > 0:
-                bracket.quantity = Quantity(value=remaining_qty)
-            if kept:
-                active_brackets[inst_id] = kept
-            else:
-                active_brackets.pop(inst_id, None)
+            # Register the pending exit BEFORE submitting (Finding 11):
+            # the fill settles synchronously inside submit, so the record
+            # must exist first or there is nothing to settle against.
+            # The lot keeps its full size and levels until a fill confirms
+            # quantity, a rejection restores it whole, and a zero-fill ACK
+            # leaves it armed for the next pierce.  Nothing shrinks here.
             protective_seq += 1
+            correlation_id = CorrelationId(
+                value=mint_correlation_id("backtest-protect", protective_seq),
+            )
+            pending_key = _pending_key(correlation_id) or ""
+            pending_protective[pending_key] = {
+                "lot": bracket,
+                "inst_id": inst_id,
+                "order_id": None,
+                "stop": bracket.stop,
+                "target": bracket.target,
+                "trailing_jump": bracket.trailing_jump,
+            }
             exit_side = (
                 OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
             )
@@ -1280,14 +1435,35 @@ class BacktestEngine:
                 order_type=OrderType.MARKET,
                 quantity=Quantity(value=exit_qty),
                 price=Price(value=Decimal(str(exit_price))),
-                correlation_id=CorrelationId(
-                    value=mint_correlation_id("backtest-protect", protective_seq),
-                ),
+                correlation_id=correlation_id,
                 tag="backtest-protective-exit",
                 reference_timestamp=candle.timestamp,
+                stop_loss_price=Price(value=Decimal(str(bracket.stop))),
+                target_price=(
+                    None if bracket.target is None
+                    else Price(value=Decimal(str(bracket.target)))
+                ),
+                trailing_jump=(
+                    None if bracket.trailing_jump is None
+                    else Price(value=Decimal(str(bracket.trailing_jump)))
+                ),
             )
             # Straight to the engine (AC-22) — the bus is not an order door.
-            engine.submit(request)
+            # Fills settle synchronously inside this call (the pending record
+            # above is what they settle against); rejections restore via
+            # ``_on_rejected``.  What remains is the zero-fill ACK and the
+            # order-id join for remainder legs.
+            receipt = engine.submit(request)
+            rec = pending_protective.get(pending_key)
+            if rec is not None:
+                rec["order_id"] = str(receipt.order_id.value)
+            confirmed = cache.get_order(receipt.order_id.value)
+            if confirmed is not None and confirmed.filled_quantity.value <= 0:
+                # Zero-fill ACK (no liquidity this bar): nothing executed,
+                # so the lot stays whole and armed; the next pierce bar
+                # re-submits.  Dropping the pending record here is the
+                # restore — the lot was never shrunk.
+                pending_protective.pop(pending_key, None)
 
         def _bridge_signal(signal: Signal, candle: Candle) -> None:
             """Publish *signal*'s order against *candle* — the bar AFTER the one
@@ -1388,6 +1564,18 @@ class BacktestEngine:
                 order_type=OrderType.MARKET,
                 quantity=Quantity(value=qty),
                 price=open_price,
+                stop_loss_price=(
+                    None if rec.get("stop_loss_price") is None
+                    else Price(value=Decimal(str(rec["stop_loss_price"])))
+                ),
+                target_price=(
+                    None if rec.get("target_price") is None
+                    else Price(value=Decimal(str(rec["target_price"])))
+                ),
+                trailing_jump=(
+                    None if rec.get("trailing_jump") is None
+                    else Price(value=Decimal(str(rec["trailing_jump"])))
+                ),
                 correlation_id=CorrelationId(
                     value=mint_correlation_id("backtest-remainder", remainder_seq)
                 ),

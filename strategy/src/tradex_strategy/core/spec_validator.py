@@ -127,6 +127,41 @@ def validate_scanner_definition(definition: ScannerDefinition) -> list[str]:
                 f"scanner condition[{idx}] {name!r} has non-numeric threshold {threshold!r}"
             )
 
+    # Exact-duplicate conditions (same normalized name + params + operator +
+    # threshold) are one test written twice.  Admitting them inflated the
+    # matched-conditions score (Report 2 X8) and made "2 of 2 matched" mean
+    # one thing checked twice, so they are rejected here.  Same name with
+    # *different* params (SMA(20) vs SMA(50)) is a legitimate scan: the
+    # engine disambiguates those by normalized parameters (Finding 9), so
+    # they pass.  Same name+params with different operator/threshold is
+    # likewise two real tests of one value and passes.
+    seen_conditions: dict[tuple[Any, ...], int] = {}
+    for idx, cond in enumerate(conditions):
+        if not isinstance(cond, Condition):
+            continue
+        params = getattr(cond, "params", None) or {}
+        if not isinstance(params, dict):
+            continue
+        identity = (
+            getattr(cond, "name", ""),
+            tuple(sorted(params.items())),
+            getattr(cond, "operator", None),
+            getattr(cond, "threshold", None),
+        )
+        try:
+            hash(identity)
+        except TypeError:
+            continue
+        if identity in seen_conditions:
+            problems.append(
+                f"scanner condition[{idx}] duplicates "
+                f"condition[{seen_conditions[identity]}] "
+                f"({identity[0]!r} {dict(identity[1])!r} "
+                f"{identity[2]!r} {identity[3]!r})"
+            )
+        else:
+            seen_conditions[identity] = idx
+
     rank_by = getattr(definition, "rank_by", None)
     if not isinstance(rank_by, str) or not rank_by.strip():
         problems.append(f"scanner definition has invalid rank_by {rank_by!r}")

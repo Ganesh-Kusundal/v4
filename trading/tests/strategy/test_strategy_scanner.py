@@ -37,6 +37,11 @@ from tradex_strategy.core.protocols import Strategy
 from tradex_strategy.core.scanner import ScannerEngine
 
 
+#: Explicit snapshot anchor for these fixtures (Increment 4a/X7): snapshot
+#: scans anchor to an explicit ``as_of``, never a hidden wall clock.
+_ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
+
+
 def _now() -> datetime:
     return datetime(2026, 7, 31, 10, 30, tzinfo=UTC)
 
@@ -108,7 +113,7 @@ class TestScannerEngine:
     def test_scanner_close_condition(self) -> None:
         candles = _series([100.0, 101.0, 102.0, 103.0, 104.0])
         market = _FakeMarket(candles)
-        engine = ScannerEngine(market=market)
+        engine = ScannerEngine(market=market, as_of=_ANCHOR)
         cond = Condition(name="close", operator=">", threshold=100.0)
         defn = ScannerDefinition(universe=[_eq()], conditions=[cond])
         results = engine.run(defn)
@@ -120,7 +125,7 @@ class TestScannerEngine:
     def test_scanner_top_limits_results(self) -> None:
         candles = _series([100.0, 101.0])
         market = _FakeMarket(candles)
-        engine = ScannerEngine(market=market)
+        engine = ScannerEngine(market=market, as_of=_ANCHOR)
         cond = Condition(name="close", operator=">", threshold=50.0)
         defn = ScannerDefinition(
             universe=[_eq(), Equity.of("NSE", "TCS")],
@@ -162,7 +167,7 @@ class TestScannerEngine:
                     end=end,
                 )
 
-        engine = ScannerEngine(market=_FlakyMarket())
+        engine = ScannerEngine(market=_FlakyMarket(), as_of=_ANCHOR)
         cond = Condition(name="close", operator=">", threshold=100.0)
         defn = ScannerDefinition(
             universe=[_eq(), Equity.of("NSE", "TCS")],
@@ -355,7 +360,7 @@ class TestScannerAllIndicators:
         """Each of the 7 registry indicators is usable as a scanner condition."""
         closes = [float(i) for i in range(1, 31)]
         market = _FakeMarket(_series(closes))
-        engine = ScannerEngine(market=market)
+        engine = ScannerEngine(market=market, as_of=_ANCHOR)
         cond = Condition(name=name, operator=">", threshold=0.0)
         defn = ScannerDefinition(universe=[_eq()], conditions=[cond])
         results = engine.run(defn)
@@ -371,7 +376,7 @@ class TestScannerAllIndicators:
         """The 4 native indicators continue to work via the fast-path."""
         closes = [float(i) for i in range(1, 31)]
         market = _FakeMarket(_series(closes))
-        engine = ScannerEngine(market=market)
+        engine = ScannerEngine(market=market, as_of=_ANCHOR)
         cond = Condition(name=name, operator=">", threshold=0.0)
         defn = ScannerDefinition(universe=[_eq()], conditions=[cond])
         results = engine.run(defn)
@@ -383,7 +388,7 @@ class TestScannerAllIndicators:
         """A single scan can mix native and registry indicators."""
         closes = [float(i) for i in range(1, 31)]
         market = _FakeMarket(_series(closes))
-        engine = ScannerEngine(market=market)
+        engine = ScannerEngine(market=market, as_of=_ANCHOR)
         defn = ScannerDefinition(
             universe=[_eq()],
             conditions=[
@@ -407,7 +412,7 @@ class TestScannerAllIndicators:
         threshold (proves the tail value is not silently zeroed)."""
         closes = [float(i) for i in range(100, 130)]
         market = _FakeMarket(_series(closes))
-        engine = ScannerEngine(market=market)
+        engine = ScannerEngine(market=market, as_of=_ANCHOR)
         cond = Condition(name=name, operator=">", threshold=0.0)
         defn = ScannerDefinition(universe=[_eq()], conditions=[cond])
         results = engine.run(defn)
@@ -448,7 +453,7 @@ class TestScannerStreaming:
         """Once bars are streamed, run() uses them instead of the market."""
         # Market returns closes [1,2,3]; stream provides [200,201,202]
         market_candles = _series([1.0, 2.0, 3.0])
-        engine = ScannerEngine(market=_FakeMarket(market_candles), max_bars=10)
+        engine = ScannerEngine(market=_FakeMarket(market_candles), max_bars=10, as_of=_ANCHOR)
         base = datetime(2026, 1, 1, tzinfo=UTC)
         for i in range(3):
             engine.consume(_candle(200.0 + i, base + timedelta(days=i)))
@@ -463,7 +468,7 @@ class TestScannerStreaming:
     def test_empty_buffer_falls_back_to_market(self) -> None:
         """When no bars have been consumed, _history uses the market provider."""
         candles = _series([50.0, 51.0, 52.0])
-        engine = ScannerEngine(market=_FakeMarket(candles))
+        engine = ScannerEngine(market=_FakeMarket(candles), as_of=_ANCHOR)
         # No consume() calls — should use market
         series = engine._history(_eq())
         assert len(series.candles) == 3

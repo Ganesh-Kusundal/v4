@@ -23,6 +23,13 @@ from __future__ import annotations
 from duck_analytics._sql import quote_literal
 from duck_analytics.resample import canonical_timestamp
 
+#: Intraday widths only.  The RS computation is defined on intraday bars;
+#: a daily/weekly width here would silently change ``bars_per_day``
+#: accounting, so it is refused rather than anchored.
+_INTRADAY_INTERVALS = frozenset({
+    "1 minute", "5 minutes", "15 minutes", "30 minutes", "1 hour",
+})
+
 # ln(4) == 2 * ln(2); W_i = 4 ** (j / bars) with j in [1..bars]
 _W_BASE = "exp(ln(4.0) * ({}::DOUBLE / {}))"
 
@@ -43,13 +50,18 @@ def rs_score_ctes(
     Composable into larger scans that need RS context inline.
     """
     end = canonical_timestamp(end)
+    if interval not in _INTRADAY_INTERVALS:
+        raise ValueError(
+            f"unsupported intraday interval {interval!r}; "
+            f"expected one of {sorted(_INTRADAY_INTERVALS)}"
+        )
     ma_s, ma_m, ma_l = (int(x) for x in ma_lens)
     bars = int(days) * int(bars_per_day)
     need = bars + ma_l + 1          # MA warmup + one extra bar for prev close
     start_j = need - bars           # scored rows have j = i - start_j + 1
     return f"""rs_bars_px AS (
     SELECT symbol,
-        time_bucket(INTERVAL '{interval}', ts) AS bucket,
+        time_bucket(INTERVAL '{interval}', ts, TIMESTAMP '1970-01-01 09:15:00') AS bucket,
         max(high) AS high,
         min(low) AS low,
         last(close ORDER BY timestamp) AS close

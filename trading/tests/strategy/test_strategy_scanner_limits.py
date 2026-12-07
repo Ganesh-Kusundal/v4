@@ -42,6 +42,11 @@ from tradex_strategy.core.scanner_limits import (
 )
 
 
+#: Explicit snapshot anchor for these fixtures (Increment 4a/X7): snapshot
+#: scans anchor to an explicit ``as_of``, never a hidden wall clock.
+_ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
+
+
 def _candle(close: float, ts: datetime, instrument: Equity | None = None) -> Candle:
     return Candle(
         instrument=instrument or Equity.of("NSE", "RELIANCE"),
@@ -126,7 +131,7 @@ class TestScannerRateLimit:
         """
         market = _CountingMarket(_series([100.0]))
         clock = _Clock()
-        engine = ScannerEngine(market=market, min_call_interval=0.25)
+        engine = ScannerEngine(market=market, min_call_interval=0.25, as_of=_ANCHOR)
         # Inject the fake clock after construction: the limiter is the
         # scanner's, and swapping its clock is how a test observes pacing
         # without spending real seconds.
@@ -146,7 +151,7 @@ class TestScannerRateLimit:
         """A single-symbol scan sleeps nothing — the gate is not a fixed tax."""
         market = _CountingMarket(_series([100.0]))
         clock = _Clock()
-        engine = ScannerEngine(market=market, min_call_interval=0.25)
+        engine = ScannerEngine(market=market, min_call_interval=0.25, as_of=_ANCHOR)
         engine._limiter.clock = clock
         engine._limiter.sleep = clock.sleep
 
@@ -159,7 +164,7 @@ class TestScannerRateLimit:
         """The gate is on the engine, so back-to-back scans stay paced."""
         market = _CountingMarket(_series([100.0]))
         clock = _Clock()
-        engine = ScannerEngine(market=market, min_call_interval=0.25)
+        engine = ScannerEngine(market=market, min_call_interval=0.25, as_of=_ANCHOR)
         engine._limiter.clock = clock
         engine._limiter.sleep = clock.sleep
 
@@ -179,7 +184,7 @@ class TestScannerRateLimit:
         """
         market = _CountingMarket(_series([1.0]))
         clock = _Clock()
-        engine = ScannerEngine(market=market, min_call_interval=0.25, max_bars=50)
+        engine = ScannerEngine(market=market, min_call_interval=0.25, max_bars=50, as_of=_ANCHOR)
         engine._limiter.clock = clock
         engine._limiter.sleep = clock.sleep
         base = datetime(2026, 1, 1, tzinfo=UTC)
@@ -199,7 +204,7 @@ class TestScannerRateLimit:
 
         market = ParquetMarketProvider(_series([100.0]))
         clock = _Clock()
-        engine = ScannerEngine(market=market)
+        engine = ScannerEngine(market=market, as_of=_ANCHOR)
         engine._limiter.clock = clock
         engine._limiter.sleep = clock.sleep
 
@@ -227,7 +232,7 @@ class TestScannerRateLimit:
         )
 
     def test_explicit_zero_opts_out(self) -> None:
-        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0)
+        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0, as_of=_ANCHOR)
         assert engine._limiter.min_interval == 0.0
 
     def test_limiter_itself_spaces_acquires(self) -> None:
@@ -257,7 +262,7 @@ class TestScannerRateLimit:
 class TestScannerResultCache:
     def test_identical_rescan_does_not_re_read(self) -> None:
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         defn = _defn(_universe(3))
 
         first = engine.run(defn)
@@ -278,7 +283,7 @@ class TestScannerResultCache:
         result would report no match for a setup that now matches.
         """
         market = _CountingMarket(_series([10.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         sym = Equity.of("NSE", "SYM0")
         defn = _defn([sym])
 
@@ -298,7 +303,7 @@ class TestScannerResultCache:
         visible.  This pins that the knob exists and works.
         """
         market = _CountingMarket(_series([10.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         defn = _defn([Equity.of("NSE", "SYM0")])
 
         assert engine.run(defn) == []
@@ -312,7 +317,7 @@ class TestScannerResultCache:
     def test_changed_threshold_misses(self) -> None:
         """A too-wide key (definition dropped) would serve the old answer."""
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         sym = Equity.of("NSE", "SYM0")
 
         loose = ScannerDefinition(
@@ -351,7 +356,7 @@ class TestScannerResultCache:
         )
 
         def _seeded() -> ScannerEngine:
-            engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0)
+            engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0, as_of=_ANCHOR)
             for i in range(60):
                 engine.consume(_candle(float(100 + i), base + timedelta(days=i), sym))
             return engine
@@ -367,7 +372,7 @@ class TestScannerResultCache:
         Both definitions see the same 60-bar buffer, so any difference in
         outcome is attributable to the key, not to buffer sizing.
         """
-        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0)
+        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0, as_of=_ANCHOR)
         sym = Equity.of("NSE", "SYM0")
         base = datetime(2026, 1, 1, tzinfo=UTC)
         for i in range(60):
@@ -390,7 +395,7 @@ class TestScannerResultCache:
 
     def test_changed_universe_misses(self) -> None:
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         one = _defn([Equity.of("NSE", "SYM0")])
         two = _defn([Equity.of("NSE", "SYM0"), Equity.of("NSE", "SYM1")])
 
@@ -402,8 +407,8 @@ class TestScannerResultCache:
         """Two engines over the same definition but different windows differ."""
         market = _CountingMarket(_series([100.0]))
         defn = _defn([Equity.of("NSE", "SYM0")])
-        wide = ScannerEngine(market=market, window_days=30, min_call_interval=0.0)
-        narrow = ScannerEngine(market=market, window_days=5, min_call_interval=0.0)
+        wide = ScannerEngine(market=market, window_days=30, min_call_interval=0.0, as_of=_ANCHOR)
+        narrow = ScannerEngine(market=market, window_days=5, min_call_interval=0.0, as_of=_ANCHOR)
 
         # Distinct engines, so the key must differ on window_days alone —
         # asserted directly so the test does not depend on cache timing.
@@ -411,7 +416,7 @@ class TestScannerResultCache:
 
     def test_equal_definitions_hit_regardless_of_param_order(self) -> None:
         """Key canonicalisation: param dict order must not cause a miss."""
-        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0)
+        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0, as_of=_ANCHOR)
         sym = Equity.of("NSE", "SYM0")
         a = ScannerDefinition(
             universe=[sym],
@@ -432,7 +437,7 @@ class TestScannerResultCache:
     def test_cached_list_is_copied_not_shared(self) -> None:
         """A caller mutating a returned list must not corrupt the cache."""
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         defn = _defn([Equity.of("NSE", "SYM0")])
 
         first = engine.run(defn)
@@ -444,7 +449,7 @@ class TestScannerResultCache:
     def test_zero_ttl_disables_caching(self) -> None:
         market = _CountingMarket(_series([100.0]))
         engine = ScannerEngine(
-            market=market, min_call_interval=0.0, cache_ttl_seconds=0.0
+            market=market, min_call_interval=0.0, cache_ttl_seconds=0.0, as_of=_ANCHOR
         )
         defn = _defn([Equity.of("NSE", "SYM0")])
         engine.run(defn)
@@ -455,7 +460,7 @@ class TestScannerResultCache:
     def test_cache_expires(self) -> None:
         now = [0.0]
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         engine._cache._clock = lambda: now[0]
         defn = _defn([Equity.of("NSE", "SYM0")])
 
@@ -499,7 +504,7 @@ def _position(symbol: str, qty: str) -> Position:
 class TestScannerPortfolioContext:
     def test_result_reports_what_the_book_already_holds(self) -> None:
         engine = ScannerEngine(
-            market=_CountingMarket(_series([100.0])), min_call_interval=0.0
+            market=_CountingMarket(_series([100.0])), min_call_interval=0.0, as_of=_ANCHOR
         )
         held, flat = Equity.of("NSE", "HELD"), Equity.of("NSE", "FLAT")
         engine.set_portfolio(PortfolioSnapshot(positions=[_position("HELD", "25")]))
@@ -513,7 +518,7 @@ class TestScannerPortfolioContext:
 
     def test_short_position_is_reported_signed(self) -> None:
         engine = ScannerEngine(
-            market=_CountingMarket(_series([100.0])), min_call_interval=0.0
+            market=_CountingMarket(_series([100.0])), min_call_interval=0.0, as_of=_ANCHOR
         )
         sym = Equity.of("NSE", "SHORTY")
         engine.set_portfolio(PortfolioSnapshot(positions=[_position("SHORTY", "-10")]))
@@ -527,7 +532,7 @@ class TestScannerPortfolioContext:
         from tradex_domain import ExchangeId
 
         engine = ScannerEngine(
-            market=_CountingMarket(_series([100.0])), min_call_interval=0.0
+            market=_CountingMarket(_series([100.0])), min_call_interval=0.0, as_of=_ANCHOR
         )
         engine.set_portfolio(
             PortfolioSnapshot(
@@ -548,7 +553,7 @@ class TestScannerPortfolioContext:
     def test_zero_quantity_position_is_not_a_holding(self) -> None:
         """A broker's holdings response keeps exited rows at quantity 0."""
         engine = ScannerEngine(
-            market=_CountingMarket(_series([100.0])), min_call_interval=0.0
+            market=_CountingMarket(_series([100.0])), min_call_interval=0.0, as_of=_ANCHOR
         )
         sym = Equity.of("NSE", "EXITED")
         engine.set_portfolio(
@@ -561,7 +566,7 @@ class TestScannerPortfolioContext:
     def test_no_portfolio_means_no_annotations(self) -> None:
         """An engine never told about the book behaves exactly as before."""
         engine = ScannerEngine(
-            market=_CountingMarket(_series([100.0])), min_call_interval=0.0
+            market=_CountingMarket(_series([100.0])), min_call_interval=0.0, as_of=_ANCHOR
         )
         result = engine.run(_defn([Equity.of("NSE", "SYM0")]))[0]
         assert "held_quantity" not in result.metadata
@@ -575,7 +580,7 @@ class TestScannerPortfolioContext:
         symbol is a fresh entry after they bought it.
         """
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         sym = Equity.of("NSE", "SYM0")
         defn = _defn([sym])
         # Flat book first, so the cached answer really is "fresh entry".
@@ -600,7 +605,7 @@ class TestScannerPortfolioContext:
         rebuild produces an identical key.
         """
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         defn = _defn([Equity.of("NSE", "SYM0")])
         engine.set_portfolio(PortfolioSnapshot(positions=[_position("SYM0", "10")]))
         first = engine.run(defn)
@@ -613,7 +618,7 @@ class TestScannerPortfolioContext:
     def test_position_order_does_not_cause_a_miss(self) -> None:
         """Broker position order is not stable and must not key the cache."""
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         defn = _defn([Equity.of("NSE", "SYM0"), Equity.of("NSE", "SYM1")])
         engine.set_portfolio(
             PortfolioSnapshot(
@@ -638,7 +643,7 @@ class TestScannerPortfolioContext:
         from tradex_domain import Account
 
         market = _CountingMarket(_series([100.0]))
-        engine = ScannerEngine(market=market, min_call_interval=0.0)
+        engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
         defn = _defn([Equity.of("NSE", "SYM0")])
         engine.set_portfolio(
             PortfolioSnapshot(
@@ -662,7 +667,7 @@ class TestScannerPortfolioContext:
     def test_mutating_the_caller_list_does_not_change_the_copy(self) -> None:
         positions = [_position("SYM0", "10")]
         engine = ScannerEngine(
-            market=_CountingMarket(_series([100.0])), min_call_interval=0.0
+            market=_CountingMarket(_series([100.0])), min_call_interval=0.0, as_of=_ANCHOR
         )
         engine.set_portfolio(PortfolioSnapshot(positions=positions))
         positions.clear()
@@ -670,7 +675,7 @@ class TestScannerPortfolioContext:
         assert result.metadata["held_quantity"] == 10.0
 
     def test_portfolio_property_round_trips(self) -> None:
-        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0)
+        engine = ScannerEngine(market=_CountingMarket(), min_call_interval=0.0, as_of=_ANCHOR)
         assert engine.portfolio is None
         snap = PortfolioSnapshot(positions=[_position("SYM0", "3")])
         engine.set_portfolio(snap)

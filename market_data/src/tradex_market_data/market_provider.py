@@ -215,6 +215,19 @@ class BulkPrefetchMarketProvider:
                 end=end,
             )
         candles = ParquetMarketProvider._to_candles(instrument, window)
+        # ``_to_candles`` stamps every row M1 (it is the M1 reader).  For a
+        # non-M1 request the prefetched frame is already resampled onto the
+        # domain grid, so re-stamp honestly: returning M1-labelled candles
+        # under a wider series label is exactly the mismatch
+        # ``HistoricalSeries`` now refuses (Increment 4a/F8).
+        if timeframe is not Timeframe.M1:
+            candles = [
+                Candle(
+                    instrument=c.instrument, timeframe=timeframe, ohlc=c.ohlc,
+                    volume=c.volume, timestamp=c.timestamp,
+                )
+                for c in candles
+            ]
         return HistoricalSeries(
             instrument=instrument,
             timeframe=timeframe,

@@ -181,17 +181,36 @@ class HistoricalSeries(Serializable):
     start: datetime
     end: datetime
 
+    def __post_init__(self) -> None:
+        # A series label its candles contradict is the F8 relabelling defect
+        # made durable: the scanner used to build exactly this (any nonempty
+        # buffer stamped with the requested timeframe) and every consumer
+        # downstream trusted the label. Refusing at construction turns that
+        # silent corruption into a loud error at the one site that can fix it.
+        # Empty series stay valid ("no data" is a legitimate answer), and a
+        # series of matching candles is the only other shape.
+        for candle in self.candles:
+            if candle.timeframe is not self.timeframe:
+                raise ValueError(
+                    f"HistoricalSeries timeframe {self.timeframe!r} does not "
+                    f"match candle timeframe {candle.timeframe!r}"
+                )
+
     def resample(self, timeframe: Timeframe) -> HistoricalSeries:
         from tradex_domain.market import _bucketize
 
         buckets = _bucketize(self.candles, timeframe)
         candles = [b for b in buckets.values()]
+        # The window follows the bucketed candles, not the source window: a
+        # query that asked wider than the data must not claim coverage the
+        # buckets were clipped out of (Report 2 X8). Empty stays empty with
+        # the source window, which is the only honest bound left.
         return HistoricalSeries(
             instrument=self.instrument,
             timeframe=timeframe,
             candles=candles,
-            start=self.start,
-            end=self.end,
+            start=candles[0].timestamp if candles else self.start,
+            end=candles[-1].timestamp if candles else self.end,
         )
 
     def __len__(self) -> int:

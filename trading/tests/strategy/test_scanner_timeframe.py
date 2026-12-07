@@ -8,6 +8,8 @@ evaluate that timeframe, and the scan cache must key on it.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from tradex_domain import (
     Condition,
     Equity,
@@ -16,6 +18,10 @@ from tradex_domain import (
     Timeframe,
 )
 from tradex_strategy.core.scanner import ScannerEngine
+
+
+#: Explicit snapshot anchor (Increment 4a/X7).
+_ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
 
 
 def _eq(symbol: str = "RELIANCE") -> Equity:
@@ -50,7 +56,7 @@ def test_definition_defaults_to_d1() -> None:
 
 def test_engine_fetches_definition_timeframe() -> None:
     market = _RecordingMarket()
-    engine = ScannerEngine(market=market, min_call_interval=0.0)
+    engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
     definition = ScannerDefinition(
         universe=[_eq()],
         conditions=[_condition()],
@@ -63,7 +69,7 @@ def test_engine_fetches_definition_timeframe() -> None:
 
 def test_default_definition_still_fetches_d1() -> None:
     market = _RecordingMarket()
-    engine = ScannerEngine(market=market, min_call_interval=0.0)
+    engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
     engine.run(ScannerDefinition(universe=[_eq()], conditions=[_condition()]))
     assert market.calls
     assert all(tf is Timeframe.D1 for _, tf in market.calls)
@@ -73,7 +79,7 @@ def test_cache_key_separates_timeframes() -> None:
     """A D1 scan and an M5 scan of the same definition must not share
     a cache entry — both hit the provider."""
     market = _RecordingMarket()
-    engine = ScannerEngine(market=market, min_call_interval=0.0)
+    engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
     shared = dict(universe=[_eq()], conditions=[_condition()])
     engine.run(ScannerDefinition(timeframe=Timeframe.D1, **shared))
     engine.run(ScannerDefinition(timeframe=Timeframe.M5, **shared))

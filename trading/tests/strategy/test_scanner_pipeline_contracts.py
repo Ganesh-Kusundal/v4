@@ -32,6 +32,10 @@ from tradex_strategy.core.spec_validator import (
 )
 
 
+#: Explicit snapshot anchor (Increment 4a/X7).
+_ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
+
+
 def _eq(symbol: str = "RELIANCE") -> Equity:
     return Equity.of("NSE", symbol)
 
@@ -145,7 +149,7 @@ def test_validate_strategy_spec_rejects_invalid_subscription_params_still_work()
 
 def test_scanner_result_has_stable_pipeline_metadata() -> None:
     candles = _series([100.0, 101.0, 102.0])
-    engine = ScannerEngine(market=_Market(candles), min_call_interval=0.0)
+    engine = ScannerEngine(market=_Market(candles), min_call_interval=0.0, as_of=_ANCHOR)
     defn = ScannerDefinition(
         universe=[_eq()],
         conditions=[Condition(name="close", operator=">", threshold=1.0)],
@@ -173,7 +177,7 @@ def test_scanner_result_has_stable_pipeline_metadata() -> None:
 
 def test_scanner_result_metadata_preserves_annotations() -> None:
     candles = _series([100.0, 101.0, 102.0])
-    engine = ScannerEngine(market=_Market(candles), min_call_interval=0.0)
+    engine = ScannerEngine(market=_Market(candles), min_call_interval=0.0, as_of=_ANCHOR)
     engine.set_portfolio(
         PortfolioSnapshot(
             positions=[
@@ -199,7 +203,7 @@ def test_scanner_result_metadata_preserves_annotations() -> None:
 
 def test_scanner_run_accepts_correlation_id() -> None:
     candles = _series([100.0, 101.0])
-    engine = ScannerEngine(market=_Market(candles), min_call_interval=0.0)
+    engine = ScannerEngine(market=_Market(candles), min_call_interval=0.0, as_of=_ANCHOR)
     defn = ScannerDefinition(
         universe=[_eq()],
         conditions=[Condition(name="close", operator=">", threshold=1.0)],
@@ -225,7 +229,7 @@ def test_scanner_definition_mode_default_and_metadata() -> None:
 def test_scanner_run_has_no_execution_side_effects() -> None:
     candles = _series([100.0, 101.0, 102.0])
     market = _Market(candles)
-    engine = ScannerEngine(market=market, min_call_interval=0.0)
+    engine = ScannerEngine(market=market, min_call_interval=0.0, as_of=_ANCHOR)
     portfolio = PortfolioSnapshot(
         positions=[
             Position(
