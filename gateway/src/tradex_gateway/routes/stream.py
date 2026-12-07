@@ -50,18 +50,19 @@ async def _cancel_and_await(tasks: set[asyncio.Task] | list[asyncio.Task]) -> No
         await asyncio.gather(*pending, return_exceptions=True)
 
 
-def _reap_writer_gets(writer_task: asyncio.Task) -> None:
+def _reap_writer_gets(
+    writer_task: asyncio.Task, gets: list[asyncio.Task]
+) -> None:
     """Reap the writer's inner queue gets once *writer_task* finishes.
 
     The writer creates its ``queue.get`` tasks fresh each iteration and
-    stashes the live pair where this helper can find them (see ``writer``).
+    stashes the live pair in the shared *gets* list (see ``writer``).
     Cancelling the writer alone leaves those gets pending on the queues -
     the X5 orphan - so when the writer dies, cancel and await them on the
     running loop from a prerequisite task. A plain ``await`` in the
     endpoint's ``finally`` cannot do this under the TestClient portal's
     cancel scope (see the teardown comment in ``stream``).
     """
-    gets: list[asyncio.Task] = getattr(writer_task, "_inc3_queue_gets", [])
     if writer_task.done():
         if gets:
             asyncio.get_running_loop().create_task(_cancel_and_await(gets))
@@ -224,7 +225,6 @@ async def stream(ws: WebSocket) -> None:
                     await control.put({"op": "status", **hub.status()})
 
     writer_task = asyncio.create_task(writer())
-    writer_task._inc3_queue_gets = _writer_gets  # type: ignore[attr-defined]
     reader_task = asyncio.create_task(reader())
     try:
         done, pending = await asyncio.wait(
@@ -256,7 +256,7 @@ async def stream(ws: WebSocket) -> None:
         # endpoint returns immediately so portal shutdown proceeds.
         for task in (writer_task, reader_task):
             task.cancel()
-        _reap_writer_gets(writer_task)
+        _reap_writer_gets(writer_task, _writer_gets)
         # deliberately unbounded and un-awaited: a timed-out or cancelled wait would drop
         # the queued removal and leak the client and its slot
         try:

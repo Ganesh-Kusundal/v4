@@ -291,15 +291,31 @@ class TestProtectiveLevelsOnFills:
         trades = resp.json()["trades"]
         assert trades, "the breakout must trade over the full datalake window"
 
+        # Contract since Inc4 protection conservation: an entry fill carries
+        # its declared bracket (which must bracket the fill price on the
+        # fill's side — the domain refuses anything else at construction, so
+        # this also proves the pair survived the pipeline intact), and a
+        # protective-exit fill carries the levels of the lot it executed
+        # against, so the chart can draw the bracket through the exit tick.
+        # Exits through the *strategy's own* signal path still carry None and
+        # protect nothing.
         bracketed = 0
+        # (levels, remaining qty) of the currently open bracketed position.
+        # A protective exit may fill in parts: every part until the entry
+        # quantity is consumed carries the entry's levels (F11) and is an
+        # execution against them, not a new entry.
+        open_bracket: tuple[tuple[float, float], float] | None = None
         for t in trades:
             if t["stop"] is None and t["target"] is None:
                 continue  # an exit, which protects nothing
-            bracketed += 1
             assert t["stop"] is not None and t["target"] is not None
-            # The legs must bracket the price the order filled at, on the side
-            # it filled: the domain refuses anything else at construction, so
-            # this also proves the pair survived the pipeline intact.
+            levels = (t["stop"], t["target"])
+            if open_bracket is not None and levels == open_bracket[0]:
+                remaining = open_bracket[1] - float(t["qty"])
+                open_bracket = None if remaining <= 0 else (levels, remaining)
+                continue
+            bracketed += 1
+            open_bracket = (levels, float(t["qty"]))
             if t["side"] == "BUY":
                 assert t["stop"] < t["price"] < t["target"]
             else:

@@ -293,6 +293,7 @@ class ParquetStorage:
         self,
         partition_dir: Path,
         filter: pc.Expression | None = None,
+        columns: list[str] | None = None,
     ) -> pa.Table | None:
         """Read one partition's parquet, quarantining it if it is unreadable.
 
@@ -319,14 +320,18 @@ class ParquetStorage:
                 # every row, so they pass no predicate. Keeping both shapes on
                 # this one chokepoint keeps AC-15's guard covering exactly the
                 # reads it covered before.
-                return pq.ParquetFile(parquet_file).read()
-            return self._read_filtered(parquet_file, filter)
+                return pq.ParquetFile(parquet_file).read(columns=columns)
+            return self._read_filtered(parquet_file, filter, columns=columns)
         except _CORRUPT_FILE_ERRORS as exc:
             self.quarantine(parquet_file, exc)
             return None
 
     @staticmethod
-    def _read_filtered(path: Path, filter: pc.Expression) -> pa.Table:
+    def _read_filtered(
+        path: Path,
+        filter: pc.Expression,
+        columns: list[str] | None = None,
+    ) -> pa.Table:
         """Read one parquet file with *filter* pushed into the reader.
 
         The whole of lane 3e. ``ParquetFile.read()`` decodes every row group
@@ -353,7 +358,7 @@ class ParquetStorage:
         fragment = ds.ParquetFileFormat().make_fragment(
             str(path), filesystem=_local_fs
         )
-        return fragment.to_table(filter=filter)
+        return fragment.to_table(filter=filter, columns=columns)
 
     # ------------------------------------------------------------------ write
 
@@ -711,6 +716,34 @@ class ParquetStorage:
     def symbols(self) -> list[str]:
         """All symbols present in the store."""
         return self._all_symbols()
+
+    def symbol_exchanges(self, symbols: list[str]) -> list[tuple[str, str]]:
+        """Distinct ``(symbol, exchange)`` pairs recorded for *symbols*.
+
+        Reads only the ``symbol``/``exchange`` columns (one projected pass
+        per partition through the quarantine chokepoint) instead of
+        materialising every bar — the chart symbol type-ahead needs
+        attribution, not history, and a full ``read()`` of the no-needle
+        symbol set took minutes on a populated lake. Pairs may repeat
+        across partitions; callers dedup. Corrupt partitions contribute
+        nothing, exactly as in ``read()``.
+        """
+        if not symbols:
+            return []
+        pairs: list[tuple[str, str]] = []
+        for pdir in self._resolve_partitions(symbols, None, None):
+            table = self._read_partition(
+                pdir, columns=["symbol", "exchange"]
+            )
+            if table is None or table.num_rows == 0:
+                continue
+            frame = table.to_pandas()
+            pairs.extend(
+                (str(s), str(e))
+                for s, e in zip(frame["symbol"], frame["exchange"], strict=True)
+                if e is not None and str(e) != ""
+            )
+        return pairs
 
     def _all_symbols(self) -> list[str]:
         if not self._ohlcv_root.exists():

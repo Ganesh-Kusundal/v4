@@ -395,12 +395,26 @@ def create_chart_router(
         ]
         if not symbols:
             return SymbolsResponse(symbols=[], source="datalake")
-        metadata = store.read(symbols=symbols)[["symbol", "exchange"]].dropna()
-        results = [
-            {"symbol": str(symbol), "exchange": str(exchange)}
-            for symbol, exchange in metadata.drop_duplicates().itertuples(index=False, name=None)
-            if str(exchange)
-        ]
+        # Attribution only: read (symbol, exchange) pairs with column
+        # projection instead of materialising every bar for up to 500
+        # symbols (the old read() took minutes on a populated lake).
+        # Stores without the projection API (test fakes) keep the read path.
+        wanted = symbols[:500]
+        symbol_exchanges = getattr(store, "symbol_exchanges", None)
+        if callable(symbol_exchanges):
+            pairs = symbol_exchanges(wanted)
+        else:
+            frame = store.read(symbols=wanted)[["symbol", "exchange"]].dropna()
+            pairs = [
+                (str(s), str(e)) for s, e in frame.itertuples(index=False, name=None)
+            ]
+        seen: set[tuple[str, str]] = set()
+        results: list[dict[str, str]] = []
+        for symbol, exchange in pairs:
+            if not exchange or (symbol, exchange) in seen:
+                continue
+            seen.add((symbol, exchange))
+            results.append({"symbol": symbol, "exchange": exchange})
         return SymbolsResponse(symbols=results[:500], source="datalake")
 
     @router.get(
