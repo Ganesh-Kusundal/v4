@@ -1974,6 +1974,7 @@ def test_precommit_literals_hook_is_green_and_scoped() -> None:
         "TRADEX_WORKSPACE_DB",
         "duck_analytics/config.py",
         "TRADEX_DATALAKE_ROOT",
+        "routes/lake_query.py",
     ):
         assert fragment in entry, f"targeted exclusion fragment {fragment!r} missing"
     # No blanket directory exemption: every exclusion alternative beyond the

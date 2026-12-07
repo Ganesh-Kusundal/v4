@@ -328,6 +328,12 @@ def create_app(
 
         workspace_db = str(default_runtime_dir() / "workspace.sqlite")
     app.include_router(create_chart_router(session, workspace_db_path=workspace_db))
+    from tradex_interfaces.routes.restrictions import router as restrictions_router
+
+    app.include_router(restrictions_router)
+    from tradex_interfaces.routes.lake_query import router as lake_query_router
+
+    app.include_router(lake_query_router)
     app.state.session = session
     app.state.api_key = api_key
 

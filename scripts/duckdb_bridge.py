@@ -1,0 +1,1471 @@
+#!/usr/bin/env python3
+"""Read-only DuckDB datalake bridge and gap-sync runner for vibe-trading.
+
+Invoked as a subprocess from `vibe-trading/backend/services/duckdbService.ts`
+using `v4/.venv/bin/python`. Prints exactly one JSON object to stdout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+for rel in (
+    "services/duckdb-analytics/src",
+    "market_data/src",
+    "domain/src",
+    "brokers/src",
+    "runtime/src",
+    "config/src",
+):
+    path_str = str(PROJECT_ROOT / rel)
+    if path_str not in sys.path:
+        sys.path.insert(0, path_str)
+
+from duck_analytics import AnalyticsConfig, DuckDBCatalog
+from duck_analytics.query import QueryNotAllowedError, QueryService
+from tradex_domain.instruments import Equity
+from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
+from tradex_domain.universe import load_universe
+from tradex_market_data.parquet_storage import ParquetStorage
+from tradex_market_data.sync_service import SyncConfig, SyncLocked, SyncService, _last_closed
+
+
+def _load_env_local() -> None:
+    """Load `v4/.env.local` without overwriting already-exported env vars."""
+    env_file = PROJECT_ROOT / ".env.local"
+    if not env_file.exists():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip("'\"")
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
+def _make_query_service() -> tuple[DuckDBCatalog, QueryService]:
+    ohlcv_path = PROJECT_ROOT / "data" / "ohlcv"
+    cfg = AnalyticsConfig(base_path=ohlcv_path)
+    cat = DuckDBCatalog(cfg)
+    cat.connection.execute("SET enable_progress_bar = false;")
+    svc = QueryService(cat, cfg)
+    return cat, svc
+
+
+def _recent_parquet_files(months_back: int = 3, symbols: list[str] | None = None) -> tuple[list[str], int]:
+    """Collect explicit parquet paths for only recent `(year, month)` partitions.
+
+    Avoids scanning 5 years (~25k files) when only 1-12 months are needed,
+    keeping 500-stock scans under ~2-3 seconds.
+    """
+    ohlcv_dir = PROJECT_ROOT / "data" / "ohlcv"
+    existing_symbols = [
+        p.name.split("=", 1)[1]
+        for p in ohlcv_dir.glob("symbol=*")
+        if p.is_dir() and "=" in p.name
+    ]
+    now = datetime.now()
+    ym_pairs: list[tuple[int, int]] = []
+    cur_y, cur_m = now.year, now.month
+    for _ in range(max(1, months_back)):
+        ym_pairs.append((cur_y, cur_m))
+        cur_m -= 1
+        if cur_m == 0:
+            cur_m = 12
+            cur_y -= 1
+
+    files: list[str] = []
+    sym_globs = [f"symbol={s}" for s in symbols] if symbols else ["symbol=*"]
+    for sym_glob in sym_globs:
+        for y, m in ym_pairs:
+            pattern = str(ohlcv_dir / sym_glob / f"year={y}" / f"month={m:02d}" / "*.parquet")
+            files.extend(glob.glob(pattern))
+    return sorted(files), len(existing_symbols)
+
+
+def _latest_lake_date(svc: QueryService) -> tuple[str | None, int]:
+    """Quick partition-pruned lookup of latest date + existing symbol count."""
+    ohlcv_dir = PROJECT_ROOT / "data" / "ohlcv"
+    existing_symbols = [
+        p.name.split("=", 1)[1]
+        for p in ohlcv_dir.glob("symbol=*")
+        if p.is_dir() and "=" in p.name
+    ]
+    cur_year = datetime.now().year
+    res = svc.execute(
+        f"SELECT max(timestamp)::DATE::VARCHAR AS max_date FROM ohlcv WHERE year >= {cur_year - 1}",
+        limit=1,
+    )
+    max_date: str | None = None
+    if res.rows and res.rows[0] and res.rows[0][0] is not None:
+        max_date = str(res.rows[0][0])
+    return max_date, len(existing_symbols)
+
+
+def _gap_metadata(max_date_str: str | None) -> tuple[str, bool]:
+    expected_dt = _last_closed(datetime.now(), NSE_HOLIDAYS_2026)
+    expected_date_str = expected_dt.date().isoformat()
+    has_gap = max_date_str is None or max_date_str < expected_date_str
+    return expected_date_str, has_gap
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def cmd_screen_momentum(args: dict[str, Any]) -> dict[str, Any]:
+    lookback = max(10, min(252, int(args.get("lookback_days", 63) or 63)))
+    direction = str(args.get("direction", "strong")).lower()
+    if direction not in ("strong", "weak"):
+        direction = "strong"
+    limit = max(1, min(50, int(args.get("limit", 15) or 15)))
+    min_price = max(0.0, float(args.get("min_price", 20) or 20))
+    only_above_sma50 = bool(args.get("only_above_sma50", False))
+
+    cat, svc = _make_query_service()
+    try:
+        max_date_str, universe_count = _latest_lake_date(svc)
+        expected_date_str, has_gap = _gap_metadata(max_date_str)
+        if not max_date_str:
+            return {
+                "ok": False,
+                "error": "empty_datalake",
+                "universe_count": universe_count,
+                "data_max_date": None,
+                "expected_last_closed_date": expected_date_str,
+                "has_gap": True,
+                "rows": [],
+            }
+
+        end_dt = datetime.fromisoformat(max_date_str)
+        # Need ~1.6x calendar days + warmup for 50 SMA + lookback
+        cal_days = max(int(lookback * 1.65) + 120, 220)
+        start_dt = end_dt - timedelta(days=cal_days)
+        min_year = start_dt.year
+        start_iso = start_dt.date().isoformat()
+        order_dir = "DESC" if direction == "strong" else "ASC"
+        sma50_filter = "AND close > sma50" if only_above_sma50 else ""
+
+        sql = f"""
+        WITH daily AS (
+            SELECT
+                symbol,
+                timestamp::DATE AS dt,
+                first(open ORDER BY timestamp) AS open,
+                max(high) AS high,
+                min(low) AS low,
+                last(close ORDER BY timestamp) AS close,
+                sum(volume) AS volume
+            FROM ohlcv
+            WHERE year >= {min_year} AND timestamp >= TIMESTAMP '{start_iso} 00:00:00'
+            GROUP BY symbol, dt
+        ),
+        ind AS (
+            SELECT
+                symbol,
+                dt,
+                close,
+                volume,
+                avg(close) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS sma20,
+                avg(close) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN 49 PRECEDING AND CURRENT ROW) AS sma50,
+                avg(volume) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS vol5,
+                avg(volume) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS vol20,
+                lag(close, 21) OVER (PARTITION BY symbol ORDER BY dt) AS close_21d,
+                lag(close, {lookback}) OVER (PARTITION BY symbol ORDER BY dt) AS close_win,
+                row_number() OVER (PARTITION BY symbol ORDER BY dt DESC) AS rn_desc,
+                count(*) OVER (PARTITION BY symbol) AS bar_count
+            FROM daily
+        ),
+        universe_eval AS (
+            SELECT
+                symbol,
+                dt::VARCHAR AS last_date,
+                round(close, 2) AS last_close,
+                round(((close / NULLIF(close_21d, 0)) - 1.0) * 100.0, 2) AS ret_1m_pct,
+                round(((close / NULLIF(close_win, 0)) - 1.0) * 100.0, 2) AS ret_window_pct,
+                round(sma20, 2) AS sma20,
+                round(sma50, 2) AS sma50,
+                round(vol5 / NULLIF(vol20, 0), 2) AS vol_ratio,
+                round(((close / NULLIF(sma50, 0)) - 1.0) * 100.0, 2) AS dist_sma50_pct,
+                CASE
+                    WHEN close > sma20 AND sma20 > sma50 THEN 'Bullish'
+                    WHEN close < sma20 AND sma20 < sma50 THEN 'Bearish'
+                    ELSE 'Neutral'
+                END AS ma_regime,
+                round(
+                    0.50 * (((close / NULLIF(close_win, 0)) - 1.0) * 100.0)
+                    + 0.30 * COALESCE(((close / NULLIF(close_21d, 0)) - 1.0) * 100.0, 0)
+                    + 0.20 * COALESCE(((close / NULLIF(sma50, 0)) - 1.0) * 100.0, 0),
+                    2
+                ) AS momentum_score
+            FROM ind
+            WHERE rn_desc = 1
+              AND bar_count >= {max(lookback + 1, 50)}
+              AND close_win IS NOT NULL
+        ),
+        latest AS (
+            SELECT *
+            FROM universe_eval
+            WHERE last_close >= {min_price}
+              {sma50_filter.replace("close", "last_close")}
+        ),
+        stale_stats AS (
+            SELECT
+                count(*)::INTEGER AS evaluated_symbols,
+                sum(CASE WHEN last_date < '{expected_date_str}' THEN 1 ELSE 0 END)::INTEGER AS stale_symbols_count,
+                min(last_date) AS min_symbol_last_date
+            FROM universe_eval
+        )
+        SELECT l.*, s.evaluated_symbols, s.stale_symbols_count, s.min_symbol_last_date
+        FROM latest l
+        CROSS JOIN stale_stats s
+        ORDER BY l.momentum_score {order_dir}
+        LIMIT {limit}
+        """
+
+        res = svc.execute(sql, limit=limit)
+        evaluated_symbols = 0
+        stale_symbols_count = 0
+        min_symbol_last_date: str | None = None
+        rows: list[dict[str, Any]] = []
+        for row in res.rows:
+            rec = {col: _json_safe(val) for col, val in zip(res.columns, row)}
+            evaluated_symbols = int(rec.pop("evaluated_symbols", 0) or 0)
+            stale_symbols_count = int(rec.pop("stale_symbols_count", 0) or 0)
+            min_raw = rec.pop("min_symbol_last_date", None)
+            if min_raw is not None:
+                min_symbol_last_date = str(min_raw)
+            rows.append(rec)
+
+        any_gap = has_gap or stale_symbols_count > 0
+        return {
+            "ok": True,
+            "source": "datalake",
+            "direction": direction,
+            "lookback_days": lookback,
+            "universe_count": universe_count,
+            "evaluated_symbols": evaluated_symbols,
+            "stale_symbols_count": stale_symbols_count,
+            "min_symbol_last_date": min_symbol_last_date,
+            "data_max_date": max_date_str,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": any_gap,
+            "rows": rows,
+        }
+    finally:
+        cat.close()
+
+
+def cmd_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
+    limit = max(5, min(120, int(args.get("limit", 60) or 60)))
+    min_price = max(5.0, float(args.get("min_price", 20) or 20))
+    min_avg_volume = max(1_000, int(args.get("min_avg_volume", 50_000) or 50_000))
+
+    recent_files, universe_count = _recent_parquet_files(months_back=3)
+    expected_date_str, _ = _gap_metadata(None)
+    if not recent_files:
+        return {
+            "ok": False,
+            "error": "empty_datalake",
+            "universe_count": universe_count,
+            "data_max_date": None,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": True,
+            "rows": [],
+        }
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        sql = f"""
+        WITH daily AS (
+            SELECT
+                symbol,
+                timestamp::DATE AS dt,
+                first(open ORDER BY timestamp) AS open,
+                max(high) AS high,
+                min(low) AS low,
+                last(close ORDER BY timestamp) AS close,
+                sum(volume) AS volume
+            FROM read_parquet(?, hive_partitioning=true)
+            GROUP BY symbol, dt
+        ),
+        with_prev AS (
+            SELECT
+                symbol,
+                dt,
+                open,
+                high,
+                low,
+                close,
+                volume,
+                lag(close) OVER (PARTITION BY symbol ORDER BY dt) AS prev_close,
+                avg(close) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS sma20,
+                avg(volume) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN 20 PRECEDING AND 1 PRECEDING) AS avg_daily_volume,
+                row_number() OVER (PARTITION BY symbol ORDER BY dt DESC) AS rn_desc,
+                count(*) OVER (PARTITION BY symbol) AS bar_count
+            FROM daily
+        ),
+        with_tr AS (
+            SELECT
+                *,
+                greatest(
+                    high - low,
+                    abs(high - COALESCE(prev_close, close)),
+                    abs(low - COALESCE(prev_close, close))
+                ) AS tr
+            FROM with_prev
+        ),
+        with_atr AS (
+            SELECT
+                *,
+                avg(tr) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN 13 PRECEDING AND CURRENT ROW) AS atr14
+            FROM with_tr
+        ),
+        latest AS (
+            SELECT
+                symbol,
+                dt::VARCHAR AS last_date,
+                round(open, 2) AS last_open,
+                round(close, 2) AS last_close,
+                round(prev_close, 2) AS prev_close,
+                round(((close - prev_close) / NULLIF(prev_close, 0)) * 100.0, 2) AS day_change_pct,
+                round(((open - prev_close) / NULLIF(prev_close, 0)) * 100.0, 2) AS gap_pct,
+                round(avg_daily_volume)::BIGINT AS avg_daily_volume,
+                round(volume)::BIGINT AS latest_volume,
+                round(volume / NULLIF(avg_daily_volume, 0), 2) AS volume_ratio,
+                round(atr14, 2) AS atr14,
+                round((atr14 / NULLIF(close, 0)) * 100.0, 2) AS atr_pct,
+                (close > sma20) AS above_sma20,
+                greatest(
+                    abs(((close - prev_close) / NULLIF(prev_close, 0)) * 100.0),
+                    COALESCE(volume / NULLIF(avg_daily_volume, 0), 0) * 2.5,
+                    abs(((open - prev_close) / NULLIF(prev_close, 0)) * 100.0) * 1.5
+                ) AS rank_score
+            FROM with_atr
+            WHERE rn_desc = 1
+              AND bar_count >= 16
+              AND prev_close > 0
+              AND close >= {min_price}
+              AND avg_daily_volume >= {min_avg_volume}
+        ),
+        max_day AS (
+            SELECT max(last_date) AS data_max_date FROM latest
+        ),
+        stats AS (
+            SELECT
+                count(*)::INTEGER AS evaluated_symbols,
+                sum(CASE WHEN day_change_pct > 0 THEN 1 ELSE 0 END)::INTEGER AS advances,
+                sum(CASE WHEN day_change_pct < 0 THEN 1 ELSE 0 END)::INTEGER AS declines,
+                sum(CASE WHEN above_sma20 THEN 1 ELSE 0 END)::INTEGER AS above_sma20_count,
+                sum(CASE WHEN last_date < (SELECT data_max_date FROM max_day) THEN 1 ELSE 0 END)::INTEGER AS lagging_symbols_count
+            FROM latest
+        )
+        SELECT l.*, m.data_max_date, s.evaluated_symbols, s.advances, s.declines, s.above_sma20_count, s.lagging_symbols_count
+        FROM latest l
+        CROSS JOIN max_day m
+        CROSS JOIN stats s
+        ORDER BY l.rank_score DESC
+        LIMIT {limit}
+        """
+
+        cur = con.execute(sql, [recent_files])
+        cols = [d[0] for d in cur.description]
+        raw_rows = cur.fetchall()
+
+        data_max_date: str | None = None
+        evaluated_symbols = 0
+        advances = 0
+        declines = 0
+        above_sma20_count = 0
+        lagging_symbols_count = 0
+        rows: list[dict[str, Any]] = []
+        for row in raw_rows:
+            rec = {col: _json_safe(val) for col, val in zip(cols, row)}
+            data_max_date = rec.pop("data_max_date", None)
+            evaluated_symbols = int(rec.pop("evaluated_symbols", 0) or 0)
+            advances = int(rec.pop("advances", 0) or 0)
+            declines = int(rec.pop("declines", 0) or 0)
+            above_sma20_count = int(rec.pop("above_sma20_count", 0) or 0)
+            lagging_symbols_count = int(rec.pop("lagging_symbols_count", 0) or 0)
+            rec.pop("rank_score", None)
+            rec.pop("above_sma20", None)
+            rows.append(rec)
+
+        # Second fast pass: 52W High/Low on ONLY the shortlisted ~60 symbols (<=720 files)
+        shortlisted_syms = [str(r["symbol"]) for r in rows if r.get("symbol")]
+        yr_files, _ = _recent_parquet_files(months_back=13, symbols=shortlisted_syms)
+        hl_map: dict[str, tuple[float, float]] = {}
+        if yr_files:
+            hl_cur = con.execute(
+                """
+                SELECT symbol, round(max(high), 2) AS high_52w, round(min(low), 2) AS low_52w
+                FROM read_parquet(?, hive_partitioning=true)
+                GROUP BY symbol
+                """,
+                [yr_files],
+            )
+            for sym, hi, lo in hl_cur.fetchall():
+                if sym and hi is not None and lo is not None:
+                    hl_map[str(sym)] = (float(hi), float(lo))
+
+        for rec in rows:
+            sym = str(rec.get("symbol", ""))
+            px = float(rec.get("last_close", 0) or 0)
+            hi, lo = hl_map.get(sym, (px, px))
+            rec["high_52w"] = hi
+            rec["low_52w"] = lo
+            rec["near_52w_extreme"] = bool(
+                (hi > 0 and ((hi - px) / hi) <= 0.03)
+                or (lo > 0 and ((px - lo) / lo) <= 0.03)
+            )
+
+        expected_date_str, has_gap = _gap_metadata(data_max_date)
+        return {
+            "ok": True,
+            "source": "datalake",
+            "universe_count": universe_count,
+            "evaluated_symbols": evaluated_symbols,
+            "advances": advances,
+            "declines": declines,
+            "above_sma20_count": above_sma20_count,
+            "pct_above_sma20": round((above_sma20_count / evaluated_symbols) * 100.0, 2)
+            if evaluated_symbols > 0
+            else 0.0,
+            "lagging_symbols_count": lagging_symbols_count,
+            "data_max_date": data_max_date,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": has_gap,
+            "rows": rows,
+        }
+    finally:
+        con.close()
+
+
+def cmd_market_breadth(args: dict[str, Any]) -> dict[str, Any]:
+    dma = max(5, min(200, int(args.get("dma", 50) or 50)))
+    days = max(1, min(60, int(args.get("days", 10) or 10)))
+
+    # Prune explicitly to needed months (~2x calendar span for DMA + window)
+    months_needed = max(3, min(14, int(((dma * 1.7) + days * 2) / 28) + 2))
+    recent_files, universe_count = _recent_parquet_files(months_back=months_needed)
+    expected_date_str, has_gap = _gap_metadata(None)
+    if not recent_files:
+        return {
+            "ok": False,
+            "error": "empty_datalake",
+            "universe_count": universe_count,
+            "data_max_date": None,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": True,
+            "rows": [],
+        }
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        sql = f"""
+        WITH daily AS (
+            SELECT
+                symbol,
+                timestamp::DATE AS dt,
+                last(close ORDER BY timestamp) AS close
+            FROM read_parquet(?, hive_partitioning=true)
+            GROUP BY symbol, dt
+        ),
+        with_dma AS (
+            SELECT
+                symbol,
+                dt,
+                close,
+                avg(close) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN {dma - 1} PRECEDING AND CURRENT ROW
+                ) AS dma_val,
+                lag(close) OVER (PARTITION BY symbol ORDER BY dt) AS prev_close,
+                count(*) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS seen
+            FROM daily
+        )
+        SELECT
+            dt::VARCHAR AS date,
+            count(*)::INTEGER AS total_symbols,
+            sum(CASE WHEN close > dma_val THEN 1 ELSE 0 END)::INTEGER AS above_dma,
+            round(100.0 * sum(CASE WHEN close > dma_val THEN 1 ELSE 0 END) / NULLIF(count(*), 0), 2) AS pct_above_dma,
+            sum(CASE WHEN close > prev_close THEN 1 ELSE 0 END)::INTEGER AS advances,
+            sum(CASE WHEN close < prev_close THEN 1 ELSE 0 END)::INTEGER AS declines
+        FROM with_dma
+        WHERE seen >= {dma}
+        GROUP BY dt
+        HAVING count(*) >= {max(50, universe_count // 4)}
+        ORDER BY dt DESC
+        LIMIT {days}
+        """
+        cur = con.execute(sql, [recent_files])
+        cols = [d[0] for d in cur.description]
+        rows = [{col: _json_safe(val) for col, val in zip(cols, row)} for row in cur.fetchall()]
+        latest_full_date = rows[0]["date"] if rows else None
+        expected_date_str, has_gap = _gap_metadata(str(latest_full_date) if latest_full_date else None)
+        return {
+            "ok": True,
+            "source": "datalake",
+            "dma": dma,
+            "universe_count": universe_count,
+            "data_max_date": latest_full_date,
+            "latest_breadth_date": latest_full_date,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": has_gap,
+            "rows": rows,
+        }
+    finally:
+        con.close()
+
+
+def cmd_query_sql(args: dict[str, Any]) -> dict[str, Any]:
+    sql = str(args.get("sql", "")).strip()
+    if not sql:
+        return {"ok": False, "error": "sql_required", "detail": "sql parameter is required"}
+    limit = max(1, min(500, int(args.get("limit", 100) or 100)))
+
+    cat, svc = _make_query_service()
+    try:
+        res = svc.execute(sql, limit=limit)
+        return {
+            "ok": True,
+            "source": "datalake",
+            "columns": list(res.columns),
+            "rows": [[_json_safe(v) for v in row] for row in res.rows],
+            "row_count": res.row_count,
+            "truncated": res.truncated,
+            "point_in_time_safe": res.point_in_time_safe,
+        }
+    except QueryNotAllowedError as exc:
+        return {"ok": False, "error": "query_not_allowed", "detail": str(exc)}
+    except Exception as exc:
+        return {"ok": False, "error": "query_failed", "detail": str(exc)}
+    finally:
+        cat.close()
+
+
+def _discover_existing_instruments(symbols_filter: list[str] | None) -> list[Equity]:
+    ohlcv_dir = PROJECT_ROOT / "data" / "ohlcv"
+    existing_names = sorted(
+        p.name.split("=", 1)[1].upper()
+        for p in ohlcv_dir.glob("symbol=*")
+        if p.is_dir() and "=" in p.name
+    )
+    if symbols_filter:
+        wanted = {s.strip().upper() for s in symbols_filter if s and s.strip()}
+        existing_set = set(existing_names)
+        target_names = sorted(wanted & existing_set)
+    else:
+        target_names = existing_names
+
+    universe_by_sym: dict[str, Equity] = {}
+    try:
+        for inst in load_universe("nifty500"):
+            universe_by_sym[inst.symbol.upper()] = inst
+    except Exception:
+        universe_by_sym = {}
+
+    return [universe_by_sym.get(sym) or Equity.of("NSE", sym) for sym in target_names]
+
+
+def cmd_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
+    _load_env_local()
+    raw_symbols = args.get("symbols")
+    symbols_filter = (
+        [str(s) for s in raw_symbols if str(s).strip()]
+        if isinstance(raw_symbols, list) and raw_symbols
+        else None
+    )
+    lookback_days = max(1, min(90, int(args.get("lookback_days", 45) or 45)))
+    budget_seconds = max(10, min(3600, int(args.get("budget_seconds", 900) or 900)))
+    dry_run = bool(args.get("dry_run", False))
+
+    instruments = _discover_existing_instruments(symbols_filter)
+    if not instruments:
+        return {
+            "ok": False,
+            "error": "no_matching_existing_symbols",
+            "synced_symbols": 0,
+        }
+
+    end = datetime.now()
+    start = end - timedelta(days=lookback_days)
+    store = ParquetStorage(PROJECT_ROOT / "data")
+
+    if dry_run:
+        from tradex_brokers import PaperBroker
+
+        broker = PaperBroker()
+        svc = SyncService(
+            broker,
+            store,
+            SyncConfig(
+                timeframe="1m",
+                batch_size=20,
+                max_workers=4,
+                budget_seconds=budget_seconds,
+            ),
+        )
+        scan = svc.scan(instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+        return {
+            "ok": True,
+            "dry_run": True,
+            "existing_symbols_checked": len(instruments),
+            "gapped_symbols_count": len(scan.gaps),
+            "gapped_symbols_sample": [inst.symbol for inst, _ in scan.gaps[:20]],
+            "window_start": start.date().isoformat(),
+            "window_end": end.date().isoformat(),
+        }
+
+    from tradex_market_data.symbol_resolve import resolve_universe_symbols
+    from tradex_runtime.live import build_broker_from_env
+
+    broker = None
+    broker_name = ""
+    errors: list[str] = []
+    for candidate in ("dhan", "upstox"):
+        try:
+            b = build_broker_from_env(candidate)
+            b.connect()
+            broker = b
+            broker_name = candidate
+            break
+        except Exception as exc:
+            errors.append(f"{candidate}: {exc}")
+
+    if broker is None:
+        return {
+            "ok": False,
+            "error": "broker_unavailable",
+            "detail": "; ".join(errors),
+            "synced_symbols": 0,
+        }
+
+    resolved = resolve_universe_symbols(broker, instruments)
+    active_instruments = resolved.ok or instruments
+    quarantined_count = len(resolved.quarantine)
+    renamed_count = len(resolved.renamed)
+
+    svc = SyncService(
+        broker,
+        store,
+        SyncConfig(
+            timeframe="1m",
+            batch_size=20,
+            max_workers=4,
+            budget_seconds=budget_seconds,
+        ),
+    )
+
+    try:
+        report = svc.converge(active_instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+    except SyncLocked as exc:
+        return {
+            "ok": False,
+            "error": "sync_locked",
+            "detail": str(exc),
+        }
+
+    return {
+        "ok": True,
+        "dry_run": False,
+        "broker": broker_name,
+        "existing_symbols_checked": len(instruments),
+        "resolved_symbols": len(active_instruments),
+        "renamed_count": renamed_count,
+        "quarantined_count": quarantined_count,
+        "requested": report.requested,
+        "fetched": report.fetched,
+        "written": report.written,
+        "converged": report.converged,
+        "skipped_count": len(report.skipped),
+        "failed_count": len(report.failed),
+        "elapsed_s": round(report.elapsed_s, 2),
+    }
+
+
+def _normalize_lake_symbol(raw: str) -> str:
+    sym = raw.strip().upper()
+    for prefix in ("NSE:", "BSE:", "IDX:"):
+        if sym.startswith(prefix):
+            sym = sym[len(prefix) :]
+            break
+    for suffix in (".NS", ".BO"):
+        if sym.endswith(suffix):
+            sym = sym[: -len(suffix)]
+            break
+    return sym
+
+
+_INTRADAY_BUCKET_MINUTES: dict[str, int] = {"1m": 1, "5m": 5, "15m": 15}
+
+
+def cmd_get_candles(args: dict[str, Any]) -> dict[str, Any]:
+    raw_symbol = str(args.get("symbol", "")).strip()
+    sym = _normalize_lake_symbol(raw_symbol)
+    interval = str(args.get("interval", "1d")).strip().lower() or "1d"
+    if not sym or not re.fullmatch(r"[A-Z0-9.\-&]+", sym):
+        return {"ok": True, "source": "unavailable", "symbol": sym, "interval": interval, "bars": []}
+
+    sym_dir = PROJECT_ROOT / "data" / "ohlcv" / f"symbol={sym}"
+    if not sym_dir.is_dir():
+        return {"ok": True, "source": "unavailable", "symbol": sym, "interval": interval, "bars": []}
+
+    if interval in _INTRADAY_BUCKET_MINUTES:
+        bucket_mins = _INTRADAY_BUCKET_MINUTES[interval]
+        days = max(1, min(30, int(args.get("days", 5) or 5)))
+        bars_per_day = 375 // bucket_mins
+        max_bars = min(1500, days * bars_per_day)
+        months_back = max(2, (days // 20) + 2)
+        recent_files, _ = _recent_parquet_files(months_back=months_back, symbols=[sym])
+        if not recent_files:
+            return {"ok": True, "source": "unavailable", "symbol": sym, "interval": interval, "bars": []}
+
+        con = duckdb.connect()
+        try:
+            con.execute("SET enable_progress_bar = false;")
+            sql = f"""
+            SELECT time, open, high, low, close, volume
+            FROM (
+                SELECT
+                    strftime(time_bucket(INTERVAL '{bucket_mins} minutes', timestamp, TIMESTAMP '1970-01-01 09:15:00'), '%Y-%m-%d %H:%M') AS time,
+                    time_bucket(INTERVAL '{bucket_mins} minutes', timestamp, TIMESTAMP '1970-01-01 09:15:00') AS bucket_ts,
+                    round(first(open ORDER BY timestamp), 4) AS open,
+                    round(max(high), 4) AS high,
+                    round(min(low), 4) AS low,
+                    round(last(close ORDER BY timestamp), 4) AS close,
+                    round(sum(volume), 2) AS volume
+                FROM read_parquet(?, hive_partitioning=true)
+                WHERE symbol = '{sym}'
+                  AND strftime(timestamp, '%H:%M') >= '09:15'
+                  AND strftime(timestamp, '%H:%M') <= '15:30'
+                GROUP BY bucket_ts
+                ORDER BY bucket_ts DESC
+                LIMIT {max_bars}
+            )
+            ORDER BY bucket_ts ASC
+            """
+            cur = con.execute(sql, [recent_files])
+            bars = [
+                {
+                    "time": str(row[0]),
+                    "open": float(row[1]),
+                    "high": float(row[2]),
+                    "low": float(row[3]),
+                    "close": float(row[4]),
+                    "volume": float(row[5] or 0),
+                }
+                for row in cur.fetchall()
+                if row[1] is not None and row[4] is not None
+            ]
+            if not bars:
+                return {"ok": True, "source": "unavailable", "symbol": sym, "interval": interval, "bars": []}
+            return {"ok": True, "source": "datalake", "symbol": sym, "interval": interval, "bars": bars}
+        finally:
+            con.close()
+
+    days = max(5, min(500, int(args.get("days", 126) or 126)))
+    start_year = max(2020, datetime.now().year - max(1, (days // 220) + 1))
+    cat, svc = _make_query_service()
+    try:
+        sql = f"""
+        SELECT time, open, high, low, close, volume
+        FROM (
+            SELECT
+                timestamp::DATE::VARCHAR AS time,
+                round(first(open ORDER BY timestamp), 4) AS open,
+                round(max(high), 4) AS high,
+                round(min(low), 4) AS low,
+                round(last(close ORDER BY timestamp), 4) AS close,
+                round(sum(volume), 2) AS volume,
+                timestamp::DATE AS dt
+            FROM ohlcv
+            WHERE symbol = '{sym}' AND year >= {start_year}
+            GROUP BY dt
+            ORDER BY dt DESC
+            LIMIT {days}
+        )
+        ORDER BY dt ASC
+        """
+        res = svc.execute(sql, limit=days)
+        bars = [
+            {
+                "time": str(row[0]),
+                "open": float(row[1]),
+                "high": float(row[2]),
+                "low": float(row[3]),
+                "close": float(row[4]),
+                "volume": float(row[5] or 0),
+            }
+            for row in res.rows
+            if row[1] is not None and row[4] is not None
+        ]
+        if not bars:
+            return {"ok": True, "source": "unavailable", "symbol": sym, "interval": "1d", "bars": []}
+        return {"ok": True, "source": "datalake", "symbol": sym, "interval": "1d", "bars": bars}
+    finally:
+        cat.close()
+
+
+def _parse_hhmm(raw: Any, default: str) -> str:
+    text = str(raw if raw is not None else default).strip()
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?", text)
+    if not m:
+        raise ValueError(f"Invalid IST time '{text}'; expected HH:MM (09:15..15:30)")
+    hh, mm = int(m.group(1)), int(m.group(2))
+    mins = hh * 60 + mm
+    if mins < 9 * 60 + 15 or mins > 15 * 60 + 30:
+        raise ValueError(f"Time '{text}' outside NSE session 09:15..15:30")
+    return f"{hh:02d}:{mm:02d}"
+
+
+def _build_intraday_screener_ctes(
+    *,
+    scan_time: str,
+    vol_lookback_days: int,
+    above_sma_days: int | None,
+    gap_min_pct: float | None,
+    gap_max_pct: float | None,
+    pre_ret_min_pct: float | None,
+    pre_ret_max_pct: float | None,
+    rel_vol_min: float | None,
+    close_pos_min: float | None,
+    min_price: float,
+    max_price: float | None,
+    direction: str,
+    rank_by: str,
+) -> str:
+    sma_len = max(5, min(200, int(above_sma_days))) if above_sma_days else 20
+    vol_lb = max(3, min(60, int(vol_lookback_days)))
+    filters = [
+        "prev_close > 0",
+        "open_px > 0",
+        f"scan_px >= {float(min_price)}",
+    ]
+    if max_price is not None:
+        filters.append(f"scan_px <= {float(max_price)}")
+    if gap_min_pct is not None:
+        filters.append(f"gap_pct >= {float(gap_min_pct)}")
+    if gap_max_pct is not None:
+        filters.append(f"gap_pct <= {float(gap_max_pct)}")
+    if pre_ret_min_pct is not None:
+        filters.append(f"pre_ret_pct >= {float(pre_ret_min_pct)}")
+    if pre_ret_max_pct is not None:
+        filters.append(f"pre_ret_pct <= {float(pre_ret_max_pct)}")
+    if rel_vol_min is not None:
+        filters.append(f"rel_vol >= {float(rel_vol_min)}")
+    if close_pos_min is not None:
+        filters.append(f"close_pos >= {float(close_pos_min)}")
+    if above_sma_days:
+        if direction == "short":
+            filters.append("prev_sma IS NOT NULL AND scan_px < prev_sma")
+        else:
+            filters.append("prev_sma IS NOT NULL AND scan_px > prev_sma")
+
+    rank_col = {
+        "rel_vol": "rel_vol",
+        "pre_ret": "pre_ret_pct",
+        "gap_pct": "gap_pct",
+    }.get(rank_by, "rel_vol")
+    if rank_col in ("pre_ret_pct", "gap_pct") and direction == "short":
+        order_expr = f"{rank_col} ASC, rel_vol DESC"
+    else:
+        order_expr = f"{rank_col} DESC, pre_ret_pct {'ASC' if direction == 'short' else 'DESC'}"
+
+    return f"""
+        WITH raw_bars AS (
+            SELECT
+                symbol,
+                timestamp,
+                timestamp::DATE AS dt,
+                timestamp::TIME AS tm,
+                open,
+                high,
+                low,
+                close,
+                volume
+            FROM read_parquet(?, hive_partitioning=true)
+            WHERE timestamp::TIME >= TIME '09:15:00'
+              AND timestamp::TIME <= TIME '15:30:00'
+        ),
+        daily_ref AS (
+            SELECT
+                symbol,
+                dt,
+                last(close ORDER BY timestamp) AS day_close,
+                sum(volume) AS day_vol
+            FROM raw_bars
+            GROUP BY symbol, dt
+        ),
+        daily_lag AS (
+            SELECT
+                symbol,
+                dt,
+                lag(day_close, 1) OVER (PARTITION BY symbol ORDER BY dt) AS prev_day_close,
+                avg(day_close) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN {sma_len} PRECEDING AND 1 PRECEDING
+                ) AS prev_sma
+            FROM daily_ref
+        ),
+        scan_agg AS (
+            SELECT
+                symbol,
+                dt,
+                first(open ORDER BY timestamp) AS open_px,
+                max(high) AS hi_scan,
+                min(low) AS lo_scan,
+                last(close ORDER BY timestamp) AS scan_px,
+                sum(volume) AS vol_scan
+            FROM raw_bars
+            WHERE tm <= TIME '{scan_time}:00'
+            GROUP BY symbol, dt
+        ),
+        scan_hist AS (
+            SELECT
+                s.symbol,
+                s.dt,
+                s.open_px,
+                s.hi_scan,
+                s.lo_scan,
+                s.scan_px,
+                s.vol_scan,
+                d.prev_day_close,
+                d.prev_sma,
+                avg(s.vol_scan) OVER (
+                    PARTITION BY s.symbol ORDER BY s.dt
+                    ROWS BETWEEN {vol_lb} PRECEDING AND 1 PRECEDING
+                ) AS avg_vol_scan,
+                count(s.vol_scan) OVER (
+                    PARTITION BY s.symbol ORDER BY s.dt
+                    ROWS BETWEEN {vol_lb} PRECEDING AND 1 PRECEDING
+                ) AS hist_vol_count
+            FROM scan_agg s
+            JOIN daily_lag d USING (symbol, dt)
+        ),
+        features AS (
+            SELECT
+                symbol,
+                dt,
+                round(open_px, 2) AS open_px,
+                round(scan_px, 2) AS scan_px,
+                round(prev_day_close, 2) AS prev_close,
+                round(prev_sma, 2) AS prev_sma,
+                vol_scan::BIGINT AS scan_volume,
+                round(avg_vol_scan)::BIGINT AS avg_scan_volume,
+                round(((open_px / NULLIF(prev_day_close, 0)) - 1.0) * 100.0, 2) AS gap_pct,
+                round(((scan_px / NULLIF(open_px, 0)) - 1.0) * 100.0, 2) AS pre_ret_pct,
+                round(vol_scan / NULLIF(avg_vol_scan, 0), 2) AS rel_vol,
+                round((scan_px - lo_scan) / NULLIF(hi_scan - lo_scan, 0), 3) AS close_pos
+            FROM scan_hist
+            WHERE avg_vol_scan IS NOT NULL
+              AND avg_vol_scan > 0
+              AND hist_vol_count >= {max(3, min(vol_lb, 5))}
+        ),
+        filtered AS (
+            SELECT
+                *,
+                row_number() OVER (PARTITION BY dt ORDER BY {order_expr}) AS day_rank
+            FROM features
+            WHERE {" AND ".join(filters)}
+        )
+    """
+
+
+def cmd_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
+    scan_time = _parse_hhmm(args.get("scan_time"), "09:45")
+    vol_lookback = max(3, min(60, int(args.get("vol_lookback_days", 14) or 14)))
+    above_sma_days = int(args["above_sma_days"]) if args.get("above_sma_days") is not None else None
+    direction = "short" if str(args.get("direction", "long")).lower() == "short" else "long"
+    rank_by = str(args.get("rank_by", "rel_vol")).lower()
+    max_picks = max(1, min(50, int(args.get("max_picks", 15) or 15)))
+    min_price = max(1.0, float(args.get("min_price", 50) or 50))
+    max_price = float(args["max_price"]) if args.get("max_price") is not None else None
+    as_of_date = str(args.get("as_of_date", "") or "").strip() or None
+
+    months_needed = max(2, min(8, int(((above_sma_days or 20) + vol_lookback) * 1.7 / 28) + 2))
+    recent_files, universe_count = _recent_parquet_files(months_back=months_needed)
+    expected_date_str, _ = _gap_metadata(None)
+    if not recent_files:
+        return {"ok": False, "error": "empty_datalake", "universe_count": universe_count, "rows": []}
+
+    ctes = _build_intraday_screener_ctes(
+        scan_time=scan_time,
+        vol_lookback_days=vol_lookback,
+        above_sma_days=above_sma_days,
+        gap_min_pct=float(args["gap_min_pct"]) if args.get("gap_min_pct") is not None else None,
+        gap_max_pct=float(args["gap_max_pct"]) if args.get("gap_max_pct") is not None else None,
+        pre_ret_min_pct=float(args["pre_ret_min_pct"]) if args.get("pre_ret_min_pct") is not None else None,
+        pre_ret_max_pct=float(args["pre_ret_max_pct"]) if args.get("pre_ret_max_pct") is not None else None,
+        rel_vol_min=float(args["rel_vol_min"]) if args.get("rel_vol_min") is not None else None,
+        close_pos_min=float(args["close_pos_min"]) if args.get("close_pos_min") is not None else None,
+        min_price=min_price,
+        max_price=max_price,
+        direction=direction,
+        rank_by=rank_by,
+    )
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        if not (as_of_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date)):
+            day_filter = (
+                "dt = (SELECT dt FROM (SELECT dt, count(*) AS cnt FROM scan_agg GROUP BY dt "
+                f"HAVING cnt >= {max(25, universe_count // 4)} ORDER BY dt DESC LIMIT 1))"
+            )
+        else:
+            day_filter = f"dt = DATE '{as_of_date}'"
+
+        sql = f"""
+        {ctes},
+        target_day AS (
+            SELECT
+                (SELECT max(dt)::VARCHAR FROM scan_agg) AS data_max_date,
+                (SELECT dt::VARCHAR FROM scan_agg GROUP BY dt HAVING count(*) >= {max(25, universe_count // 4)} ORDER BY dt DESC LIMIT 1) AS full_coverage_date
+        )
+        SELECT
+            f.symbol,
+            f.dt::VARCHAR AS date,
+            f.open_px,
+            f.scan_px,
+            f.prev_close,
+            f.prev_sma,
+            f.gap_pct,
+            f.pre_ret_pct,
+            f.rel_vol,
+            f.close_pos,
+            f.scan_volume,
+            f.avg_scan_volume,
+            f.day_rank,
+            t.data_max_date,
+            t.full_coverage_date
+        FROM filtered f
+        CROSS JOIN target_day t
+        WHERE f.{day_filter}
+        ORDER BY f.day_rank ASC
+        LIMIT {max_picks}
+        """
+        cur = con.execute(sql, [recent_files])
+        cols = [d[0] for d in cur.description]
+        raw_rows = cur.fetchall()
+        data_max_date = None
+        full_cov_date = None
+        rows: list[dict[str, Any]] = []
+        for r in raw_rows:
+            rec = {c: _json_safe(v) for c, v in zip(cols, r)}
+            data_max_date = rec.pop("data_max_date", None)
+            full_cov_date = rec.pop("full_coverage_date", None)
+            rows.append(rec)
+
+        if data_max_date is None:
+            meta_cur = con.execute(
+                "SELECT max(timestamp)::DATE::VARCHAR FROM read_parquet(?, hive_partitioning=true)",
+                [recent_files],
+            )
+            row0 = meta_cur.fetchone()
+            if row0 and row0[0]:
+                data_max_date = str(row0[0])
+
+        _, has_gap = _gap_metadata(full_cov_date or data_max_date)
+        return {
+            "ok": True,
+            "source": "datalake",
+            "as_of_date": as_of_date or full_cov_date or data_max_date,
+            "scan_time": scan_time,
+            "direction": direction,
+            "universe_count": universe_count,
+            "data_max_date": data_max_date,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": has_gap,
+            "rows": rows,
+        }
+    finally:
+        con.close()
+
+
+def cmd_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
+    scan_time = _parse_hhmm(args.get("scan_time"), "09:45")
+    entry_time = _parse_hhmm(args.get("entry_time"), "09:50")
+    exit_time = _parse_hhmm(args.get("exit_time"), "15:15")
+
+    if entry_time < scan_time:
+        return {
+            "ok": False,
+            "error": "look_ahead_bias",
+            "detail": f"entry_time ({entry_time}) must be >= scan_time ({scan_time}) to avoid look-ahead bias.",
+        }
+    if exit_time <= entry_time:
+        return {
+            "ok": False,
+            "error": "invalid_window",
+            "detail": f"exit_time ({exit_time}) must be > entry_time ({entry_time}).",
+        }
+
+    lookback_days = max(5, min(180, int(args.get("lookback_days", 30) or 30)))
+    vol_lookback = max(3, min(60, int(args.get("vol_lookback_days", 14) or 14)))
+    above_sma_days = int(args["above_sma_days"]) if args.get("above_sma_days") is not None else None
+    direction = "short" if str(args.get("direction", "long")).lower() == "short" else "long"
+    rank_by = str(args.get("rank_by", "rel_vol")).lower()
+    top_k = max(1, min(20, int(args.get("top_k_per_day", 5) or 5)))
+    min_price = max(1.0, float(args.get("min_price", 50) or 50))
+    max_price = float(args["max_price"]) if args.get("max_price") is not None else None
+    stop_loss_pct = float(args["stop_loss_pct"]) if args.get("stop_loss_pct") is not None else None
+    target_pct = float(args["target_pct"]) if args.get("target_pct") is not None else None
+    slippage_bps = max(0.0, min(100.0, float(args.get("slippage_bps", 10) or 10)))
+
+    total_hist_days = int(lookback_days * 1.65) + max(vol_lookback, above_sma_days or 20) * 2 + 20
+    months_needed = max(2, min(12, int(total_hist_days / 28) + 2))
+    recent_files, universe_count = _recent_parquet_files(months_back=months_needed)
+    expected_date_str, _ = _gap_metadata(None)
+    if not recent_files:
+        return {"ok": False, "error": "empty_datalake", "universe_count": universe_count}
+
+    ctes = _build_intraday_screener_ctes(
+        scan_time=scan_time,
+        vol_lookback_days=vol_lookback,
+        above_sma_days=above_sma_days,
+        gap_min_pct=float(args["gap_min_pct"]) if args.get("gap_min_pct") is not None else None,
+        gap_max_pct=float(args["gap_max_pct"]) if args.get("gap_max_pct") is not None else None,
+        pre_ret_min_pct=float(args["pre_ret_min_pct"]) if args.get("pre_ret_min_pct") is not None else None,
+        pre_ret_max_pct=float(args["pre_ret_max_pct"]) if args.get("pre_ret_max_pct") is not None else None,
+        rel_vol_min=float(args["rel_vol_min"]) if args.get("rel_vol_min") is not None else None,
+        close_pos_min=float(args["close_pos_min"]) if args.get("close_pos_min") is not None else None,
+        min_price=min_price,
+        max_price=max_price,
+        direction=direction,
+        rank_by=rank_by,
+    )
+
+    sl_expr = "NULL::TIMESTAMP"
+    tp_expr = "NULL::TIMESTAMP"
+    if stop_loss_pct and stop_loss_pct > 0:
+        if direction == "short":
+            sl_expr = f"min(CASE WHEN r.high >= te.entry_px * (1.0 + {stop_loss_pct / 100.0}) THEN r.timestamp END)"
+        else:
+            sl_expr = f"min(CASE WHEN r.low <= te.entry_px * (1.0 - {stop_loss_pct / 100.0}) THEN r.timestamp END)"
+    if target_pct and target_pct > 0:
+        if direction == "short":
+            tp_expr = f"min(CASE WHEN r.low <= te.entry_px * (1.0 - {target_pct / 100.0}) THEN r.timestamp END)"
+        else:
+            tp_expr = f"min(CASE WHEN r.high >= te.entry_px * (1.0 + {target_pct / 100.0}) THEN r.timestamp END)"
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        sql = f"""
+        {ctes},
+        eval_days AS (
+            SELECT dt
+            FROM scan_agg
+            GROUP BY dt
+            HAVING count(*) >= {max(25, universe_count // 4)}
+            ORDER BY dt DESC
+            LIMIT {lookback_days}
+        ),
+        picks AS (
+            SELECT f.*
+            FROM filtered f
+            JOIN eval_days ed ON f.dt = ed.dt
+            WHERE f.day_rank <= {top_k}
+        ),
+        trade_window AS (
+            SELECT
+                p.symbol,
+                p.dt,
+                p.day_rank,
+                p.gap_pct,
+                p.pre_ret_pct,
+                p.rel_vol,
+                r.timestamp,
+                r.open,
+                r.high,
+                r.low,
+                r.close
+            FROM picks p
+            JOIN raw_bars r
+              ON r.symbol = p.symbol
+             AND r.dt = p.dt
+             AND r.tm >= TIME '{entry_time}:00'
+             AND r.tm <= TIME '{exit_time}:00'
+        ),
+        trade_entry AS (
+            SELECT
+                symbol,
+                dt,
+                any_value(day_rank) AS day_rank,
+                any_value(gap_pct) AS gap_pct,
+                any_value(pre_ret_pct) AS pre_ret_pct,
+                any_value(rel_vol) AS rel_vol,
+                first(open ORDER BY timestamp) AS entry_px,
+                last(close ORDER BY timestamp) AS exit_default_px
+            FROM trade_window
+            GROUP BY symbol, dt
+            HAVING first(open ORDER BY timestamp) > 0
+        ),
+        trade_triggers AS (
+            SELECT
+                te.symbol,
+                te.dt,
+                te.day_rank,
+                te.gap_pct,
+                te.pre_ret_pct,
+                te.rel_vol,
+                te.entry_px,
+                te.exit_default_px,
+                {sl_expr} AS sl_ts,
+                {tp_expr} AS tp_ts
+            FROM trade_entry te
+            JOIN trade_window r
+              ON r.symbol = te.symbol AND r.dt = te.dt
+            GROUP BY
+                te.symbol, te.dt, te.day_rank, te.gap_pct, te.pre_ret_pct,
+                te.rel_vol, te.entry_px, te.exit_default_px
+        )
+        SELECT
+            dt::VARCHAR AS date,
+            symbol,
+            day_rank,
+            gap_pct,
+            pre_ret_pct,
+            rel_vol,
+            round(entry_px, 2) AS entry_px,
+            round(
+                CASE
+                    WHEN sl_ts IS NOT NULL AND (tp_ts IS NULL OR sl_ts <= tp_ts) THEN
+                        entry_px * (1.0 {"+" if direction == "short" else "-"} {(stop_loss_pct or 0) / 100.0})
+                    WHEN tp_ts IS NOT NULL THEN
+                        entry_px * (1.0 {"-" if direction == "short" else "+"} {(target_pct or 0) / 100.0})
+                    ELSE exit_default_px
+                END,
+                2
+            ) AS exit_px,
+            CASE
+                WHEN sl_ts IS NOT NULL AND (tp_ts IS NULL OR sl_ts <= tp_ts) THEN 'SL'
+                WHEN tp_ts IS NOT NULL THEN 'TP'
+                ELSE 'TIME'
+            END AS exit_reason
+        FROM trade_triggers
+        ORDER BY dt ASC, day_rank ASC
+        """
+        cur = con.execute(sql, [recent_files])
+        cols = [d[0] for d in cur.description]
+        trade_rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+
+        meta_cur = con.execute(
+            """
+            SELECT
+                max(timestamp)::DATE::VARCHAR AS data_max_date,
+                min(dt)::VARCHAR AS start_date,
+                max(dt)::VARCHAR AS end_date,
+                count(*)::INTEGER AS eval_day_count
+            FROM (
+                SELECT timestamp::DATE AS dt, max(timestamp) AS timestamp
+                FROM read_parquet(?, hive_partitioning=true)
+                GROUP BY dt
+                HAVING count(DISTINCT symbol) >= ?
+                ORDER BY dt DESC
+                LIMIT ?
+            )
+            """,
+            [recent_files, max(25, universe_count // 4), lookback_days],
+        )
+        meta_row = meta_cur.fetchone()
+        data_max_date = str(meta_row[0]) if meta_row and meta_row[0] else None
+        period_start = str(meta_row[1]) if meta_row and meta_row[1] else None
+        period_end = str(meta_row[2]) if meta_row and meta_row[2] else None
+        eval_day_count = int(meta_row[3]) if meta_row and meta_row[3] else lookback_days
+        _, has_gap = _gap_metadata(period_end or data_max_date)
+
+        slip_frac = slippage_bps / 10_000.0
+        by_day: dict[str, list[float]] = {}
+        enriched_trades: list[dict[str, Any]] = []
+        all_rets: list[float] = []
+
+        for t in trade_rows:
+            entry_px = float(t["entry_px"])
+            exit_px = float(t["exit_px"])
+            if entry_px <= 0:
+                continue
+            raw_ret = (
+                (entry_px - exit_px) / entry_px
+                if direction == "short"
+                else (exit_px - entry_px) / entry_px
+            )
+            net_ret = raw_ret - slip_frac
+            all_rets.append(net_ret)
+            d_str = str(t["date"])
+            by_day.setdefault(d_str, []).append(net_ret)
+            enriched_trades.append(
+                {
+                    "date": d_str,
+                    "symbol": str(t["symbol"]),
+                    "side": "SELL" if direction == "short" else "BUY",
+                    "entry_px": entry_px,
+                    "exit_px": exit_px,
+                    "exit_reason": str(t["exit_reason"]),
+                    "ret_pct": round(net_ret * 100.0, 2),
+                    "gap_pct": float(t["gap_pct"]),
+                    "pre_ret_pct": float(t["pre_ret_pct"]),
+                    "rel_vol": float(t["rel_vol"]),
+                }
+            )
+
+        initial_capital = 100_000.0
+        equity = initial_capital
+        peak = initial_capital
+        max_dd = 0.0
+        equity_curve: list[dict[str, Any]] = []
+        daily_rets: list[float] = []
+
+        for d_str in sorted(by_day.keys()):
+            rets = by_day[d_str]
+            day_ret = sum(rets) / len(rets)
+            equity *= 1.0 + day_ret
+            if equity > peak:
+                peak = equity
+            dd = (equity - peak) / peak
+            if dd < max_dd:
+                max_dd = dd
+            daily_rets.append(day_ret)
+            equity_curve.append(
+                {
+                    "time": d_str,
+                    "equity": round(equity, 2),
+                    "drawdown": round(dd, 5),
+                }
+            )
+
+        total_trades = len(all_rets)
+        wins = sum(1 for r in all_rets if r > 0)
+        gross_win = sum(r for r in all_rets if r > 0)
+        gross_loss = abs(sum(r for r in all_rets if r < 0))
+        profit_factor = round(gross_win / gross_loss, 2) if gross_loss > 1e-9 else (99.0 if gross_win > 0 else 0.0)
+        total_return = (equity - initial_capital) / initial_capital
+        n_days = max(1, len(daily_rets))
+        years = max(1 / 252, eval_day_count / 252.0)
+        ann_ret = (1.0 + total_return) ** (1.0 / years) - 1.0 if total_return > -0.99 else -0.99
+        mean_d = sum(daily_rets) / n_days if daily_rets else 0.0
+        var_d = (
+            sum((r - mean_d) ** 2 for r in daily_rets) / max(1, n_days - 1)
+            if len(daily_rets) > 1
+            else 0.0
+        )
+        ann_vol = (var_d * 252.0) ** 0.5
+        sharpe = (ann_ret - 0.04) / ann_vol if ann_vol > 1e-6 else 0.0
+        sorted_rets = sorted(all_rets)
+        median_ret = sorted_rets[total_trades // 2] if total_trades else 0.0
+        best_trade = max(enriched_trades, key=lambda x: x["ret_pct"], default=None)
+        worst_trade = min(enriched_trades, key=lambda x: x["ret_pct"], default=None)
+
+        return {
+            "ok": True,
+            "source": "datalake",
+            "universe_count": universe_count,
+            "period": {
+                "start_date": period_start,
+                "end_date": period_end,
+                "trading_days_evaluated": eval_day_count,
+                "days_with_signals": len(by_day),
+            },
+            "rules": {
+                "scan_time": scan_time,
+                "entry_time": entry_time,
+                "exit_time": exit_time,
+                "direction": direction,
+                "top_k_per_day": top_k,
+                "vol_lookback_days": vol_lookback,
+                "stop_loss_pct": stop_loss_pct,
+                "target_pct": target_pct,
+                "slippage_bps": slippage_bps,
+            },
+            "metrics": {
+                "final_value": round(equity, 2),
+                "total_return": round(total_return, 4),
+                "annual_return": round(ann_ret, 4),
+                "max_drawdown": round(max_dd, 4),
+                "sharpe": round(sharpe, 3),
+                "volatility": round(ann_vol, 4),
+                "win_rate": round(wins / total_trades, 4) if total_trades else 0.0,
+                "profit_factor": profit_factor,
+                "trade_count": total_trades,
+                "avg_trade_ret_pct": round((sum(all_rets) / total_trades) * 100.0, 2) if total_trades else 0.0,
+                "median_trade_ret_pct": round(median_ret * 100.0, 2),
+            },
+            "best_trade": best_trade,
+            "worst_trade": worst_trade,
+            "equity_curve": equity_curve,
+            "sample_trades": enriched_trades[-25:],
+            "data_max_date": data_max_date,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": has_gap,
+        }
+    finally:
+        con.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="DuckDB analytics and gap-sync bridge")
+    parser.add_argument(
+        "command",
+        choices=[
+            "screen_momentum",
+            "intraday_screener",
+            "run_intraday_screener",
+            "backtest_intraday_screener",
+            "market_breadth",
+            "query_sql",
+            "gap_sync",
+            "get_candles",
+        ],
+    )
+    parser.add_argument("--args-json", default="{}")
+    parsed = parser.parse_args()
+
+    try:
+        args = json.loads(parsed.args_json or "{}")
+        if not isinstance(args, dict):
+            args = {}
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": "invalid_args_json", "detail": str(exc)}))
+        return 1
+
+    handlers = {
+        "screen_momentum": cmd_screen_momentum,
+        "intraday_screener": cmd_intraday_screener,
+        "run_intraday_screener": cmd_run_intraday_screener,
+        "backtest_intraday_screener": cmd_backtest_intraday_screener,
+        "market_breadth": cmd_market_breadth,
+        "query_sql": cmd_query_sql,
+        "gap_sync": cmd_gap_sync,
+        "get_candles": cmd_get_candles,
+    }
+    try:
+        out = handlers[parsed.command](args)
+    except Exception as exc:
+        out = {"ok": False, "error": "bridge_error", "detail": str(exc)}
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

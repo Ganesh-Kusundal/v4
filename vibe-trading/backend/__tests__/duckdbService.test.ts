@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildAutoOpenUiBlockFromTools } from "../../shared/openuiSpec.ts";
+import { getStoredRun } from "../services/backtestData.ts";
+import {
+  backtestIntradayScreener,
+  getAutoSyncStatus,
+  getDatalakeCandles,
+  maybeTriggerAutoGapSync,
+  resetAutoSyncStateForTests,
+  screenUniverseMomentum,
+  syncDatalakeGaps,
+  type BridgeRunner,
+} from "../services/duckdbService.ts";
+
+test("screenUniverseMomentum triggers background gap sync once when has_gap is true and respects single-flight", async () => {
+  resetAutoSyncStateForTests();
+  const calls: Array<{ command: string; payload: Record<string, unknown> }> = [];
+  let resolveGapSync!: (value: Record<string, unknown>) => void;
+  const gapSyncPromise = new Promise<Record<string, unknown>>((resolve) => {
+    resolveGapSync = resolve;
+  });
+
+  const runner: BridgeRunner = async (command, payload) => {
+    calls.push({ command, payload });
+    if (command === "screen_momentum") {
+      return {
+        ok: true,
+        source: "datalake",
+        universe_count: 501,
+        data_max_date: "2026-12-02",
+        expected_last_closed_date: "2026-12-04",
+        has_gap: true,
+        rows: [{ symbol: "WELSPUNLIV", ret_window_pct: 51.43 }],
+      };
+    }
+    return gapSyncPromise;
+  };
+
+  const first = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
+  assert.equal(first.auto_gap_sync_triggered, true);
+  assert.equal(getAutoSyncStatus().status, "running");
+
+  // Second call while still running must NOT spawn a duplicate gap_sync
+  const second = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
+  assert.equal(second.auto_gap_sync_triggered, false);
+
+  const gapCalls = calls.filter((c) => c.command === "gap_sync");
+  assert.equal(gapCalls.length, 1);
+  assert.equal(gapCalls[0].payload.lookback_days, 45);
+
+  resolveGapSync({ ok: true, written: 1200, converged: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(getAutoSyncStatus().status, "completed");
+
+  // Within cooldown window, maybeTriggerAutoGapSync must not re-trigger
+  const third = maybeTriggerAutoGapSync(true, "repeat check", {
+    runner,
+    nowMs: Date.now(),
+  });
+  assert.equal(third.triggered, false);
+  resetAutoSyncStateForTests();
+});
+
+test("maybeTriggerAutoGapSync does nothing when has_gap is false", () => {
+  resetAutoSyncStateForTests();
+  let called = false;
+  const runner: BridgeRunner = async () => {
+    called = true;
+    return { ok: true };
+  };
+  const res = maybeTriggerAutoGapSync(false, "no gap", { runner });
+  assert.equal(res.triggered, false);
+  assert.equal(called, false);
+  assert.equal(getAutoSyncStatus().status, "idle");
+});
+
+test("buildAutoOpenUiBlockFromTools emits CandlestickWidget for screen_universe_momentum top leader", () => {
+  const block = buildAutoOpenUiBlockFromTools([
+    {
+      tool: "screen_universe_momentum",
+      status: "ok",
+      arguments: { lookback_days: "63" },
+      preview: "Screened 501 symbols (63d): WELSPUNLIV(51.43%), PVRINOX(38.37%)",
+    },
+  ]);
+
+  assert.ok(block.includes('chart1 = CandlestickWidget("WELSPUNLIV", "3M", "1d", 400)'));
+});
+
+test("targeted syncDatalakeGaps does not block subsequent full-universe auto gap sync", async () => {
+  resetAutoSyncStateForTests();
+  const gapCalls: Array<Record<string, unknown>> = [];
+  const runner: BridgeRunner = async (command, payload) => {
+    if (command === "gap_sync") {
+      gapCalls.push(payload);
+      return { ok: true, written: 10, converged: true };
+    }
+    return {
+      ok: true,
+      has_gap: true,
+      data_max_date: "2026-12-02",
+      expected_last_closed_date: "2026-12-04",
+      rows: [],
+    };
+  };
+
+  await syncDatalakeGaps({ symbols: ["TCS"], lookback_days: 7, wait: true }, { runner });
+  const screenRes = await screenUniverseMomentum({ lookback_days: 63 }, { runner });
+  assert.equal(screenRes.auto_gap_sync_triggered, true);
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(gapCalls.length, 2);
+  assert.deepEqual(gapCalls[0].symbols, ["TCS"]);
+  assert.equal(gapCalls[1].symbols, undefined);
+  resetAutoSyncStateForTests();
+});
+
+test("getDatalakeCandles normalizes bridge response and falls back to unavailable", async () => {
+  const okRunner: BridgeRunner = async () => ({
+    ok: true,
+    source: "datalake",
+    bars: [{ time: "2026-11-06", open: 230, high: 242, low: 229, close: 240.78, volume: 1000 }],
+  });
+  const ok = await getDatalakeCandles("NSE:WELSPUNLIV", 63, { runner: okRunner });
+  assert.equal(ok.source, "datalake");
+  assert.equal(ok.bars.length, 1);
+
+  const emptyRunner: BridgeRunner = async () => ({ ok: true, source: "unavailable", bars: [] });
+  const miss = await getDatalakeCandles("UNKNOWN", 63, { runner: emptyRunner });
+  assert.equal(miss.source, "unavailable");
+  assert.deepEqual(miss.bars, []);
+});
+
+test("backtestIntradayScreener registers StoredRun in backtestData and triggers gap sync if stale", async () => {
+  resetAutoSyncStateForTests();
+  const runner: BridgeRunner = async (command) => {
+    if (command === "gap_sync") {
+      return { ok: true, converged: true };
+    }
+    return {
+      ok: true,
+      source: "datalake",
+      universe_count: 501,
+      period: { start_date: "2026-10-01", end_date: "2026-11-06", trading_days_evaluated: 25, days_with_signals: 2 },
+      rules: { scan_time: "09:45", entry_time: "09:50", exit_time: "15:15" },
+      metrics: {
+        final_value: 103200,
+        total_return: 0.032,
+        annual_return: 0.35,
+        max_drawdown: -0.012,
+        sharpe: 2.1,
+        volatility: 0.14,
+        win_rate: 0.65,
+        trade_count: 10,
+      },
+      equity_curve: [
+        { time: "2026-10-01", equity: 101000, drawdown: 0 },
+        { time: "2026-10-02", equity: 99788, drawdown: -0.012 },
+        { time: "2026-10-05", equity: 103200, drawdown: 0 },
+      ],
+      sample_trades: [
+        { date: "2026-10-01", symbol: "SAILIFE", side: "BUY", entry_px: 1700, exit_px: 1735, exit_reason: "TIME", ret_pct: 1.96, rel_vol: 12.4, gap_pct: 2.1 },
+      ],
+      data_max_date: "2026-11-06",
+      expected_last_closed_date: "2026-12-04",
+      has_gap: false,
+    };
+  };
+
+  const res = await backtestIntradayScreener({ scan_time: "09:45", entry_time: "09:50", exit_time: "15:15" }, { runner });
+  assert.equal(res.ok, true);
+  assert.ok(typeof res.run_id === "string" && res.run_id.startsWith("run_scr_"));
+  const stored = getStoredRun(String(res.run_id));
+  assert.ok(stored, "run_id must be retrievable via getStoredRun");
+  assert.equal(stored.codes[0], "SAILIFE");
+  assert.equal((stored.data.metrics as Record<string, number>).trade_count, 10);
+});
+
+test("partial gap_sync (converged: false) allows retry after 60s instead of 15-minute lockout", async () => {
+  resetAutoSyncStateForTests();
+  const runner: BridgeRunner = async (command) => {
+    if (command === "gap_sync") {
+      return { ok: true, converged: false, written: 1000 };
+    }
+    return { ok: true, has_gap: true, data_max_date: "2026-11-06", expected_last_closed_date: "2026-12-04", rows: [] };
+  };
+
+  const first = maybeTriggerAutoGapSync(true, "initial partial", { runner });
+  assert.equal(first.triggered, true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(getAutoSyncStatus().status, "completed");
+
+  const tooSoon = maybeTriggerAutoGapSync(true, "10s later", { runner, nowMs: Date.now() + 10_000 });
+  assert.equal(tooSoon.triggered, false);
+
+  const after65s = maybeTriggerAutoGapSync(true, "65s later", { runner, nowMs: Date.now() + 65_000 });
+  assert.equal(after65s.triggered, true);
+  await new Promise((r) => setTimeout(r, 10));
+  resetAutoSyncStateForTests();
+});

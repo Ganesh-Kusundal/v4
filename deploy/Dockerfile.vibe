@@ -1,0 +1,29 @@
+# TradeX v4 — Vibe UI/BFF container image (Increment 1, profile-gated).
+#
+# The dev launcher runs `tsx server.ts`; this image runs the production build
+# (`npm run build` -> dist/) under tsx, which stays the single runtime entry
+# point (server.ts serves dist/ itself). One lockfile only: package-lock.json.
+# The container binds 0.0.0.0 inside the compose network (Docker publishing
+# forwards to the container IP); host exposure is loopback-only via the
+# publish in compose.yml. Auth is Inc5's scope — do not widen the publish.
+
+FROM node:22-slim
+
+WORKDIR /app
+
+COPY vibe-trading/package.json vibe-trading/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY vibe-trading/ ./
+RUN npm run build
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=3090
+
+EXPOSE 3090
+
+HEALTHCHECK --interval=10s --timeout=3s --retries=3 --start-period=15s \
+  CMD node -e "fetch('http://127.0.0.1:3090/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+
+CMD ["npm", "run", "dev"]

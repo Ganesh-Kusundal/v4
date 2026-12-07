@@ -1,0 +1,94 @@
+"""Intraday restrictions endpoint tests (spec 0006 Task 6)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+fastapi = pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient  # noqa: E402
+from tradex_domain.enums import ExchangeId  # noqa: E402
+from tradex_domain.instruments import Equity, InstrumentMeta  # noqa: E402
+from tradex_domain.value_objects import InstrumentId  # noqa: E402
+from tradex_interfaces.fastapi_app import create_app  # noqa: E402
+from tradex_interfaces.routes import restrictions as restrictions_route  # noqa: E402
+from tradex_market_data.corporate_actions import CorporateAction, CorporateActionStore  # noqa: E402
+
+
+def _equity(symbol: str, series: str | None) -> Equity:
+    extra = {"series": series} if series else {}
+    return Equity(
+        instrument_id=InstrumentId.equity("NSE", symbol),
+        symbol=symbol,
+        exchange=ExchangeId.NSE,
+        tick_size=Decimal("0.05"),
+        lot_size=Decimal(1),
+        meta=InstrumentMeta(extra=extra),
+    )
+
+
+class _FakeBroker:
+    def __init__(self, instruments: list[Equity]) -> None:
+        self._instruments = instruments
+
+    def search(self, q: str) -> list[Equity]:
+        wanted = q.strip().upper()
+        return [i for i in self._instruments if i.symbol.upper() == wanted]
+
+
+class _FakeSession:
+    def __init__(self, instruments: list[Equity]) -> None:
+        self.broker = _FakeBroker(instruments)
+
+
+@pytest.fixture(autouse=True)
+def _store_isolation():
+    original = restrictions_route.corporate_action_store
+    yield
+    restrictions_route.set_corporate_action_store(original)
+
+
+def _client(instruments: list[Equity]) -> TestClient:
+    return TestClient(create_app(session=_FakeSession(instruments)))
+
+
+class TestRestrictionsEndpoint:
+    def test_returns_series_tick_lot_and_ex_dates(self):
+        store = CorporateActionStore()
+        store.add_typed(
+            CorporateAction(
+                instrument="NSE:TCS", action_type="SPLIT", ex_date="2026-12-10", ratio=2.0
+            )
+        )
+        restrictions_route.set_corporate_action_store(store)
+
+        resp = _client([_equity("TCS", "EQ")]).get("/api/intraday/restrictions/NSE:TCS")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["symbol"] == "TCS"
+        assert body["exchange"] == "NSE"
+        assert body["series"] == "EQ"
+        assert body["isT2T"] == "no"
+        assert body["tickSize"] == 0.05
+        assert body["lotSize"] == 1
+        assert "2026-12-10" in body["exDates"]
+        assert "core" in body["source"]
+
+    def test_trade_to_trade_series_maps_yes(self):
+        resp = _client([_equity("TINY", "T")]).get("/api/intraday/restrictions/NSE:TINY")
+
+        assert resp.status_code == 200
+        assert resp.json()["isT2T"] == "yes"
+
+    def test_unknown_symbol_is_404(self):
+        resp = _client([_equity("TCS", "EQ")]).get("/api/intraday/restrictions/NSE:NOSUCH")
+
+        assert resp.status_code == 404
+
+    def test_no_session_is_404_not_500(self):
+        resp = TestClient(create_app(session=None)).get("/api/intraday/restrictions/NSE:TCS")
+
+        assert resp.status_code == 404

@@ -1,0 +1,499 @@
+/**
+ * Thin HTTP client for TradeX Core (`tradex_interfaces`, default 127.0.0.1:8000).
+ *
+ * Phase 1 consumes `/health/ready` and `/api/charts/history/{exchange}:{symbol}`
+ * as a deterministic Parquet datalake fallback when the live broker gateway
+ * cannot serve an Indian equity history window.
+ */
+import { getCoreApiUrl, getCoreServiceToken } from "./config.ts";
+import type { OhlcvBar } from "./marketData.ts";
+
+export interface CoreHealthStatus {
+  configured: boolean;
+  reachable: boolean;
+  ready: boolean;
+  status: string;
+  detail?: string;
+}
+
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+
+function coreHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const token = getCoreServiceToken();
+  if (token) {
+    headers["authorization"] = `Bearer ${token}`;
+    headers["x-service-token"] = token;
+  }
+  return headers;
+}
+
+function toEpochSeconds(isoOrDate?: string): number | undefined {
+  if (!isoOrDate) return undefined;
+  const trimmed = isoOrDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const ms = Date.parse(`${trimmed}T00:00:00+05:30`);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
+}
+
+function toCoreInterval(timeframe: string): string {
+  const tf = timeframe.trim();
+  if (tf === "1d" || tf === "1D" || tf === "D" || tf === "d") return "1D";
+  return tf;
+}
+
+function epochSecondsToIstDate(epochSec: number): string | null {
+  if (!Number.isFinite(epochSec) || epochSec <= 0) return null;
+  const ms = (epochSec > 1e11 ? epochSec : epochSec * 1000) + IST_OFFSET_MS;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export async function coreHealthReady(timeoutMs = 1500): Promise<CoreHealthStatus> {
+  const base = getCoreApiUrl();
+  if (!base) {
+    return { configured: false, reachable: false, ready: false, status: "unconfigured" };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/health/ready`, {
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let json: Record<string, unknown> | null = null;
+    try {
+      const parsed = text ? (JSON.parse(text) as unknown) : null;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        json = parsed as Record<string, unknown>;
+      }
+    } catch {
+      json = null;
+    }
+    if (!res.ok) {
+      return {
+        configured: true,
+        reachable: true,
+        ready: false,
+        status: "not_ready",
+        detail: typeof json?.detail === "string" ? json.detail : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      configured: true,
+      reachable: true,
+      ready: true,
+      status: typeof json?.status === "string" ? json.status : "ok",
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      reachable: false,
+      ready: false,
+      status: "unreachable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function coreHistoryById(
+  instrumentId: string,
+  timeframe = "1D",
+  fromIso?: string,
+  toIso?: string,
+  timeoutMs = 3000,
+): Promise<{ bars: OhlcvBar[]; source: "datalake" | "gateway" } | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+
+  const match = /^(NSE|BSE):([A-Z0-9.\-&]+)$/i.exec(instrumentId.trim());
+  if (!match) return null;
+
+  const exchange = match[1].toUpperCase();
+  const symbol = match[2].toUpperCase();
+  const params = new URLSearchParams({
+    interval: toCoreInterval(timeframe),
+    limit: "5000",
+  });
+  const fromSec = toEpochSeconds(fromIso);
+  const toSec = toEpochSeconds(toIso);
+  if (fromSec !== undefined) params.set("from", String(fromSec));
+  if (toSec !== undefined) params.set("to", String(toSec));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `${base}/api/charts/history/${encodeURIComponent(exchange)}:${encodeURIComponent(symbol)}?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !Array.isArray(json.bars)) return null;
+    if (json.source === "none") return null;
+
+    const byDay = new Map<string, OhlcvBar>();
+    for (const rawBar of json.bars as Array<Record<string, unknown>>) {
+      const t = Number(rawBar?.time);
+      const close = Number(rawBar?.close);
+      const dateStr = epochSecondsToIstDate(t);
+      if (!dateStr || !Number.isFinite(close) || close <= 0) continue;
+      const open = Number(rawBar?.open);
+      const high = Number(rawBar?.high);
+      const low = Number(rawBar?.low);
+      byDay.set(dateStr, {
+        time: dateStr,
+        open: Number.isFinite(open) && open > 0 ? open : close,
+        high: Number.isFinite(high) && high > 0 ? high : close,
+        low: Number.isFinite(low) && low > 0 ? low : close,
+        close,
+        volume: Math.round(Number(rawBar?.volume) || 0),
+      });
+    }
+
+    const bars = [...byDay.values()].sort((a, b) => a.time.localeCompare(b.time));
+    if (bars.length < 5) return null;
+
+    return {
+      bars,
+      source: json.source === "broker" ? "gateway" : "datalake",
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface CoreWorkspaceBlob {
+  data: Record<string, unknown>;
+  revision: number;
+  updatedAt: string | null;
+}
+
+/** GET a workspace blob from core `GET /api/charts/workspace/{layout_id}`. Null on 404 or any miss. */
+export async function coreWorkspaceGet(
+  layoutId: string,
+  timeoutMs = 3000,
+): Promise<CoreWorkspaceBlob | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/charts/workspace/${encodeURIComponent(layoutId)}`, {
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || typeof json.data !== "object" || json.data === null) return null;
+    return {
+      data: json.data as Record<string, unknown>,
+      revision: typeof json.revision === "number" ? json.revision : 0,
+      updatedAt: typeof json.updated_at === "string" ? json.updated_at : null,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type CoreWorkspacePutResult =
+  | { ok: true; revision: number }
+  | { ok: false; conflict: true; storedRevision: number };
+
+/** PUT a workspace blob with optimistic revision. Null on transport failure. */
+export async function coreWorkspacePut(
+  layoutId: string,
+  data: Record<string, unknown>,
+  revision: number | null,
+  timeoutMs = 3000,
+): Promise<CoreWorkspacePutResult | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/charts/workspace/${encodeURIComponent(layoutId)}`, {
+      method: "PUT",
+      headers: { ...coreHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ data, revision }),
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (res.status === 409) {
+      const detail = (json?.detail ?? {}) as Record<string, unknown>;
+      const stored = typeof detail.stored_revision === "number" ? detail.stored_revision : -1;
+      return { ok: false, conflict: true, storedRevision: stored };
+    }
+    if (!res.ok) return null;
+    if (!json || typeof json.revision !== "number") return null;
+    return { ok: true, revision: json.revision };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Guardrailed lake SQL via core `POST /api/lake/query`. Null on transport failure. */
+export async function coreLakeQuery(
+  sql: string,
+  limit = 100,
+  timeoutMs = 60_000,
+): Promise<Record<string, unknown> | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/lake/query`, {
+      method: "POST",
+      headers: { ...coreHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ sql, limit }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !("ok" in json)) return null;
+    return json;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface CoreRestrictions {
+  symbol: string;
+  exchange: string;
+  series: string | null;
+  isT2T: "yes" | "no" | "unknown";
+  freeFloatPct: number | null;
+  circuitBandPct: number | null;
+  exDates: string[];
+  tickSize: number | null;
+  lotSize: number | null;
+  source: string;
+}
+
+export interface CoreBracketDto {
+  instrument_id: string;
+  side: "BUY" | "SELL";
+  order_type: "LIMIT";
+  quantity: number;
+  price: string;
+  stop_loss_price: string;
+  target_price: string;
+  trailing_jump?: string;
+  product?: string;
+}
+
+export interface CorePlainDto {
+  instrument_id: string;
+  side: "BUY" | "SELL";
+  order_type: string;
+  quantity: number;
+  price?: string;
+  trigger_price?: string;
+  product?: string;
+}
+
+/**
+ * Outcome of a core order mutation (Inc2a, Finding 1): `accepted` carries an
+ * order id, `rejected` is an explicit core refusal (safe to release the
+ * intent), `uncertain` means core may already have accepted under the same
+ * idempotency key (timeout/transport/no-id) and the intent must reconcile
+ * against core before any replacement is proposed.
+ */
+export type CoreOrderOutcome = "accepted" | "rejected" | "uncertain";
+
+export type CoreBracketResult =
+  | { ok: true; orderId: string; status: string; outcome: "accepted" }
+  | { ok: false; status: number; detail: string; outcome: CoreOrderOutcome };
+
+/** Statuses where core answered definitively and no order was accepted.
+ * 409 is excluded: it signals an in-flight reservation under the same key,
+ * so the intent stays uncertain until the original operation reconciles. */
+function isDefinitiveRejection(status: number): boolean {
+  return status === 400 || status === 403 || status === 404 || status === 422 || status === 423;
+}
+
+function coreErrorDetail(json: unknown, fallback: string): string {
+  if (json && typeof json === "object") {
+    const rec = json as Record<string, unknown>;
+    if (typeof rec.detail === "string") return rec.detail;
+    if (rec.detail && typeof rec.detail === "object") {
+      const d = rec.detail as Record<string, unknown>;
+      if (typeof d.message === "string") return d.message;
+    }
+    const err = rec.error as Record<string, unknown> | undefined;
+    if (err && typeof err.message === "string") return err.message;
+  }
+  return fallback;
+}
+
+/** Submit a bracket order to core `POST /orders/bracket`. Never throws. */
+export async function coreSubmitBracket(
+  dto: CoreBracketDto,
+  idempotencyKey: string,
+  timeoutMs = 8000,
+): Promise<CoreBracketResult> {
+  const base = getCoreApiUrl();
+  if (!base) return { ok: false, status: 502, detail: "Core API URL is not configured.", outcome: "rejected" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/orders/bracket`, {
+      method: "POST",
+      headers: {
+        ...coreHeaders(),
+        "content-type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: JSON.stringify(dto),
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        detail: coreErrorDetail(json, `Core bracket submission failed (${res.status}).`),
+        outcome: isDefinitiveRejection(res.status) ? "rejected" : "uncertain",
+      };
+    }
+    const orderId = typeof json?.order_id === "string" ? json.order_id : "";
+    if (!orderId) {
+      return { ok: false, status: 502, detail: "Core bracket response carried no order id; submission outcome is uncertain.", outcome: "uncertain" };
+    }
+    return { ok: true, orderId, status: typeof json?.status === "string" ? json.status : "OPEN", outcome: "accepted" };
+  } catch {
+    return { ok: false, status: 502, detail: "Core orders endpoint unreachable; submission outcome is uncertain.", outcome: "uncertain" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Submit a plain order to core `POST /orders`. Never throws. */
+export async function coreSubmitOrder(
+  dto: CorePlainDto,
+  idempotencyKey: string,
+  timeoutMs = 8000,
+): Promise<CoreBracketResult> {
+  const base = getCoreApiUrl();
+  if (!base) return { ok: false, status: 502, detail: "Core API URL is not configured.", outcome: "rejected" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/orders`, {
+      method: "POST",
+      headers: {
+        ...coreHeaders(),
+        "content-type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: JSON.stringify(dto),
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        detail: coreErrorDetail(json, `Core order submission failed (${res.status}).`),
+        outcome: isDefinitiveRejection(res.status) ? "rejected" : "uncertain",
+      };
+    }
+    const orderId = typeof json?.order_id === "string" ? json.order_id : "";
+    if (!orderId) {
+      return { ok: false, status: 502, detail: "Core order response carried no order id; submission outcome is uncertain.", outcome: "uncertain" };
+    }
+    return { ok: true, orderId, status: typeof json?.status === "string" ? json.status : "OPEN", outcome: "accepted" };
+  } catch {
+    return { ok: false, status: 502, detail: "Core orders endpoint unreachable; submission outcome is uncertain.", outcome: "uncertain" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Cancel an order through core `DELETE /orders/{order_id}`. Never throws. */
+export async function coreCancelOrder(
+  orderId: string,
+  idempotencyKey: string,
+  timeoutMs = 8000,
+): Promise<CoreBracketResult> {
+  const base = getCoreApiUrl();
+  if (!base) return { ok: false, status: 502, detail: "Core API URL is not configured.", outcome: "rejected" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/orders/${encodeURIComponent(orderId)}`, {
+      method: "DELETE",
+      headers: { ...coreHeaders(), "Idempotency-Key": idempotencyKey },
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        detail: coreErrorDetail(json, `Core cancel failed (${res.status}).`),
+        outcome: isDefinitiveRejection(res.status) ? "rejected" : "uncertain",
+      };
+    }
+    return { ok: true, orderId, status: typeof json?.status === "string" ? json.status : "CANCELLED", outcome: "accepted" };
+  } catch {
+    return { ok: false, status: 502, detail: "Core orders endpoint unreachable; cancel outcome is uncertain.", outcome: "uncertain" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Restriction facts from core `GET /api/intraday/restrictions/{exchange}:{symbol}`. Null on any miss. */
+export async function coreRestrictions(
+  exchange: string,
+  symbol: string,
+  timeoutMs = 3000,
+): Promise<CoreRestrictions | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `${base}/api/intraday/restrictions/${encodeURIComponent(exchange)}:${encodeURIComponent(symbol)}`;
+    const res = await fetch(url, { headers: coreHeaders(), signal: controller.signal });
+    if (!res.ok) return null;
+    const json = (await res.json()) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || typeof json.symbol !== "string") return null;
+    const num = (v: unknown): number | null =>
+      typeof v === "number" && Number.isFinite(v) ? v : null;
+    return {
+      symbol: json.symbol,
+      exchange: typeof json.exchange === "string" ? json.exchange : exchange,
+      series: typeof json.series === "string" ? json.series : null,
+      isT2T: json.isT2T === "yes" || json.isT2T === "no" ? json.isT2T : "unknown",
+      freeFloatPct: num(json.freeFloatPct),
+      circuitBandPct: num(json.circuitBandPct),
+      exDates: Array.isArray(json.exDates)
+        ? json.exDates.filter((d): d is string => typeof d === "string")
+        : [],
+      tickSize: num(json.tickSize),
+      lotSize: num(json.lotSize),
+      source: typeof json.source === "string" ? json.source : "core",
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

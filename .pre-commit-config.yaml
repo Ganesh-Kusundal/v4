@@ -23,9 +23,10 @@ repos:
       # - agent/store.py + TRADEX_AGENT_DB: sole reader, agent DB path override seam in default_db_path().
       # - fastapi_app.py + TRADEX_WORKSPACE_DB: sole reader, workspace DB override seam in create_app().
       # - duck_analytics/config.py + TRADEX_DATALAKE_ROOT: F14 lake-root override; name also a local constant there.
+      # - routes/lake_query.py + TRADEX_DATALAKE_ROOT: sole reader, lake-query route override seam.
       - id: no-hardcoded-literals
         name: no hardcoded literals
-        entry: bash -c "grep -rn 'os.environ.get(\"TRADEX_' --include='*.py' domain/src/ config/src/ brokers/src/ execution/src/ replay/src/ strategy/src/ runtime/src/ interfaces/src/ analytics/src/ application/src/ services/ reactive/src/ observability/src/ | grep -v 'constants.py\|enums.py\|metrics.py\|tradex_config/env.py\|tradex_interfaces/auth/routes.py.*TRADEX_TLS\|tradex_interfaces/agent/store.py.*TRADEX_AGENT_DB\|tradex_interfaces/fastapi_app.py.*TRADEX_WORKSPACE_DB\|duck_analytics/config.py.*TRADEX_DATALAKE_ROOT' && exit 1 || exit 0"
+        entry: bash -c "grep -rn 'os.environ.get(\"TRADEX_' --include='*.py' domain/src/ config/src/ brokers/src/ execution/src/ replay/src/ strategy/src/ runtime/src/ interfaces/src/ analytics/src/ application/src/ services/ reactive/src/ observability/src/ | grep -v 'constants.py\|enums.py\|metrics.py\|tradex_config/env.py\|tradex_interfaces/auth/routes.py.*TRADEX_TLS\|tradex_interfaces/agent/store.py.*TRADEX_AGENT_DB\|tradex_interfaces/fastapi_app.py.*TRADEX_WORKSPACE_DB\|duck_analytics/config.py.*TRADEX_DATALAKE_ROOT\|tradex_interfaces/routes/lake_query.py.*TRADEX_DATALAKE_ROOT' && exit 1 || exit 0"
         language: system
         pass_filenames: false
         types: [python]
