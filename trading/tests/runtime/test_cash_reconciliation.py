@@ -117,11 +117,12 @@ def test_agreeing_cash_does_not_trip_anything() -> None:
     assert tripped is False
 
 
-def test_unreadable_funds_do_not_fake_drift() -> None:
-    """Unknown funds are the cash gate's job, not a drift signal.
-
-    Reporting "could not check" as drift would fire the gate on every transient
-    funds outage and train operators to ignore it.
+def test_unreadable_funds_block_startup() -> None:
+    """Inc2d/X3 supersedes the old "unknown funds are not drift" policy:
+    an unreadable venue balance is missing required evidence, so startup
+    fails closed (kill switch tripped, blocked) instead of proceeding
+    with no drift. The cash gate denying BUYs is no longer sufficient -
+    a session must not reach READY unable to prove its funds snapshot.
     """
     from tradex_execution.reconciliation import ReconciliationEngine
     from tradex_runtime.startup import _run_startup_reconciliation
@@ -138,10 +139,10 @@ def test_unreadable_funds_do_not_fake_drift() -> None:
     broker.get_positions.return_value = []
 
     tripped = _run_startup_reconciliation(broker, engine)
-    assert not engine.trip_kill_switch.called, (
-        "an unreadable balance was reported as drift rather than unknown"
+    assert engine.trip_kill_switch.called, (
+        "unreadable venue funds did not fail closed at startup"
     )
-    assert tripped is False
+    assert tripped is True
 
 
 def _broker_that_connects(cash: Decimal) -> MagicMock:

@@ -103,6 +103,11 @@ def _patched_boot_with_drift(
     broker.capabilities.depth_levels = 0
     broker.get_orderbook.return_value = []
     broker.get_positions.return_value = []
+    # Inc2d: cash is a required snapshot; a readable account keeps the
+    # no-drift / low-drift fixtures on their intended paths.
+    broker.get_account.return_value = Account(
+        account_id=AccountId("test-account"), balance=Money(Decimal("1000")),
+    )
     backend = MagicMock()
     backend.subscribe_orders = MagicMock()
     broker.stream_backend = MagicMock(return_value=backend)

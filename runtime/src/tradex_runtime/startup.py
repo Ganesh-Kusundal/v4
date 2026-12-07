@@ -1223,6 +1223,12 @@ def _boot_tail(
     # Bind the OMS cache as the position source so ``max_position_value`` is
     # enforced against live cumulative exposure (qty * avg_price + incoming).
     risk_manager.set_positions_provider(engine.cache.all_positions)
+    # Inc2b: pending/accepted orders reserve exposure at admission. The
+    # provider is the same OMS snapshot the position provider reads, so
+    # restart recovery (which runs below) restores reservations with no
+    # parallel durable state, fills transfer residual-to-position, and
+    # confirmed terminals release - all derived, no engine hook needed.
+    risk_manager.set_orders_provider(engine.cache.all_orders)
     risk_manager.set_price_provider(engine.cache.get_quote)
     # Quote-driven MTM is attached before the session is exposed. This keeps
     # the cache, risk gate, API, and stream projections on one position book.
@@ -1355,7 +1361,42 @@ def _boot_tail(
                     trade_book = getattr(broker, "get_trade_book", None)
                 resolver = None
                 if callable(trade_book):
-                    resolver = TradeBookFillIdResolver(trade_book, strict=False)
+                    # Inc2c: exclude already-durable trade identities before
+                    # the resolver's quantity allowance. The probe reuses the
+                    # engine's durable dedup authority (``_fill_dedup`` built
+                    # above from the same event store) via a minimal Fill
+                    # carrying only the venue trade id - the durable
+                    # fingerprint for an identified fill is ``(fill_id,)``.
+                    from tradex_domain.enums import OrderSide as _OrderSide
+                    from tradex_domain.execution import Fill as _DomainFill
+                    from tradex_domain.instruments import Equity as _Equity
+                    from tradex_domain.value_objects import OrderId as _OrderId
+                    from tradex_domain.value_objects import Price as _Price
+                    from tradex_domain.value_objects import Quantity as _Quantity
+
+                    _dedup = getattr(engine, "_fill_dedup", None)
+
+                    def _durable_seen(order_id: str, trade_id: str) -> bool:
+                        if _dedup is None:
+                            return False
+                        cached = engine.cache.get_order(order_id)
+                        instrument = (
+                            cached.instrument if cached is not None
+                            else _Equity.of("NSE", "UNKNOWN")
+                        )
+                        probe_fill = _DomainFill(
+                            order_id=_OrderId(value=order_id),
+                            instrument=instrument,
+                            side=_OrderSide.BUY,
+                            quantity=_Quantity(value=Decimal("1")),
+                            price=_Price(value=Decimal("1")),
+                            fill_id=trade_id,
+                        )
+                        return bool(_dedup.seen(probe_fill))
+
+                    resolver = TradeBookFillIdResolver(
+                        trade_book, strict=False, durable_seen=_durable_seen,
+                    )
                 else:
                     log.warning(
                         "live broker does not expose an executed-trade identity seam; "
@@ -1796,7 +1837,7 @@ def _cold_start_feed(
     )
 
 
-def _reconcile_cash(broker: Any, engine: Any) -> list[Any]:
+def _reconcile_cash(broker: Any, engine: Any) -> tuple[bool, list[Any]]:
     """Compare the engine's cash against broker funds.
 
     The local ledger is authoritative for what this process did; the broker is
@@ -1805,36 +1846,40 @@ def _reconcile_cash(broker: Any, engine: Any) -> list[Any]:
     it is reported as HIGH drift and stops admission until an operator records
     the venue's figure as a ``CashAccountInitialized`` or ``CashReconciled``.
 
-    Returns no drift when funds cannot be read: the cash gate already denies
-    BUYs on an unknown balance, and reporting "unknown" as drift would train
-    operators to ignore the signal.
+    Inc2d (X3): returns ``(available, drifts)``. ``available`` is False when
+    the venue funds snapshot cannot be read as a number (call raises, no
+    balance) or when no reconciler is bound, so the startup gate in
+    :func:`_run_startup_reconciliation` can fail closed on missing evidence
+    instead of treating unknown funds as "no drift". An unknown *local*
+    balance returns ``(True, [])``: that is the cash gate's fail-closed
+    domain (BUYs deny), not the venue snapshot's availability - the venue
+    figure was read; there is simply nothing local to compare it against.
     """
     reconciler = getattr(engine, "_reconciler", None)
     if reconciler is None:
-        return []
+        return False, []
     try:
         venue = broker.get_account()
-    except Exception as exc:  # noqa: BLE001 — unknown funds is the gate's job
+    except Exception as exc:  # noqa: BLE001 - availability decided by caller gate
         log.warning("startup cash reconcile unavailable: %s", exc)
-        return []
+        return False, []
     venue_balance = getattr(venue, "balance", None)
     if venue_balance is None:
-        return []
+        return False, []
 
     snapshot = engine.cash_snapshot()
     if snapshot.cash is None:
-        return []
-    # A balance we cannot read as a number is unknown, not a difference. The
-    # cash gate already denies BUYs on an unknown balance; reporting it as
-    # drift would fire the reconciliation gate on every malformed response.
+        return True, []
+    # A balance we cannot read as a number is unavailable venue evidence:
+    # the startup gate fails closed on it rather than reporting no drift.
     try:
         local_amount = Decimal(str(snapshot.cash))
         venue_amount = Decimal(str(venue_balance.amount))
     except (ArithmeticError, TypeError, ValueError):
-        log.warning("startup cash reconcile unreadable; treating as unknown")
-        return []
+        log.warning("startup cash reconcile unreadable; treating as unavailable")
+        return False, []
     if not (isinstance(venue_amount, Decimal) and venue_amount == venue_amount):
-        return []
+        return False, []
 
     from tradex_domain.execution import Account
     from tradex_domain.value_objects import AccountId, Money
@@ -1854,7 +1899,7 @@ def _reconcile_cash(broker: Any, engine: Any) -> list[Any]:
             "charge is not in the local ledger",
             local_amount, venue_amount,
         )
-    return drifts
+    return True, drifts
 
 
 def _install_post_reconnect_reread(
@@ -1899,24 +1944,51 @@ def _install_post_reconnect_reread(
     set_hook(_reread)
 
 
+def _required_snapshot(value: Any) -> bool:
+    """True when a broker snapshot payload counts as available evidence.
+
+    ``None`` is unavailable; a non-list payload is partial/malformed and
+    likewise cannot prove the book. An empty list is a real snapshot.
+    """
+    return isinstance(value, list)
+
+
 def _run_startup_reconciliation(broker: Any, engine: Any, session: Any = None) -> bool:
     """Reconcile the venue book; return whether startup must remain blocked."""
     # Snapshot the prior state so we can detect a *new* trip below.
     kill_switch_was_set = bool(engine.kill_switch)
     try:
         book = broker.get_orderbook()
-    except Exception as exc:  # noqa: BLE001 — reconcile is best-effort
+    except Exception as exc:  # noqa: BLE001 - availability is decided below
         log.warning("startup order-book reconcile unavailable: %s", exc)
         book = None
     try:
         broker_positions = broker.get_positions()
-    except Exception as exc:  # noqa: BLE001 — reconcile is best-effort
+    except Exception as exc:  # noqa: BLE001 - availability is decided below
         log.warning("startup position reconcile unavailable: %s", exc)
         broker_positions = None
-    if book is None and broker_positions is None:
+    # X3 / Inc2d: fail closed when ANY required snapshot is unavailable,
+    # not only when both are missing. ``engine.reconcile`` guards each
+    # input independently, so a single missing input would otherwise
+    # silently skip that comparison and still reach READY. Cash is
+    # probed the same way: an unreadable balance is missing evidence,
+    # not "no drift" (see ``_reconcile_cash`` availability result).
+    cash_available, cash_drifts = _reconcile_cash(broker, engine)
+    unavailable = [
+        name
+        for name, ok in (
+            ("orderbook", _required_snapshot(book)),
+            ("positions", _required_snapshot(broker_positions)),
+            ("cash", cash_available),
+        )
+        if not ok
+    ]
+    if unavailable:
         log.critical(
-            "Trading HALTED: broker orderbook and positions both unavailable "
-            "at startup reconciliation — cannot prove local book matches venue."
+            "Trading HALTED: required broker snapshot(s) unavailable at "
+            "startup reconciliation (%s) — cannot prove local book "
+            "matches venue. Startup refuses new exposure.",
+            ", ".join(unavailable),
         )
         engine.trip_kill_switch(reason="RECON_UNAVAILABLE")
         # Always refuse READY: unlike kill_switch_default=True (intentional
@@ -1929,7 +2001,8 @@ def _run_startup_reconciliation(broker: Any, engine: Any, session: Any = None) -
     # Cash is part of the book: a deposit, withdrawal, or charge at the venue
     # changes what the account can afford, and nothing else in the log records
     # it. Drift here means the local balance is a number we cannot trust.
-    drifts.extend(_reconcile_cash(broker, engine))
+    # (Availability was already decided above; this reuses its drift list.)
+    drifts.extend(cash_drifts)
     # AC-17 / lane 2e: retain the complete outcome — orders, positions AND
     # cash — so a session halted for a funds imbalance never reports that it
     # reconciled and found nothing. ``None`` on the session is reserved for

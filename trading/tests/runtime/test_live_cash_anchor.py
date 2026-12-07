@@ -103,8 +103,14 @@ def test_live_boot_anchors_cash_so_a_restart_can_fold_it(
 
 
 def test_live_boot_reports_unknown_when_funds_unreadable(named_tape, monkeypatch, tmp_path) -> None:
-    """An unreadable balance is unknown, and unknown denies rather than admits."""
+    """Inc2d: unreadable funds are a required-snapshot failure at boot.
+
+    The cash gate still reports unknown (denies BUYs), and startup now
+    also refuses READY: ``_run_startup_reconciliation`` trips the kill
+    switch on the unavailable cash snapshot, so the session stays NEW.
+    """
     from tradex_runtime import startup as sm
+    from tradex_runtime.session_impl import SessionState
 
     broker = _broker_with_cash(None)
     monkeypatch.setattr(
@@ -115,6 +121,8 @@ def test_live_boot_reports_unknown_when_funds_unreadable(named_tape, monkeypatch
         risk = session.engine._risk
         assert risk.cash_provider_bound is True
         assert risk._cash_provider() is None
+        assert session.state is SessionState.NEW
+        assert session.engine.kill_switch is True
     finally:
         session.stop()
 
@@ -122,8 +130,14 @@ def test_live_boot_reports_unknown_when_funds_unreadable(named_tape, monkeypatch
 def test_live_boot_reports_unknown_when_funds_call_raises(
     named_tape, monkeypatch, tmp_path,
 ) -> None:
-    """A funds call that blows up must not be read as a zero balance."""
+    """A funds call that blows up must not be read as a zero balance.
+
+    Inc2d: it is also unavailable required evidence, so boot refuses
+    READY (session stays NEW, kill switch tripped) in addition to the
+    cash gate reporting unknown.
+    """
     from tradex_runtime import startup as sm
+    from tradex_runtime.session_impl import SessionState
 
     broker = _broker_with_cash(Decimal("100"))
     broker.get_account.side_effect = RuntimeError("funds endpoint down")
@@ -133,6 +147,8 @@ def test_live_boot_reports_unknown_when_funds_call_raises(
     session = sm.boot(_live_cfg(tmp_path))
     try:
         assert session.engine._risk._cash_provider() is None
+        assert session.state is SessionState.NEW
+        assert session.engine.kill_switch is True
     finally:
         session.stop()
 

@@ -1929,7 +1929,9 @@ class ExecutionEngine:
             # real-money cache/venue desync. Risk first: a denied request
             # never reaches the broker (simulated/paper/replay sources' no-op
             # modify is moot when the request never gets that far).
-            if self._risk is not None and not self._risk.check(request):
+            if self._risk is not None and not self._risk.check(
+                request, exclude_order_id=order_id.value
+            ):
                 raise OrderRejectedError(
                     f"Order {order_id.value}: modified request rejected by risk check"
                 )

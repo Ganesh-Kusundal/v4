@@ -78,7 +78,7 @@ from unittest.mock import MagicMock
 import pytest
 import tradex_runtime.startup as startup_mod
 from tradex_config.schema import AppConfig, ExecutionConfig, PersistenceConfig
-from tradex_domain import BrokerId, Equity
+from tradex_domain import Account, AccountId, BrokerId, Equity, Money
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType, ProductType, TimeInForce
 from tradex_domain.events import OrderFilled
 from tradex_domain.execution import OrderRequest
@@ -109,6 +109,11 @@ def _live_broker() -> MagicMock:
     broker.stream_backend.return_value = backend
     broker.get_orderbook.return_value = []
     broker.get_positions.return_value = []
+    # Inc2d: cash is a required startup snapshot; a readable account
+    # keeps boot on the READY path these gate tests exercise.
+    broker.get_account.return_value = Account(
+        account_id=AccountId("acct-1"), balance=Money(Decimal("1000000")),
+    )
     broker.master_loader = None
     return broker
 

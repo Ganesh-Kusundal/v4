@@ -44,6 +44,17 @@ class _BrokerWithMasterLoader:
     def get_positions(self) -> list:
         return []
 
+    def get_account(self):
+        # Inc2d: cash is a required startup snapshot; these fakes must
+        # answer it readably or boot correctly refuses READY.
+        from decimal import Decimal
+
+        from tradex_domain import Account, AccountId, Money
+
+        return Account(
+            account_id=AccountId("acct-1"), balance=Money(Decimal("1000000")),
+        )
+
     def subscribe_quotes(self, instruments: list, handler) -> str:
         return "sub-quotes"
 
@@ -81,6 +92,15 @@ class _PlainBroker:
 
     def get_positions(self) -> list:
         return []
+
+    def get_account(self):
+        from decimal import Decimal
+
+        from tradex_domain import Account, AccountId, Money
+
+        return Account(
+            account_id=AccountId("acct-1"), balance=Money(Decimal("1000000")),
+        )
 
     def subscribe_quotes(self, instruments: list, handler) -> str:
         return "sub-quotes"

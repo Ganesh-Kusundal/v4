@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import threading
 import time
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 import tradex_runtime.startup as startup_mod
 from tradex_brokers.common.ws_reconnect import AutoReconnectMixin, WSReconnectManager
+from tradex_domain import Account, AccountId, Money
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_reactive.bus import ReactiveBus
@@ -146,6 +148,11 @@ class TestRereadReconcilesDrift:
         broker = MagicMock()
         broker.get_orderbook.return_value = []
         broker.get_positions.return_value = []
+        # Inc2d: cash is a required snapshot on the re-read path too; a
+        # readable account keeps this fixture on the drift path.
+        broker.get_account.return_value = Account(
+            account_id=AccountId("acct-1"), balance=Money(Decimal("1000")),
+        )
         # Force the reconciliation to observe the drift.
         engine.reconcile = MagicMock(return_value=[drift])  # type: ignore[method-assign]
         backend = _HookBackend()
@@ -165,6 +172,9 @@ class TestRereadReconcilesDrift:
         broker = MagicMock()
         broker.get_orderbook.return_value = []
         broker.get_positions.return_value = []
+        broker.get_account.return_value = Account(
+            account_id=AccountId("acct-1"), balance=Money(Decimal("0")),
+        )
         engine = _engine()
         backend = _HookBackend()
 

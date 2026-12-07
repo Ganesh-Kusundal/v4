@@ -167,6 +167,12 @@ class TradeBookFillIdResolver:
             "time", "timeStamp", "timestamp", "tradeTime", "exchangeTime",
         ),
         strict: bool = False,
+        #: Inc2c: ``(order_id, trade_id) -> bool`` durable-identity probe.
+        #: Identities it confirms are already applied (durable dedup) are
+        #: excluded *before* the quantity allowance is consumed, so a
+        #: fresh resolver after restart cannot let an old trade starve a
+        #: new one when the book lists old-then-new.
+        durable_seen: Callable[[str, str], bool] | None = None,
     ) -> None:
         """
         Parameters
@@ -188,8 +194,26 @@ class TradeBookFillIdResolver:
         self._price_keys = (price_key,) if isinstance(price_key, str) else tuple(price_key)
         self._time_keys = (time_key,) if isinstance(time_key, str) else tuple(time_key)
         self._strict = strict
+        self._durable_seen = durable_seen
         self._given: dict[str, set[str]] = {}
         self._lock = threading.Lock()
+
+    def _is_durable(self, order_id: str, trade_id: str) -> bool:
+        probe = self._durable_seen
+        if probe is None:
+            return False
+        try:
+            return bool(probe(order_id, trade_id))
+        except Exception as exc:  # noqa: BLE001
+            # A failed probe must not masquerade as "fresh": in strict mode
+            # refuse the fill; otherwise log and let the allowance path
+            # proceed (the engine's durable dedup still guards re-apply).
+            if self._strict:
+                raise LiveFillIdentityUnavailable(
+                    "durable fill identity probe unavailable"
+                ) from exc
+            log.warning("durable fill identity probe failed: %s", exc)
+            return False
 
     def _fetch(self) -> list[dict]:
         try:
@@ -246,6 +270,12 @@ class TradeBookFillIdResolver:
                 if oid is None or str(oid) != order_id or tid is None:
                     continue
                 if str(tid) in given:
+                    continue
+                # Inc2c: durable exclusion BEFORE any quantity accounting.
+                # Marking it given is also correct for this process: the
+                # identity is consumed either way.
+                if self._is_durable(order_id, str(tid)):
+                    given.add(str(tid))
                     continue
                 trade = self._as_trade(row, str(tid))
                 if trade is None:

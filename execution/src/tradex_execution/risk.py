@@ -16,13 +16,13 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from tradex_domain.enums import OrderSide
+from tradex_domain.enums import OrderSide, OrderStatus
 from tradex_domain.execution import OrderRequest
 from tradex_domain.protocols import Clock
 from tradex_domain.risk_budget import RiskBudget, resolve_strategy_id
 
 if TYPE_CHECKING:
-    from tradex_domain.execution import Position
+    from tradex_domain.execution import Order, Position
     from tradex_domain.market import Quote
     from tradex_observability.metrics import MetricsRegistry
 
@@ -79,6 +79,11 @@ class RiskManager:
         clock: Clock | None = None,
         metrics: MetricsRegistry | None = None,
         baseline_store: object | None = None,
+        #: Inc2b: live orders (PENDING/ACK/PARTIALLY_FILLED/UNKNOWN and
+        #: NEW/SUBMITTED still in the OMS) reserve their *unfilled*
+        #: residual against every exposure cap until a confirmed
+        #: terminal status. Bound by startup to ``engine.cache.all_orders``.
+        orders_provider: Callable[[], list[Order]] | None = None,
     ) -> None:
         self._max_order_value = max_order_value
         self._max_position_value = max_position_value
@@ -120,6 +125,13 @@ class RiskManager:
         #: ``max_position_value`` can be enforced against live exposure. When
         #: None (backtest boot, unit tests), the position check is skipped.
         self._positions_provider = positions_provider
+        #: Inc2b reservation source (see the constructor note). ``None``
+        #: keeps the legacy filled-only arithmetic for risk-only callers.
+        self._orders_provider = orders_provider
+        #: Inc2b explicit reservations keyed by correlation id, for callers
+        #: that can name an in-flight intent before it lands in the OMS.
+        #: Deduplicated against ``orders_provider`` by correlation id.
+        self._explicit_reservations: dict[str, OrderRequest] = {}
         #: Callable mapping an instrument to its current market price (Price
         #: or Decimal). When None (or when it yields no usable price),
         #: exposure falls back to the position's avg_price.
@@ -214,7 +226,165 @@ class RiskManager:
             total += abs(qty.value) * (mark if mark is not None else avg.value)
         return total
 
-    def _resulting_exposures(self, request: OrderRequest) -> tuple[Decimal, Decimal]:
+    # -- Inc2b pending-exposure reservations -----------------------------
+
+    #: Statuses whose unfilled residual is live exposure. ``UNKNOWN`` is
+    #: deliberately included: an ambiguous outcome may have reached the
+    #: venue, so it retains its reservation until confirmed otherwise.
+    #: FILLED/CANCELLED/REJECTED are the only releases; a CANCELLED order
+    #: that later fills (late-fill path) re-enters reservations as
+    #: PARTIALLY_FILLED/FILLED through its filled_quantity.
+    _RESERVING_STATUSES = frozenset({
+        OrderStatus.NEW,
+        OrderStatus.PENDING,
+        OrderStatus.ACK,
+        OrderStatus.PARTIALLY_FILLED,
+        OrderStatus.SUBMITTED,
+        OrderStatus.UNKNOWN,
+    })
+
+    def set_orders_provider(self, provider: Callable[[], list[Order]]) -> None:
+        """Bind the live-order source used for exposure reservations.
+
+        ``provider`` is a zero-arg callable returning the order snapshot
+        (``engine.cache.all_orders``). Reservations are *derived* from
+        each snapshot rather than recorded at admission, so a restart
+        restores them from the recovered OMS, a fill transfers the
+        filled part into the position book (only the residual keeps a
+        reservation), a modify reprices the snapshot, and a confirmed
+        terminal (FILLED/CANCELLED/REJECTED) releases with no hook.
+        """
+        self._orders_provider = provider
+
+    @staticmethod
+    def _reservation_key(order: object) -> str | None:
+        cid = getattr(order, "correlation_id", None)
+        value = getattr(cid, "value", cid)
+        return str(value) if value is not None else None
+
+    def reserve(self, request: OrderRequest, *, key: str | None = None) -> str:
+        """Record an explicit pending-exposure reservation.
+
+        Keyed by ``key`` or the request correlation id. The reservation
+        is lifted by :meth:`release`, or automatically when a live order
+        in the ``orders_provider`` snapshot carries the same correlation
+        id (the snapshot then owns the entry, deduplicating the two).
+        """
+        resolved = key or self._reservation_key(request)
+        if resolved is None:
+            raise ValueError("reserve() needs a key or a request correlation_id")
+        with self._lock:
+            self._explicit_reservations[resolved] = request
+        return resolved
+
+    def release(self, key: str) -> None:
+        """Release an explicit reservation (confirmed terminal only)."""
+        with self._lock:
+            self._explicit_reservations.pop(key, None)
+
+    def _residual(self, order: object) -> Decimal:
+        qty = getattr(getattr(order, "quantity", None), "value", None)
+        filled = getattr(getattr(order, "filled_quantity", None), "value", Decimal(0))
+        if qty is None:
+            return Decimal(0)
+        residual = Decimal(str(qty)) - Decimal(str(filled or 0))
+        return residual if residual > 0 else Decimal(0)
+
+    def _order_mark(self, order: object) -> Decimal | None:
+        price = getattr(order, "price", None)
+        value = getattr(price, "value", price)
+        if value is not None and Decimal(str(value)) > 0:
+            return Decimal(str(value))
+        return self._mark_price(getattr(order, "instrument", None))
+
+    def _reservation_entries(
+        self, *, exclude_order_id: str | None = None,
+        exclude_correlation_id: str | None = None,
+    ) -> list[tuple[Any, Decimal, Decimal]]:
+        """Snapshot reservations as ``(instrument, signed_qty, price)``.
+
+        Only the *residual* (quantity minus filled_quantity) of a
+        still-reserving order counts: the filled part is already in the
+        position book, so counting the whole quantity would double-count
+        a partial fill. """
+        entries: list[tuple[Any, Decimal, Decimal]] = []
+        seen_keys: set[str] = set()
+        if self._orders_provider is not None:
+            try:
+                orders = self._orders_provider() or []
+            except Exception as exc:  # noqa: BLE001 - a snapshot failure is visible, never silent-zero
+                log.warning("risk order snapshot failed: %s", exc)
+                orders = []
+            for order in orders:
+                status = getattr(order, "status", None)
+                if status not in self._RESERVING_STATUSES:
+                    continue
+                oid = getattr(getattr(order, "order_id", None), "value", None)
+                if exclude_order_id is not None and oid is not None \
+                        and str(oid) == str(exclude_order_id):
+                    continue
+                key = self._reservation_key(order)
+                if key is not None:
+                    seen_keys.add(key)
+                    if exclude_correlation_id is not None and key == exclude_correlation_id:
+                        continue
+                residual = self._residual(order)
+                if residual <= 0:
+                    continue
+                mark = self._order_mark(order)
+                if mark is None:
+                    continue
+                side = getattr(order, "side", None)
+                signed = residual if side is OrderSide.BUY else -residual
+                entries.append((getattr(order, "instrument", None), signed, mark))
+        for key, request in list(self._explicit_reservations.items()):
+            if key in seen_keys:
+                continue
+            if exclude_correlation_id is not None and key == exclude_correlation_id:
+                continue
+            residual = request.quantity.value
+            mark = self._mark_for_trade(request)
+            if mark is None or residual <= 0:
+                continue
+            signed = residual if request.side is OrderSide.BUY else -residual
+            entries.append((request.instrument, signed, mark))
+        return entries
+
+    def reserved_exposure(self) -> Decimal:
+        """Gross notional currently reserved by pending/accepted orders."""
+        return sum(
+            (abs(signed) * mark for _, signed, mark in self._reservation_entries()),
+            Decimal(0),
+        )
+
+    @staticmethod
+    def _instrument_key(instrument: Any) -> str:
+        """Hashable identity for an instrument (domain instruments are
+        unhashable dataclasses with dict metadata; ``str()`` is their
+        canonical ``EXCHANGE:SYMBOL`` form and equality matches it)."""
+        return str(instrument)
+
+    def _reservation_totals(
+        self, *, exclude_order_id: str | None = None,
+        exclude_correlation_id: str | None = None,
+    ) -> tuple[Decimal, Decimal, dict[str, Decimal]]:
+        gross = Decimal(0)
+        net = Decimal(0)
+        by_instrument: dict[str, Decimal] = {}
+        for instrument, signed, mark in self._reservation_entries(
+            exclude_order_id=exclude_order_id,
+            exclude_correlation_id=exclude_correlation_id,
+        ):
+            gross += abs(signed) * mark
+            net += signed * mark
+            if instrument is not None:
+                key = self._instrument_key(instrument)
+                by_instrument[key] = by_instrument.get(key, Decimal(0)) + signed
+        return gross, net, by_instrument
+
+    def _resulting_exposures(
+        self, request: OrderRequest, *, exclude_order_id: str | None = None,
+    ) -> tuple[Decimal, Decimal]:
         """Gross and net notional of the book as it would stand after *request*.
 
         Marks every position exactly as :meth:`_position_exposure` does
@@ -258,6 +428,70 @@ class RiskManager:
             if mark is not None:
                 gross += mark * request.quantity.value
                 net += signed * mark
+        # Inc2b: pending/accepted residuals join the resulting book. A
+        # residual in the request's instrument nets against the request
+        # (and against the filled position) by *quantity*, then is valued
+        # at its own mark; gross is the sum of absolute per-instrument
+        # resulting quantities, so opposing books cannot hide exposure.
+        exclude_cid = self._reservation_key(request)
+        _, _, reserved_by_instrument = self._reservation_totals(
+            exclude_order_id=exclude_order_id, exclude_correlation_id=exclude_cid,
+        )
+        if reserved_by_instrument:
+            request_mark = self._mark_for_trade(request)
+            booked: dict[str, tuple[Decimal, Decimal]] = {}
+            # Aggregate signed residuals per instrument (first mark wins).
+            for instrument, res_signed, res_mark in self._reservation_entries(
+                exclude_order_id=exclude_order_id, exclude_correlation_id=exclude_cid,
+            ):
+                key = self._instrument_key(instrument)
+                if key in booked:
+                    prev_qty, prev_mark = booked[key]
+                    booked[key] = (prev_qty + res_signed, prev_mark)
+                else:
+                    booked[key] = (res_signed, res_mark)
+            gross = Decimal(0)
+            net = Decimal(0)
+            counted_instruments: set[str] = set()
+            if self._positions_provider is not None:
+                for pos in self._positions_provider():
+                    qty = getattr(pos, "quantity", None)
+                    avg = getattr(pos, "avg_price", None)
+                    if qty is None or avg is None:
+                        continue
+                    instrument = getattr(pos, "instrument", None)
+                    ikey = self._instrument_key(instrument)
+                    resulting = qty.value
+                    if instrument == request.instrument:
+                        resulting += signed
+                    reserved_qty, _ = booked.get(ikey, (Decimal(0), None))
+                    resulting += reserved_qty
+                    mark = self._mark_price(instrument)
+                    price = mark if mark is not None else avg.value
+                    if price == 0 and instrument == request.instrument:
+                        trade_mark = self._mark_for_trade(request)
+                        if trade_mark is not None:
+                            price = trade_mark
+                    if price == 0 and ikey in booked:
+                        price = booked[ikey][1]
+                    gross += abs(resulting) * price
+                    net += resulting * price
+                    counted_instruments.add(ikey)
+            request_key = self._instrument_key(request.instrument)
+            if request_key not in counted_instruments:
+                resulting_qty = signed + booked.get(request_key, (Decimal(0), None))[0]
+                price = request_mark
+                if price is None and request_key in booked:
+                    price = booked[request_key][1]
+                if price is not None:
+                    gross += abs(resulting_qty) * price
+                    net += resulting_qty * price
+                counted_instruments.add(request_key)
+            for ikey, (reserved_qty, res_mark) in booked.items():
+                if ikey in counted_instruments:
+                    continue
+                gross += abs(reserved_qty) * res_mark
+                net += reserved_qty * res_mark
         return gross, net
 
     def _mark_price(self, instrument: Any) -> Decimal | None:
@@ -447,7 +681,10 @@ class RiskManager:
         """True when a positions provider is bound (max_position_value live)."""
         return self._positions_provider is not None
 
-    def check(self, request: OrderRequest, now: datetime | None = None) -> bool:
+    def check(
+        self, request: OrderRequest, now: datetime | None = None,
+        *, exclude_order_id: str | None = None,
+    ) -> bool:
         """Return True if the order passes risk checks, False to reject.
 
         Parameters
@@ -562,7 +799,9 @@ class RiskManager:
             # the additive form denied reductions and made an over-cap
             # book (price moved / cap lowered) impossible to flatten.
             if max_position_value is not None:
-                resulting_exposure, _ = self._resulting_exposures(request)
+                resulting_exposure, _ = self._resulting_exposures(
+                    request, exclude_order_id=exclude_order_id,
+                )
                 if resulting_exposure > max_position_value:
                     return self._deny("position_value_exceeded", now=now)
 
@@ -575,7 +814,9 @@ class RiskManager:
                 self._max_gross_exposure is not None
                 or self._max_net_exposure is not None
             ):
-                gross, net = self._resulting_exposures(request)
+                gross, net = self._resulting_exposures(
+                    request, exclude_order_id=exclude_order_id,
+                )
                 if (
                     self._max_gross_exposure is not None
                     and gross > self._max_gross_exposure
@@ -969,9 +1210,12 @@ class RiskManager:
             self._recent_orders.clear()
             self._rejected_count = 0
 
-    def check_order(self, request: OrderRequest, context: object = None) -> RiskCheckResult:
+    def check_order(
+        self, request: OrderRequest, context: object = None,
+        *, exclude_order_id: str | None = None,
+    ) -> RiskCheckResult:
         """v3-parity risk check returning rich result with the actual deny reason."""
-        approved = self.check(request)
+        approved = self.check(request, exclude_order_id=exclude_order_id)
         return RiskCheckResult(
             approved=approved,
             reason="" if approved else self._last_deny_reason,
