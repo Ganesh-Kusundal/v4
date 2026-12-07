@@ -120,9 +120,10 @@ def test_the_log_survives_reopening(tmp_path) -> None:
 
 
 def test_the_default_path_is_the_runtime_root(tmp_path, monkeypatch) -> None:
+    runtime_root = tmp_path / "isolated-state"
+    monkeypatch.setenv("TRADEX_RUNTIME_DIR", str(runtime_root))
     monkeypatch.delenv("TRADEX_AGENT_DB", raising=False)
-    assert default_db_path().name == "agent_sessions.db"
-    assert default_db_path().parent.name == "runtime"
+    assert default_db_path() == runtime_root / "agent_sessions.db"
     monkeypatch.setenv("TRADEX_AGENT_DB", str(tmp_path / "custom.db"))
     assert default_db_path() == tmp_path / "custom.db"
 

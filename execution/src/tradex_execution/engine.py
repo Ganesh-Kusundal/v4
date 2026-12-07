@@ -392,6 +392,76 @@ class ExecutionEngine:
             return False
         return True
 
+    def _durable_append_locked(
+        self, event: DomainEvent, deferred: list, *, publish: bool
+    ) -> bool:
+        """Append *event* while a per-order commit lock is held.
+
+        A commit holds the order lock across ``read → append → cache write`` so a
+        concurrent fill cannot slip between the read and the write. The side
+        effects the append triggers — publishing the outcome and (on a fail-closed
+        append failure) tripping the kill switch, which cancels through
+        :meth:`cancel` — must NOT run inside that lock: a trip re-enters the order
+        path, and publishing while holding the order lock inverts against a thread
+        that holds the bus lock and waits for it. Both are queued into *deferred*
+        and run by :meth:`_drain_deferred` once the lock is released.
+
+        Returns True when the event is durable (or no store is configured). On a
+        failure under ``require_durable_events`` it returns False after queueing the
+        kill-switch trip; the caller must stop the projection and not publish.
+        """
+        if self._event_store is None:
+            if publish:
+                deferred.append(("publish", event))
+            return True
+        try:
+            self._event_store.append(event)
+        except Exception as exc:  # noqa: BLE001 - logged, then deferred for the halt
+            log.exception(
+                "EventStore.append failed for %s; pipeline continues",
+                type(event).__name__,
+            )
+            if self._require_durable_events:
+                deferred.append(("append_failed", exc))
+            return False
+        if publish:
+            deferred.append(("publish", event))
+        return True
+
+    def _drain_deferred(self, deferred: list, *, exclude_order_id: str | None = None) -> None:
+        """Run the publishes and halt handling queued by a locked commit.
+
+        Called after every local lock (per-order, ledger) is released, so the
+        kill-switch trip's venue cancels and the outcome publications never run
+        across a lock another fill door is waiting on.
+
+        ``exclude_order_id`` names an order whose venue outcome this commit
+        already applied (cancel). The halt trip must not re-dispatch a venue
+        cancel for it: the venue call already happened, and a second dispatch
+        is a duplicate venue cancel. The trip still halts new submissions and
+        cancels every other working order.
+        """
+        for kind, payload in deferred:
+            if kind == "publish":
+                self._bus.publish(payload)
+            else:
+                if not self._kill_switch.active:
+                    if exclude_order_id is None:
+                        self._kill_switch.trip(
+                            f"EventStore.append failed: {payload}", cancel=self.cancel,
+                        )
+                    else:
+                        self._kill_switch.trip(
+                            f"EventStore.append failed: {payload}", cancel=None,
+                        )
+                        log.error(
+                            "append-failure halt skips venue re-cancel for %s "
+                            "(already cancelled at venue); other working orders "
+                            "need operator reconciliation",
+                            exclude_order_id,
+                        )
+                self._bus.publish(ErrorOccurred(error=payload))
+
     def _release_reservation(self, cid: CorrelationId | None) -> None:
         """Hand an idempotency key back so the client may retry.
 
@@ -1114,12 +1184,19 @@ class ExecutionEngine:
                 # advance the capped-brokerage accrual.
                 if fee_accrued_after is not None:
                     self._fee_processor.commit_fee(fill, fee_accrued_after)
-        order = self._order_manager.on_order_filled(order, fill)
-        # G3: record the fingerprint in the applied-fills set BEFORE
-        # publishing so that any re-publish from the live-fill bridge
-        # (which subscribes to OrderFilled) is short-circuited by
-        # the dedup check in _apply_fill.
-        self._record_applied_fill(fill)
+        # Apply the fill to the LATEST cached order, not the caller's snapshot,
+        # under the same per-order lock the inbound door and cancel/modify use,
+        # so a fill that landed mid-submit is not overwritten. Publish happens
+        # after the lock is released (the fill event is never published under a
+        # local lock, to avoid a bus/lock inversion).
+        with self._cache.order_lock(fill.order_id):
+            latest = self._cache.get_order(fill.order_id.value) or order
+            order = self._order_manager.on_order_filled(latest, fill)
+            # G3: record the fingerprint in the applied-fills set BEFORE
+            # publishing so that any re-publish from the live-fill bridge
+            # (which subscribes to OrderFilled) is short-circuited by the dedup
+            # check in _apply_fill.
+            self._record_applied_fill(fill)
         self._bus.publish(_filled_event)
         # The idempotency key is completed only here, once the money has
         # actually moved. Completing it before this point meant a mid-block
@@ -1390,73 +1467,82 @@ class ExecutionEngine:
                     _unaffordable = True
                 else:
                     _unaffordable = False
-            # Persist BEFORE mutating -- same invariant as the sync fill path, and
-            # still ahead of the booking. It sits inside the ledger lock so the
-            # whole proof->append->book sequence is atomic against other submitters.
+            # Persist BEFORE mutating, and hold the per-order lock across
+            # append → re-read → cache write so a cancel/modify committing on
+            # this same order cannot interleave a stale-snapshot write over this
+            # fill. The re-read (not the entry snapshot) is what makes a fill
+            # that landed mid-cancel/modify survive: OrderManager applies it to
+            # the latest state and keeps a CANCELLED order cancelled.
             event_cid = fill.correlation_id or getattr(event, "correlation_id", None)
             if fill.correlation_id is None and event_cid is not None:
                 fill = replace(fill, correlation_id=event_cid)
-            if not self._append(
-                OrderFilled(fill=fill, fee_amount=charged_fee, correlation_id=event_cid)
-            ):
+            deferred: list = []
+            outcome = "applied"
+            with self._cache.order_lock(fill.order_id):
+                if not self._durable_append_locked(
+                    OrderFilled(
+                        fill=fill, fee_amount=charged_fee, correlation_id=event_cid,
+                    ),
+                    deferred,
+                    publish=False,
+                ):
+                    outcome = "not_durable"
+                elif self._record_applied_fill(fill):
+                    # Another door committed this fingerprint between the seen()
+                    # check and here (possible when no ledger means no scope): the
+                    # durable dedup says duplicate, so the fill must NOT book twice.
+                    outcome = "duplicate"
+                else:
+                    latest = self._cache.get_order(fill.order_id.value)
+                    if latest is None:
+                        # Unknown order — a minimal FILLED so reconciliation sees
+                        # fills placed outside this engine.
+                        self._cache.update_order(
+                            create_order(
+                                OrderRequest(
+                                    instrument=fill.instrument,
+                                    side=fill.side,
+                                    order_type=OrderType.MARKET,
+                                    quantity=fill.quantity,
+                                    price=fill.price,
+                                    time_in_force=TimeInForce.DAY,
+                                    correlation_id=getattr(fill, "correlation_id", None),
+                                    tag=getattr(fill, "tag", None),
+                                ),
+                                fill.order_id.value,
+                                filled=fill.quantity.value,
+                                status=OrderStatus.FILLED,
+                            )
+                        )
+                    else:
+                        self._order_manager.on_order_filled(latest, fill)
+            # Order lock released before any deferred halt runs.
+            self._drain_deferred(deferred)
+            if outcome == "not_durable":
                 log.error(
                     "Inbound fill not durable; leaving the book unchanged for %s",
                     fill.order_id,
                 )
                 return
-            # The write landed, so this fill is now applied and must dedup.
-            # The verdict is load-bearing: if another publisher recorded this
-            # fingerprint between our seen() check and here (possible when no
-            # CashLedger means no transaction() scope), the durable dedup says
-            # duplicate and the fill must NOT book twice.
-            if self._record_applied_fill(fill):
+            if outcome == "duplicate":
                 log.info(
-                    "Inbound fill recorded as duplicate at apply time; "
-                    "skipping booking for %s",
+                    "Inbound fill recorded as duplicate at apply time; skipping "
+                    "booking for %s",
                     fill.order_id,
                 )
                 return
             if not owns_projection:
-                # Position, notional and fee as ONE operation under the same lock
-                # that proved affordability above (AC-21).
+                # Position, notional and fee as ONE operation under the ledger lock
+                # that proved affordability above (AC-21). Outside the order lock so
+                # a slow position write never blocks a cancel's order commit.
                 if _unaffordable:
                     self._apply_fill_effect(
                         fill, charged_fee, skip_proof=True, allow_overdraft=True,
                     )
                 else:
                     self._apply_fill_effect(fill, charged_fee)
-                # Durable and booked: only now does the quoted fee advance
-                # the capped-brokerage accrual. The append-failure and
-                # duplicate-at-apply returns above never reach here.
                 if fee_accrued_after is not None:
                     self._fee_processor.commit_fee(fill, fee_accrued_after)
-        with self._cid_for_order_lock:
-            if existing is not None:
-                # Existing order (any non-rejected status). G3: a
-                # *distinct* fill (different fingerprint) is a real
-                # partial — apply it. A re-published same-fingerprint
-                # fill was already short-circuited above.
-                self._order_manager.on_order_filled(existing, fill)
-            else:
-                # Unknown order — record a minimal FILLED order so reconciliation
-                # sees the fill (e.g. fills for orders placed outside this engine).
-                self._cache.update_order(
-                    create_order(
-                        OrderRequest(
-                            instrument=fill.instrument,
-                            side=fill.side,
-                            order_type=OrderType.MARKET,
-                            quantity=fill.quantity,
-                            price=fill.price,
-                            time_in_force=TimeInForce.DAY,
-                            correlation_id=getattr(fill, "correlation_id", None),
-                            tag=getattr(fill, "tag", None),
-                        ),
-                        fill.order_id.value,
-                        filled=fill.quantity.value,
-                        status=OrderStatus.FILLED,
-                    )
-                )
         log.info(
             "Inbound fill applied: %s qty=%s price=%s (engine fill bridge)",
             fill.order_id, fill.quantity, fill.price,
@@ -1657,9 +1743,11 @@ class ExecutionEngine:
             order = self._cache.get_order(order_id.value)
             if order is None:
                 raise OrderRejectedError(f"Order {order_id.value} not found")
-            # transition_to raises for terminal/illegal states before any
-            # venue or OMS write happens.
-            cancelled = order.transition_to(OrderStatus.CANCELLED)
+            # Validate the transition against the entry snapshot so a terminal
+            # order is refused before any venue call. The committed state is
+            # re-derived from the LATEST cache below, because a fill can settle
+            # the order while the venue cancel is in flight.
+            order.transition_to(OrderStatus.CANCELLED)
             event_cid = cid or order.correlation_id
             # Wave C1: persist cancel intent before venue dispatch, and
             # gate on it like submit's dispatch intent: a failed write
@@ -1703,18 +1791,46 @@ class ExecutionEngine:
             if self._guard is not None and cid is not None:
                 self._guard.release(cid)
             raise
-        self._cache.update_order(cancelled)
         event_cid = cid or order.correlation_id
-        _cancelled_event = OrderCancelled(order=cancelled, correlation_id=event_cid)
-        # Wave C1: persist cancel ack — gated like submit's placement
-        # appends. The venue already changed, so a failed write raises
-        # loudly (the kill switch has already tripped inside _append);
-        # silently returning a cancelled order a restart cannot rebuild
-        # would report success the log contradicts. Both reservations
-        # are handed back: the order is terminal locally, so a retry
-        # re-derives state from the cache instead of stranding on
-        # "reserved".
-        if not self._append(_cancelled_event):
+        deferred: list = []
+        final_order: Order | None
+        # Re-derive the cancelled state from the LATEST cache under the per-order
+        # lock, not the entry snapshot. A fill delivered during the venue call may
+        # have partially filled or completed the order in between; writing the
+        # pre-venue snapshot would silently drop it.
+        with self._cache.order_lock(order_id):
+            latest = self._cache.get_order(order_id.value)
+            if latest is None:
+                raise OrderRejectedError(f"Order {order_id.value} not found")
+            if latest.status in _TERMINAL_STATUSES:
+                # The venue settled the order (typically FILLED) while the cancel
+                # was in flight. Do not project a false CANCELLED over the fill or
+                # append a cancellation the durable log would contradict.
+                final_order = latest
+            else:
+                cancelled = latest.transition_to(OrderStatus.CANCELLED)
+                # The venue cancel already succeeded above, so the book mirrors
+                # the venue's real state whether or not the ack persists — unlike
+                # a fill, where an unpersistable event must not move the book.
+                # Projecting CANCELLED first also keeps the fail-closed trip (on a
+                # dropped ack) from re-dispatching a second venue cancel for the
+                # order currently being committed.
+                self._cache.update_order(cancelled)
+                _cancelled_event = OrderCancelled(
+                    order=cancelled, correlation_id=event_cid,
+                )
+                # Wave C1: persist the cancel ack, gated like the intent append.
+                # A failed write raises (the kill switch trips in
+                # _drain_deferred); publish is deferred until the order lock is
+                # released so no observer sees a terminal state the log lacks.
+                if self._durable_append_locked(
+                    _cancelled_event, deferred, publish=True,
+                ):
+                    final_order = cancelled
+                else:
+                    final_order = None
+        self._drain_deferred(deferred, exclude_order_id=order_id.value)
+        if final_order is None:
             log.error("OrderCancelled not durable for %s", order_id)
             with self._cid_for_order_lock:
                 _submit_cid = self._cid_for_order.pop(order_id, None)
@@ -1723,24 +1839,20 @@ class ExecutionEngine:
             if self._guard is not None and cid is not None:
                 self._guard.release(cid)
             raise RuntimeError("order_cancelled_not_durable")
-        # Durable-before-publish (mirrors placement): publish only once
-        # the outcome append above succeeded, so an observer can never
-        # see a terminal state a restart cannot rebuild from the log.
-        self._bus.publish(_cancelled_event)
-        # M2: release the idempotency reservation that was made for
-        # this order. release() is idempotent (discard on a missing
-        # key), so this is safe even if the pipeline already released
-        # the cid (e.g. on risk rejection before the side-table was
-        # populated, or on a non-boundary fill-source error). Pop the
-        # side-table so the mapping doesn't outlive the order.
+        # M2: release the idempotency reservation that was made for this order.
+        # release() is idempotent, so it is safe even if the pipeline already
+        # released the cid. Pop the side-table so the mapping doesn't outlive
+        # the order.
         with self._cid_for_order_lock:
             submit_cid = self._cid_for_order.pop(order_id, None)
         if self._guard is not None and submit_cid is not None:
             self._guard.release(submit_cid)
-        # N2: the cancel itself is a completed idempotent request.
+        # N2: the cancel itself is a completed idempotent request. Record the
+        # final order — including a terminal-fill-won one — so a retry of this
+        # key replays it without a second venue dispatch.
         if self._guard is not None and cid is not None:
-            self._guard.record_result(cid, cancelled)
-        return cancelled
+            self._guard.record_result(cid, final_order)
+        return final_order
 
     def modify(self, order_id: OrderId, request: OrderRequest) -> Order:
         """Modify an open order — the third mutation on the canonical spine.
@@ -1824,56 +1936,96 @@ class ExecutionEngine:
             modify_fn = getattr(self._fill, "modify", None)
             if callable(modify_fn):
                 modify_fn(order_id, request)
-            modified = replace(
-                order,
-                order_type=request.order_type,
-                quantity=request.quantity,
-                price=request.price,
-                trigger_price=request.trigger_price,
-                time_in_force=request.time_in_force,
-                # Task 20 item 12: project product_type and side too. Both
-                # venue modify payloads carry them (Dhan productType +
-                # transactionType, Upstox product + transaction_type via
-                # the shared _order_payload), and this projection runs
-                # only after the venue dispatch above returned without
-                # raising — so it mirrors exactly what the venue accepted
-                # and cannot desync on a venue rejection (which raises
-                # before we get here). Omitting them left the OMS on the
-                # old product/side while the venue held the new ones.
-                product_type=request.product_type,
-                side=request.side,
-                # Protective legs project onto the OMS record so a modified
-                # bracket keeps its identity and reflects the new stop/target.
-                stop_loss_price=request.stop_loss_price,
-                target_price=request.target_price,
-                trailing_jump=request.trailing_jump,
-            )
-            self._cache.update_order(modified)
             event_cid = request.correlation_id or order.correlation_id
-            _modified_event = OrderModified(order=modified, correlation_id=event_cid)
-            # Persist: without this a restart rebuilds the order from its
-            # pre-modification snapshot, and the process comes back believing a
-            # price or quantity the venue has already changed. Gated like
-            # submit's placement appends: the venue already changed, so a
-            # failed write raises loudly (the except below hands the
-            # reservation back) instead of reporting a silent success the
-            # durable log contradicts.
-            if not self._append(_modified_event):
+            deferred: list = []
+            final_order: Order | None
+            reconciliation: Decimal | None = None
+            # Re-derive from the LATEST cache under the per-order lock. A fill
+            # delivered during the venue modify must be preserved, and the new
+            # quantity compared against fills actually received — not the entry
+            # snapshot's zero.
+            with self._cache.order_lock(order_id):
+                latest = self._cache.get_order(order_id.value)
+                if latest is None:
+                    raise OrderRejectedError(f"Order {order_id.value} not found")
+                if latest.status in _TERMINAL_STATUSES:
+                    # A fill completed the order mid-modify; honour it. Do not
+                    # resurrect a settled order with a larger quantity or publish
+                    # a modification the log contradicts.
+                    final_order = latest
+                elif request.quantity.value < latest.filled_quantity.value:
+                    # The venue accepted a quantity below fills already received —
+                    # a state that cannot be projected without discarding real
+                    # executions. Fail closed for reconciliation.
+                    final_order = None
+                    reconciliation = latest.filled_quantity.value
+                else:
+                    modified = replace(
+                        latest,
+                        order_type=request.order_type,
+                        quantity=request.quantity,
+                        price=request.price,
+                        trigger_price=request.trigger_price,
+                        time_in_force=request.time_in_force,
+                        # Project product_type and side too: the venue modify
+                        # payload carries both, and this runs only after the
+                        # dispatch returned without raising, so it mirrors what
+                        # the venue accepted.
+                        product_type=request.product_type,
+                        side=request.side,
+                        stop_loss_price=request.stop_loss_price,
+                        target_price=request.target_price,
+                        trailing_jump=request.trailing_jump,
+                    )
+                    if modified.filled_quantity.value >= modified.quantity.value:
+                        # Fills already reach the new total: the modification
+                        # settles the order rather than leaving it working.
+                        modified = modified.transition_to(
+                            OrderStatus.FILLED,
+                            filled_quantity=modified.filled_quantity,
+                        )
+                    _modified_event = OrderModified(
+                        order=modified, correlation_id=event_cid,
+                    )
+                    # Persist before projecting; a failed write raises (the except
+                    # below hands the reservation back) rather than reporting a
+                    # success the log contradicts. Publish is deferred past the lock.
+                    if self._durable_append_locked(
+                        _modified_event, deferred, publish=True,
+                    ):
+                        self._cache.update_order(modified)
+                        final_order = modified
+                    else:
+                        final_order = None
+            self._drain_deferred(deferred)
+            if reconciliation is not None:
+                # Freeze for reconciliation, but do not cascade-cancel: the venue
+                # state of an order it just resized below its fills is precisely
+                # what we no longer trust, so dispatching another venue action
+                # against it would widen the divergence, not resolve it. The book
+                # keeps the fills it holds and the kill switch halts new work.
+                if not self._kill_switch.active:
+                    self._kill_switch.trip(
+                        f"order modify below filled quantity: {order_id.value}",
+                    )
+                raise RuntimeError(
+                    f"order_modified_below_filled_needs_reconciliation: {order_id.value} "
+                    f"accepted quantity {request.quantity.value} < filled "
+                    f"{reconciliation} — cannot project without discarding fills",
+                )
+            if final_order is None:
                 log.error("OrderModified not durable for %s", order_id)
                 raise RuntimeError("order_modified_not_durable")
-            # Durable-before-publish (mirrors placement): publish only
-            # once the outcome append above succeeded.
-            self._bus.publish(_modified_event)
         except Exception:
             # Any failure — unknown order, terminal order, risk denial, venue
-            # refusal — frees the key for a genuinely new attempt. Never leave
-            # the reservation stuck in "reserved".
+            # refusal, or an unreconcilable modification — frees the key for a
+            # genuinely new attempt. Never leave the reservation stuck.
             if self._guard is not None and cid is not None:
                 self._guard.release(cid)
             raise
         if self._guard is not None and cid is not None:
-            self._guard.record_result(cid, modified)
-        return modified
+            self._guard.record_result(cid, final_order)
+        return final_order
 
     @property
     def kill_switch(self) -> bool:

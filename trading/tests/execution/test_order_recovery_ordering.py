@@ -101,6 +101,7 @@ def test_a_modify_after_a_fill_keeps_the_carrier_quantity() -> None:
 
 
 def test_a_fill_after_a_cancel_does_not_resurrect_the_order() -> None:
+    """A late fill updates the cancelled order's quantity but not its status."""
     cache = _rebuild(
         OrderPlaced(order=_order("o1", OrderStatus.ACK)),
         OrderCancelled(order=_order("o1", OrderStatus.CANCELLED, filled="0")),
@@ -110,6 +111,10 @@ def test_a_fill_after_a_cancel_does_not_resurrect_the_order() -> None:
 
     assert recovered.status == OrderStatus.CANCELLED, (
         "a fill replayed after a cancel must not reopen the order"
+    )
+    assert recovered.filled_quantity.value == Decimal("4"), (
+        "the late venue fill is real execution history; the rebuild must record "
+        "it so the recovered book matches the live one"
     )
 
 

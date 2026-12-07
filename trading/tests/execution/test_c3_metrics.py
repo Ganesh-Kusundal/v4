@@ -378,14 +378,11 @@ class TestReconciliationDriftMetrics:
 
     def test_drift_counter_keyed_by_severity_and_kind(self) -> None:
         engine, reg = self._make_engine_with_metrics()
-        # Position qty mismatch → LOW severity, kind="position"
         local = [_position_explicit(qty=10, avg=100)]
         broker = [_position_explicit(qty=5, avg=100)]
         engine.reconcile(broker_positions=broker, local_positions=local)
-        snap = reg.snapshot()
-        # At least one counter with "low" and "position"
-        matching = [k for k in snap if "low" in k and "position" in k]
-        assert matching, f"Expected low.position counter, got: {list(snap.keys())}"
+        assert reg.get("reconciliation_drift_total.high.position") == 1
+        assert reg.get("reconciliation_drift_total.low.position") == 0
 
 
 # ===========================================================================

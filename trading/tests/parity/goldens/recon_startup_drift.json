@@ -29,8 +29,8 @@
         {
           "kind": "position",
           "key": "NSE:RELIANCE",
-          "severity": "LOW",
-          "reason": ""
+          "severity": "HIGH",
+          "reason": "quantity mismatch"
         },
         {
           "kind": "order",

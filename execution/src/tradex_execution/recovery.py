@@ -81,13 +81,16 @@ class RecoveryOutcome:
 
 #: Statuses a replayed fill must not advance past.
 #:
-#: CANCELLED and REJECTED only. Their carriers carry the post-transition state
-#: and the venue will never fill them again. FILLED is deliberately excluded: a
-#: carrier can be snapshotted as FILLED while still carrying
-#: ``filled_quantity=0`` (the order is filled by a later event in the same
-#: stream), and treating that as terminal would drop the fill entirely.
+#: REJECTED only. Its carrier holds the post-transition state and the venue will
+#: never fill it. FILLED is excluded: a carrier can be snapshotted as FILLED
+#: while still carrying ``filled_quantity=0`` (the order is filled by a later
+#: event in the same stream), so treating that as terminal would drop the fill.
+#: CANCELLED is excluded so a late venue fill still advances ``filled_quantity``
+#: in the rebuild — matching the live book — while ``OrderManager.on_order_filled``
+#: keeps the CANCELLED status rather than reopening it. Leaving CANCELLED here
+#: would rebuild a cancelled order at ``filled_quantity=0`` while the live book
+#: recorded the fill, i.e. exactly the divergence this slice removes.
 _TERMINAL_AFTER_FILL = frozenset({
-    OrderStatus.CANCELLED,
     OrderStatus.REJECTED,
 })
 

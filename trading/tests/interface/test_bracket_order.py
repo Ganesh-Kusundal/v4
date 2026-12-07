@@ -293,7 +293,7 @@ def test_bracket_modify_sends_composite_with_defaults() -> None:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["order_id"] == "bracket-9"
-    assert body["status"] == "modified"
+    assert body["status"] == "working"  # ACK maps to chart status; no fake 'modified' literal
 
     assert len(session.engine.modified) == 1
     order_id, request = session.engine.modified[0]

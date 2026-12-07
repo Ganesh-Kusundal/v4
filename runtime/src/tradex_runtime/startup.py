@@ -1900,28 +1900,7 @@ def _install_post_reconnect_reread(
 
 
 def _run_startup_reconciliation(broker: Any, engine: Any, session: Any = None) -> bool:
-    """Live-mode startup reconciliation. Extracted so tests can call it directly.
-
-    - Pulls the broker orderbook + positions.
-    - Calls ``engine.reconcile`` (side-effect free).
-    - Updates the OMS cache from the broker book (status refresh only).
-    - Logs every drift; trips the kill switch on HIGH/CRITICAL drift so
-      a diverged book never reaches the trading surface.
-    - Retains the drift items on *session* (AC-17 / lane 2e) when given, so
-      the safety surface reports what this run actually found rather than
-      re-deriving from scratch and answering "nothing".
-
-    Returns True iff reconciliation tripped the kill switch that wasn't
-    already set by config (i.e. a *new* critical-drift trip). The
-    caller uses this to decide whether to refuse ``session.start()`` —
-    a pre-configured ``kill_switch_default=True`` is intentional and
-    the session must still reach READY (so the user can observe that
-    orders are rejected); a reconcile-discovered drift is an
-    emergency stop and the session must NOT go live.
-
-    Best-effort: every broker call is wrapped in try/except and degrades
-    to a warning. The kill switch is the only hard failure.
-    """
+    """Reconcile the venue book; return whether startup must remain blocked."""
     # Snapshot the prior state so we can detect a *new* trip below.
     kill_switch_was_set = bool(engine.kill_switch)
     try:
@@ -1985,7 +1964,8 @@ def _run_startup_reconciliation(broker: Any, engine: Any, session: Any = None) -
             engine.trip_kill_switch(
                 reason="startup_reconciliation_drift"
             )
-    # Only return True if reconciliation *newly* tripped the switch.
+            return True
+    # A configured halt alone permits observation; a new halt blocks startup.
     return (not kill_switch_was_set) and bool(engine.kill_switch)
 
 

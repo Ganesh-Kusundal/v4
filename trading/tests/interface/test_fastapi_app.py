@@ -166,7 +166,7 @@ def test_modify_order_end_to_end_paper_session(tmp_path):
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["order_id"] == "e2e-1"
-        assert body["status"] == "modified"
+        assert body["status"] == "working"  # ACK maps to chart status; no fake 'modified' literal
         cached = session.engine.cache.get_order("e2e-1")
         assert cached.price.value == Decimal("2450.00")
         assert cached.quantity.value == Decimal("7")

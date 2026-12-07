@@ -35,14 +35,12 @@ from tradex_application.orders import (
 )
 from tradex_domain.constants import (
     BROKER_UNAVAILABLE_MESSAGE,
-    CANCELLED_STATUS,
     DEFAULT_LIMIT,
     IDEMPOTENCY_IN_FLIGHT,
     IDEMPOTENCY_KEY_HEADER,
     IDEMPOTENCY_KEY_REQUIRED_MESSAGE,
     IDEMPOTENCY_KEY_TOO_LONG_MESSAGE,
     MISSING_REQUIRED_FIELD_MESSAGE,
-    MODIFIED_STATUS,
     NO_SESSION_BOUND,
     ORDER_NOT_FOUND_MESSAGE,
     ORDERS_DISABLED_DURING_REPLAY_MESSAGE,
@@ -68,6 +66,7 @@ from tradex_interfaces.contracts import (
 )
 from tradex_interfaces.models import OrderResponse
 from tradex_interfaces.replay_guard import ReplayGuard
+from tradex_interfaces.routes.chart import map_order_status
 from tradex_interfaces.routes.deps import get_session, require_session
 
 log = logging.getLogger(__name__)
@@ -306,7 +305,7 @@ async def modify_order(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         order = app_modify_order(session.engine, oid, order_request)
-        return OrderResponse(order_id=str(order.order_id), status=MODIFIED_STATUS)
+        return OrderResponse(order_id=str(order.order_id), status=map_order_status(order.status))
     except HTTPException:
         raise
     except IdempotencyKeyReuseMismatch as exc:
@@ -339,7 +338,7 @@ async def cancel_order(
     try:
         oid = order_id if isinstance(order_id, OrderId) else OrderId(value=str(order_id))
         order = app_cancel_order(session.engine, oid, correlation_id)
-        return OrderResponse(order_id=str(order.order_id), status=CANCELLED_STATUS)
+        return OrderResponse(order_id=str(order.order_id), status=map_order_status(order.status))
     except HTTPException:
         raise
     except IdempotencyKeyReuseMismatch as exc:

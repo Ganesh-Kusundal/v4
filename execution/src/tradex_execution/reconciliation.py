@@ -113,6 +113,8 @@ class ReconciliationEngine:
                         local_quantity=local_qty,
                         broker_quantity=broker_qty,
                         diff=diff,
+                        severity=DriftSeverity.HIGH,
+                        reason="quantity mismatch",
                     )
                 )
             # Also detect avg_price drift when quantities match

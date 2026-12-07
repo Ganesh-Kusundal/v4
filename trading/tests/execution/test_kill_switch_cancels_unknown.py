@@ -102,9 +102,14 @@ def test_unknown_is_not_a_terminal_status() -> None:
 
     # The two sets differ deliberately: a FILLED carrier can predate its fill
     # event, so recovery must still advance it, while the kill switch has
-    # nothing to cancel on a settled order.
+    # nothing to cancel on a settled order. A CANCELLED order is the same way —
+    # the kill switch will not re-cancel it, but a late venue fill must still
+    # advance its filled quantity in the rebuild to match the live book, so it
+    # is excluded from the replay-terminal set (see order_manager.on_order_filled
+    # preserving the CANCELLED status).
     assert OrderStatus.FILLED in TERMINAL_STATUSES
     assert OrderStatus.FILLED not in _TERMINAL_AFTER_FILL
-    for settled in (OrderStatus.REJECTED, OrderStatus.CANCELLED):
-        assert settled in TERMINAL_STATUSES
-        assert settled in _TERMINAL_AFTER_FILL
+    assert OrderStatus.CANCELLED in TERMINAL_STATUSES
+    assert OrderStatus.CANCELLED not in _TERMINAL_AFTER_FILL
+    assert OrderStatus.REJECTED in TERMINAL_STATUSES
+    assert OrderStatus.REJECTED in _TERMINAL_AFTER_FILL

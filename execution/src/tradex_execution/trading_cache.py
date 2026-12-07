@@ -36,10 +36,33 @@ class TradingCache(TradingCacheProtocol):
         #: serialise anything (M-1).
         self._position_locks: dict[str, threading.RLock] = {}
         self._position_locks_guard = threading.Lock()
+        #: Per-order locks for order read-modify-write, same ownership reason
+        #: as the position locks. Fill application and a cancel/modify outcome
+        #: both read the cached order and write a derived one; without a shared
+        #: per-order lock a fill delivered during an in-flight cancel is lost to
+        #: the cancel's pre-venue snapshot.
+        self._order_locks: dict[str, threading.RLock] = {}
+        self._order_locks_guard = threading.Lock()
 
     # ------------------------------------------------------------------
     # Orders
     # ------------------------------------------------------------------
+
+    def order_lock(self, order_id: OrderId | str) -> threading.RLock:
+        """Return the per-order lock guarding an order read-modify-write.
+
+        Hold it across *reading* the cached order and *writing* the state
+        derived from it (and the durable append that describes that write), so
+        a concurrent fill cannot be overwritten by a stale snapshot. Unrelated
+        orders do not contend. Never hold it across a broker/venue call.
+        """
+        key = order_id.value if isinstance(order_id, OrderId) else order_id
+        with self._order_locks_guard:
+            lock = self._order_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._order_locks[key] = lock
+            return lock
 
     def update_order(self, order: Order) -> None:
         """Insert or update an order keyed by order_id."""
@@ -211,12 +234,20 @@ class TradingCache(TradingCacheProtocol):
     # ------------------------------------------------------------------
 
     def clear(self) -> None:
-        """Drop all cached data."""
+        """Drop all cached data.
+
+        Also drops per-order locks: a lock retained for a forgotten order is
+        leaked forever in a long-lived process, and a rebuilt book must not
+        inherit stale lock identity. Callers must not hold an order lock
+        across clear(); engine shutdown paths do not.
+        """
         with self._orders_lock:
             self._orders.clear()
         with self._positions_lock:
             self._positions.clear()
         with self._quotes_lock:
             self._quotes.clear()
+        with self._order_locks_guard:
+            self._order_locks.clear()
 
 

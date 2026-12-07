@@ -46,6 +46,20 @@ class OrderManager:
         new_filled = Quantity(
             value=order.filled_quantity.value + delta
         )
+        # A cancelled order can still receive late venue fills. Book the
+        # quantity (it is real execution history) but do NOT reopen it: the
+        # venue already settled it as cancelled, so its status stays CANCELLED
+        # rather than transitioning back to PARTIALLY_FILLED. Without this the
+        # live book reopens while recovery keeps it cancelled — a permanent
+        # live/replay divergence.
+        if order.status is OrderStatus.CANCELLED:
+            filled_order = replace(order, filled_quantity=new_filled)
+            self._cache.update_order(filled_order)
+            log.info(
+                "Order %s: CANCELLED (late fill, filled=%s)",
+                order.order_id, new_filled.value,
+            )
+            return filled_order
         new_status = (
             OrderStatus.FILLED
             if new_filled.value >= order.quantity.value

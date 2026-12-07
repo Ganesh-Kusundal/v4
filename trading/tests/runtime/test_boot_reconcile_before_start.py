@@ -13,13 +13,81 @@ critical drift is found.
 
 from __future__ import annotations
 
+from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from tradex_config.schema import AppConfig, ExecutionConfig, PersistenceConfig
-from tradex_domain import BrokerId
+from tradex_domain import Account, AccountId, BrokerId, Equity, Money, Position, Price, Quantity
+from tradex_execution.engine import ExecutionEngine
+from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.reconciliation import DriftItem, DriftSeverity
+from tradex_reactive.bus import ReactiveBus
 from tradex_runtime import startup as startup_mod
 from trading.tests.risk_support import permissive_risk
+
+
+@pytest.mark.parametrize("initially_halted", [False, True])
+@pytest.mark.parametrize(
+    ("local_qty", "venue_qty", "venue_avg", "must_block"),
+    [
+        (10, 15, 100, True),
+        (None, 10, 100, True),
+        (10, None, 100, True),
+        (10, -10, 100, True),
+        (0, 10, 100, True),
+        (10, 0, 100, True),
+        (10, 10, 100, False),
+        (-10, -10, 100, False),
+        (None, 0, 100, False),
+        (10, 10, 101, False),
+    ],
+)
+def test_position_reconciliation_blocks_startup_on_quantity_drift(
+    initially_halted, local_qty, venue_qty, venue_avg, must_block,
+) -> None:
+    def positions(qty, avg):
+        if qty is None:
+            return []
+        return [Position(
+            instrument=Equity.of("NSE", "RELIANCE"),
+            quantity=Quantity(Decimal(qty)),
+            avg_price=Price(Decimal(avg)),
+            realized_pnl=Money(Decimal("0")),
+            unrealized_pnl=Money(Decimal("0")),
+        )]
+
+    local_positions = positions(local_qty, 100)
+    venue_positions = positions(venue_qty, venue_avg)
+    broker = SimpleNamespace(
+        get_orderbook=lambda: [],
+        get_positions=lambda: venue_positions,
+        get_account=lambda: Account(
+            account_id=AccountId("test-account"), balance=Money(Decimal("1000")),
+        ),
+    )
+    recorded_drifts = []
+    session = SimpleNamespace(record_reconciliation=recorded_drifts.extend)
+    bus = ReactiveBus()
+    engine = ExecutionEngine(bus, SimulatedFillSource(), cash=Decimal("1000"))
+    try:
+        engine.cache.set_positions(local_positions)
+        if initially_halted:
+            engine.trip_kill_switch(reason="configured_default")
+
+        blocked = startup_mod._run_startup_reconciliation(broker, engine, session)
+
+        assert blocked is must_block
+        assert engine.kill_switch is (initially_halted or must_block)
+        assert engine.cache.all_positions() == local_positions
+        if must_block:
+            assert len(recorded_drifts) == 1
+            assert recorded_drifts[0].severity == DriftSeverity.HIGH
+            assert recorded_drifts[0].symbol == "NSE:RELIANCE"
+    finally:
+        engine.shutdown()
+        bus.dispose()
 
 
 def _patched_boot_with_drift(
