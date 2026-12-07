@@ -150,6 +150,7 @@ class ReactiveBus:
         self,
         message_log: list[Any] | None = None,
         metrics: Any | None = None,
+        on_overflow: Callable[[str], None] | None = None,
     ) -> None:
         #: R2: all-lane Subject — ``stream()`` and ``subscribe()`` listen here.
         self._subject: Subject = Subject()
@@ -179,6 +180,12 @@ class ReactiveBus:
         self._subscriber_backpressure: dict[int, Callable[[str], None]] = {}
         self._subscriber_type: dict[int, str] = {}
         #: Lock guarding gating-state dicts (subscribe/unsubscribe/dispose).
+        self._overflow_callback: Callable[[str], None] | None = on_overflow
+        #: Overflow episodes owed to the callback: edge-triggered (one
+        #: entry per episode, however many drops), fired when the drain
+        #: settles so the callback may itself publish without being
+        #: dropped back into the at-cap queue. See :meth:`publish`.
+        self._pending_overflow_notifications: list[str] = []
         self._state_lock: threading.RLock = threading.RLock()
         #: Disposables created by ``_safe_observable`` subscribers, tracked so
         #: they can be disposed on bus teardown (memory + on_completed).
@@ -195,6 +202,52 @@ class ReactiveBus:
         ``wrapper._bus._log = ...`` private-attribute poke [REF-5].
         """
         self._log = log
+
+    def set_overflow_callback(
+        self, callback: Callable[[str], None] | None
+    ) -> None:
+        """Register (or clear, with ``None``) the overflow callback.
+
+        Declared seam for :class:`ExecutionEngine` (fail-closed halt) and
+        :class:`ThreadSafeReactiveBus` plumbing. The callback receives a
+        short reason string, fires exactly once per overflow episode on
+        both overflow paths of :meth:`publish`, after the saturated drain
+        settles, and is isolated: a raising callback is logged and never
+        breaks delivery. ``None`` (the default) restores the legacy
+        counted fail-open behaviour exactly.
+        """
+        self._overflow_callback = callback
+
+    def _queue_overflow_notification(self) -> None:
+        """Record one overflow episode for the callback (edge-triggered).
+
+        Called only where ``_overflow_reported`` flips False->True (or the
+        drain-exceeded path first fires), so a burst of drops queues one
+        notification, not one per drop.
+        """
+        if self._overflow_callback is not None:
+            self._pending_overflow_notifications.append(
+                f"bus_overflow: pending queue at cap "
+                f"{_MAX_NESTED_DELIVERIES} during drain; nested publishes dropped"
+            )
+
+    def _fire_overflow_notifications(self) -> None:
+        """Invoke the overflow callback once per queued episode.
+
+        Runs after ``_draining`` is cleared, so a callback that publishes
+        (the engine's ``ErrorOccurred``) starts a fresh drain instead of
+        being dropped into the just-saturated queue. Exceptions are
+        isolated and logged — the callback must never break delivery.
+        """
+        while self._pending_overflow_notifications:
+            reason = self._pending_overflow_notifications.pop(0)
+            callback = self._overflow_callback
+            if callback is None:
+                continue
+            try:
+                callback(reason)
+            except Exception:  # noqa: BLE001 – callback must not break delivery
+                log.exception("Bus overflow callback failed")
 
     # ------------------------------------------------------------------
     # Publishing
@@ -220,11 +273,21 @@ class ReactiveBus:
         and delivered in order. At the cap, excess nested publishes are
         dropped with the ``bus.messages.dropped`` counter, a
         ``bus.drain.exceeded`` counter, and a critical log once per overflow
-        episode. That drop is counted but FAIL-OPEN: no halt-new-exposure
-        policy fires from the bus itself. Closing that gap needs an
-        execution-side hook (bus overflow callback -> engine halt/reconcile),
-        owned outside this module; characterized by tests and ledgered as a
-        blocked follow-up in the Increment 3 report.
+        episode.
+
+        Inc3 fail-closed hook: ``publish()`` itself NEVER raises on
+        overflow (handlers publish nested from inside delivery — raising
+        would break them). Instead a registered overflow callback (see
+        :meth:`set_overflow_callback`; default ``None`` = the legacy
+        counted fail-open above, unchanged) is invoked exactly once per
+        overflow episode — edge-triggered by the same
+        ``_overflow_reported`` latch that gates the critical log, on both
+        the publish-time drop path and the drain-exceeded path — after
+        the saturated drain settles, so the callback may itself publish.
+        Callback exceptions are isolated and logged; they never break
+        delivery. The execution engine binds this hook at construction to
+        trip its kill switch (halt new exposure, cancel working orders
+        through the existing trip path) and publish ``ErrorOccurred``.
 
         Single-threaded only: the drain state (``_pending``/``_draining``) is
         not locked. Publish from one thread, or wrap the bus in
@@ -254,6 +317,7 @@ class ReactiveBus:
                     "Bus pending queue at cap %d during drain; dropping nested publish",
                     _MAX_NESTED_DELIVERIES,
                 )
+                self._queue_overflow_notification()
             self._overflow_reported = True
             return
         if self._log is not None:
@@ -271,6 +335,9 @@ class ReactiveBus:
                         "Bus drain exceeded %d nested deliveries; dropping backlog",
                         _MAX_NESTED_DELIVERIES,
                     )
+                    if not self._overflow_reported:
+                        self._queue_overflow_notification()
+                        self._overflow_reported = True
                     if self._metrics is not None:
                         # C5: one clean increment per overflow, not the
                         # opaque formula from the previous implementation.
@@ -293,6 +360,12 @@ class ReactiveBus:
         finally:
             self._draining = False
             self._overflow_reported = False
+        # Inc3: fire queued overflow episodes only after the drain has
+        # settled (and outside the loop above), so a callback that
+        # publishes starts a fresh drain rather than being dropped into
+        # the at-cap queue — and never raises back into the handler whose
+        # nested publish overflowed.
+        self._fire_overflow_notifications()
 
     # ------------------------------------------------------------------
     # Subscribing
@@ -626,3 +699,4 @@ class ReactiveBus:
             self._subscriber_backpressure.clear()
             self._subscriber_type.clear()
         self._pending.clear()
+        self._pending_overflow_notifications.clear()

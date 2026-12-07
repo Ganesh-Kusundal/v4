@@ -28,6 +28,7 @@ class ThreadSafeReactiveBus:
         self,
         bus: ReactiveBus | None = None,
         max_log: int = _DEFAULT_MAX_LOG,
+        on_overflow: Callable[[str], None] | None = None,
     ) -> None:
         # RLock: a subscriber publishing through the wrapper during delivery
         # re-enters the same thread's lock (the core bus enqueues it into the
@@ -37,6 +38,19 @@ class ThreadSafeReactiveBus:
         self._log: Any = deque(maxlen=max_log)
         # Wire the bus's log via the declared seam.
         self._bus.set_message_log(self._log)
+        if on_overflow is not None:
+            self._bus.set_overflow_callback(on_overflow)
+
+    # ------------------------------------------------------------------
+    # Overflow hook plumbing (Inc3 fail-closed hook)
+    # ------------------------------------------------------------------
+
+    def set_overflow_callback(
+        self, callback: Callable[[str], None] | None
+    ) -> None:
+        """Register the core bus's overflow callback (see ReactiveBus)."""
+        with self._lock:
+            self._bus.set_overflow_callback(callback)
 
     # ------------------------------------------------------------------
     # Publishing (serialised)

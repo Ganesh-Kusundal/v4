@@ -311,6 +311,24 @@ class ExecutionEngine:
         self._oms_lock = self._cid_for_order_lock
         self._state_lock = self._cid_for_order_lock
         self._setup_pipeline()
+        # Inc3 fail-closed hook: bind the bus overflow callback so a
+        # saturated drain halts new exposure instead of failing open.
+        # Chosen semantics (the ruling's option, not a second cascade):
+        # on the first overflow of an episode, trip the kill switch
+        # through the EXISTING Inc0 path — ``trip(cancel=self.cancel)``
+        # halts intake and cancels working orders once, through
+        # engine.cancel's own venue dispatch, exactly like the
+        # unknown-broker-outcome halt — then publish ``ErrorOccurred``.
+        # The bus fires the callback once per episode after the drain
+        # settles (never by raising into the overflowing handler), and
+        # the ``kill_switch.active`` guard below makes a second episode
+        # a no-op here: no re-trip, no duplicate venue cancels, and
+        # ``ErrorOccurred`` is published once per halt. A bus without
+        # the setter (a pre-hook double) is left unbound — legacy
+        # counted fail-open, as before this hook existed.
+        set_overflow = getattr(self._bus, "set_overflow_callback", None)
+        if callable(set_overflow):
+            set_overflow(self._on_bus_overflow)
         # The opening balance is the root of the cash fold: without it in the
         # log a restarted process cannot rebuild the ledger at all. An engine
         # constructed with an explicit ``cash=`` already knows its opening
@@ -320,6 +338,25 @@ class ExecutionEngine:
         if self._cash_ledger is not None:
             # An explicit ``cash=`` IS a new opening balance, so it anchors.
             self.restore_cash(self._cash_ledger.cash, re_anchor=True)
+
+    def _on_bus_overflow(self, reason: str) -> None:
+        """Fail-closed hook for a bus overflow episode (Inc3).
+
+        Invoked by the bus exactly once per overflow episode, after the
+        saturated drain settles — never from inside the overflowing
+        handler's nested publish. Trips the kill switch via the existing
+        trip path (halt + cancel working orders once through
+        :meth:`cancel`) and publishes ``ErrorOccurred``. Guarded on
+        ``kill_switch.active`` so repeat episodes neither re-trip /
+        re-cancel nor re-publish. Exceptions here are isolated by the
+        bus (logged, delivery unaffected); the trip itself must still
+        have landed before any publish, so the halt is never lost
+        behind a failing ``ErrorOccurred``.
+        """
+        if self._kill_switch.active:
+            return
+        self._kill_switch.trip(reason, cancel=self.cancel)
+        self._bus.publish(ErrorOccurred(error=RuntimeError(reason)))
 
     def _setup_pipeline(self) -> None:
         """Wire the reactive order pipeline using RxPY operators.
