@@ -462,6 +462,17 @@ def _fetch_chunks(
     for candle in candles:
         unique[candle.timestamp] = candle
     ordered = [unique[key] for key in sorted(unique)]
+    # Brokers answer at their native timeframe inside a wider request window;
+    # the merged series is labelled with the requested timeframe, so restamp
+    # honestly (the domain refuses M1 candles under a wider series label).
+    if any(c.timeframe is not tf for c in ordered):
+        ordered = [
+            Candle(
+                instrument=c.instrument, timeframe=tf, ohlc=c.ohlc,
+                volume=c.volume, timestamp=c.timestamp,
+            )
+            for c in ordered
+        ]
     return (
         HistoricalSeries(
             instrument=instrument,

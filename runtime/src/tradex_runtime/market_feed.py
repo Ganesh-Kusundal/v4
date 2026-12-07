@@ -127,6 +127,12 @@ class MarketFeed:
         self._recovery = recovery
         self._recovery_lock = threading.Lock()
         self._recovery_in_flight = False
+        # 3a: epoch/generation captured by the successful _claim_recovery().
+        # _claim_recovery keeps its historical bare-coordinator return (tests
+        # assert identity); the claimed epoch travels on the feed instead and
+        # is cleared by _release_recovery().
+        self._claimed_epoch: int | None = None
+        self._claimed_generation = 0
         self._instruments: dict[InstrumentId, Instrument] = {}
         self._depth_instruments: set[InstrumentId] = set()
         # H2: single RLock protecting _instruments and _depth_instruments.
@@ -568,6 +574,17 @@ class MarketFeed:
         if trigger_recovery:
             self._trigger_recovery()
 
+    def _run_recovery(self, recovery: Any) -> Any:
+        """Run the claimed recovery under its captured epoch when supported."""
+        with self._recovery_lock:
+            epoch, generation = self._claimed_epoch, self._claimed_generation
+        try:
+            return recovery.recover(epoch=epoch, generation=generation)
+        except TypeError:
+            # Pre-3a coordinator double without the epoch parameters; the
+            # claim still bounds it to one attempt at a time.
+            return recovery.recover()
+
     def _trigger_recovery(self) -> bool:
         """Trigger the recovery coordinator in a daemon thread (non-blocking).
 
@@ -582,7 +599,7 @@ class MarketFeed:
 
         def _run() -> None:
             try:
-                recovery.recover()
+                self._run_recovery(recovery)
             finally:
                 self._release_recovery()
 
@@ -619,15 +636,22 @@ class MarketFeed:
             raise FeedNotReadyError(
                 "cold start refused: a feed recovery is already in flight"
             )
+        with self._recovery_lock:
+            claimed_epoch = self._claimed_epoch
         try:
-            outcome = coordinator.recover()
+            outcome = self._run_recovery(coordinator)
         except Exception as exc:  # noqa: BLE001 — a refusal, not a crash
             log.exception("feed recovery raised on cold start")
             outcome = None
             reason = str(exc) or type(exc).__name__
             # A coordinator that raised recorded no decision of its own, so the
-            # refusal is recorded here — HALTED, not parked in RESYNCHRONIZING.
-            self._supervisor.recovery_failed(reason)
+            # refusal is recorded here - HALTED, not parked in RESYNCHRONIZING.
+            # 3a: only when this claim's epoch is still the live one; a stop
+            # or reconnect during the attempt already superseded it.
+            try:
+                self._supervisor.recovery_failed(reason, epoch=claimed_epoch)
+            except TypeError:
+                self._supervisor.recovery_failed(reason)
         else:
             reason = str(getattr(outcome, "error", "") or "")
         finally:
@@ -639,7 +663,10 @@ class MarketFeed:
         # not be able to admit orders: the decision this path makes is the one
         # that stands.
         if self._supervisor.ready:
-            self._supervisor.recovery_failed(reason)
+            try:
+                self._supervisor.recovery_failed(reason, epoch=claimed_epoch)
+            except TypeError:
+                self._supervisor.recovery_failed(reason)
         raise FeedNotReadyError(f"cold start refused: {reason}")
 
     def _claim_recovery(self) -> Any | None:
@@ -647,9 +674,15 @@ class MarketFeed:
 
         One reconciliation at a time. The in-flight flag is what stops a socket
         reopen or an integrity violation from starting a second one while a
-        decision for the same generation is still being made — and it is read
+        decision for the same generation is still being made - and it is read
         as a lock rather than inferred from ``RESYNCHRONIZING``, because
         reconnect demotes to that state before recovery is kicked.
+
+        3a: the epoch minted or adopted here is recorded on the feed
+        (``_claimed_epoch``/``_claimed_generation``) and handed to the
+        coordinator by :meth:`_run_recovery`, so a late verdict from a
+        superseded attempt can never land. The return stays the bare
+        coordinator, as existing callers assert identity with it.
         """
         # Bind the checked, non-None recovery to a local: callers use it on
         # another thread (``_trigger_recovery``), where mypy would not carry
@@ -661,14 +694,20 @@ class MarketFeed:
             if self._recovery_in_flight:
                 return None
             self._recovery_in_flight = True
-            if self._supervisor.state is not FeedState.RESYNCHRONIZING:
-                self._supervisor.recovery_started()
+            epoch = self._supervisor.current_epoch()
+            if epoch is None:
+                result = self._supervisor.recovery_started()
+                epoch = result if isinstance(result, int) else None
+            self._claimed_epoch = epoch
+            self._claimed_generation = int(self._supervisor.generation or 0)
         return recovery
 
     def _release_recovery(self) -> None:
         """Release the recovery slot claimed by :meth:`_claim_recovery`."""
         with self._recovery_lock:
             self._recovery_in_flight = False
+            self._claimed_epoch = None
+            self._claimed_generation = 0
 
     def check_stale(self) -> list[StaleFeed]:
         """Emit StaleFeed for instruments with no tick for longer than stale_after.

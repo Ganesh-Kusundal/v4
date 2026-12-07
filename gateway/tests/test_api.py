@@ -45,7 +45,7 @@ def _app(**overrides):
         return HistoricalSeries(
             instrument=instrument,
             timeframe=tf,
-            candles=[make_candle(instrument, end)],
+            candles=[make_candle(instrument, end, timeframe=tf)],
             start=start,
             end=end,
         )
@@ -243,7 +243,7 @@ def test_batch_route_fans_out_on_the_app_batch_executor():
         return HistoricalSeries(
             instrument=instrument,
             timeframe=tf,
-            candles=[make_candle(instrument, end)],
+            candles=[make_candle(instrument, end, timeframe=tf)],
             start=start,
             end=end,
         )
@@ -576,7 +576,7 @@ def test_slow_batch_item_gets_timeout_envelope_while_fast_item_returns():
         return HistoricalSeries(
             instrument=instrument,
             timeframe=tf,
-            candles=[make_candle(instrument, end)],
+            candles=[make_candle(instrument, end, timeframe=tf)],
             start=start,
             end=end,
         )

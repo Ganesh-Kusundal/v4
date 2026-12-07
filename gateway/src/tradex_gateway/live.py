@@ -26,6 +26,10 @@ from tradex_gateway.router import MarketDataRouter
 
 log = logging.getLogger(__name__)
 
+#: Per-client socket queue sizes. Defined HERE (Increment 3c) - they were
+#: previously dead constants in this module while stream.py hardcoded its
+#: own copies. ``tradex_gateway.routes.stream`` imports these, so the hub's
+#: overflow accounting and the queues built there share one source.
 _TICK_QUEUE_MAX = 4096
 _CONTROL_QUEUE_MAX = 256
 
@@ -48,6 +52,13 @@ class _Client:
     subscription_map: dict[str, list[str]] = field(default_factory=dict)
     close_requested: bool = False
     dropped: int = 0
+    # 3c scheduling-backlog state, all guarded by ``send_lock``: the latest
+    # not-yet-scheduled quote frame per instrument (coalescing replaces the
+    # value in place instead of scheduling another callback), plus whether
+    # a drain callback is already pending on the client loop.
+    send_lock: threading.Lock = field(default_factory=threading.Lock)
+    pending_quotes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    send_scheduled: bool = False
 
 
 @dataclass
@@ -429,32 +440,95 @@ class LiveHub:
             self._send(client, payload)
 
     def _send(self, client: _Client, frame: dict[str, Any]) -> None:
-        peer = client.queue if frame.get("op") not in {"status", "gap"} else client.control
+        """Enqueue *frame* for *client* with a bounded scheduling backlog (3c).
 
-        def put() -> None:
-            try:
-                peer.put_nowait(frame)
-            except asyncio.QueueFull:
-                if peer is client.control:
-                    client.close_requested = True
-                    return
-                try:
-                    peer.get_nowait()
+        Previously every send scheduled its own ``call_soon_threadsafe``
+        closure, so a stalled client loop accumulated an UNBOUNDED number
+        of pending callbacks ahead of the 4096-frame queue bound (probe
+        P5: 10 sends, 10 pending callbacks, 0 drops). Now:
+
+        * quote frames (``op == "quote"`` with an instrument) coalesce:
+          only the latest frame per instrument is kept pending, and each
+          superseded send counts as dropped;
+        * at most ONE drain callback is pending per client at any time -
+          all other frames (control lane, depth, bars) ride the same
+          scheduled drain in arrival order;
+        * the drain applies the pre-existing queue policy unchanged
+          (data: evict-oldest with a ``dropped`` report on the replacing
+          frame; control: overflow closes the client).
+        """
+        op = frame.get("op")
+        instrument = frame.get("instrument")
+        coalescible = op == "quote" and isinstance(instrument, str) and bool(instrument)
+        with client.send_lock:
+            if coalescible and client.send_scheduled:
+                # A drain is already pending on the loop: replace the staged
+                # quote for this instrument in place instead of scheduling
+                # another callback. The superseded send counts as dropped;
+                # the count rides on the next eviction report / frame.
+                if instrument in client.pending_quotes:
                     client.dropped += 1
-                except asyncio.QueueEmpty:
-                    pass
-                try:
-                    # the evicted frame is reported on the frame that replaced it
-                    peer.put_nowait({**frame, "dropped": client.dropped})
-                    client.dropped = 0
-                except asyncio.QueueFull:
-                    pass
-
+                client.pending_quotes[str(instrument)] = frame
+                return
+            if coalescible:
+                # No drain pending yet: stage under the instrument key (a
+                # following send before the drain runs finds send_scheduled
+                # set and coalesces onto this slot).
+                client.pending_quotes[str(instrument)] = frame
+            else:
+                # Non-coalescible frames join the same pending drain queue
+                # under a synthetic key so they keep arrival order behind
+                # any quotes already staged.
+                client.pending_quotes[f"\x00{op}:{id(frame)}"] = frame
+            if client.send_scheduled:
+                return
+            client.send_scheduled = True
         try:
-            client.loop.call_soon_threadsafe(put)
+            client.loop.call_soon_threadsafe(self._drain_client, client)
         except RuntimeError:
             # The connection closed between the snapshot and this send.
-            pass
+            with client.send_lock:
+                client.send_scheduled = False
+                client.pending_quotes.clear()
+
+    def _drain_client(self, client: _Client) -> None:
+        """Loop-thread drain: move staged frames into the socket queues."""
+        while True:
+            with client.send_lock:
+                if not client.pending_quotes:
+                    client.send_scheduled = False
+                    return
+                # Drain the whole staged batch in one scheduling slot.
+                batch = list(client.pending_quotes.values())
+                client.pending_quotes.clear()
+            for frame in batch:
+                self._put_frame(client, frame)
+            # Loop: sends that landed during the drain above have staged
+            # new frames; only clear send_scheduled when truly empty.
+
+    @staticmethod
+    def _put_frame(client: _Client, frame: dict[str, Any]) -> None:
+        peer = client.queue if frame.get("op") not in {"status", "gap"} else client.control
+        try:
+            peer.put_nowait(frame)
+        except asyncio.QueueFull:
+            if peer is client.control:
+                client.close_requested = True
+                return
+            try:
+                peer.get_nowait()
+                with client.send_lock:
+                    client.dropped += 1
+            except asyncio.QueueEmpty:
+                pass
+            try:
+                # the evicted frame is reported on the frame that replaced it
+                with client.send_lock:
+                    dropped = client.dropped
+                    client.dropped = 0
+                peer.put_nowait({**frame, "dropped": dropped})
+            except asyncio.QueueFull:
+                pass
 
     def _broadcast(self, frame: dict[str, Any]) -> None:
         with self._lock:

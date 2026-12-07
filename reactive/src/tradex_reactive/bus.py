@@ -4,7 +4,11 @@ Replaces v3's imperative EventBus with reactive streams.
 Every message is an Observable emission.
 
 R2: Internally partitioned into lanes (order, market, diagnostics, default)
-so a slow subscriber on one lane cannot block delivery on another.
+so ``of_type()`` subscribers only receive their lane's events. Delivery is
+still synchronous and sequential (all-lane Subject, then lane Subject, under
+``ThreadSafeReactiveBus``'s lock): a slow subscriber delays every later
+delivery on the same drain, including other lanes. What the partition buys
+is routing isolation, not timing isolation - see ``publish()``.
 The public API (publish, subscribe, of_type, stream, dispose) is unchanged.
 """
 
@@ -135,7 +139,9 @@ class ReactiveBus:
 
     R2: internally partitioned into lanes. Each lane has its own Subject
     so ``of_type(X)`` subscribers only receive events from X's lane —
-    a slow market-data consumer cannot block order-pipeline delivery.
+    a slow market-data consumer DOES delay order-pipeline delivery on
+    the same drain (sequential delivery; Increment 3c corrected the
+    earlier 'cannot block' overclaim).
     ``stream()`` and plain ``subscribe()`` still see every event via the
     shared all-lane Subject.
     """
@@ -205,8 +211,20 @@ class ReactiveBus:
 
         R2: each message is dispatched to both the all-lane Subject (for
         ``stream()`` / plain ``subscribe()`` consumers) and its lane-specific
-        Subject (for ``of_type()`` consumers). Lane Subjects isolate
-        subscribers: a slow market consumer does not block order delivery.
+        Subject (for ``of_type()`` consumers), sequentially, under the
+        caller's lock when wrapped in ``ThreadSafeReactiveBus``. Lane
+        Subjects isolate *routing* only: a slow market consumer DOES delay
+        order delivery on the same drain (the drain is sequential; the
+        earlier "cannot block" wording overstated this - corrected in
+        Increment 3c). Below the nested cap, nested publishes are enqueued
+        and delivered in order. At the cap, excess nested publishes are
+        dropped with the ``bus.messages.dropped`` counter, a
+        ``bus.drain.exceeded`` counter, and a critical log once per overflow
+        episode. That drop is counted but FAIL-OPEN: no halt-new-exposure
+        policy fires from the bus itself. Closing that gap needs an
+        execution-side hook (bus overflow callback -> engine halt/reconcile),
+        owned outside this module; characterized by tests and ledgered as a
+        blocked follow-up in the Increment 3 report.
 
         Single-threaded only: the drain state (``_pending``/``_draining``) is
         not locked. Publish from one thread, or wrap the bus in

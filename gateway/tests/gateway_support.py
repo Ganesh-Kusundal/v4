@@ -91,11 +91,12 @@ def make_candle(
     moment: datetime,
     price: float = 100.0,
     volume: float = 10.0,
+    timeframe: Timeframe = Timeframe.M1,
 ) -> Candle:
     level = Price(Decimal(str(price)))
     return Candle(
         instrument=instrument,
-        timeframe=Timeframe.M1,
+        timeframe=timeframe,
         ohlc=OHLC(open=level, high=level, low=level, close=level),
         volume=Quantity(Decimal(str(volume))),
         timestamp=moment,

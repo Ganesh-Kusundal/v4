@@ -229,25 +229,135 @@ class FeedRecoveryCoordinator:
         with self._lock:
             return self._closed_bars.get(str(instrument_id))
 
-    # -- recovery -----------------------------------------------------------
+    @staticmethod
+    def _capture_epoch(
+        supervisor: Any, epoch: int | None, generation: int | None
+    ) -> tuple[int | None, int]:
+        """Capture ``(epoch, generation)`` for one recovery attempt.
 
-    def recover(self) -> FeedRecoveryOutcome:
-        """Run the fail-closed recovery sequence; return the outcome."""
+        A supplied epoch (minted by the claiming caller) wins. Otherwise,
+        if a recovery is already in flight (RESYNCHRONIZING with a live
+        epoch) adopt it; else mint a fresh epoch via ``recovery_started``.
+        Duck-typed supervisors without the epoch API keep ``epoch=None`` and
+        are gated on the captured generation instead.
+        """
+        if supervisor is None:
+            return epoch, int(generation or 0)
+        if epoch is None:
+            current = getattr(supervisor, "current_epoch", None)
+            adopted = current() if callable(current) else None
+            if isinstance(adopted, int):
+                epoch = adopted
+            else:
+                started = getattr(supervisor, "recovery_started", None)
+                result = started() if callable(started) else None
+                if isinstance(result, int):
+                    epoch = result
+        if generation is None:
+            generation = int(getattr(supervisor, "generation", 0) or 0)
+        return epoch, int(generation)
+
+    @staticmethod
+    def _epoch_current(supervisor: Any, epoch: int | None, generation: int) -> bool:
+        if supervisor is None:
+            return True
+        is_current = getattr(supervisor, "is_current", None)
+        if callable(is_current):
+            return bool(is_current(epoch))
+        return int(getattr(supervisor, "generation", 0) or 0) == generation
+
+    @staticmethod
+    def _apply_success(
+        supervisor: Any,
+        epoch: int | None,
+        *,
+        last_event_at: datetime | None,
+        recovered_through: datetime | None,
+    ) -> bool:
+        """Apply a success verdict iff the epoch still describes this attempt."""
+        if supervisor is None:
+            return True
+        succeeded = getattr(supervisor, "recovery_succeeded", None)
+        if not callable(succeeded):
+            return True
+        try:
+            result = succeeded(
+                last_event_at=last_event_at,
+                recovered_through=recovered_through,
+                epoch=epoch,
+            )
+        except TypeError:
+            # Duck-typed supervisor from before the epoch API: the caller has
+            # already re-checked currency, so apply its verdict plainly.
+            result = succeeded(
+                last_event_at=last_event_at,
+                recovered_through=recovered_through,
+            )
+        return bool(getattr(result, "ok", True))
+
+    @staticmethod
+    def _apply_failure(supervisor: Any, epoch: int | None, message: str) -> bool:
+        """Apply a failure verdict iff the epoch still describes this attempt."""
+        if supervisor is None:
+            return True
+        failed = getattr(supervisor, "recovery_failed", None)
+        if not callable(failed):
+            return True
+        try:
+            result = failed(message, epoch=epoch)
+        except TypeError:
+            result = failed(message)
+        return bool(getattr(result, "ok", True)) is False
+
+    def _stale_outcome(
+        self, supervisor: Any, epoch: int | None, generation: int, started: float
+    ) -> FeedRecoveryOutcome:
+        duration = max(0.0, time.monotonic() - started)
+        log.warning(
+            "feed recovery superseded by stop/disconnect/reconnect "
+            "(epoch=%s generation=%s); discarding late verdict and side effects",
+            epoch,
+            generation,
+        )
+        return FeedRecoveryOutcome(
+            ok=False,
+            generation=int(getattr(supervisor, "generation", generation) or generation)
+            if supervisor is not None
+            else generation,
+            error="recovery superseded: stop, disconnect or reconnect "
+            "invalidated this attempt before it completed",
+            duration_seconds=duration,
+        )
+
+    def recover(
+        self, *, epoch: int | None = None, generation: int | None = None
+    ) -> FeedRecoveryOutcome:
+        """Run the fail-closed recovery sequence; return the outcome.
+
+        3a: the epoch/generation are captured at attempt start (or supplied
+        by a claimant that already minted them) and every side effect below
+        - failure verdict, history seeding, closed-bar anchors, success
+        verdict, FeedRecovered publish - is gated on the epoch still being
+        current. A superseded attempt returns ``ok=False`` and touches
+        nothing: it must not READY, HALT, seed or publish for a generation
+        it no longer describes.
+        """
         supervisor: FeedSupervisor | None = self._supervisor or getattr(
             self._feed, "supervisor", None
         )
         started = time.monotonic()
-        if supervisor is not None:
-            supervisor.recovery_started()
+        epoch, generation = self._capture_epoch(supervisor, epoch, generation)
         instruments = self._subscribed_instruments()
         names = tuple(str(getattr(i, "instrument_id", i)) for i in instruments)
         if not instruments:
-            return self._fail(supervisor, "no instruments subscribed", started)
+            return self._fail(supervisor, "no instruments subscribed", started, epoch, generation)
         if self._history_provider is None:
             return self._fail(
                 supervisor,
                 "no history provider: a reconnect alone cannot prove tape continuity",
                 started,
+                epoch,
+                generation,
             )
         last_event_at = getattr(supervisor, "last_event_at", None)
         end = self._clock()
@@ -265,9 +375,15 @@ class FeedRecoveryCoordinator:
             recovered.extend(deduped)
             missing += self._missing_between(inst, deduped, last_event_at, end)
         if errors:
-            return self._fail(supervisor, "; ".join(errors), started)
+            return self._fail(supervisor, "; ".join(errors), started, epoch, generation)
         if not recovered and last_event_at is None:
-            return self._fail(supervisor, "history replay returned no bars", started)
+            return self._fail(
+                supervisor, "history replay returned no bars", started, epoch, generation
+            )
+        # Empty replay with a prior event: the tail count below is the gate
+        # (an outage whose history came back empty proves every bucket since
+        # the anchor is missing), so this falls through to the allowance
+        # check exactly as before 3a.
         # F-43: the count is the gate, not a metric. A hole this wide means the
         # local view of the tape is discontinuous, and seeding the aggregator
         # from a discontinuous series would trade bars that never happened.
@@ -277,23 +393,31 @@ class FeedRecoveryCoordinator:
                 f"history replay proved {missing} missing bars, over the "
                 f"allowance of {self._max_missing_bars}",
                 started,
+                epoch,
+                generation,
             )
         recovered.sort(key=lambda bar: _bar_epoch(bar) or 0)
         recovered_through = last_event_at
         for bar in recovered:
-            epoch = _bar_epoch(bar)
-            if epoch is None:
+            bar_epoch = _bar_epoch(bar)
+            if bar_epoch is None:
                 continue
-            ts = datetime.fromtimestamp(epoch, tz=UTC)
+            ts = datetime.fromtimestamp(bar_epoch, tz=UTC)
             if recovered_through is None or ts > recovered_through:
                 recovered_through = ts
+        # 3a gate: seeding, closed-bar anchors, the success verdict and the
+        # FeedRecovered publish below are side effects of THIS attempt only.
+        # If stop/disconnect/reconnect invalidated the epoch while history
+        # was in flight, discard the replay wholesale.
+        if not self._epoch_current(supervisor, epoch, generation):
+            return self._stale_outcome(supervisor, epoch, generation, started)
         if recovered:
             if self._on_history is not None:
                 try:
                     self._on_history(tuple(recovered))
                 except Exception as exc:  # noqa: BLE001 - seeding is part of recovery
                     return self._fail(
-                        supervisor, f"history seeding failed: {exc}", started
+                        supervisor, f"history seeding failed: {exc}", started, epoch, generation
                     )
             else:
                 # No delivery sink is wired in this boot shape (serve with
@@ -317,11 +441,19 @@ class FeedRecoveryCoordinator:
             # delivery receipt.
             for bar in recovered:
                 self.record_closed_bar(bar)
-        generation = int(getattr(supervisor, "generation", 0) or 0)
-        if supervisor is not None:
-            supervisor.recovery_succeeded(
-                last_event_at=last_event_at, recovered_through=recovered_through
-            )
+        # Re-check after seeding: the hook may have run long, or a disconnect
+        # may have landed during it. The verdict below applies the epoch a
+        # second time inside the supervisor, so a race here degrades to a
+        # discarded success rather than a spurious READY.
+        if not self._epoch_current(supervisor, epoch, generation):
+            return self._stale_outcome(supervisor, epoch, generation, started)
+        if not self._apply_success(
+            supervisor,
+            epoch,
+            last_event_at=last_event_at,
+            recovered_through=recovered_through,
+        ):
+            return self._stale_outcome(supervisor, epoch, generation, started)
         duration = max(0.0, time.monotonic() - started)
         self._record_success(duration, missing)
         if self._bus is not None:
@@ -442,10 +574,20 @@ class FeedRecoveryCoordinator:
         return missing
 
     def _fail(
-        self, supervisor: FeedSupervisor | None, message: str, started: float
+        self,
+        supervisor: FeedSupervisor | None,
+        message: str,
+        started: float,
+        epoch: int | None = None,
+        generation: int = 0,
     ) -> FeedRecoveryOutcome:
-        if supervisor is not None:
-            supervisor.recovery_failed(message)
+        # 3a: a superseded attempt's failure must not HALT the generation
+        # that replaced it. _apply_failure returns False when the supervisor
+        # rejected the verdict as stale; in that case record nothing (no
+        # HALT, no failure metric for a verdict that never landed).
+        applied = self._apply_failure(supervisor, epoch, message)
+        if not applied:
+            return self._stale_outcome(supervisor, epoch, generation, started)
         duration = max(0.0, time.monotonic() - started)
         if self._metrics is not None:
             self._metrics.counter("feed_recovery_failures_total").inc()

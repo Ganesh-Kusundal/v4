@@ -65,7 +65,7 @@ def test_empty_datalake_falls_through_to_broker_and_caches():
     upstox.history_impl = lambda instrument, tf, start, end: HistoricalSeries(
         instrument=instrument,
         timeframe=tf,
-        candles=[make_candle(instrument, end)],
+        candles=[make_candle(instrument, end, timeframe=tf)],
         start=start,
         end=end,
     )
@@ -90,8 +90,8 @@ def test_unsupported_timeframe_resamples_from_fallback():
             instrument=instrument,
             timeframe=tf,
             candles=[
-                make_candle(instrument, moment),
-                make_candle(instrument, moment + timedelta(minutes=15)),
+                make_candle(instrument, moment, timeframe=tf),
+                make_candle(instrument, moment + timedelta(minutes=15), timeframe=tf),
             ],
             start=start,
             end=end,
@@ -114,7 +114,7 @@ def test_fill_gaps_merges_broker_tail():
         return HistoricalSeries(
             instrument=instrument,
             timeframe=tf,
-            candles=[make_candle(instrument, end)],
+            candles=[make_candle(instrument, end, timeframe=tf)],
             start=start,
             end=end,
         )
@@ -137,9 +137,9 @@ def test_broker_bars_are_clipped_to_the_requested_window():
             instrument=instrument,
             timeframe=tf,
             candles=[
-                make_candle(instrument, datetime(2026, 11, 3, 9, 15, tzinfo=ist)),
-                make_candle(instrument, datetime(2026, 11, 3, 14, 55, tzinfo=ist)),
-                make_candle(instrument, datetime(2026, 11, 3, 15, 0, tzinfo=ist)),
+                make_candle(instrument, datetime(2026, 11, 3, 9, 15, tzinfo=ist), timeframe=tf),
+                make_candle(instrument, datetime(2026, 11, 3, 14, 55, tzinfo=ist), timeframe=tf),
+                make_candle(instrument, datetime(2026, 11, 3, 15, 0, tzinfo=ist), timeframe=tf),
             ],
             start=window_start,
             end=window_end,
@@ -321,7 +321,7 @@ def _dense_history(
             instrument=instrument,
             timeframe=tf,
             candles=[
-                make_candle(instrument, end - step * (index + 1))
+                make_candle(instrument, end - step * (index + 1), timeframe=tf)
                 for index in range(bars_per_chunk)
             ],
             start=start,
@@ -385,7 +385,8 @@ def _doubled_history(
         windows.append((start, end))
         step = timedelta(minutes=1)
         candles = [
-            make_candle(instrument, end - step * (index + 1)) for index in range(unique_per_chunk)
+            make_candle(instrument, end - step * (index + 1), timeframe=tf)
+            for index in range(unique_per_chunk)
         ]
         return HistoricalSeries(
             instrument=instrument,
@@ -706,7 +707,7 @@ def _bar_brokers(delay: float = 0.05) -> tuple[FakeBroker, FakeBroker]:
         return HistoricalSeries(
             instrument=instrument,
             timeframe=tf,
-            candles=[make_candle(instrument, end)],
+            candles=[make_candle(instrument, end, timeframe=tf)],
             start=start,
             end=end,
         )
