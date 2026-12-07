@@ -19,7 +19,6 @@ from tradex_domain import (
 )
 from tradex_strategy.core.scanner import ScannerEngine
 
-
 #: Explicit snapshot anchor (Increment 4a/X7).
 _ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
 

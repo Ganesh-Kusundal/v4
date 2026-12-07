@@ -26,7 +26,12 @@ INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
 def _engine_with_position() -> ExecutionEngine:
     bus = ReactiveBus()
-    engine = ExecutionEngine(bus, SimulatedFillSource(), cash=Decimal("100000"))
+    # SimulatedFillSource refuses to invent fill timestamps; inject a clock.
+    from tradex_domain import SystemClock
+
+    engine = ExecutionEngine(
+        bus, SimulatedFillSource(clock=SystemClock()), cash=Decimal("100000")
+    )
     # AC-22: submit() is the only path to the venue. This used to publish a
     # PlaceOrderCommand onto the bus.
     engine.submit(

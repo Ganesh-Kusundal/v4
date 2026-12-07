@@ -36,7 +36,6 @@ from tradex_strategy.core.engine import ReactiveStrategyEngine
 from tradex_strategy.core.protocols import Strategy
 from tradex_strategy.core.scanner import ScannerEngine
 
-
 #: Explicit snapshot anchor for these fixtures (Increment 4a/X7): snapshot
 #: scans anchor to an explicit ``as_of``, never a hidden wall clock.
 _ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)

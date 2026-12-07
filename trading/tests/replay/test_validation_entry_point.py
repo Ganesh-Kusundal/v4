@@ -870,7 +870,7 @@ def test_the_only_writer_of_a_report_is_this_entry_point():
     writers: list[str] = []
     for path in sorted(_ROOT.rglob("*.py")):
         parts = path.parts
-        if any(p in {"node_modules", "__pycache__", ".git", "openalgo-charts"} for p in parts):
+        if any(p in {"node_modules", "__pycache__", ".git", "openalgo-charts", ".worktrees"} for p in parts):
             continue
         if "tests" in parts or path.name.startswith("test_"):
             continue

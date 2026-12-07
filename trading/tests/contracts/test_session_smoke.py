@@ -95,10 +95,13 @@ class TestBootSmoke:
 
     def test_boot_session_has_bus(self) -> None:
         from tradex_reactive.bus import ReactiveBus
+        from tradex_reactive.thread_safe_bus import ThreadSafeReactiveBus
         from tradex_runtime.startup import boot
 
         session = boot(_CFG)
-        assert isinstance(session.bus, ReactiveBus)
+        # Paper gets the threadsafe wrapper since I2; it composes a
+        # ReactiveBus rather than subclassing it.
+        assert isinstance(session.bus, (ReactiveBus, ThreadSafeReactiveBus))
         session.stop()
 
 

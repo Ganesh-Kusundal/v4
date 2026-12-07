@@ -51,6 +51,11 @@ _ALLOWLIST: dict[tuple[str, str], str] = {
         "optional, guarded by _curl_cffi_available() try-import in live.py "
         "with a stdlib urllib fallback"
     ),
+    ("tradex-interfaces", "duck_analytics"): (
+        "sanctioned boundary edge (64b2812a): lake_query.py reads the lake "
+        "through duck_analytics' QueryService, the same edge import-linter "
+        "contracts in .importlinter"
+    ),
 }
 
 

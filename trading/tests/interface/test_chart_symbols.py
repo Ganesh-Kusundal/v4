@@ -31,6 +31,7 @@ def test_datalake_symbol_search_preserves_recorded_exchanges() -> None:
 
     assert response.status_code == 200, response.text
     assert response.json() == {
+        "schema_version": "1.0.0",
         "symbols": [
             {"symbol": "ACME", "exchange": "BSE"},
             {"symbol": "ACME", "exchange": "NFO"},

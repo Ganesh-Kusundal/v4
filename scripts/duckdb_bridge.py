@@ -32,13 +32,18 @@ for rel in (
     if path_str not in sys.path:
         sys.path.insert(0, path_str)
 
-from duck_analytics import AnalyticsConfig, DuckDBCatalog
-from duck_analytics.query import QueryNotAllowedError, QueryService
-from tradex_domain.instruments import Equity
-from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
-from tradex_domain.universe import load_universe
-from tradex_market_data.parquet_storage import ParquetStorage
-from tradex_market_data.sync_service import SyncConfig, SyncLocked, SyncService, _last_closed
+from duck_analytics import AnalyticsConfig, DuckDBCatalog  # noqa: E402
+from duck_analytics.query import QueryNotAllowedError, QueryService  # noqa: E402
+from tradex_domain.instruments import Equity  # noqa: E402
+from tradex_domain.market_calendar import NSE_HOLIDAYS_2026  # noqa: E402
+from tradex_domain.universe import load_universe  # noqa: E402
+from tradex_market_data.parquet_storage import ParquetStorage  # noqa: E402
+from tradex_market_data.sync_service import (  # noqa: E402
+    SyncConfig,
+    SyncLocked,
+    SyncService,
+    _last_closed,
+)
 
 
 def _load_env_local() -> None:

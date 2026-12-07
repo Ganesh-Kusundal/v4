@@ -164,6 +164,28 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
+@pytest.fixture(autouse=True)
+def _release_leaked_writer_locks() -> None:
+    """Drop live-writer lock files left in the pinned runtime dir.
+
+    Every test in this process shares one pinned runtime dir, so a live
+    boot whose test fails before ``session.stop()`` leaks the
+    single-writer lock — same process, live pid — and every later live
+    boot in the run then refuses with ``WriterLockHeldError``. The lock
+    guards *processes*, not tests: a fresh test process would never see
+    the leak. Removing the lock files between tests restores that
+    isolation (the leaked fd keeps its flock on an unlinked inode,
+    which blocks nobody).
+    """
+    yield
+    if _pinned_runtime_dir is None:
+        return
+    live_dir = Path(_pinned_runtime_dir) / "live"
+    if live_dir.is_dir():
+        for lock_file in live_dir.glob("*.writer.lock"):
+            lock_file.unlink(missing_ok=True)
+
+
 @pytest.fixture(scope="session")
 def tradex_runtime_dir() -> str:
     """The runtime directory pinned for this session by ``pytest_configure``.

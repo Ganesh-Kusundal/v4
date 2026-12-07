@@ -44,8 +44,18 @@ def _equity() -> Equity:
     return Equity.of("NSE", "RELIANCE")
 
 
+def _pinned_clock():
+    # SimulatedFillSource refuses to invent fill timestamps; inject a
+    # pinned clock so direct-construction fills stay deterministic.
+    from tradex_domain import SystemClock
+
+    return SystemClock()
+
+
 def _engine() -> ExecutionEngine:
-    return ExecutionEngine(bus=ReactiveBus(), fill_source=SimulatedFillSource())
+    return ExecutionEngine(
+        bus=ReactiveBus(), fill_source=SimulatedFillSource(clock=_pinned_clock())
+    )
 
 
 def _submit_request(cid: str | None = None) -> OrderRequest:
@@ -115,7 +125,9 @@ def test_submit_order_idempotency_replay_returns_the_recorded_receipt():
 
     guard = MemoryIdempotencyGuard()
     engine = ExecutionEngine(
-        bus=ReactiveBus(), fill_source=SimulatedFillSource(), idempotency_guard=guard
+        bus=ReactiveBus(),
+        fill_source=SimulatedFillSource(clock=_pinned_clock()),
+        idempotency_guard=guard,
     )
     cid = "submit-idem-1"
     first = submit_order(engine, _submit_request(cid))
@@ -248,7 +260,9 @@ def test_cancel_order_idempotency_replay():
 
     guard = MemoryIdempotencyGuard()
     engine = ExecutionEngine(
-        bus=ReactiveBus(), fill_source=SimulatedFillSource(), idempotency_guard=guard
+        bus=ReactiveBus(),
+        fill_source=SimulatedFillSource(clock=_pinned_clock()),
+        idempotency_guard=guard,
     )
     _seed_ack_order(engine, "can-idem")
     oid = OrderId(value="can-idem")

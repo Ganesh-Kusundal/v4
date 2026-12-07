@@ -123,6 +123,13 @@ def _fake_live_broker() -> MagicMock:
     broker.stream_backend.return_value = backend
     broker.get_orderbook.return_value = []
     broker.get_positions.return_value = []
+    # Inc2d fail-closed gate: present a readable funds line.
+    from tradex_domain.execution import Account
+    from tradex_domain.value_objects import AccountId, Money
+
+    broker.get_account.return_value = Account(
+        account_id=AccountId("acct-1"), balance=Money(amount=Decimal("1000000")),
+    )
     broker.master_loader = None
     return broker
 
@@ -147,6 +154,26 @@ def test_live_boot_ready_after_recover_when_broker_matches(
     broker = _fake_live_broker()
     broker.get_orderbook.return_value = list(probe.all_orders())
     broker.get_positions.return_value = list(probe.all_positions())
+    # The venue funds line must equal the folded local ledger, or step 9
+    # (correctly) trips HIGH drift and the session stays NEW. Fold the
+    # same log into a probe engine and present its cash as the venue's.
+    from tradex_domain.execution import Account as _Account
+    from tradex_domain.value_objects import AccountId as _AccountId
+    from tradex_domain.value_objects import Money as _Money
+
+    probe_engine = ExecutionEngine(
+        ReactiveBus(), SimulatedFillSource(), cache=TradingCache()
+    )
+    try:
+        probe_store = SQLiteEventStore(db)
+        _recover_oms_from_events(probe_store, probe_engine.cache, probe_engine)
+        probe_store.close()
+        folded = probe_engine.cash_snapshot().cash or Decimal("0")
+    finally:
+        probe_engine.shutdown()
+    broker.get_account.return_value = _Account(
+        account_id=_AccountId("acct-1"), balance=_Money(amount=folded),
+    )
     monkeypatch.setattr(
         "tradex_runtime.live.build_broker_from_env",
         lambda _pid, **_kw: broker,

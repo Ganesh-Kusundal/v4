@@ -31,7 +31,6 @@ from tradex_strategy.core.spec_validator import (
     validate_strategy_spec,
 )
 
-
 #: Explicit snapshot anchor (Increment 4a/X7).
 _ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
 

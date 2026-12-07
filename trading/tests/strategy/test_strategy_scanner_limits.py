@@ -41,7 +41,6 @@ from tradex_strategy.core.scanner_limits import (
     _fingerprint,
 )
 
-
 #: Explicit snapshot anchor for these fixtures (Increment 4a/X7): snapshot
 #: scans anchor to an explicit ``as_of``, never a hidden wall clock.
 _ANCHOR = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
