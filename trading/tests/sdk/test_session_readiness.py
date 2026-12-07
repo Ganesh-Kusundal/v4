@@ -84,6 +84,19 @@ def _fake_live_broker() -> MagicMock:
     backend = MagicMock()
     backend.subscribe_orders = MagicMock()
     broker.stream_backend.return_value = backend
+    # Inc2d fail-closed gate: startup reconciliation requires real list
+    # snapshots and a readable funds balance. A bare MagicMock returns
+    # MagicMock payloads, which the gate (correctly) refuses as missing
+    # evidence, so the session stays NEW. Present an empty-but-real book
+    # and a funds line, exactly as test_feed_cold_boot.py does.
+    from tradex_domain.execution import Account
+    from tradex_domain.value_objects import AccountId, Money
+
+    broker.get_orderbook.return_value = []
+    broker.get_positions.return_value = []
+    broker.get_account.return_value = Account(
+        account_id=AccountId("acct-1"), balance=Money(amount=Decimal("1000000")),
+    )
     return broker
 
 

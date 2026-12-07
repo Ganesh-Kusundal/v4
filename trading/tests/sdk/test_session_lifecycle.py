@@ -9,6 +9,7 @@ v4 API differences:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from tradex_domain import BrokerId
@@ -37,6 +38,9 @@ def _make_request() -> OrderRequest:
         price=Price(value=Decimal("2500.00")),
         time_in_force=TimeInForce.DAY,
         product_type=ProductType.INTRADAY,
+        # SimulatedFillSource refuses to invent a fill timestamp; pin one
+        # so the direct-construction path stays deterministic.
+        reference_timestamp=datetime(2026, 9, 24, 10, 0, tzinfo=UTC),
     )
 
 
@@ -133,7 +137,11 @@ class TestSessionCapabilities:
     def test_bus_is_reactive(self) -> None:
         session = boot(_CFG)
         from tradex_reactive.bus import ReactiveBus
-        assert isinstance(session.bus, ReactiveBus)
+        from tradex_reactive.thread_safe_bus import ThreadSafeReactiveBus
+        # Paper gets the threadsafe wrapper since I2 (it publishes from the
+        # same concurrent threads as live); the wrapper composes a
+        # ReactiveBus rather than subclassing it.
+        assert isinstance(session.bus, (ReactiveBus, ThreadSafeReactiveBus))
         session.stop()
 
 

@@ -97,7 +97,15 @@ def _fake_live_broker() -> MagicMock:
     broker.stream_backend.return_value = backend
     broker.get_orderbook.return_value = []
     broker.get_positions.return_value = []
-    broker.get_account.return_value = None
+    # Inc2d fail-closed gate: a None funds snapshot blocks startup
+    # (snapshot unavailable), so present a real account line like the
+    # cash-reconciliation fixtures do.
+    from tradex_domain.execution import Account
+    from tradex_domain.value_objects import AccountId, Money
+
+    broker.get_account.return_value = Account(
+        account_id=AccountId("acct-1"), balance=Money(amount=Decimal("1000000")),
+    )
     broker.master_loader = None
     broker.trade_book.return_value = []
     return broker
