@@ -450,3 +450,116 @@ test("getMarketBreadth core failure with LAKE_BRIDGE_FALLBACK=0 returns unavaila
     resetAutoSyncStateForTests();
   }
 });
+
+// P1 slice 3: universe momentum switches to core behind the same fallback
+// flag. Auto-sync post-processing stays BFF-side on both transports.
+const momentumCoreResult = {
+  ok: true,
+  source: "datalake",
+  direction: "strong",
+  lookback_days: 63,
+  universe_count: 501,
+  evaluated_symbols: 480,
+  stale_symbols_count: 0,
+  min_symbol_last_date: "2026-12-04",
+  data_max_date: "2026-12-04",
+  expected_last_closed_date: "2026-12-04",
+  has_gap: false,
+  rows: [{ symbol: "TCS", ret_window_pct: 12.3 }],
+};
+
+test("screenUniverseMomentum core success carries via=core and never spawns the bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    const seen = mockCoreFetch(() => coreOkResponse(momentumCoreResult));
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await screenUniverseMomentum(
+      { lookback_days: 63, direction: "strong", limit: 15, min_price: 20 },
+      { runner },
+    );
+    assert.equal(result.via, "core");
+    assert.equal(result.ok, true);
+    assert.equal(result.auto_gap_sync_triggered, false);
+    assert.ok(result.gap_sync_status);
+    assert.equal(bridgeCalls, 0);
+    assert.ok(seen[0].includes("/api/lake/momentum"));
+    assert.equal(seen.length, 1);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("screenUniverseMomentum core failure with fallback on (default) uses bridge and carries via=bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    const commands: string[] = [];
+    const runner: BridgeRunner = async (command) => {
+      commands.push(command);
+      assert.equal(command, "screen_momentum");
+      return { ...momentumCoreResult };
+    };
+    const result = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
+    assert.equal(result.via, "bridge");
+    assert.equal(result.ok, true);
+    assert.deepEqual(commands, ["screen_momentum"]);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("screenUniverseMomentum core failure with LAKE_BRIDGE_FALLBACK=0 returns unavailable and never spawns the bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    process.env.LAKE_BRIDGE_FALLBACK = "0";
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(result.via, "none");
+    assert.equal(result.auto_gap_sync_triggered, false);
+    assert.ok(result.gap_sync_status);
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});

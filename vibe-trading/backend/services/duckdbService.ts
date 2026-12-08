@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { registerScreenerBacktestRun } from "./backtestData.ts";
-import { coreLakeBreadth, coreLakeQuery } from "./coreClient.ts";
+import { coreLakeBreadth, coreLakeMomentum, coreLakeQuery } from "./coreClient.ts";
 import type { OhlcvBar } from "./marketData.ts";
 
 const execFileAsync = promisify(execFile);
@@ -187,7 +187,29 @@ export async function screenUniverseMomentum(
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
   const runner = deps.runner ?? runDuckDbBridge;
-  const result = await runner("screen_momentum", params as Record<string, unknown>, 60_000);
+  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
+  let result: Record<string, unknown>;
+  let via: "core" | "bridge" | "none";
+  if (process.env.CORE_API_URL?.trim()) {
+    const viaCore = await coreLakeMomentum(params).catch(() => null);
+    if (viaCore) {
+      result = viaCore;
+      via = "core";
+    } else if (!bridgeFallbackEnabled) {
+      result = {
+        ok: false,
+        error: "lake_unavailable",
+        detail: "core lake momentum unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
+      };
+      via = "none";
+    } else {
+      result = await runner("screen_momentum", params as Record<string, unknown>, 60_000);
+      via = "bridge";
+    }
+  } else {
+    result = await runner("screen_momentum", params as Record<string, unknown>, 60_000);
+    via = "bridge";
+  }
   const hasGap = Boolean(result.has_gap);
   const syncInfo = maybeTriggerAutoGapSync(
     hasGap,
@@ -196,6 +218,7 @@ export async function screenUniverseMomentum(
   );
   return {
     ...result,
+    via,
     auto_gap_sync_triggered: syncInfo.triggered,
     gap_sync_status: syncInfo.state,
   };
