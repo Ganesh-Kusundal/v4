@@ -589,6 +589,39 @@ export async function coreLakeGapSyncStatus(
   }
 }
 
+/** Lab simulator via core `POST /api/lake/simulate`. Null on transport failure; 400s ride `httpStatus`/`detail`. */
+export async function coreLakeSimulate(
+  params: Record<string, unknown>,
+  timeoutMs = 90_000,
+): Promise<{ body: Record<string, unknown> | null; httpStatus: number; detail?: string }> {
+  const base = getCoreApiUrl();
+  if (!base) return { body: null, httpStatus: 0 };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/lake/simulate`, {
+      method: "POST",
+      headers: { ...coreHeaders(), "content-type": "application/json" },
+      body: JSON.stringify(params),
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (res.status === 400) {
+      const err = (json?.error ?? {}) as Record<string, unknown>;
+      const detail =
+        (typeof json?.detail === "string" ? json.detail : undefined) ??
+        (typeof err.message === "string" ? err.message : undefined);
+      return { body: null, httpStatus: 400, detail };
+    }
+    if (!res.ok || !json || typeof json !== "object") return { body: null, httpStatus: res.status };
+    return { body: json, httpStatus: res.status };
+  } catch {
+    return { body: null, httpStatus: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface CoreRestrictions {
   symbol: string;
   exchange: string;

@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { BacktestValidationError, runBacktestSimulation } from "../services/backtestEngine.ts";
+import { BacktestValidationError, sanitizeBacktestParams } from "../services/backtestEngine.ts";
+import { coreLakeSimulate } from "../services/coreClient.ts";
 import { ensureSeededRuns, getStoredRun, listStoredRuns, type StoredRun } from "../services/backtestData.ts";
 import { SYNTHETIC_SOURCE, UNAVAILABLE_SOURCE } from "../../shared/format.ts";
 import { asyncHandler, isHtmlNav } from "../utils/http.ts";
@@ -34,7 +35,23 @@ export function createBacktestRouter(): Router {
           ? (req.body as Record<string, unknown>)
           : {};
       try {
-        res.json(await runBacktestSimulation(payload));
+        // P2: execution lives on core (POST /api/lake/simulate). The BFF
+        // keeps sanitizeBacktestParams for the 400 surface only; core owns
+        // bar loading, warmup slicing, and the simulation itself.
+        const params = sanitizeBacktestParams(payload);
+        const { body, httpStatus, detail } = await coreLakeSimulate(
+          params as unknown as Record<string, unknown>,
+        );
+        if (httpStatus === 400) {
+          return res.status(400).json({ detail: detail ?? "Invalid backtest parameters." });
+        }
+        if (!body || body.ok === false) {
+          return res.status(503).json({
+            detail: "core lake simulate unreachable",
+            error: "lake_unavailable",
+          });
+        }
+        res.json(body);
       } catch (err: unknown) {
         if (err instanceof BacktestValidationError) {
           return res.status(400).json({ detail: err.message });
