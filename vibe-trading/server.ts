@@ -8,6 +8,7 @@ import { createBackendApp } from "./backend/app.ts";
 import { assertBindAllowed } from "./backend/services/config.ts";
 import { ensureSeededRuns } from "./backend/services/backtestData.ts";
 import { attachWsTickRelay } from "./backend/services/wsTickRelay.ts";
+import { hydrateSessionsFromCore } from "./backend/services/geminiAgent.ts";
 
 const PORT = Number(process.env.PORT) || 3000;
 const distDir = path.resolve(import.meta.dirname, "dist");
@@ -22,6 +23,10 @@ async function start() {
   const host = process.env.HOST || "127.0.0.1";
   assertBindAllowed(host);
   await ensureSeededRuns();
+  // Spec 0007 P3: the in-memory session map is a cache over the core entity
+  // store; hydrate it before serving so a restart loses nothing.
+  const hydrated = await hydrateSessionsFromCore();
+  if (hydrated > 0) console.log(`[agent] hydrated ${hydrated} session(s) from core`);
 
   const app = createBackendApp();
 

@@ -11,6 +11,12 @@ import {
 } from "./openrouter.ts";
 import { executeAgentTool, getAgentToolSpecs, type ToolExecutionContext } from "./toolRegistry.ts";
 import {
+  coreEntityDelete,
+  coreEntityGet,
+  coreEntityList,
+  coreEntityPut,
+} from "./coreClient.ts";
+import {
   buildAutoOpenUiBlockFromTools,
   buildOpenUiPromptAddendum,
   hasOpenUiFence,
@@ -66,6 +72,132 @@ export interface SwarmRunRecord {
 const sessions = new Map<string, SessionRecord>();
 const swarmRuns = new Map<string, SwarmRunRecord>();
 let eventSeq = 1;
+
+// --- session persistence (spec 0007 P3) -----------------------------------
+// The Map above is a cache. Chat sessions, with their goal snapshots, live
+// durably in the core agent entity store (`chat_session` kind); every mutation
+// writes through on a serialized chain so revisions cannot race. A core
+// failure keeps the cache serving (degraded, surfaced) rather than dropping
+// the user's work.
+
+const ENTITY_KIND = "chat_session";
+const sessionRevisions = new Map<string, number>();
+let persistChain: Promise<void> = Promise.resolve();
+let persistenceDegraded = false;
+
+export function isSessionPersistenceDegraded(): boolean {
+  return persistenceDegraded;
+}
+
+function serializableSession(s: SessionRecord): Record<string, unknown> {
+  return {
+    session_id: s.session_id,
+    title: s.title,
+    manualTitle: s.manualTitle,
+    created_at: s.created_at,
+    updated_at: s.updated_at,
+    last_attempt_id: s.last_attempt_id,
+    messages: s.messages,
+    goal: s.goal,
+  };
+}
+
+function sessionFromData(entityId: string, data: Record<string, unknown>): SessionRecord {
+  return {
+    session_id: entityId,
+    title: typeof data.title === "string" ? data.title : "New Session",
+    manualTitle: Boolean(data.manualTitle),
+    // A restarted process owns no running turn: a stored "running" is stale.
+    status: "idle",
+    created_at: typeof data.created_at === "string" ? data.created_at : new Date().toISOString(),
+    updated_at: typeof data.updated_at === "string" ? data.updated_at : new Date().toISOString(),
+    last_attempt_id: typeof data.last_attempt_id === "string" ? data.last_attempt_id : undefined,
+    messages: Array.isArray(data.messages) ? (data.messages as SessionRecord["messages"]) : [],
+    goal: (data.goal ?? null) as SessionRecord["goal"],
+    listeners: new Set(),
+    activeAbort: null,
+  };
+}
+
+function adoptCoreCopy(s: SessionRecord, data: Record<string, unknown>, revision: number): void {
+  const fresh = sessionFromData(s.session_id, data);
+  Object.assign(s, fresh, { listeners: s.listeners, activeAbort: s.activeAbort });
+  sessionRevisions.set(s.session_id, revision);
+}
+
+/** Queue a write-through of one session. */
+export function persistSessionById(sid: string): void {
+  const s = sessions.get(sid);
+  if (!s) return;
+  const snapshot = serializableSession(s);
+  persistChain = persistChain
+    .then(async () => {
+      const res = await coreEntityPut(
+        ENTITY_KIND,
+        sid,
+        snapshot,
+        sessionRevisions.get(sid) ?? null,
+      );
+      if (!res) {
+        // No core configured is silent; a configured core that failed is not.
+        if (process.env.CORE_API_URL) persistenceDegraded = true;
+        return;
+      }
+      if (res.ok) {
+        persistenceDegraded = false;
+        sessionRevisions.set(sid, res.revision);
+        return;
+      }
+      console.warn(
+        `[agent] session ${sid} revision conflict (stored ${res.storedRevision}); adopting core copy.`,
+      );
+      const remote = await coreEntityGet(ENTITY_KIND, sid);
+      const current = sessions.get(sid);
+      if (remote && current) adoptCoreCopy(current, remote.data, remote.revision);
+    })
+    .catch(() => {});
+}
+
+/** Queue a delete of one session entity. */
+function deleteSessionEntity(sid: string): void {
+  persistChain = persistChain
+    .then(async () => {
+      await coreEntityDelete(ENTITY_KIND, sid);
+      sessionRevisions.delete(sid);
+    })
+    .catch(() => {});
+}
+
+/**
+ * Load every persisted session into the cache at boot. Core is the authority:
+ * a stored record replaces its in-memory namesake. Returns the row count.
+ */
+export async function hydrateSessionsFromCore(): Promise<number> {
+  const rows = await coreEntityList(ENTITY_KIND);
+  if (!rows) return 0;
+  for (const row of rows) {
+    const existing = sessions.get(row.entity_id);
+    const rec = sessionFromData(row.entity_id, row.data);
+    if (existing) {
+      Object.assign(existing, rec, {
+        listeners: existing.listeners,
+        activeAbort: existing.activeAbort,
+      });
+    } else {
+      sessions.set(row.entity_id, rec);
+    }
+    sessionRevisions.set(row.entity_id, row.revision);
+  }
+  return rows.length;
+}
+
+/** Test hook: drop the cache (and seed) so hydration starts from core alone. */
+export function __resetSessionCacheForTest(): void {
+  sessions.clear();
+  sessionRevisions.clear();
+  persistenceDegraded = false;
+}
+
 
 function emitSse(res: Response, event: string, data: Record<string, unknown>) {
   const id = String(eventSeq++);
@@ -200,6 +332,7 @@ export function createSession(title = "") {
     activeAbort: null,
   };
   sessions.set(sid, rec);
+  persistSessionById(sid);
   return {
     session_id: rec.session_id,
     title: rec.title,
@@ -217,6 +350,7 @@ export function deleteSession(sid: string) {
   const s = sessions.get(sid);
   s?.activeAbort?.abort();
   sessions.delete(sid);
+  deleteSessionEntity(sid);
 }
 
 export function renameSession(sid: string, title: string) {
@@ -225,6 +359,7 @@ export function renameSession(sid: string, title: string) {
   s.title = title;
   s.manualTitle = true;
   s.updated_at = new Date().toISOString();
+  persistSessionById(sid);
   return true;
 }
 
@@ -264,6 +399,7 @@ export async function autoTitleSession(sid: string): Promise<string> {
   } catch {
     s.title = firstUser.slice(0, 42).trim() + (firstUser.length > 42 ? "…" : "");
   }
+  persistSessionById(sid);
   return s.title;
 }
 
@@ -284,6 +420,7 @@ function ensureSession(sid: string): SessionRecord {
       activeAbort: null,
     };
     sessions.set(sid, session);
+    persistSessionById(sid);
   }
   return session;
 }
@@ -327,6 +464,7 @@ export function sendSessionMessage(sid: string, content: string) {
   session.last_attempt_id = attemptId;
   session.status = "running";
   session.updated_at = now;
+  persistSessionById(sid);
 
   void runAgentTurn(session, attemptId, content);
 
@@ -341,6 +479,7 @@ export function cancelSessionRun(sid: string) {
     session.activeAbort = null;
   }
   session.status = "idle";
+  persistSessionById(sid);
   broadcastSession(session, "attempt.cancelled", { attempt_id: session.last_attempt_id ?? "" });
 }
 
@@ -672,6 +811,7 @@ async function runAgentTurn(session: SessionRecord, attemptId: string, userPromp
     session.status = "idle";
     session.activeAbort = null;
     session.updated_at = new Date().toISOString();
+    persistSessionById(session.session_id);
 
     broadcastSession(session, "attempt.completed", {
       attempt_id: attemptId,

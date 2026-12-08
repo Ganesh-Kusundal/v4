@@ -301,9 +301,7 @@ export async function coreWorkspaceGet(
 
 export type CoreWorkspacePutResult =
   | { ok: true; revision: number }
-  | { ok: false; conflict: true; storedRevision: number };
-
-/** PUT a workspace blob with optimistic revision. Null on transport failure. */
+  | { ok: false; conflict: true; storedRevision: number };/** PUT a workspace blob with optimistic revision. Null on transport failure. */
 export async function coreWorkspacePut(
   layoutId: string,
   data: Record<string, unknown>,
@@ -332,6 +330,151 @@ export async function coreWorkspacePut(
     return { ok: true, revision: json.revision };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// --- durable entities (spec 0007 P3) -------------------------------------
+// One revision-checked JSON document per (kind, entity_id) in the core agent
+// store. The BFF keeps these records in memory as a cache; a successful core
+// write is what makes a mutation durable.
+
+export interface CoreEntity {
+  data: Record<string, unknown>;
+  revision: number;
+  updatedAt: string | null;
+}
+
+export type CoreEntityPutResult =
+  | { ok: true; revision: number }
+  | { ok: false; conflict: true; storedRevision: number };
+
+function entityUrl(base: string, kind: string, entityId: string): string {
+  return `${base}/api/agent/entities/${encodeURIComponent(kind)}/${encodeURIComponent(entityId)}`;
+}
+
+/** Read one entity. Null when absent or on transport failure. */
+export async function coreEntityGet(
+  kind: string,
+  entityId: string,
+  timeoutMs = 3000,
+): Promise<CoreEntity | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(entityUrl(base, kind, entityId), {
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json.data !== "object" || json.data === null) return null;
+    return {
+      data: json.data as Record<string, unknown>,
+      revision: typeof json.revision === "number" ? json.revision : 0,
+      updatedAt: typeof json.updated_at === "string" ? json.updated_at : null,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** List one entity kind. Null on transport failure. */
+export async function coreEntityList(
+  kind: string,
+  timeoutMs = 3000,
+): Promise<Array<{ entity_id: string; data: Record<string, unknown>; revision: number }> | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/agent/entities/${encodeURIComponent(kind)}`, {
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as unknown;
+    if (!Array.isArray(json)) return null;
+    return json.flatMap((row) => {
+      const r = row as Record<string, unknown>;
+      if (typeof r.entity_id !== "string" || typeof r.data !== "object" || r.data === null) {
+        return [];
+      }
+      return [
+        {
+          entity_id: r.entity_id,
+          data: r.data as Record<string, unknown>,
+          revision: typeof r.revision === "number" ? r.revision : 0,
+        },
+      ];
+    });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Create (revision null) or CAS-update an entity. Null on transport failure. */
+export async function coreEntityPut(
+  kind: string,
+  entityId: string,
+  data: Record<string, unknown>,
+  revision: number | null,
+  timeoutMs = 3000,
+): Promise<CoreEntityPutResult | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(entityUrl(base, kind, entityId), {
+      method: "PUT",
+      headers: { ...coreHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ data, revision }),
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (res.status === 409) {
+      const detail = (json?.detail ?? {}) as Record<string, unknown>;
+      const stored = typeof detail.stored_revision === "number" ? detail.stored_revision : -1;
+      return { ok: false, conflict: true, storedRevision: stored };
+    }
+    if (!res.ok) return null;
+    if (!json || typeof json.revision !== "number") return null;
+    return { ok: true, revision: json.revision };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Delete one entity. False on transport failure or absent row. */
+export async function coreEntityDelete(
+  kind: string,
+  entityId: string,
+  timeoutMs = 3000,
+): Promise<boolean> {
+  const base = getCoreApiUrl();
+  if (!base) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(entityUrl(base, kind, entityId), {
+      method: "DELETE",
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
   } finally {
     clearTimeout(timer);
   }

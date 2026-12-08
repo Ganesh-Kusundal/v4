@@ -14,6 +14,7 @@ import {
   getSwarmRun,
   listSessions,
   listSwarmRuns,
+  persistSessionById,
   renameSession,
   sendSessionMessage,
 } from "../services/geminiAgent.ts";
@@ -154,6 +155,7 @@ export function createSessionRouter(): Router {
       evidence: [],
       evidence_count: 0,
     };
+    persistSessionById(s.session_id);
     res.json(s.goal);
   });
 
@@ -164,6 +166,7 @@ export function createSessionRouter(): Router {
     if (req.body?.objective) g.objective = req.body.objective;
     if (req.body?.ui_summary) g.ui_summary = req.body.ui_summary;
     g.updated_at = new Date().toISOString();
+    persistSessionById(s.session_id);
     res.json({ goal: g, snapshot: s.goal });
   });
 
@@ -188,6 +191,7 @@ export function createSessionRouter(): Router {
     };
     (s.goal.evidence as Array<unknown>).push(ev);
     s.goal.evidence_count = (s.goal.evidence as Array<unknown>).length;
+    persistSessionById(s.session_id);
     res.json({ evidence: ev, snapshot: s.goal });
   });
 
@@ -198,6 +202,7 @@ export function createSessionRouter(): Router {
     if (req.body?.status) g.status = req.body.status;
     if (req.body?.recap !== undefined) g.recap = req.body.recap;
     g.updated_at = new Date().toISOString();
+    persistSessionById(s.session_id);
     res.json({ goal: g, snapshot: s.goal });
   });
 
