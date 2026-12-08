@@ -183,8 +183,10 @@ test("the day change is one session when history ends a session before the quote
 });
 
 test("a tile with no session-correct baseline reports null, not a flat 0%", async () => {
-  // The series begins in the session the quote prices and the quote carries
-  // neither prev_close nor an open, so nothing honest exists to measure against.
+  // The quote is stamped 2026-11-02, the first bar day of the series, and the
+  // quote carries neither prev_close nor an open, so nothing honest exists to
+  // measure the move against. The stamp day wins (a bar exists on it, AC-1)
+  // and the change reports null — unknown, never a fabricated flat zero.
   stubQuotes({ quoteDay: "2026-11-02", noOpen: true });
   const got = await getIndianSectorHeatmap();
 
@@ -213,4 +215,23 @@ test("a weekend REST quote repeating Friday close snaps as_of back to Friday ins
   assert.equal(got.benchmarks.nifty50.changePct, 0.1);
   const banking = got.sectors.find((s) => s.sector === "Banking");
   assert.equal(banking?.changePct, 0.1);
+});
+
+test("spec 0006 AC-1: a Sunday stamp with a fresh tick still reports the Friday session", async () => {
+  // The quote stamp day (Sunday 2026-12-06) has no bar, so it can never move the
+  // session day (spec 0006 AC-1 / flow F14) even when ltp differs from Friday's
+  // close. The Friday move is priced against Thursday's close; never Sunday 0%.
+  stubQuotes({
+    lastBarDay: "2026-12-04",
+    quoteDay: "2026-12-06",
+    ltp: 1010,
+    open: 1008,
+  });
+  const got = await getIndianSectorHeatmap();
+
+  assert.equal(got.as_of, "2026-12-04");
+  // (1010 - 1008) / 1008
+  assert.equal(got.benchmarks.nifty50.changePct, 0.2);
+  const banking = got.sectors.find((s) => s.sector === "Banking");
+  assert.equal(banking?.changePct, 0.2);
 });

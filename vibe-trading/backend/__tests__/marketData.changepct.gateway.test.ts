@@ -134,13 +134,14 @@ test("a null prev close takes the day change from the previous daily bar", async
   assert.equal(calls.direct, 0);
 });
 
-test("with no earlier bar either, the session open from the quote is the baseline", async () => {
-  // Every bar of the series is stamped after the quote's session, so no bar
-  // closed before it — `ohlc.open` is the only honest baseline left.
+test("spec 0006 AC-1: a quote stamp day with no bar never becomes the session day", async () => {
+  // Every bar of the series is stamped after the quote's session, so the stamp
+  // day (2026-11-11) has no bar and cannot be the session day. The newest bar
+  // day (2026-11-19) prices the move against the bar before it (3956).
   const calls = stub({ quote: quoteBody({ prev_close: null }), historyDays: 8, historyStartDay: 12 });
   const got = await getGatewayQuoteSummary("CHGOPEN", "IN");
-  assert.equal(got.as_of, "2026-11-11");
-  assert.equal(got.change_1d_pct, 2.26); // (4100.5 - 4010) / 4010
+  assert.equal(got.as_of, "2026-11-19");
+  assert.equal(got.change_1d_pct, 3.65); // (4100.5 - 3956) / 3956
   assert.equal(calls.direct, 0);
 });
 
@@ -218,4 +219,36 @@ test("the screener benchmarks take their day change from the session-aware summa
   assert.equal(got.benchmarks.nifty50.last, 3959);
   assert.equal(got.benchmarks.nifty50.changePct, 0.03); // (3959 - 3958) / 3958
   assert.equal(got.benchmarks.sensex.changePct, 0.03);
+});
+
+test("spec 0006 AC-1: a Sunday quote stamp never moves the quote-summary session day", async () => {
+  // Series ends Friday 2026-12-04; the quote is stamped Sunday 2026-12-06 with
+  // prev_close null and a fresh ltp. The session day must stay Friday and the
+  // move must be the Friday move against Thursday, never a Sunday flat zero.
+  // historyBars stamps each bar at 18:30 UTC (= IST session midnight next day),
+  // so 9 bars starting day 26 land 2026-11-27 .. 2026-12-05 only if the 18:30Z
+  // stamp reads as the next IST date; instead build an explicit Friday series.
+  // Five bars so the gateway series loader adopts the fixture (>= 5 bars).
+  // Stamps are IST session midnights: 18:30 UTC reads as the next IST date.
+  const fridaySeries = {
+    instrument: "NSE:CHGSUN",
+    timeframe: "1d",
+    source: "gateway",
+    bars: [
+      { t: Date.UTC(2026, 10, 29, 18, 30), o: 3950, h: 3970, l: 3940, c: 3960, v: 1_000_000 }, // Mon 2026-11-30 IST
+      { t: Date.UTC(2026, 10, 30, 18, 30), o: 3970, h: 3990, l: 3960, c: 3980, v: 1_000_000 }, // Tue 2026-12-01 IST
+      { t: Date.UTC(2026, 11, 1, 18, 30), o: 3980, h: 4000, l: 3970, c: 3990, v: 1_000_000 }, // Wed 2026-12-02 IST
+      { t: Date.UTC(2026, 11, 2, 18, 30), o: 3990, h: 4010, l: 3980, c: 4000, v: 1_000_000 }, // Thu 2026-12-03 IST
+      { t: Date.UTC(2026, 11, 3, 18, 30), o: 4005, h: 4030, l: 3995, c: 4020, v: 1_000_000 }, // Fri 2026-12-04 IST
+    ],
+    coverage: { from: "x", to: "y", requested: 5, returned: 5, complete: true },
+  };
+  const sundayTs = Date.UTC(2026, 11, 6, 4, 0, 0); // Sunday 09:30 IST
+  stub({
+    quote: quoteBody({ instrument: "NSE:CHGSUN", ltp: 4020, prev_close: null, ts: sundayTs, ohlc: { open: 4020, high: 4020, low: 4020, close: 4020 } }),
+    history: fridaySeries,
+  });
+  const got = await getGatewayQuoteSummary("CHGSUN", "IN");
+  assert.equal(got.as_of, "2026-12-04");
+  assert.equal(got.change_1d_pct, 0.5); // (4020 - 4000) / 4000
 });

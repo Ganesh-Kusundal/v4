@@ -313,12 +313,38 @@ function isWeekendDateIso(isoDate: string): boolean {
 }
 
 /**
+ * Spec 0006 AC-1 session-day rule, exported for both pricing sites and tests:
+ * the newest bar date wins; a quote stamp day is used only when a bar exists
+ * on that exact date. A stamp on a day with no bar (weekend, holiday, or a
+ * series that lagged the live session) never moves the session day, the
+ * baseline choice, or `as_of`.
+ *
+ * The live-lag weekday case is the one deliberate exception handled inside
+ * `resolveQuoteSessionDay` below: when the series ends the session before a
+ * weekday quote, that quote is genuinely pricing a newer session whose
+ * partial bar has not landed yet, and the last bar becomes its baseline via
+ * `prevSessionClose`. Weekend stamps never take that path.
+ */
+export function sessionDayFromBars(bars: OhlcvBar[], quoteTs?: number): string | null {
+  const lastBar = bars[bars.length - 1];
+  const barDay = lastBar ? barSessionDay(lastBar.time) : null;
+  if (typeof quoteTs !== "number" || quoteTs <= 0) return barDay;
+  const stampDay = barSessionDay(quoteTs);
+  if (!stampDay) return barDay;
+  return bars.some((b) => b.time === stampDay) ? stampDay : barDay;
+}
+
+/**
  * Resolve the true market session YYYY-MM-DD a gateway quote belongs to.
  * Brokers like Upstox stamp REST quotes with the current wall-clock timestamp on
  * weekends/holidays while leaving `prev_close: null` and repeating the last closed
  * daily candle. If `quote.ts` falls on a weekend (or repeats `lastBar` with no
  * `prev_close`), snap `sessionDay` to `lastBar.time` so `prevSessionClose` does
  * not compare Friday's close against itself and report a bogus 0.00% move.
+ * Otherwise the AC-1 rule in `sessionDayFromBars` decides, with one live-lag
+ * exception: a weekday stamp newer than every bar prices that newer session
+ * (its partial daily bar has not landed in the series yet) and the newest bar
+ * closes as its baseline.
  */
 function resolveQuoteSessionDay(
   quote: GatewayQuotePayload | null | undefined,
@@ -327,11 +353,11 @@ function resolveQuoteSessionDay(
   const lastBar = bars[bars.length - 1];
   const ts = quote?.ts;
   if (typeof ts !== "number" || ts <= 0) {
-    return lastBar ? barSessionDay(lastBar.time) : null;
+    return sessionDayFromBars(bars);
   }
   const quoteDay = barSessionDay(ts);
   if (!quoteDay) {
-    return lastBar ? barSessionDay(lastBar.time) : null;
+    return sessionDayFromBars(bars);
   }
   if (lastBar && quoteDay > lastBar.time) {
     const ltp = quote?.ltp;
@@ -344,10 +370,17 @@ function resolveQuoteSessionDay(
       !Number.isFinite(quote.ohlc.open) ||
       Math.abs(quote.ohlc.open - lastBar.open) <= Math.max(0.05, lastBar.open * 0.0002);
     if (isWeekendDateIso(quoteDay) || (quote?.prev_close == null && closeMatch && openMatch)) {
-      return barSessionDay(lastBar.time);
+      return sessionDayFromBars(bars);
     }
+    // Live-lag weekday: the quote prices a session with no bar yet. Keep the
+    // stamp day only on weekdays; a non-trading stamp day falls back to bars.
+    if (!isWeekendDateIso(quoteDay)) return quoteDay;
+    return sessionDayFromBars(bars);
   }
-  return quoteDay;
+  // Stamp day is not newer than every bar. AC-1 decides: the stamp day wins
+  // only when a bar exists on that exact date; otherwise the newest bar day
+  // stands (a stale stamp from before the series can never date the quote).
+  return sessionDayFromBars(bars, ts);
 }
 
 function gatewayBarsToOhlcv(bars: GatewayBar[]): OhlcvBar[] {

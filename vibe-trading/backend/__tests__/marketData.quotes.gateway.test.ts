@@ -96,8 +96,9 @@ test("quote summary overlays gateway LTP and tags source=gateway when the gatewa
   assert.deepEqual(calls.quotes, ["NSE:XYZCO"]);
   assert.equal(got.source, "gateway");
   assert.equal(got.last, 4100.5);
-  // the UI prints this verbatim, so the broker ts lands in the series' date shape
-  assert.equal(got.as_of, "2025-11-25");
+  // Spec 0006 AC-1: the quote stamp (2025-11-25) has no bar in the 2026 series,
+  // so the newest bar session (2026-11-10) dates the card, not the stale stamp.
+  assert.equal(got.as_of, "2026-11-10");
   // sparkline and volatility stay series-derived
   assert.ok(got.sparkline.length > 0);
   assert.equal(typeof got.ann_vol_pct, "number");
@@ -176,7 +177,8 @@ test("a seconds-epoch feed stamp dates the same session as its ms form", async (
   }) as typeof fetch;
   const got = await getGatewayQuoteSummary("SECONDCO", "IN");
   assert.equal(got.source, "gateway");
-  assert.equal(got.as_of, "2025-11-25");
+  // Same AC-1 fallback as the ms form: bar-less stamp day yields newest bar day.
+  assert.equal(got.as_of, "2026-11-10");
 });
 
 test("an index summary reads its IDX: id for the series and the quote", async () => {
