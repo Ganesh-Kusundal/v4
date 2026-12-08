@@ -1,7 +1,7 @@
 # 0007. Vibe Trading full app blueprint from backend infra to frontend
 
 **Date**: 2026-12-06
-**Status**: Proposed (P1 lake door implemented 2026-12-08; P2 to P6 open)
+**Status**: Proposed (P1 lake door and P2 quant relocation implemented 2026-12-08; P3 to P6 open)
 
 ## Summary
 
