@@ -2,8 +2,10 @@ import {
   applyProviderApiKeyOverrides,
   channelState,
   customProviders,
+  applyLlmUsageData,
   dataSourceSettingsState,
   getProviderApiKeyOverrides,
+  llmUsageState,
   llmSettingsState,
 } from "./state.ts";
 import { entityPersistence } from "./entityPersistence.ts";
@@ -80,6 +82,7 @@ function applyChannelsData(data: Record<string, unknown>): void {
 }
 
 const APPLIERS: Record<string, (data: Record<string, unknown>) => void> = {
+  usage: applyLlmUsageData,
   llm: applyLlmData,
   provider_keys: applyProviderKeysData,
   custom_providers: applyCustomProvidersData,
@@ -148,6 +151,17 @@ export function persistChannelSettings(): void {
     KIND,
     "channels",
     { channels: channelState.channels },
+    (_kind, id, remote) => {
+      if (remote) adoptSettings(id, remote.data);
+    },
+  );
+}
+
+export function persistUsageCounters(): void {
+  entityPersistence.enqueuePut(
+    KIND,
+    "usage",
+    { ...llmUsageState },
     (_kind, id, remote) => {
       if (remote) adoptSettings(id, remote.data);
     },

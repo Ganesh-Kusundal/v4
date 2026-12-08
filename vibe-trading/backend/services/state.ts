@@ -600,6 +600,34 @@ export const llmSettingsState = {
   ],
 };
 
+export const llmUsageState = {
+  turns: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  updated_at: null as string | null,
+};
+
+export function recordLlmTurn(): void {
+  llmUsageState.turns += 1;
+  llmUsageState.updated_at = new Date().toISOString();
+}
+
+export function recordLlmUsage(inputTokens: number, outputTokens: number): void {
+  if (Number.isFinite(inputTokens) && inputTokens > 0) llmUsageState.input_tokens += inputTokens;
+  if (Number.isFinite(outputTokens) && outputTokens > 0) llmUsageState.output_tokens += outputTokens;
+  llmUsageState.updated_at = new Date().toISOString();
+}
+
+export function applyLlmUsageData(data: Record<string, unknown>): void {
+  for (const field of ["turns", "input_tokens", "output_tokens"] as const) {
+    const value = data[field];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      llmUsageState[field] = value;
+    }
+  }
+  if (typeof data.updated_at === "string") llmUsageState.updated_at = data.updated_at;
+}
+
 export function getLlmSettingsSnapshot() {
   const active =
     llmSettingsState.providers.find((p) => p.name === llmSettingsState.provider) ??

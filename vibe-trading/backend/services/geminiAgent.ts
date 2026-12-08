@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import type { Response } from "express";
 import { GoogleGenAI } from "@google/genai";
-import { SWARM_PRESETS, getProviderApiKey, llmSettingsState } from "./state.ts";
+import { SWARM_PRESETS, getProviderApiKey, llmSettingsState, recordLlmTurn, recordLlmUsage } from "./state.ts";
+import { persistUsageCounters } from "./settingsPersistence.ts";
 import {
   OPENROUTER_DEFAULT_MODEL,
   callOpenRouterCompletion,
@@ -467,6 +468,8 @@ export function sendSessionMessage(sid: string, content: string) {
   session.last_attempt_id = attemptId;
   session.status = "running";
   session.updated_at = now;
+  recordLlmTurn();
+  persistUsageCounters();
   persistSessionById(sid);
 
   void runAgentTurn(session, attemptId, content);
@@ -482,6 +485,7 @@ export function cancelSessionRun(sid: string) {
     session.activeAbort = null;
   }
   session.status = "idle";
+  persistUsageCounters();
   persistSessionById(sid);
   broadcastSession(session, "attempt.cancelled", { attempt_id: session.last_attempt_id ?? "" });
 }
@@ -549,6 +553,7 @@ export async function runOpenRouterOrchestrator(opts: {
     totalInputTokens += res.inputTokens;
     totalOutputTokens += res.outputTokens;
     if (res.inputTokens > 0 || res.outputTokens > 0) {
+      recordLlmUsage(res.inputTokens, res.outputTokens);
       opts.onEvent?.("llm_usage", {
         iter: step,
         input_tokens: res.inputTokens,
@@ -657,6 +662,7 @@ export async function runOpenRouterOrchestrator(opts: {
     totalInputTokens += finalRes.inputTokens;
     totalOutputTokens += finalRes.outputTokens;
     if (finalRes.inputTokens > 0 || finalRes.outputTokens > 0) {
+      recordLlmUsage(finalRes.inputTokens, finalRes.outputTokens);
       opts.onEvent?.("llm_usage", {
         iter: maxSteps + 1,
         input_tokens: finalRes.inputTokens,
@@ -768,6 +774,7 @@ async function runAgentTurn(session: SessionRecord, attemptId: string, userPromp
         if (chunk.usageMetadata) {
           inputTokens = chunk.usageMetadata.promptTokenCount ?? inputTokens;
           outputTokens = chunk.usageMetadata.candidatesTokenCount ?? outputTokens;
+          recordLlmUsage(inputTokens, outputTokens);
         }
       }
       if (inputTokens > 0 || outputTokens > 0) {
@@ -814,6 +821,7 @@ async function runAgentTurn(session: SessionRecord, attemptId: string, userPromp
     session.status = "idle";
     session.activeAbort = null;
     session.updated_at = new Date().toISOString();
+    persistUsageCounters();
     persistSessionById(session.session_id);
 
     broadcastSession(session, "attempt.completed", {
@@ -832,6 +840,7 @@ async function runAgentTurn(session: SessionRecord, attemptId: string, userPromp
     if (abort.signal.aborted) return;
     session.status = "idle";
     session.activeAbort = null;
+    persistUsageCounters();
     const message = err instanceof Error ? err.message : String(err);
     broadcastSession(session, "attempt.failed", {
       attempt_id: attemptId,
