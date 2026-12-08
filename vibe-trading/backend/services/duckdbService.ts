@@ -3,10 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { registerScreenerBacktestRun } from "./backtestData.ts";
-import { coreLakeQuery } from "./coreClient.ts";
+import { coreLakeBreadth, coreLakeQuery } from "./coreClient.ts";
 import type { OhlcvBar } from "./marketData.ts";
 
 const execFileAsync = promisify(execFile);
+
+/** LAKE_BRIDGE_FALLBACK=0|off|false disables bridge fallback after a core transport failure. */
+export function lakeBridgeFallbackEnabled(): boolean {
+  return !/^(0|off|false)$/i.test((process.env.LAKE_BRIDGE_FALLBACK ?? "").trim());
+}
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const BRIDGE_SCRIPT = path.join(REPO_ROOT, "scripts", "duckdb_bridge.py");
@@ -246,7 +251,29 @@ export async function getMarketBreadth(
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
   const runner = deps.runner ?? runDuckDbBridge;
-  const result = await runner("market_breadth", params as Record<string, unknown>, 60_000);
+  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
+  let result: Record<string, unknown>;
+  let via: "core" | "bridge" | "none";
+  if (process.env.CORE_API_URL?.trim()) {
+    const viaCore = await coreLakeBreadth(params).catch(() => null);
+    if (viaCore) {
+      result = viaCore;
+      via = "core";
+    } else if (!bridgeFallbackEnabled) {
+      result = {
+        ok: false,
+        error: "lake_unavailable",
+        detail: "core lake breadth unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
+      };
+      via = "none";
+    } else {
+      result = await runner("market_breadth", params as Record<string, unknown>, 60_000);
+      via = "bridge";
+    }
+  } else {
+    result = await runner("market_breadth", params as Record<string, unknown>, 60_000);
+    via = "bridge";
+  }
   const hasGap = Boolean(result.has_gap);
   const syncInfo = maybeTriggerAutoGapSync(
     hasGap,
@@ -255,6 +282,7 @@ export async function getMarketBreadth(
   );
   return {
     ...result,
+    via,
     auto_gap_sync_triggered: syncInfo.triggered,
     gap_sync_status: syncInfo.state,
   };
@@ -274,9 +302,7 @@ export async function queryDatalakeSql(
   // additive `via` marker ("core" | "bridge" | "none") for observability;
   // existing fields are untouched. A core in-band guardrail refusal
   // (ok:false) passes through as-is and never re-runs on the bridge.
-  const bridgeFallbackEnabled = !/^(0|off|false)$/i.test(
-    (process.env.LAKE_BRIDGE_FALLBACK ?? "").trim(),
-  );
+  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
   if (process.env.CORE_API_URL?.trim()) {
     const viaCore = await coreLakeQuery(params.sql, params.limit ?? 100).catch(() => null);
     if (viaCore) return { ...viaCore, via: "core" };

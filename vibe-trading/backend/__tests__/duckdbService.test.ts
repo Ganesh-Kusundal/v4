@@ -6,6 +6,7 @@ import {
   backtestIntradayScreener,
   getAutoSyncStatus,
   getDatalakeCandles,
+  getMarketBreadth,
   maybeTriggerAutoGapSync,
   queryDatalakeSql,
   resetAutoSyncStateForTests,
@@ -338,5 +339,114 @@ test("queryDatalakeSql passes core guardrail refusal through as via=core without
     else process.env.CORE_API_URL = savedCoreUrl;
     if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
     else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
+});
+
+// P1 slice 2: market breadth switches to core behind the same fallback flag.
+// Auto-sync on has_gap must keep working on both transports, so bridge
+// results with has_gap true need the gap_sync runner to settle.
+const breadthBridgeResult = {
+  ok: true,
+  source: "datalake",
+  dma: 20,
+  universe_count: 501,
+  data_max_date: "2026-12-04",
+  latest_breadth_date: "2026-12-04",
+  expected_last_closed_date: "2026-12-04",
+  has_gap: false,
+  rows: [{ date: "2026-12-04", advances: 300, declines: 180, pct_above_dma: 55.5 }],
+};
+
+test("getMarketBreadth core success carries via=core and never spawns the bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    const seen = mockCoreFetch(() => coreOkResponse(breadthBridgeResult));
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await getMarketBreadth({ dma: 20, days: 1 }, { runner });
+    assert.equal(result.via, "core");
+    assert.equal(result.ok, true);
+    assert.equal((result.rows as unknown[]).length, 1);
+    assert.equal(result.auto_gap_sync_triggered, false);
+    assert.ok(result.gap_sync_status);
+    assert.equal(bridgeCalls, 0);
+    assert.ok(seen[0].includes("/api/lake/breadth"));
+    assert.equal(seen.length, 1);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("getMarketBreadth core failure with fallback on (default) uses bridge and carries via=bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    const commands: string[] = [];
+    const runner: BridgeRunner = async (command) => {
+      commands.push(command);
+      assert.equal(command, "market_breadth");
+      return { ...breadthBridgeResult };
+    };
+    const result = await getMarketBreadth({ dma: 20, days: 1 }, { runner });
+    assert.equal(result.via, "bridge");
+    assert.equal(result.ok, true);
+    assert.deepEqual(commands, ["market_breadth"]);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("getMarketBreadth core failure with LAKE_BRIDGE_FALLBACK=0 returns unavailable and never spawns the bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    process.env.LAKE_BRIDGE_FALLBACK = "0";
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await getMarketBreadth({ dma: 20, days: 1 }, { runner });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(result.via, "none");
+    assert.equal(result.auto_gap_sync_triggered, false);
+    assert.ok(result.gap_sync_status);
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
   }
 });

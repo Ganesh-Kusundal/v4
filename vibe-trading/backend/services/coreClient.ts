@@ -365,6 +365,33 @@ export async function coreLakeQuery(
   }
 }
 
+/** Market breadth via core `POST /api/lake/breadth`. Null on transport failure. */
+export async function coreLakeBreadth(
+  params: { dma?: number; days?: number } = {},
+  timeoutMs = 60_000,
+): Promise<Record<string, unknown> | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/lake/breadth`, {
+      method: "POST",
+      headers: { ...coreHeaders(), "content-type": "application/json" },
+      body: JSON.stringify(params),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !("ok" in json)) return null;
+    return json;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface CoreRestrictions {
   symbol: string;
   exchange: string;
