@@ -533,6 +533,62 @@ export async function coreLakeCandles(
   }
 }
 
+export async function coreLakeGapSync(
+  params: {
+    symbols?: string[];
+    lookback_days?: number;
+    budget_seconds?: number;
+    dry_run?: boolean;
+    wait?: boolean;
+  } = {},
+  timeoutMs = 300_000,
+): Promise<Record<string, unknown> | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/lake/gap-sync`, {
+      method: "POST",
+      headers: { ...coreHeaders(), "content-type": "application/json" },
+      body: JSON.stringify(params),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !("ok" in json) && !("started" in json)) return null;
+    return json;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function coreLakeGapSyncStatus(
+  timeoutMs = 30_000,
+): Promise<Record<string, unknown> | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/lake/gap-sync/status`, {
+      method: "GET",
+      headers: { ...coreHeaders() },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !json.gap_sync_status) return null;
+    return json;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface CoreRestrictions {
   symbol: string;
   exchange: string;

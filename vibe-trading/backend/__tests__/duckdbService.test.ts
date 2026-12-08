@@ -978,3 +978,101 @@ test("getDatalakeCandles core failure with LAKE_BRIDGE_FALLBACK=0 returns unavai
     else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
   }
 });
+
+test("syncDatalakeGaps core success returns report and never spawns the bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    const seen = mockCoreFetch(() =>
+      coreOkResponse({ ok: true, converged: true, written: 42, gap_sync_status: { status: "completed" } }),
+    );
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await syncDatalakeGaps(
+      { symbols: ["TCS"], lookback_days: 7, wait: true },
+      { runner },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.written, 42);
+    assert.equal(bridgeCalls, 0);
+    assert.ok(seen.some((url) => url.includes("/api/lake/gap-sync")));
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("syncDatalakeGaps core failure with LAKE_BRIDGE_FALLBACK=0 returns lake_unavailable without spawn", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    process.env.LAKE_BRIDGE_FALLBACK = "0";
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await syncDatalakeGaps(
+      { symbols: ["TCS"], lookback_days: 7, wait: true },
+      { runner },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("syncDatalakeGaps core failure with fallback enabled spawns the bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async (command) => {
+      bridgeCalls += 1;
+      assert.equal(command, "gap_sync");
+      return { ok: true, converged: true, written: 7 };
+    };
+    const result = await syncDatalakeGaps(
+      { symbols: ["TCS"], lookback_days: 7, wait: true },
+      { runner },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.written, 7);
+    assert.equal(bridgeCalls, 1);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});

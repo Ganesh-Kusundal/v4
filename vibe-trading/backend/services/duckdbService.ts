@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { registerScreenerBacktestRun } from "./backtestData.ts";
-import { coreLakeBacktestIntradayScreener, coreLakeBreadth, coreLakeCandles, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery, coreLakeRunIntradayScreener } from "./coreClient.ts";
+import { coreLakeBacktestIntradayScreener, coreLakeBreadth, coreLakeCandles, coreLakeGapSync, coreLakeGapSyncStatus, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery, coreLakeRunIntradayScreener } from "./coreClient.ts";
 import type { OhlcvBar } from "./marketData.ts";
 
 const execFileAsync = promisify(execFile);
@@ -49,6 +49,44 @@ function resolvePythonBin(): string {
   if (configured) return configured;
   if (fs.existsSync(VENV_PYTHON)) return VENV_PYTHON;
   return "python3";
+}
+
+const CORE_GAP_SYNC_POLL_MS = 5_000;
+const CORE_GAP_SYNC_MAX_WAIT_MS = 1_260_000;
+
+async function runGapSyncViaCore(
+  payload: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<Record<string, unknown> | null> {
+  const started = await coreLakeGapSync({ ...payload, wait: false }, 30_000);
+  if (!started) return null;
+  if (started.started === false && started.already_running === true) {
+    // Another caller already owns the job; mirror its eventual report.
+  } else if (started.started !== true && started.already_running !== true) {
+    return null;
+  }
+  const deadline = Date.now() + timeoutMs;
+  let lastStatus: Record<string, unknown> | null = null;
+  while (Date.now() < deadline) {
+    const statusResp = await coreLakeGapSyncStatus();
+    if (statusResp) {
+      const status = statusResp.gap_sync_status as Record<string, unknown>;
+      lastStatus = status;
+      if (status.status === "completed" || status.status === "failed") {
+        const report = status.last_report as Record<string, unknown> | null;
+        if (report) return report;
+        return {
+          ok: status.status === "completed",
+          error: typeof status.last_error === "string" ? status.last_error : "gap_sync_failed",
+        };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, CORE_GAP_SYNC_POLL_MS));
+  }
+  if (lastStatus && lastStatus.status === "running") {
+    return { ok: true, converged: false, detail: "core gap sync still running" };
+  }
+  return null;
 }
 
 export async function runDuckDbBridge(
@@ -122,7 +160,15 @@ function launchBackgroundGapSync(
   };
   if (opts.symbols?.length) payload.symbols = opts.symbols;
 
-  void runner("gap_sync", payload, 1_260_000)
+  const runViaBridge = async (): Promise<Record<string, unknown>> => {
+    if (process.env.CORE_API_URL?.trim() && lakeBridgeFallbackEnabled()) {
+      const viaCore = await runGapSyncViaCore(payload, CORE_GAP_SYNC_MAX_WAIT_MS).catch(() => null);
+      if (viaCore) return viaCore;
+    }
+    return runner("gap_sync", payload, 1_260_000);
+  };
+
+  void runViaBridge()
     .then((report) => {
       autoSyncState.finished_at = new Date().toISOString();
       // If a partial catch-up run did not converge yet, allow retry after 60s
@@ -378,16 +424,40 @@ export async function syncDatalakeGaps(
         gap_sync_status: getAutoSyncStatus(),
       };
     }
-    const report = await runner(
-      "gap_sync",
-      {
-        symbols: params.symbols,
-        lookback_days: params.lookback_days ?? 45,
-        budget_seconds: params.budget_seconds ?? 180,
-        dry_run: Boolean(params.dry_run),
-      },
-      240_000,
-    );
+    const syncPayload: Record<string, unknown> = {
+      symbols: params.symbols,
+      lookback_days: params.lookback_days ?? 45,
+      budget_seconds: params.budget_seconds ?? 180,
+      dry_run: Boolean(params.dry_run),
+      wait: true,
+    };
+    let report: Record<string, unknown> | null = null;
+    if (process.env.CORE_API_URL?.trim() && lakeBridgeFallbackEnabled()) {
+      report = await coreLakeGapSync(syncPayload, 240_000).catch(() => null);
+    }
+    if (!report) {
+      if (
+        process.env.CORE_API_URL?.trim() &&
+        !lakeBridgeFallbackEnabled()
+      ) {
+        report = {
+          ok: false,
+          error: "lake_unavailable",
+          detail: "core lake gap sync unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
+        };
+      } else {
+        report = await runner(
+          "gap_sync",
+          {
+            symbols: params.symbols,
+            lookback_days: params.lookback_days ?? 45,
+            budget_seconds: params.budget_seconds ?? 180,
+            dry_run: Boolean(params.dry_run),
+          },
+          240_000,
+        );
+      }
+    }
     if (!params.dry_run) {
       autoSyncState.finished_at = new Date().toISOString();
       // Only full-universe syncs start the auto-sync cooldown so a targeted
