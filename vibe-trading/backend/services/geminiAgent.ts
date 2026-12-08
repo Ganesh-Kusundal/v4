@@ -179,6 +179,7 @@ export async function hydrateSessionsFromCore(): Promise<number> {
 /** Test hook: drop the cache (and seed) so hydration starts from core alone. */
 export function __resetSessionCacheForTest(): void {
   sessions.clear();
+  swarmRuns.clear();
   entityPersistence.resetForTest();
   eventSeq = 1;
 }
@@ -886,6 +887,7 @@ export function createSwarmRun(presetName: string, userVars: Record<string, stri
     listeners: new Set(),
   };
   swarmRuns.set(id, rec);
+  persistSwarmRun(rec);
   void executeSwarmRun(rec, preset.title);
   return { id: rec.id, status: rec.status };
 }
@@ -893,6 +895,91 @@ export function createSwarmRun(presetName: string, userVars: Record<string, stri
 function broadcastSwarm(run: SwarmRunRecord, event: string, data: Record<string, unknown>) {
   run.events.push({ type: event, data });
   for (const res of run.listeners) emitSse(res, event, data);
+}
+
+// --- swarm persistence (spec 0007 P3) -------------------------------------
+const SWARM_ENTITY_KIND = "swarm_run";
+
+function serializableSwarmRun(run: SwarmRunRecord): Record<string, unknown> {
+  return {
+    id: run.id,
+    preset_name: run.preset_name,
+    user_vars: run.user_vars,
+    status: run.status,
+    created_at: run.created_at,
+    tasks: run.tasks,
+    events: run.events,
+  };
+}
+
+function swarmFromData(entityId: string, data: Record<string, unknown>): SwarmRunRecord {
+  const rawStatus = typeof data.status === "string" ? data.status : "failed";
+  return {
+    id: entityId,
+    preset_name: typeof data.preset_name === "string" ? data.preset_name : "",
+    user_vars: (data.user_vars && typeof data.user_vars === "object" ? data.user_vars : {}) as Record<
+      string,
+      string
+    >,
+    // A restarted process owns no running execution: stored "running" died
+    // with the old process and is resumable as failed.
+    status: (rawStatus === "running" ? "failed" : rawStatus) as SwarmRunRecord["status"],
+    created_at: typeof data.created_at === "string" ? data.created_at : new Date().toISOString(),
+    tasks: Array.isArray(data.tasks) ? (data.tasks as SwarmRunRecord["tasks"]) : [],
+    events: Array.isArray(data.events) ? (data.events as SwarmRunRecord["events"]) : [],
+    listeners: new Set(),
+  };
+}
+
+function adoptSwarmCopy(run: SwarmRunRecord, data: Record<string, unknown>): void {
+  const fresh = swarmFromData(run.id, data);
+  Object.assign(run, fresh, { listeners: run.listeners });
+}
+
+export function persistSwarmRun(run: SwarmRunRecord): void {
+  entityPersistence.enqueuePut(SWARM_ENTITY_KIND, run.id, serializableSwarmRun(run), (_kind, id, remote) => {
+    const current = swarmRuns.get(id);
+    if (remote && current) adoptSwarmCopy(current, remote.data);
+  });
+}
+
+/** Load persisted swarm runs into the cache. Returns the row count. */
+export async function hydrateSwarmRunsFromCore(): Promise<number> {
+  const rows = await entityPersistence.hydrate(SWARM_ENTITY_KIND);
+  if (!rows) return 0;
+  for (const row of rows) {
+    const existing = swarmRuns.get(row.entity_id);
+    const rec = swarmFromData(row.entity_id, row.data);
+    if (existing) {
+      Object.assign(existing, rec, { listeners: existing.listeners });
+    } else {
+      swarmRuns.set(row.entity_id, rec);
+    }
+    if (rec.status === "failed" && row.data.status === "running") {
+      persistSwarmRun(rec);
+    }
+  }
+  return rows.length;
+}
+
+/**
+ * Resume a finished/interrupted run in place: completed tasks keep their
+ * output, everything else resets to pending and re-executes.
+ */
+export function resumeSwarmRun(id: string) {
+  const run = swarmRuns.get(id);
+  if (!run || run.status === "running") return null;
+  for (const task of run.tasks) {
+    if (task.status !== "completed") {
+      task.status = "pending";
+      task.output = "";
+    }
+  }
+  run.status = "running";
+  persistSwarmRun(run);
+  const preset = SWARM_PRESETS.find((p) => p.name === run.preset_name);
+  void executeSwarmRun(run, preset?.title ?? run.preset_name);
+  return { id: run.id, status: run.status };
 }
 
 async function runOpenRouterSwarmTask(opts: {
@@ -980,8 +1067,14 @@ async function executeSwarmRun(run: SwarmRunRecord, title: string) {
 
     for (const task of run.tasks) {
       if (run.status === "cancelled") return;
+      if (task.status === "completed") {
+        priorNotes += `\n### ${task.agent}\n${task.output}\n`;
+        continue;
+      }
       task.status = "running";
+      task.output = "";
       emit("task_started", { task_id: task.id, agent: task.agent, role: task.role });
+      persistSwarmRun(run);
 
       const swarmPrompt = `Swarm Workflow: ${title}\nInputs: ${varsStr}\nYour role: ${task.agent} (${task.role}).\n${priorNotes ? `Previous team notes:\n${priorNotes}\n` : ""}Query relevant tools for live data and write a crisp, high-signal 150-word quantitative brief for your section.`;
       if (useOpenRouter) {
@@ -1003,16 +1096,19 @@ async function executeSwarmRun(run: SwarmRunRecord, title: string) {
       task.status = "completed";
       priorNotes += `\n### ${task.agent}\n${task.output}\n`;
       emit("task_completed", { task_id: task.id, agent: task.agent, output: task.output });
+      persistSwarmRun(run);
     }
 
     run.status = "completed";
     emit("run_completed", { status: "completed", tasks: run.tasks });
     broadcastSwarm(run, "done", { status: "completed" });
+    persistSwarmRun(run);
   } catch (err) {
     run.status = "failed";
     const message = err instanceof Error ? err.message : String(err);
     emit("run_failed", { status: "failed", error: message });
     broadcastSwarm(run, "done", { status: "failed", error: message });
+    persistSwarmRun(run);
   } finally {
     for (const res of run.listeners) res.end();
     run.listeners.clear();
@@ -1045,6 +1141,7 @@ export function cancelSwarmRun(id: string) {
   if (run && run.status === "running") {
     run.status = "cancelled";
     broadcastSwarm(run, "done", { status: "cancelled" });
+    persistSwarmRun(run);
     for (const res of run.listeners) res.end();
     run.listeners.clear();
   }

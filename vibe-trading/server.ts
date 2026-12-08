@@ -8,7 +8,7 @@ import { createBackendApp } from "./backend/app.ts";
 import { assertBindAllowed } from "./backend/services/config.ts";
 import { ensureSeededRuns } from "./backend/services/backtestData.ts";
 import { attachWsTickRelay } from "./backend/services/wsTickRelay.ts";
-import { hydrateSessionsFromCore } from "./backend/services/geminiAgent.ts";
+import { hydrateSessionsFromCore, hydrateSwarmRunsFromCore } from "./backend/services/geminiAgent.ts";
 import { hydrateSettingsFromCore } from "./backend/services/settingsPersistence.ts";
 import { hydrateResearchFromCore } from "./backend/services/researchPersistence.ts";
 
@@ -33,6 +33,8 @@ async function start() {
   if (hydratedSettings > 0) console.log(`[settings] hydrated ${hydratedSettings} famil(ies) from core`);
   const hydratedResearch = await hydrateResearchFromCore();
   if (hydratedResearch > 0) console.log(`[research] hydrated ${hydratedResearch} record(s) from core`);
+  const hydratedSwarm = await hydrateSwarmRunsFromCore();
+  if (hydratedSwarm > 0) console.log(`[swarm] hydrated ${hydratedSwarm} run(s) from core`);
 
   const app = createBackendApp();
 

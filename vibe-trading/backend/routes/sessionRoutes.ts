@@ -16,6 +16,7 @@ import {
   listSwarmRuns,
   persistSessionById,
   renameSession,
+  resumeSwarmRun,
   sendSessionMessage,
 } from "../services/geminiAgent.ts";
 import { SWARM_PRESETS } from "../services/state.ts";
@@ -242,6 +243,15 @@ export function createSessionRouter(): Router {
   });
 
   router.post("/swarm/runs/:id/retry", (req, res) => {
+    const wantResume = req.query.resume === "true" || req.body?.resume === true;
+    if (wantResume) {
+      const resumed = resumeSwarmRun(req.params.id);
+      if (resumed) {
+        const current = getSwarmRun(req.params.id);
+        res.json({ ...resumed, preset_name: current?.preset_name ?? SWARM_PRESETS[0].name });
+        return;
+      }
+    }
     const old = getSwarmRun(req.params.id);
     const created = createSwarmRun(
       old?.preset_name ?? SWARM_PRESETS[0].name,
