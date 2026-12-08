@@ -191,6 +191,204 @@ async def lake_simulate_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
     return await asyncio.to_thread(_run_portfolio, body)
 
 
+def _rank_array(values: list[float]) -> list[float]:
+    indexed = sorted(enumerate(values), key=lambda p: p[1])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(indexed):
+        j = i
+        while j + 1 < len(indexed) and indexed[j + 1][1] == indexed[i][1]:
+            j += 1
+        avg_rank = (i + j) / 2 + 1
+        for k in range(i, j + 1):
+            ranks[indexed[k][0]] = avg_rank
+        i = j + 1
+    return ranks
+
+
+def compute_corr(x: list[float], y: list[float], method: str = "pearson") -> float | None:
+    """TS ``computeCorr`` parity: rounded to 4 decimals, null on degenerate input."""
+    if len(x) != len(y) or len(x) < 3:
+        return None
+    a = _rank_array(x) if method == "spearman" else list(x)
+    b = _rank_array(y) if method == "spearman" else list(y)
+    n = len(a)
+    mean_a = sum(a) / n
+    mean_b = sum(b) / n
+    num = 0.0
+    den_a = 0.0
+    den_b = 0.0
+    for i in range(n):
+        da = a[i] - mean_a
+        db = b[i] - mean_b
+        num += da * db
+        den_a += da * da
+        den_b += db * db
+    if den_a <= 1e-14 or den_b <= 1e-14:
+        return None
+    return round(max(-1.0, min(1.0, num / math.sqrt(den_a * den_b))) + 0.0, 4)
+
+
+def compute_correlation(
+    series_map: dict[str, list[dict[str, Any]]],
+    unique_codes: list[str],
+    days: int,
+    method: str,
+    include_regime: bool = True,
+) -> dict[str, Any]:
+    """TS ``computeCorrelationAnalysis`` compute core (no diagnostics).
+
+    Alignment: date intersection across available series; when common
+    dates fall below 25, fall back to trailing index alignment. Missing
+    series (empty or under 2 bars) null their matrix row and column.
+    """
+    missing = [c for c in unique_codes if len(series_map.get(c) or []) < 2]
+    missing_set = set(missing)
+    available = [c for c in unique_codes if c not in missing_set]
+
+    date_sets = [{b["time"] for b in (series_map.get(c) or [])} for c in available]
+    common_dates: list[str] = []
+    if date_sets:
+        common_dates = sorted(d for d in date_sets[0] if all(d in s for s in date_sets[1:]))
+    use_index_align = bool(available) and len(common_dates) < 25
+    aligned_len = (
+        min((len(series_map.get(c) or []) for c in available), default=0)
+        if use_index_align
+        else len(common_dates)
+    )
+
+    returns_by_code: dict[str, list[float]] = {}
+    for sym in available:
+        bars = series_map.get(sym) or []
+        if use_index_align:
+            closes = [float(b["close"]) for b in bars[-aligned_len:]] if aligned_len else []
+        else:
+            by_date = {b["time"]: float(b["close"]) for b in bars}
+            closes = [by_date[d] for d in common_dates]
+        rets: list[float] = []
+        for i in range(1, len(closes)):
+            rets.append((closes[i] - closes[i - 1]) / max(1e-9, closes[i - 1]))
+        returns_by_code[sym] = rets
+
+    return_dates: list[str] = []
+    if use_index_align and available and aligned_len > 1:
+        ref_bars = (series_map.get(available[0]) or [])[-aligned_len:]
+        return_dates = [b["time"] for b in ref_bars[1:]]
+    else:
+        return_dates = list(common_dates[1:])
+
+    matrix: list[list[float | None]] = []
+    for i, row_sym in enumerate(unique_codes):
+        row: list[float | None] = []
+        for j, col_sym in enumerate(unique_codes):
+            if row_sym in missing_set or col_sym in missing_set:
+                row.append(None)
+            elif i == j:
+                row.append(1)
+            else:
+                row.append(
+                    compute_corr(
+                        returns_by_code.get(row_sym, []), returns_by_code.get(col_sym, []), method
+                    )
+                )
+        matrix.append(row)
+
+    regime: dict[str, Any] | None = None
+    if include_regime and len(available) >= 2 and len(return_dates) >= 25:
+        corr_window = min(20, max(10, len(return_dates) // 5))
+        smooth_window = 5
+        edge_threshold = 0.55
+        enter_threshold = 0.65
+        exit_threshold = 0.45
+        pairs = len(available) * (len(available) - 1) / 2
+        density: list[float | None] = []
+        for t in range(len(return_dates)):
+            if t < corr_window - 1:
+                density.append(None)
+                continue
+            active = 0
+            for i in range(len(available)):
+                for j in range(i + 1, len(available)):
+                    xi = returns_by_code[available[i]][t - corr_window + 1 : t + 1]
+                    xj = returns_by_code[available[j]][t - corr_window + 1 : t + 1]
+                    c = compute_corr(xi, xj, "pearson")
+                    if c is not None and abs(c) >= edge_threshold:
+                        active += 1
+            density.append(round(active / max(1, pairs), 4))
+        smoothed: list[float | None] = []
+        for idx in range(len(density)):
+            win = [v for v in density[max(0, idx - smooth_window + 1) : idx + 1] if v is not None]
+            smoothed.append(round(sum(win) / len(win), 4) if win else None)
+        fused: list[int] = []
+        episodes: list[dict[str, Any]] = []
+        is_fused = False
+        for i, v in enumerate(smoothed):
+            if not is_fused and v is not None and v >= enter_threshold:
+                is_fused = True
+                episodes.append({"start": return_dates[i], "end": None})
+            elif is_fused and v is not None and v <= exit_threshold:
+                is_fused = False
+                if episodes and episodes[-1]["end"] is None:
+                    episodes[-1]["end"] = return_dates[i]
+            fused.append(1 if is_fused else 0)
+        regime = {
+            "labels": available,
+            "dates": return_dates,
+            "density": density,
+            "smoothed": smoothed,
+            "fused": fused,
+            "episodes": episodes,
+            "params": {
+                "days": days,
+                "corr_window": corr_window,
+                "edge_threshold": edge_threshold,
+                "smooth_window": smooth_window,
+                "enter_threshold": enter_threshold,
+                "exit_threshold": exit_threshold,
+            },
+        }
+
+    return {
+        "correlation": {"labels": unique_codes, "matrix": matrix},
+        "regime": regime,
+        "errors": {},
+        "coverage": {
+            "requested": unique_codes,
+            "missing": missing,
+            "observations": len(return_dates),
+            "first_date": return_dates[0] if return_dates else None,
+            "last_date": return_dates[-1] if return_dates else None,
+        },
+    }
+
+
+class LakeCorrelationRequest(BaseModel):
+    codes: list[str] = []
+    days: int = 180
+    method: str = "pearson"
+    include_regime: bool = True
+
+
+def _run_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
+    unique_codes: list[str] = []
+    for raw in body.codes:
+        sym = str(raw).strip().upper()
+        if sym and sym not in unique_codes:
+            unique_codes.append(sym)
+    days = max(30, min(730, int(body.days or 180)))
+    method = "spearman" if str(body.method or "pearson").lower() == "spearman" else "pearson"
+    series_map: dict[str, list[dict[str, Any]]] = {}
+    for sym in unique_codes:
+        series_map[sym] = _load_daily_bars(sym, max(40, days), None)
+    result = compute_correlation(series_map, unique_codes, days, method, bool(body.include_regime))
+    return {**result, "via": "core"}
+
+
+@router.post("/correlation", dependencies=[Depends(require_auth)])
+async def lake_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
+    return await asyncio.to_thread(_run_correlation, body)
+
+
 def simulate_portfolio(
     price_series: dict[str, list[dict[str, Any]]],
     codes: list[str],

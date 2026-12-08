@@ -6,7 +6,7 @@ import {
   SYNTHETIC_SOURCE,
   UNAVAILABLE_SOURCE,
 } from "../../shared/format.ts";
-import { coreHistoryById, coreUniverseSymbols } from "./coreClient.ts";
+import { coreHistoryById, coreLakeCorrelation, coreUniverseSymbols } from "./coreClient.ts";
 import { getIntradayScreenerLake, getMarketBreadth } from "./duckdbService.ts";
 import type {
   GatewayBar,
@@ -789,134 +789,57 @@ export async function computeCorrelationAnalysis(
   const missingSet = new Set(missing);
   const availableCodes = uniqueCodes.filter((c) => !missingSet.has(c));
 
-  // Align by date intersection over symbols with real market bars
-  const dateSets = availableCodes.map((c) => new Set((seriesMap.get(c) ?? []).map((b) => b.time)));
-  let commonDates: string[] = [];
-  if (dateSets.length > 0) {
-    commonDates = Array.from(dateSets[0]).filter((d) => dateSets.every((s) => s.has(d))).sort();
-  }
-  const useIndexAlign = availableCodes.length > 0 && commonDates.length < 25;
-  const alignedLen =
-    availableCodes.length === 0
-      ? 0
-      : useIndexAlign
-        ? Math.min(...availableCodes.map((c) => (seriesMap.get(c) ?? []).length))
-        : commonDates.length;
-
-  const returnsByCode: Record<string, number[]> = {};
-  const returnDates: string[] = [];
-
-  for (const sym of availableCodes) {
-    const bars = seriesMap.get(sym) ?? [];
-    const byDate = new Map(bars.map((b) => [b.time, b.close]));
-    const closes = useIndexAlign
-      ? bars.slice(-alignedLen).map((b) => b.close)
-      : commonDates.map((d) => byDate.get(d)!);
-    const rets: number[] = [];
-    for (let i = 1; i < closes.length; i++) {
-      rets.push((closes[i] - closes[i - 1]) / Math.max(1e-9, closes[i - 1]));
-    }
-    returnsByCode[sym] = rets;
-  }
-  if (useIndexAlign && availableCodes.length > 0 && alignedLen > 1) {
-    const refBars = (seriesMap.get(availableCodes[0]) ?? []).slice(-alignedLen);
-    for (let i = 1; i < refBars.length; i++) returnDates.push(refBars[i].time);
-  } else {
-    for (let i = 1; i < commonDates.length; i++) returnDates.push(commonDates[i]);
-  }
-
-  const matrix: (number | null)[][] = uniqueCodes.map((rowSym, i) =>
-    uniqueCodes.map((colSym, j) => {
-      if (missingSet.has(rowSym) || missingSet.has(colSym)) return null;
-      if (i === j) return 1;
-      return computeCorr(returnsByCode[rowSym] ?? [], returnsByCode[colSym] ?? [], method);
-    }),
-  );
-
-  const correlation = { labels: uniqueCodes, matrix };
-
-  let regime = null;
-  if (includeRegime && availableCodes.length >= 2 && returnDates.length >= 25) {
-    const corrWindow = Math.min(20, Math.max(10, Math.floor(returnDates.length / 5)));
-    const smoothWindow = 5;
-    const edgeThreshold = 0.55;
-    const enterThreshold = 0.65;
-    const exitThreshold = 0.45;
-    const density: (number | null)[] = [];
-    const pairs = (availableCodes.length * (availableCodes.length - 1)) / 2;
-
-    for (let t = 0; t < returnDates.length; t++) {
-      if (t < corrWindow - 1) {
-        density.push(null);
-        continue;
-      }
-      let activeEdges = 0;
-      for (let i = 0; i < availableCodes.length; i++) {
-        for (let j = i + 1; j < availableCodes.length; j++) {
-          const xi = returnsByCode[availableCodes[i]].slice(t - corrWindow + 1, t + 1);
-          const xj = returnsByCode[availableCodes[j]].slice(t - corrWindow + 1, t + 1);
-          const c = computeCorr(xi, xj, "pearson");
-          if (c !== null && Math.abs(c) >= edgeThreshold) activeEdges++;
-        }
-      }
-      density.push(Number((activeEdges / Math.max(1, pairs)).toFixed(4)));
-    }
-
-    const smoothed: (number | null)[] = density.map((_, idx) => {
-      const win = density.slice(Math.max(0, idx - smoothWindow + 1), idx + 1).filter((v): v is number => v !== null);
-      if (win.length === 0) return null;
-      return Number((win.reduce((a, b) => a + b, 0) / win.length).toFixed(4));
-    });
-
-    const fused: number[] = [];
-    const episodes: Array<{ start: string; end: string | null }> = [];
-    let isFused = false;
-    for (let i = 0; i < smoothed.length; i++) {
-      const v = smoothed[i];
-      if (!isFused && v !== null && v >= enterThreshold) {
-        isFused = true;
-        episodes.push({ start: returnDates[i], end: null });
-      } else if (isFused && v !== null && v <= exitThreshold) {
-        isFused = false;
-        if (episodes.length > 0 && episodes[episodes.length - 1].end === null) {
-          episodes[episodes.length - 1].end = returnDates[i];
-        }
-      }
-      fused.push(isFused ? 1 : 0);
-    }
-
-    regime = {
-      labels: availableCodes,
-      dates: returnDates,
-      density,
-      smoothed,
-      fused,
-      episodes,
-      params: {
-        days,
-        corr_window: corrWindow,
-        edge_threshold: edgeThreshold,
-        smooth_window: smoothWindow,
-        enter_threshold: enterThreshold,
-        exit_threshold: exitThreshold,
+  // P2: matrix and regime math live on core (POST /api/lake/correlation).
+  // Gateway series above still own diagnostics/provenance shaping here.
+  const coreResult = await coreLakeCorrelation({
+    codes: uniqueCodes,
+    days,
+    method,
+    include_regime: includeRegime,
+  }).catch(() => null);
+  if (coreResult) {
+    const coreCoverage = (coreResult.coverage ?? {}) as Record<string, unknown>;
+    // Core missingness is lake-based; keep gateway diagnostics authoritative
+    // for symbols the gateway could not serve either.
+    const mergedMissing = Array.from(new Set([
+      ...missing,
+      ...((coreCoverage.missing as string[] | undefined) ?? []),
+    ]));
+    return {
+      correlation: coreResult.correlation as { labels: string[]; matrix: (number | null)[][] },
+      regime: (coreResult.regime ?? null) as Record<string, unknown> | null,
+      errors: {},
+      coverage: {
+        requested: uniqueCodes,
+        missing: mergedMissing,
+        observations: Number(coreCoverage.observations ?? 0),
+        first_date: (coreCoverage.first_date as string | null) ?? null,
+        last_date: (coreCoverage.last_date as string | null) ?? null,
+        diagnostics,
       },
     };
   }
 
+  // P2: no local correlation math. Without a core result the matrix is
+  // honestly unavailable (nulls) while diagnostics still explain why.
   return {
-    correlation,
-    regime,
+    correlation: {
+      labels: uniqueCodes,
+      matrix: uniqueCodes.map(() => uniqueCodes.map(() => null)),
+    },
+    regime: null,
     errors: {},
     coverage: {
       requested: uniqueCodes,
       missing,
-      observations: returnDates.length,
-      first_date: returnDates[0] ?? null,
-      last_date: returnDates[returnDates.length - 1] ?? null,
+      observations: 0,
+      first_date: null,
+      last_date: null,
       diagnostics,
     },
   };
 }
+
 
 export type OverviewRange = "1M" | "3M" | "6M" | "1Y";
 
