@@ -35,6 +35,14 @@ class LakeBreadthRequest(BaseModel):
     days: int = 10
 
 
+class LakeMomentumRequest(BaseModel):
+    lookback_days: int = 63
+    direction: str = "strong"
+    limit: int = 15
+    min_price: float = 20
+    only_above_sma50: bool = False
+
+
 def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -178,6 +186,182 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
         con.close()
 
 
+def _latest_lake_date(svc) -> tuple[str | None, int]:
+    ohlcv_dir = _ohlcv_base_path()
+    existing_symbols = [
+        p.name.split("=", 1)[1]
+        for p in ohlcv_dir.glob("symbol=*")
+        if p.is_dir() and "=" in p.name
+    ]
+    cur_year = datetime.now().year
+    res = svc.execute(
+        f"SELECT max(timestamp)::DATE::VARCHAR AS max_date "
+        f"FROM ohlcv WHERE year >= {cur_year - 1}",
+        limit=1,
+    )
+    max_date: str | None = None
+    if res.rows and res.rows[0] and res.rows[0][0] is not None:
+        max_date = str(res.rows[0][0])
+    return max_date, len(existing_symbols)
+
+
+def _run_momentum(
+    lookback: int,
+    direction: str,
+    limit: int,
+    min_price: float,
+    only_above_sma50: bool,
+) -> dict[str, Any]:
+    cat, svc = _make_query_service()
+    try:
+        max_date_str, universe_count = _latest_lake_date(svc)
+        expected_date_str, has_gap = _gap_metadata(max_date_str)
+        if not max_date_str:
+            return {
+                "ok": False,
+                "error": "empty_datalake",
+                "universe_count": universe_count,
+                "data_max_date": None,
+                "expected_last_closed_date": expected_date_str,
+                "has_gap": True,
+                "rows": [],
+            }
+
+        end_dt = datetime.fromisoformat(max_date_str)
+        # Need ~1.6x calendar days + warmup for 50 SMA + lookback
+        cal_days = max(int(lookback * 1.65) + 120, 220)
+        start_dt = end_dt - timedelta(days=cal_days)
+        min_year = start_dt.year
+        start_iso = start_dt.date().isoformat()
+        order_dir = "DESC" if direction == "strong" else "ASC"
+        sma50_filter = "AND close > sma50" if only_above_sma50 else ""
+
+        sql = f"""
+        WITH daily AS (
+            SELECT
+                symbol,
+                timestamp::DATE AS dt,
+                first(open ORDER BY timestamp) AS open,
+                max(high) AS high,
+                min(low) AS low,
+                last(close ORDER BY timestamp) AS close,
+                sum(volume) AS volume
+            FROM ohlcv
+            WHERE year >= {min_year} AND timestamp >= TIMESTAMP '{start_iso} 00:00:00'
+            GROUP BY symbol, dt
+        ),
+        ind AS (
+            SELECT
+                symbol,
+                dt,
+                close,
+                volume,
+                avg(close) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                ) AS sma20,
+                avg(close) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 49 PRECEDING AND CURRENT ROW
+                ) AS sma50,
+                avg(volume) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 4 PRECEDING AND CURRENT ROW
+                ) AS vol5,
+                avg(volume) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                ) AS vol20,
+                lag(close, 21) OVER (PARTITION BY symbol ORDER BY dt) AS close_21d,
+                lag(close, {lookback}) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                ) AS close_win,
+                row_number() OVER (PARTITION BY symbol ORDER BY dt DESC) AS rn_desc,
+                count(*) OVER (PARTITION BY symbol) AS bar_count
+            FROM daily
+        ),
+        universe_eval AS (
+            SELECT
+                symbol,
+                dt::VARCHAR AS last_date,
+                round(close, 2) AS last_close,
+                round(((close / NULLIF(close_21d, 0)) - 1.0) * 100.0, 2) AS ret_1m_pct,
+                round(((close / NULLIF(close_win, 0)) - 1.0) * 100.0, 2) AS ret_window_pct,
+                round(sma20, 2) AS sma20,
+                round(sma50, 2) AS sma50,
+                round(vol5 / NULLIF(vol20, 0), 2) AS vol_ratio,
+                round(((close / NULLIF(sma50, 0)) - 1.0) * 100.0, 2) AS dist_sma50_pct,
+                CASE
+                    WHEN close > sma20 AND sma20 > sma50 THEN 'Bullish'
+                    WHEN close < sma20 AND sma20 < sma50 THEN 'Bearish'
+                    ELSE 'Neutral'
+                END AS ma_regime,
+                round(
+                    0.50 * (((close / NULLIF(close_win, 0)) - 1.0) * 100.0)
+                    + 0.30 * COALESCE(((close / NULLIF(close_21d, 0)) - 1.0) * 100.0, 0)
+                    + 0.20 * COALESCE(((close / NULLIF(sma50, 0)) - 1.0) * 100.0, 0),
+                    2
+                ) AS momentum_score
+            FROM ind
+            WHERE rn_desc = 1
+              AND bar_count >= {max(lookback + 1, 50)}
+              AND close_win IS NOT NULL
+        ),
+        latest AS (
+            SELECT *
+            FROM universe_eval
+            WHERE last_close >= {min_price}
+              {sma50_filter.replace("close", "last_close")}
+        ),
+        stale_stats AS (
+            SELECT
+                count(*)::INTEGER AS evaluated_symbols,
+                sum(
+                    CASE WHEN last_date < '{expected_date_str}' THEN 1 ELSE 0 END
+                ) AS stale_symbols_count,
+                min(last_date) AS min_symbol_last_date
+            FROM universe_eval
+        )
+        SELECT l.*, s.evaluated_symbols, s.stale_symbols_count, s.min_symbol_last_date
+        FROM latest l
+        CROSS JOIN stale_stats s
+        ORDER BY l.momentum_score {order_dir}
+        LIMIT {limit}
+        """
+
+        res = svc.execute(sql, limit=limit)
+        evaluated_symbols = 0
+        stale_symbols_count = 0
+        min_symbol_last_date: str | None = None
+        rows: list[dict[str, Any]] = []
+        for row in res.rows:
+            rec = {col: _json_safe(val) for col, val in zip(res.columns, row)}
+            evaluated_symbols = int(rec.pop("evaluated_symbols", 0) or 0)
+            stale_symbols_count = int(rec.pop("stale_symbols_count", 0) or 0)
+            min_raw = rec.pop("min_symbol_last_date", None)
+            if min_raw is not None:
+                min_symbol_last_date = str(min_raw)
+            rows.append(rec)
+
+        any_gap = has_gap or stale_symbols_count > 0
+        return {
+            "ok": True,
+            "source": "datalake",
+            "direction": direction,
+            "lookback_days": lookback,
+            "universe_count": universe_count,
+            "evaluated_symbols": evaluated_symbols,
+            "stale_symbols_count": stale_symbols_count,
+            "min_symbol_last_date": min_symbol_last_date,
+            "data_max_date": max_date_str,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": any_gap,
+            "rows": rows,
+        }
+    finally:
+        cat.close()
+
+
 def _run_query(sql: str, limit: int) -> dict[str, Any]:
     from duck_analytics.query import QueryNotAllowedError
 
@@ -215,3 +399,17 @@ async def lake_breadth(body: LakeBreadthRequest) -> dict[str, Any]:
     dma = max(5, min(200, int(body.dma or 50)))
     days = max(1, min(60, int(body.days or 10)))
     return await asyncio.to_thread(_run_breadth, dma, days)
+
+
+@router.post("/momentum", dependencies=[Depends(require_auth)])
+async def lake_momentum(body: LakeMomentumRequest) -> dict[str, Any]:
+    lookback = max(10, min(252, int(body.lookback_days or 63)))
+    direction = str(body.direction or "strong").lower()
+    if direction not in ("strong", "weak"):
+        direction = "strong"
+    limit = max(1, min(50, int(body.limit or 15)))
+    min_price = max(0.0, float(body.min_price or 20))
+    only_above_sma50 = bool(body.only_above_sma50)
+    return await asyncio.to_thread(
+        _run_momentum, lookback, direction, limit, min_price, only_above_sma50
+    )
