@@ -408,7 +408,7 @@ export function ProcessJournalTab({
                   fill="hsl(var(--primary))"
                   fillOpacity={0.15}
                   strokeWidth={2}
-                  dot={false}
+                  dot={analytics.equityCurve.length === 1}
                 />
               </AreaChart>
             </ResponsiveContainer>

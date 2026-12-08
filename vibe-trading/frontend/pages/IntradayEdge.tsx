@@ -64,6 +64,10 @@ export function IntradayEdge() {
   const [liveEnabled, setLiveEnabled] = useState(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const latestReqRef = useRef(0);
+  // Dedicated refresh-loop guards (defect C): seq orders ticks; version is
+  // bumped by commitState so an in-flight refresh never overwrites a save.
+  const refreshSeqRef = useRef(0);
+  const workspaceVersionRef = useRef(0);
 
   // Hydrate workspace from backend (or re-hydrate today's localStorage draft on backend)
   useEffect(() => {
@@ -148,6 +152,7 @@ export function IntradayEdge() {
         if (draftState === prevWorkspace.state) return prevWorkspace;
 
         saveLocalIntradayState(draftState);
+        workspaceVersionRef.current += 1;
         const reqId = ++latestReqRef.current;
 
         void saveIntradayWorkspace(draftState)
@@ -577,11 +582,12 @@ export function IntradayEdge() {
   );
 
   // Bulk candidate refresh (spec 0006 AC-11): refresh 5m metrics every 30s
-  // while visible and loaded. Skip the merge while an editor field has focus
-  // so in-progress edits are never overwritten; failures stay silent and the
-  // next tick retries. latestReqRef guards against out-of-order saves.
+  // while visible, loaded, and on a non-journal tab (like the polling above).
+  // Merges are skipped while a form control has focus or a save landed during
+  // the await (workspaceVersionRef); failures stay silent and retry next tick.
+  // Uses its own sequence ref so it never invalidates commitState saves.
   useEffect(() => {
-    if (!workspace || !liveEnabled) return;
+    if (!workspace || !liveEnabled || activeTab === "journal") return;
     let cancelled = false;
     let inFlight = false;
     const isEditing = () => {
@@ -592,17 +598,20 @@ export function IntradayEdge() {
         tag === "INPUT" ||
         tag === "TEXTAREA" ||
         tag === "SELECT" ||
+        tag === "BUTTON" ||
         (el instanceof HTMLElement && el.isContentEditable)
       );
     };
     const tick = async () => {
       if (cancelled || inFlight) return;
       if (document.visibilityState !== "visible") return;
+      const seq = ++refreshSeqRef.current;
+      const versionAtStart = workspaceVersionRef.current;
       inFlight = true;
       try {
         const res = await refreshIndianCandidates();
-        if (cancelled || isEditing()) return;
-        latestReqRef.current += 1;
+        if (cancelled || seq !== refreshSeqRef.current) return;
+        if (workspaceVersionRef.current !== versionAtStart || isEditing()) return;
         setWorkspace(res.workspace);
         saveLocalIntradayState(res.workspace.state);
         setLastSyncedAt(Date.now());
@@ -615,11 +624,16 @@ export function IntradayEdge() {
     const timer = window.setInterval(() => {
       void tick();
     }, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [liveEnabled, workspace !== null]);
+  }, [liveEnabled, activeTab, workspace !== null]);
 
   if (!workspace) {
     return (
