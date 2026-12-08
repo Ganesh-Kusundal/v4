@@ -1,0 +1,516 @@
+"""Daily-bar lab simulator: core port of the BFF ``backtestEngine.ts``.
+
+Spec 0007 P2 Task 1. Pure function over already-loaded daily bars; the
+route layer owns bar loading. Semantics mirror the TS simulator exactly
+(pinned by ``test_lake_simulate_parity.py`` goldens): prior-bar signal
+executes at today's open, intrabar protection runs stop-before-target
+over the whole bar including same-bar entries, gap-through fills at the
+open, final bar closes at close.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import date, datetime
+from typing import Any
+
+VALID_STRATEGIES = {
+    "sma_crossover",
+    "rsi_mean_reversion",
+    "breakout_channel",
+    "bollinger_reversion",
+}
+
+_SAFE_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-^=/]{1,14}$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class SimulateValidationError(ValueError):
+    """Mirror of the TS BacktestValidationError (400 surface)."""
+
+
+def _parse_iso_date(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    trimmed = raw.strip()
+    if not _ISO_DATE_RE.match(trimmed):
+        return None
+    try:
+        parsed = datetime.strptime(trimmed, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    if parsed.isoformat() != trimmed:
+        return None
+    return trimmed
+
+
+def _clamp_number(raw: Any, lo: float, hi: float, fallback: float) -> float:
+    try:
+        n = float(raw)
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(n):
+        return fallback
+    return max(lo, min(hi, n))
+
+
+def _clamp_int(raw: Any, lo: int, hi: int, fallback: int) -> int:
+    return int(round(_clamp_number(raw, lo, hi, fallback)))
+
+
+def _round2(n: float) -> float:
+    if not math.isfinite(n):
+        n = 0.0
+    return round(n + 0.0, 2)
+
+
+def sanitize_simulate_params(raw: dict[str, Any]) -> dict[str, Any]:
+    """TS ``sanitizeBacktestParams`` parity, including clamps and errors."""
+    raw_sym = str(raw.get("symbol") or "").strip().upper() or "RELIANCE.NS"
+    symbol = raw_sym if _SAFE_SYMBOL_RE.match(raw_sym) else "RELIANCE.NS"
+
+    raw_strategy = str(raw.get("strategy") or "").strip() or "sma_crossover"
+    strategy = raw_strategy if raw_strategy in VALID_STRATEGIES else "sma_crossover"
+
+    fast_period = _clamp_int(
+        raw.get("fast_period"), 2, 100, 14 if strategy == "rsi_mean_reversion" else 15
+    )
+    slow_period = _clamp_int(
+        raw.get("slow_period"), 5, 220, 45 if strategy == "sma_crossover" else 20
+    )
+    if strategy == "sma_crossover" and fast_period >= slow_period:
+        slow_period = min(220, fast_period + 10)
+
+    rsi_oversold = _clamp_number(raw.get("rsi_oversold"), 10, 45, 32)
+    rsi_overbought = _clamp_number(raw.get("rsi_overbought"), 55, 90, 68)
+    if rsi_oversold >= rsi_overbought:
+        rsi_overbought = min(90, rsi_oversold + 20)
+
+    today_iso = date.today().isoformat()
+    start_date = _parse_iso_date(raw.get("start_date"))
+    end_date = _parse_iso_date(raw.get("end_date"))
+
+    if start_date or end_date:
+        if start_date and start_date < "2000-01-01":
+            start_date = "2000-01-01"
+        if end_date and end_date > today_iso:
+            end_date = today_iso
+        if not end_date:
+            end_date = today_iso
+        if not start_date:
+            end_d = date.fromisoformat(end_date)
+            start_date = (end_d - _timedelta365()).isoformat()
+        if start_date >= end_date:
+            raise SimulateValidationError("Start date must be earlier than end date.")
+        span_days = (date.fromisoformat(end_date) - date.fromisoformat(start_date)).days
+        if span_days < 7:
+            raise SimulateValidationError("Please choose a date range of at least 7 calendar days.")
+        if span_days > 3655:
+            raise SimulateValidationError("Date range cannot exceed 10 years.")
+
+    return {
+        "symbol": symbol,
+        "strategy": strategy,
+        "lookback_days": _clamp_int(raw.get("lookback_days"), 30, 1260, 252),
+        "start_date": start_date,
+        "end_date": end_date,
+        "initial_capital": _clamp_number(raw.get("initial_capital"), 1000, 100_000_000, 100_000),
+        "fast_period": fast_period,
+        "slow_period": slow_period,
+        "rsi_oversold": _round2(rsi_oversold),
+        "rsi_overbought": _round2(rsi_overbought),
+        "bollinger_std": _round2(_clamp_number(raw.get("bollinger_std"), 1.0, 3.5, 2.0)),
+        "position_size_pct": _round2(_clamp_number(raw.get("position_size_pct"), 10, 100, 100)),
+        "stop_loss_pct": _round2(_clamp_number(raw.get("stop_loss_pct"), 0, 50, 8)),
+        "take_profit_pct": _round2(_clamp_number(raw.get("take_profit_pct"), 0, 150, 0)),
+        "commission_bps": _round2(_clamp_number(raw.get("commission_bps"), 0, 100, 5)),
+        "slippage_bps": _round2(_clamp_number(raw.get("slippage_bps"), 0, 100, 5)),
+        "risk_free_rate_pct": _round2(_clamp_number(raw.get("risk_free_rate_pct"), 0, 15, 6.5)),
+    }
+
+
+def _timedelta365():
+    from datetime import timedelta
+
+    return timedelta(days=365)
+
+
+def _sma(values: list[float], period: int) -> list[float | None]:
+    out: list[float | None] = [None] * len(values)
+    total = 0.0
+    for i, v in enumerate(values):
+        total += v
+        if i >= period:
+            total -= values[i - period]
+        if i >= period - 1:
+            out[i] = total / period
+    return out
+
+
+def _rsi(values: list[float], period: int) -> list[float | None]:
+    out: list[float | None] = [None] * len(values)
+    if len(values) <= period:
+        return out
+    gain_sum = 0.0
+    loss_sum = 0.0
+    for i in range(1, period + 1):
+        diff = values[i] - values[i - 1]
+        if diff >= 0:
+            gain_sum += diff
+        else:
+            loss_sum -= diff
+    avg_gain = gain_sum / period
+    avg_loss = loss_sum / period
+    out[period] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+    for i in range(period + 1, len(values)):
+        diff = values[i] - values[i - 1]
+        gain = diff if diff > 0 else 0.0
+        loss = -diff if diff < 0 else 0.0
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+        out[i] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+    return out
+
+
+def _bollinger(
+    values: list[float], period: int, std_mult: float
+) -> list[tuple[float, float, float] | None]:
+    out: list[tuple[float, float, float] | None] = [None] * len(values)
+    for i in range(period - 1, len(values)):
+        mean = sum(values[j] for j in range(i - period + 1, i + 1)) / period
+        var_sum = sum((values[j] - mean) ** 2 for j in range(i - period + 1, i + 1))
+        sd = math.sqrt(var_sum / period)
+        out[i] = (mean, mean + std_mult * sd, mean - std_mult * sd)
+    return out
+
+
+def _build_signals(bars: list[dict[str, Any]], params: dict[str, Any]) -> list[int]:
+    closes = [float(b["close"]) for b in bars]
+    highs = [float(b["high"]) for b in bars]
+    lows = [float(b["low"]) for b in bars]
+    signals = [0] * len(bars)
+    strategy = params["strategy"]
+
+    if strategy == "sma_crossover":
+        fast = _sma(closes, int(params["fast_period"]))
+        slow = _sma(closes, int(params["slow_period"]))
+        for i in range(1, len(bars)):
+            f, s = fast[i], slow[i]
+            if f is None or s is None:
+                continue
+            signals[i] = 1 if f > s else -1
+        return signals
+
+    if strategy == "rsi_mean_reversion":
+        rsi = _rsi(closes, int(params["fast_period"]))
+        for i in range(len(bars)):
+            r = rsi[i]
+            if r is None:
+                continue
+            if r <= params["rsi_oversold"]:
+                signals[i] = 1
+            elif r >= params["rsi_overbought"]:
+                signals[i] = -1
+        return signals
+
+    if strategy == "breakout_channel":
+        entry_len = int(params["slow_period"])
+        exit_len = max(2, min(int(params["fast_period"]), entry_len))
+        for i in range(entry_len, len(bars)):
+            prev_high = max(highs[j] for j in range(i - entry_len, i))
+            prev_low = min(lows[j] for j in range(i - exit_len, i))
+            if closes[i] > prev_high:
+                signals[i] = 1
+            elif closes[i] < prev_low:
+                signals[i] = -1
+        return signals
+
+    bands = _bollinger(closes, int(params["fast_period"]), float(params["bollinger_std"]))
+    for i in range(len(bars)):
+        band = bands[i]
+        if band is None:
+            continue
+        _mid, _upper, lower = band
+        if closes[i] <= lower:
+            signals[i] = 1
+        elif closes[i] >= band[0]:
+            signals[i] = -1
+    return signals
+
+
+def _currency_for_symbol(symbol: str) -> str:
+    s = symbol.strip().upper()
+    if (
+        s.endswith(".NS")
+        or s.endswith(".BO")
+        or s.startswith("^NSE")
+        or s.startswith("^BSE")
+        or s.startswith("^CNX")
+        or s == "^INDIAVIX"
+    ):
+        return "INR"
+    return "USD"
+
+
+def simulate(bars: list[dict[str, Any]], params: dict[str, Any]) -> dict[str, Any]:
+    """TS ``simulateBacktest`` parity over daily bars (pure core)."""
+    signals = _build_signals(bars, params)
+    fee_rate = (float(params["commission_bps"]) + float(params["slippage_bps"])) / 10_000
+    alloc_frac = float(params["position_size_pct"]) / 100
+    rf_daily = float(params["risk_free_rate_pct"]) / 100 / 252
+    initial_capital = float(params["initial_capital"])
+
+    cash = initial_capital
+    shares = 0.0
+    entry_price = 0.0
+    entry_date = ""
+    entry_index = -1
+    entry_fee = 0.0
+    total_fees = 0.0
+    invested_days = 0
+
+    first_close = float(bars[0]["close"]) if bars else 1.0
+    if not first_close:
+        first_close = 1.0
+    bench_shares = initial_capital / first_close
+
+    peak_strategy = initial_capital
+    peak_benchmark = initial_capital
+    max_dd = 0.0
+    dd_streak = 0
+    max_dd_duration = 0
+
+    trades: list[dict[str, Any]] = []
+    daily_returns: list[float] = []
+    curve: list[dict[str, Any]] = []
+    prev_equity = initial_capital
+
+    def close_position(i: int, fill_price: float, reason: str) -> None:
+        nonlocal cash, shares, entry_price, entry_date, entry_index, entry_fee, total_fees
+        gross = shares * fill_price
+        exit_fee = gross * fee_rate
+        net = gross - exit_fee
+        entry_cost = shares * entry_price + entry_fee
+        pnl = net - entry_cost
+        ret_pct = (pnl / entry_cost) * 100 if entry_cost > 0 else 0.0
+        cash += net
+        total_fees += exit_fee
+        trades.append(
+            {
+                "trade_no": len(trades) + 1,
+                "entry_date": entry_date,
+                "exit_date": bars[i]["time"],
+                "entry_price": _round2(entry_price),
+                "exit_price": _round2(fill_price),
+                "shares": round(shares, 4),
+                "pnl": _round2(pnl),
+                "pnl_usd": _round2(pnl),
+                "return_pct": _round2(ret_pct),
+                "holding_days": max(1, i - entry_index),
+                "exit_reason": reason,
+            }
+        )
+        shares = 0.0
+        entry_price = 0.0
+        entry_date = ""
+        entry_index = -1
+        entry_fee = 0.0
+
+    last_index = len(bars) - 1
+    for i, bar in enumerate(bars):
+        sig = signals[i - 1] if i > 0 else 0
+        open_px = float(bar["open"])
+        exec_price = open_px if open_px > 0 else float(bar["close"])
+
+        exited_at_open = False
+        if shares > 0 and sig == -1:
+            close_position(i, exec_price, "signal")
+            exited_at_open = True
+        if not exited_at_open and shares == 0 and sig == 1 and i < last_index:
+            budget = cash * alloc_frac
+            buy_fee = budget * fee_rate
+            deployable = max(0.0, budget - buy_fee)
+            if deployable > 0 and exec_price > 0:
+                shares = deployable / exec_price
+                cash -= budget
+                entry_price = exec_price
+                entry_date = bar["time"]
+                entry_index = i
+                entry_fee = buy_fee
+                total_fees += buy_fee
+
+        if shares > 0 and i < last_index:
+            stop_level = (
+                entry_price * (1 - float(params["stop_loss_pct"]) / 100)
+                if float(params["stop_loss_pct"]) > 0
+                else None
+            )
+            tp_level = (
+                entry_price * (1 + float(params["take_profit_pct"]) / 100)
+                if float(params["take_profit_pct"]) > 0
+                else None
+            )
+            if stop_level is not None and float(bar["low"]) <= stop_level:
+                close_position(i, min(exec_price, stop_level), "stop_loss")
+            elif tp_level is not None and float(bar["high"]) >= tp_level:
+                close_position(i, max(exec_price, tp_level), "take_profit")
+
+        if i == last_index and shares > 0:
+            close_position(i, float(bar["close"]), "end_of_window")
+
+        if shares > 0:
+            invested_days += 1
+
+        close_px = float(bar["close"])
+        strategy_equity = cash + shares * close_px
+        benchmark_equity = bench_shares * close_px
+
+        if strategy_equity > peak_strategy:
+            peak_strategy = strategy_equity
+            dd_streak = 0
+        else:
+            dd_streak += 1
+            if dd_streak > max_dd_duration:
+                max_dd_duration = dd_streak
+        if benchmark_equity > peak_benchmark:
+            peak_benchmark = benchmark_equity
+
+        strat_dd_pct = ((strategy_equity / peak_strategy) - 1) * 100 if peak_strategy > 0 else 0.0
+        bench_dd_pct = (
+            ((benchmark_equity / peak_benchmark) - 1) * 100 if peak_benchmark > 0 else 0.0
+        )
+        if strat_dd_pct < max_dd:
+            max_dd = strat_dd_pct
+
+        daily_ret = 0.0 if i == 0 or prev_equity <= 0 else strategy_equity / prev_equity - 1
+        if i > 0:
+            daily_returns.append(daily_ret)
+        prev_equity = strategy_equity
+
+        rolling_sharpe: float | None = None
+        if len(daily_returns) >= 20:
+            win = daily_returns[-20:]
+            mean = sum(win) / len(win)
+            variance = sum((r - mean) ** 2 for r in win) / len(win)
+            std = math.sqrt(variance)
+            rolling_sharpe = (
+                _round2(max(-6.0, min(6.0, ((mean - rf_daily) / std) * math.sqrt(252))))
+                if std > 1e-9
+                else 0
+            )
+
+        curve.append(
+            {
+                "date": bar["time"],
+                "close": _round2(close_px),
+                "strategy_equity": _round2(strategy_equity),
+                "benchmark_equity": _round2(benchmark_equity),
+                "strategy_return_pct": _round2(((strategy_equity / initial_capital) - 1) * 100),
+                "benchmark_return_pct": _round2(((benchmark_equity / initial_capital) - 1) * 100),
+                "strategy_drawdown_pct": _round2(strat_dd_pct),
+                "benchmark_drawdown_pct": _round2(bench_dd_pct),
+                "rolling_sharpe": rolling_sharpe,
+                "position": 1 if shares > 0 else 0,
+            }
+        )
+
+    monthly_map: dict[str, dict[str, float]] = {}
+    prev_strat_eq = initial_capital
+    prev_bench_eq = initial_capital
+    for pt in curve:
+        month_key = pt["date"][:7]
+        existing = monthly_map.get(month_key)
+        if existing is None:
+            monthly_map[month_key] = {
+                "startStrat": prev_strat_eq,
+                "endStrat": pt["strategy_equity"],
+                "startBench": prev_bench_eq,
+                "endBench": pt["benchmark_equity"],
+            }
+        else:
+            existing["endStrat"] = pt["strategy_equity"]
+            existing["endBench"] = pt["benchmark_equity"]
+        prev_strat_eq = pt["strategy_equity"]
+        prev_bench_eq = pt["benchmark_equity"]
+
+    monthly_returns = [
+        {
+            "month": month,
+            "strategy_return_pct": _round2(
+                ((v["endStrat"] / v["startStrat"]) - 1) * 100 if v["startStrat"] > 0 else 0.0
+            ),
+            "benchmark_return_pct": _round2(
+                ((v["endBench"] / v["startBench"]) - 1) * 100 if v["startBench"] > 0 else 0.0
+            ),
+        }
+        for month, v in monthly_map.items()
+    ]
+
+    final_equity = curve[-1]["strategy_equity"] if curve else initial_capital
+    benchmark_final = curve[-1]["benchmark_equity"] if curve else initial_capital
+    roi_pct = ((final_equity / initial_capital) - 1) * 100
+    benchmark_roi_pct = ((benchmark_final / initial_capital) - 1) * 100
+    years = max(1 / 252, len(bars) / 252)
+    cagr_pct = (max(0.01, final_equity / initial_capital) ** (1 / years) - 1) * 100
+
+    mean_daily = sum(daily_returns) / len(daily_returns) if daily_returns else 0.0
+    if len(daily_returns) > 1:
+        var_daily = sum((r - mean_daily) ** 2 for r in daily_returns) / (len(daily_returns) - 1)
+    else:
+        var_daily = 0.0
+    std_daily = math.sqrt(var_daily)
+    ann_vol_pct = std_daily * math.sqrt(252) * 100
+    sharpe = ((mean_daily - rf_daily) / std_daily) * math.sqrt(252) if std_daily > 1e-9 else 0.0
+
+    downside_sq = sum((r - rf_daily) ** 2 for r in daily_returns if (r - rf_daily) < 0)
+    downside_dev = math.sqrt(downside_sq / len(daily_returns)) if daily_returns else 0.0
+    sortino = (
+        ((mean_daily - rf_daily) / downside_dev) * math.sqrt(252) if downside_dev > 1e-9 else sharpe
+    )
+    calmar = cagr_pct / abs(max_dd) if abs(max_dd) > 0.05 else 0.0
+
+    winners = [t for t in trades if t["pnl"] > 0]
+    losers = [t for t in trades if t["pnl"] <= 0]
+    gross_win = sum(t["pnl"] for t in winners)
+    gross_loss = abs(sum(t["pnl"] for t in losers))
+    profit_factor = _round2(gross_win / gross_loss) if gross_loss > 0 else None
+    avg_win_pct = sum(t["return_pct"] for t in winners) / len(winners) if winners else 0.0
+    avg_loss_pct = sum(t["return_pct"] for t in losers) / len(losers) if losers else 0.0
+
+    return {
+        "start_date": bars[0]["time"] if bars else "",
+        "end_date": bars[-1]["time"] if bars else "",
+        "trading_days": len(bars),
+        "metrics": {
+            "roi_pct": _round2(roi_pct),
+            "cagr_pct": _round2(cagr_pct),
+            "benchmark_roi_pct": _round2(benchmark_roi_pct),
+            "alpha_pct": _round2(roi_pct - benchmark_roi_pct),
+            "sharpe_ratio": _round2(sharpe),
+            "sortino_ratio": _round2(sortino),
+            "calmar_ratio": _round2(calmar),
+            "annualized_vol_pct": _round2(ann_vol_pct),
+            "max_drawdown_pct": _round2(max_dd),
+            "max_drawdown_duration_days": max_dd_duration,
+            "current_drawdown_pct": _round2(curve[-1]["strategy_drawdown_pct"] if curve else 0.0),
+            "final_equity": _round2(final_equity),
+            "benchmark_final_equity": _round2(benchmark_final),
+            "currency": _currency_for_symbol(str(params["symbol"])),
+            "net_profit": _round2(final_equity - initial_capital),
+            "net_profit_usd": _round2(final_equity - initial_capital),
+            "total_trades": len(trades),
+            "winning_trades": len(winners),
+            "losing_trades": len(losers),
+            "win_rate_pct": _round2((len(winners) / len(trades)) * 100 if trades else 0.0),
+            "profit_factor": profit_factor,
+            "avg_win_pct": _round2(avg_win_pct),
+            "avg_loss_pct": _round2(avg_loss_pct),
+            "exposure_pct": _round2((invested_days / len(bars)) * 100 if bars else 0.0),
+            "total_fees": _round2(total_fees),
+            "total_fees_usd": _round2(total_fees),
+        },
+        "equity_curve": curve,
+        "monthly_returns": monthly_returns,
+        "trades": list(reversed(trades)),
+    }
