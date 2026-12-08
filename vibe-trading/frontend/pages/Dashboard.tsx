@@ -38,6 +38,12 @@ import { VolatilityTrendChart } from "@/components/charts/VolatilityTrendChart";
 import { MarketSentimentSidebar } from "@/components/dashboard/MarketSentimentSidebar";
 import { GlobalMarketNewsSection } from "@/components/dashboard/GlobalMarketNewsSection";
 import { formatInr } from "@/lib/intradayEdge";
+import { useLiveQuotes } from "@/hooks/useLiveQuotes";
+import {
+  dashboardOverviewPollMs,
+  gatewayLiveIndexId,
+  overlayLiveIndex,
+} from "@/lib/liveIndices";
 import {
   isSyntheticMarketRow,
   liveText,
@@ -131,6 +137,27 @@ export function Dashboard() {
   const headlineSymbolsForScope =
     marketScope === "GLOBAL" ? GLOBAL_HEADLINE_SYMBOLS : IN_HEADLINE_SYMBOLS;
 
+  const headlineLiveIds = useMemo(
+    () =>
+      headlineSymbolsForScope
+        .map((sym) => gatewayLiveIndexId(sym))
+        .filter((id): id is string => id !== null),
+    [headlineSymbolsForScope],
+  );
+  const { quotes: liveQuotes, status: liveStatus } = useLiveQuotes(headlineLiveIds, {
+    enabled: marketScope === "IN",
+  });
+
+  // Fallback polling (spec 0007 P5): while the tick socket is not live, the
+  // REST overview refreshes on the poll cadence instead of going stale.
+  useEffect(() => {
+    if (marketScope !== "IN") return;
+    const ms = dashboardOverviewPollMs(liveStatus);
+    if (!ms) return;
+    const id = setInterval(() => setRefreshNonce((n) => n + 1), ms);
+    return () => clearInterval(id);
+  }, [liveStatus, marketScope]);
+
   const handleChangeMarketScope = useCallback((nextScope: MarketScope) => {
     setMarketScope(nextScope);
     setActiveSymbols(
@@ -184,8 +211,13 @@ export function Dashboard() {
     const picked = headlineSymbolsForScope
       .map((s) => bySym.get(s))
       .filter((x): x is MarketIndexSummary => Boolean(x));
-    return picked.length > 0 ? picked : market.indices.slice(0, 4);
-  }, [market, headlineSymbolsForScope]);
+    const base = picked.length > 0 ? picked : market.indices.slice(0, 4);
+    return base.map((item) => {
+      if (isSyntheticMarketRow(item)) return item;
+      const gid = gatewayLiveIndexId(item.symbol);
+      return gid ? overlayLiveIndex(item, liveQuotes[gid]) : item;
+    });
+  }, [market, headlineSymbolsForScope, liveQuotes]);
 
   // The sector panel's summary line ranks the sector list, never the benchmark
   // list: `breadth.top_performer`/`breadth.laggard` are benchmark extremes and
@@ -514,6 +546,14 @@ export function Dashboard() {
                               {UNAVAILABLE_TEXT}
                             </span>
                           )}
+                          {!synthetic &&
+                            liveStatus === "live" &&
+                            gatewayLiveIndexId(item.symbol) &&
+                            liveQuotes[gatewayLiveIndexId(item.symbol) ?? ""] && (
+                              <span className="rounded border border-success/40 bg-success/10 px-1 py-px text-[9px] uppercase tracking-wide text-success">
+                                Live
+                              </span>
+                            )}
                         </div>
                       </div>
 
