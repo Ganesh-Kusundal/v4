@@ -89,7 +89,12 @@ test("spec 0006 AC-7: screener covers the core universe with elapsed-window pace
     if (u.includes("gw.test/v1/history/")) {
       const id = decodeURIComponent(u.split("?")[0].split("/v1/history/")[1] ?? "");
       if (u.includes("timeframe=15m")) {
-        // Morning 15m bars with heavy volume (pace well above 1 at 10:15 IST).
+        // Morning 15m bars with heavy volume. Pace uses wall-clock IST, so
+        // scale the fixture volumes to stay above 1 at any time of day: the
+        // traded total (4 x 800k = 3.2M) beats even the full-session
+        // expectation (avgDailyVolume 2M at the 375-minute close), giving
+        // pace 1.6 at the close and higher earlier. This keeps the > 1
+        // assertion meaningful without recomputing wall-clock time.
         return jsonRes({
           instrument: id,
           timeframe: "15m",
@@ -100,7 +105,7 @@ test("spec 0006 AC-7: screener covers the core universe with elapsed-window pace
             h: 1010,
             l: 995,
             c: 1005,
-            v: 400_000,
+            v: 800_000,
           })),
         });
       }
