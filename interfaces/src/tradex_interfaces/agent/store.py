@@ -84,6 +84,16 @@ CREATE TABLE IF NOT EXISTS agent_reports (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS agent_entities (
+    kind TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (kind, entity_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_agent_messages_session ON agent_messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_session ON agent_tool_calls(session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session_id, created_at);
@@ -107,6 +117,16 @@ def _loads(raw: str | None) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError:
         return raw
+
+
+class EntityConflict(RuntimeError):
+    """A revision-checked entity write lost against a newer stored revision."""
+
+    def __init__(self, kind: str, entity_id: str, stored_revision: int) -> None:
+        super().__init__(f"{kind}/{entity_id} is at revision {stored_revision}")
+        self.kind = kind
+        self.entity_id = entity_id
+        self.stored_revision = stored_revision
 
 
 def default_db_path() -> Path:
@@ -415,6 +435,94 @@ class AgentStore:
             if event is not None:
                 events.append(event)
         return events
+
+    # -- durable entities ---------------------------------------------------
+    def put_entity(
+        self,
+        kind: str,
+        entity_id: str,
+        payload: dict[str, Any],
+        revision: int | None = None,
+    ) -> int:
+        """Create (``revision`` None) or compare-and-swap update one entity.
+
+        Returns the new revision. Raises :class:`EntityConflict` carrying the
+        stored revision when the caller's view is stale or the entity exists
+        on create. The payload is opaque JSON: sessions, goals, settings and
+        research records all travel through this one primitive.
+        """
+        now = _now()
+        encoded = _dumps(payload)
+        with self._lock:
+            if revision is None:
+                try:
+                    self._conn.execute(
+                        "INSERT INTO agent_entities"
+                        " (kind, entity_id, payload_json, revision, created_at, updated_at)"
+                        " VALUES (?, ?, ?, 1, ?, ?)",
+                        (kind, entity_id, encoded, now, now),
+                    )
+                except sqlite3.IntegrityError:
+                    self._conn.rollback()
+                    row = self._conn.execute(
+                        "SELECT revision FROM agent_entities WHERE kind = ? AND entity_id = ?",
+                        (kind, entity_id),
+                    ).fetchone()
+                    raise EntityConflict(
+                        kind, entity_id, int(row["revision"]) if row is not None else 0
+                    ) from None
+                self._conn.commit()
+                return 1
+            cursor = self._conn.execute(
+                "UPDATE agent_entities SET payload_json = ?, revision = revision + 1,"
+                " updated_at = ? WHERE kind = ? AND entity_id = ? AND revision = ?",
+                (encoded, now, kind, entity_id, int(revision)),
+            )
+            if cursor.rowcount == 0:
+                row = self._conn.execute(
+                    "SELECT revision FROM agent_entities WHERE kind = ? AND entity_id = ?",
+                    (kind, entity_id),
+                ).fetchone()
+                raise EntityConflict(
+                    kind, entity_id, int(row["revision"]) if row is not None else 0
+                )
+            self._conn.commit()
+            return int(revision) + 1
+
+    def get_entity(self, kind: str, entity_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM agent_entities WHERE kind = ? AND entity_id = ?",
+                (kind, entity_id),
+            ).fetchone()
+        return self._entity_row(row) if row is not None else None
+
+    def list_entities(self, kind: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM agent_entities WHERE kind = ? ORDER BY entity_id", (kind,)
+            ).fetchall()
+        return [self._entity_row(row) for row in rows]
+
+    def delete_entity(self, kind: str, entity_id: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM agent_entities WHERE kind = ? AND entity_id = ?",
+                (kind, entity_id),
+            )
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    @staticmethod
+    def _entity_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "kind": row["kind"],
+            "entity_id": row["entity_id"],
+            "data": _loads(row["payload_json"]),
+            "revision": int(row["revision"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
 
     def close(self) -> None:
         with self._lock:

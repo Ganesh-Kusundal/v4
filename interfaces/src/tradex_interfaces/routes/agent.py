@@ -34,7 +34,7 @@ from tradex_interfaces.agent.llm import (
 from tradex_interfaces.agent.loop import run_turn
 from tradex_interfaces.agent.reports import render_report
 from tradex_interfaces.agent.schemas import tool_specs
-from tradex_interfaces.agent.store import AgentStore, default_db_path
+from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
 from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 
 #: Longest user turn accepted. Beyond this the text is a paste, not a question,
@@ -83,6 +83,13 @@ class SessionCreate(BaseModel):
 class MessageIn(BaseModel):
     text: str
     model: str | None = None
+
+
+class EntityPut(BaseModel):
+    """Opaque JSON document plus the revision the caller last saw."""
+
+    data: dict[str, Any]
+    revision: int | None = None
 
 
 def get_agent_store(request: Request) -> AgentStore:
@@ -175,6 +182,80 @@ def list_messages(
 ) -> list[dict[str, Any]]:
     _require_session(store, session_id)
     return store.list_messages(session_id)
+
+
+# -- durable entities -------------------------------------------------------
+# One revision-checked JSON primitive backs every BFF entity (chat sessions
+# with their goal snapshots, settings, swarm runs, research artifacts, lab
+# jobs, scheduled runs). The Node layer is a cache over these rows; a
+# revision mismatch is a 409 carrying the stored revision, mirroring the
+# workspace blob route.
+
+_MAX_ENTITY_KEY = 128
+
+
+def _validate_entity_key(value: str) -> None:
+    if not value or len(value) > _MAX_ENTITY_KEY or value.strip() != value:
+        raise HTTPException(status_code=422, detail=f"invalid entity key {value!r}")
+
+
+@router.get("/entities/{kind}")
+def list_entities(kind: str, store: AgentStore = Depends(get_agent_store)) -> list[dict[str, Any]]:
+    _validate_entity_key(kind)
+    return store.list_entities(kind)
+
+
+@router.get("/entities/{kind}/{entity_id}")
+def get_entity(
+    kind: str, entity_id: str, store: AgentStore = Depends(get_agent_store)
+) -> dict[str, Any]:
+    _validate_entity_key(kind)
+    _validate_entity_key(entity_id)
+    stored = store.get_entity(kind, entity_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail=f"no entity {kind}/{entity_id}")
+    return stored
+
+
+@router.put(
+    "/entities/{kind}/{entity_id}",
+    dependencies=[Depends(require_csrf_if_session)],
+)
+def put_entity(
+    kind: str,
+    entity_id: str,
+    body: EntityPut,
+    store: AgentStore = Depends(get_agent_store),
+) -> dict[str, Any]:
+    _validate_entity_key(kind)
+    _validate_entity_key(entity_id)
+    try:
+        revision = store.put_entity(kind, entity_id, body.data, body.revision)
+    except EntityConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "stale revision", "stored_revision": exc.stored_revision},
+        ) from exc
+    stored = store.get_entity(kind, entity_id)
+    return {
+        "kind": kind,
+        "entity_id": entity_id,
+        "revision": revision,
+        "updated_at": stored["updated_at"] if stored is not None else None,
+    }
+
+
+@router.delete(
+    "/entities/{kind}/{entity_id}",
+    status_code=204,
+    dependencies=[Depends(require_csrf_if_session)],
+)
+def delete_entity(
+    kind: str, entity_id: str, store: AgentStore = Depends(get_agent_store)
+) -> None:
+    _validate_entity_key(kind)
+    _validate_entity_key(entity_id)
+    store.delete_entity(kind, entity_id)
 
 
 @router.post(

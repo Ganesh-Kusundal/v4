@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from tradex_interfaces.agent.events import MessageDelta, TurnDone
-from tradex_interfaces.agent.store import AgentStore, default_db_path
+from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
 
 
 def _store(tmp_path) -> AgentStore:
@@ -138,3 +139,47 @@ def test_a_stored_event_with_an_unreadable_payload_is_skipped(tmp_path) -> None:
     )
     s._conn.commit()
     assert s.events_after(sid) == []
+
+
+def test_entities_are_revision_checked(tmp_path) -> None:
+    s = _store(tmp_path)
+    rev = s.put_entity("chat_session", "s1", {"title": "a"})
+    assert rev == 1
+    assert s.put_entity("chat_session", "s1", {"title": "b"}, rev) == 2
+    with pytest.raises(EntityConflict) as exc:
+        s.put_entity("chat_session", "s1", {"title": "c"}, rev)
+    assert exc.value.stored_revision == 2
+    stored = s.get_entity("chat_session", "s1")
+    assert stored is not None and stored["data"] == {"title": "b"} and stored["revision"] == 2
+
+
+def test_a_second_create_without_a_revision_conflicts(tmp_path) -> None:
+    s = _store(tmp_path)
+    s.put_entity("settings", "llm", {"model": "a"})
+    with pytest.raises(EntityConflict):
+        s.put_entity("settings", "llm", {"model": "b"})
+
+
+def test_a_nested_goal_snapshot_round_trips_exactly(tmp_path) -> None:
+    s = _store(tmp_path)
+    goal = {
+        "goal": {"goal_id": "g1", "status": "active", "objective": "find alpha"},
+        "claims": [{"claim_id": "c1", "text": "momentum works"}],
+        "criteria": [{"criterion_id": "crit_1", "text": "sharpe > 1", "status": "pending"}],
+        "evidence": [{"evidence_id": "ev_1", "text": "nifty up", "assumptions": {"a": [1, 2]}}],
+        "evidence_count": 1,
+    }
+    s.put_entity("chat_session", "s1", {"session_id": "s1", "goal": goal})
+    stored = s.get_entity("chat_session", "s1")
+    assert stored is not None
+    assert stored["data"]["goal"] == goal
+
+
+def test_entities_are_listed_and_deleted(tmp_path) -> None:
+    s = _store(tmp_path)
+    s.put_entity("lab_job", "j1", {"action": "walk_forward"})
+    s.put_entity("lab_job", "j2", {"action": "factor_audit"})
+    assert [e["entity_id"] for e in s.list_entities("lab_job")] == ["j1", "j2"]
+    assert s.delete_entity("lab_job", "j1") is True
+    assert s.delete_entity("lab_job", "j1") is False
+    assert [e["entity_id"] for e in s.list_entities("lab_job")] == ["j2"]
