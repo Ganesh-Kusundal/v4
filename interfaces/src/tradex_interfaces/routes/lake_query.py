@@ -68,6 +68,12 @@ class LakeRunIntradayScreenerRequest(BaseModel):
     as_of_date: str = ""
 
 
+class LakeCandlesRequest(BaseModel):
+    symbol: str = ""
+    days: int = 126
+    interval: str = "1d"
+
+
 class LakeBacktestIntradayScreenerRequest(BaseModel):
     scan_time: str | None = None
     entry_time: str | None = None
@@ -1208,6 +1214,183 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         con.close()
 
 
+def _normalize_lake_symbol(raw: str) -> str:
+    sym = raw.strip().upper()
+    for prefix in ("NSE:", "BSE:", "IDX:"):
+        if sym.startswith(prefix):
+            sym = sym[len(prefix) :]
+            break
+    for suffix in (".NS", ".BO"):
+        if sym.endswith(suffix):
+            sym = sym[: -len(suffix)]
+            break
+    return sym
+
+
+_INTRADAY_BUCKET_MINUTES: dict[str, int] = {"1m": 1, "5m": 5, "15m": 15}
+
+
+def _run_candles(symbol_raw: str, days_arg: Any, interval_raw: str) -> dict[str, Any]:
+    sym = _normalize_lake_symbol(str(symbol_raw).strip())
+    interval = str(interval_raw or "1d").strip().lower() or "1d"
+    if not sym or not re.fullmatch(r"[A-Z0-9.\-&]+", sym):
+        return {
+            "ok": True,
+            "source": "unavailable",
+            "symbol": sym,
+            "interval": interval,
+            "bars": [],
+        }
+
+    sym_dir = _ohlcv_base_path() / f"symbol={sym}"
+    if not sym_dir.is_dir():
+        return {
+            "ok": True,
+            "source": "unavailable",
+            "symbol": sym,
+            "interval": interval,
+            "bars": [],
+        }
+
+    if interval in _INTRADAY_BUCKET_MINUTES:
+        bucket_mins = _INTRADAY_BUCKET_MINUTES[interval]
+        days = max(1, min(30, int(days_arg or 5)))
+        bars_per_day = 375 // bucket_mins
+        max_bars = min(1500, days * bars_per_day)
+        months_back = max(2, (days // 20) + 2)
+        recent_files, _ = _recent_parquet_files(
+            months_back=months_back, symbols=[sym]
+        )
+        if not recent_files:
+            return {
+                "ok": True,
+                "source": "unavailable",
+                "symbol": sym,
+                "interval": interval,
+                "bars": [],
+            }
+
+        con = duckdb.connect()
+        try:
+            con.execute("SET enable_progress_bar = false;")
+            sql = f"""
+            SELECT time, open, high, low, close, volume
+            FROM (
+                SELECT
+                    strftime(
+                        time_bucket(
+                            INTERVAL '{bucket_mins} minutes',
+                            timestamp,
+                            TIMESTAMP '1970-01-01 09:15:00'
+                        ),
+                        '%Y-%m-%d %H:%M'
+                    ) AS time,
+                    time_bucket(
+                        INTERVAL '{bucket_mins} minutes',
+                        timestamp,
+                        TIMESTAMP '1970-01-01 09:15:00'
+                    ) AS bucket_ts,
+                    round(first(open ORDER BY timestamp), 4) AS open,
+                    round(max(high), 4) AS high,
+                    round(min(low), 4) AS low,
+                    round(last(close ORDER BY timestamp), 4) AS close,
+                    round(sum(volume), 2) AS volume
+                FROM read_parquet(?, hive_partitioning=true)
+                WHERE symbol = '{sym}'
+                  AND strftime(timestamp, '%H:%M') >= '09:15'
+                  AND strftime(timestamp, '%H:%M') <= '15:30'
+                GROUP BY bucket_ts
+                ORDER BY bucket_ts DESC
+                LIMIT {max_bars}
+            )
+            ORDER BY bucket_ts ASC
+            """
+            cur = con.execute(sql, [recent_files])
+            bars = [
+                {
+                    "time": str(row[0]),
+                    "open": float(row[1]),
+                    "high": float(row[2]),
+                    "low": float(row[3]),
+                    "close": float(row[4]),
+                    "volume": float(row[5] or 0),
+                }
+                for row in cur.fetchall()
+                if row[1] is not None and row[4] is not None
+            ]
+            if not bars:
+                return {
+                    "ok": True,
+                    "source": "unavailable",
+                    "symbol": sym,
+                    "interval": interval,
+                    "bars": [],
+                }
+            return {
+                "ok": True,
+                "source": "datalake",
+                "symbol": sym,
+                "interval": interval,
+                "bars": bars,
+            }
+        finally:
+            con.close()
+
+    days = max(5, min(500, int(days_arg or 126)))
+    start_year = max(2020, datetime.now().year - max(1, (days // 220) + 1))
+    cat, svc = _make_query_service()
+    try:
+        sql = f"""
+        SELECT time, open, high, low, close, volume
+        FROM (
+            SELECT
+                timestamp::DATE::VARCHAR AS time,
+                round(first(open ORDER BY timestamp), 4) AS open,
+                round(max(high), 4) AS high,
+                round(min(low), 4) AS low,
+                round(last(close ORDER BY timestamp), 4) AS close,
+                round(sum(volume), 2) AS volume,
+                timestamp::DATE AS dt
+            FROM ohlcv
+            WHERE symbol = '{sym}' AND year >= {start_year}
+            GROUP BY dt
+            ORDER BY dt DESC
+            LIMIT {days}
+        )
+        ORDER BY dt ASC
+        """
+        res = svc.execute(sql, limit=days)
+        bars = [
+            {
+                "time": str(row[0]),
+                "open": float(row[1]),
+                "high": float(row[2]),
+                "low": float(row[3]),
+                "close": float(row[4]),
+                "volume": float(row[5] or 0),
+            }
+            for row in res.rows
+            if row[1] is not None and row[4] is not None
+        ]
+        if not bars:
+            return {
+                "ok": True,
+                "source": "unavailable",
+                "symbol": sym,
+                "interval": "1d",
+                "bars": [],
+            }
+        return {
+            "ok": True,
+            "source": "datalake",
+            "symbol": sym,
+            "interval": "1d",
+            "bars": bars,
+        }
+    finally:
+        cat.close()
+
+
 def _latest_lake_date(svc) -> tuple[str | None, int]:
     ohlcv_dir = _ohlcv_base_path()
     existing_symbols = [
@@ -1462,4 +1645,11 @@ async def lake_backtest_intraday_screener(
 ) -> dict[str, Any]:
     return await asyncio.to_thread(
         _run_backtest_intraday_screener, body.model_dump(exclude_none=True)
+    )
+
+
+@router.post("/candles", dependencies=[Depends(require_auth)])
+async def lake_candles(body: LakeCandlesRequest) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _run_candles, body.symbol, body.days, body.interval
     )
