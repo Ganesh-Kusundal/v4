@@ -2116,7 +2116,17 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
       ((high52w > 0 && (high52w - lastPrice) / high52w <= 0.03) ||
         (low52w > 0 && (lastPrice - low52w) / low52w <= 0.03));
 
-    const olsBeta = computeOlsBeta(bars, niftyEntry.bars);
+    // Spec 0006 AC-6: prefer the measured unclamped OLS beta (at least 30
+    // aligned daily return pairs, closes matched by array position). Short
+    // histories fall back to the legacy date-aligned helper, which needs at
+    // least 15 return pairs; with less data the beta stays unknown (null),
+    // never a constant.
+    const measuredBeta = measuredOlsBeta(
+      bars.map((b) => b.close),
+      niftyEntry.bars.map((b) => b.close),
+    );
+    const olsBeta =
+      measuredBeta.beta !== null ? measuredBeta.beta : computeOlsBeta(bars, niftyEntry.bars);
     const beta = olsBeta;
 
     let bucket: IndianScreenerItem["bucket"] = dayChangePct >= 0 ? "Top Gainers" : "Top Losers";
