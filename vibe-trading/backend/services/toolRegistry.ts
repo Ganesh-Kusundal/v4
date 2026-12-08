@@ -33,7 +33,7 @@ import {
   screenUniverseMomentum,
   syncDatalakeGaps,
 } from "./duckdbService.ts";
-import { registerOrderProposal } from "./orderProposals.ts";
+import { findStoredOrderProposal, registerOrderProposal } from "./orderProposals.ts";
 
 export interface ToolExecutionContext {
   sessionId?: string;
@@ -56,17 +56,26 @@ export interface OrderProposalRecord {
   note: string;
 }
 
-const pendingOrderProposals = new Map<string, OrderProposalRecord>();
-
 export function getPendingOrderProposal(tokenOrId: string): OrderProposalRecord | null {
-  const record = pendingOrderProposals.get(tokenOrId) ?? null;
-  if (!record) return null;
-  if (Date.parse(record.expires_at) <= Date.now()) {
-    pendingOrderProposals.delete(record.confirmation_token);
-    pendingOrderProposals.delete(record.proposal_id);
-    return null;
-  }
-  return record;
+  // Reads the shared proposal store (spec 0007 P4): the chat tool's private
+  // pending map diverged from confirm state and vanished on restart.
+  const stored = findStoredOrderProposal(tokenOrId);
+  if (!stored || stored.kind !== "plain" || stored.source !== "chat") return null;
+  const dto = stored.dto as CorePlainDto;
+  return {
+    proposal_id: stored.proposalId ?? "",
+    confirmation_token: stored.token,
+    expires_at: new Date(stored.expiresAtMs).toISOString(),
+    instrument: dto.instrument_id,
+    side: dto.side,
+    quantity: dto.quantity,
+    order_type: dto.order_type as OrderProposalRecord["order_type"],
+    product: (dto.product ?? "CNC") as OrderProposalRecord["product"],
+    price: dto.price !== undefined ? Number(dto.price) : null,
+    trigger_price: dto.trigger_price !== undefined ? Number(dto.trigger_price) : null,
+    status: "pending_confirmation",
+    note: "Order proposal created for human review only. No order has been transmitted to any broker.",
+  };
 }
 
 type ParamType = "string" | "number" | "integer" | "boolean" | "array";
@@ -1015,8 +1024,6 @@ const TOOL_DEFINITIONS: ToolDefinition[] = [
         status: "pending_confirmation",
         note: "Order proposal created for human review only. No order has been transmitted to any broker.",
       };
-      pendingOrderProposals.set(confirmationToken, proposal);
-      pendingOrderProposals.set(proposalId, proposal);
       const plainDto: CorePlainDto = {
         instrument_id: instrument,
         side,

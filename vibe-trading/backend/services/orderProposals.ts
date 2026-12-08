@@ -155,6 +155,18 @@ export function getStoredOrderProposal(token: string): StoredOrderProposal | nul
   return proposal;
 }
 
+/** Lookup by confirmation token OR proposal id (chat pending reads). */
+export function findStoredOrderProposal(tokenOrId: string): StoredOrderProposal | null {
+  loadProposalsFromFile();
+  pruneExpired();
+  const byToken = proposals.get(tokenOrId);
+  if (byToken) return byToken;
+  for (const proposal of proposals.values()) {
+    if (proposal.proposalId === tokenOrId) return proposal;
+  }
+  return null;
+}
+
 /** All live (unexpired) proposals. Used to block replacement intents (Inc2a). */
 export function listStoredOrderProposals(): StoredOrderProposal[] {
   loadProposalsFromFile();
