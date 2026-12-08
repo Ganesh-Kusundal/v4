@@ -7,6 +7,7 @@ import {
   getAutoSyncStatus,
   getDatalakeCandles,
   maybeTriggerAutoGapSync,
+  queryDatalakeSql,
   resetAutoSyncStateForTests,
   screenUniverseMomentum,
   syncDatalakeGaps,
@@ -198,4 +199,144 @@ test("partial gap_sync (converged: false) allows retry after 60s instead of 15-m
   assert.equal(after65s.triggered, true);
   await new Promise((r) => setTimeout(r, 10));
   resetAutoSyncStateForTests();
+});
+
+// P1 lake door: via marker + LAKE_BRIDGE_FALLBACK flag (spec 0007 slice 1).
+// Bridge spawn is asserted through the injected BridgeRunner, the same
+// mechanism the suites above use; fetch is mocked for the core route.
+const realFetchForLake = globalThis.fetch;
+
+function mockCoreFetch(respond: () => Response): string[] {
+  const seen: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    seen.push(String(input));
+    return respond();
+  }) as typeof fetch;
+  return seen;
+}
+
+function coreOkResponse(payload: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+test("queryDatalakeSql core success carries via=core and never spawns the bridge", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    const seen = mockCoreFetch(() =>
+      coreOkResponse({
+        ok: true,
+        source: "datalake",
+        columns: ["x"],
+        rows: [[1]],
+        row_count: 1,
+        truncated: false,
+        point_in_time_safe: true,
+      }),
+    );
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await queryDatalakeSql({ sql: "SELECT 1 AS x", limit: 5 }, { runner });
+    assert.equal(result.via, "core");
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.rows, [[1]]);
+    assert.equal(bridgeCalls, 0);
+    assert.equal(seen.length, 1);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
+});
+
+test("queryDatalakeSql core failure with fallback on (default) uses bridge and carries via=bridge", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    const commands: string[] = [];
+    const runner: BridgeRunner = async (command) => {
+      commands.push(command);
+      return { ok: true, source: "datalake", columns: ["x"], rows: [[1]] };
+    };
+    const result = await queryDatalakeSql({ sql: "SELECT 1 AS x" }, { runner });
+    assert.equal(result.via, "bridge");
+    assert.deepEqual(commands, ["query_sql"]);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
+});
+
+test("queryDatalakeSql core failure with LAKE_BRIDGE_FALLBACK=0 returns unavailable and never spawns the bridge", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    process.env.LAKE_BRIDGE_FALLBACK = "0";
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await queryDatalakeSql({ sql: "SELECT 1 AS x" }, { runner });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(result.via, "none");
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
+});
+
+test("queryDatalakeSql passes core guardrail refusal through as via=core without a bridge re-run", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() =>
+      coreOkResponse({ ok: false, error: "query_not_allowed", detail: "DROP TABLE is not allowed" }),
+    );
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await queryDatalakeSql({ sql: "DROP TABLE ohlcv" }, { runner });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "query_not_allowed");
+    assert.equal(result.via, "core");
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
 });

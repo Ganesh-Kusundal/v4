@@ -269,11 +269,28 @@ export async function queryDatalakeSql(
   // bridge-shaped response, no subprocess spawn). The bridge runner remains
   // the fallback for core-unreachable deployments (and injected test runners
   // when CORE_API_URL is unset, which keeps existing suites deterministic).
+  // LAKE_BRIDGE_FALLBACK=0 disables the fallback: core failure returns the
+  // in-band unavailable shape with no bridge spawn. Every return carries an
+  // additive `via` marker ("core" | "bridge" | "none") for observability;
+  // existing fields are untouched. A core in-band guardrail refusal
+  // (ok:false) passes through as-is and never re-runs on the bridge.
+  const bridgeFallbackEnabled = !/^(0|off|false)$/i.test(
+    (process.env.LAKE_BRIDGE_FALLBACK ?? "").trim(),
+  );
   if (process.env.CORE_API_URL?.trim()) {
     const viaCore = await coreLakeQuery(params.sql, params.limit ?? 100).catch(() => null);
-    if (viaCore) return viaCore;
+    if (viaCore) return { ...viaCore, via: "core" };
+    if (!bridgeFallbackEnabled) {
+      return {
+        ok: false,
+        error: "lake_unavailable",
+        detail: "core lake query unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
+        via: "none",
+      };
+    }
   }
-  return runner("query_sql", params as Record<string, unknown>, 60_000);
+  const viaBridge = await runner("query_sql", params as Record<string, unknown>, 60_000);
+  return { ...viaBridge, via: "bridge" };
 }
 
 export async function syncDatalakeGaps(
