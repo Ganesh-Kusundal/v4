@@ -1,10 +1,10 @@
-"""Route-vs-bridge parity for the lake gap-sync door (spec 0007 P1 slice 6).
+"""Core route vs captured-golden parity for the lake gap-sync door (spec 0007 P1 slice 6).
 
-The bridge ``cmd_gap_sync`` is invoked in-process exactly like the other
-lake parity suites. Both sides are patched to the same fake broker, sync
-service, universe loader, storage, and env loader, so the assertion is
-payload parity for the report shapes the BFF consumes. The core also
-exposes an async job wrapper (``POST /api/lake/gap-sync`` start plus
+Payloads were captured from the bridge ``cmd_gap_sync`` against the same
+fake broker/service fixture (``golden/gap_sync.json``, window dates
+normalized to ``<DATE>``) before the bridge was deleted, so the assertion
+is exact payload parity for the report shapes the BFF consumes. The core
+also exposes an async job wrapper (``POST /api/lake/gap-sync`` start plus
 ``GET /api/lake/gap-sync/status``) because a full converge can run for
 minutes; job tests pin single-flight, synchronous dry-run, and the
 clamps the bridge applies.
@@ -12,8 +12,7 @@ clamps the bridge applies.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
+import json
 import threading
 import time
 from pathlib import Path
@@ -32,15 +31,13 @@ from tradex_market_data.sync_service import SyncLocked  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _load_bridge():
-    spec = importlib.util.spec_from_file_location(
-        "duckdb_bridge", REPO_ROOT / "scripts" / "duckdb_bridge.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("duckdb_bridge", module)
-    spec.loader.exec_module(module)
-    return module
+def _load_golden() -> dict:
+    path = Path(__file__).resolve().parent / "golden" / "gap_sync.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _without_window(body: dict) -> dict:
+    return {k: v for k, v in body.items() if k not in ("window_start", "window_end")}
 
 
 class _FakeBroker:
@@ -91,7 +88,6 @@ class _FakeSyncService:
 
 @pytest.fixture()
 def _patch_both(tmp_path, monkeypatch):
-    bridge = _load_bridge()
     broker = _FakeBroker()
     svc = _FakeSyncService()
     store_dir = tmp_path / "data"
@@ -120,23 +116,13 @@ def _patch_both(tmp_path, monkeypatch):
             self.budget_seconds = kwargs.get("budget_seconds")
 
     def _install(brokers: dict, available: bool = True) -> None:
-        # Patch the bridge module attributes AND the source modules it
-        # imported at load time (the bridge binds the real classes at
-        # import, so module attributes on the bridge are the only handle
-        # that matters for cmd_gap_sync, while the core route resolves
-        # its imports lazily inside _run_gap_sync).
-        for mod in (bridge, lake_route):
-            monkeypatch.setattr(mod, "_load_env_local", lambda: None, raising=False)
-            monkeypatch.setattr(
-                mod, "_discover_existing_instruments", _discover, raising=False
-            )
-            monkeypatch.setattr(
-                mod, "ParquetStorage", _FakeStorage, raising=False
-            )
-            monkeypatch.setattr(
-                mod, "SyncService", _make_service, raising=False
-            )
-            monkeypatch.setattr(mod, "SyncConfig", _FakeConfig, raising=False)
+        # The core route resolves its imports lazily inside _run_gap_sync,
+        # so patch the source modules (and the route module for helpers).
+        monkeypatch.setattr(lake_route, "_load_env_local", lambda: None)
+        monkeypatch.setattr(lake_route, "_discover_existing_instruments", _discover)
+        monkeypatch.setattr(lake_route, "ParquetStorage", _FakeStorage, raising=False)
+        monkeypatch.setattr(lake_route, "SyncService", _make_service, raising=False)
+        monkeypatch.setattr(lake_route, "SyncConfig", _FakeConfig, raising=False)
 
         def _build(candidate):
             if candidate in brokers:
@@ -145,15 +131,7 @@ def _patch_both(tmp_path, monkeypatch):
 
         from tradex_runtime import live as runtime_live
 
-        monkeypatch.setattr(
-            runtime_live, "build_broker_from_env", _build, raising=False
-        )
-        monkeypatch.setattr(
-            bridge.__dict__.get("build_broker_from_env", runtime_live),
-            "build_broker_from_env",
-            _build,
-            raising=False,
-        )
+        monkeypatch.setattr(runtime_live, "build_broker_from_env", _build, raising=False)
 
         def _resolve(b, instruments):
             kept = [i for i in instruments if i.symbol != "CCC"]
@@ -168,14 +146,11 @@ def _patch_both(tmp_path, monkeypatch):
             _resolve,
             raising=False,
         )
-        # The bridge resolves PaperBroker through a lazy import from
-        # tradex_brokers, so patching the package attribute covers it;
-        # the core route imports it lazily too.
+        # The core route imports PaperBroker lazily from tradex_brokers,
+        # so patching the package attribute covers the dry-run path.
         monkeypatch.setattr("tradex_brokers.PaperBroker", _FakeBroker, raising=False)
-        # cmd_gap_sync in the bridge calls SyncService/ParquetStorage
-        # imported at module load; those names live on the bridge module
-        # itself, covered above. The core route imports inside the
-        # function, so patch the source modules for it.
+        # The core route imports the sync classes inside the function, so
+        # patch the source modules for it.
         monkeypatch.setattr(
             "tradex_market_data.parquet_storage.ParquetStorage",
             _FakeStorage,
@@ -190,7 +165,7 @@ def _patch_both(tmp_path, monkeypatch):
         lake_route._reset_gap_sync_job_for_tests()
         return _discover
 
-    return _install, bridge, broker, svc
+    return _install, broker, svc
 
 
 def _client() -> TestClient:
@@ -198,13 +173,13 @@ def _client() -> TestClient:
 
 
 class TestGapSyncParity:
-    def test_dry_run_matches_bridge(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+    def test_dry_run_matches_golden(self, _patch_both):
+        install, broker, svc = _patch_both
         install({})
+        golden = _load_golden()["dry_run"]
 
         resp = _client().post("/api/lake/gap-sync", json={"dry_run": True})
         route_body = resp.json()
-        bridge_body = bridge.cmd_gap_sync({"dry_run": True})
 
         assert resp.status_code == 200
         for key in (
@@ -214,47 +189,42 @@ class TestGapSyncParity:
             "gapped_symbols_count",
             "gapped_symbols_sample",
         ):
-            assert route_body[key] == bridge_body[key], key
+            assert route_body[key] == golden[key], key
         assert route_body["ok"] is True
         assert route_body["gapped_symbols_count"] == 2
         assert route_body["gapped_symbols_sample"] == ["AAA", "BBB"]
         assert route_body["existing_symbols_checked"] == 3
 
-    def test_no_matching_symbols_matches_bridge(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+    def test_no_matching_symbols_matches_golden(self, _patch_both):
+        install, broker, svc = _patch_both
         install({})
 
-        resp = _client().post(
-            "/api/lake/gap-sync", json={"symbols": ["ZZZ"], "dry_run": True}
-        )
-        assert resp.json() == bridge.cmd_gap_sync(
-            {"symbols": ["ZZZ"], "dry_run": True}
-        )
+        resp = _client().post("/api/lake/gap-sync", json={"symbols": ["ZZZ"], "dry_run": True})
+        assert resp.json() == _load_golden()["no_symbols"]
         assert resp.json()["error"] == "no_matching_existing_symbols"
 
-    def test_broker_unavailable_matches_bridge(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+    def test_broker_unavailable_matches_golden(self, _patch_both):
+        install, broker, svc = _patch_both
         install({})
+        golden = _load_golden()["broker_unavailable"]
 
         resp = _client().post("/api/lake/gap-sync", json={})
         route_body = resp.json()
-        bridge_body = bridge.cmd_gap_sync({})
 
         assert resp.status_code == 200
-        assert route_body["error"] == bridge_body["error"] == "broker_unavailable"
-        assert route_body["detail"] == bridge_body["detail"]
+        assert route_body["error"] == golden["error"] == "broker_unavailable"
+        assert route_body["detail"] == golden["detail"]
         assert "dhan:" in route_body["detail"]
         assert "upstox:" in route_body["detail"]
 
-    def test_converge_report_matches_bridge(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+    def test_converge_report_matches_golden(self, _patch_both):
+        install, broker, svc = _patch_both
         install({"dhan": broker})
 
         resp = _client().post("/api/lake/gap-sync", json={})
         route_body = resp.json()
-        bridge_body = bridge.cmd_gap_sync({})
 
-        assert route_body == bridge_body
+        assert route_body == _load_golden()["converge"]
         assert route_body["ok"] is True
         assert route_body["broker"] == "dhan"
         assert route_body["existing_symbols_checked"] == 3
@@ -267,22 +237,21 @@ class TestGapSyncParity:
         assert route_body["skipped_count"] == 1
         assert route_body["failed_count"] == 1
 
-    def test_sync_locked_matches_bridge(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+    def test_sync_locked_matches_golden(self, _patch_both):
+        install, broker, svc = _patch_both
         install({"dhan": broker})
         svc.error = SyncLocked("another sync holds the lock")
 
         resp = _client().post("/api/lake/gap-sync", json={})
         route_body = resp.json()
-        bridge_body = bridge.cmd_gap_sync({})
 
-        assert route_body == bridge_body
+        assert route_body == _load_golden()["sync_locked"]
         assert route_body["error"] == "sync_locked"
 
 
 class TestGapSyncJob:
     def test_async_start_status_and_single_flight(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+        install, broker, svc = _patch_both
         install({"dhan": broker})
         svc.gate = threading.Event()
 
@@ -313,7 +282,7 @@ class TestGapSyncJob:
         assert final["gap_sync_status"]["last_error"] is None
 
     def test_sync_true_waits_for_report(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+        install, broker, svc = _patch_both
         install({"dhan": broker})
 
         client = _client()
@@ -325,7 +294,7 @@ class TestGapSyncJob:
         assert status["gap_sync_status"]["last_report"]["written"] == 9
 
     def test_clamps_match_bridge(self, _patch_both):
-        install, bridge, broker, svc = _patch_both
+        install, broker, svc = _patch_both
         install({"dhan": broker})
 
         resp = _client().post(

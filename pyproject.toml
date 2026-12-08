@@ -120,11 +120,6 @@ max-statements = 850
 # including tests would make the baseline about test style instead.
 "**/tests/**" = ["C901", "PLR0912", "PLR0915"]
 "**/test_*.py" = ["C901", "PLR0912", "PLR0915"]
-# The DuckDB bridge script carries its SQL as long literals; E501 there
-# measures query width, not code readability, and wrapping SQL strings
-# to satisfy a Python line limit only adds churn.
-"scripts/duckdb_bridge.py" = ["E501"]
-
 [tool.mypy]
 # Root mypy config. Its absence is why this gate was inert: mypy resolves
 # config from the *current directory*, so a `mypy <pkg>/src/...` run from the

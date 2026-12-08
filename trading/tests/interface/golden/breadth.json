@@ -1,0 +1,31 @@
+{
+  "breadth": {
+    "data_max_date": "<TODAY>",
+    "dma": 5,
+    "expected_last_closed_date": "<TODAY>",
+    "has_gap": true,
+    "latest_breadth_date": "<TODAY>",
+    "ok": true,
+    "rows": [
+      {
+        "above_dma": 30,
+        "advances": 30,
+        "date": "<TODAY>",
+        "declines": 30,
+        "pct_above_dma": 50.0,
+        "total_symbols": 60
+      }
+    ],
+    "source": "datalake",
+    "universe_count": 60
+  },
+  "empty": {
+    "data_max_date": null,
+    "error": "empty_datalake",
+    "expected_last_closed_date": "<TODAY>",
+    "has_gap": true,
+    "ok": false,
+    "rows": [],
+    "universe_count": 0
+  }
+}

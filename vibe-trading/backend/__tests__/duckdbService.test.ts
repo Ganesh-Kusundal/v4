@@ -19,51 +19,65 @@ import {
 
 test("screenUniverseMomentum triggers background gap sync once when has_gap is true and respects single-flight", async () => {
   resetAutoSyncStateForTests();
-  const calls: Array<{ command: string; payload: Record<string, unknown> }> = [];
-  let resolveGapSync!: (value: Record<string, unknown>) => void;
-  const gapSyncPromise = new Promise<Record<string, unknown>>((resolve) => {
-    resolveGapSync = resolve;
-  });
+  const savedCoreUrl = process.env.CORE_API_URL;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    let resolveGapSync!: (value: Record<string, unknown>) => void;
+    const gapSyncPromise = new Promise<Record<string, unknown>>((resolve) => {
+      resolveGapSync = resolve;
+    });
+    let gapSyncStarted = false;
+    const momentumBody = {
+      ok: true,
+      source: "datalake",
+      universe_count: 501,
+      data_max_date: "2026-12-02",
+      expected_last_closed_date: "2026-12-04",
+      has_gap: true,
+      rows: [{ symbol: "WELSPUNLIV", ret_window_pct: 51.43 }],
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/lake/momentum")) {
+        return new Response(JSON.stringify(momentumBody), { status: 200 });
+      }
+      if (url.includes("/api/lake/gap-sync/status")) {
+        if (!gapSyncStarted) return new Response(JSON.stringify({ gap_sync_status: { status: "running" } }), { status: 200 });
+        return new Response(
+          JSON.stringify({ gap_sync_status: { status: "completed", last_report: { ok: true, written: 1200, converged: true }, last_error: null } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/lake/gap-sync")) {
+        gapSyncStarted = true;
+        return new Response(JSON.stringify({ started: true, already_running: false }), { status: 200 });
+      }
+      throw new Error(`unexpected url ${url}`);
+    }) as typeof fetch;
+    const runner: BridgeRunner = async () => gapSyncPromise;
 
-  const runner: BridgeRunner = async (command, payload) => {
-    calls.push({ command, payload });
-    if (command === "screen_momentum") {
-      return {
-        ok: true,
-        source: "datalake",
-        universe_count: 501,
-        data_max_date: "2026-12-02",
-        expected_last_closed_date: "2026-12-04",
-        has_gap: true,
-        rows: [{ symbol: "WELSPUNLIV", ret_window_pct: 51.43 }],
-      };
-    }
-    return gapSyncPromise;
-  };
+    const first = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
+    assert.equal(first.auto_gap_sync_triggered, true);
+    assert.equal(getAutoSyncStatus().status, "running");
 
-  const first = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
-  assert.equal(first.auto_gap_sync_triggered, true);
-  assert.equal(getAutoSyncStatus().status, "running");
+    const second = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
+    assert.equal(second.auto_gap_sync_triggered, false);
 
-  // Second call while still running must NOT spawn a duplicate gap_sync
-  const second = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
-  assert.equal(second.auto_gap_sync_triggered, false);
+    resolveGapSync({ ok: true, written: 1200, converged: true });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(getAutoSyncStatus().status, "completed");
 
-  const gapCalls = calls.filter((c) => c.command === "gap_sync");
-  assert.equal(gapCalls.length, 1);
-  assert.equal(gapCalls[0].payload.lookback_days, 45);
-
-  resolveGapSync({ ok: true, written: 1200, converged: true });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(getAutoSyncStatus().status, "completed");
-
-  // Within cooldown window, maybeTriggerAutoGapSync must not re-trigger
-  const third = maybeTriggerAutoGapSync(true, "repeat check", {
-    runner,
-    nowMs: Date.now(),
-  });
-  assert.equal(third.triggered, false);
-  resetAutoSyncStateForTests();
+    const third = maybeTriggerAutoGapSync(true, "repeat check", {
+      runner,
+      nowMs: Date.now(),
+    });
+    assert.equal(third.triggered, false);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    resetAutoSyncStateForTests();
+  }
 });
 
 test("maybeTriggerAutoGapSync does nothing when has_gap is false", () => {
@@ -94,91 +108,152 @@ test("buildAutoOpenUiBlockFromTools emits CandlestickWidget for screen_universe_
 
 test("targeted syncDatalakeGaps does not block subsequent full-universe auto gap sync", async () => {
   resetAutoSyncStateForTests();
-  const gapCalls: Array<Record<string, unknown>> = [];
-  const runner: BridgeRunner = async (command, payload) => {
-    if (command === "gap_sync") {
-      gapCalls.push(payload);
-      return { ok: true, written: 10, converged: true };
-    }
-    return {
-      ok: true,
-      has_gap: true,
-      data_max_date: "2026-12-02",
-      expected_last_closed_date: "2026-12-04",
-      rows: [],
+  const savedCoreUrl = process.env.CORE_API_URL;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    const gapCalls: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/lake/gap-sync/status")) {
+        return new Response(
+          JSON.stringify({ gap_sync_status: { status: "completed", last_report: { ok: true, written: 10, converged: true }, last_error: null } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/lake/gap-sync")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        gapCalls.push(body);
+        if (body.wait === false) {
+          return new Response(JSON.stringify({ started: true, already_running: false }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true, written: 10, converged: true }), { status: 200 });
+      }
+      if (url.includes("/api/lake/momentum")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            has_gap: true,
+            data_max_date: "2026-12-02",
+            expected_last_closed_date: "2026-12-04",
+            rows: [],
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`unexpected url ${url}`);
+    }) as typeof fetch;
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
-  };
 
-  await syncDatalakeGaps({ symbols: ["TCS"], lookback_days: 7, wait: true }, { runner });
-  const screenRes = await screenUniverseMomentum({ lookback_days: 63 }, { runner });
-  assert.equal(screenRes.auto_gap_sync_triggered, true);
+    await syncDatalakeGaps({ symbols: ["TCS"], lookback_days: 7, wait: true }, { runner });
+    const screenRes = await screenUniverseMomentum({ lookback_days: 63 }, { runner });
+    assert.equal(screenRes.auto_gap_sync_triggered, true);
 
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(gapCalls.length, 2);
-  assert.deepEqual(gapCalls[0].symbols, ["TCS"]);
-  assert.equal(gapCalls[1].symbols, undefined);
-  resetAutoSyncStateForTests();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(gapCalls.length, 2);
+    assert.deepEqual(gapCalls[0].symbols, ["TCS"]);
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    resetAutoSyncStateForTests();
+  }
 });
 
-test("getDatalakeCandles normalizes bridge response and falls back to unavailable", async () => {
-  const okRunner: BridgeRunner = async () => ({
-    ok: true,
-    source: "datalake",
-    bars: [{ time: "2026-11-06", open: 230, high: 242, low: 229, close: 240.78, volume: 1000 }],
-  });
-  const ok = await getDatalakeCandles("NSE:WELSPUNLIV", 63, { runner: okRunner });
-  assert.equal(ok.source, "datalake");
-  assert.equal(ok.bars.length, 1);
+test("getDatalakeCandles normalizes core response and falls back to unavailable", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    let mode: "ok" | "empty" = "ok";
+    globalThis.fetch = (async () => {
+      if (mode === "ok") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            source: "datalake",
+            bars: [{ time: "2026-11-06", open: 230, high: 242, low: 229, close: 240.78, volume: 1000 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, source: "unavailable", bars: [] }), { status: 200 });
+    }) as typeof fetch;
+    const ok = await getDatalakeCandles("NSE:WELSPUNLIV", 63);
+    assert.equal(ok.source, "datalake");
+    assert.equal(ok.bars.length, 1);
 
-  const emptyRunner: BridgeRunner = async () => ({ ok: true, source: "unavailable", bars: [] });
-  const miss = await getDatalakeCandles("UNKNOWN", 63, { runner: emptyRunner });
-  assert.equal(miss.source, "unavailable");
-  assert.deepEqual(miss.bars, []);
+    mode = "empty";
+    const miss = await getDatalakeCandles("UNKNOWN", 63);
+    assert.equal(miss.source, "unavailable");
+    assert.deepEqual(miss.bars, []);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+  }
 });
 
 test("backtestIntradayScreener registers StoredRun in backtestData and triggers gap sync if stale", async () => {
   resetAutoSyncStateForTests();
-  const runner: BridgeRunner = async (command) => {
-    if (command === "gap_sync") {
-      return { ok: true, converged: true };
-    }
-    return {
-      ok: true,
-      source: "datalake",
-      universe_count: 501,
-      period: { start_date: "2026-10-01", end_date: "2026-11-06", trading_days_evaluated: 25, days_with_signals: 2 },
-      rules: { scan_time: "09:45", entry_time: "09:50", exit_time: "15:15" },
-      metrics: {
-        final_value: 103200,
-        total_return: 0.032,
-        annual_return: 0.35,
-        max_drawdown: -0.012,
-        sharpe: 2.1,
-        volatility: 0.14,
-        win_rate: 0.65,
-        trade_count: 10,
-      },
-      equity_curve: [
-        { time: "2026-10-01", equity: 101000, drawdown: 0 },
-        { time: "2026-10-02", equity: 99788, drawdown: -0.012 },
-        { time: "2026-10-05", equity: 103200, drawdown: 0 },
-      ],
-      sample_trades: [
-        { date: "2026-10-01", symbol: "SAILIFE", side: "BUY", entry_px: 1700, exit_px: 1735, exit_reason: "TIME", ret_pct: 1.96, rel_vol: 12.4, gap_pct: 2.1 },
-      ],
-      data_max_date: "2026-11-06",
-      expected_last_closed_date: "2026-12-04",
-      has_gap: false,
-    };
-  };
+  const savedCoreUrl = process.env.CORE_API_URL;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/lake/intraday-screener/backtest")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            source: "datalake",
+            universe_count: 501,
+            period: { start_date: "2026-10-01", end_date: "2026-11-06", trading_days_evaluated: 25, days_with_signals: 2 },
+            rules: { scan_time: "09:45", entry_time: "09:50", exit_time: "15:15" },
+            metrics: {
+              final_value: 103200,
+              total_return: 0.032,
+              annual_return: 0.35,
+              max_drawdown: -0.012,
+              sharpe: 2.1,
+              volatility: 0.14,
+              win_rate: 0.65,
+              trade_count: 10,
+            },
+            equity_curve: [
+              { time: "2026-10-01", equity: 101000, drawdown: 0 },
+              { time: "2026-10-02", equity: 99788, drawdown: -0.012 },
+              { time: "2026-10-05", equity: 103200, drawdown: 0 },
+            ],
+            sample_trades: [
+              { date: "2026-10-01", symbol: "SAILIFE", side: "BUY", entry_px: 1700, exit_px: 1735, exit_reason: "TIME", ret_pct: 1.96, rel_vol: 12.4, gap_pct: 2.1 },
+            ],
+            data_max_date: "2026-11-06",
+            expected_last_closed_date: "2026-12-04",
+            has_gap: false,
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`unexpected url ${url}`);
+    }) as typeof fetch;
+    const runner: BridgeRunner = async () => ({ ok: true, converged: true });
 
-  const res = await backtestIntradayScreener({ scan_time: "09:45", entry_time: "09:50", exit_time: "15:15" }, { runner });
-  assert.equal(res.ok, true);
-  assert.ok(typeof res.run_id === "string" && res.run_id.startsWith("run_scr_"));
-  const stored = getStoredRun(String(res.run_id));
-  assert.ok(stored, "run_id must be retrievable via getStoredRun");
-  assert.equal(stored.codes[0], "SAILIFE");
-  assert.equal((stored.data.metrics as Record<string, number>).trade_count, 10);
+    const res = await backtestIntradayScreener({ scan_time: "09:45", entry_time: "09:50", exit_time: "15:15" }, { runner });
+    assert.equal(res.ok, true);
+    assert.ok(typeof res.run_id === "string" && res.run_id.startsWith("run_scr_"));
+    const stored = getStoredRun(String(res.run_id));
+    assert.ok(stored, "run_id must be retrievable via getStoredRun");
+    assert.equal(stored.codes[0], "SAILIFE");
+    assert.equal((stored.data.metrics as Record<string, number>).trade_count, 10);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    resetAutoSyncStateForTests();
+  }
 });
 
 test("partial gap_sync (converged: false) allows retry after 60s instead of 15-minute lockout", async () => {
@@ -262,7 +337,7 @@ test("queryDatalakeSql core success carries via=core and never spawns the bridge
   }
 });
 
-test("queryDatalakeSql core failure with fallback on (default) uses bridge and carries via=bridge", async () => {
+test("queryDatalakeSql core failure returns typed unavailable and never spawns (bridge retired)", async () => {
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
   try {
@@ -271,14 +346,16 @@ test("queryDatalakeSql core failure with fallback on (default) uses bridge and c
     mockCoreFetch(() => {
       throw new Error("ECONNREFUSED");
     });
-    const commands: string[] = [];
-    const runner: BridgeRunner = async (command) => {
-      commands.push(command);
-      return { ok: true, source: "datalake", columns: ["x"], rows: [[1]] };
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
     const result = await queryDatalakeSql({ sql: "SELECT 1 AS x" }, { runner });
-    assert.equal(result.via, "bridge");
-    assert.deepEqual(commands, ["query_sql"]);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(result.via, "none");
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
@@ -391,7 +468,7 @@ test("getMarketBreadth core success carries via=core and never spawns the bridge
   }
 });
 
-test("getMarketBreadth core failure with fallback on (default) uses bridge and carries via=bridge", async () => {
+test("getMarketBreadth core failure returns typed unavailable and never spawns (bridge retired)", async () => {
   resetAutoSyncStateForTests();
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
@@ -401,16 +478,16 @@ test("getMarketBreadth core failure with fallback on (default) uses bridge and c
     mockCoreFetch(() => {
       throw new Error("ECONNREFUSED");
     });
-    const commands: string[] = [];
-    const runner: BridgeRunner = async (command) => {
-      commands.push(command);
-      assert.equal(command, "market_breadth");
-      return { ...breadthBridgeResult };
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
     const result = await getMarketBreadth({ dma: 20, days: 1 }, { runner });
-    assert.equal(result.via, "bridge");
-    assert.equal(result.ok, true);
-    assert.deepEqual(commands, ["market_breadth"]);
+    assert.equal(result.via, "none");
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
@@ -504,7 +581,7 @@ test("screenUniverseMomentum core success carries via=core and never spawns the 
   }
 });
 
-test("screenUniverseMomentum core failure with fallback on (default) uses bridge and carries via=bridge", async () => {
+test("screenUniverseMomentum core failure returns typed unavailable and never spawns (bridge retired)", async () => {
   resetAutoSyncStateForTests();
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
@@ -514,16 +591,16 @@ test("screenUniverseMomentum core failure with fallback on (default) uses bridge
     mockCoreFetch(() => {
       throw new Error("ECONNREFUSED");
     });
-    const commands: string[] = [];
-    const runner: BridgeRunner = async (command) => {
-      commands.push(command);
-      assert.equal(command, "screen_momentum");
-      return { ...momentumCoreResult };
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
     const result = await screenUniverseMomentum({ lookback_days: 63, limit: 5 }, { runner });
-    assert.equal(result.via, "bridge");
-    assert.equal(result.ok, true);
-    assert.deepEqual(commands, ["screen_momentum"]);
+    assert.equal(result.via, "none");
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
@@ -620,7 +697,7 @@ test("getIntradayScreenerLake core success normalizes without via leak or gap sy
   }
 });
 
-test("getIntradayScreenerLake core failure with fallback on (default) uses bridge", async () => {
+test("getIntradayScreenerLake core failure returns typed unavailable and never spawns (bridge retired)", async () => {
   resetAutoSyncStateForTests();
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
@@ -630,15 +707,14 @@ test("getIntradayScreenerLake core failure with fallback on (default) uses bridg
     mockCoreFetch(() => {
       throw new Error("ECONNREFUSED");
     });
-    const commands: string[] = [];
-    const runner: BridgeRunner = async (command) => {
-      commands.push(command);
-      assert.equal(command, "intraday_screener");
-      return { ...intradayLakeResult };
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
     const result = await getIntradayScreenerLake({ limit: 5 }, { runner });
-    assert.equal(result.ok, true);
-    assert.deepEqual(commands, ["intraday_screener"]);
+    assert.equal(result.ok, false);
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
@@ -723,7 +799,7 @@ test("runIntradayScreener core success carries via=core and never spawns the bri
   }
 });
 
-test("runIntradayScreener core failure with fallback on (default) uses bridge and carries via=bridge", async () => {
+test("runIntradayScreener core failure returns typed unavailable and never spawns (bridge retired)", async () => {
   resetAutoSyncStateForTests();
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
@@ -733,15 +809,16 @@ test("runIntradayScreener core failure with fallback on (default) uses bridge an
     mockCoreFetch(() => {
       throw new Error("ECONNREFUSED");
     });
-    const commands: string[] = [];
-    const runner: BridgeRunner = async (command) => {
-      commands.push(command);
-      assert.equal(command, "run_intraday_screener");
-      return { ...runScreenerResult };
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
     const result = await runIntradayScreener({ scan_time: "09:45" }, { runner });
-    assert.equal(result.via, "bridge");
-    assert.deepEqual(commands, ["run_intraday_screener"]);
+    assert.equal(result.via, "none");
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
@@ -821,7 +898,7 @@ test("backtestIntradayScreener core validation refusal passes through via=core w
   }
 });
 
-test("backtestIntradayScreener core failure with fallback on (default) uses bridge", async () => {
+test("backtestIntradayScreener core failure returns typed unavailable and never spawns (bridge retired)", async () => {
   resetAutoSyncStateForTests();
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
@@ -831,19 +908,19 @@ test("backtestIntradayScreener core failure with fallback on (default) uses brid
     mockCoreFetch(() => {
       throw new Error("ECONNREFUSED");
     });
-    const commands: string[] = [];
-    const runner: BridgeRunner = async (command) => {
-      commands.push(command);
-      assert.equal(command, "backtest_intraday_screener");
-      return { ok: false, error: "invalid_window", detail: "exit_time must be after entry_time" };
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
     const result = await backtestIntradayScreener(
       { scan_time: "09:45", entry_time: "15:15", exit_time: "09:50" },
       { runner },
     );
-    assert.equal(result.via, "bridge");
-    assert.equal(result.error, "invalid_window");
-    assert.deepEqual(commands, ["backtest_intraday_screener"]);
+    assert.equal(result.via, "none");
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
@@ -925,7 +1002,7 @@ test("getDatalakeCandles core success returns datalake bars without spawn", asyn
   }
 });
 
-test("getDatalakeCandles core failure with fallback on (default) uses bridge", async () => {
+test("getDatalakeCandles core failure returns unavailable and never spawns (bridge retired)", async () => {
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
   try {
@@ -934,15 +1011,15 @@ test("getDatalakeCandles core failure with fallback on (default) uses bridge", a
     mockCoreFetch(() => {
       throw new Error("ECONNREFUSED");
     });
-    const commands: string[] = [];
-    const runner: BridgeRunner = async (command) => {
-      commands.push(command);
-      assert.equal(command, "get_candles");
-      return { ...candlesCoreResult };
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
     };
     const result = await getDatalakeCandles("TCS", 5, { runner, interval: "5m" });
-    assert.equal(result.source, "datalake");
-    assert.deepEqual(commands, ["get_candles"]);
+    assert.equal(result.source, "unavailable");
+    assert.deepEqual(result.bars, []);
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
@@ -1044,7 +1121,7 @@ test("syncDatalakeGaps core failure with LAKE_BRIDGE_FALLBACK=0 returns lake_una
   }
 });
 
-test("syncDatalakeGaps core failure with fallback enabled spawns the bridge", async () => {
+test("syncDatalakeGaps core failure returns typed unavailable and never spawns (bridge retired)", async () => {
   resetAutoSyncStateForTests();
   const savedCoreUrl = process.env.CORE_API_URL;
   const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
@@ -1064,9 +1141,9 @@ test("syncDatalakeGaps core failure with fallback enabled spawns the bridge", as
       { symbols: ["TCS"], lookback_days: 7, wait: true },
       { runner },
     );
-    assert.equal(result.ok, true);
-    assert.equal(result.written, 7);
-    assert.equal(bridgeCalls, 1);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(bridgeCalls, 0);
   } finally {
     globalThis.fetch = realFetchForLake;
     if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;

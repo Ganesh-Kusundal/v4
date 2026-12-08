@@ -1,9 +1,9 @@
-"""Route-vs-bridge parity for universe momentum (spec 0007 P1 slice 3).
+"""Core route vs captured-golden parity for universe momentum (spec 0007 P1 slice 3).
 
-The bridge is invoked in-process by importing ``scripts/duckdb_bridge.py``
-and calling ``cmd_screen_momentum`` directly. Both sides share one
-temporary hive lake (bridge ``PROJECT_ROOT`` and core
-``TRADEX_DATALAKE_ROOT`` aligned to the same temp ``data`` root), one
+Payloads were captured from the bridge ``cmd_screen_momentum`` under this
+exact fixture (``golden/momentum.json``, dates normalized to ``<TODAY>``)
+before the bridge was deleted. The suite shares one temporary hive lake
+with ``TRADEX_DATALAKE_ROOT`` aligned to the temp ``data`` root, one
 identical ``_gap_metadata`` patch, and a SHA256 fingerprint over the
 seeded parquet bytes asserted before any comparison runs. Seed dates
 derive from today (360 sessions ending today), so the year-window
@@ -16,8 +16,7 @@ window cliff and ``_gap_metadata`` keeps the wall-clock 2026 holiday list.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
-import sys
+import json
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -36,15 +35,22 @@ SHORT_SESSIONS = 30
 STALE_SESSIONS = 300
 
 
-def _load_bridge():
-    spec = importlib.util.spec_from_file_location(
-        "duckdb_bridge", REPO_ROOT / "scripts" / "duckdb_bridge.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("duckdb_bridge", module)
-    spec.loader.exec_module(module)
-    return module
+def _load_golden(name: str) -> dict:
+    """Load a captured bridge payload, denormalizing the date placeholder."""
+    path = Path(__file__).resolve().parent / "golden" / f"{name}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    today = date.today().isoformat()
+
+    def restore(value):
+        if isinstance(value, dict):
+            return {k: restore(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [restore(v) for v in value]
+        if isinstance(value, str):
+            return value.replace("<TODAY>", today)
+        return value
+
+    return restore(data)
 
 
 def _last_session_date(start: date, count: int) -> date:
@@ -90,12 +96,8 @@ def _seed_symbol(
                 "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
                 "volume BIGINT, year INTEGER, month INTEGER)"
             )
-            con.executemany(
-                "INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", month_rows
-            )
-            con.execute(
-                "COPY bars TO ? (FORMAT PARQUET)", [str(month_dir / "data.parquet")]
-            )
+            con.executemany("INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", month_rows)
+            con.execute("COPY bars TO ? (FORMAT PARQUET)", [str(month_dir / "data.parquet")])
         finally:
             con.close()
 
@@ -138,17 +140,11 @@ def _seed_lake(tmp_path: Path) -> tuple[Path, str, str]:
     # Short history: 30 sessions only, excluded by the bar_count >= 64 rule.
     _seed_symbol(ohlcv, "SHORT", start, SHORT_SESSIONS, base_price=200.0, drift=1.0)
     # Stale: long history that stops 60 sessions before the fresh cohort.
-    _seed_symbol(
-        ohlcv, "STALE", start, STALE_SESSIONS, base_price=150.0, drift=0.20
-    )
+    _seed_symbol(ohlcv, "STALE", start, STALE_SESSIONS, base_price=150.0, drift=0.20)
     # Below the default min_price of 20 at its last close.
-    _seed_symbol(
-        ohlcv, "CHEAP", start, LONG_SESSIONS, base_price=5.0, drift=0.01
-    )
+    _seed_symbol(ohlcv, "CHEAP", start, LONG_SESSIONS, base_price=5.0, drift=0.01)
     # Below SMA50 at the end (falling) but above min_price.
-    _seed_symbol(
-        ohlcv, "FALL", start, LONG_SESSIONS, base_price=300.0, drift=-0.507
-    )
+    _seed_symbol(ohlcv, "FALL", start, LONG_SESSIONS, base_price=300.0, drift=-0.507)
 
     # Gap metadata reports the fresh cohort as current (has_gap False for
     # max_date = expected_last), while STALE still trips stale_symbols_count.
@@ -157,35 +153,31 @@ def _seed_lake(tmp_path: Path) -> tuple[Path, str, str]:
 
 @pytest.fixture()
 def _patched_lake(monkeypatch, tmp_path):
-    bridge = _load_bridge()
     ohlcv, fingerprint, expected_last = _seed_lake(tmp_path)
     assert len(fingerprint) == 64
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path / "data"))
-    monkeypatch.setattr(bridge, "PROJECT_ROOT", tmp_path)
 
     def fake_gap_metadata(max_date_str):
         return expected_last, max_date_str is None or max_date_str < expected_last
 
-    monkeypatch.setattr(bridge, "_gap_metadata", fake_gap_metadata, raising=False)
     monkeypatch.setattr(lake_route, "_gap_metadata", fake_gap_metadata, raising=False)
-    return bridge, ohlcv, fingerprint, expected_last
+    return ohlcv, fingerprint, expected_last
 
 
-def _assert_parity(client, bridge, payload: dict) -> dict:
+def _assert_golden(client, golden_key: str, payload: dict) -> dict:
     resp = client.post("/api/lake/momentum", json=payload)
     route_body = resp.json()
-    bridge_body = bridge.cmd_screen_momentum(payload)
     assert resp.status_code == 200
-    assert route_body == bridge_body
+    assert route_body == _load_golden("momentum")[golden_key]
     return route_body
 
 
 class TestLakeMomentumParity:
-    def test_default_strong_matches_bridge_exactly(self, _patched_lake):
-        bridge, _ohlcv, _fp, expected_last = _patched_lake
-        body = _assert_parity(
+    def test_default_strong_matches_golden_exactly(self, _patched_lake):
+        _ohlcv, _fp, expected_last = _patched_lake
+        body = _assert_golden(
             TestClient(create_app(session=None)),
-            bridge,
+            "strong",
             {
                 "lookback_days": 63,
                 "direction": "strong",
@@ -209,11 +201,11 @@ class TestLakeMomentumParity:
         assert "CHEAP" not in symbols
         assert body["rows"]
 
-    def test_weak_direction_matches_bridge(self, _patched_lake):
-        bridge, _ohlcv, _fp, _expected = _patched_lake
-        body = _assert_parity(
+    def test_weak_direction_matches_golden(self, _patched_lake):
+        _ohlcv, _fp, _expected = _patched_lake
+        body = _assert_golden(
             TestClient(create_app(session=None)),
-            bridge,
+            "weak",
             {
                 "lookback_days": 63,
                 "direction": "weak",
@@ -225,11 +217,11 @@ class TestLakeMomentumParity:
         assert body["direction"] == "weak"
         assert body["rows"]
 
-    def test_only_above_sma50_matches_bridge(self, _patched_lake):
-        bridge, _ohlcv, _fp, _expected = _patched_lake
-        body = _assert_parity(
+    def test_only_above_sma50_matches_golden(self, _patched_lake):
+        _ohlcv, _fp, _expected = _patched_lake
+        body = _assert_golden(
             TestClient(create_app(session=None)),
-            bridge,
+            "sma50",
             {
                 "lookback_days": 63,
                 "direction": "strong",
@@ -242,11 +234,11 @@ class TestLakeMomentumParity:
         symbols = {row["symbol"] for row in body["rows"]}
         assert "FALL" not in symbols
 
-    def test_clamps_match_bridge(self, _patched_lake):
-        bridge, _ohlcv, _fp, _expected = _patched_lake
-        body = _assert_parity(
+    def test_clamps_match_golden(self, _patched_lake):
+        _ohlcv, _fp, _expected = _patched_lake
+        body = _assert_golden(
             TestClient(create_app(session=None)),
-            bridge,
+            "clamps",
             {
                 "lookback_days": 9999,
                 "direction": "sideways",
@@ -259,26 +251,19 @@ class TestLakeMomentumParity:
         assert body["direction"] == "strong"
         assert len(body["rows"]) <= 50
 
-    def test_empty_lake_matches_bridge(self, _patched_lake, monkeypatch, tmp_path):
-        bridge, _ohlcv, _fp, expected_last = _patched_lake
+    def test_empty_lake_matches_golden(self, _patched_lake, monkeypatch, tmp_path):
+        _ohlcv, _fp, expected_last = _patched_lake
         empty_root = tmp_path / "empty"
         (empty_root / "data" / "ohlcv").mkdir(parents=True)
         # DuckDBCatalog registration reads the glob at connection time, so a
         # directory with zero parquet files would fail before the handler's
         # empty check. Seed one out-of-session-window partition (year
-        # current-2) that the year-window latest-date query excludes on both
-        # sides, leaving universe_count 0 and an empty result parity-equal.
+        # current-2) that the year-window latest-date query excludes,
+        # leaving universe_count 0 and an empty result.
         from datetime import date as _date
 
         old_year = _date.today().year - 2
-        old_dir = (
-            empty_root
-            / "data"
-            / "ohlcv"
-            / "symbol=OLD"
-            / f"year={old_year}"
-            / "month=01"
-        )
+        old_dir = empty_root / "data" / "ohlcv" / "symbol=OLD" / f"year={old_year}" / "month=01"
         old_dir.mkdir(parents=True)
         _con = duckdb.connect()
         try:
@@ -291,17 +276,14 @@ class TestLakeMomentumParity:
                 "INSERT INTO bars VALUES ('OLD', TIMESTAMP '2020-01-02 09:15:00', "
                 f"100, 100, 100, 100, 1000, {old_year}, 1)"
             )
-            _con.execute(
-                "COPY bars TO ? (FORMAT PARQUET)", [str(old_dir / "data.parquet")]
-            )
+            _con.execute("COPY bars TO ? (FORMAT PARQUET)", [str(old_dir / "data.parquet")])
         finally:
             _con.close()
         monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(empty_root / "data"))
-        monkeypatch.setattr(bridge, "PROJECT_ROOT", empty_root)
 
-        body = _assert_parity(
+        body = _assert_golden(
             TestClient(create_app(session=None)),
-            bridge,
+            "empty",
             {
                 "lookback_days": 63,
                 "direction": "strong",

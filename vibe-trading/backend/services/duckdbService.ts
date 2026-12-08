@@ -1,21 +1,17 @@
-import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { promisify } from "node:util";
 import { registerScreenerBacktestRun } from "./backtestData.ts";
 import { coreLakeBacktestIntradayScreener, coreLakeBreadth, coreLakeCandles, coreLakeGapSync, coreLakeGapSyncStatus, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery, coreLakeRunIntradayScreener } from "./coreClient.ts";
 import type { OhlcvBar } from "./marketData.ts";
 
-const execFileAsync = promisify(execFile);
-
-/** LAKE_BRIDGE_FALLBACK=0|off|false disables bridge fallback after a core transport failure. */
+/**
+ * Lake door (spec 0007 P1): every function resolves through the core lake
+ * routes. The spawned ``scripts/duckdb_bridge.py`` transport was retired
+ * after golden-fixture parity; ``LAKE_BRIDGE_FALLBACK`` is still parsed so
+ * existing deployments that set it keep booting, but it no longer spawns
+ * anything. Injected ``BridgeRunner`` deps remain as the test seam.
+ */
 export function lakeBridgeFallbackEnabled(): boolean {
   return !/^(0|off|false)$/i.test((process.env.LAKE_BRIDGE_FALLBACK ?? "").trim());
 }
-
-const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
-const BRIDGE_SCRIPT = path.join(REPO_ROOT, "scripts", "duckdb_bridge.py");
-const VENV_PYTHON = path.join(REPO_ROOT, ".venv", "bin", "python");
 
 const AUTO_SYNC_COOLDOWN_MS = 15 * 60 * 1000;
 
@@ -44,12 +40,14 @@ export type BridgeRunner = (
   timeoutMs?: number,
 ) => Promise<Record<string, unknown>>;
 
-function resolvePythonBin(): string {
-  const configured = (process.env.TRADEX_PYTHON ?? "").trim();
-  if (configured) return configured;
-  if (fs.existsSync(VENV_PYTHON)) return VENV_PYTHON;
-  return "python3";
-}
+/**
+ * Default runner: the bridge spawn path is deleted, so an uninjected
+ * runner fails loudly instead of silently shelling out. Production code
+ * paths resolve through core; tests inject fakes through ``deps.runner``.
+ */
+const defaultBridgeRunner: BridgeRunner = async (command) => {
+  throw new Error(`lake bridge transport retired: ${command} requires CORE_API_URL`);
+};
 
 const CORE_GAP_SYNC_POLL_MS = 5_000;
 const CORE_GAP_SYNC_MAX_WAIT_MS = 1_260_000;
@@ -89,34 +87,6 @@ async function runGapSyncViaCore(
   return null;
 }
 
-export async function runDuckDbBridge(
-  command: BridgeCommand,
-  payload: Record<string, unknown> = {},
-  timeoutMs = 60_000,
-): Promise<Record<string, unknown>> {
-  const pythonBin = resolvePythonBin();
-  const { stdout } = await execFileAsync(
-    pythonBin,
-    [BRIDGE_SCRIPT, command, "--args-json", JSON.stringify(payload)],
-    {
-      cwd: REPO_ROOT,
-      timeout: timeoutMs,
-      maxBuffer: 8 * 1024 * 1024,
-      env: process.env,
-    },
-  );
-  const trimmed = stdout.trim();
-  const lastLine = trimmed.split("\n").pop()?.trim() || "";
-  if (!lastLine) {
-    throw new Error(`duckdb_bridge ${command} returned empty output`);
-  }
-  const parsed = JSON.parse(lastLine) as unknown;
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`duckdb_bridge ${command} returned non-object JSON`);
-  }
-  return parsed as Record<string, unknown>;
-}
-
 const autoSyncState: AutoSyncStatus = {
   status: "idle",
   started_at: null,
@@ -147,7 +117,7 @@ function launchBackgroundGapSync(
   opts: { symbols?: string[]; lookbackDays?: number; budgetSeconds?: number; runner?: BridgeRunner } = {},
 ): boolean {
   if (autoSyncState.status === "running") return false;
-  const runner = opts.runner ?? runDuckDbBridge;
+  const runner = opts.runner ?? defaultBridgeRunner;
   autoSyncState.status = "running";
   autoSyncState.started_at = new Date().toISOString();
   autoSyncState.finished_at = null;
@@ -161,7 +131,7 @@ function launchBackgroundGapSync(
   if (opts.symbols?.length) payload.symbols = opts.symbols;
 
   const runViaBridge = async (): Promise<Record<string, unknown>> => {
-    if (process.env.CORE_API_URL?.trim() && lakeBridgeFallbackEnabled()) {
+    if (process.env.CORE_API_URL?.trim()) {
       const viaCore = await runGapSyncViaCore(payload, CORE_GAP_SYNC_MAX_WAIT_MS).catch(() => null);
       if (viaCore) return viaCore;
     }
@@ -232,29 +202,20 @@ export async function screenUniverseMomentum(
   } = {},
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
-  const runner = deps.runner ?? runDuckDbBridge;
-  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
+  const runner = deps.runner ?? defaultBridgeRunner;
   let result: Record<string, unknown>;
-  let via: "core" | "bridge" | "none";
-  if (process.env.CORE_API_URL?.trim()) {
-    const viaCore = await coreLakeMomentum(params).catch(() => null);
-    if (viaCore) {
-      result = viaCore;
-      via = "core";
-    } else if (!bridgeFallbackEnabled) {
-      result = {
-        ok: false,
-        error: "lake_unavailable",
-        detail: "core lake momentum unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
-      };
-      via = "none";
-    } else {
-      result = await runner("screen_momentum", params as Record<string, unknown>, 60_000);
-      via = "bridge";
-    }
+  let via: "core" | "none";
+  const viaCore = await coreLakeMomentum(params).catch(() => null);
+  if (viaCore) {
+    result = viaCore;
+    via = "core";
   } else {
-    result = await runner("screen_momentum", params as Record<string, unknown>, 60_000);
-    via = "bridge";
+    result = {
+      ok: false,
+      error: "lake_unavailable",
+      detail: "core lake momentum unreachable (bridge transport retired)",
+    };
+    via = "none";
   }
   const hasGap = Boolean(result.has_gap);
   const syncInfo = maybeTriggerAutoGapSync(
@@ -301,22 +262,12 @@ export async function getIntradayScreenerLake(
   data_max_date: string | null;
   rows: IntradayLakeScreenerRow[];
 }> {
-  const runner = deps.runner ?? runDuckDbBridge;
-  let result: Record<string, unknown> | null = null;
-  if (process.env.CORE_API_URL?.trim()) {
-    result = await coreLakeIntradayScreener(params).catch(() => null);
-  }
-  if (!result) {
-    if (process.env.CORE_API_URL?.trim() && !lakeBridgeFallbackEnabled()) {
-      result = {
-        ok: false,
-        error: "lake_unavailable",
-        detail: "core lake intraday screener unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
-      };
-    } else {
-      result = await runner("intraday_screener", params as Record<string, unknown>, 45_000);
-    }
-  }
+  const result: Record<string, unknown> =
+    (await coreLakeIntradayScreener(params).catch(() => null)) ?? {
+      ok: false,
+      error: "lake_unavailable",
+      detail: "core lake intraday screener unreachable (bridge transport retired)",
+    };
   return {
     ok: result.ok === true,
     universe_count: Number(result.universe_count ?? 0),
@@ -333,29 +284,20 @@ export async function getMarketBreadth(
   params: { dma?: number; days?: number } = {},
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
-  const runner = deps.runner ?? runDuckDbBridge;
-  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
+  const runner = deps.runner ?? defaultBridgeRunner;
   let result: Record<string, unknown>;
-  let via: "core" | "bridge" | "none";
-  if (process.env.CORE_API_URL?.trim()) {
-    const viaCore = await coreLakeBreadth(params).catch(() => null);
-    if (viaCore) {
-      result = viaCore;
-      via = "core";
-    } else if (!bridgeFallbackEnabled) {
-      result = {
-        ok: false,
-        error: "lake_unavailable",
-        detail: "core lake breadth unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
-      };
-      via = "none";
-    } else {
-      result = await runner("market_breadth", params as Record<string, unknown>, 60_000);
-      via = "bridge";
-    }
+  let via: "core" | "none";
+  const viaCore = await coreLakeBreadth(params).catch(() => null);
+  if (viaCore) {
+    result = viaCore;
+    via = "core";
   } else {
-    result = await runner("market_breadth", params as Record<string, unknown>, 60_000);
-    via = "bridge";
+    result = {
+      ok: false,
+      error: "lake_unavailable",
+      detail: "core lake breadth unreachable (bridge transport retired)",
+    };
+    via = "none";
   }
   const hasGap = Boolean(result.has_gap);
   const syncInfo = maybeTriggerAutoGapSync(
@@ -375,31 +317,18 @@ export async function queryDatalakeSql(
   params: { sql: string; limit?: number },
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
-  const runner = deps.runner ?? runDuckDbBridge;
-  // P1 lake door: when a core URL is configured, ask core first (same
-  // bridge-shaped response, no subprocess spawn). The bridge runner remains
-  // the fallback for core-unreachable deployments (and injected test runners
-  // when CORE_API_URL is unset, which keeps existing suites deterministic).
-  // LAKE_BRIDGE_FALLBACK=0 disables the fallback: core failure returns the
-  // in-band unavailable shape with no bridge spawn. Every return carries an
-  // additive `via` marker ("core" | "bridge" | "none") for observability;
-  // existing fields are untouched. A core in-band guardrail refusal
-  // (ok:false) passes through as-is and never re-runs on the bridge.
-  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
-  if (process.env.CORE_API_URL?.trim()) {
-    const viaCore = await coreLakeQuery(params.sql, params.limit ?? 100).catch(() => null);
-    if (viaCore) return { ...viaCore, via: "core" };
-    if (!bridgeFallbackEnabled) {
-      return {
-        ok: false,
-        error: "lake_unavailable",
-        detail: "core lake query unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
-        via: "none",
-      };
-    }
-  }
-  const viaBridge = await runner("query_sql", params as Record<string, unknown>, 60_000);
-  return { ...viaBridge, via: "bridge" };
+  // P1 lake door: core is the only transport (bridge spawn retired after
+  // golden parity). A core in-band guardrail refusal (ok:false) passes
+  // through as-is. Every return carries an additive `via` marker
+  // ("core" | "none") for observability; existing fields are untouched.
+  const viaCore = await coreLakeQuery(params.sql, params.limit ?? 100).catch(() => null);
+  if (viaCore) return { ...viaCore, via: "core" };
+  return {
+    ok: false,
+    error: "lake_unavailable",
+    detail: "core lake query unreachable (bridge transport retired)",
+    via: "none",
+  };
 }
 
 export async function syncDatalakeGaps(
@@ -412,7 +341,7 @@ export async function syncDatalakeGaps(
   } = {},
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
-  const runner = deps.runner ?? runDuckDbBridge;
+  const runner = deps.runner ?? defaultBridgeRunner;
   const targeted = Array.isArray(params.symbols) && params.symbols.length > 0 && params.symbols.length <= 10;
   const shouldWait = params.wait === true || params.dry_run === true || targeted;
 
@@ -431,32 +360,14 @@ export async function syncDatalakeGaps(
       dry_run: Boolean(params.dry_run),
       wait: true,
     };
-    let report: Record<string, unknown> | null = null;
-    if (process.env.CORE_API_URL?.trim() && lakeBridgeFallbackEnabled()) {
-      report = await coreLakeGapSync(syncPayload, 240_000).catch(() => null);
-    }
+    let report: Record<string, unknown> | null =
+      await coreLakeGapSync(syncPayload, 240_000).catch(() => null);
     if (!report) {
-      if (
-        process.env.CORE_API_URL?.trim() &&
-        !lakeBridgeFallbackEnabled()
-      ) {
-        report = {
-          ok: false,
-          error: "lake_unavailable",
-          detail: "core lake gap sync unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
-        };
-      } else {
-        report = await runner(
-          "gap_sync",
-          {
-            symbols: params.symbols,
-            lookback_days: params.lookback_days ?? 45,
-            budget_seconds: params.budget_seconds ?? 180,
-            dry_run: Boolean(params.dry_run),
-          },
-          240_000,
-        );
-      }
+      report = {
+        ok: false,
+        error: "lake_unavailable",
+        detail: "core lake gap sync unreachable (bridge transport retired)",
+      };
     }
     if (!params.dry_run) {
       autoSyncState.finished_at = new Date().toISOString();
@@ -494,29 +405,20 @@ export async function runIntradayScreener(
   params: Record<string, unknown> = {},
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
-  const runner = deps.runner ?? runDuckDbBridge;
-  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
+  const runner = deps.runner ?? defaultBridgeRunner;
   let result: Record<string, unknown>;
-  let via: "core" | "bridge" | "none";
-  if (process.env.CORE_API_URL?.trim()) {
-    const viaCore = await coreLakeRunIntradayScreener(params).catch(() => null);
-    if (viaCore) {
-      result = viaCore;
-      via = "core";
-    } else if (!bridgeFallbackEnabled) {
-      result = {
-        ok: false,
-        error: "lake_unavailable",
-        detail: "core lake run intraday screener unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
-      };
-      via = "none";
-    } else {
-      result = await runner("run_intraday_screener", params, 60_000);
-      via = "bridge";
-    }
+  let via: "core" | "none";
+  const viaCore = await coreLakeRunIntradayScreener(params).catch(() => null);
+  if (viaCore) {
+    result = viaCore;
+    via = "core";
   } else {
-    result = await runner("run_intraday_screener", params, 60_000);
-    via = "bridge";
+    result = {
+      ok: false,
+      error: "lake_unavailable",
+      detail: "core lake run intraday screener unreachable (bridge transport retired)",
+    };
+    via = "none";
   }
   const hasGap = Boolean(result.has_gap);
   const syncInfo = maybeTriggerAutoGapSync(
@@ -536,29 +438,20 @@ export async function backtestIntradayScreener(
   params: Record<string, unknown> = {},
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
-  const runner = deps.runner ?? runDuckDbBridge;
-  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
+  const runner = deps.runner ?? defaultBridgeRunner;
   let result: Record<string, unknown>;
-  let via: "core" | "bridge" | "none";
-  if (process.env.CORE_API_URL?.trim()) {
-    const viaCore = await coreLakeBacktestIntradayScreener(params).catch(() => null);
-    if (viaCore) {
-      result = viaCore;
-      via = "core";
-    } else if (!bridgeFallbackEnabled) {
-      result = {
-        ok: false,
-        error: "lake_unavailable",
-        detail: "core lake backtest intraday screener unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
-      };
-      via = "none";
-    } else {
-      result = await runner("backtest_intraday_screener", params, 90_000);
-      via = "bridge";
-    }
+  let via: "core" | "none";
+  const viaCore = await coreLakeBacktestIntradayScreener(params).catch(() => null);
+  if (viaCore) {
+    result = viaCore;
+    via = "core";
   } else {
-    result = await runner("backtest_intraday_screener", params, 90_000);
-    via = "bridge";
+    result = {
+      ok: false,
+      error: "lake_unavailable",
+      detail: "core lake backtest intraday screener unreachable (bridge transport retired)",
+    };
+    via = "none";
   }
   const hasGap = Boolean(result.has_gap);
   const syncInfo = maybeTriggerAutoGapSync(
@@ -606,17 +499,11 @@ export async function getDatalakeCandles(
   days = 126,
   deps: { runner?: BridgeRunner; interval?: string } = {},
 ): Promise<{ bars: OhlcvBar[]; source: string }> {
-  const runner = deps.runner ?? runDuckDbBridge;
   const interval = deps.interval ?? "1d";
-  let result: Record<string, unknown> | null = null;
-  if (process.env.CORE_API_URL?.trim()) {
-    result = await coreLakeCandles({ symbol, days, interval }).catch(() => null);
-  }
+  const result: Record<string, unknown> | null =
+    await coreLakeCandles({ symbol, days, interval }).catch(() => null);
   if (!result) {
-    if (process.env.CORE_API_URL?.trim() && !lakeBridgeFallbackEnabled()) {
-      return { bars: [], source: "unavailable" };
-    }
-    result = await runner("get_candles", { symbol, days, interval }, 30_000);
+    return { bars: [], source: "unavailable" };
   }
   const rawBars = Array.isArray(result.bars) ? (result.bars as OhlcvBar[]) : [];
   if (result.source === "datalake" && rawBars.length > 0) {

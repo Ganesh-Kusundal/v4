@@ -1,18 +1,15 @@
-"""Route-vs-bridge parity for market breadth (spec 0007 P1 slice 2).
+"""Core route vs captured-golden parity for market breadth (spec 0007 P1 slice 2).
 
-The bridge is invoked in-process by importing ``scripts/duckdb_bridge.py``
-and calling ``cmd_market_breadth`` directly. Both sides are patched to the
-same temporary hive-partitioned parquet fixture and the same fixed gap
-metadata result, so equality covers the payload contract and breadth SQL
-without coupling the suite to the live lake. Seed dates derive from today
-so the bridge recent-month window always sees the fixture. No fields
-are excluded: the core handler must mirror the bridge payload verbatim.
+Payloads were captured from the bridge ``cmd_market_breadth`` under this
+exact fixture (``golden/breadth.json``, dates normalized to ``<TODAY>``)
+before the bridge was deleted. Equality is exact dict equality: the core
+handler must mirror the bridge payload verbatim. Seed dates derive from
+today so the recent-month window always sees the fixture.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import sys
+import json
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -28,15 +25,22 @@ from tradex_interfaces.routes import lake_query as lake_route  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _load_bridge():
-    spec = importlib.util.spec_from_file_location(
-        "duckdb_bridge", REPO_ROOT / "scripts" / "duckdb_bridge.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("duckdb_bridge", module)
-    spec.loader.exec_module(module)
-    return module
+def _load_golden(name: str) -> dict:
+    """Load a captured bridge payload, denormalizing the date placeholder."""
+    path = Path(__file__).resolve().parent / "golden" / f"{name}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    today = date.today().isoformat()
+
+    def restore(value):
+        if isinstance(value, dict):
+            return {k: restore(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [restore(v) for v in value]
+        if isinstance(value, str):
+            return value.replace("<TODAY>", today)
+        return value
+
+    return restore(data)
 
 
 def _seed_lake(tmp_path: Path) -> tuple[Path, str]:
@@ -67,9 +71,7 @@ def _seed_lake(tmp_path: Path) -> tuple[Path, str]:
         symbol_dir = ohlcv / f"symbol={symbol}"
         for year in {d.year for d in session_dates}:
             for month in {d.month for d in session_dates if d.year == year}:
-                month_rows = [
-                    r for r in rows if r[0] == symbol and r[7] == year and r[8] == month
-                ]
+                month_rows = [r for r in rows if r[0] == symbol and r[7] == year and r[8] == month]
                 if not month_rows:
                     continue
                 month_dir = symbol_dir / f"year={year}" / f"month={month:02d}"
@@ -96,38 +98,30 @@ def _seed_lake(tmp_path: Path) -> tuple[Path, str]:
 
 @pytest.fixture()
 def _patched_lake(monkeypatch, tmp_path):
-    bridge = _load_bridge()
     ohlcv, expected_last = _seed_lake(tmp_path)
     data_root = tmp_path / "data"
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(data_root))
-    monkeypatch.setattr(bridge, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(
-        bridge,
-        "_gap_metadata",
-        lambda _max_date_str: (expected_last, True),
-        raising=False,
-    )
     monkeypatch.setattr(
         lake_route,
         "_gap_metadata",
         lambda _max_date_str: (expected_last, True),
         raising=False,
     )
-    return bridge, ohlcv, expected_last
+    return ohlcv, expected_last
 
 
 class TestLakeBreadthParity:
-    def test_breadth_matches_bridge_on_same_fixture(self, _patched_lake):
-        bridge, _ohlcv, expected_last = _patched_lake
+    def test_breadth_matches_golden_on_same_fixture(self, _patched_lake):
+        _ohlcv, expected_last = _patched_lake
+        golden = _load_golden("breadth")
 
         resp = TestClient(create_app(session=None)).post(
             "/api/lake/breadth", json={"dma": 5, "days": 1}
         )
         route_body = resp.json()
-        bridge_body = bridge.cmd_market_breadth({"dma": 5, "days": 1})
 
         assert resp.status_code == 200
-        assert route_body == bridge_body
+        assert route_body == golden["breadth"]
         assert route_body["ok"] is True
         assert route_body["dma"] == 5
         assert route_body["universe_count"] == 60
@@ -138,21 +132,20 @@ class TestLakeBreadthParity:
         for field in ("advances", "declines", "pct_above_dma", "total_symbols"):
             assert field in row
 
-    def test_empty_lake_matches_bridge(self, _patched_lake, monkeypatch, tmp_path):
-        bridge, _ohlcv, _expected_last = _patched_lake
+    def test_empty_lake_matches_golden(self, _patched_lake, monkeypatch, tmp_path):
+        _ohlcv, _expected_last = _patched_lake
+        golden = _load_golden("breadth")
         empty_root = tmp_path / "empty"
         (empty_root / "data" / "ohlcv").mkdir(parents=True)
         monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(empty_root / "data"))
-        monkeypatch.setattr(bridge, "PROJECT_ROOT", empty_root)
 
         resp = TestClient(create_app(session=None)).post(
             "/api/lake/breadth", json={"dma": 20, "days": 3}
         )
         route_body = resp.json()
-        bridge_body = bridge.cmd_market_breadth({"dma": 20, "days": 3})
 
         assert resp.status_code == 200
-        assert route_body == bridge_body
+        assert route_body == golden["empty"]
         assert route_body["ok"] is False
         assert route_body["error"] == "empty_datalake"
         assert route_body["rows"] == []

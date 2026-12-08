@@ -49,21 +49,25 @@ test("queryDatalakeSql prefers the core lake route when CORE_API_URL is set", as
   assert.equal(seen.length, 1);
 });
 
-test("queryDatalakeSql falls back to the bridge runner when core is unreachable", async () => {
+test("queryDatalakeSql returns typed unavailable when core is unreachable (bridge retired)", async () => {
   process.env.CORE_API_URL = "http://core.test";
   globalThis.fetch = (async () => {
     throw new Error("ECONNREFUSED");
   }) as typeof fetch;
 
+  let runnerCalled = false;
   const result = await queryDatalakeSql(
     { sql: "SELECT 1 AS x" },
     {
-      runner: async (command) => {
-        assert.equal(command, "query_sql");
+      runner: async () => {
+        runnerCalled = true;
         return { ok: true, via: "bridge" };
       },
     },
   );
 
-  assert.equal(result["via"], "bridge");
+  assert.equal(runnerCalled, false);
+  assert.equal(result["ok"], false);
+  assert.equal(result["error"], "lake_unavailable");
+  assert.equal(result["via"], "none");
 });

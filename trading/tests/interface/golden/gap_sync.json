@@ -1,0 +1,46 @@
+{
+  "broker_unavailable": {
+    "detail": "dhan: no creds for dhan; upstox: no creds for upstox",
+    "error": "broker_unavailable",
+    "ok": false,
+    "synced_symbols": 0
+  },
+  "converge": {
+    "broker": "dhan",
+    "converged": true,
+    "dry_run": false,
+    "elapsed_s": 12.35,
+    "existing_symbols_checked": 3,
+    "failed_count": 1,
+    "fetched": 9,
+    "ok": true,
+    "quarantined_count": 1,
+    "renamed_count": 1,
+    "requested": 10,
+    "resolved_symbols": 2,
+    "skipped_count": 1,
+    "written": 9
+  },
+  "dry_run": {
+    "dry_run": true,
+    "existing_symbols_checked": 3,
+    "gapped_symbols_count": 2,
+    "gapped_symbols_sample": [
+      "AAA",
+      "BBB"
+    ],
+    "ok": true,
+    "window_end": "<DATE>",
+    "window_start": "<DATE>"
+  },
+  "no_symbols": {
+    "error": "no_matching_existing_symbols",
+    "ok": false,
+    "synced_symbols": 0
+  },
+  "sync_locked": {
+    "detail": "another sync holds the lock",
+    "error": "sync_locked",
+    "ok": false
+  }
+}
