@@ -73,6 +73,8 @@ export interface PositionPlan {
   plannedEntry: number;
   plannedStopLoss: number;
   plannedTarget?: number;
+  /** Spec 0006 AC-9: trade side; legacy plans without it read as LONG. */
+  side?: "LONG" | "SHORT";
   productMode?: IntradayProductMode;
   tickSize?: number;
   riskPerShare: number;
@@ -83,6 +85,10 @@ export interface PositionPlan {
   marginMultiple?: number;
   estimatedCharges?: number;
   breakevenMovePct?: number;
+  /** Spec 0006 AC-9: round-trip fees at stop / at target (null = no target). */
+  feesAtStop?: number;
+  feesAtTarget?: number | null;
+  breakevenPrice?: number | null;
   netRewardRatio?: number | null;
   keyLevelsNote: string;
 }

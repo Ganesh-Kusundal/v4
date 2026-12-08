@@ -13,6 +13,7 @@ import {
   calculateNseIntradayCharges,
   roundToTick,
 } from "./intradayAnalytics.ts";
+import { priceRoundTrip } from "./intradayFees.ts";
 import {
   consumeOrderProposal,
   deleteStoredOrderProposal,
@@ -98,6 +99,8 @@ export interface PositionPlan {
   plannedEntry: number;
   plannedStopLoss: number;
   plannedTarget?: number;
+  /** Spec 0006 AC-9: trade side; legacy plans without it read as LONG. */
+  side?: "LONG" | "SHORT";
   productMode?: IntradayProductMode;
   tickSize?: number;
   riskPerShare: number;
@@ -108,6 +111,11 @@ export interface PositionPlan {
   marginMultiple?: number;
   estimatedCharges?: number;
   breakevenMovePct?: number;
+  /** Spec 0006 AC-9: round-trip fees if stopped out / if target hits. */
+  feesAtStop?: number;
+  feesAtTarget?: number | null;
+  /** Spec 0006 AC-9: price where the round trip breaks even after fees. */
+  breakevenPrice?: number | null;
   netRewardRatio?: number | null;
   keyLevelsNote: string;
 }
@@ -320,6 +328,8 @@ export interface PositionPlanOptions {
   productMode?: IntradayProductMode;
   plannedTarget?: number;
   tickSize?: number;
+  /** Spec 0006 AC-9: LONG (default) sizes a buy-entry bracket; SHORT sells first. */
+  side?: "LONG" | "SHORT";
 }
 
 export function calculatePositionPlan(
@@ -340,6 +350,7 @@ export function calculatePositionPlan(
   const safeSl = Math.max(0, Number.isFinite(plannedStopLoss) ? roundToTick(plannedStopLoss, tick) : 0);
   const productMode: IntradayProductMode = options?.productMode === "CNC" ? "CNC" : "MIS";
   const marginMultiple = productMode === "MIS" ? 5 : 1;
+  const side: "LONG" | "SHORT" = options?.side === "SHORT" ? "SHORT" : "LONG";
 
   const rawTarget =
     typeof options?.plannedTarget === "number" &&
@@ -350,7 +361,23 @@ export function calculatePositionPlan(
 
   const maxRiskAmount = Number(((safeCapital * safeRiskPct) / 100).toFixed(2));
   const riskPerShare = Number(Math.abs(safeEntry - safeSl).toFixed(2));
-  const calculatedQuantity = riskPerShare > 0 ? Math.floor(maxRiskAmount / riskPerShare) : 0;
+  // Spec 0006 AC-9: quantity is net of round-trip fees at the stop. Start
+  // from the fee-free floor, then shrink (5% steps, then singles) until
+  // qty*riskPerShare + feesAtStop(qty) fits the rupee risk budget.
+  let calculatedQuantity = riskPerShare > 0 ? Math.floor(maxRiskAmount / riskPerShare) : 0;
+  const feesAtStopFor = (qty: number): number =>
+    qty > 0 && safeSl > 0 ? priceRoundTrip(side, safeEntry, safeSl, qty).total : 0;
+  while (calculatedQuantity > 0) {
+    const totalRisk = calculatedQuantity * riskPerShare + feesAtStopFor(calculatedQuantity);
+    if (totalRisk <= maxRiskAmount + 1e-9) break;
+    const step = Math.max(1, Math.floor(calculatedQuantity * 0.05));
+    calculatedQuantity = Math.max(0, calculatedQuantity - step);
+  }
+  const feesAtStop = feesAtStopFor(calculatedQuantity);
+  const feesAtTarget =
+    rawTarget !== undefined && calculatedQuantity > 0
+      ? priceRoundTrip(side, safeEntry, rawTarget, calculatedQuantity).total
+      : null;
   const capitalDeployed = Number((calculatedQuantity * safeEntry).toFixed(2));
   const marginRequired = Number((capitalDeployed / marginMultiple).toFixed(2));
   const capitalAllocationPct =
@@ -358,6 +385,17 @@ export function calculatePositionPlan(
 
   const exitForFee = rawTarget ?? safeEntry;
   const fees = calculateNseIntradayCharges(calculatedQuantity, safeEntry, exitForFee, productMode);
+
+  // Breakeven after round-trip fees at the target exit (or entry when no
+  // target): LONG needs price to rise by fees/qty, SHORT to fall by it.
+  let breakevenPrice: number | null = null;
+  if (calculatedQuantity > 0) {
+    const roundTripFees = feesAtTarget ?? feesAtStop;
+    const perShareFees = roundTripFees / calculatedQuantity;
+    breakevenPrice = Number(
+      (side === "LONG" ? safeEntry + perShareFees : safeEntry - perShareFees).toFixed(2),
+    );
+  }
 
   let netRewardRatio: number | null = null;
   if (rawTarget !== undefined && riskPerShare > 0 && calculatedQuantity > 0) {
@@ -374,6 +412,7 @@ export function calculatePositionPlan(
     plannedEntry: safeEntry,
     plannedStopLoss: safeSl,
     ...(rawTarget !== undefined ? { plannedTarget: rawTarget } : {}),
+    side,
     productMode,
     tickSize: tick,
     riskPerShare,
@@ -384,6 +423,9 @@ export function calculatePositionPlan(
     marginMultiple,
     estimatedCharges: fees.totalCharges,
     breakevenMovePct: fees.breakevenMovePct,
+    feesAtStop: Number(feesAtStop.toFixed(2)),
+    feesAtTarget,
+    breakevenPrice,
     netRewardRatio,
     keyLevelsNote,
   };
