@@ -13,6 +13,7 @@ import asyncio
 import glob
 import os
 import re
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,14 @@ class LakeBacktestIntradayScreenerRequest(BaseModel):
     slippage_bps: float = 10
 
 
+class LakeGapSyncRequest(BaseModel):
+    symbols: list[str] | None = None
+    lookback_days: int = 45
+    budget_seconds: int = 900
+    dry_run: bool = False
+    wait: bool = True
+
+
 def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -110,6 +119,227 @@ def _ohlcv_base_path() -> Path:
     if override:
         return Path(override) / "ohlcv"
     return Path(__file__).resolve().parents[4] / "data" / "ohlcv"
+
+
+def _load_env_local() -> None:
+    """Load ``<repo>/.env.local`` without overwriting exported env vars.
+
+    The bridge loaded this file at process start; the core route does the
+    same so broker credentials configured there resolve identically. File
+    values are only ever read, never logged.
+    """
+    env_file = Path(__file__).resolve().parents[4] / ".env.local"
+    if not env_file.exists():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip("'\"")
+        if key and key not in os.environ:
+            os.environ[key] = val
+
+
+def _discover_existing_instruments(symbols_filter: list[str] | None) -> list:
+    from tradex_domain.instruments import Equity
+    from tradex_domain.universe import load_universe
+
+    ohlcv_dir = _ohlcv_base_path()
+    existing_names = sorted(
+        p.name.split("=", 1)[1].upper()
+        for p in ohlcv_dir.glob("symbol=*")
+        if p.is_dir() and "=" in p.name
+    )
+    if symbols_filter:
+        wanted = {s.strip().upper() for s in symbols_filter if s.strip()}
+        existing_set = set(existing_names)
+        target_names = sorted(wanted & existing_set)
+    else:
+        target_names = existing_names
+
+    universe_by_sym: dict[str, Any] = {}
+    try:
+        for inst in load_universe("nifty500"):
+            universe_by_sym[inst.symbol.upper()] = inst
+    except Exception:
+        universe_by_sym = {}
+
+    return [universe_by_sym.get(sym) or Equity.of("NSE", sym) for sym in target_names]
+
+
+def _data_root() -> Path:
+    override = os.environ.get("TRADEX_DATALAKE_ROOT", "").strip()
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[4] / "data"
+
+
+def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
+    """Bridge ``cmd_gap_sync`` contract behind the core lake door.
+
+    Copied faithfully from ``scripts/duckdb_bridge.py`` (clamps, broker
+    probe order, report fields) so the BFF receives identical payloads
+    without spawning the bridge per call.
+    """
+    _load_env_local()
+    raw_symbols = args.get("symbols")
+    symbols_filter = (
+        [str(s) for s in raw_symbols if str(s).strip()]
+        if isinstance(raw_symbols, list) and raw_symbols
+        else None
+    )
+    lookback_days = max(1, min(90, int(args.get("lookback_days", 45) or 45)))
+    budget_seconds = max(10, min(3600, int(args.get("budget_seconds", 900) or 900)))
+    dry_run = bool(args.get("dry_run", False))
+
+    instruments = _discover_existing_instruments(symbols_filter)
+    if not instruments:
+        return {
+            "ok": False,
+            "error": "no_matching_existing_symbols",
+            "synced_symbols": 0,
+        }
+
+    from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
+    from tradex_market_data.parquet_storage import ParquetStorage
+    from tradex_market_data.sync_service import SyncConfig, SyncLocked, SyncService
+
+    end = datetime.now()
+    start = end - timedelta(days=lookback_days)
+    store = ParquetStorage(_data_root())
+
+    if dry_run:
+        from tradex_brokers import PaperBroker
+
+        broker = PaperBroker()
+        svc = SyncService(
+            broker,
+            store,
+            SyncConfig(
+                timeframe="1m",
+                batch_size=20,
+                max_workers=4,
+                budget_seconds=budget_seconds,
+            ),
+        )
+        scan = svc.scan(instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+        return {
+            "ok": True,
+            "dry_run": True,
+            "existing_symbols_checked": len(instruments),
+            "gapped_symbols_count": len(scan.gaps),
+            "gapped_symbols_sample": [inst.symbol for inst, _ in scan.gaps[:20]],
+            "window_start": start.date().isoformat(),
+            "window_end": end.date().isoformat(),
+        }
+
+    from tradex_market_data.symbol_resolve import resolve_universe_symbols
+    from tradex_runtime.live import build_broker_from_env
+
+    broker = None
+    broker_name = ""
+    errors: list[str] = []
+    for candidate in ("dhan", "upstox"):
+        try:
+            b = build_broker_from_env(candidate)
+            b.connect()
+            broker = b
+            broker_name = candidate
+            break
+        except Exception as exc:
+            errors.append(f"{candidate}: {exc}")
+
+    if broker is None:
+        return {
+            "ok": False,
+            "error": "broker_unavailable",
+            "detail": "; ".join(errors),
+            "synced_symbols": 0,
+        }
+
+    resolved = resolve_universe_symbols(broker, instruments)
+    active_instruments = resolved.ok or instruments
+    quarantined_count = len(resolved.quarantine)
+    renamed_count = len(resolved.renamed)
+
+    svc = SyncService(
+        broker,
+        store,
+        SyncConfig(
+            timeframe="1m",
+            batch_size=20,
+            max_workers=4,
+            budget_seconds=budget_seconds,
+        ),
+    )
+
+    try:
+        report = svc.converge(active_instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+    except SyncLocked as exc:
+        return {
+            "ok": False,
+            "error": "sync_locked",
+            "detail": str(exc),
+        }
+
+    return {
+        "ok": True,
+        "dry_run": False,
+        "broker": broker_name,
+        "existing_symbols_checked": len(instruments),
+        "resolved_symbols": len(active_instruments),
+        "renamed_count": renamed_count,
+        "quarantined_count": quarantined_count,
+        "requested": report.requested,
+        "fetched": report.fetched,
+        "written": report.written,
+        "converged": report.converged,
+        "skipped_count": len(report.skipped),
+        "failed_count": len(report.failed),
+        "elapsed_s": round(report.elapsed_s, 2),
+    }
+
+
+_gap_sync_lock = threading.Lock()
+_gap_sync_job: dict[str, Any] = {
+    "status": "idle",
+    "started_at": None,
+    "finished_at": None,
+    "last_report": None,
+    "last_error": None,
+}
+
+
+def _gap_sync_status() -> dict[str, Any]:
+    with _gap_sync_lock:
+        return dict(_gap_sync_job)
+
+
+def _reset_gap_sync_job_for_tests() -> None:
+    with _gap_sync_lock:
+        _gap_sync_job.update(
+            status="idle", started_at=None, finished_at=None, last_report=None, last_error=None
+        )
+
+
+def _gap_sync_worker(args: dict[str, Any]) -> None:
+    try:
+        report = _run_gap_sync(args)
+    except Exception as exc:  # converge failures settle as a failed job
+        report = {"ok": False, "error": "gap_sync_failed", "detail": str(exc)}
+    with _gap_sync_lock:
+        _gap_sync_job["finished_at"] = datetime.now().isoformat()
+        _gap_sync_job["last_report"] = report
+        if report.get("ok") is True:
+            _gap_sync_job["status"] = "completed"
+            _gap_sync_job["last_error"] = None
+        else:
+            _gap_sync_job["status"] = "failed"
+            _gap_sync_job["last_error"] = str(
+                report.get("detail") or report.get("error") or "gap_sync_failed"
+            )
 
 
 def _make_query_service():
@@ -1653,3 +1883,50 @@ async def lake_candles(body: LakeCandlesRequest) -> dict[str, Any]:
     return await asyncio.to_thread(
         _run_candles, body.symbol, body.days, body.interval
     )
+
+
+@router.post("/gap-sync", dependencies=[Depends(require_auth)])
+async def lake_gap_sync(body: LakeGapSyncRequest) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "symbols": body.symbols,
+        "lookback_days": body.lookback_days,
+        "budget_seconds": body.budget_seconds,
+        "dry_run": body.dry_run,
+    }
+    # Dry runs and waits run inline so the caller gets the exact bridge
+    # report synchronously. A bare start schedules the converge on a
+    # daemon thread and answers immediately; the BFF polls status.
+    if body.dry_run or body.wait:
+        report = await asyncio.to_thread(_run_gap_sync, args)
+        with _gap_sync_lock:
+            _gap_sync_job["last_report"] = report
+            if report.get("ok") is True:
+                _gap_sync_job["status"] = "completed"
+                _gap_sync_job["last_error"] = None
+            else:
+                _gap_sync_job["status"] = "failed"
+                _gap_sync_job["last_error"] = str(
+                    report.get("detail") or report.get("error") or "gap_sync_failed"
+                )
+        return report
+    with _gap_sync_lock:
+        if _gap_sync_job["status"] == "running":
+            return {
+                "started": False,
+                "already_running": True,
+                "gap_sync_status": dict(_gap_sync_job),
+            }
+        _gap_sync_job.update(
+            status="running",
+            started_at=datetime.now().isoformat(),
+            finished_at=None,
+            last_error=None,
+        )
+        status = dict(_gap_sync_job)
+    threading.Thread(target=_gap_sync_worker, args=(args,), daemon=True).start()
+    return {"started": True, "already_running": False, "gap_sync_status": status}
+
+
+@router.get("/gap-sync/status", dependencies=[Depends(require_auth)])
+async def lake_gap_sync_status() -> dict[str, Any]:
+    return {"gap_sync_status": _gap_sync_status()}
