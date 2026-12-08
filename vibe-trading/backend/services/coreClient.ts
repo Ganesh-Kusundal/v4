@@ -590,3 +590,36 @@ export async function coreRestrictions(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Universe members from core `GET /api/charts/symbols?source=universe&universe=<name>`
+ * (spec 0006 Task 5). Returns bare symbols (e.g. `TCS`); null on any miss so
+ * callers fall back to the CSV list. Never fabricated.
+ */
+export async function coreUniverseSymbols(
+  universe: string,
+  timeoutMs = 3000,
+): Promise<string[] | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const params = new URLSearchParams({ source: "universe", universe });
+    const res = await fetch(`${base}/api/charts/symbols?${params.toString()}`, {
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !Array.isArray(json.symbols)) return null;
+    const symbols = (json.symbols as Array<Record<string, unknown>>)
+      .map((row) => (typeof row?.symbol === "string" ? row.symbol.trim().toUpperCase() : ""))
+      .filter((s) => s.length > 0);
+    return symbols.length > 0 ? symbols : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

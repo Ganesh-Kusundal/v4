@@ -406,6 +406,9 @@ export interface IndianScreenerItem {
   avgDailyVolume: number;
   latestVolume: number;
   volumeRatio: number;
+  /** Spec 0006 AC-7: elapsed-window pace when measured, else null. */
+  paceRatio?: number | null;
+  paceMethod?: "same-minutes" | "elapsed-fraction" | null;
   atr14: number;
   atrPctOfPrice: number;
   beta: number | null;

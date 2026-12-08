@@ -1,9 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   formatInrCurrency,
   SYNTHETIC_SOURCE,
   UNAVAILABLE_SOURCE,
 } from "../../shared/format.ts";
-import { coreHistoryById } from "./coreClient.ts";
+import { coreHistoryById, coreUniverseSymbols } from "./coreClient.ts";
 import { getIntradayScreenerLake, getMarketBreadth } from "./duckdbService.ts";
 import type {
   GatewayBar,
@@ -1755,7 +1758,11 @@ export interface IndianScreenerItem {
   gapPct: number;
   avgDailyVolume: number;
   latestVolume: number;
+  /** Spec 0006 AC-7: elapsed-window pace ratio (was full-day volume ratio). */
   volumeRatio: number;
+  /** Spec 0006 AC-7: pace ratio when measured, else null. */
+  paceRatio?: number | null;
+  paceMethod?: "same-minutes" | "elapsed-fraction" | null;
   atr14: number;
   atrPctOfPrice: number;
   beta: number | null;
@@ -1819,6 +1826,33 @@ function computeAtr14(bars: OhlcvBar[]): number {
   }
   if (trs.length === 0) return 0;
   return trs.reduce((s, v) => s + v, 0) / trs.length;
+}
+
+/**
+ * Nifty 500 members from `Dependencies/nifty500_list.csv` (Symbol column).
+ * Used only when the core universe route misses; empty on any read failure
+ * so the caller falls through to the curated list instead of guessing.
+ */
+function readNifty500CsvSymbols(): string[] | null {
+  try {
+    const csvPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../Dependencies/nifty500_list.csv",
+    );
+    const text = fs.readFileSync(csvPath, "utf-8");
+    const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length < 2) return null;
+    const header = lines[0].split(",").map((h) => h.trim().toLowerCase());
+    const symbolIdx = header.indexOf("symbol");
+    if (symbolIdx < 0) return null;
+    const symbols = lines
+      .slice(1)
+      .map((line) => (line.split(",")[symbolIdx] ?? "").trim().toUpperCase())
+      .filter((s) => s.length > 0);
+    return symbols.length > 0 ? symbols : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface IntradayMarketBreadthSnapshot {
@@ -1918,6 +1952,20 @@ export async function getIntradayMarketBreadth(): Promise<IntradayMarketBreadthS
 
 export async function getIndianIntradayScreener(): Promise<IndianScreenerResponse> {
   const curatedMap = new Map(INDIAN_SCREENER_UNIVERSE.map((m) => [m.symbol, m]));
+  // Spec 0006 AC-7 universe resolution: core Nifty 500 first, then the CSV
+  // list shipped in Dependencies/, then the curated leaders as last resort.
+  // A symbol with no quote is simply absent from items — never zero-priced.
+  const coreSymbols = await coreUniverseSymbols("nifty500").catch(() => null);
+  let universeSource = "core-universe";
+  let universeSymbols: string[] | null = coreSymbols;
+  if (!universeSymbols || universeSymbols.length === 0) {
+    universeSource = "csv-universe";
+    universeSymbols = readNifty500CsvSymbols();
+  }
+  if (!universeSymbols || universeSymbols.length === 0) {
+    universeSource = "curated";
+    universeSymbols = INDIAN_SCREENER_UNIVERSE.map((m) => m.symbol);
+  }
   const lakePromise = process.env.NODE_TEST_CONTEXT ? Promise.resolve(null) : loadCachedLakeScreener();
 
   await prefetchSeriesBatch(
@@ -1956,13 +2004,21 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
 
   // Merge the 18 curated NSE leaders with top Nifty 500 lake candidates
   const lakeExtraSymbols = (lakeData?.rows ?? [])
-    .filter((r) => !curatedMap.has(r.symbol))
+    .filter((r) => !curatedMap.has(r.symbol) && !universeSymbols?.includes(r.symbol))
     .slice(0, 22);
 
-  // Batch-load recent daily bars & live quotes for all extra Nifty 500 symbols
-  const extraIds = lakeExtraSymbols
-    .map((r) => gatewaySymbol(r.symbol))
+  // Universe members beyond the curated eighteen (spec 0006 AC-7): batch
+  // quotes for the full resolved universe, daily bars only for enrichment.
+  const universeExtraSymbols = (universeSymbols ?? []).filter((s) => !curatedMap.has(s));
+  const universeExtraIds = universeExtraSymbols
+    .map((s) => gatewaySymbol(s))
     .filter((id): id is string => id !== null);
+
+  // Batch-load recent daily bars & live quotes for all extra Nifty 500 symbols
+  const extraIds = [
+    ...lakeExtraSymbols.map((r) => gatewaySymbol(r.symbol)).filter((id): id is string => id !== null),
+    ...universeExtraIds,
+  ];
   const allLiveIds = [
     ...INDIAN_SCREENER_UNIVERSE.map((m) => gatewaySymbol(m.symbol)).filter((id): id is string => id !== null),
     ...extraIds,
@@ -2121,9 +2177,52 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
     return item ? [item] : [];
   });
 
-  const items = [...curatedItems, ...extraItems].sort(
+  const universeItems = universeExtraSymbols.flatMap((symbol) => {
+    const id = gatewaySymbol(symbol);
+    const bars = id ? (extraBarsById.get(id) ?? []) : [];
+    const ySym = `${symbol}.NS`;
+    const item = buildScreenerItem({
+      symbol,
+      yahooSymbol: ySym,
+      name: `${symbol} (NSE)`,
+      sector: inferSector(ySym),
+      bars,
+      source: bars.length > 0 ? `datalake+gateway:${universeSource}` : universeSource,
+    });
+    // A universe symbol with no quote and no bars is absent, never zero-priced.
+    return item ? [item] : [];
+  });
+
+  const items = [...curatedItems, ...extraItems, ...universeItems].sort(
     (a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct),
   );
+
+  // Spec 0006 AC-7 pace enrichment: top 50 movers get elapsed-window pace
+  // from session 15m bars; volumeRatio now means pace ratio on those rows.
+  // Rows without a measured pace keep paceRatio null (unknown, never faked).
+  const istNow = new Date(Date.now() + IST_OFFSET_MS);
+  const nowMinutesIST = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
+  const paceTargets = items.slice(0, 50);
+  await Promise.all(
+    paceTargets.map(async (item) => {
+      const bars15m = await loadIntradayBars(item.symbol, "15m", asOf).catch(() => ({ bars: [], source: "" }));
+      if (bars15m.bars.length === 0) {
+        item.paceRatio = null;
+        item.paceMethod = null;
+        return;
+      }
+      const pace = measuredVolumePace({
+        todayBars: bars15m.bars,
+        priorSessions: [],
+        avgDailyVolume: item.avgDailyVolume,
+        nowMinutesIST,
+      });
+      item.paceRatio = pace.ratio === null ? null : Number(pace.ratio.toFixed(2));
+      item.paceMethod = pace.method;
+      if (item.paceRatio !== null) item.volumeRatio = item.paceRatio;
+    }),
+  );
+  items.sort((a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct));
 
   return {
     as_of: asOf,
