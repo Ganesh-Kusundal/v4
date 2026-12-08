@@ -209,3 +209,42 @@ test("deleting a session removes the durable entity", async () => {
   await waitFor(() => !store.has(session_id), "deleted from core");
   assert.equal(listSessions().length, 0);
 });
+
+test("an SSE reconnect replays events missed while disconnected, even after restart", async () => {
+  installCoreMock();
+  __resetSessionCacheForTest();
+  const { session_id } = createSession("replay");
+  await waitFor(() => store.has(session_id), "created");
+
+  const first = fakeSseRes();
+  attachSessionSse(session_id, first as never);
+  const heartbeat = /id: (\d+)/.exec(first.writes[0] ?? "");
+  assert.ok(heartbeat, "heartbeat carries an event id");
+  const lastSeenId = Number(heartbeat[1]);
+  first.close();
+
+  // Broadcast while nobody listens: logged on the session, delivered to nobody.
+  cancelSessionRun(session_id);
+  // Persist the log (a later boundary write carries sse_events to core).
+  renameSession(session_id, "replay-renamed");
+  await waitFor(() => (store.get(session_id)?.revision ?? 0) >= 2, "missed event persisted");
+
+  const second = fakeSseRes();
+  attachSessionSse(session_id, second as never, lastSeenId);
+  assert.ok(
+    second.writes.some((w) => w.includes("attempt.cancelled")),
+    `expected replayed attempt.cancelled, got: ${second.writes.join("")}`,
+  );
+  second.close();
+
+  // Restart: the persisted log replays to a fresh attach too.
+  __resetSessionCacheForTest();
+  await hydrateSessionsFromCore();
+  const third = fakeSseRes();
+  attachSessionSse(session_id, third as never, lastSeenId);
+  assert.ok(
+    third.writes.some((w) => w.includes("attempt.cancelled")),
+    `expected persisted replay after restart, got: ${third.writes.join("")}`,
+  );
+  third.close();
+});

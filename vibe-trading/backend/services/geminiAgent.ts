@@ -10,12 +10,7 @@ import {
   type OpenRouterChatMessage,
 } from "./openrouter.ts";
 import { executeAgentTool, getAgentToolSpecs, type ToolExecutionContext } from "./toolRegistry.ts";
-import {
-  coreEntityDelete,
-  coreEntityGet,
-  coreEntityList,
-  coreEntityPut,
-} from "./coreClient.ts";
+import { entityPersistence } from "./entityPersistence.ts";
 import {
   buildAutoOpenUiBlockFromTools,
   buildOpenUiPromptAddendum,
@@ -54,6 +49,7 @@ export interface SessionRecord {
     tool_trail?: ToolTrailEntry[];
   }>;
   goal: Record<string, unknown> | null;
+  events: Array<{ id: number; event: string; data: Record<string, unknown> }>;
   listeners: Set<Response>;
   activeAbort: AbortController | null;
 }
@@ -81,13 +77,12 @@ let eventSeq = 1;
 // the user's work.
 
 const ENTITY_KIND = "chat_session";
-const sessionRevisions = new Map<string, number>();
-let persistChain: Promise<void> = Promise.resolve();
-let persistenceDegraded = false;
 
 export function isSessionPersistenceDegraded(): boolean {
-  return persistenceDegraded;
+  return entityPersistence.isDegraded();
 }
+
+const MAX_SESSION_EVENTS = 200;
 
 function serializableSession(s: SessionRecord): Record<string, unknown> {
   return {
@@ -99,10 +94,27 @@ function serializableSession(s: SessionRecord): Record<string, unknown> {
     last_attempt_id: s.last_attempt_id,
     messages: s.messages,
     goal: s.goal,
+    sse_events: s.events.slice(-MAX_SESSION_EVENTS),
+    event_seq: eventSeq,
   };
 }
 
+function notePersistedEventSeq(data: Record<string, unknown>): void {
+  const seq = typeof data.event_seq === "number" ? data.event_seq : 0;
+  const events = Array.isArray(data.sse_events) ? data.sse_events : [];
+  const maxId = events.reduce(
+    (max, e) => Math.max(max, typeof (e as { id?: unknown }).id === "number" ? ((e as { id: number }).id) : 0),
+    0,
+  );
+  eventSeq = Math.max(eventSeq, seq, maxId);
+}
+
 function sessionFromData(entityId: string, data: Record<string, unknown>): SessionRecord {
+  const events = Array.isArray(data.sse_events)
+    ? (data.sse_events as SessionRecord["events"]).filter(
+        (e) => e && typeof e.id === "number" && typeof e.event === "string" && e.data && typeof e.data === "object",
+      )
+    : [];
   return {
     session_id: entityId,
     title: typeof data.title === "string" ? data.title : "New Session",
@@ -114,58 +126,31 @@ function sessionFromData(entityId: string, data: Record<string, unknown>): Sessi
     last_attempt_id: typeof data.last_attempt_id === "string" ? data.last_attempt_id : undefined,
     messages: Array.isArray(data.messages) ? (data.messages as SessionRecord["messages"]) : [],
     goal: (data.goal ?? null) as SessionRecord["goal"],
+    events: events.slice(-MAX_SESSION_EVENTS),
     listeners: new Set(),
     activeAbort: null,
   };
 }
 
-function adoptCoreCopy(s: SessionRecord, data: Record<string, unknown>, revision: number): void {
+function adoptCoreCopy(s: SessionRecord, data: Record<string, unknown>): void {
+  notePersistedEventSeq(data);
   const fresh = sessionFromData(s.session_id, data);
   Object.assign(s, fresh, { listeners: s.listeners, activeAbort: s.activeAbort });
-  sessionRevisions.set(s.session_id, revision);
 }
 
 /** Queue a write-through of one session. */
 export function persistSessionById(sid: string): void {
   const s = sessions.get(sid);
   if (!s) return;
-  const snapshot = serializableSession(s);
-  persistChain = persistChain
-    .then(async () => {
-      const res = await coreEntityPut(
-        ENTITY_KIND,
-        sid,
-        snapshot,
-        sessionRevisions.get(sid) ?? null,
-      );
-      if (!res) {
-        // No core configured is silent; a configured core that failed is not.
-        if (process.env.CORE_API_URL) persistenceDegraded = true;
-        return;
-      }
-      if (res.ok) {
-        persistenceDegraded = false;
-        sessionRevisions.set(sid, res.revision);
-        return;
-      }
-      console.warn(
-        `[agent] session ${sid} revision conflict (stored ${res.storedRevision}); adopting core copy.`,
-      );
-      const remote = await coreEntityGet(ENTITY_KIND, sid);
-      const current = sessions.get(sid);
-      if (remote && current) adoptCoreCopy(current, remote.data, remote.revision);
-    })
-    .catch(() => {});
+  entityPersistence.enqueuePut(ENTITY_KIND, sid, serializableSession(s), (_kind, _id, remote) => {
+    const current = sessions.get(sid);
+    if (remote && current) adoptCoreCopy(current, remote.data);
+  });
 }
 
 /** Queue a delete of one session entity. */
 function deleteSessionEntity(sid: string): void {
-  persistChain = persistChain
-    .then(async () => {
-      await coreEntityDelete(ENTITY_KIND, sid);
-      sessionRevisions.delete(sid);
-    })
-    .catch(() => {});
+  entityPersistence.enqueueDelete(ENTITY_KIND, sid);
 }
 
 /**
@@ -173,9 +158,10 @@ function deleteSessionEntity(sid: string): void {
  * a stored record replaces its in-memory namesake. Returns the row count.
  */
 export async function hydrateSessionsFromCore(): Promise<number> {
-  const rows = await coreEntityList(ENTITY_KIND);
+  const rows = await entityPersistence.hydrate(ENTITY_KIND);
   if (!rows) return 0;
   for (const row of rows) {
+    notePersistedEventSeq(row.data);
     const existing = sessions.get(row.entity_id);
     const rec = sessionFromData(row.entity_id, row.data);
     if (existing) {
@@ -186,7 +172,6 @@ export async function hydrateSessionsFromCore(): Promise<number> {
     } else {
       sessions.set(row.entity_id, rec);
     }
-    sessionRevisions.set(row.entity_id, row.revision);
   }
   return rows.length;
 }
@@ -194,19 +179,24 @@ export async function hydrateSessionsFromCore(): Promise<number> {
 /** Test hook: drop the cache (and seed) so hydration starts from core alone. */
 export function __resetSessionCacheForTest(): void {
   sessions.clear();
-  sessionRevisions.clear();
-  persistenceDegraded = false;
+  entityPersistence.resetForTest();
+  eventSeq = 1;
 }
 
 
-function emitSse(res: Response, event: string, data: Record<string, unknown>) {
-  const id = String(eventSeq++);
+function emitSse(res: Response, event: string, data: Record<string, unknown>, eventId?: number) {
+  const id = String(eventId ?? eventSeq++);
   res.write(`id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
 function broadcastSession(session: SessionRecord, event: string, data: Record<string, unknown>) {
+  const record = { id: ++eventSeq, event, data };
+  session.events.push(record);
+  if (session.events.length > MAX_SESSION_EVENTS) {
+    session.events.splice(0, session.events.length - MAX_SESSION_EVENTS);
+  }
   for (const res of session.listeners) {
-    emitSse(res, event, data);
+    emitSse(res, event, data, record.id);
   }
 }
 
@@ -299,6 +289,7 @@ sessions.set(seedSessionId, {
     },
   ],
   goal: null,
+  events: [],
   listeners: new Set(),
   activeAbort: null,
 });
@@ -328,6 +319,7 @@ export function createSession(title = "") {
     updated_at: now,
     messages: [],
     goal: null,
+    events: [],
     listeners: new Set(),
     activeAbort: null,
   };
@@ -416,6 +408,7 @@ function ensureSession(sid: string): SessionRecord {
       updated_at: now,
       messages: [],
       goal: null,
+      events: [],
       listeners: new Set(),
       activeAbort: null,
     };
@@ -425,7 +418,7 @@ function ensureSession(sid: string): SessionRecord {
   return session;
 }
 
-export function attachSessionSse(sid: string, res: Response) {
+export function attachSessionSse(sid: string, res: Response, afterId?: number) {
   const session = ensureSession(sid);
   res.setTimeout?.(0);
   res.setHeader("Content-Type", "text/event-stream");
@@ -433,6 +426,15 @@ export function attachSessionSse(sid: string, res: Response) {
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
+  if (afterId !== undefined && Number.isFinite(afterId) && afterId > 0) {
+    const missed = session.events.filter((e) => e.id > afterId);
+    if (missed.length > 0 && session.events[0] && session.events[0].id > afterId + 1) {
+      emitSse(res, "stream_reset", { reason: "replay_gap" });
+    }
+    for (const ev of missed) {
+      emitSse(res, ev.event, ev.data, ev.id);
+    }
+  }
   emitSse(res, "heartbeat", { ts: Date.now() });
 
   session.listeners.add(res);

@@ -27,6 +27,7 @@ import {
 } from "../services/state.ts";
 import { confirmOrderProposal } from "../services/orderProposals.ts";
 import { asyncHandler } from "../utils/http.ts";
+import { entityPersistence } from "../services/entityPersistence.ts";
 
 export function createWorkspaceRouter(): Router {
   const router = Router();
@@ -41,9 +42,14 @@ export function createWorkspaceRouter(): Router {
         coreHealthReady(1500),
       ]);
       res.json({
-        status: gateway.ready ? "ok" : "degraded",
+        status: gateway.ready && !entityPersistence.isDegraded() ? "ok" : "degraded",
         version: "0.1.19",
         bff: { ok: true },
+        persistence: {
+          degraded: entityPersistence.isDegraded(),
+          pending: entityPersistence.pendingCount(),
+          dropped: entityPersistence.droppedCount(),
+        },
         gateway,
         core,
       });

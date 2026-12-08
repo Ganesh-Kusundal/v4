@@ -105,7 +105,11 @@ export function createSessionRouter(): Router {
   });
 
   router.get("/sessions/:sid/events", (req, res) => {
-    attachSessionSse(req.params.sid, res);
+    const rawAfter =
+      req.query["Last-Event-ID"] ?? req.query.after ?? req.headers["last-event-id"];
+    const afterId =
+      typeof rawAfter === "string" && rawAfter.trim() ? Number(rawAfter) : undefined;
+    attachSessionSse(req.params.sid, res, afterId);
   });
 
   // --- Session Goals ---

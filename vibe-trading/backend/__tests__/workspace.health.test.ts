@@ -7,6 +7,7 @@ import { createMarketRouter } from "../routes/marketRoutes.ts";
 import { createOptionsRouter } from "../routes/optionsRoutes.ts";
 import { createWorkspaceRouter } from "../routes/workspaceRoutes.ts";
 import { resetGatewayCache } from "../services/gateway.ts";
+import { __resetEntityPersistenceForTest, entityPersistence } from "../services/entityPersistence.ts";
 
 const realFetch = globalThis.fetch;
 let server: Server;
@@ -26,6 +27,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   delete process.env.CORE_API_URL;
   resetGatewayCache();
+  __resetEntityPersistenceForTest();
 });
 
 after(() => {
@@ -129,4 +131,32 @@ test("instrument directory and futures/expired options routes proxy gateway endp
 
   const expiredRes = await realFetch(`${base}/options/expired/options?ticker=NIFTY&expiry=2026-11-26`);
   assert.equal(expiredRes.status, 200);
+});
+
+test("GET /api/health reports degraded when session persistence is degraded", async () => {
+  process.env.GATEWAY_URL = "http://gw.test";
+  process.env.CORE_API_URL = "http://core.test";
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    if (u.startsWith(base)) return realFetch(input, init);
+    if (u === "http://gw.test/v1/health") {
+      return jsonRes({ status: "ok", ready: true, brokers: [] });
+    }
+    if (u === "http://core.test/health/ready") return jsonRes({ status: "ok" });
+    if (u.includes("/api/agent/entities/")) return jsonRes({ detail: "down" }, 503);
+    return jsonRes({}, 404);
+  }) as typeof fetch;
+
+  entityPersistence.enqueuePut("settings", "llm", { model: "x" });
+  const deadline = Date.now() + 3000;
+  while (!entityPersistence.isDegraded() && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(entityPersistence.isDegraded(), true);
+
+  const res = await realFetch(`${base}/api/health`);
+  const body = (await res.json()) as Record<string, unknown>;
+  assert.equal(body.status, "degraded");
+  assert.deepEqual(body.persistence, { degraded: true, pending: 1, dropped: 0 });
 });
