@@ -279,6 +279,13 @@ export interface JournalAnalytics {
   noTradeDays: number;
   overallWinRatePct: number;
   totalNetPnl: number;
+  /** Spec 0006 AC-13: mean winning pnl, mean losing pnl (negative), payoff. */
+  avgWin: number;
+  avgLoss: number;
+  payoffRatio: number | null;
+  expectancyPerTrade: number;
+  /** Spec 0006 AC-13: cumulative pnl by entry date over trades only. */
+  equityCurve: Array<{ date: string; cumulativePnl: number }>;
   processComparison: {
     followed: JournalBreakdownRow;
     skipped: JournalBreakdownRow;
@@ -1188,6 +1195,29 @@ export function computeJournalAnalytics(entries: JournalEntry[]): JournalAnalyti
   const noTradeDays = entries.filter((e) => e.result === "No-Trade").length;
   const totalNetPnl = trades.reduce((sum, e) => sum + e.pnl, 0);
 
+  // Spec 0006 AC-13 expectancy inputs. Breakeven counts as a trade with pnl
+  // 0 for win rate and curve (existing behaviour); averages run over actual
+  // Profit/Loss rows. Payoff is null when either side is absent — undefined,
+  // never an invented infinite or 99.9 sentinel.
+  const winPnls = trades.filter((e) => e.result === "Profit").map((e) => e.pnl);
+  const lossPnls = trades.filter((e) => e.result === "Loss").map((e) => e.pnl);
+  const avgWin = winPnls.length > 0 ? winPnls.reduce((s, v) => s + v, 0) / winPnls.length : 0;
+  const avgLoss = lossPnls.length > 0 ? lossPnls.reduce((s, v) => s + v, 0) / lossPnls.length : 0;
+  const payoffRatio =
+    winPnls.length > 0 && lossPnls.length > 0 && avgLoss !== 0
+      ? Number((avgWin / Math.abs(avgLoss)).toFixed(2))
+      : null;
+  const expectancyPerTrade = trades.length > 0 ? totalNetPnl / trades.length : 0;
+  const sortedTrades = trades
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => (a.entry.date < b.entry.date ? -1 : a.entry.date > b.entry.date ? 1 : a.index - b.index))
+    .map(({ entry }) => entry);
+  let runningPnl = 0;
+  const equityCurve = sortedTrades.map((entry) => {
+    runningPnl += entry.pnl;
+    return { date: entry.date, cumulativePnl: runningPnl };
+  });
+
   const followed = summarizeGroup(
     "Process Followed",
     entries.filter((e) => e.processFollowed),
@@ -1213,6 +1243,11 @@ export function computeJournalAnalytics(entries: JournalEntry[]): JournalAnalyti
     noTradeDays,
     overallWinRatePct: trades.length > 0 ? Number(((wins / trades.length) * 100).toFixed(1)) : 0,
     totalNetPnl,
+    avgWin: Number(avgWin.toFixed(2)),
+    avgLoss: Number(avgLoss.toFixed(2)),
+    payoffRatio,
+    expectancyPerTrade: Number(expectancyPerTrade.toFixed(2)),
+    equityCurve,
     processComparison: { followed, skipped },
     byCatalyst,
     bySentiment,
@@ -1790,6 +1825,32 @@ export async function refreshIndianCandidateInWorkspace(
 
   const updated = hydrated.state.candidates.find((c) => c.id === candidateId) ?? refreshed;
   return { workspace: hydrated, candidate: updated };
+}
+
+/**
+ * Bulk refresh (spec 0006 Task 10 / AC-11): refresh the given candidates
+ * (default all) through the measured assembly, one at a time. A failing
+ * candidate keeps its stored state and reports an entry in `errors`; the
+ * rest still refresh. Returns the hydrated workspace plus per-candidate
+ * error notes keyed by candidate id.
+ */
+export async function refreshIndianCandidatesInWorkspace(
+  candidateIds?: string[],
+): Promise<{ workspace: IntradayWorkspacePayload; errors: Record<string, string> }> {
+  const targets =
+    candidateIds && candidateIds.length > 0
+      ? candidateIds
+      : serverIntradayState.candidates.map((c) => c.id);
+  const errors: Record<string, string> = {};
+  for (const id of targets) {
+    try {
+      const result = await refreshIndianCandidateInWorkspace(id);
+      if (!result) errors[id] = `Candidate '${id}' not found in workspace.`;
+    } catch (err) {
+      errors[id] = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return { workspace: getServerIntradayWorkspace(), errors };
 }
 
 // ---------------------------------------------------------------------------

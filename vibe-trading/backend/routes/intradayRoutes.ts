@@ -12,6 +12,7 @@ import {
   hydrateIntradayWorkspace,
   proposeOrder,
   refreshIndianCandidateInWorkspace,
+  refreshIndianCandidatesInWorkspace,
   setServerIntradayState,
   syncServerHeatmapFromIndianMarket,
   type CandidateSource,
@@ -157,6 +158,18 @@ export function createIntradayRouter(): Router {
         catalystDescription,
         orbMinutes,
       });
+      res.json(result);
+    }),
+  );
+
+  router.post(
+    "/api/intraday/candidates/refresh",
+    asyncHandler(async (req, res) => {
+      const rawIds = req.body?.candidateIds;
+      const candidateIds = Array.isArray(rawIds)
+        ? rawIds.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : undefined;
+      const result = await refreshIndianCandidatesInWorkspace(candidateIds);
       res.json(result);
     }),
   );

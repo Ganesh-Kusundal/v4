@@ -258,6 +258,13 @@ export interface JournalAnalytics {
   noTradeDays: number;
   overallWinRatePct: number;
   totalNetPnl: number;
+  /** Spec 0006 AC-13: mean winning pnl, mean losing pnl (negative), payoff. */
+  avgWin: number;
+  avgLoss: number;
+  payoffRatio: number | null;
+  expectancyPerTrade: number;
+  /** Spec 0006 AC-13: cumulative pnl by entry date over trades only. */
+  equityCurve: Array<{ date: string; cumulativePnl: number }>;
   processComparison: {
     followed: JournalBreakdownRow;
     skipped: JournalBreakdownRow;
@@ -501,6 +508,23 @@ export async function refreshIndianCandidate(id: string): Promise<{
   return (await res.json()) as {
     workspace: IntradayWorkspacePayload;
     candidate: StockCandidate;
+  };
+}
+
+/** Bulk refresh (spec 0006 AC-11): empty id list refreshes every candidate. */
+export async function refreshIndianCandidates(candidateIds?: string[]): Promise<{
+  workspace: IntradayWorkspacePayload;
+  errors: Record<string, string>;
+}> {
+  const res = await fetch(`/api/intraday/candidates/refresh`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ candidateIds: candidateIds ?? [] }),
+  });
+  if (!res.ok) throw new Error("Failed to refresh candidate intraday metrics");
+  return (await res.json()) as {
+    workspace: IntradayWorkspacePayload;
+    errors: Record<string, string>;
   };
 }
 
