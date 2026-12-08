@@ -143,7 +143,7 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
             round(
                 100.0 * sum(CASE WHEN close > dma_val THEN 1 ELSE 0 END)
                 / NULLIF(count(*), 0),
-                2,
+                2
             ) AS pct_above_dma,
             sum(CASE WHEN close > prev_close THEN 1 ELSE 0 END)::INTEGER AS advances,
             sum(CASE WHEN close < prev_close THEN 1 ELSE 0 END)::INTEGER AS declines
