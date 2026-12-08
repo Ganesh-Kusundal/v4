@@ -51,6 +51,13 @@ function epochSecondsToIstDate(epochSec: number): string | null {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** Full IST wall-clock ISO (`2026-12-04T09:15:00`) for an epoch stamp. */
+function epochToIstIso(epochSec: number): string | null {
+  if (!Number.isFinite(epochSec) || epochSec <= 0) return null;
+  const ms = (epochSec > 1e11 ? epochSec : epochSec * 1000) + IST_OFFSET_MS;
+  return new Date(ms).toISOString().slice(0, 19);
+}
+
 export async function coreHealthReady(timeoutMs = 1500): Promise<CoreHealthStatus> {
   const base = getCoreApiUrl();
   if (!base) {
@@ -163,6 +170,92 @@ export async function coreHistoryById(
     return {
       bars,
       source: json.source === "broker" ? "gateway" : "datalake",
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** One intraday bar with an IST naive ISO stamp, second precision. */
+export interface IntradayBar {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+/**
+ * Raw intraday history from core `GET /api/charts/history/{exchange}:{symbol}`
+ * (spec 0006 Task 2). Unlike `coreHistoryById`, bars keep their full IST
+ * datetime and are never collapsed by day, so 5m/15m session bars survive.
+ * Sorted ascending, deduped by stamp keeping the last sample. Null on any
+ * miss; a short-but-real window still returns its bars (no 5-bar floor, which
+ * would erase a genuine early-session read).
+ */
+export async function coreIntradayBars(
+  instrumentId: string,
+  timeframe: string,
+  fromIso: string,
+  toIso: string,
+  timeoutMs = 3000,
+): Promise<{ bars: IntradayBar[]; source: string } | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+
+  const match = /^(NSE|BSE):([A-Z0-9.\-&]+)$/i.exec(instrumentId.trim());
+  if (!match) return null;
+
+  const exchange = match[1].toUpperCase();
+  const symbol = match[2].toUpperCase();
+  const params = new URLSearchParams({
+    interval: toCoreInterval(timeframe),
+    limit: "5000",
+  });
+  const fromSec = toEpochSeconds(fromIso);
+  const toSec = toEpochSeconds(toIso);
+  if (fromSec !== undefined) params.set("from", String(fromSec));
+  if (toSec !== undefined) params.set("to", String(toSec));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `${base}/api/charts/history/${encodeURIComponent(exchange)}:${encodeURIComponent(symbol)}?${params.toString()}`;
+    const res = await fetch(url, {
+      headers: coreHeaders(),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !Array.isArray(json.bars)) return null;
+    if (json.source === "none") return null;
+
+    const byTime = new Map<string, IntradayBar>();
+    for (const rawBar of json.bars as Array<Record<string, unknown>>) {
+      const t = Number(rawBar?.time);
+      const close = Number(rawBar?.close);
+      const time = epochToIstIso(t);
+      if (!time || !Number.isFinite(close) || close <= 0) continue;
+      const open = Number(rawBar?.open);
+      const high = Number(rawBar?.high);
+      const low = Number(rawBar?.low);
+      byTime.set(time, {
+        time,
+        open: Number.isFinite(open) && open > 0 ? open : close,
+        high: Number.isFinite(high) && high > 0 ? high : close,
+        low: Number.isFinite(low) && low > 0 ? low : close,
+        close,
+        volume: Math.round(Number(rawBar?.volume) || 0),
+      });
+    }
+
+    const bars = [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
+    return {
+      bars,
+      source: typeof json.source === "string" ? json.source : "datalake",
     };
   } catch {
     return null;

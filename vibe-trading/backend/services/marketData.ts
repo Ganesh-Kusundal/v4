@@ -586,6 +586,71 @@ export async function loadMarketSeries(
   return { bars: [], source: UNAVAILABLE_SOURCE };
 }
 
+export interface IntradayBar {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+/** IST wall-clock ISO (`2026-12-04T09:15:00`) for an epoch stamp. */
+function epochMsToIstIso(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  return new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 19);
+}
+
+/**
+ * Session intraday bars for one IST session day (spec 0006 Task 2). The
+ * request window starts one minute before 09:15 IST because Dhan drops the
+ * 09:15 bar when a request starts exactly at 09:15. Bars are filtered to
+ * sessionDay 09:15:00-15:30:00 inclusive of bar starts, sorted ascending,
+ * and deduped by stamp keeping the last sample. No daily-cache entry is
+ * written under the daily key. A gateway miss returns empty bars with the
+ * unavailable source — never fabricated candles.
+ */
+export async function loadIntradayBars(
+  symbol: string,
+  timeframe: "5m" | "15m",
+  sessionDay: string,
+): Promise<{ bars: IntradayBar[]; source: string }> {
+  const from = `${sessionDay}T09:14:00+05:30`;
+  const to = `${sessionDay}T15:30:00+05:30`;
+  const sessionStart = `${sessionDay}T09:15:00`;
+  const sessionEnd = `${sessionDay}T15:30:00`;
+  for (const id of gatewaySeriesIds(symbol)) {
+    const payload = await gatewayHistoryById(id, timeframe, from, to).catch(() => null);
+    if (!payload || !Array.isArray(payload.bars)) continue;
+    const byTime = new Map<string, IntradayBar>();
+    for (const b of payload.bars) {
+      // Gateway intraday stamps are epoch (ms or s); an ISO string stamp is
+      // parsed as-is. Both read as IST wall clock below.
+      const ms =
+        typeof b.t === "string"
+          ? Date.parse(b.t)
+          : Number.isFinite(Number(b.t)) && Number(b.t) > 0
+            ? toEpochMs(Number(b.t))
+            : NaN;
+      const time = epochMsToIstIso(ms);
+      const close = Number(b.c);
+      if (!time || !Number.isFinite(close) || close <= 0) continue;
+      if (time < sessionStart || time > sessionEnd) continue;
+      byTime.set(time, {
+        time,
+        open: numOr(b.o, close),
+        high: numOr(b.h, close),
+        low: numOr(b.l, close),
+        close,
+        volume: Math.round(Number(b.v) || 0),
+      });
+    }
+    const bars = [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
+    if (bars.length > 0) return { bars, source: gatewaySourceLabel(id) };
+  }
+  return { bars: [], source: UNAVAILABLE_SOURCE };
+}
+
 export async function loadMarketSeriesByDateRange(
   symbol: string,
   startDate: string,
