@@ -145,6 +145,275 @@ async def lake_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
     return await asyncio.to_thread(_run_simulate, body)
 
 
+class LakePortfolioRequest(BaseModel):
+    codes: list[str] = []
+    days: int = 252
+    fast_ma: int = 12
+    slow_ma: int = 35
+    initial_capital: float = 100000
+    fee_rate: float = 0.0005
+
+
+def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
+    codes = [str(c).strip().upper() for c in body.codes if str(c).strip()][:12]
+    if not codes:
+        codes = ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS"]
+    days = max(30, min(756, int(body.days or 252)))
+    fast_ma = max(3, min(60, int(body.fast_ma or 12)))
+    slow_ma = max(10, min(200, int(body.slow_ma or 35)))
+    series: dict[str, list[dict[str, Any]]] = {}
+    sources: dict[str, str] = {}
+    for sym in codes:
+        bars = _load_daily_bars(sym, days, None)
+        series[sym] = bars
+        sources[sym] = "datalake" if bars else "unavailable"
+    result = simulate_portfolio(
+        series,
+        codes,
+        fast_ma,
+        slow_ma,
+        float(body.initial_capital),
+        float(body.fee_rate),
+    )
+    return {
+        "codes": codes,
+        "days": days,
+        "fast_ma": fast_ma,
+        "slow_ma": slow_ma,
+        "source_by_symbol": sources,
+        "via": "core",
+        **result,
+    }
+
+
+@router.post("/simulate-portfolio", dependencies=[Depends(require_auth)])
+async def lake_simulate_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
+    return await asyncio.to_thread(_run_portfolio, body)
+
+
+def simulate_portfolio(
+    price_series: dict[str, list[dict[str, Any]]],
+    codes: list[str],
+    fast_ma: int,
+    slow_ma: int,
+    initial_capital: float = 100_000,
+    fee_rate: float = 0.0005,
+) -> dict[str, Any]:
+    """TS ``simulateSeededPortfolio`` parity: equal-weight dual-MA portfolio.
+
+    Signals form at close i and execute at bar i+1's open. Buys spend an
+    equal cash slice with integer shares, fees hit cash immediately, and
+    anything open at the end force-closes at the final close so win rate
+    is realized. Alignment takes the trailing ``min_len`` bars of the
+    primary series dates.
+    """
+    sma_fast: dict[str, dict[str, float]] = {}
+    sma_slow: dict[str, dict[str, float]] = {}
+    for sym in codes:
+        bars = price_series.get(sym) or []
+        closes = [float(b["close"]) for b in bars]
+        fast_vals = _sma(closes, fast_ma)
+        slow_vals = _sma(closes, slow_ma)
+        sma_fast[sym] = {bars[i]["time"]: v for i, v in enumerate(fast_vals) if v is not None}
+        sma_slow[sym] = {bars[i]["time"]: v for i, v in enumerate(slow_vals) if v is not None}
+
+    primary_bars = price_series.get(codes[0]) if codes else []
+    primary_bars = primary_bars or []
+    min_len = min((len(price_series.get(c, [])) for c in codes), default=0)
+    aligned_dates = [b["time"] for b in primary_bars[-min_len:]] if min_len > 0 else []
+
+    def offset(sym: str, i: int) -> int:
+        return len(price_series.get(sym) or []) - min_len + i
+
+    cash = float(initial_capital)
+    peak = float(initial_capital)
+    max_dd = 0.0
+    total_fees = 0.0
+    equity_curve: list[dict[str, Any]] = []
+    daily_rets: list[float] = []
+    trade_markers: list[dict[str, Any]] = []
+    trade_log: list[dict[str, str]] = []
+    trades_csv: list[dict[str, str]] = []
+    positions_csv: list[dict[str, str]] = []
+    targets_csv: list[dict[str, str]] = []
+    held_qty: dict[str, int] = {}
+    entry_price: dict[str, float] = {}
+    entry_fee: dict[str, float] = {}
+    wins = 0
+    total_closed = 0
+    pending: dict[str, str] = {}
+
+    for i in range(min_len):
+        dt = aligned_dates[i]
+        for sym in codes:
+            action = pending.pop(sym, None)
+            if action is None:
+                continue
+            bar = (price_series.get(sym) or [])[offset(sym, i)]
+            exec_price = float(bar["open"]) if float(bar["open"]) > 0 else float(bar["close"])
+            if action == "BUY" and sym not in held_qty:
+                budget = cash / max(1, len(codes))
+                fee = budget * fee_rate
+                qty = max(1, math.floor((budget - fee) / exec_price)) if exec_price > 0 else 0
+                cost = qty * exec_price + fee
+                if qty > 0 and cost <= cash:
+                    cash -= cost
+                    total_fees += fee
+                    held_qty[sym] = qty
+                    entry_price[sym] = exec_price
+                    entry_fee[sym] = fee
+                    trade_markers.append(
+                        {
+                            "time": dt,
+                            "code": sym,
+                            "side": "BUY",
+                            "price": exec_price,
+                            "qty": qty,
+                            "reason": f"SMA{fast_ma} crossed above SMA{slow_ma} (prior close)",
+                        }
+                    )
+                    row = {
+                        "timestamp": dt,
+                        "symbol": sym,
+                        "side": "BUY",
+                        "price": f"{exec_price:.2f}",
+                        "qty": str(qty),
+                        "fee": f"{fee:.2f}",
+                        "pnl": "0.00",
+                    }
+                    trade_log.append(row)
+                    trades_csv.append(row)
+            elif action == "SELL" and sym in held_qty:
+                qty = held_qty[sym]
+                ep = entry_price.get(sym, exec_price)
+                ef = entry_fee.get(sym, 0.0)
+                fee = qty * exec_price * fee_rate
+                pnl = (exec_price - ep) * qty - ef - fee
+                cash += qty * exec_price - fee
+                total_fees += fee
+                total_closed += 1
+                if pnl > 0:
+                    wins += 1
+                del held_qty[sym]
+                entry_price.pop(sym, None)
+                entry_fee.pop(sym, None)
+                trade_markers.append(
+                    {
+                        "time": dt,
+                        "code": sym,
+                        "side": "SELL",
+                        "price": exec_price,
+                        "qty": qty,
+                        "reason": f"SMA{fast_ma} crossed below SMA{slow_ma} (prior close)",
+                    }
+                )
+                row = {
+                    "timestamp": dt,
+                    "symbol": sym,
+                    "side": "SELL",
+                    "price": f"{exec_price:.2f}",
+                    "qty": str(qty),
+                    "fee": f"{fee:.2f}",
+                    "pnl": f"{pnl:.2f}",
+                }
+                trade_log.append(row)
+                trades_csv.append(row)
+
+        holdings = 0.0
+        for sym in codes:
+            qty = held_qty.get(sym)
+            if qty:
+                holdings += qty * float((price_series.get(sym) or [])[offset(sym, i)]["close"])
+        equity = cash + holdings
+        if equity > peak:
+            peak = equity
+        dd = (equity - peak) / peak if peak > 0 else 0.0
+        if dd < max_dd:
+            max_dd = dd
+        prev_equity = equity_curve[-1]["equity"] if equity_curve else float(initial_capital)
+        daily_rets.append(0.0 if i == 0 else (equity / prev_equity - 1 if prev_equity > 0 else 0.0))
+        equity_curve.append({"time": dt, "equity": _round2(equity), "drawdown": round(dd, 5)})
+
+        if i < min_len - 1:
+            for sym in codes:
+                f = sma_fast.get(sym, {}).get(dt)
+                s = sma_slow.get(sym, {}).get(dt)
+                if f is None or s is None:
+                    continue
+                if sym not in held_qty and f > s * 1.002:
+                    pending[sym] = "BUY"
+                elif sym in held_qty and f < s * 0.998:
+                    pending[sym] = "SELL"
+
+        pos_row: dict[str, str] = {"timestamp": dt}
+        tgt_row: dict[str, str] = {"timestamp": dt}
+        for sym in codes:
+            w = f"{1 / len(codes):.4f}" if sym in held_qty else "0.0000"
+            pos_row[sym] = w
+            tgt_row[sym] = w
+        positions_csv.append(pos_row)
+        targets_csv.append(tgt_row)
+
+    final_date = aligned_dates[min_len - 1] if min_len > 0 else ""
+    for sym in codes:
+        qty = held_qty.get(sym)
+        if not qty:
+            continue
+        bars = price_series.get(sym) or []
+        exec_price = float(bars[-1]["close"]) if bars else 0.0
+        if exec_price <= 0:
+            continue
+        ep = entry_price.get(sym, exec_price)
+        ef = entry_fee.get(sym, 0.0)
+        fee = qty * exec_price * fee_rate
+        pnl = (exec_price - ep) * qty - ef - fee
+        cash += qty * exec_price - fee
+        total_fees += fee
+        total_closed += 1
+        if pnl > 0:
+            wins += 1
+        del held_qty[sym]
+        trade_markers.append(
+            {
+                "time": final_date,
+                "code": sym,
+                "side": "SELL",
+                "price": exec_price,
+                "qty": qty,
+                "reason": "end_of_window",
+            }
+        )
+        row = {
+            "timestamp": final_date,
+            "symbol": sym,
+            "side": "SELL",
+            "price": f"{exec_price:.2f}",
+            "qty": str(qty),
+            "fee": f"{fee:.2f}",
+            "pnl": f"{pnl:.2f}",
+        }
+        trade_log.append(row)
+        trades_csv.append(row)
+    if equity_curve:
+        equity_curve[-1] = {**equity_curve[-1], "equity": _round2(cash)}
+
+    return {
+        "equity_curve": equity_curve,
+        "daily_rets": daily_rets,
+        "positions_csv": positions_csv,
+        "targets_csv": targets_csv,
+        "trade_log": trade_log,
+        "trades_csv": trades_csv,
+        "trade_markers": trade_markers,
+        "final_equity": cash,
+        "max_drawdown": max_dd,
+        "total_fees": total_fees,
+        "wins": wins,
+        "total_closed": total_closed,
+        "min_len": min_len,
+    }
+
+
 VALID_STRATEGIES = {
     "sma_crossover",
     "rsi_mean_reversion",

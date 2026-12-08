@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { SYNTHETIC_SOURCE, UNAVAILABLE_SOURCE } from "../../shared/format.ts";
+import { coreLakeSimulatePortfolio } from "./coreClient.ts";
 import { inferAssetClass, inferSector, loadMarketSeries, type OhlcvBar } from "./marketData.ts";
 
 export interface StoredRun {
@@ -274,6 +275,18 @@ export async function runDynamicBacktest(opts: {
 
   const priceSeries: Record<string, OhlcvBar[]> = {};
   const sourceBySymbol: Record<string, string> = {};
+  // P2: execution lives on core (POST /api/lake/simulate-portfolio), which
+  // loads aligned daily bars from the lake itself. The BFF still fetches
+  // gateway series for indicator shaping and provenance display; when
+  // core returns per-symbol sources those win for the unavailable gate.
+  const coreResult = await coreLakeSimulatePortfolio({
+    codes,
+    days,
+    fast_ma: fastMa,
+    slow_ma: slowMa,
+    initial_capital: initialCapital,
+    fee_rate: feeRate,
+  }).catch(() => null);
   await Promise.all(
     codes.map(async (sym) => {
       // No synthetic fallback: invented bars must never be presented as a
@@ -283,6 +296,11 @@ export async function runDynamicBacktest(opts: {
       sourceBySymbol[sym] = source;
     }),
   );
+  if (coreResult && typeof coreResult.source_by_symbol === "object" && coreResult.source_by_symbol !== null) {
+    for (const [sym, src] of Object.entries(coreResult.source_by_symbol as Record<string, string>)) {
+      sourceBySymbol[sym] = src === "datalake" && sourceBySymbol[sym] !== UNAVAILABLE_SOURCE ? sourceBySymbol[sym] : src;
+    }
+  }
 
   const badSymbols = codes.filter(
     (sym) =>
@@ -291,7 +309,10 @@ export async function runDynamicBacktest(opts: {
       (priceSeries[sym] ?? []).length === 0,
   );
   const minLenRaw = codes.length > 0 ? Math.min(...codes.map((c) => (priceSeries[c] ?? []).length)) : 0;
-  const unavailable = badSymbols.length > 0 || minLenRaw < 5;
+  // P2: no silent local simulation. Without a core result the run is
+  // unavailable, same as missing market data.
+  const coreUnavailable = !coreResult;
+  const unavailable = badSymbols.length > 0 || minLenRaw < 5 || coreUnavailable;
 
   const sectorSymbols: Record<string, { asset_class: string; industry: string | null; industry_source: string | null }> = {};
   for (const sym of codes) {
@@ -341,6 +362,7 @@ if ta.crossunder(fastMA, slowMA)
     const warnings = [
       ...badSymbols.map((sym) => `No real market data for ${sym} (source=${sourceBySymbol[sym] ?? UNAVAILABLE_SOURCE}); backtest unavailable.`),
       ...(badSymbols.length === 0 ? [`Insufficient aligned history (${minLenRaw} bars); backtest unavailable.`] : []),
+      ...(coreUnavailable ? ["Core lake simulate-portfolio unreachable; backtest unavailable (typed lake_unavailable)."] : []),
     ];
     const data_sources = [...new Set(Object.values(sourceBySymbol))].sort();
     const runData = {
@@ -415,7 +437,21 @@ if ta.crossunder(fastMA, slowMA)
     };
   }
 
-  const sim = simulateSeededPortfolio(priceSeries, codes, { fastMa, slowMa, initialCapital, feeRate });
+  const sim = {
+    equityCurve: coreResult!.equity_curve as SeededSimulation["equityCurve"],
+    dailyRets: coreResult!.daily_rets as number[],
+    positionsCsv: coreResult!.positions_csv as SeededSimulation["positionsCsv"],
+    targetPositionsCsv: coreResult!.targets_csv as SeededSimulation["targetPositionsCsv"],
+    tradeLog: coreResult!.trade_log as SeededSimulation["tradeLog"],
+    tradesCsv: coreResult!.trades_csv as SeededSimulation["tradesCsv"],
+    tradeMarkers: coreResult!.trade_markers as SeededSimulation["tradeMarkers"],
+    finalEquity: Number(coreResult!.final_equity),
+    maxDd: Number(coreResult!.max_drawdown),
+    totalFees: Number(coreResult!.total_fees),
+    wins: Number(coreResult!.wins),
+    totalClosed: Number(coreResult!.total_closed),
+    minLen: Number(coreResult!.min_len),
+  };
   const { equityCurve, dailyRets, positionsCsv, targetPositionsCsv, tradeLog, tradesCsv, tradeMarkers, maxDd, totalFees, wins, totalClosed, minLen } = sim;
   const equity = sim.finalEquity;
   const primaryBars = priceSeries[codes[0]] ?? [];

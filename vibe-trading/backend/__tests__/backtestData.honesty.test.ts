@@ -50,9 +50,35 @@ function stubGatewayDown() {
 
 function stubGatewayUp() {
   process.env.GATEWAY_URL = "http://gw.test";
-  process.env.CORE_API_URL = "";
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  // P2: execution lives on core. Serve simulate-portfolio by running the
+  // TS pure core over the same fixture bars (the shape core returns).
+  process.env.CORE_API_URL = "http://core.test";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const u = String(input);
+    if (u.includes("core.test") && u.includes("/api/lake/simulate-portfolio")) {
+      const sent = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const codes = sent.codes as string[];
+      const series: Record<string, OhlcvBar[]> = {};
+      for (const sym of codes) {
+        const payload = fixtureGatewayPayload(sym) as { bars: Array<{ t: number; o: number; h: number; l: number; c: number; v: number }> };
+        series[sym] = payload.bars.map((bar) => ({
+          time: new Date(bar.t).toISOString().slice(0, 10),
+          open: bar.o, high: bar.h, low: bar.l, close: bar.c, volume: bar.v,
+        }));
+      }
+      const sim = simulateSeededPortfolio(series, codes, {
+        fastMa: Number(sent.fast_ma ?? 12), slowMa: Number(sent.slow_ma ?? 35),
+        initialCapital: Number(sent.initial_capital ?? 100000), feeRate: Number(sent.fee_rate ?? 0.0005),
+      });
+      return jsonRes({
+        codes, source_by_symbol: Object.fromEntries(codes.map((c) => [c, "datalake"])), via: "core",
+        equity_curve: sim.equityCurve, daily_rets: sim.dailyRets,
+        positions_csv: sim.positionsCsv, targets_csv: sim.targetPositionsCsv,
+        trade_log: sim.tradeLog, trades_csv: sim.tradesCsv, trade_markers: sim.tradeMarkers,
+        final_equity: sim.finalEquity, max_drawdown: sim.maxDd, total_fees: sim.totalFees,
+        wins: sim.wins, total_closed: sim.totalClosed, min_len: sim.minLen,
+      });
+    }
     if (!u.includes("gw.test")) return jsonRes({ error: { code: "no_direct_feed", message: "u" } }, 599);
     return jsonRes(fixtureGatewayPayload(u));
   }) as typeof fetch;
