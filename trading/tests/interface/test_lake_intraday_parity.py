@@ -60,11 +60,19 @@ def _seed_symbol(
     for d in range(sessions):
         session_date = start + timedelta(days=d)
         close = base_price + d * drift
+        # Vary the second bar by day parity so scan-window volumes differ
+        # per session, and scale by symbol so rel_vol is distinct per
+        # symbol-day (exact 1.0 ties flip rank order across transports).
+        second_volume = volume + (d % 5) * 7919 + (int(symbol[1:]) % 7) * 104729
         for minute in (0, 30):
             ts = datetime.combine(session_date, time(9, 15 + minute))
             bar_close = close if minute == 0 else close + (d + 1) * 0.01
             if d == sessions - 1:
                 bar_close += today_bump
+            elif minute == 30:
+                # Distinct pre_ret per symbol-day so the secondary rank key
+                # separates symbols whose rounded rel_vol ties.
+                bar_close += ((int(symbol[1:]) * 37 + d * 11) % 13) * 0.11
             rows.append(
                 (
                     symbol,
@@ -73,7 +81,7 @@ def _seed_symbol(
                     bar_close + 0.5,
                     bar_close - 0.5,
                     bar_close,
-                    volume,
+                    volume if minute == 0 else second_volume,
                     session_date.year,
                     session_date.month,
                 )
@@ -126,7 +134,7 @@ def _seed_lake(tmp_path: Path) -> tuple[Path, str, str]:
             base_price=100.0 + s,
             drift=0.40 - s * 0.017,
             volume=60_000 + s * 7919,
-            today_bump=(SYMBOLS - s) * 0.37,
+            today_bump=(SYMBOLS - s) * 0.37 + s * s * 0.001,
         )
     return ohlcv, _lake_fingerprint(ohlcv), end.isoformat()
 
@@ -245,7 +253,7 @@ class TestLakeBacktestIntradayScreenerParity:
         bridge, _ohlcv, _fp, expected_last = _patched_lake
         payload = {
             "scan_time": "09:45",
-            "entry_time": "09:50",
+            "entry_time": "09:45",
             "exit_time": "15:15",
             "lookback_days": 10,
             "top_k_per_day": 3,

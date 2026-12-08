@@ -803,6 +803,411 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         con.close()
 
 
+def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
+    scan_time = _parse_hhmm(args.get("scan_time"), "09:45")
+    entry_time = _parse_hhmm(args.get("entry_time"), "09:50")
+    exit_time = _parse_hhmm(args.get("exit_time"), "15:15")
+
+    if entry_time < scan_time:
+        return {
+            "ok": False,
+            "error": "look_ahead_bias",
+            "detail": (
+                f"entry_time ({entry_time}) must be >= scan_time ({scan_time}) "
+                "to avoid look-ahead bias."
+            ),
+        }
+    if exit_time <= entry_time:
+        return {
+            "ok": False,
+            "error": "invalid_window",
+            "detail": (
+                f"exit_time ({exit_time}) must be > entry_time ({entry_time})."
+            ),
+        }
+
+    lookback_days = max(5, min(180, int(args.get("lookback_days", 30) or 30)))
+    vol_lookback = max(3, min(60, int(args.get("vol_lookback_days", 14) or 14)))
+    above_sma_days = (
+        int(args["above_sma_days"])
+        if args.get("above_sma_days") is not None
+        else None
+    )
+    direction = (
+        "short" if str(args.get("direction", "long")).lower() == "short" else "long"
+    )
+    rank_by = str(args.get("rank_by", "rel_vol")).lower()
+    top_k = max(1, min(20, int(args.get("top_k_per_day", 5) or 5)))
+    min_price = max(1.0, float(args.get("min_price", 50) or 50))
+    max_price = (
+        float(args["max_price"]) if args.get("max_price") is not None else None
+    )
+    stop_loss_pct = (
+        float(args["stop_loss_pct"])
+        if args.get("stop_loss_pct") is not None
+        else None
+    )
+    target_pct = (
+        float(args["target_pct"]) if args.get("target_pct") is not None else None
+    )
+    slippage_bps = max(0.0, min(100.0, float(args.get("slippage_bps", 10) or 10)))
+
+    total_hist_days = (
+        int(lookback_days * 1.65)
+        + max(vol_lookback, above_sma_days or 20) * 2
+        + 20
+    )
+    months_needed = max(2, min(12, int(total_hist_days / 28) + 2))
+    recent_files, universe_count = _recent_parquet_files(
+        months_back=months_needed
+    )
+    expected_date_str, _ = _gap_metadata(None)
+    if not recent_files:
+        return {"ok": False, "error": "empty_datalake", "universe_count": universe_count}
+
+    ctes = _build_intraday_screener_ctes(
+        scan_time=scan_time,
+        vol_lookback_days=vol_lookback,
+        above_sma_days=above_sma_days,
+        gap_min_pct=(
+            float(args["gap_min_pct"])
+            if args.get("gap_min_pct") is not None
+            else None
+        ),
+        gap_max_pct=(
+            float(args["gap_max_pct"])
+            if args.get("gap_max_pct") is not None
+            else None
+        ),
+        pre_ret_min_pct=(
+            float(args["pre_ret_min_pct"])
+            if args.get("pre_ret_min_pct") is not None
+            else None
+        ),
+        pre_ret_max_pct=(
+            float(args["pre_ret_max_pct"])
+            if args.get("pre_ret_max_pct") is not None
+            else None
+        ),
+        rel_vol_min=(
+            float(args["rel_vol_min"])
+            if args.get("rel_vol_min") is not None
+            else None
+        ),
+        close_pos_min=(
+            float(args["close_pos_min"])
+            if args.get("close_pos_min") is not None
+            else None
+        ),
+        min_price=min_price,
+        max_price=max_price,
+        direction=direction,
+        rank_by=rank_by,
+    )
+
+    sl_expr = "NULL::TIMESTAMP"
+    tp_expr = "NULL::TIMESTAMP"
+    if stop_loss_pct and stop_loss_pct > 0:
+        if direction == "short":
+            sl_expr = (
+                "min(CASE WHEN r.high >= te.entry_px "
+                f"* (1.0 + {stop_loss_pct / 100.0}) THEN r.timestamp END)"
+            )
+        else:
+            sl_expr = (
+                "min(CASE WHEN r.low <= te.entry_px "
+                f"* (1.0 - {stop_loss_pct / 100.0}) THEN r.timestamp END)"
+            )
+    if target_pct and target_pct > 0:
+        if direction == "short":
+            tp_expr = (
+                "min(CASE WHEN r.low <= te.entry_px "
+                f"* (1.0 - {target_pct / 100.0}) THEN r.timestamp END)"
+            )
+        else:
+            tp_expr = (
+                "min(CASE WHEN r.high >= te.entry_px "
+                f"* (1.0 + {target_pct / 100.0}) THEN r.timestamp END)"
+            )
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        sql = f"""
+        {ctes},
+        eval_days AS (
+            SELECT dt
+            FROM scan_agg
+            GROUP BY dt
+            HAVING count(*) >= {max(25, universe_count // 4)}
+            ORDER BY dt DESC
+            LIMIT {lookback_days}
+        ),
+        picks AS (
+            SELECT f.*
+            FROM filtered f
+            JOIN eval_days ed ON f.dt = ed.dt
+            WHERE f.day_rank <= {top_k}
+        ),
+        trade_window AS (
+            SELECT
+                p.symbol,
+                p.dt,
+                p.day_rank,
+                p.gap_pct,
+                p.pre_ret_pct,
+                p.rel_vol,
+                r.timestamp,
+                r.open,
+                r.high,
+                r.low,
+                r.close
+            FROM picks p
+            JOIN raw_bars r
+              ON r.symbol = p.symbol
+             AND r.dt = p.dt
+             AND r.tm >= TIME '{entry_time}:00'
+             AND r.tm <= TIME '{exit_time}:00'
+        ),
+        trade_entry AS (
+            SELECT
+                symbol,
+                dt,
+                any_value(day_rank) AS day_rank,
+                any_value(gap_pct) AS gap_pct,
+                any_value(pre_ret_pct) AS pre_ret_pct,
+                any_value(rel_vol) AS rel_vol,
+                first(open ORDER BY timestamp) AS entry_px,
+                last(close ORDER BY timestamp) AS exit_default_px
+            FROM trade_window
+            GROUP BY symbol, dt
+            HAVING first(open ORDER BY timestamp) > 0
+        ),
+        trade_triggers AS (
+            SELECT
+                te.symbol,
+                te.dt,
+                te.day_rank,
+                te.gap_pct,
+                te.pre_ret_pct,
+                te.rel_vol,
+                te.entry_px,
+                te.exit_default_px,
+                {sl_expr} AS sl_ts,
+                {tp_expr} AS tp_ts
+            FROM trade_entry te
+            JOIN trade_window r
+              ON r.symbol = te.symbol AND r.dt = te.dt
+            GROUP BY
+                te.symbol, te.dt, te.day_rank, te.gap_pct, te.pre_ret_pct,
+                te.rel_vol, te.entry_px, te.exit_default_px
+        )
+        SELECT
+            dt::VARCHAR AS date,
+            symbol,
+            day_rank,
+            gap_pct,
+            pre_ret_pct,
+            rel_vol,
+            round(entry_px, 2) AS entry_px,
+            round(
+                CASE
+                    WHEN sl_ts IS NOT NULL AND (tp_ts IS NULL OR sl_ts <= tp_ts) THEN
+                        entry_px * (
+                            1.0 {"+" if direction == "short" else "-"}
+                            {(stop_loss_pct or 0) / 100.0}
+                        )
+                    WHEN tp_ts IS NOT NULL THEN
+                        entry_px * (
+                            1.0 {"-" if direction == "short" else "+"}
+                            {(target_pct or 0) / 100.0}
+                        )
+                    ELSE exit_default_px
+                END,
+                2
+            ) AS exit_px,
+            CASE
+                WHEN sl_ts IS NOT NULL AND (tp_ts IS NULL OR sl_ts <= tp_ts) THEN 'SL'
+                WHEN tp_ts IS NOT NULL THEN 'TP'
+                ELSE 'TIME'
+            END AS exit_reason
+        FROM trade_triggers
+        ORDER BY dt ASC, day_rank ASC
+        """
+        cur = con.execute(sql, [recent_files])
+        cols = [d[0] for d in cur.description]
+        trade_rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+
+        meta_cur = con.execute(
+            """
+            SELECT
+                max(timestamp)::DATE::VARCHAR AS data_max_date,
+                min(dt)::VARCHAR AS start_date,
+                max(dt)::VARCHAR AS end_date,
+                count(*)::INTEGER AS eval_day_count
+            FROM (
+                SELECT timestamp::DATE AS dt, max(timestamp) AS timestamp
+                FROM read_parquet(?, hive_partitioning=true)
+                GROUP BY dt
+                HAVING count(DISTINCT symbol) >= ?
+                ORDER BY dt DESC
+                LIMIT ?
+            )
+            """,
+            [recent_files, max(25, universe_count // 4), lookback_days],
+        )
+        meta_row = meta_cur.fetchone()
+        data_max_date = str(meta_row[0]) if meta_row and meta_row[0] else None
+        period_start = str(meta_row[1]) if meta_row and meta_row[1] else None
+        period_end = str(meta_row[2]) if meta_row and meta_row[2] else None
+        eval_day_count = (
+            int(meta_row[3]) if meta_row and meta_row[3] else lookback_days
+        )
+        _, has_gap = _gap_metadata(period_end or data_max_date)
+
+        slip_frac = slippage_bps / 10_000.0
+        by_day: dict[str, list[float]] = {}
+        enriched_trades: list[dict[str, Any]] = []
+        all_rets: list[float] = []
+
+        for t in trade_rows:
+            entry_px = float(t["entry_px"])
+            exit_px = float(t["exit_px"])
+            if entry_px <= 0:
+                continue
+            raw_ret = (
+                (entry_px - exit_px) / entry_px
+                if direction == "short"
+                else (exit_px - entry_px) / entry_px
+            )
+            net_ret = raw_ret - slip_frac
+            all_rets.append(net_ret)
+            d_str = str(t["date"])
+            by_day.setdefault(d_str, []).append(net_ret)
+            enriched_trades.append(
+                {
+                    "date": d_str,
+                    "symbol": str(t["symbol"]),
+                    "side": "SELL" if direction == "short" else "BUY",
+                    "entry_px": entry_px,
+                    "exit_px": exit_px,
+                    "exit_reason": str(t["exit_reason"]),
+                    "ret_pct": round(net_ret * 100.0, 2),
+                    "gap_pct": float(t["gap_pct"]),
+                    "pre_ret_pct": float(t["pre_ret_pct"]),
+                    "rel_vol": float(t["rel_vol"]),
+                }
+            )
+
+        initial_capital = 100_000.0
+        equity = initial_capital
+        peak = initial_capital
+        max_dd = 0.0
+        equity_curve: list[dict[str, Any]] = []
+        daily_rets: list[float] = []
+
+        for d_str in sorted(by_day.keys()):
+            rets = by_day[d_str]
+            day_ret = sum(rets) / len(rets)
+            equity *= 1.0 + day_ret
+            if equity > peak:
+                peak = equity
+            dd = (equity - peak) / peak
+            if dd < max_dd:
+                max_dd = dd
+            daily_rets.append(day_ret)
+            equity_curve.append(
+                {
+                    "time": d_str,
+                    "equity": round(equity, 2),
+                    "drawdown": round(dd, 5),
+                }
+            )
+
+        total_trades = len(all_rets)
+        wins = sum(1 for r in all_rets if r > 0)
+        gross_win = sum(r for r in all_rets if r > 0)
+        gross_loss = abs(sum(r for r in all_rets if r < 0))
+        profit_factor = (
+            round(gross_win / gross_loss, 2)
+            if gross_loss > 1e-9
+            else (99.0 if gross_win > 0 else 0.0)
+        )
+        total_return = (equity - initial_capital) / initial_capital
+        n_days = max(1, len(daily_rets))
+        years = max(1 / 252, eval_day_count / 252.0)
+        ann_ret = (
+            (1.0 + total_return) ** (1.0 / years) - 1.0
+            if total_return > -0.99
+            else -0.99
+        )
+        mean_d = sum(daily_rets) / n_days if daily_rets else 0.0
+        var_d = (
+            sum((r - mean_d) ** 2 for r in daily_rets) / max(1, n_days - 1)
+            if len(daily_rets) > 1
+            else 0.0
+        )
+        ann_vol = (var_d * 252.0) ** 0.5
+        sharpe = (ann_ret - 0.04) / ann_vol if ann_vol > 1e-6 else 0.0
+        sorted_rets = sorted(all_rets)
+        median_ret = sorted_rets[total_trades // 2] if total_trades else 0.0
+        best_trade = max(
+            enriched_trades, key=lambda x: x["ret_pct"], default=None
+        )
+        worst_trade = min(
+            enriched_trades, key=lambda x: x["ret_pct"], default=None
+        )
+
+        return {
+            "ok": True,
+            "source": "datalake",
+            "universe_count": universe_count,
+            "period": {
+                "start_date": period_start,
+                "end_date": period_end,
+                "trading_days_evaluated": eval_day_count,
+                "days_with_signals": len(by_day),
+            },
+            "rules": {
+                "scan_time": scan_time,
+                "entry_time": entry_time,
+                "exit_time": exit_time,
+                "direction": direction,
+                "top_k_per_day": top_k,
+                "vol_lookback_days": vol_lookback,
+                "stop_loss_pct": stop_loss_pct,
+                "target_pct": target_pct,
+                "slippage_bps": slippage_bps,
+            },
+            "metrics": {
+                "final_value": round(equity, 2),
+                "total_return": round(total_return, 4),
+                "annual_return": round(ann_ret, 4),
+                "max_drawdown": round(max_dd, 4),
+                "sharpe": round(sharpe, 3),
+                "volatility": round(ann_vol, 4),
+                "win_rate": round(wins / total_trades, 4) if total_trades else 0.0,
+                "profit_factor": profit_factor,
+                "trade_count": total_trades,
+                "avg_trade_ret_pct": round(
+                    (sum(all_rets) / total_trades) * 100.0, 2
+                )
+                if total_trades
+                else 0.0,
+                "median_trade_ret_pct": round(median_ret * 100.0, 2),
+            },
+            "best_trade": best_trade,
+            "worst_trade": worst_trade,
+            "equity_curve": equity_curve,
+            "sample_trades": enriched_trades[-25:],
+            "data_max_date": data_max_date,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": has_gap,
+        }
+    finally:
+        con.close()
+
+
 def _latest_lake_date(svc) -> tuple[str | None, int]:
     ohlcv_dir = _ohlcv_base_path()
     existing_symbols = [
@@ -1048,4 +1453,13 @@ async def lake_run_intraday_screener(
 ) -> dict[str, Any]:
     return await asyncio.to_thread(
         _run_run_intraday_screener, body.model_dump(exclude_none=True)
+    )
+
+
+@router.post("/intraday-screener/backtest", dependencies=[Depends(require_auth)])
+async def lake_backtest_intraday_screener(
+    body: LakeBacktestIntradayScreenerRequest,
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _run_backtest_intraday_screener, body.model_dump(exclude_none=True)
     )

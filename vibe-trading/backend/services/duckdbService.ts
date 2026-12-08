@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { registerScreenerBacktestRun } from "./backtestData.ts";
-import { coreLakeBreadth, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery, coreLakeRunIntradayScreener } from "./coreClient.ts";
+import { coreLakeBacktestIntradayScreener, coreLakeBreadth, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery, coreLakeRunIntradayScreener } from "./coreClient.ts";
 import type { OhlcvBar } from "./marketData.ts";
 
 const execFileAsync = promisify(execFile);
@@ -467,7 +467,29 @@ export async function backtestIntradayScreener(
   deps: { runner?: BridgeRunner } = {},
 ): Promise<Record<string, unknown>> {
   const runner = deps.runner ?? runDuckDbBridge;
-  const result = await runner("backtest_intraday_screener", params, 90_000);
+  const bridgeFallbackEnabled = lakeBridgeFallbackEnabled();
+  let result: Record<string, unknown>;
+  let via: "core" | "bridge" | "none";
+  if (process.env.CORE_API_URL?.trim()) {
+    const viaCore = await coreLakeBacktestIntradayScreener(params).catch(() => null);
+    if (viaCore) {
+      result = viaCore;
+      via = "core";
+    } else if (!bridgeFallbackEnabled) {
+      result = {
+        ok: false,
+        error: "lake_unavailable",
+        detail: "core lake backtest intraday screener unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
+      };
+      via = "none";
+    } else {
+      result = await runner("backtest_intraday_screener", params, 90_000);
+      via = "bridge";
+    }
+  } else {
+    result = await runner("backtest_intraday_screener", params, 90_000);
+    via = "bridge";
+  }
   const hasGap = Boolean(result.has_gap);
   const syncInfo = maybeTriggerAutoGapSync(
     hasGap,
@@ -502,6 +524,7 @@ export async function backtestIntradayScreener(
 
   return {
     ...result,
+    via,
     run_id: runId,
     auto_gap_sync_triggered: syncInfo.triggered,
     gap_sync_status: syncInfo.state,
