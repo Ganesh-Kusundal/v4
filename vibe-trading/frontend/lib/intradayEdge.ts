@@ -534,7 +534,7 @@ export interface IntradayOrderProposal {
   summary: {
     candidateId: string;
     symbol: string;
-    side: "BUY";
+    side: "BUY" | "SELL";
     quantity: number;
     entry: number;
     stopLoss: number;

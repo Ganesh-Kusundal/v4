@@ -94,6 +94,7 @@ export function createIntradayRouter(): Router {
         productMode: candidate.positionPlan?.productMode ?? "MIS",
         plannedTarget: candidate.positionPlan?.plannedTarget,
         tickSize: candidate.positionPlan?.tickSize ?? candidate.intradaySnapshot?.tickSize,
+        side: candidate.positionPlan?.side ?? "LONG",
       },
     );
     res.json({

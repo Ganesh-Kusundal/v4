@@ -3,9 +3,11 @@ import { afterEach, test } from "node:test";
 import { resetGatewayCache } from "../services/gateway.ts";
 import { resetMarketDataCache } from "../services/marketData.ts";
 import {
+  buildBracketDto,
   buildDemoScenario,
   cancelOrder,
   confirmOrder,
+  hydrateIntradayWorkspace,
   proposeOrder,
   resetOrderProposalsForTests,
   setServerIntradayState,
@@ -157,7 +159,9 @@ function installMock() {
   }) as typeof fetch;
 }
 
-function fixtureState(overrides: { target?: number; cooldown?: boolean } = {}): IntradayEdgeState {
+function fixtureState(
+  overrides: { target?: number; cooldown?: boolean; side?: "LONG" | "SHORT"; entry?: number; stop?: number } = {},
+): IntradayEdgeState {
   const candidate = {
     id: "cand_ord",
     symbol: "ORDTEST",
@@ -194,9 +198,10 @@ function fixtureState(overrides: { target?: number; cooldown?: boolean } = {}): 
       totalCapital: 100_000,
       maxRiskPct: 1,
       maxRiskAmount: 1_000,
-      plannedEntry: 825,
-      plannedStopLoss: 817,
+      plannedEntry: overrides.entry ?? 825,
+      plannedStopLoss: overrides.stop ?? 817,
       plannedTarget: overrides.target ?? 850,
+      side: overrides.side,
       productMode: "MIS",
       riskPerShare: 8,
       calculatedQuantity: 100,
@@ -358,4 +363,44 @@ test("cancel reuses one durable key across a lost response", async () => {
   assert.equal(cancelCalls[0].orderId, "ord-123");
   assert.ok(cancelCalls[0].idempotencyKey);
   assert.equal(cancelCalls[0].idempotencyKey, cancelCalls[1].idempotencyKey);
+});
+
+// Spec 0006 AC-9 defect regression: hydrate must preserve SHORT side.
+test("hydrate preserves SHORT side through plan recalc", () => {
+  const state = fixtureState({ side: "SHORT", entry: 825, stop: 833, target: 800 });
+  const hydrated = hydrateIntradayWorkspace(state);
+  const cand = hydrated.state.candidates.find((c) => c.id === "cand_ord");
+  assert.equal(cand?.positionPlan?.side, "SHORT");
+  const long = hydrateIntradayWorkspace(fixtureState({ side: "LONG" }));
+  assert.equal(long.state.candidates.find((c) => c.id === "cand_ord")?.positionPlan?.side, "LONG");
+});
+
+test("SHORT plan proposes a SELL bracket with inverted geometry", () => {
+  installMock();
+  setServerIntradayState(fixtureState({ side: "SHORT", entry: 825, stop: 833, target: 800 }));
+  const cand = fixtureState({ side: "SHORT", entry: 825, stop: 833, target: 800 }).candidates[0];
+  const built = buildBracketDto(cand);
+  assert.equal(built.ok, true);
+  if (!built.ok) return;
+  assert.equal(built.dto.side, "SELL");
+  assert.equal(built.summary.side, "SELL");
+  assert.ok(Number(built.dto.target_price) < Number(built.dto.price));
+  assert.ok(Number(built.dto.price) < Number(built.dto.stop_loss_price));
+});
+
+test("SHORT plan refuses a non-bracketing long-geometry pair", () => {
+  const cand = fixtureState({ side: "SHORT", entry: 825, stop: 817, target: 850 }).candidates[0];
+  const built = buildBracketDto(cand);
+  assert.equal(built.ok, false);
+  if (built.ok) return;
+  assert.equal(built.status, 422);
+});
+
+test("LONG plan still proposes a BUY bracket", () => {
+  const cand = fixtureState({ side: "LONG" }).candidates[0];
+  const built = buildBracketDto(cand);
+  assert.equal(built.ok, true);
+  if (!built.ok) return;
+  assert.equal(built.dto.side, "BUY");
+  assert.equal(built.summary.side, "BUY");
 });

@@ -1332,6 +1332,7 @@ export function hydrateIntradayWorkspace(rawState: IntradayEdgeState): IntradayW
         productMode: cand.positionPlan?.productMode ?? "MIS",
         plannedTarget: cand.positionPlan?.plannedTarget,
         tickSize: cand.positionPlan?.tickSize ?? cand.intradaySnapshot?.tickSize,
+        side: cand.positionPlan?.side ?? "LONG",
       },
     );
 
@@ -1641,6 +1642,7 @@ async function buildLiveCandidateDraft(params: {
       productMode: prevPlan?.productMode ?? "MIS",
       plannedTarget: prevPlan?.plannedTarget ?? estTarget,
       tickSize,
+      side: prevPlan?.side ?? "LONG",
     },
   );
 
@@ -1862,7 +1864,7 @@ export async function refreshIndianCandidatesInWorkspace(
 export interface OrderProposalSummary {
   candidateId: string;
   symbol: string;
-  side: "BUY";
+  side: "BUY" | "SELL";
   quantity: number;
   entry: number;
   stopLoss: number;
@@ -1898,11 +1900,15 @@ export function buildBracketDto(
   if (target == null || !(target > 0)) {
     return { ok: false, status: 422, detail: "Target price is required before proposing a bracket order." };
   }
-  if (!(stop > 0 && stop < entry && entry < target)) {
+  const isShort = plan?.side === "SHORT";
+  const brackets = isShort ? target < entry && entry < stop : stop < entry && entry < target;
+  if (!(stop > 0 && brackets)) {
     return {
       ok: false,
       status: 422,
-      detail: "Stop and target must bracket the entry (stop below entry below target for a long bracket).",
+      detail: isShort
+        ? "Stop and target must bracket the entry (target below entry below stop for a short bracket)."
+        : "Stop and target must bracket the entry (stop below entry below target for a long bracket).",
     };
   }
   const quantity = plan?.calculatedQuantity ?? 0;
@@ -1910,9 +1916,10 @@ export function buildBracketDto(
     return { ok: false, status: 422, detail: "Position size is zero at the current risk limit; widen the capital or risk percent or tighten the stop." };
   }
   const product = plan.productMode === "CNC" ? "CNC" : "MIS";
+  const dtoSide = isShort ? "SELL" : "BUY";
   const dto: CoreBracketDto = {
     instrument_id: `NSE:${candidate.symbol.toUpperCase()}`,
-    side: "BUY",
+    side: dtoSide,
     order_type: "LIMIT",
     quantity,
     price: entry.toFixed(2),
@@ -1926,7 +1933,7 @@ export function buildBracketDto(
     summary: {
       candidateId: candidate.id,
       symbol: candidate.symbol.toUpperCase(),
-      side: "BUY",
+      side: dtoSide,
       quantity,
       entry,
       stopLoss: stop,
