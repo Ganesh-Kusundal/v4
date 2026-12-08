@@ -31,6 +31,7 @@ import {
   MAX_WATCHLIST_CAP,
   proposeIntradayOrder,
   refreshIndianCandidate,
+  refreshIndianCandidates,
   saveIntradayWorkspace,
   saveLocalIntradayState,
   syncIntradayHeatmap,
@@ -574,6 +575,51 @@ export function IntradayEdge() {
     300_000,
     { enabled: liveEnabled && activeTab === "routine" },
   );
+
+  // Bulk candidate refresh (spec 0006 AC-11): refresh 5m metrics every 30s
+  // while visible and loaded. Skip the merge while an editor field has focus
+  // so in-progress edits are never overwritten; failures stay silent and the
+  // next tick retries. latestReqRef guards against out-of-order saves.
+  useEffect(() => {
+    if (!workspace || !liveEnabled) return;
+    let cancelled = false;
+    let inFlight = false;
+    const isEditing = () => {
+      const el = document.activeElement;
+      if (!el) return false;
+      const tag = el.tagName;
+      return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        (el instanceof HTMLElement && el.isContentEditable)
+      );
+    };
+    const tick = async () => {
+      if (cancelled || inFlight) return;
+      if (document.visibilityState !== "visible") return;
+      inFlight = true;
+      try {
+        const res = await refreshIndianCandidates();
+        if (cancelled || isEditing()) return;
+        latestReqRef.current += 1;
+        setWorkspace(res.workspace);
+        saveLocalIntradayState(res.workspace.state);
+        setLastSyncedAt(Date.now());
+      } catch {
+        // Keep current state; next tick retries.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      void tick();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [liveEnabled, workspace !== null]);
 
   if (!workspace) {
     return (
