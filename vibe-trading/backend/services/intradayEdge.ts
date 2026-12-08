@@ -121,13 +121,20 @@ export interface IntradayCandidateSnapshot {
   orb15Low?: number;
   orb30High?: number;
   orb30Low?: number;
+  /** Spec 0006 AC-3: false when the 09:15 open bar is missing. */
+  orComplete?: boolean;
   orbDirection?: "BULLISH" | "BEARISH" | "INSIDE";
   breakoutVolumeMultiple?: number;
+  /** Spec 0006 AC-4: elapsed-window volume pace and its method. */
+  volumePaceRatio?: number | null;
+  volumePaceMethod?: "same-minutes" | "elapsed-fraction" | null;
   atr15m?: number;
   atr15mPct?: number;
   dailyAtr14?: number;
   olsBeta?: number | null;
   tickSize?: number;
+  /** Spec 0006 AC-5: count of stored fresh headlines backing Gate 4. */
+  newsEvidenceCount?: number;
   newsHeadlines?: Array<{ title: string; publishedAt: string; url?: string }>;
   restrictionSource?: string;
   refreshedAt?: string;
@@ -143,6 +150,8 @@ export interface CandidateFilters {
     bookObserved?: boolean;
     /** Shares resting at the top bid, from the real book; null when it said none. */
     bidDepthQty?: number | null;
+    /** Spec 0006 AC-4: elapsed-window pace; null when unmeasured. */
+    volumePaceRatio?: number | null;
     passed: boolean;
   };
   volatility: {
@@ -1565,6 +1574,7 @@ async function buildLiveCandidateDraft(params: {
     spread: spreadStep,
     bookObserved: quote.spread !== null,
     bidDepthQty: typeof quote.bidDepthQty === "number" ? quote.bidDepthQty : null,
+    volumePaceRatio: quote.intradayMetrics?.volumePaceRatio ?? null,
   };
 
   const headlineSummary = quote.newsHeadlines[0]?.title;
@@ -1652,7 +1662,10 @@ async function buildLiveCandidateDraft(params: {
             orb30High: intraday.orb30High,
             orb30Low: intraday.orb30Low,
             orbDirection: intraday.orbDirection,
+            orComplete: intraday.orComplete === true,
             breakoutVolumeMultiple: intraday.breakoutVolumeMultiple,
+            volumePaceRatio: intraday.volumePaceRatio ?? null,
+            volumePaceMethod: intraday.volumePaceMethod ?? null,
             atr15m: intraday.atr15m,
             atr15mPct: intraday.atr15mPct,
           }
@@ -1661,6 +1674,7 @@ async function buildLiveCandidateDraft(params: {
       olsBeta: quote.olsBeta,
       tickSize,
       restrictionSource: coreR?.source ?? "unavailable",
+      newsEvidenceCount: quote.isFreshNews ? quote.newsHeadlines.length : 0,
       newsHeadlines: quote.newsHeadlines,
       refreshedAt: new Date().toISOString(),
     },

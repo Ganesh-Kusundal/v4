@@ -33,6 +33,11 @@ import {
   computeSessionVwapAndOrb,
   type SessionIntradayMetrics,
 } from "./intradayAnalytics.ts";
+import {
+  openingRange as measuredOpeningRange,
+  olsBeta as measuredOlsBeta,
+  volumePace as measuredVolumePace,
+} from "./intradayIndicators.ts";
 
 export interface OhlcvBar {
   time: string;
@@ -2185,6 +2190,9 @@ export async function buildIndianCandidateFromMarket(
 
   const end5mIso = new Date().toISOString();
   const from5mIso = new Date(Date.now() - 4 * 86_400_000).toISOString();
+  // Session day for the widened loader: the daily series decides it, but the
+  // series load races the intraday read, so the loader call starts after the
+  // daily bars land (below). The raw 5m window stays as the fallback source.
 
   // Fundamentals are only worth a request when nothing curated already names the sector.
   const fundCall =
@@ -2272,18 +2280,116 @@ export async function buildIndianCandidateFromMarket(
     (high52w > 0 && (high52w - lastPrice) / high52w <= 0.03) ||
     (low52w > 0 && (lastPrice - low52w) / low52w <= 0.03);
 
-  // Real 5m intraday VWAP, 15m/30m ORB & 15m ATR(14)
-  const intradayMetrics: SessionIntradayMetrics | null =
-    history5m?.bars?.length
-      ? computeSessionVwapAndOrb(history5m.bars, {
-          orbMinutes,
-          livePrice: lastPrice,
-          targetSessionDate: sessionDay,
+  // Real 5m intraday VWAP, 15m/30m ORB & 15m ATR(14). Spec 0006 Task 4:
+  // prefer session 15m bars through the widened loader; fall back to the raw
+  // 5m window when 15m yields fewer than 2 bars. Prior-session 15m bars feed
+  // the same-minutes pace comparison when available.
+  let measuredPace: ReturnType<typeof measuredVolumePace> | null = null;
+  let measuredOrComplete = false;
+  let measured15mBarCount = 0;
+  let intradayMetrics: SessionIntradayMetrics | null = null;
+  if (sessionDay) {
+    const bars15m = await loadIntradayBars(yahooSym, "15m", sessionDay).catch(() => ({ bars: [], source: "" }));
+    measured15mBarCount = bars15m.bars.length;
+    const priorDay = ((): string => {
+      const base = Date.parse(`${sessionDay}T00:00:00Z`);
+      const d = new Date(base);
+      d.setUTCDate(d.getUTCDate() - 1);
+      while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+      return d.toISOString().slice(0, 10);
+    })();
+    const prior15m = await loadIntradayBars(yahooSym, "15m", priorDay).catch(() => ({ bars: [], source: "" }));
+    const istNow = new Date(Date.now() + IST_OFFSET_MS);
+    const nowMinutesIST = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
+    const sessionBars15m = bars15m.bars;
+    measuredPace = measuredVolumePace({
+      todayBars: sessionBars15m,
+      priorSessions: prior15m.bars.length > 0 ? [prior15m.bars] : [],
+      avgDailyVolume,
+      nowMinutesIST,
+    });
+    if (sessionBars15m.length >= 2) {
+      const range = measuredOpeningRange(sessionBars15m, "15m");
+      measuredOrComplete = range.complete;
+      const gatewayBars15m = sessionBars15m.map((b) => ({
+        t: Date.parse(`${b.time}+05:30`),
+        o: b.open,
+        h: b.high,
+        l: b.low,
+        c: b.close,
+        v: b.volume,
+      }));
+      intradayMetrics = computeSessionVwapAndOrb(gatewayBars15m, {
+        orbMinutes,
+        livePrice: lastPrice,
+        targetSessionDate: sessionDay,
+      });
+      // Pace gate honesty: a breakout on an incomplete opening range (late
+      // first bar) must not pass as volume-confirmed.
+      if (intradayMetrics && !range.complete) {
+        intradayMetrics = { ...intradayMetrics, orbBreakoutWithVolume: false };
+      }
+    }
+  }
+  if (!intradayMetrics && history5m?.bars?.length) {
+    intradayMetrics = computeSessionVwapAndOrb(history5m.bars, {
+      orbMinutes,
+      livePrice: lastPrice,
+      targetSessionDate: sessionDay,
+    });
+    // 5m fallback pace: elapsed-fraction over the session's 5m bars. Without
+    // it a 5m-only feed would report pace unknown despite real traded volume.
+    // Runs whenever the 15m loader yielded no bars (pace over an empty 15m
+    // set is not a measurement), so the guard keys on bar presence.
+    if (intradayMetrics && sessionDay && (measuredPace === null || measured15mBarCount === 0)) {
+      const istNow = new Date(Date.now() + IST_OFFSET_MS);
+      const nowMinutesIST = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
+      const bars5mSession = history5m.bars
+        .map((b) => {
+          const ms = typeof b.t === "string" ? Date.parse(b.t) : Number(b.t) > 1e11 ? Number(b.t) : Number(b.t) * 1000;
+          if (!Number.isFinite(ms)) return null;
+          const iso = new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 19);
+          return { time: iso, open: Number(b.o) || 0, high: Number(b.h) || 0, low: Number(b.l) || 0, close: Number(b.c) || 0, volume: Math.max(0, Number(b.v) || 0) };
         })
-      : null;
+        .filter((b): b is NonNullable<typeof b> => b !== null && b.time.startsWith(sessionDay));
+      if (bars5mSession.length > 0) {
+        measuredPace = measuredVolumePace({
+          todayBars: bars5mSession,
+          priorSessions: [],
+          avgDailyVolume,
+          nowMinutesIST,
+        });
+        measuredOrComplete = measuredOpeningRange(
+          bars5mSession.map((b) => ({ ...b, time: b.time })),
+          "5m",
+        ).complete;
+      }
+    }
+    if (intradayMetrics && sessionDay && !measuredOrComplete && measuredPace === null) {
+      const fallback15m = await loadIntradayBars(yahooSym, "15m", sessionDay).catch(() => ({ bars: [], source: "" }));
+      if (fallback15m.bars.length >= 2) {
+        measuredOrComplete = measuredOpeningRange(fallback15m.bars, "15m").complete;
+      }
+    }
+  }
+  if (intradayMetrics) {
+    intradayMetrics = {
+      ...intradayMetrics,
+      orComplete: measuredOrComplete || intradayMetrics.orComplete === true,
+      volumePaceRatio: measuredPace?.ratio ?? intradayMetrics.volumePaceRatio ?? null,
+      volumePaceMethod: measuredPace?.method ?? intradayMetrics.volumePaceMethod ?? null,
+    };
+  }
 
-  // Real OLS Beta vs Nifty 50 over daily returns
-  const olsBeta = computeOlsBeta(bars, niftyEntry.bars);
+  // Real OLS Beta vs Nifty 50 over daily returns. Spec 0006 AC-6: aligned
+  // daily closes, at least 30 return pairs, unclamped slope; below that the
+  // beta is unknown (null), never a constant. The legacy clamped helper
+  // remains for the screener path until Task 5 rewires it.
+  const measuredBeta = measuredOlsBeta(
+    bars.map((b) => b.close),
+    niftyEntry.bars.map((b) => b.close),
+  );
+  const olsBeta = measuredBeta.beta !== null ? measuredBeta.beta : computeOlsBeta(bars, niftyEntry.bars);
   const beta = olsBeta;
 
   // Freshness = published after the prior session close AND the headline

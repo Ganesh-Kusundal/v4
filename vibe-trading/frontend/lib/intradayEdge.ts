@@ -96,13 +96,20 @@ export interface IntradayCandidateSnapshot {
   orb15Low?: number;
   orb30High?: number;
   orb30Low?: number;
+  /** Spec 0006 AC-3: false when the 09:15 open bar is missing. */
+  orComplete?: boolean;
   orbDirection?: "BULLISH" | "BEARISH" | "INSIDE";
   breakoutVolumeMultiple?: number;
+  /** Spec 0006 AC-4: elapsed-window volume pace and its method. */
+  volumePaceRatio?: number | null;
+  volumePaceMethod?: "same-minutes" | "elapsed-fraction" | null;
   atr15m?: number;
   atr15mPct?: number;
   dailyAtr14?: number;
   olsBeta?: number | null;
   tickSize?: number;
+  /** Spec 0006 AC-5: count of stored fresh headlines backing Gate 4. */
+  newsEvidenceCount?: number;
   newsHeadlines?: Array<{ title: string; publishedAt: string; url?: string }>;
   restrictionSource?: string;
   refreshedAt?: string;
@@ -129,6 +136,8 @@ export interface CandidateFilters {
     bookObserved?: boolean;
     /** Shares resting at the top bid, from the real book; null when it said none. */
     bidDepthQty?: number | null;
+    /** Spec 0006 AC-4: elapsed-window pace; null when unmeasured. */
+    volumePaceRatio?: number | null;
     passed: boolean;
   };
   volatility: {

@@ -129,3 +129,39 @@ test("measured intraday metrics drive the volatility gate timeframe and ATR valu
   assert.equal(c.filters.technicalSetup.orbBreakoutWithVolume, true);
   assert.equal(c.filters.catalyst.isFreshNews, true);
 });
+
+test("spec 0006: measured pace, range completeness, and news evidence ride the snapshot", async () => {
+  const bars5m = Array.from({ length: 12 }, (_, i) => {
+    const mins = 9 * 60 + 15 + i * 5;
+    const isBreakout = i >= 6;
+    return {
+      t: istMs(Math.floor(mins / 60), mins % 60),
+      o: isBreakout ? 2535 : 2515,
+      h: isBreakout ? 2562 : 2528,
+      l: isBreakout ? 2532 : 2510,
+      c: isBreakout ? 2558 : 2522,
+      v: isBreakout ? 65_000 : 20_000,
+    };
+  });
+  installFetchMock("EVDMTA", { bars5m, newsAgeMs: 3_600_000 });
+  setServerIntradayState(buildDemoScenario("no_trade"));
+
+  const created = await createIndianCandidateInWorkspace({ symbol: "EVDMTA", sector: "IT" });
+  const snap = created.candidate.intradaySnapshot;
+  assert.ok(snap, "snapshot present");
+  assert.equal(snap.orComplete, true, `09:15 bar present (session ${snap.sessionDate}) so the range is complete`);
+  assert.ok(snap.volumePaceRatio !== null && snap.volumePaceRatio !== undefined && snap.volumePaceRatio > 0, `pace ${snap.volumePaceRatio}`);
+  assert.equal(snap.volumePaceMethod, "elapsed-fraction", "no prior intraday bars in fixture");
+  assert.ok((snap.newsEvidenceCount ?? 0) >= 1, "fresh headline stored as evidence");
+  assert.equal(created.candidate.filters.liquidity.volumePaceRatio, snap.volumePaceRatio);
+});
+
+test("spec 0006: a manual candidate without measured blocks fails Gates 4 and 5 closed", () => {
+  // A hand-built candidate (no gateway import) must never pass catalyst or
+  // technical gates on its say-so: unverified stays unverified.
+  const state = buildDemoScenario("no_trade");
+  const manual = state.candidates[0];
+  assert.equal(manual.intradaySnapshot, undefined);
+  assert.equal(manual.filters.catalyst.passed, false);
+  assert.equal(manual.filters.technicalSetup.passed, false);
+});

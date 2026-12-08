@@ -34,6 +34,11 @@ export interface SessionIntradayMetrics {
   breakoutVolumeMultiple: number;
   atr15m: number;
   atr15mPct: number;
+  /** Spec 0006: opening range completeness from measured bars (Task 4 sets it). */
+  orComplete?: boolean;
+  /** Spec 0006: volume pace ratio for the elapsed session window. */
+  volumePaceRatio?: number | null;
+  volumePaceMethod?: "same-minutes" | "elapsed-fraction" | null;
 }
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
