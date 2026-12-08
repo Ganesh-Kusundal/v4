@@ -6,6 +6,7 @@ import {
   backtestIntradayScreener,
   getAutoSyncStatus,
   getDatalakeCandles,
+  getIntradayScreenerLake,
   getMarketBreadth,
   maybeTriggerAutoGapSync,
   queryDatalakeSql,
@@ -563,3 +564,117 @@ test("screenUniverseMomentum core failure with LAKE_BRIDGE_FALLBACK=0 returns un
     resetAutoSyncStateForTests();
   }
 });
+
+// P1 slice 4: intraday screener family. The typed lake normalizer drops
+// has_gap/expected dates and must never trigger gap sync; run/backtest
+// keep BFF post-processing. Validation refusals pass through via=core.
+const intradayLakeResult = {
+  ok: true,
+  source: "datalake",
+  universe_count: 501,
+  evaluated_symbols: 480,
+  advances: 300,
+  declines: 180,
+  above_sma20_count: 240,
+  pct_above_sma20: 50,
+  lagging_symbols_count: 0,
+  data_max_date: "2026-12-04",
+  expected_last_closed_date: "2026-12-04",
+  has_gap: true,
+  rows: [{ symbol: "TCS", last_close: 100 }],
+};
+
+test("getIntradayScreenerLake core success normalizes without via leak or gap sync", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    const seen = mockCoreFetch(() => coreOkResponse(intradayLakeResult));
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await getIntradayScreenerLake(
+      { limit: 45, min_price: 20, min_avg_volume: 50_000 },
+      { runner },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.universe_count, 501);
+    assert.equal(result.rows.length, 1);
+    assert.equal((result as Record<string, unknown>).via, undefined);
+    assert.equal((result as Record<string, unknown>).has_gap, undefined);
+    assert.equal(bridgeCalls, 0);
+    assert.ok(seen[0].includes("/api/lake/intraday-screener"));
+    assert.equal(seen.length, 1);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("getIntradayScreenerLake core failure with fallback on (default) uses bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    const commands: string[] = [];
+    const runner: BridgeRunner = async (command) => {
+      commands.push(command);
+      assert.equal(command, "intraday_screener");
+      return { ...intradayLakeResult };
+    };
+    const result = await getIntradayScreenerLake({ limit: 5 }, { runner });
+    assert.equal(result.ok, true);
+    assert.deepEqual(commands, ["intraday_screener"]);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("getIntradayScreenerLake core failure with LAKE_BRIDGE_FALLBACK=0 returns typed unavailable without spawn", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    process.env.LAKE_BRIDGE_FALLBACK = "0";
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await getIntradayScreenerLake({ limit: 5 }, { runner });
+    assert.equal(result.ok, false);
+    assert.equal(result.universe_count, 0);
+    assert.deepEqual(result.rows, []);
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
