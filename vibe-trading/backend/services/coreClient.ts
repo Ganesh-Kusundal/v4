@@ -589,6 +589,143 @@ export async function coreLakeGapSyncStatus(
   }
 }
 
+// Lab simulate params: BFF-side sanitize for the 400 surface (P2).
+// Execution lives on core; core re-sanitizes with identical clamps.
+export class BacktestValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BacktestValidationError";
+  }
+}
+
+export type BacktestStrategyId =
+  | "sma_crossover"
+  | "rsi_mean_reversion"
+  | "breakout_channel"
+  | "bollinger_reversion";
+
+export interface BacktestSimulationParams {
+  symbol: string;
+  strategy: BacktestStrategyId;
+  lookback_days: number;
+  start_date?: string | null;
+  end_date?: string | null;
+  initial_capital: number;
+  fast_period: number;
+  slow_period: number;
+  rsi_oversold: number;
+  rsi_overbought: number;
+  bollinger_std: number;
+  position_size_pct: number;
+  stop_loss_pct: number;
+  take_profit_pct: number;
+  commission_bps: number;
+  slippage_bps: number;
+  risk_free_rate_pct: number;
+}
+
+const VALID_STRATEGIES = new Set<BacktestStrategyId>([
+  "sma_crossover",
+  "rsi_mean_reversion",
+  "breakout_channel",
+  "bollinger_reversion",
+]);
+
+const SAFE_SYMBOL_RE = /^[A-Z0-9.\-^=/]{1,14}$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseIsoDate(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!ISO_DATE_RE.test(trimmed)) return null;
+  const ms = Date.parse(`${trimmed}T00:00:00Z`);
+  if (!Number.isFinite(ms)) return null;
+  // Ensure normalized calendar date (rejects e.g. 2026-02-31)
+  if (new Date(ms).toISOString().slice(0, 10) !== trimmed) return null;
+  return trimmed;
+}
+
+function clampNumber(raw: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function clampInt(raw: unknown, min: number, max: number, fallback: number): number {
+  return Math.round(clampNumber(raw, min, max, fallback));
+}
+
+function round2(n: number): number {
+  return Number((Number.isFinite(n) ? n : 0).toFixed(2));
+}
+
+export function sanitizeBacktestParams(input: Record<string, unknown>): BacktestSimulationParams {
+  const rawSym = typeof input.symbol === "string" ? input.symbol.trim().toUpperCase() : "RELIANCE.NS";
+  const symbol = SAFE_SYMBOL_RE.test(rawSym) ? rawSym : "RELIANCE.NS";
+
+  const rawStrategy = typeof input.strategy === "string" ? input.strategy.trim() : "sma_crossover";
+  const strategy: BacktestStrategyId = VALID_STRATEGIES.has(rawStrategy as BacktestStrategyId)
+    ? (rawStrategy as BacktestStrategyId)
+    : "sma_crossover";
+
+  let fastPeriod = clampInt(input.fast_period, 2, 100, strategy === "rsi_mean_reversion" ? 14 : 15);
+  let slowPeriod = clampInt(input.slow_period, 5, 220, strategy === "sma_crossover" ? 45 : 20);
+  if (strategy === "sma_crossover" && fastPeriod >= slowPeriod) {
+    slowPeriod = Math.min(220, fastPeriod + 10);
+  }
+
+  let rsiOversold = clampNumber(input.rsi_oversold, 10, 45, 32);
+  let rsiOverbought = clampNumber(input.rsi_overbought, 55, 90, 68);
+  if (rsiOversold >= rsiOverbought) {
+    rsiOverbought = Math.min(90, rsiOversold + 20);
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  let startDate = parseIsoDate(input.start_date);
+  let endDate = parseIsoDate(input.end_date);
+
+  if (startDate || endDate) {
+    if (startDate && startDate < "2000-01-01") startDate = "2000-01-01";
+    if (endDate && endDate > todayIso) endDate = todayIso;
+    if (!endDate) endDate = todayIso;
+    if (!startDate) {
+      const endMs = Date.parse(`${endDate}T00:00:00Z`);
+      startDate = new Date(endMs - 365 * 86400 * 1000).toISOString().slice(0, 10);
+    }
+    if (startDate >= endDate) {
+      throw new BacktestValidationError("Start date must be earlier than end date.");
+    }
+    const spanDays = (Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / (86400 * 1000);
+    if (spanDays < 7) {
+      throw new BacktestValidationError("Please choose a date range of at least 7 calendar days.");
+    }
+    if (spanDays > 3655) {
+      throw new BacktestValidationError("Date range cannot exceed 10 years.");
+    }
+  }
+
+  return {
+    symbol,
+    strategy,
+    lookback_days: clampInt(input.lookback_days, 30, 1260, 252),
+    start_date: startDate,
+    end_date: endDate,
+    initial_capital: clampNumber(input.initial_capital, 1000, 100_000_000, 100_000),
+    fast_period: fastPeriod,
+    slow_period: slowPeriod,
+    rsi_oversold: round2(rsiOversold),
+    rsi_overbought: round2(rsiOverbought),
+    bollinger_std: round2(clampNumber(input.bollinger_std, 1.0, 3.5, 2.0)),
+    position_size_pct: round2(clampNumber(input.position_size_pct, 10, 100, 100)),
+    stop_loss_pct: round2(clampNumber(input.stop_loss_pct, 0, 50, 8)),
+    take_profit_pct: round2(clampNumber(input.take_profit_pct, 0, 150, 0)),
+    commission_bps: round2(clampNumber(input.commission_bps, 0, 100, 5)),
+    slippage_bps: round2(clampNumber(input.slippage_bps, 0, 100, 5)),
+    risk_free_rate_pct: round2(clampNumber(input.risk_free_rate_pct, 0, 15, 6.5)),
+  };
+}
+
+
 /** Lab simulator via core `POST /api/lake/simulate`. Null on transport failure; 400s ride `httpStatus`/`detail`. */
 export async function coreLakeSimulate(
   params: Record<string, unknown>,
