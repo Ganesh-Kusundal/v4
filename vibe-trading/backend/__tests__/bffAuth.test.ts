@@ -232,8 +232,16 @@ test("WS relay upgrade refused without auth when token set; passes with Bearer/t
     const bearer = await tryWsConnect(wsBase, { Authorization: `Bearer ${TOKEN}` });
     assert.equal(bearer.ok, true, "WS with Bearer passes");
 
-    const query = await tryWsConnect(`${wsBase}?ticket=${TOKEN}`);
-    assert.equal(query.ok, true, "WS with token query passes");
+    // Query-string auth is a single-use SSE ticket, never the raw token:
+    // URLs land in logs/proxies, so a reusable query credential must refuse.
+    const rawQuery = await tryWsConnect(`${wsBase}?ticket=${TOKEN}`);
+    assert.equal(rawQuery.ok, false, "WS with raw token in query refused");
+
+    const ticketMint = await fetch(`${base}/auth/sse-ticket`, { method: "POST", headers: auth });
+    assert.equal(ticketMint.status, 200);
+    const { ticket } = (await ticketMint.json()) as { ticket: string };
+    const query = await tryWsConnect(`${wsBase}?ticket=${ticket}`);
+    assert.equal(query.ok, true, "WS with minted SSE ticket passes");
 
     // Origin present from a foreign host refused even with valid token.
     const badOrigin = await tryWsConnect(wsBase, {

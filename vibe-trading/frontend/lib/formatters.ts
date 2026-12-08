@@ -61,7 +61,10 @@ export function formatMetricVal(k: string, v: number): string {
     return `${sign}${v.toFixed(2)}`;
   }
   if (INT_KEYS.includes(k)) return String(Math.round(v));
-  if (k === "final_value") return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  // Pinned locale: backtest metrics must render identically on every operator
+  // machine. The ambient locale (en-IN groups as 12,34,567) is a display
+  // preference, not a data format, and made this gate machine-dependent.
+  if (k === "final_value") return v.toLocaleString("en-US", { maximumFractionDigits: 0 });
   if (k === "avg_holding_days") return v.toFixed(1);
   return v.toFixed(4);
 }
