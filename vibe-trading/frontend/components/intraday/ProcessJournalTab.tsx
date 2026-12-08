@@ -8,10 +8,13 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -232,6 +235,43 @@ export function ProcessJournalTab({
             </div>
           </div>
 
+          {/* Expectancy tiles (spec 0006 AC-13) */}
+          <div className="col-span-2 grid grid-cols-2 gap-3 sm:col-span-4 sm:grid-cols-4">
+            <div className="rounded-lg border border-success/35 bg-success/5 p-3.5">
+              <div className="text-[11px] text-muted-foreground">Avg Win</div>
+              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-success">
+                {analytics.avgWin > 0 ? formatSignedInr(analytics.avgWin) : "—"}
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-muted-foreground">per winning trade</div>
+            </div>
+            <div className="rounded-lg border border-danger/35 bg-danger/5 p-3.5">
+              <div className="text-[11px] text-muted-foreground">Avg Loss</div>
+              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-danger">
+                {analytics.avgLoss < 0 ? formatSignedInr(analytics.avgLoss) : "—"}
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-muted-foreground">per losing trade</div>
+            </div>
+            <div className="rounded-lg border border-border/70 bg-card p-3.5">
+              <div className="text-[11px] text-muted-foreground">Payoff Ratio</div>
+              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
+                {analytics.payoffRatio == null ? "—" : `${analytics.payoffRatio.toFixed(2)}x`}
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-muted-foreground">avg win / avg loss</div>
+            </div>
+            <div className="rounded-lg border border-border/70 bg-card p-3.5">
+              <div className="text-[11px] text-muted-foreground">Expectancy / Trade</div>
+              <div
+                className={cn(
+                  "mt-1 font-mono text-lg font-semibold tabular-nums",
+                  analytics.expectancyPerTrade >= 0 ? "text-success" : "text-danger",
+                )}
+              >
+                {analytics.tradeCount > 0 ? formatSignedInr(analytics.expectancyPerTrade) : "—"}
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-muted-foreground">expected value per trade</div>
+            </div>
+          </div>
+
           {/* Grouped Breakdown by Catalyst & Sentiment */}
           <div className="col-span-2 sm:col-span-4 rounded-lg border border-border/70 bg-card p-3.5">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -322,6 +362,58 @@ export function ProcessJournalTab({
             </ResponsiveContainer>
           </div>
         </div>
+      </section>
+
+      {/* Cumulative Equity Curve (spec 0006 AC-13) */}
+      <section className="rounded-lg border border-border/70 bg-card p-4">
+        <h3 className="text-xs font-semibold text-foreground">Cumulative Equity Curve (₹)</h3>
+        <p className="mt-0.5 text-[11px] text-muted-foreground">
+          Running net P&amp;L by trade date - trades only, cash days excluded.
+        </p>
+        {analytics.equityCurve.length === 0 ? (
+          <p className="py-8 text-center text-xs text-muted-foreground">No trades logged yet.</p>
+        ) : (
+          <div className="mt-3 h-[220px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={analytics.equityCurve} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.5} />
+                <XAxis
+                  dataKey="date"
+                  tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tickFormatter={(v: number) => formatInr(v, 0)}
+                  tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={64}
+                />
+                <Tooltip
+                  formatter={(value: unknown) => [formatSignedInr(Number(value ?? 0)), "Cumulative P&L"]}
+                  labelFormatter={(label: unknown) => String(label ?? "")}
+                  contentStyle={{
+                    backgroundColor: "hsl(var(--card))",
+                    borderColor: "hsl(var(--border))",
+                    borderRadius: 8,
+                    fontSize: 12,
+                  }}
+                />
+                <ReferenceLine y={0} stroke="hsl(var(--border))" />
+                <Area
+                  type="monotone"
+                  dataKey="cumulativePnl"
+                  stroke="hsl(var(--primary))"
+                  fill="hsl(var(--primary))"
+                  fillOpacity={0.15}
+                  strokeWidth={2}
+                  dot={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        )}
       </section>
 
       {/* Log New Journal Entry Form */}
