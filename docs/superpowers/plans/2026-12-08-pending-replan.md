@@ -1,6 +1,8 @@
 # Pending replan (2026-12-08)
 
 > Evidence stamp: code HEAD 7cd85216 on `feat/intraday-edge-rebuild`, 2026-12-08. Counts from `git log` and `grep -c` at that HEAD, before this docs commit. 2026-12-06 plan: 55 step boxes open, 0 checked (now synced, see (b)). Modernization plan: 3 boxes open, all Inc6 (lines 236 to 238); 56 checked.
+>
+> **Round closure 2026-12-08 (later same day, HEAD 8f7560d1):** parallel-lane round landed the spec 0006 frontend remainder (30s refresh loop with save guards, journal expectancy tiles/curve, sizer side/fees, SHORT end-to-end fixes), screener AC-6 beta, and spec 0007 P1 slices 1-5 (query via-flag, breadth, momentum, intraday screener family, candles) with bridge parity per slice. Closing battery at 8f7560d1: backend TS 275/275, frontend vitest 1059/1059, full lake Python set 35/35, lint-imports 16/16, ruff/tsc/diff-check clean. All slices independently verified. Remaining P1 blocker: gap_sync end-state decision (owl inventory in lane report): core async job route vs CLI-only vs explicit bridge retention; parity suites still import the bridge in-process and need golden fixtures before `scripts/duckdb_bridge.py` can be deleted.
 
 ## (a) Done and committed
 
