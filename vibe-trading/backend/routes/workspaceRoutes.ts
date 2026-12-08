@@ -27,6 +27,12 @@ import {
 } from "../services/state.ts";
 import { confirmOrderProposal } from "../services/orderProposals.ts";
 import { asyncHandler } from "../utils/http.ts";
+import {
+  persistCustomProviders,
+  persistDataSourceSettings,
+  persistLlmSettings,
+  persistProviderKeys,
+} from "../services/settingsPersistence.ts";
 import { entityPersistence } from "../services/entityPersistence.ts";
 
 export function createWorkspaceRouter(): Router {
@@ -476,6 +482,30 @@ export function createWorkspaceRouter(): Router {
   });
 
   router.put("/settings/llm", (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const invalid = (field: string) =>
+      res.status(400).json({ detail: `invalid ${field}` });
+    if (
+      body.provider !== undefined &&
+      (typeof body.provider !== "string" ||
+        !llmSettingsState.providers.some((p) => p.name === body.provider))
+    ) {
+      return invalid("provider");
+    }
+    for (const field of ["base_url", "model_name", "reasoning_effort", "api_key"]) {
+      if (body[field] !== undefined && typeof body[field] !== "string") return invalid(field);
+    }
+    for (const field of ["temperature", "timeout_seconds", "max_retries"]) {
+      if (
+        body[field] !== undefined &&
+        (typeof body[field] !== "number" || !Number.isFinite(body[field]))
+      ) {
+        return invalid(field);
+      }
+    }
+    if (body.clear_api_key !== undefined && typeof body.clear_api_key !== "boolean") {
+      return invalid("clear_api_key");
+    }
     const targetProvider =
       typeof req.body?.provider === "string" && req.body.provider.trim()
         ? req.body.provider.trim()
@@ -514,6 +544,8 @@ export function createWorkspaceRouter(): Router {
     if (typeof req.body?.max_retries === "number" && Number.isFinite(req.body.max_retries)) {
       llmSettingsState.max_retries = req.body.max_retries;
     }
+    persistLlmSettings();
+    persistProviderKeys();
     res.json(getLlmSettingsSnapshot());
   });
 
@@ -686,6 +718,7 @@ export function createWorkspaceRouter(): Router {
       active: false,
     };
     customProviders.push(p);
+    persistCustomProviders();
     res.json({ status: "ok", provider: p });
   });
 
@@ -701,9 +734,14 @@ export function createWorkspaceRouter(): Router {
   router.get("/settings/data-sources", (_req, res) => res.json(dataSourceSettingsState));
 
   router.put("/settings/data-sources", (req, res) => {
-    if (Array.isArray(req.body?.gildata_features)) {
-      dataSourceSettingsState.gildata_features = req.body.gildata_features;
+    if (req.body?.gildata_features !== undefined) {
+      const features = req.body.gildata_features;
+      if (!Array.isArray(features) || !features.every((f: unknown) => typeof f === "string")) {
+        return res.status(400).json({ detail: "invalid gildata_features" });
+      }
+      dataSourceSettingsState.gildata_features = features;
     }
+    persistDataSourceSettings();
     res.json(dataSourceSettingsState);
   });
 

@@ -9,6 +9,7 @@ import { assertBindAllowed } from "./backend/services/config.ts";
 import { ensureSeededRuns } from "./backend/services/backtestData.ts";
 import { attachWsTickRelay } from "./backend/services/wsTickRelay.ts";
 import { hydrateSessionsFromCore } from "./backend/services/geminiAgent.ts";
+import { hydrateSettingsFromCore } from "./backend/services/settingsPersistence.ts";
 
 const PORT = Number(process.env.PORT) || 3000;
 const distDir = path.resolve(import.meta.dirname, "dist");
@@ -27,6 +28,8 @@ async function start() {
   // store; hydrate it before serving so a restart loses nothing.
   const hydrated = await hydrateSessionsFromCore();
   if (hydrated > 0) console.log(`[agent] hydrated ${hydrated} session(s) from core`);
+  const hydratedSettings = await hydrateSettingsFromCore();
+  if (hydratedSettings > 0) console.log(`[settings] hydrated ${hydratedSettings} famil(ies) from core`);
 
   const app = createBackendApp();
 

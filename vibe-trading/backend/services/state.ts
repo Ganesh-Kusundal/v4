@@ -533,6 +533,20 @@ export function clearProviderApiKey(provider: string) {
   if (provider === "gemini") delete process.env.GEMINI_API_KEY;
 }
 
+/** Copy of the UI-set provider key overrides (cleared keys stay as ""). */
+export function getProviderApiKeyOverrides(): Record<string, string> {
+  return Object.fromEntries(llmApiKeyOverrides);
+}
+
+/** Apply persisted overrides (spec 0007 P3): "" clears, otherwise sets. */
+export function applyProviderApiKeyOverrides(record: Record<string, unknown>): void {
+  for (const [provider, value] of Object.entries(record)) {
+    if (typeof value !== "string") continue;
+    if (value === "") clearProviderApiKey(provider);
+    else setProviderApiKey(provider, value);
+  }
+}
+
 const openRouterConfiguredByDefault =
   isConfiguredApiKey(process.env.OPENROUTER_API_KEY) || !isConfiguredApiKey(process.env.GEMINI_API_KEY);
 
