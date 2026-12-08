@@ -332,8 +332,10 @@ def create_app(
 
     app.include_router(restrictions_router)
     from tradex_interfaces.routes.lake_query import router as lake_query_router
+    from tradex_interfaces.routes.lake_simulator import router as lake_simulator_router
 
     app.include_router(lake_query_router)
+    app.include_router(lake_simulator_router)
     app.state.session = session
     app.state.api_key = api_key
 

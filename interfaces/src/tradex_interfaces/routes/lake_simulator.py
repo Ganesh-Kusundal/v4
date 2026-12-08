@@ -10,10 +10,140 @@ open, final bar closes at close.
 
 from __future__ import annotations
 
+import asyncio
 import math
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from tradex_interfaces.auth.deps import require_auth
+from tradex_interfaces.routes.lake_query import (
+    _make_query_service,
+    _normalize_lake_symbol,
+    _ohlcv_base_path,
+)
+
+router = APIRouter(prefix="/api/lake", tags=["lake"])
+
+
+class LakeSimulateRequest(BaseModel):
+    symbol: str = "RELIANCE.NS"
+    strategy: str = "sma_crossover"
+    lookback_days: int = 252
+    start_date: str | None = None
+    end_date: str | None = None
+    initial_capital: float = 100000
+    fast_period: int = 15
+    slow_period: int = 45
+    rsi_oversold: float = 32
+    rsi_overbought: float = 68
+    bollinger_std: float = 2.0
+    position_size_pct: float = 100
+    stop_loss_pct: float = 8
+    take_profit_pct: float = 0
+    commission_bps: float = 5
+    slippage_bps: float = 5
+    risk_free_rate_pct: float = 6.5
+
+
+def _load_daily_bars(
+    symbol_raw: str, limit_days: int, end_date: str | None
+) -> list[dict[str, Any]]:
+    """Daily bars through the guardrailed query door (candles daily path)."""
+    sym = _normalize_lake_symbol(symbol_raw)
+    if not sym or not re.fullmatch(r"[A-Z0-9.\-&]+", sym):
+        return []
+    sym_dir = _ohlcv_base_path() / f"symbol={sym}"
+    if not sym_dir.is_dir():
+        return []
+    start_year = max(2020, datetime.now().year - max(1, (limit_days // 220) + 2))
+    cat, svc = _make_query_service()
+    try:
+        where_end = f"AND timestamp::DATE <= DATE '{end_date}'" if end_date else ""
+        sql = f"""
+        SELECT time, open, high, low, close, volume
+        FROM (
+            SELECT
+                timestamp::DATE::VARCHAR AS time,
+                round(first(open ORDER BY timestamp), 4) AS open,
+                round(max(high), 4) AS high,
+                round(min(low), 4) AS low,
+                round(last(close ORDER BY timestamp), 4) AS close,
+                round(sum(volume), 2) AS volume,
+                timestamp::DATE AS dt
+            FROM ohlcv
+            WHERE symbol = '{sym}' AND year >= {start_year} {where_end}
+            GROUP BY dt
+            ORDER BY dt DESC
+            LIMIT {int(limit_days)}
+        )
+        ORDER BY dt ASC
+        """
+        res = svc.execute(sql, limit=int(limit_days))
+        return [
+            {
+                "time": str(row[0]),
+                "open": float(row[1]),
+                "high": float(row[2]),
+                "low": float(row[3]),
+                "close": float(row[4]),
+                "volume": float(row[5] or 0),
+            }
+            for row in res.rows
+            if row[1] is not None and row[4] is not None
+        ]
+    finally:
+        cat.close()
+
+
+def _run_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
+    try:
+        params = sanitize_simulate_params(body.model_dump())
+    except SimulateValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    warmup = max(params["slow_period"], params["fast_period"], 30) + 10
+    if params["start_date"] and params["end_date"]:
+        span = (
+            date.fromisoformat(params["end_date"]) - date.fromisoformat(params["start_date"])
+        ).days
+        limit_days = min(4000, span + warmup + 30)
+        all_bars = _load_daily_bars(params["symbol"], limit_days, params["end_date"])
+        bars = [b for b in all_bars if params["start_date"] <= b["time"] <= params["end_date"]]
+        if len(bars) < 5:
+            detail = (
+                f"Fewer than 5 trading days of price data were found for "
+                f"{params['symbol']} between {params['start_date']} and "
+                f"{params['end_date']}."
+            )
+            raise HTTPException(status_code=400, detail=detail)
+    else:
+        all_bars = _load_daily_bars(params["symbol"], params["lookback_days"] + warmup, None)
+        bars = all_bars[-params["lookback_days"] :] if all_bars else []
+        if len(bars) < 5:
+            return {
+                "ok": False,
+                "error": "lake_unavailable",
+                "detail": "no datalake daily bars for symbol",
+                "via": "none",
+            }
+    if not bars:
+        return {
+            "ok": False,
+            "error": "lake_unavailable",
+            "detail": "no datalake daily bars for symbol",
+            "via": "none",
+        }
+    result = simulate(bars, params)
+    return {"params": params, "source": "datalake", "via": "core", **result}
+
+
+@router.post("/simulate", dependencies=[Depends(require_auth)])
+async def lake_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
+    return await asyncio.to_thread(_run_simulate, body)
+
 
 VALID_STRATEGIES = {
     "sma_crossover",
@@ -100,7 +230,7 @@ def sanitize_simulate_params(raw: dict[str, Any]) -> dict[str, Any]:
             end_date = today_iso
         if not start_date:
             end_d = date.fromisoformat(end_date)
-            start_date = (end_d - _timedelta365()).isoformat()
+            start_date = (end_d - timedelta(days=365)).isoformat()
         if start_date >= end_date:
             raise SimulateValidationError("Start date must be earlier than end date.")
         span_days = (date.fromisoformat(end_date) - date.fromisoformat(start_date)).days
@@ -128,12 +258,6 @@ def sanitize_simulate_params(raw: dict[str, Any]) -> dict[str, Any]:
         "slippage_bps": _round2(_clamp_number(raw.get("slippage_bps"), 0, 100, 5)),
         "risk_free_rate_pct": _round2(_clamp_number(raw.get("risk_free_rate_pct"), 0, 15, 6.5)),
     }
-
-
-def _timedelta365():
-    from datetime import timedelta
-
-    return timedelta(days=365)
 
 
 def _sma(values: list[float], period: int) -> list[float | None]:
