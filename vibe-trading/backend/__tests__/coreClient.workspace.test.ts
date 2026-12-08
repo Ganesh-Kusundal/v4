@@ -6,6 +6,7 @@ const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
   delete process.env.CORE_API_URL;
+  delete process.env.CORE_SERVICE_TOKEN;
 });
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -77,4 +78,18 @@ test("coreWorkspaceGet/Put round-trip revision and map 409 conflicts", async () 
 
   const conflict = await coreWorkspacePut("intraday-edge:desk", { probe: 2 }, 99);
   assert.deepEqual(conflict, { ok: false, conflict: true, storedRevision: 1 });
+});
+
+test("core requests carry the service token as X-API-Key", async () => {
+  process.env.CORE_API_URL = "http://core.test";
+  process.env.CORE_SERVICE_TOKEN = "service-secret";
+  let seenHeaders: Record<string, string> | undefined;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seenHeaders = init?.headers as Record<string, string>;
+    return jsonRes({ layout_id: "intraday-edge:desk", data: { probe: 1 }, revision: 1 });
+  }) as typeof fetch;
+
+  const { coreWorkspaceGet } = await import("../services/coreClient.ts");
+  await coreWorkspaceGet("intraday-edge:desk");
+  assert.equal(seenHeaders?.["x-api-key"], "service-secret");
 });

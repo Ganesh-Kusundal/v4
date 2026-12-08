@@ -24,6 +24,8 @@ function coreHeaders(): Record<string, string> {
   if (token) {
     headers["authorization"] = `Bearer ${token}`;
     headers["x-service-token"] = token;
+    // Core `require_auth` accepts session cookie or X-API-Key only.
+    headers["x-api-key"] = token;
   }
   return headers;
 }

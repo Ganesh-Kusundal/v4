@@ -148,7 +148,7 @@ services:
       BFF_TOKEN: "${BFF_TOKEN:?BFF_TOKEN must be set in deploy/.env for the vibe profile}"
       GATEWAY_URL: "http://gateway:8100"
       CORE_API_URL: "http://api:8080"
-      CORE_SERVICE_TOKEN: "${CORE_SERVICE_TOKEN:-}"
+      CORE_SERVICE_TOKEN: "${TRADEX_API_KEY:?TRADEX_API_KEY must be set in deploy/.env (same value the api service requires)}"
       ORDER_PROPOSAL_PATH: "/app/.data/order-proposals.json"
     volumes:
       - "../vibe-trading/.data:/app/.data"
