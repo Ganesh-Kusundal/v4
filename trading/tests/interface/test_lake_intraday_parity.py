@@ -119,6 +119,90 @@ def _lake_fingerprint(ohlcv: Path) -> str:
     return digest.hexdigest()
 
 
+def _seed_sl_tp_lake(tmp_path: Path) -> tuple[Path, str, str]:
+    """Dedicated SL/TP lake: 32 symbols, 30 sessions, 4 bars per session.
+
+    Bars at 09:15 (open), 09:45 (scan close), entry_time 09:50 and 15:00.
+    Ranked by pre_ret, S000/S001/S002 print +5%/+4%/+3% open-to-scan every
+    session so top_k_per_day=3 trades exactly those three. Entry price is
+    the 09:50 bar open (= scan close). Exit fixtures (long, SL -2%, TP +3%):
+    S000 ranges +/-5% in the 09:50 bar so SL and TP both trigger in the
+    same bar and SL must win; S001 ranges +5%/-1% so only TP triggers;
+    S002 ranges +/-1% so neither triggers and it exits TIME at the 15:00
+    close (+1%, a win). Every other symbol stays near flat into the scan.
+    With no SL/TP windows all three exit TIME above entry, so the
+    profit_factor gross-loss sentinel path is exercised too.
+    """
+    ohlcv = tmp_path / "data" / "ohlcv"
+    end = date.today()
+    start = end - timedelta(days=29)
+    scan_bump = {"S000": 1.05, "S001": 1.04, "S002": 1.03}
+    for s in range(SYMBOLS):
+        symbol = f"S{s:03d}"
+        rows = []
+        for d in range(30):
+            day = start + timedelta(days=d)
+            base = 100.0 + s + d * 0.40
+            scan = base * scan_bump.get(symbol, 1.001)
+            entry = scan
+            if symbol == "S000":
+                exit_bars = [
+                    (time(9, 50), entry, entry * 1.05, entry * 0.95),
+                    (time(15, 0), entry * 1.01, entry * 1.015, entry * 1.005),
+                ]
+            elif symbol == "S001":
+                exit_bars = [
+                    (time(9, 50), entry, entry * 1.05, entry * 0.99),
+                    (time(15, 0), entry * 1.01, entry * 1.015, entry * 1.005),
+                ]
+            elif symbol == "S002":
+                exit_bars = [
+                    (time(9, 50), entry, entry * 1.01, entry * 0.99),
+                    (time(15, 0), entry * 1.01, entry * 1.015, entry * 1.005),
+                ]
+            else:
+                exit_bars = [
+                    (time(9, 50), entry, entry * 1.005, entry * 0.995),
+                    (time(15, 0), entry * 1.002, entry * 1.005, entry * 0.998),
+                ]
+            bars = [
+                (time(9, 15), base, base + 0.5, base - 0.5),
+                (time(9, 45), scan, scan + 0.5, scan - 0.5),
+                *exit_bars,
+            ]
+            for tm, o, h, low in bars:
+                ts = datetime.combine(day, tm)
+                vol = 60_000 + s * 7919 + (d % 5) * 7919
+                rows.append(
+                    (symbol, ts, o, h, low, o, vol, day.year, day.month)
+                )
+        symbol_dir = ohlcv / f"symbol={symbol}"
+        by_month: dict[tuple[int, int], list[tuple]] = {}
+        for row in rows:
+            by_month.setdefault((row[7], row[8]), []).append(row)
+        for (year, month), month_rows in sorted(by_month.items()):
+            month_dir = symbol_dir / f"year={year}" / f"month={month:02d}"
+            month_dir.mkdir(parents=True, exist_ok=True)
+            con = duckdb.connect()
+            try:
+                con.execute(
+                    "CREATE TABLE bars (symbol VARCHAR, timestamp TIMESTAMP, "
+                    "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
+                    "volume BIGINT, year INTEGER, month INTEGER)"
+                )
+                con.executemany(
+                    "INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    month_rows,
+                )
+                con.execute(
+                    "COPY bars TO ? (FORMAT PARQUET)",
+                    [str(month_dir / "data.parquet")],
+                )
+            finally:
+                con.close()
+    return ohlcv, _lake_fingerprint(ohlcv), end.isoformat()
+
+
 def _seed_lake(tmp_path: Path) -> tuple[Path, str, str]:
     ohlcv = tmp_path / "data" / "ohlcv"
     end = date.today()
@@ -270,6 +354,72 @@ class TestLakeBacktestIntradayScreenerParity:
         assert route_body["expected_last_closed_date"] == expected_last
         assert route_body["period"]["trading_days_evaluated"] >= 1
         assert route_body["metrics"]["trade_count"] >= 1
+
+    def _run_sl_tp_payload(self, _patched_lake, monkeypatch, tmp_path, extra):
+        _bridge, _ohlcv, _fp, _expected = _patched_lake
+        _ohlcv2, fingerprint, expected_last = _seed_sl_tp_lake(tmp_path)
+        assert len(fingerprint) == 64
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path / "data"))
+        bridge = _load_bridge()
+        monkeypatch.setattr(bridge, "PROJECT_ROOT", tmp_path)
+
+        def fake_gap_metadata(max_date_str):
+            return (
+                expected_last,
+                max_date_str is None or max_date_str < expected_last,
+            )
+
+        monkeypatch.setattr(
+            bridge, "_gap_metadata", fake_gap_metadata, raising=False
+        )
+        monkeypatch.setattr(
+            lake_route, "_gap_metadata", fake_gap_metadata, raising=False
+        )
+        payload = {
+            "scan_time": "09:45",
+            "entry_time": "09:50",
+            "exit_time": "15:15",
+            "lookback_days": 10,
+            "top_k_per_day": 3,
+            "min_price": 50,
+            "vol_lookback_days": 5,
+            "rank_by": "pre_ret",
+            "slippage_bps": 0,
+            **extra,
+        }
+        route_body = _route(
+            TestClient(create_app(session=None)),
+            "/api/lake/intraday-screener/backtest",
+            payload,
+        )
+        assert route_body == bridge.cmd_backtest_intraday_screener(payload)
+        return route_body
+
+    def test_backtest_sl_tp_time_exits_match_bridge(
+        self, _patched_lake, monkeypatch, tmp_path
+    ):
+        """Same-bar SL+TP resolves SL; TP-only and TIME exits round-trip."""
+        body = self._run_sl_tp_payload(
+            _patched_lake,
+            monkeypatch,
+            tmp_path,
+            {"stop_loss_pct": 2, "target_pct": 3},
+        )
+        assert body["ok"] is True
+        assert body["metrics"]["trade_count"] >= 1
+        by_symbol = {t["symbol"]: t for t in body["sample_trades"]}
+        assert by_symbol["S000"]["exit_reason"] == "SL"
+        assert by_symbol["S001"]["exit_reason"] == "TP"
+        assert by_symbol["S002"]["exit_reason"] == "TIME"
+
+    def test_backtest_profit_factor_sentinel_matches_bridge(
+        self, _patched_lake, monkeypatch, tmp_path
+    ):
+        """No SL/TP windows: all-TIME wins hit the 99.0 profit sentinel."""
+        body = self._run_sl_tp_payload(_patched_lake, monkeypatch, tmp_path, {})
+        assert body["ok"] is True
+        assert body["metrics"]["trade_count"] >= 1
+        assert body["metrics"]["profit_factor"] == 99.0
 
     def test_look_ahead_bias_matches_bridge(self, _patched_lake):
         bridge, _ohlcv, _fp, _expected = _patched_lake
