@@ -65,7 +65,8 @@ export function IntradayEdge() {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const latestReqRef = useRef(0);
   // Dedicated refresh-loop guards (defect C): seq orders ticks; version is
-  // bumped by commitState so an in-flight refresh never overwrites a save.
+  // bumped by every workspace writer below so an in-flight refresh merge
+  // never overwrites a fresher write.
   const refreshSeqRef = useRef(0);
   const workspaceVersionRef = useRef(0);
 
@@ -183,6 +184,7 @@ export function IntradayEdge() {
         workspace?.state.archivedDays ?? [],
       );
       latestReqRef.current += 1;
+      workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
       setWorkspace(next);
       saveLocalIntradayState(next.state);
       toast.success(
@@ -261,6 +263,7 @@ export function IntradayEdge() {
     try {
       const { workspace: synced, heatmap } = await syncIntradayHeatmap();
       latestReqRef.current += 1;
+      workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
       setWorkspace(synced);
       setHeatmapMeta(heatmap.benchmarks);
       saveLocalIntradayState(synced.state);
@@ -286,6 +289,7 @@ export function IntradayEdge() {
         catalystType: "Sector News",
       });
       latestReqRef.current += 1;
+      workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
       setWorkspace(res.workspace);
       saveLocalIntradayState(res.workspace.state);
       if (res.alreadyExists) {
@@ -311,6 +315,7 @@ export function IntradayEdge() {
         catalystDescription: `${item.bucket} · Vol ${item.volumeRatio.toFixed(1)}× avg · ATR ${item.atrPctOfPrice.toFixed(2)}%`,
       });
       latestReqRef.current += 1;
+      workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
       setWorkspace(res.workspace);
       saveLocalIntradayState(res.workspace.state);
       if (res.alreadyExists) {
@@ -353,6 +358,7 @@ export function IntradayEdge() {
     try {
       const res = await refreshIndianCandidate(id);
       latestReqRef.current += 1;
+      workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
       setWorkspace(res.workspace);
       saveLocalIntradayState(res.workspace.state);
       toast.success(`Refreshed live 5m VWAP/ORB/News for ${res.candidate.symbol}.`);
@@ -433,6 +439,7 @@ export function IntradayEdge() {
     try {
       const result = await confirmIntradayOrder(token);
       latestReqRef.current += 1;
+      workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
       setWorkspace(result.workspace);
       saveLocalIntradayState(result.workspace.state);
       toast.success(`Order ${result.orderId} submitted (${result.status}).`);
@@ -447,6 +454,7 @@ export function IntradayEdge() {
     try {
       const workspace = await cancelIntradayOrder(id);
       latestReqRef.current += 1;
+      workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
       setWorkspace(workspace);
       saveLocalIntradayState(workspace.state);
       toast.success("Order cancelled through core; candidate is back to monitor only.");
@@ -559,6 +567,7 @@ export function IntradayEdge() {
     async () => {
       if (activeTab === "routine") {
         const { workspace: synced, heatmap } = await syncIntradayHeatmap();
+        workspaceVersionRef.current += 1; // invalidate in-flight refresh merge
         setWorkspace(synced);
         setHeatmapMeta(heatmap.benchmarks);
         saveLocalIntradayState(synced.state);
@@ -583,9 +592,9 @@ export function IntradayEdge() {
 
   // Bulk candidate refresh (spec 0006 AC-11): refresh 5m metrics every 30s
   // while visible, loaded, and on a non-journal tab (like the polling above).
-  // Merges are skipped while a form control has focus or a save landed during
-  // the await (workspaceVersionRef); failures stay silent and retry next tick.
-  // Uses its own sequence ref so it never invalidates commitState saves.
+  // Merges are skipped while a form control has focus or any workspace writer
+  // landed during the await (workspaceVersionRef); failures stay silent and
+  // retry next tick. Uses its own sequence ref so it never invalidates saves.
   useEffect(() => {
     if (!workspace || !liveEnabled || activeTab === "journal") return;
     let cancelled = false;
