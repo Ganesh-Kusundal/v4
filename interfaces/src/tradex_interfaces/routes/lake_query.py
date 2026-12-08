@@ -644,6 +644,165 @@ def _run_intraday_screener(
         con.close()
 
 
+def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
+    scan_time = _parse_hhmm(args.get("scan_time"), "09:45")
+    vol_lookback = max(3, min(60, int(args.get("vol_lookback_days", 14) or 14)))
+    above_sma_days = (
+        int(args["above_sma_days"])
+        if args.get("above_sma_days") is not None
+        else None
+    )
+    direction = (
+        "short" if str(args.get("direction", "long")).lower() == "short" else "long"
+    )
+    rank_by = str(args.get("rank_by", "rel_vol")).lower()
+    max_picks = max(1, min(50, int(args.get("max_picks", 15) or 15)))
+    min_price = max(1.0, float(args.get("min_price", 50) or 50))
+    max_price = (
+        float(args["max_price"]) if args.get("max_price") is not None else None
+    )
+    as_of_date = str(args.get("as_of_date", "") or "").strip() or None
+
+    months_needed = max(
+        2, min(8, int(((above_sma_days or 20) + vol_lookback) * 1.7 / 28) + 2)
+    )
+    recent_files, universe_count = _recent_parquet_files(
+        months_back=months_needed
+    )
+    expected_date_str, _ = _gap_metadata(None)
+    if not recent_files:
+        return {
+            "ok": False,
+            "error": "empty_datalake",
+            "universe_count": universe_count,
+            "rows": [],
+        }
+
+    ctes = _build_intraday_screener_ctes(
+        scan_time=scan_time,
+        vol_lookback_days=vol_lookback,
+        above_sma_days=above_sma_days,
+        gap_min_pct=(
+            float(args["gap_min_pct"])
+            if args.get("gap_min_pct") is not None
+            else None
+        ),
+        gap_max_pct=(
+            float(args["gap_max_pct"])
+            if args.get("gap_max_pct") is not None
+            else None
+        ),
+        pre_ret_min_pct=(
+            float(args["pre_ret_min_pct"])
+            if args.get("pre_ret_min_pct") is not None
+            else None
+        ),
+        pre_ret_max_pct=(
+            float(args["pre_ret_max_pct"])
+            if args.get("pre_ret_max_pct") is not None
+            else None
+        ),
+        rel_vol_min=(
+            float(args["rel_vol_min"])
+            if args.get("rel_vol_min") is not None
+            else None
+        ),
+        close_pos_min=(
+            float(args["close_pos_min"])
+            if args.get("close_pos_min") is not None
+            else None
+        ),
+        min_price=min_price,
+        max_price=max_price,
+        direction=direction,
+        rank_by=rank_by,
+    )
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        if not (as_of_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date)):
+            day_filter = (
+                "dt = (SELECT dt FROM (SELECT dt, count(*) AS cnt FROM scan_agg "
+                "GROUP BY dt "
+                f"HAVING cnt >= {max(25, universe_count // 4)} "
+                "ORDER BY dt DESC LIMIT 1))"
+            )
+        else:
+            day_filter = f"dt = DATE '{as_of_date}'"
+
+        sql = f"""
+        {ctes},
+        target_day AS (
+            SELECT
+                (SELECT max(dt)::VARCHAR FROM scan_agg) AS data_max_date,
+                (
+                    SELECT dt::VARCHAR FROM scan_agg GROUP BY dt
+                    HAVING count(*) >= {max(25, universe_count // 4)}
+                    ORDER BY dt DESC LIMIT 1
+                ) AS full_coverage_date
+        )
+        SELECT
+            f.symbol,
+            f.dt::VARCHAR AS date,
+            f.open_px,
+            f.scan_px,
+            f.prev_close,
+            f.prev_sma,
+            f.gap_pct,
+            f.pre_ret_pct,
+            f.rel_vol,
+            f.close_pos,
+            f.scan_volume,
+            f.avg_scan_volume,
+            f.day_rank,
+            t.data_max_date,
+            t.full_coverage_date
+        FROM filtered f
+        CROSS JOIN target_day t
+        WHERE f.{day_filter}
+        ORDER BY f.day_rank ASC
+        LIMIT {max_picks}
+        """
+        cur = con.execute(sql, [recent_files])
+        cols = [d[0] for d in cur.description]
+        raw_rows = cur.fetchall()
+        data_max_date = None
+        full_cov_date = None
+        rows: list[dict[str, Any]] = []
+        for r in raw_rows:
+            rec = {c: _json_safe(v) for c, v in zip(cols, r)}
+            data_max_date = rec.pop("data_max_date", None)
+            full_cov_date = rec.pop("full_coverage_date", None)
+            rows.append(rec)
+
+        if data_max_date is None:
+            meta_cur = con.execute(
+                "SELECT max(timestamp)::DATE::VARCHAR "
+                "FROM read_parquet(?, hive_partitioning=true)",
+                [recent_files],
+            )
+            row0 = meta_cur.fetchone()
+            if row0 and row0[0]:
+                data_max_date = str(row0[0])
+
+        _, has_gap = _gap_metadata(full_cov_date or data_max_date)
+        return {
+            "ok": True,
+            "source": "datalake",
+            "as_of_date": as_of_date or full_cov_date or data_max_date,
+            "scan_time": scan_time,
+            "direction": direction,
+            "universe_count": universe_count,
+            "data_max_date": data_max_date,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": has_gap,
+            "rows": rows,
+        }
+    finally:
+        con.close()
+
+
 def _latest_lake_date(svc) -> tuple[str | None, int]:
     ohlcv_dir = _ohlcv_base_path()
     existing_symbols = [
@@ -880,4 +1039,13 @@ async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> dict[str,
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
     return await asyncio.to_thread(
         _run_intraday_screener, limit, min_price, min_avg_volume
+    )
+
+
+@router.post("/intraday-screener/run", dependencies=[Depends(require_auth)])
+async def lake_run_intraday_screener(
+    body: LakeRunIntradayScreenerRequest,
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _run_run_intraday_screener, body.model_dump(exclude_none=True)
     )
