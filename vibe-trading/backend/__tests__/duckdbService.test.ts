@@ -887,3 +887,94 @@ test("backtestIntradayScreener core failure with LAKE_BRIDGE_FALLBACK=0 returns 
     resetAutoSyncStateForTests();
   }
 });
+
+// P1 slice 5: datalake candles. The typed return keeps only bars/source;
+// via stays on the raw path insight only and never leaks into the gate.
+const candlesCoreResult = {
+  ok: true,
+  source: "datalake",
+  symbol: "TCS",
+  interval: "5m",
+  bars: [{ time: "2026-12-04 09:15", open: 100, high: 101, low: 99, close: 100.5, volume: 1000 }],
+};
+
+test("getDatalakeCandles core success returns datalake bars without spawn", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    const seen = mockCoreFetch(() => coreOkResponse(candlesCoreResult));
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await getDatalakeCandles("NSE:TCS.NS", 5, { runner, interval: "5m" });
+    assert.equal(result.source, "datalake");
+    assert.equal(result.bars.length, 1);
+    assert.equal(bridgeCalls, 0);
+    assert.ok(seen[0].includes("/api/lake/candles"));
+    assert.equal(seen.length, 1);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
+});
+
+test("getDatalakeCandles core failure with fallback on (default) uses bridge", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    const commands: string[] = [];
+    const runner: BridgeRunner = async (command) => {
+      commands.push(command);
+      assert.equal(command, "get_candles");
+      return { ...candlesCoreResult };
+    };
+    const result = await getDatalakeCandles("TCS", 5, { runner, interval: "5m" });
+    assert.equal(result.source, "datalake");
+    assert.deepEqual(commands, ["get_candles"]);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
+});
+
+test("getDatalakeCandles core failure with LAKE_BRIDGE_FALLBACK=0 returns unavailable without spawn", async () => {
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    process.env.LAKE_BRIDGE_FALLBACK = "0";
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await getDatalakeCandles("TCS", 5, { runner, interval: "5m" });
+    assert.equal(result.source, "unavailable");
+    assert.deepEqual(result.bars, []);
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+  }
+});

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { registerScreenerBacktestRun } from "./backtestData.ts";
-import { coreLakeBacktestIntradayScreener, coreLakeBreadth, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery, coreLakeRunIntradayScreener } from "./coreClient.ts";
+import { coreLakeBacktestIntradayScreener, coreLakeBreadth, coreLakeCandles, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery, coreLakeRunIntradayScreener } from "./coreClient.ts";
 import type { OhlcvBar } from "./marketData.ts";
 
 const execFileAsync = promisify(execFile);
@@ -538,7 +538,16 @@ export async function getDatalakeCandles(
 ): Promise<{ bars: OhlcvBar[]; source: string }> {
   const runner = deps.runner ?? runDuckDbBridge;
   const interval = deps.interval ?? "1d";
-  const result = await runner("get_candles", { symbol, days, interval }, 30_000);
+  let result: Record<string, unknown> | null = null;
+  if (process.env.CORE_API_URL?.trim()) {
+    result = await coreLakeCandles({ symbol, days, interval }).catch(() => null);
+  }
+  if (!result) {
+    if (process.env.CORE_API_URL?.trim() && !lakeBridgeFallbackEnabled()) {
+      return { bars: [], source: "unavailable" };
+    }
+    result = await runner("get_candles", { symbol, days, interval }, 30_000);
+  }
   const rawBars = Array.isArray(result.bars) ? (result.bars as OhlcvBar[]) : [];
   if (result.source === "datalake" && rawBars.length > 0) {
     return { bars: rawBars, source: "datalake" };
