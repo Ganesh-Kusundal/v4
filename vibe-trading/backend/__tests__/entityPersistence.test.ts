@@ -3,12 +3,14 @@ import { afterEach, test } from "node:test";
 import { EntityPersistenceClient } from "../services/entityPersistence.ts";
 
 const realFetch = globalThis.fetch;
-let mode: "down" | "up" = "up";
+let mode: "down" | "up" | "drop-once" = "up";
+let droppedOnceApplied = false;
 const store = new Map<string, { data: Record<string, unknown>; revision: number }>();
 const putCalls: Array<{ key: string; revision: number | null }> = [];
 
 function installMock() {
   mode = "up";
+  droppedOnceApplied = false;
   store.clear();
   putCalls.length = 0;
   process.env.CORE_API_URL = "http://core.test";
@@ -26,6 +28,11 @@ function installMock() {
         revision: number | null;
       };
       putCalls.push({ key, revision: body.revision });
+      if (mode === "drop-once" && !droppedOnceApplied) {
+        droppedOnceApplied = true;
+        store.set(key, { data: body.data, revision: 1 });
+        throw new Error("response lost");
+      }
       const existing = store.get(key);
       if ((existing && body.revision !== existing.revision) || (!existing && body.revision !== null)) {
         return json({ detail: { stored_revision: existing?.revision ?? 0 } }, 409);
@@ -106,4 +113,19 @@ test("overflow drops the oldest queued op and counts it", async () => {
   assert.equal(store.has("settings:a"), false);
   assert.equal(store.has("settings:b"), true);
   assert.equal(store.has("settings:c"), true);
+});
+
+test("a lost success response does not double-apply on retry", async () => {
+  installMock();
+  const client = new EntityPersistenceClient({ retryMs: 5 });
+  mode = "drop-once";
+  client.enqueuePut("settings", "llm", { model: "a" });
+  await waitFor(() => client.revisionFor("settings", "llm") === 1, "retry reconciled via conflict");
+  assert.equal(store.get("settings:llm")?.revision, 1);
+  assert.deepEqual(store.get("settings:llm")?.data, { model: "a" });
+
+  mode = "up";
+  client.enqueuePut("settings", "llm", { model: "b" });
+  await waitFor(() => store.get("settings:llm")?.revision === 2, "next write applied once");
+  assert.deepEqual(store.get("settings:llm")?.data, { model: "b" });
 });

@@ -1,6 +1,8 @@
 # Spec 0007 P3 Persistence Plane Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+
+> **Status update 2026-12-08:** P3 code complete (Tasks 0-6, commits b8e409e9..Task6). Battery at the Task 6 boundary: backend TS 296/296, frontend vitest 1059/1059, P3 Python suites 84/84, lint-imports 16/16, tsc clean. Evidence: `docs/architecture-review/2026-12-08-p3-exit-evidence.md`. Browser two-tab, clean-clone compose, booted crash drill, and Python 3.12 CI runs remain operator-gated. No live/broker exercise authorized.
 
 **Goal:** Move the Vibe BFF's in-memory entities (sessions, goals, swarm runs, settings, research artifacts, lab jobs, scheduled runs) into core stores so they survive a Node-layer restart, with the Node layer as a cache, revision-conflict handling, a degraded save queue, and SSE reconnect proven by tests.
 
@@ -40,11 +42,11 @@
 - Consumes: `coreWorkspaceGet(layoutId)`, `coreWorkspacePut(layoutId, data, revision, force)` (existing).
 - Produces: a suite pinning revision propagation, conflict (409-style) handling, and local-fallback behaviour of the workspace sync.
 
-- [ ] **Step 1: Write the failing suite** covering: put then get round-trip; revision carried from get into put; conflict response surfaces without overwriting local state; core-unavailable falls back to local file and marks degraded.
-- [ ] **Step 2: Run it** (`cd vibe-trading && ./node_modules/.bin/tsx --test backend/__tests__/intradayWorkspace.test.ts`) — Expected: FAIL where behaviour is missing, PASS where already correct; record exactly which.
-- [ ] **Step 3: Fix only real gaps** in `intradayEdge.ts` (no refactor).
-- [ ] **Step 4: Re-run the suite** — Expected: PASS.
-- [ ] **Step 5: Commit** `test(vibe): dedicated intraday workspace sync suite`.
+- [x] **Step 1: Write the failing suite** covering: put then get round-trip; revision carried from get into put; conflict response surfaces without overwriting local state; core-unavailable falls back to local file and marks degraded.
+- [x] **Step 2: Run it** (`cd vibe-trading && ./node_modules/.bin/tsx --test backend/__tests__/intradayWorkspace.test.ts`) — Expected: FAIL where behaviour is missing, PASS where already correct; record exactly which.
+- [x] **Step 3: Fix only real gaps** in `intradayEdge.ts` (no refactor).
+- [x] **Step 4: Re-run the suite** — Expected: PASS.
+- [x] **Step 5: Commit** `test(vibe): dedicated intraday workspace sync suite`.
 
 ---
 
@@ -58,13 +60,13 @@
 - Produces on `AgentStore`: `put_entity(kind: str, entity_id: str, payload: dict, revision: int | None) -> int` (CAS; raises `EntityConflict` on stale), `get_entity(kind, entity_id) -> dict | None`, `list_entities(kind) -> list[dict]`, `delete_entity(kind, entity_id) -> bool`. Payload includes `revision`, `updated_at`.
 - Produces routes: `POST /api/agent/sessions`, `PATCH/DELETE /api/agent/sessions/{id}`, `GET/POST/PATCH /api/agent/sessions/{id}/goal`, `POST /api/agent/sessions/{id}/goal/evidence`, `PATCH /api/agent/sessions/{id}/goal/status`. Session list/get keep existing shapes plus goal snapshot.
 
-- [ ] **Step 1: Failing tests first** in `interfaces/tests/agent/test_store.py`: entity CAS (create rev 1, update with rev 1 → 2, stale rev 1 → conflict, delete), full goal snapshot round-trip (nested claims/criteria/evidence preserved).
-- [ ] **Step 2: Run** `uv run pytest -c pyproject.toml interfaces/tests/agent/test_store.py -q` — Expected: FAIL (`put_entity` missing).
-- [ ] **Step 3: Implement** the entities table in `AgentStore._init_schema` and the four CAS methods; wire the routes in `agent.py` calling them, with `require_auth`/CSRF consistent with the router's existing deps.
-- [ ] **Step 4: Restart-survival route test** (new): build app with a tmp SQLite path, create session + goal over `TestClient`, dispose, build a fresh app on the same path, read both back and assert field-level equality.
-- [ ] **Step 5: Conflict route test**: PATCH with stale revision → 409 and stored payload unchanged.
-- [ ] **Step 6: Run** the agent interface suite + `lint-imports` + ruff on touched files — Expected: PASS.
-- [ ] **Step 7: Commit** `feat(agent): core entity store with revision CAS; session/goal routes`.
+- [x] **Step 1: Failing tests first** in `interfaces/tests/agent/test_store.py`: entity CAS (create rev 1, update with rev 1 → 2, stale rev 1 → conflict, delete), full goal snapshot round-trip (nested claims/criteria/evidence preserved).
+- [x] **Step 2: Run** `uv run pytest -c pyproject.toml interfaces/tests/agent/test_store.py -q` — Expected: FAIL (`put_entity` missing).
+- [x] **Step 3: Implement** the entities table in `AgentStore._init_schema` and the four CAS methods; wire the routes in `agent.py` calling them, with `require_auth`/CSRF consistent with the router's existing deps.
+- [x] **Step 4: Restart-survival route test** (new): build app with a tmp SQLite path, create session + goal over `TestClient`, dispose, build a fresh app on the same path, read both back and assert field-level equality.
+- [x] **Step 5: Conflict route test**: PATCH with stale revision → 409 and stored payload unchanged.
+- [x] **Step 6: Run** the agent interface suite + `lint-imports` + ruff on touched files — Expected: PASS.
+- [x] **Step 7: Commit** `feat(agent): core entity store with revision CAS; session/goal routes`.
 
 ---
 
@@ -78,11 +80,11 @@
 - Consumes: Task 1 routes.
 - Produces: `listSessions/getSession/createSession/renameSession/deleteSession/setGoal/...` keep their TS signatures; internals hydrate from core at boot and write through.
 
-- [ ] **Step 1: Failing tests** with a fake core client (or real Python route via child process if cheap): create session/goal through routes; simulate Node restart by re-hydrating a fresh module state from the same core double; assert identical records and goal snapshot; SSE attach after restart with `after=<last event id>` replays missed events.
-- [ ] **Step 2: Run** `tsx --test backend/__tests__/sessionPersistence.test.ts` — Expected: FAIL.
-- [ ] **Step 3: Implement** hydration + write-through + cache fallback with `degraded` flag; keep seeded demo sessions only as fallback when core is unavailable.
-- [ ] **Step 4: Re-run** the new suite + existing session/agent backend suites + `npm run lint` (tsc) — Expected: PASS.
-- [ ] **Step 5: Commit** `feat(vibe): sessions and goals persist in core with BFF cache`.
+- [x] **Step 1: Failing tests** with a fake core client (or real Python route via child process if cheap): create session/goal through routes; simulate Node restart by re-hydrating a fresh module state from the same core double; assert identical records and goal snapshot; SSE attach after restart with `after=<last event id>` replays missed events.
+- [x] **Step 2: Run** `tsx --test backend/__tests__/sessionPersistence.test.ts` — Expected: FAIL.
+- [x] **Step 3: Implement** hydration + write-through + cache fallback with `degraded` flag; keep seeded demo sessions only as fallback when core is unavailable.
+- [x] **Step 4: Re-run** the new suite + existing session/agent backend suites + `npm run lint` (tsc) — Expected: PASS.
+- [x] **Step 5: Commit** `feat(vibe): sessions and goals persist in core with BFF cache`.
 
 ---
 
@@ -95,11 +97,11 @@
 **Interfaces:**
 - Produces: settings entities `kind="settings"` with one document per settings family; provider API keys never logged and never returned in clear text (masked read).
 
-- [ ] **Step 1: Failing test**: set LLM settings + provider key + data source/channel via routes, restart Node state, read back; masked key read; invalid payload refused.
-- [ ] **Step 2: Run** → Expected: FAIL.
-- [ ] **Step 3: Implement** write-through + hydration; keep defaults as fallback.
-- [ ] **Step 4: Re-run** new + existing settings suites + tsc.
-- [ ] **Step 5: Commit** `feat(vibe): persist settings and provider configuration in core`.
+- [x] **Step 1: Failing test**: set LLM settings + provider key + data source/channel via routes, restart Node state, read back; masked key read; invalid payload refused.
+- [x] **Step 2: Run** → Expected: FAIL.
+- [x] **Step 3: Implement** write-through + hydration; keep defaults as fallback.
+- [x] **Step 4: Re-run** new + existing settings suites + tsc.
+- [x] **Step 5: Commit** `feat(vibe): persist settings and provider configuration in core`.
 
 ---
 
@@ -109,11 +111,11 @@
 - Modify: `vibe-trading/backend/services/state.ts`, `vibe-trading/backend/routes/` consumers, `coreClient.ts`
 - Test: `vibe-trading/backend/__tests__/researchStatePersistence.test.ts`
 
-- [ ] **Step 1: Failing test**: create artifact/lab job/scheduled run, rehydrate, read back in order; job status transitions persisted.
-- [ ] **Step 2: Run** → Expected: FAIL.
-- [ ] **Step 3: Implement** via generic entities (kind per family); in-memory arrays become cache.
-- [ ] **Step 4: Re-run** + tsc.
-- [ ] **Step 5: Commit** `feat(vibe): persist research artifacts, lab jobs and scheduled runs`.
+- [x] **Step 1: Failing test**: create artifact/lab job/scheduled run, rehydrate, read back in order; job status transitions persisted.
+- [x] **Step 2: Run** → Expected: FAIL.
+- [x] **Step 3: Implement** via generic entities (kind per family); in-memory arrays become cache.
+- [x] **Step 4: Re-run** + tsc.
+- [x] **Step 5: Commit** `feat(vibe): persist research artifacts, lab jobs and scheduled runs`.
 
 ---
 
@@ -123,11 +125,11 @@
 - Modify: `vibe-trading/backend/services/geminiAgent.ts` (swarmRuns Map → cache), `sessionRoutes.ts`, `coreClient.ts`
 - Test: `vibe-trading/backend/__tests__/swarmPersistence.test.ts`
 
-- [ ] **Step 1: Failing test**: create run, stream steps, restart, list/get returns tasks+events; retry after restart resumes from stored stage instead of re-running completed stages.
-- [ ] **Step 2: Run** → Expected: FAIL.
-- [ ] **Step 3: Implement** write-through on stage transitions; retry reads stored state.
-- [ ] **Step 4: Re-run** + tsc.
-- [ ] **Step 5: Commit** `feat(vibe): swarm runs persist and retry resumes from stored stage`.
+- [x] **Step 1: Failing test**: create run, stream steps, restart, list/get returns tasks+events; retry after restart resumes from stored stage instead of re-running completed stages.
+- [x] **Step 2: Run** → Expected: FAIL.
+- [x] **Step 3: Implement** write-through on stage transitions; retry reads stored state.
+- [x] **Step 4: Re-run** + tsc.
+- [x] **Step 5: Commit** `feat(vibe): swarm runs persist and retry resumes from stored stage`.
 
 ---
 
@@ -137,12 +139,12 @@
 - Modify: `vibe-trading/backend/services/` (bounded write queue with idempotency), tests
 - Create: `docs/architecture-review/2026-12-08-p3-exit-evidence.md`
 
-- [ ] **Step 1: Failing test**: core unavailable → mutations queue (bounded, FIFO, deduped by entity+revision); core returns → flush in order; overflow drops oldest with counter and degraded flag; no duplicate application (idempotency key per mutation).
-- [ ] **Step 2: Run** → Expected: FAIL.
-- [ ] **Step 3: Implement** the queue + flush; expose degraded state on settings/health.
-- [ ] **Step 4: Conflict case**: two writers, same entity, sequential stale writes → second refused with 409 surfaced to UI state; fresh retry succeeds.
-- [ ] **Step 5: Full battery**: backend TS suite, frontend vitest, P3 Python suites, `lint-imports`, ruff/tsc/git diff --check. Record date-stamped counts in the evidence doc. Two-tab manual check stays a browser-only note (operator-gated).
-- [ ] **Step 6: Commit** `feat(vibe): bounded degraded save queue; P3 exit evidence`.
+- [x] **Step 1: Failing test**: core unavailable → mutations queue (bounded, FIFO, deduped by entity+revision); core returns → flush in order; overflow drops oldest with counter and degraded flag; no duplicate application (idempotency key per mutation).
+- [x] **Step 2: Run** → Expected: FAIL.
+- [x] **Step 3: Implement** the queue + flush; expose degraded state on settings/health.
+- [x] **Step 4: Conflict case**: two writers, same entity, sequential stale writes → second refused with 409 surfaced to UI state; fresh retry succeeds.
+- [x] **Step 5: Full battery**: backend TS suite, frontend vitest, P3 Python suites, `lint-imports`, ruff/tsc/git diff --check. Record date-stamped counts in the evidence doc. Two-tab manual check stays a browser-only note (operator-gated).
+- [x] **Step 6: Commit** `feat(vibe): bounded degraded save queue; P3 exit evidence`.
 
 ---
 

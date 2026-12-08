@@ -248,3 +248,27 @@ test("an SSE reconnect replays events missed while disconnected, even after rest
   );
   third.close();
 });
+
+test("a revision conflict adopts the core copy and the next write succeeds", async () => {
+  installCoreMock();
+  __resetSessionCacheForTest();
+  const { session_id } = createSession("local");
+  await waitFor(() => store.get(session_id)?.revision === 1, "created rev1");
+
+  // Another writer advances the core row.
+  const current = store.get(session_id)!;
+  store.set(session_id, {
+    data: { ...current.data, title: "external" },
+    revision: 2,
+  });
+
+  renameSession(session_id, "local-edit");
+  await waitFor(
+    () => getSession(session_id)?.title === "external",
+    "conflict adopted the core copy",
+  );
+
+  renameSession(session_id, "after-adopt");
+  await waitFor(() => store.get(session_id)?.revision === 3, "fresh write succeeds");
+  assert.equal(store.get(session_id)?.data.title, "after-adopt");
+});
