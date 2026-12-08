@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import glob
 import os
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,53 @@ class LakeMomentumRequest(BaseModel):
     only_above_sma50: bool = False
 
 
+class LakeIntradayScreenerRequest(BaseModel):
+    limit: int = 60
+    min_price: float = 20
+    min_avg_volume: int = 50_000
+
+
+class LakeRunIntradayScreenerRequest(BaseModel):
+    scan_time: str | None = None
+    vol_lookback_days: int = 14
+    above_sma_days: int | None = None
+    gap_min_pct: float | None = None
+    gap_max_pct: float | None = None
+    pre_ret_min_pct: float | None = None
+    pre_ret_max_pct: float | None = None
+    rel_vol_min: float | None = None
+    close_pos_min: float | None = None
+    min_price: float = 50
+    max_price: float | None = None
+    direction: str = "long"
+    rank_by: str = "rel_vol"
+    max_picks: int = 15
+    as_of_date: str = ""
+
+
+class LakeBacktestIntradayScreenerRequest(BaseModel):
+    scan_time: str | None = None
+    entry_time: str | None = None
+    exit_time: str | None = None
+    lookback_days: int = 30
+    vol_lookback_days: int = 14
+    above_sma_days: int | None = None
+    gap_min_pct: float | None = None
+    gap_max_pct: float | None = None
+    pre_ret_min_pct: float | None = None
+    pre_ret_max_pct: float | None = None
+    rel_vol_min: float | None = None
+    close_pos_min: float | None = None
+    min_price: float = 50
+    max_price: float | None = None
+    direction: str = "long"
+    rank_by: str = "rel_vol"
+    top_k_per_day: int = 5
+    stop_loss_pct: float | None = None
+    target_pct: float | None = None
+    slippage_bps: float = 10
+
+
 def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -68,7 +116,9 @@ def _make_query_service():
     return cat, QueryService(cat, cfg)
 
 
-def _recent_parquet_files(months_back: int = 3) -> tuple[list[str], int]:
+def _recent_parquet_files(
+    months_back: int = 3, symbols: list[str] | None = None
+) -> tuple[list[str], int]:
     ohlcv_dir = _ohlcv_base_path()
     existing_symbols = [
         p.name.split("=", 1)[1]
@@ -85,9 +135,13 @@ def _recent_parquet_files(months_back: int = 3) -> tuple[list[str], int]:
             cur_m = 12
             cur_y -= 1
     files: list[str] = []
-    for y, m in ym_pairs:
-        pattern = str(ohlcv_dir / "symbol=*" / f"year={y}" / f"month={m:02d}" / "*.parquet")
-        files.extend(glob.glob(pattern))
+    sym_globs = [f"symbol={s}" for s in symbols] if symbols else ["symbol=*"]
+    for sym_glob in sym_globs:
+        for y, m in ym_pairs:
+            pattern = str(
+                ohlcv_dir / sym_glob / f"year={y}" / f"month={m:02d}" / "*.parquet"
+            )
+            files.extend(glob.glob(pattern))
     return sorted(files), len(existing_symbols)
 
 
@@ -178,6 +232,410 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
             "universe_count": universe_count,
             "data_max_date": latest_full_date,
             "latest_breadth_date": latest_full_date,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": has_gap,
+            "rows": rows,
+        }
+    finally:
+        con.close()
+
+
+def _parse_hhmm(raw: Any, default: str) -> str:
+    text = str(raw if raw is not None else default).strip()
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?", text)
+    if not m:
+        raise ValueError(f"Invalid IST time '{text}'; expected HH:MM (09:15..15:30)")
+    hh, mm = int(m.group(1)), int(m.group(2))
+    mins = hh * 60 + mm
+    if mins < 9 * 60 + 15 or mins > 15 * 60 + 30:
+        raise ValueError(f"Time '{text}' outside NSE session 09:15..15:30")
+    return f"{hh:02d}:{mm:02d}"
+
+
+def _build_intraday_screener_ctes(
+    *,
+    scan_time: str,
+    vol_lookback_days: int,
+    above_sma_days: int | None,
+    gap_min_pct: float | None,
+    gap_max_pct: float | None,
+    pre_ret_min_pct: float | None,
+    pre_ret_max_pct: float | None,
+    rel_vol_min: float | None,
+    close_pos_min: float | None,
+    min_price: float,
+    max_price: float | None,
+    direction: str,
+    rank_by: str,
+) -> str:
+    sma_len = max(5, min(200, int(above_sma_days))) if above_sma_days else 20
+    vol_lb = max(3, min(60, int(vol_lookback_days)))
+    filters = [
+        "prev_close > 0",
+        "open_px > 0",
+        f"scan_px >= {float(min_price)}",
+    ]
+    if max_price is not None:
+        filters.append(f"scan_px <= {float(max_price)}")
+    if gap_min_pct is not None:
+        filters.append(f"gap_pct >= {float(gap_min_pct)}")
+    if gap_max_pct is not None:
+        filters.append(f"gap_pct <= {float(gap_max_pct)}")
+    if pre_ret_min_pct is not None:
+        filters.append(f"pre_ret_pct >= {float(pre_ret_min_pct)}")
+    if pre_ret_max_pct is not None:
+        filters.append(f"pre_ret_pct <= {float(pre_ret_max_pct)}")
+    if rel_vol_min is not None:
+        filters.append(f"rel_vol >= {float(rel_vol_min)}")
+    if close_pos_min is not None:
+        filters.append(f"close_pos >= {float(close_pos_min)}")
+    if above_sma_days:
+        if direction == "short":
+            filters.append("prev_sma IS NOT NULL AND scan_px < prev_sma")
+        else:
+            filters.append("prev_sma IS NOT NULL AND scan_px > prev_sma")
+
+    rank_col = {
+        "rel_vol": "rel_vol",
+        "pre_ret": "pre_ret_pct",
+        "gap_pct": "gap_pct",
+    }.get(rank_by, "rel_vol")
+    if rank_col in ("pre_ret_pct", "gap_pct") and direction == "short":
+        order_expr = f"{rank_col} ASC, rel_vol DESC"
+    else:
+        ret_dir = "ASC" if direction == "short" else "DESC"
+        order_expr = f"{rank_col} DESC, pre_ret_pct {ret_dir}"
+
+    return f"""
+        WITH raw_bars AS (
+            SELECT
+                symbol,
+                timestamp,
+                timestamp::DATE AS dt,
+                timestamp::TIME AS tm,
+                open,
+                high,
+                low,
+                close,
+                volume
+            FROM read_parquet(?, hive_partitioning=true)
+            WHERE timestamp::TIME >= TIME '09:15:00'
+              AND timestamp::TIME <= TIME '15:30:00'
+        ),
+        daily_ref AS (
+            SELECT
+                symbol,
+                dt,
+                last(close ORDER BY timestamp) AS day_close,
+                sum(volume) AS day_vol
+            FROM raw_bars
+            GROUP BY symbol, dt
+        ),
+        daily_lag AS (
+            SELECT
+                symbol,
+                dt,
+                lag(day_close, 1) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                ) AS prev_day_close,
+                avg(day_close) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN {sma_len} PRECEDING AND 1 PRECEDING
+                ) AS prev_sma
+            FROM daily_ref
+        ),
+        scan_agg AS (
+            SELECT
+                symbol,
+                dt,
+                first(open ORDER BY timestamp) AS open_px,
+                max(high) AS hi_scan,
+                min(low) AS lo_scan,
+                last(close ORDER BY timestamp) AS scan_px,
+                sum(volume) AS vol_scan
+            FROM raw_bars
+            WHERE tm <= TIME '{scan_time}:00'
+            GROUP BY symbol, dt
+        ),
+        scan_hist AS (
+            SELECT
+                s.symbol,
+                s.dt,
+                s.open_px,
+                s.hi_scan,
+                s.lo_scan,
+                s.scan_px,
+                s.vol_scan,
+                d.prev_day_close,
+                d.prev_sma,
+                avg(s.vol_scan) OVER (
+                    PARTITION BY s.symbol ORDER BY s.dt
+                    ROWS BETWEEN {vol_lb} PRECEDING AND 1 PRECEDING
+                ) AS avg_vol_scan,
+                count(s.vol_scan) OVER (
+                    PARTITION BY s.symbol ORDER BY s.dt
+                    ROWS BETWEEN {vol_lb} PRECEDING AND 1 PRECEDING
+                ) AS hist_vol_count
+            FROM scan_agg s
+            JOIN daily_lag d USING (symbol, dt)
+        ),
+        features AS (
+            SELECT
+                symbol,
+                dt,
+                round(open_px, 2) AS open_px,
+                round(scan_px, 2) AS scan_px,
+                round(prev_day_close, 2) AS prev_close,
+                round(prev_sma, 2) AS prev_sma,
+                vol_scan::BIGINT AS scan_volume,
+                round(avg_vol_scan)::BIGINT AS avg_scan_volume,
+                round(
+                    ((open_px / NULLIF(prev_day_close, 0)) - 1.0) * 100.0,
+                    2
+                ) AS gap_pct,
+                round(
+                    ((scan_px / NULLIF(open_px, 0)) - 1.0) * 100.0,
+                    2
+                ) AS pre_ret_pct,
+                round(vol_scan / NULLIF(avg_vol_scan, 0), 2) AS rel_vol,
+                round(
+                    (scan_px - lo_scan) / NULLIF(hi_scan - lo_scan, 0),
+                    3
+                ) AS close_pos
+            FROM scan_hist
+            WHERE avg_vol_scan IS NOT NULL
+              AND avg_vol_scan > 0
+              AND hist_vol_count >= {max(3, min(vol_lb, 5))}
+        ),
+        filtered AS (
+            SELECT
+                *,
+                row_number() OVER (PARTITION BY dt ORDER BY {order_expr}) AS day_rank
+            FROM features
+            WHERE {" AND ".join(filters)}
+        )
+    """
+
+
+def _run_intraday_screener(
+    limit: int, min_price: float, min_avg_volume: int
+) -> dict[str, Any]:
+    recent_files, universe_count = _recent_parquet_files(months_back=3)
+    expected_date_str, _ = _gap_metadata(None)
+    if not recent_files:
+        return {
+            "ok": False,
+            "error": "empty_datalake",
+            "universe_count": universe_count,
+            "data_max_date": None,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": True,
+            "rows": [],
+        }
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        sql = f"""
+        WITH daily AS (
+            SELECT
+                symbol,
+                timestamp::DATE AS dt,
+                first(open ORDER BY timestamp) AS open,
+                max(high) AS high,
+                min(low) AS low,
+                last(close ORDER BY timestamp) AS close,
+                sum(volume) AS volume
+            FROM read_parquet(?, hive_partitioning=true)
+            GROUP BY symbol, dt
+        ),
+        with_prev AS (
+            SELECT
+                symbol,
+                dt,
+                open,
+                high,
+                low,
+                close,
+                volume,
+                lag(close) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                ) AS prev_close,
+                avg(close) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                ) AS sma20,
+                avg(volume) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 20 PRECEDING AND 1 PRECEDING
+                ) AS avg_daily_volume,
+                row_number() OVER (
+                    PARTITION BY symbol ORDER BY dt DESC
+                ) AS rn_desc,
+                count(*) OVER (PARTITION BY symbol) AS bar_count
+            FROM daily
+        ),
+        with_tr AS (
+            SELECT
+                *,
+                greatest(
+                    high - low,
+                    abs(high - COALESCE(prev_close, close)),
+                    abs(low - COALESCE(prev_close, close))
+                ) AS tr
+            FROM with_prev
+        ),
+        with_atr AS (
+            SELECT
+                *,
+                avg(tr) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 13 PRECEDING AND CURRENT ROW
+                ) AS atr14
+            FROM with_tr
+        ),
+        latest AS (
+            SELECT
+                symbol,
+                dt::VARCHAR AS last_date,
+                round(open, 2) AS last_open,
+                round(close, 2) AS last_close,
+                round(prev_close, 2) AS prev_close,
+                round(
+                    ((close - prev_close) / NULLIF(prev_close, 0)) * 100.0,
+                    2
+                ) AS day_change_pct,
+                round(
+                    ((open - prev_close) / NULLIF(prev_close, 0)) * 100.0,
+                    2
+                ) AS gap_pct,
+                round(avg_daily_volume)::BIGINT AS avg_daily_volume,
+                round(volume)::BIGINT AS latest_volume,
+                round(volume / NULLIF(avg_daily_volume, 0), 2) AS volume_ratio,
+                round(atr14, 2) AS atr14,
+                round((atr14 / NULLIF(close, 0)) * 100.0, 2) AS atr_pct,
+                (close > sma20) AS above_sma20,
+                greatest(
+                    abs(
+                        ((close - prev_close) / NULLIF(prev_close, 0)) * 100.0
+                    ),
+                    COALESCE(volume / NULLIF(avg_daily_volume, 0), 0) * 2.5,
+                    abs(
+                        ((open - prev_close) / NULLIF(prev_close, 0)) * 100.0
+                    ) * 1.5
+                ) AS rank_score
+            FROM with_atr
+            WHERE rn_desc = 1
+              AND bar_count >= 16
+              AND prev_close > 0
+              AND close >= {min_price}
+              AND avg_daily_volume >= {min_avg_volume}
+        ),
+        max_day AS (
+            SELECT max(last_date) AS data_max_date FROM latest
+        ),
+        stats AS (
+            SELECT
+                count(*)::INTEGER AS evaluated_symbols,
+                sum(
+                    CASE WHEN day_change_pct > 0 THEN 1 ELSE 0 END
+                )::INTEGER AS advances,
+                sum(
+                    CASE WHEN day_change_pct < 0 THEN 1 ELSE 0 END
+                )::INTEGER AS declines,
+                sum(
+                    CASE WHEN above_sma20 THEN 1 ELSE 0 END
+                )::INTEGER AS above_sma20_count,
+                sum(
+                    CASE WHEN last_date < (SELECT data_max_date FROM max_day)
+                    THEN 1 ELSE 0 END
+                )::INTEGER AS lagging_symbols_count
+            FROM latest
+        )
+        SELECT
+            l.*,
+            m.data_max_date,
+            s.evaluated_symbols,
+            s.advances,
+            s.declines,
+            s.above_sma20_count,
+            s.lagging_symbols_count
+        FROM latest l
+        CROSS JOIN max_day m
+        CROSS JOIN stats s
+        ORDER BY l.rank_score DESC
+        LIMIT {limit}
+        """
+
+        cur = con.execute(sql, [recent_files])
+        cols = [d[0] for d in cur.description]
+        raw_rows = cur.fetchall()
+
+        data_max_date: str | None = None
+        evaluated_symbols = 0
+        advances = 0
+        declines = 0
+        above_sma20_count = 0
+        lagging_symbols_count = 0
+        rows: list[dict[str, Any]] = []
+        for row in raw_rows:
+            rec = {col: _json_safe(val) for col, val in zip(cols, row)}
+            data_max_date = rec.pop("data_max_date", None)
+            evaluated_symbols = int(rec.pop("evaluated_symbols", 0) or 0)
+            advances = int(rec.pop("advances", 0) or 0)
+            declines = int(rec.pop("declines", 0) or 0)
+            above_sma20_count = int(rec.pop("above_sma20_count", 0) or 0)
+            lagging_symbols_count = int(rec.pop("lagging_symbols_count", 0) or 0)
+            rec.pop("rank_score", None)
+            rec.pop("above_sma20", None)
+            rows.append(rec)
+
+        shortlisted_syms = [str(r["symbol"]) for r in rows if r.get("symbol")]
+        yr_files, _ = _recent_parquet_files(
+            months_back=13, symbols=shortlisted_syms
+        )
+        hl_map: dict[str, tuple[float, float]] = {}
+        if yr_files:
+            hl_cur = con.execute(
+                """
+                SELECT symbol, round(max(high), 2) AS high_52w,
+                       round(min(low), 2) AS low_52w
+                FROM read_parquet(?, hive_partitioning=true)
+                GROUP BY symbol
+                """,
+                [yr_files],
+            )
+            for sym, hi, lo in hl_cur.fetchall():
+                if sym and hi is not None and lo is not None:
+                    hl_map[str(sym)] = (float(hi), float(lo))
+
+        for rec in rows:
+            sym = str(rec.get("symbol", ""))
+            px = float(rec.get("last_close", 0) or 0)
+            hi, lo = hl_map.get(sym, (px, px))
+            rec["high_52w"] = hi
+            rec["low_52w"] = lo
+            rec["near_52w_extreme"] = bool(
+                (hi > 0 and ((hi - px) / hi) <= 0.03)
+                or (lo > 0 and ((px - lo) / lo) <= 0.03)
+            )
+
+        expected_date_str, has_gap = _gap_metadata(data_max_date)
+        return {
+            "ok": True,
+            "source": "datalake",
+            "universe_count": universe_count,
+            "evaluated_symbols": evaluated_symbols,
+            "advances": advances,
+            "declines": declines,
+            "above_sma20_count": above_sma20_count,
+            "pct_above_sma20": round(
+                (above_sma20_count / evaluated_symbols) * 100.0, 2
+            )
+            if evaluated_symbols > 0
+            else 0.0,
+            "lagging_symbols_count": lagging_symbols_count,
+            "data_max_date": data_max_date,
             "expected_last_closed_date": expected_date_str,
             "has_gap": has_gap,
             "rows": rows,
@@ -412,4 +870,14 @@ async def lake_momentum(body: LakeMomentumRequest) -> dict[str, Any]:
     only_above_sma50 = bool(body.only_above_sma50)
     return await asyncio.to_thread(
         _run_momentum, lookback, direction, limit, min_price, only_above_sma50
+    )
+
+
+@router.post("/intraday-screener", dependencies=[Depends(require_auth)])
+async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> dict[str, Any]:
+    limit = max(5, min(120, int(body.limit or 60)))
+    min_price = max(5.0, float(body.min_price or 20))
+    min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
+    return await asyncio.to_thread(
+        _run_intraday_screener, limit, min_price, min_avg_volume
     )

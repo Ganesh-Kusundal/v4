@@ -425,6 +425,33 @@ export async function coreLakeMomentum(
   }
 }
 
+/** Intraday lake screener via core `POST /api/lake/intraday-screener`. Null on transport failure. */
+export async function coreLakeIntradayScreener(
+  params: { limit?: number; min_price?: number; min_avg_volume?: number } = {},
+  timeoutMs = 45_000,
+): Promise<Record<string, unknown> | null> {
+  const base = getCoreApiUrl();
+  if (!base) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/api/lake/intraday-screener`, {
+      method: "POST",
+      headers: { ...coreHeaders(), "content-type": "application/json" },
+      body: JSON.stringify(params),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!json || typeof json !== "object" || !("ok" in json)) return null;
+    return json;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface CoreRestrictions {
   symbol: string;
   exchange: string;

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { registerScreenerBacktestRun } from "./backtestData.ts";
-import { coreLakeBreadth, coreLakeMomentum, coreLakeQuery } from "./coreClient.ts";
+import { coreLakeBreadth, coreLakeIntradayScreener, coreLakeMomentum, coreLakeQuery } from "./coreClient.ts";
 import type { OhlcvBar } from "./marketData.ts";
 
 const execFileAsync = promisify(execFile);
@@ -256,7 +256,21 @@ export async function getIntradayScreenerLake(
   rows: IntradayLakeScreenerRow[];
 }> {
   const runner = deps.runner ?? runDuckDbBridge;
-  const result = await runner("intraday_screener", params as Record<string, unknown>, 45_000);
+  let result: Record<string, unknown> | null = null;
+  if (process.env.CORE_API_URL?.trim()) {
+    result = await coreLakeIntradayScreener(params).catch(() => null);
+  }
+  if (!result) {
+    if (process.env.CORE_API_URL?.trim() && !lakeBridgeFallbackEnabled()) {
+      result = {
+        ok: false,
+        error: "lake_unavailable",
+        detail: "core lake intraday screener unreachable and bridge fallback disabled (LAKE_BRIDGE_FALLBACK=0)",
+      };
+    } else {
+      result = await runner("intraday_screener", params as Record<string, unknown>, 45_000);
+    }
+  }
   return {
     ok: result.ok === true,
     universe_count: Number(result.universe_count ?? 0),
