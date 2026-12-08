@@ -33,6 +33,12 @@ import {
   persistLlmSettings,
   persistProviderKeys,
 } from "../services/settingsPersistence.ts";
+import {
+  persistLabJob,
+  persistResearchArtifact,
+  persistScheduledRun,
+  persistScheduledRunDelete,
+} from "../services/researchPersistence.ts";
 import { entityPersistence } from "../services/entityPersistence.ts";
 
 export function createWorkspaceRouter(): Router {
@@ -181,6 +187,7 @@ export function createWorkspaceRouter(): Router {
       run_id: req.body?.run_id ?? null,
     };
     researchArtifacts.push(rev);
+    persistResearchArtifact(rev);
     res.json({ revision: rev, created: true });
   });
 
@@ -269,7 +276,9 @@ export function createWorkspaceRouter(): Router {
 
   router.post("/api/research-lab/jobs", (req, res) => {
     const action = req.body?.action ?? "cost_sensitivity";
-    res.json(createResearchLabJob(action, req.body?.request ?? {}));
+    const job = createResearchLabJob(action, req.body?.request ?? {});
+    persistLabJob(job);
+    res.json(job);
   });
 
   router.get("/api/research-lab/jobs/:id", (req, res) => {
@@ -323,6 +332,7 @@ export function createWorkspaceRouter(): Router {
       last_verdict: null,
     };
     scheduledRuns.unshift(item);
+    persistScheduledRun(item);
     res.json(item);
   });
 
@@ -330,12 +340,16 @@ export function createWorkspaceRouter(): Router {
     const item = scheduledRuns.find((r) => r.id === req.params.id);
     if (!item) return res.status(404).json({ detail: "Not found" });
     Object.assign(item, req.body ?? {});
+    persistScheduledRun(item);
     res.json(item);
   });
 
   router.delete("/scheduled-runs/:id", (req, res) => {
     const idx = scheduledRuns.findIndex((r) => r.id === req.params.id);
-    if (idx >= 0) scheduledRuns.splice(idx, 1);
+    if (idx >= 0) {
+      scheduledRuns.splice(idx, 1);
+      persistScheduledRunDelete(req.params.id);
+    }
     res.status(204).end();
   });
 

@@ -10,6 +10,7 @@ import { ensureSeededRuns } from "./backend/services/backtestData.ts";
 import { attachWsTickRelay } from "./backend/services/wsTickRelay.ts";
 import { hydrateSessionsFromCore } from "./backend/services/geminiAgent.ts";
 import { hydrateSettingsFromCore } from "./backend/services/settingsPersistence.ts";
+import { hydrateResearchFromCore } from "./backend/services/researchPersistence.ts";
 
 const PORT = Number(process.env.PORT) || 3000;
 const distDir = path.resolve(import.meta.dirname, "dist");
@@ -30,6 +31,8 @@ async function start() {
   if (hydrated > 0) console.log(`[agent] hydrated ${hydrated} session(s) from core`);
   const hydratedSettings = await hydrateSettingsFromCore();
   if (hydratedSettings > 0) console.log(`[settings] hydrated ${hydratedSettings} famil(ies) from core`);
+  const hydratedResearch = await hydrateResearchFromCore();
+  if (hydratedResearch > 0) console.log(`[research] hydrated ${hydratedResearch} record(s) from core`);
 
   const app = createBackendApp();
 
