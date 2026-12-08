@@ -12,12 +12,11 @@ from __future__ import annotations
 import asyncio
 import glob
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import duckdb
-
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
@@ -131,14 +130,21 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
                     ROWS BETWEEN {dma - 1} PRECEDING AND CURRENT ROW
                 ) AS dma_val,
                 lag(close) OVER (PARTITION BY symbol ORDER BY dt) AS prev_close,
-                count(*) OVER (PARTITION BY symbol ORDER BY dt ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS seen
+                count(*) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                ) AS seen
             FROM daily
         )
         SELECT
             dt::VARCHAR AS date,
             count(*)::INTEGER AS total_symbols,
             sum(CASE WHEN close > dma_val THEN 1 ELSE 0 END)::INTEGER AS above_dma,
-            round(100.0 * sum(CASE WHEN close > dma_val THEN 1 ELSE 0 END) / NULLIF(count(*), 0), 2) AS pct_above_dma,
+            round(
+                100.0 * sum(CASE WHEN close > dma_val THEN 1 ELSE 0 END)
+                / NULLIF(count(*), 0),
+                2,
+            ) AS pct_above_dma,
             sum(CASE WHEN close > prev_close THEN 1 ELSE 0 END)::INTEGER AS advances,
             sum(CASE WHEN close < prev_close THEN 1 ELSE 0 END)::INTEGER AS declines
         FROM with_dma
@@ -150,9 +156,13 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
         """
         cur = con.execute(sql, [recent_files])
         cols = [d[0] for d in cur.description]
-        rows = [{col: _json_safe(val) for col, val in zip(cols, row)} for row in cur.fetchall()]
+        rows = [
+            {col: _json_safe(val) for col, val in zip(cols, row)}
+            for row in cur.fetchall()
+        ]
         latest_full_date = rows[0]["date"] if rows else None
-        expected_date_str, has_gap = _gap_metadata(str(latest_full_date) if latest_full_date else None)
+        latest_str = str(latest_full_date) if latest_full_date else None
+        expected_date_str, has_gap = _gap_metadata(latest_str)
         return {
             "ok": True,
             "source": "datalake",

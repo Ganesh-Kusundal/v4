@@ -4,7 +4,8 @@ The bridge is invoked in-process by importing ``scripts/duckdb_bridge.py``
 and calling ``cmd_market_breadth`` directly. Both sides are patched to the
 same temporary hive-partitioned parquet fixture and the same fixed gap
 metadata result, so equality covers the payload contract and breadth SQL
-without coupling the suite to the live lake or the wall clock. No fields
+without coupling the suite to the live lake. Seed dates derive from today
+so the bridge recent-month window always sees the fixture. No fields
 are excluded: the core handler must mirror the bridge payload verbatim.
 """
 
@@ -38,10 +39,12 @@ def _load_bridge():
     return module
 
 
-def _seed_lake(tmp_path: Path) -> Path:
-    """Seed 60 symbols x 70 sessions so dma=5/days=1 has full-window rows."""
-    ohlcv = tmp_path / "ohlcv"
-    start = date(2026, 9, 1)
+def _seed_lake(tmp_path: Path) -> tuple[Path, str]:
+    """Seed 60 symbols x 70 sessions ending today so dma=5/days=1 is in-window."""
+    data_root = tmp_path / "data"
+    ohlcv = data_root / "ohlcv"
+    end = date.today()
+    start = end - timedelta(days=69)
     session_dates = [start + timedelta(days=i) for i in range(70)]
     for s in range(60):
         symbol = f"S{s:03d}"
@@ -78,40 +81,44 @@ def _seed_lake(tmp_path: Path) -> Path:
                         "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
                         "volume BIGINT, year INTEGER, month INTEGER)"
                     )
-                    con.executemany("INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", month_rows)
+                    con.executemany(
+                        "INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        month_rows,
+                    )
                     con.execute(
                         "COPY bars TO ? (FORMAT PARQUET)",
                         [str(month_dir / "bars.parquet")],
                     )
                 finally:
                     con.close()
-    return ohlcv
+    return ohlcv, end.isoformat()
 
 
 @pytest.fixture()
 def _patched_lake(monkeypatch, tmp_path):
     bridge = _load_bridge()
-    ohlcv = _seed_lake(tmp_path)
-    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+    ohlcv, expected_last = _seed_lake(tmp_path)
+    data_root = tmp_path / "data"
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(data_root))
     monkeypatch.setattr(bridge, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(
         bridge,
         "_gap_metadata",
-        lambda _max_date_str: ("2026-11-09", True),
+        lambda _max_date_str: (expected_last, True),
         raising=False,
     )
     monkeypatch.setattr(
         lake_route,
         "_gap_metadata",
-        lambda _max_date_str: ("2026-11-09", True),
+        lambda _max_date_str: (expected_last, True),
         raising=False,
     )
-    return bridge, ohlcv
+    return bridge, ohlcv, expected_last
 
 
 class TestLakeBreadthParity:
     def test_breadth_matches_bridge_on_same_fixture(self, _patched_lake):
-        bridge, _ohlcv = _patched_lake
+        bridge, _ohlcv, expected_last = _patched_lake
 
         resp = TestClient(create_app(session=None)).post(
             "/api/lake/breadth", json={"dma": 5, "days": 1}
@@ -125,17 +132,17 @@ class TestLakeBreadthParity:
         assert route_body["dma"] == 5
         assert route_body["universe_count"] == 60
         assert route_body["has_gap"] is True
-        assert route_body["expected_last_closed_date"] == "2026-11-09"
+        assert route_body["expected_last_closed_date"] == expected_last
         assert route_body["rows"]
         row = route_body["rows"][0]
         for field in ("advances", "declines", "pct_above_dma", "total_symbols"):
             assert field in row
 
     def test_empty_lake_matches_bridge(self, _patched_lake, monkeypatch, tmp_path):
-        bridge, _ohlcv = _patched_lake
+        bridge, _ohlcv, _expected_last = _patched_lake
         empty_root = tmp_path / "empty"
-        (empty_root / "ohlcv").mkdir(parents=True)
-        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(empty_root))
+        (empty_root / "data" / "ohlcv").mkdir(parents=True)
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(empty_root / "data"))
         monkeypatch.setattr(bridge, "PROJECT_ROOT", empty_root)
 
         resp = TestClient(create_app(session=None)).post(
