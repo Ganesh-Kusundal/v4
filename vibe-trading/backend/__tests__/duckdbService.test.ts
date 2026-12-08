@@ -783,3 +783,107 @@ test("runIntradayScreener core failure with LAKE_BRIDGE_FALLBACK=0 returns unava
   }
 });
 
+test("backtestIntradayScreener core validation refusal passes through via=core without bridge re-run", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() =>
+      coreOkResponse({
+        ok: false,
+        error: "look_ahead_bias",
+        detail: "entry_time (09:45) must be >= scan_time (09:50) to avoid look-ahead bias.",
+      }),
+    );
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await backtestIntradayScreener(
+      { scan_time: "09:50", entry_time: "09:45", exit_time: "15:15" },
+      { runner },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "look_ahead_bias");
+    assert.equal(result.via, "core");
+    assert.equal(result.run_id, undefined);
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("backtestIntradayScreener core failure with fallback on (default) uses bridge", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    delete process.env.LAKE_BRIDGE_FALLBACK;
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    const commands: string[] = [];
+    const runner: BridgeRunner = async (command) => {
+      commands.push(command);
+      assert.equal(command, "backtest_intraday_screener");
+      return { ok: false, error: "invalid_window", detail: "exit_time must be after entry_time" };
+    };
+    const result = await backtestIntradayScreener(
+      { scan_time: "09:45", entry_time: "15:15", exit_time: "09:50" },
+      { runner },
+    );
+    assert.equal(result.via, "bridge");
+    assert.equal(result.error, "invalid_window");
+    assert.deepEqual(commands, ["backtest_intraday_screener"]);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
+
+test("backtestIntradayScreener core failure with LAKE_BRIDGE_FALLBACK=0 returns unavailable without spawn", async () => {
+  resetAutoSyncStateForTests();
+  const savedCoreUrl = process.env.CORE_API_URL;
+  const savedFallback = process.env.LAKE_BRIDGE_FALLBACK;
+  try {
+    process.env.CORE_API_URL = "http://core.test";
+    process.env.LAKE_BRIDGE_FALLBACK = "0";
+    mockCoreFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let bridgeCalls = 0;
+    const runner: BridgeRunner = async () => {
+      bridgeCalls += 1;
+      return { ok: true };
+    };
+    const result = await backtestIntradayScreener(
+      { scan_time: "09:45", entry_time: "09:50", exit_time: "15:15" },
+      { runner },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "lake_unavailable");
+    assert.equal(result.via, "none");
+    assert.equal(result.run_id, undefined);
+    assert.equal(bridgeCalls, 0);
+  } finally {
+    globalThis.fetch = realFetchForLake;
+    if (savedCoreUrl === undefined) delete process.env.CORE_API_URL;
+    else process.env.CORE_API_URL = savedCoreUrl;
+    if (savedFallback === undefined) delete process.env.LAKE_BRIDGE_FALLBACK;
+    else process.env.LAKE_BRIDGE_FALLBACK = savedFallback;
+    resetAutoSyncStateForTests();
+  }
+});
