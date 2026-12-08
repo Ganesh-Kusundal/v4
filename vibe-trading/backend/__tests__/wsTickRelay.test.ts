@@ -125,3 +125,19 @@ test("wsTickRelay multiplexes ref-counted subscriptions and fans out quote frame
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(relayHandle.getStats().subscribedInstruments, 0);
 });
+
+test("a late subscriber receives the cached last quote; idle upstream closes", async () => {
+  const c = new WebSocket(relayWsUrl);
+  await new Promise<void>((resolve) => c.on("open", resolve));
+
+  const cachedP = waitForMessage(c, (m) => m.op === "quote" && m.instrument === "NSE:RELIANCE");
+  c.send(JSON.stringify({ op: "subscribe", instruments: ["NSE:RELIANCE"] }));
+  const cached = await cachedP;
+  assert.equal(cached.ltp, "1450.2", "cached quote from the earlier fan-out");
+
+  c.close();
+  await new Promise((r) => setTimeout(r, 150));
+  const stats = relayHandle.getStats();
+  assert.equal(stats.subscribedInstruments, 0);
+  assert.equal(stats.upstreamConnected, false, "idle upstream closes after the grace window");
+});
