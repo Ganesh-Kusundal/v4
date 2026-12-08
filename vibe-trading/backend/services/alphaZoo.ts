@@ -260,7 +260,7 @@ export function startAlphaBenchJob(body: { zoo?: string; universe?: string; peri
   benchJobs.set(jobId, job);
 
   let idx = 0;
-  const rows: Array<{ id: string; ic_mean: number; ir: number; theme: string[]; formula_latex: string; category: "alive" | "reversed" | "dead" }> = [];
+  const rows: Array<{ id: string; ic_mean: number; ir: number; theme: string[]; formula_latex: string; category: "alive" | "reversed" | "dead"; source: string }> = [];
   const timer = setInterval(() => {
     if (idx < targets.length) {
       const a = targets[idx];
@@ -268,7 +268,7 @@ export function startAlphaBenchJob(body: { zoo?: string; universe?: string; peri
       const ic = Number((a.base_ic + jitter).toFixed(4));
       const ir = Number((a.base_ir + jitter * 14).toFixed(3));
       const category: "alive" | "reversed" | "dead" = ir >= 0.45 ? "alive" : ir <= -0.35 ? "reversed" : "dead";
-      rows.push({ id: a.id, ic_mean: ic, ir, theme: a.theme, formula_latex: a.formula_latex, category });
+      rows.push({ id: a.id, ic_mean: ic, ir, theme: a.theme, formula_latex: a.formula_latex, category, source: "catalog_base" });
       idx++;
       job.progress = { n_done: idx, n_total: targets.length, current_alpha_id: a.id, stage: "computing" };
       for (const res of job.listeners) sendSse(res, "progress", job.progress);
@@ -284,7 +284,8 @@ export function startAlphaBenchJob(body: { zoo?: string; universe?: string; peri
       }
       job.result = {
         n_alphas_tested: rows.length,
-        meta: { fetched_instruments: 30, requested_instruments: 30, missing_instruments: [], survivorship_bias: false, degraded: false },
+        meta: { fetched_instruments: 0, requested_instruments: 0, missing_instruments: [], survivorship_bias: false, degraded: true },
+        source: "catalog_base",
         alive: rows.filter((r) => r.category === "alive").length,
         reversed: rows.filter((r) => r.category === "reversed").length,
         dead: rows.filter((r) => r.category === "dead").length,
@@ -324,7 +325,7 @@ export function startAlphaCompareJob(body: { alpha_ids: string[]; universe: stri
   compareJobs.set(jobId, job);
 
   let idx = 0;
-  const rawRows: Array<{ id: string; zoo: string; ic_mean: number; ic_std: number; ir: number; ic_positive_ratio: number; ic_count: number }> = [];
+  const rawRows: Array<{ id: string; zoo: string; ic_mean: number; ic_std: number; ir: number; ic_positive_ratio: number; ic_count: number; source: string }> = [];
   const timer = setInterval(() => {
     if (idx < targets.length) {
       const a = targets[idx];
@@ -340,6 +341,7 @@ export function startAlphaCompareJob(body: { alpha_ids: string[]; universe: stri
         ir,
         ic_positive_ratio: Number(Math.max(0.25, Math.min(0.85, 0.5 + ir * 0.22)).toFixed(3)),
         ic_count: 180,
+        source: "catalog_base",
       });
       idx++;
       job.progress = { n_done: idx, n_total: targets.length, current_alpha_id: a.id, stage: "computing" };
@@ -355,7 +357,8 @@ export function startAlphaCompareJob(body: { alpha_ids: string[]; universe: stri
         [`delta_${sortKey}_vs_best`]: Number((getVal(r) - best).toFixed(4)),
       }));
       job.result = {
-        meta: { fetched_instruments: 30, requested_instruments: 30, missing_instruments: [], survivorship_bias: false, degraded: false },
+        meta: { fetched_instruments: 0, requested_instruments: 0, missing_instruments: [], survivorship_bias: false, degraded: true },
+        source: "catalog_base",
         universe: body.universe,
         period: body.period,
         sort: sortKey,

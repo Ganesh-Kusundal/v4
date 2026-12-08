@@ -40,6 +40,7 @@ import {
   persistScheduledRunDelete,
 } from "../services/researchPersistence.ts";
 import { entityPersistence } from "../services/entityPersistence.ts";
+import { APP_VERSION } from "../services/version.ts";
 
 export function createWorkspaceRouter(): Router {
   const router = Router();
@@ -55,7 +56,7 @@ export function createWorkspaceRouter(): Router {
       ]);
       res.json({
         status: gateway.ready && !entityPersistence.isDegraded() ? "ok" : "degraded",
-        version: "0.1.19",
+        version: APP_VERSION,
         bff: { ok: true },
         persistence: {
           degraded: entityPersistence.isDegraded(),
@@ -70,8 +71,8 @@ export function createWorkspaceRouter(): Router {
 
   router.get("/api/system/update", (_req, res) => {
     res.json({
-      current_version: "0.1.19",
-      latest_version: "0.1.19",
+      current_version: APP_VERSION,
+      latest_version: APP_VERSION,
       available: false,
       method: "container",
     });

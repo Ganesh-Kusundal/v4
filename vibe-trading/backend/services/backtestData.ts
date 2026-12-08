@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { SYNTHETIC_SOURCE, UNAVAILABLE_SOURCE } from "../../shared/format.ts";
 import { coreLakeSimulatePortfolio } from "./coreClient.ts";
 import { inferAssetClass, inferSector, loadMarketSeries, type OhlcvBar } from "./marketData.ts";
+import { APP_VERSION } from "./version.ts";
 
 export interface StoredRun {
   run_id: string;
@@ -205,7 +206,7 @@ if ta.crossunder(fastMA, slowMA)
         generated_at: opts.createdAt ?? new Date().toISOString(),
         run_dir: `runs/${runId}`,
         backtest: { universe: codes, start_date: null, end_date: null, engine: "global_equity", fee_bps: 5 },
-        reproducibility: { seed: 42, engine_version: "0.1.19" },
+        reproducibility: { seed: 42, engine_version: APP_VERSION },
         data_sources,
         metrics: nullMetrics(),
         warnings,
@@ -389,7 +390,7 @@ if ta.crossunder(fastMA, slowMA)
       generated_at: opts.createdAt ?? new Date().toISOString(),
       run_dir: `runs/${runId}`,
       backtest: { universe: codes, start_date: startDate, end_date: endDate, engine: "global_equity", fee_bps: 5 },
-      reproducibility: { seed: 42, engine_version: "0.1.19" },
+      reproducibility: { seed: 42, engine_version: APP_VERSION },
       data_sources,
       metrics,
       warnings: [] as string[],

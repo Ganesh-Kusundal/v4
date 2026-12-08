@@ -62,6 +62,8 @@ test("GET /api/health aggregates BFF, Gateway, and Core readiness", async () => 
   assert.equal(res.status, 200);
   const body = (await res.json()) as Record<string, unknown>;
   assert.equal(body.status, "ok");
+  const pkg = JSON.parse(await import("node:fs").then((fs) => fs.readFileSync(new URL("../../package.json", import.meta.url), "utf-8"))) as { version: string };
+  assert.equal(body.version, pkg.version, "health version is single-sourced from package.json");
   assert.deepEqual(body.bff, { ok: true });
   assert.equal((body.gateway as Record<string, unknown>).ready, true);
   assert.equal((body.core as Record<string, unknown>).ready, true);
