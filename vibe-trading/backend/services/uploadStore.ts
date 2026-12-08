@@ -64,6 +64,7 @@ export function listUploadedFiles(): UploadedFileRecord[] {
       const fullPath = path.join(dir, name);
       const stat = fs.statSync(fullPath);
       if (!stat.isFile()) continue;
+      if (!confinedDiskPath(fullPath)) continue;
       const idx = name.indexOf("_");
       const id = idx > 0 ? name.slice(0, idx) : name;
       const filename = idx > 0 ? name.slice(idx + 1) : name;
@@ -87,6 +88,18 @@ export function listUploadedFiles(): UploadedFileRecord[] {
   return Array.from(seen.values()).sort((a, b) => Date.parse(b.uploaded_at) - Date.parse(a.uploaded_at));
 }
 
+/** Realpath confinement: the resolved file must live inside the upload dir. */
+function confinedDiskPath(candidate: string): string | null {
+  try {
+    const dirReal = fs.realpathSync(getUploadDir());
+    const real = fs.realpathSync(candidate);
+    if (real === dirReal || real.startsWith(dirReal + path.sep)) return real;
+  } catch {
+    // Missing/unresolvable candidate: not readable.
+  }
+  return null;
+}
+
 function resolveUploadDiskPath(input: string): string | null {
   const cleaned = input.trim().replace(/^\/+/, "");
   const name = cleaned.startsWith("uploads/") ? cleaned.slice("uploads/".length) : cleaned;
@@ -96,14 +109,14 @@ function resolveUploadDiskPath(input: string): string | null {
   const dir = getUploadDir();
   const exact = path.join(dir, name);
   if (fs.existsSync(exact) && fs.statSync(exact).isFile()) {
-    return exact;
+    return confinedDiskPath(exact);
   }
   // Fallback: match by suffix original filename if unique/latest
   const match = listUploadedFiles().find((f) => f.filename === name || f.stored_name === name);
   if (match) {
     const candidate = path.join(dir, match.stored_name);
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-      return candidate;
+      return confinedDiskPath(candidate);
     }
   }
   return null;
