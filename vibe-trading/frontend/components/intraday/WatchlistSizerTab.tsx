@@ -63,6 +63,7 @@ export function WatchlistSizerTab({
       plannedEntry: number;
       plannedStopLoss: number;
       plannedTarget: number;
+      side: "LONG" | "SHORT";
       productMode: IntradayProductMode;
       keyLevelsNote: string;
     }>,
@@ -75,6 +76,7 @@ export function WatchlistSizerTab({
       plannedEntry: patch.plannedEntry ?? prev.plannedEntry,
       plannedStopLoss: patch.plannedStopLoss ?? prev.plannedStopLoss,
       plannedTarget: patch.plannedTarget !== undefined ? patch.plannedTarget : prev.plannedTarget,
+      side: patch.side ?? prev.side ?? "LONG",
       productMode: patch.productMode ?? prev.productMode,
       keyLevelsNote: patch.keyLevelsNote ?? prev.keyLevelsNote,
     });
@@ -284,7 +286,7 @@ export function WatchlistSizerTab({
                 {!isActiveTrade && proposal ? (
                   <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
                     <div className="font-medium">
-                      Confirm bracket: BUY {proposal.summary.quantity} {proposal.summary.symbol} at limit{" "}
+                      Confirm bracket: {plan.side === "SHORT" ? "SELL" : "BUY"} {proposal.summary.quantity} {proposal.summary.symbol} at limit{" "}
                       {formatInr(proposal.summary.entry, 2)} · SL {formatInr(proposal.summary.stopLoss, 2)} · Target{" "}
                       {formatInr(proposal.summary.target, 2)} · {proposal.summary.product}
                     </div>
@@ -402,6 +404,25 @@ export function WatchlistSizerTab({
 
                     <div className="col-span-1 sm:col-span-2">
                       <label className="block text-[11px] text-muted-foreground">
+                        Side
+                      </label>
+                      <select
+                        aria-label={`Trade side for ${stock.symbol}`}
+                        value={plan.side ?? "LONG"}
+                        onChange={(e) =>
+                          handlePlanFieldChange(stock, {
+                            side: e.target.value === "SHORT" ? "SHORT" : "LONG",
+                          })
+                        }
+                        className="mt-1 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="LONG">LONG (buy first)</option>
+                        <option value="SHORT">SHORT (sell first)</option>
+                      </select>
+                    </div>
+
+                    <div className="col-span-1 sm:col-span-2">
+                      <label className="block text-[11px] text-muted-foreground">
                         Target Price (₹, optional)
                       </label>
                       <input
@@ -503,6 +524,20 @@ export function WatchlistSizerTab({
                               : ""}
                           </div>
                         )}
+                        <div className="font-mono text-[10px] text-muted-foreground">
+                          Fees at stop{" "}
+                          <strong className="text-foreground">
+                            {typeof plan.feesAtStop === "number" ? formatInr(plan.feesAtStop, 2) : "—"}
+                          </strong>
+                          {" · "}Fees at target{" "}
+                          <strong className="text-foreground">
+                            {typeof plan.feesAtTarget === "number" ? formatInr(plan.feesAtTarget, 2) : "—"}
+                          </strong>
+                          {" · "}Breakeven{" "}
+                          <strong className="text-foreground">
+                            {typeof plan.breakevenPrice === "number" ? formatInr(plan.breakevenPrice, 2) : "—"}
+                          </strong>
+                        </div>
                       </div>
                       {plan.capitalAllocationPct >= 99.5 && (
                         <span className="font-mono text-[10px] font-semibold text-warning">
@@ -528,6 +563,7 @@ export function WatchlistSizerTab({
                         {doubleSlQty} shares
                       </span>{" "}
                       (keeps rupee risk constant at {formatInr(plan.maxRiskAmount, 0)}).
+                      {" "}No trailing-stop engine runs from this sizer - trail manually in your broker terminal.
                     </span>
                   </div>
                 )}
