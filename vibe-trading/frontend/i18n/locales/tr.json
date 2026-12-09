@@ -591,7 +591,8 @@
         "appliedInPlace": "Ayarlar kanala yeniden bağlanmadan kaydedildi.",
         "appliedReset": "Ayarlar kaydedildi. Kanal bağlantıları yeniden başlatıldı.",
         "appliedOnStart": "Ayarlar kaydedildi. Değişiklikler kanallar başladığında uygulanacak.",
-        "appliedReconnect": "Ayarlar kaydedildi. Bu kanala yeniden bağlanıldı."
+        "appliedReconnect": "Ayarlar kaydedildi. Bu kanala yeniden bağlanıldı.",
+        "appliedStored": "Yapılandırma kaydedildi. Teslimat bağdaştırıcısı uygulanmadı; bu nedenle hiçbir şey gönderilmez veya alınmaz."
       },
       "fields": {
         "dingtalk": {

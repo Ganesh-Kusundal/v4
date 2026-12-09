@@ -7,10 +7,7 @@ import { toast } from "sonner";
 const apiMock = vi.hoisted(() => ({
   getChannelStatus: vi.fn(),
   getChannelsConfig: vi.fn(),
-  startChannels: vi.fn(),
-  stopChannels: vi.fn(),
   putChannelConfig: vi.fn(),
-  testChannel: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -479,7 +476,6 @@ describe("ChannelSettings config panel", () => {
     apiMock.getChannelStatus.mockReset();
     apiMock.getChannelsConfig.mockReset();
     apiMock.putChannelConfig.mockReset();
-    apiMock.testChannel.mockReset();
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
     apiMock.getChannelStatus.mockResolvedValue(channelStatus());
@@ -487,12 +483,6 @@ describe("ChannelSettings config panel", () => {
     apiMock.putChannelConfig.mockResolvedValue({
       channel: dingtalkEntry({ values: { enabled: true, client_id: "ding_appkey" } }),
       applied: "hot_swapped",
-    });
-    apiMock.testChannel.mockResolvedValue({
-      ok: true,
-      code: "ok",
-      sdk_available: true,
-      tested_saved_config: false,
     });
   });
 
@@ -511,8 +501,8 @@ describe("ChannelSettings config panel", () => {
     // List values render as removable chips.
     expect(screen.getByText("user-1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove user-1" })).toBeInTheDocument();
-    // Hot-apply copy sits next to Save.
-    expect(screen.getByText("Saving applies immediately — no restart needed.")).toBeInTheDocument();
+    // No delivery adapter exists, so there is no connection-test control.
+    expect(screen.queryByRole("button", { name: "Test connection" })).not.toBeInTheDocument();
   });
 
   it("shows only the masked secret placeholder and never renders a secret value", async () => {
@@ -539,39 +529,6 @@ describe("ChannelSettings config panel", () => {
     expect(secretInput).toHaveValue("");
     expect(document.body.textContent).not.toContain("leaked-secret-value");
     expect(document.body.textContent).not.toContain("****abcd9");
-  });
-
-  it("tests the saved configuration with an empty body when the form is pristine", async () => {
-    apiMock.testChannel.mockResolvedValue({
-      ok: true,
-      code: "ok",
-      sdk_available: true,
-      tested_saved_config: true,
-    });
-    await renderExpanded();
-
-    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-
-    await waitFor(() => expect(apiMock.testChannel).toHaveBeenCalledTimes(1));
-    expect(apiMock.testChannel).toHaveBeenCalledWith("dingtalk", undefined);
-    expect(await screen.findByText("Tested the saved configuration.")).toBeInTheDocument();
-  });
-
-  it("tests unsaved credentials straight from the form", async () => {
-    await renderExpanded();
-
-    fireEvent.change(screen.getByPlaceholderText("Keep current (****abcd)"), {
-      target: { value: "typed-secret" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-
-    await waitFor(() => expect(apiMock.testChannel).toHaveBeenCalledTimes(1));
-    const [name, body] = apiMock.testChannel.mock.calls[0] as [string, { config?: Record<string, unknown> }];
-    expect(name).toBe("dingtalk");
-    expect(body.config).toMatchObject({ client_secret: "typed-secret", client_id: "ding_appkey" });
-    // The typed secret must only travel in the request, never be echoed.
-    expect(document.body.textContent).not.toContain("typed-secret");
-    expect(await screen.findByText("Tested the values currently in the form (not saved yet).")).toBeInTheDocument();
   });
 
   it("enables the channel with a PUT and refreshes status + config", async () => {
@@ -664,6 +621,7 @@ describe("ChannelSettings config panel", () => {
   });
 
   it.each([
+    ["stored", undefined, "Configuration saved. No delivery adapter is implemented, so nothing is sent or received."],
     ["refreshed", undefined, "Settings saved without reconnecting the channel."],
     ["reset", "RuntimeError: upstream unavailable", "Settings saved. Channel connections were restarted."],
     ["deferred", undefined, "Settings saved. Changes will apply when channels start."],
@@ -690,22 +648,6 @@ describe("ChannelSettings config panel", () => {
       target: { value: "typed-secret" },
     });
     expect(save).toBeEnabled();
-  });
-
-  it("tests with a pending secret clear excluded", async () => {
-    await renderExpanded();
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Clear" }));
-    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-
-    await waitFor(() => expect(apiMock.testChannel).toHaveBeenCalledTimes(1));
-    const [name, body] = apiMock.testChannel.mock.calls[0] as [string, { config?: Record<string, unknown> }];
-    expect(name).toBe("dingtalk");
-    expect(body).toMatchObject({
-      config: expect.objectContaining({ client_id: "ding_appkey" }),
-      clear_client_secret: true,
-    });
-    expect(body.config?.client_secret).toBeUndefined();
   });
 
   it("disables every control and explains a non-writable YAML config", async () => {

@@ -28,6 +28,7 @@ import {
 import { confirmOrderProposal } from "../services/orderProposals.ts";
 import { asyncHandler } from "../utils/http.ts";
 import {
+  persistChannelSettings,
   persistCustomProviders,
   persistDataSourceSettings,
   persistLlmSettings,
@@ -760,72 +761,79 @@ export function createWorkspaceRouter(): Router {
     res.json(dataSourceSettingsState);
   });
 
-  router.get("/channels/status", (_req, res) => res.json(channelState));
+  // No channel delivery adapter exists in this build: there is nothing to
+  // start/stop, pair, or connection-test, so those routes are absent (404)
+  // rather than fabricating ok:true. What remains is the persisted channel
+  // configuration (settings kind "channels") plus an honest status surface.
 
-  router.post("/channels/start", (_req, res) => {
-    channelState.running = true;
-    res.json({ status: "ok", ...channelState });
-  });
-
-  router.post("/channels/stop", (_req, res) => {
-    channelState.running = false;
-    res.json({ status: "ok", ...channelState });
-  });
-
-  router.post("/channels/pairing/command", (req, res) => {
+  router.get("/channels/status", (_req, res) => {
+    // Runtime flags are always false — no adapter is loaded. `enabled` still
+    // reports the persisted user setting so config UIs can show intent.
+    const channels = Object.fromEntries(
+      Object.entries(channelState.channels).map(([name, cfg]) => [
+        name,
+        {
+          ...cfg,
+          configured: false,
+          available: false,
+          loaded: false,
+          running: false,
+        },
+      ]),
+    );
     res.json({
-      channel: String(req.body?.channel ?? "telegram"),
-      reply: "Pairing status: ready",
+      running: false,
+      inbound_queue: 0,
+      outbound_queue: 0,
+      session_count: 0,
+      channels,
     });
   });
+
+  /** Config-only view of one persisted channel entry — never claims a live adapter. */
+  function channelConfigEntry(name: string, cfg: Record<string, unknown>) {
+    return {
+      display_name: typeof cfg.display_name === "string" ? cfg.display_name : name,
+      available: false,
+      loaded: false,
+      install_hint: "No delivery adapter is implemented in this build",
+      error: "",
+      supports_test: false,
+      sdk_available: false,
+      fields: [],
+      values: { enabled: cfg.enabled === true },
+      secrets: {},
+    };
+  }
 
   router.get("/channels/config", (_req, res) => {
     res.json({
-      config_path: "~/.vibe-trading/channels.toml",
+      config_path: "settings:channels",
       writable: true,
-      runtime_running: channelState.running,
-      channels: {
-        telegram: {
-          display_name: "Telegram",
-          available: true,
-          loaded: false,
-          install_hint: "",
-          error: "",
-          supports_test: true,
-          sdk_available: true,
-          fields: [{ key: "enabled", type: "bool", secret: false, required: false }],
-          values: { enabled: false },
-          secrets: {},
-        },
-      },
+      runtime_running: false,
+      channels: Object.fromEntries(
+        Object.entries(channelState.channels).map(([name, cfg]) => [
+          name,
+          channelConfigEntry(name, cfg as Record<string, unknown>),
+        ]),
+      ),
     });
   });
 
-  router.put("/channels/config/:name", (_req, res) => {
+  router.put("/channels/config/:name", (req, res) => {
+    const name = String(req.params.name ?? "");
+    const target = (channelState.channels as Record<string, unknown>)[name];
+    if (!target || typeof target !== "object") {
+      return res.status(404).json({ detail: "Unknown channel" });
+    }
+    const config = (req.body?.config ?? {}) as Record<string, unknown>;
+    if (typeof config.enabled === "boolean") {
+      (target as Record<string, unknown>).enabled = config.enabled;
+      persistChannelSettings();
+    }
     res.json({
-      channel: {
-        display_name: "Channel",
-        available: true,
-        loaded: true,
-        install_hint: "",
-        error: "",
-        supports_test: true,
-        sdk_available: true,
-        fields: [],
-        values: {},
-        secrets: {},
-      },
-      applied: "refreshed",
-    });
-  });
-
-  router.post("/channels/:name/test", (_req, res) => {
-    res.json({
-      ok: true,
-      code: "ok",
-      detail: "Channel configuration verified",
-      sdk_available: true,
-      tested_saved_config: true,
+      channel: channelConfigEntry(name, target as Record<string, unknown>),
+      applied: "stored",
     });
   });
 

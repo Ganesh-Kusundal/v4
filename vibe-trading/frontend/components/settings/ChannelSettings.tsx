@@ -3,9 +3,7 @@ import {
   ChevronRight,
   Loader2,
   MessageSquareMore,
-  Play,
   RefreshCw,
-  Square,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -17,9 +15,10 @@ import {
 } from "@/lib/api";
 
 /**
- * IM channel card: runtime status table with Start/Stop/Refresh, and one
- * expandable configuration panel per channel (credentials, connection test,
- * non-destructive enable toggle) backed by GET /channels/config.
+ * IM channel card: persisted configuration status with Refresh, and one
+ * expandable configuration panel per channel backed by GET /channels/config.
+ * No delivery adapter is implemented, so there is no start/stop or runtime
+ * control surface — status always reports nothing running or configured.
  */
 export function ChannelSettings() {
   const { t } = useTranslation();
@@ -29,7 +28,6 @@ export function ChannelSettings() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [channelRefreshing, setChannelRefreshing] = useState(false);
-  const [channelAction, setChannelAction] = useState<"start" | "stop" | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -107,19 +105,6 @@ export function ChannelSettings() {
     }
   };
 
-  const setChannelsRunning = async (action: "start" | "stop") => {
-    setChannelAction(action);
-    try {
-      const updated = action === "start" ? await api.startChannels() : await api.stopChannels();
-      setChannelStatus(updated);
-      toast.success(action === "start" ? t("settings.channels.started") : t("settings.channels.stoppedToast"));
-    } catch (error) {
-      toast.error(`${action === "start" ? t("settings.channels.startFailed") : t("settings.channels.stopFailed")}: ${error instanceof Error ? error.message : t("settings.unknownError", { defaultValue: "Unknown error" })}`);
-    } finally {
-      setChannelAction(null);
-    }
-  };
-
   const rows = useMemo(() => {
     const statusChannels = channelStatus?.channels ?? {};
     const configChannels = channelsConfig?.channels ?? {};
@@ -138,7 +123,7 @@ export function ChannelSettings() {
   const channelEnabledCount = statusChannels.filter((item) => item.enabled).length;
   const channelLoadedCount = statusChannels.filter((item) => item.loaded).length;
   const channelUnavailableCount = statusChannels.filter((item) => item.available === false).length;
-  const channelBusy = channelRefreshing || channelAction !== null;
+  const channelBusy = channelRefreshing;
   const writable = channelsConfig?.writable ?? false;
 
   const toggleExpanded = (name: string) => {
@@ -164,6 +149,9 @@ export function ChannelSettings() {
             ) : null}
           </div>
           <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.channels.description")}</p>
+          <p className="max-w-3xl text-xs text-muted-foreground">
+            {t("settings.channels.config.sdkMissingNoHint")}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -174,24 +162,6 @@ export function ChannelSettings() {
           >
             {channelRefreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
             {t("settings.channels.refresh")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void setChannelsRunning("start")}
-            disabled={channelBusy || !channelStatus}
-            className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {channelAction === "start" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            {t("settings.channels.start")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void setChannelsRunning("stop")}
-            disabled={channelBusy || !channelStatus}
-            className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {channelAction === "stop" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-4 w-4" />}
-            {t("settings.channels.stop")}
           </button>
         </div>
       </div>

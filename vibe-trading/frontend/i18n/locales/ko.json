@@ -601,6 +601,7 @@
         "appliedReset": "설정을 저장하고 채널 연결을 다시 시작했습니다.",
         "appliedOnStart": "설정을 저장했습니다. 채널을 시작하면 적용됩니다.",
         "appliedReconnect": "설정을 저장하고 이 채널을 다시 연결했습니다.",
+        "appliedStored": "설정이 저장되었습니다. 전송 어댑터가 구현되지 않아 아무것도 전송되거나 수신되지 않습니다.",
         "saveFailed": "채널 설정 저장 실패: {{message}}",
         "test": "연결 테스트",
         "testing": "테스트 중…",

@@ -7,10 +7,7 @@ const apiMock = vi.hoisted(() => ({
   getChannelStatus: vi.fn(),
   getChannelsConfig: vi.fn(),
   listLLMModels: vi.fn(),
-  startChannels: vi.fn(),
-  stopChannels: vi.fn(),
   putChannelConfig: vi.fn(),
-  testChannel: vi.fn(),
   updateLLMSettings: vi.fn(),
   updateDataSourceSettings: vi.fn(),
   listCustomProviders: vi.fn().mockResolvedValue({status: "ok", providers: []}),
@@ -139,8 +136,6 @@ describe("Settings IM channels panel", () => {
       source: "default",
       warning_code: "api_key_required",
     });
-    apiMock.startChannels.mockResolvedValue(channelStatus({ running: true }));
-    apiMock.stopChannels.mockResolvedValue(channelStatus());
   });
 
   afterEach(() => {
@@ -160,17 +155,6 @@ describe("Settings IM channels panel", () => {
     await waitFor(() => expect(apiMock.getChannelStatus).toHaveBeenCalledTimes(2));
   });
 
-  it("starts channels from the settings control surface", async () => {
-    render(<Settings />);
-    // Start stays disabled until the runtime status lands, so wait for the row
-    // the status request renders before clicking.
-    await screen.findByText("websocket");
-
-    fireEvent.click(screen.getByRole("button", { name: "Start channels" }));
-
-    await waitFor(() => expect(apiMock.startChannels).toHaveBeenCalledTimes(1));
-  });
-
   it("still renders LLM and data source settings when channel status fails", async () => {
     apiMock.getChannelStatus.mockRejectedValue(
       new Error('Expected JSON from /channels/status, got text/html: <!doctype html>'),
@@ -182,7 +166,8 @@ describe("Settings IM channels panel", () => {
     expect(screen.getByText("Data Source Settings")).toBeInTheDocument();
     expect(screen.getByText("IM Channels")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start channels" })).toBeDisabled();
+    // No delivery adapter exists, so there is no start/stop control.
+    expect(screen.queryByRole("button", { name: "Start channels" })).not.toBeInTheDocument();
   });
 
   it("renders SDK-managed provider authentication without editable transport fields", async () => {

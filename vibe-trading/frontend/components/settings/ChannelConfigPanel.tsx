@@ -1,15 +1,12 @@
 import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
-  CheckCircle2,
   ChevronRight,
   ExternalLink,
   KeyRound,
   Loader2,
-  PlugZap,
   Save,
   ShieldAlert,
   X,
-  XCircle,
 } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -21,8 +18,6 @@ import {
   type ChannelFieldHint,
   type ChannelPutBody,
   type ChannelPutResult,
-  type ChannelTestBody,
-  type ChannelTestResult,
 } from "@/lib/api";
 
 const fieldClass =
@@ -204,10 +199,8 @@ export function ChannelConfigPanel({
   const [clears, setClears] = useState<Record<string, boolean>>({});
   const [listDrafts, setListDrafts] = useState<Record<string, string>>({});
   const [guideOpen, setGuideOpen] = useState(false);
-  const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toggling, setToggling] = useState(false);
-  const [testResult, setTestResult] = useState<ChannelTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [enableAnyway, setEnableAnyway] = useState(false);
@@ -217,15 +210,13 @@ export function ChannelConfigPanel({
     // A freshly fetched entry re-seeds non-secret fields (typed secret drafts
     // survive a refresh until they are saved or cleared).
     setValues(initialFormValues(entry));
-    setTestResult(null);
     setError(null);
     setErrorDetail(null);
     setEnableAnyway(false);
   }, [entry]);
 
   const enabled = Boolean(entry.values.enabled);
-  const busy = saving || toggling || testing;
-  const formDisabled = !writable || saving || testing;
+  const formDisabled = !writable || saving;
 
   // Literal i18n calls per known backend help_key (typed i18n rejects
   // interpolated keys); the raw config key is the fallback label for any
@@ -337,16 +328,6 @@ export function ChannelConfigPanel({
     [t],
   );
 
-  const testCodeText = useMemo<Record<ChannelTestResult["code"], string>>(
-    () => ({
-      ok: t("settings.channels.config.testCodeOk"),
-      invalid_credentials: t("settings.channels.config.testCodeInvalidCredentials"),
-      network: t("settings.channels.config.testCodeNetwork"),
-      unsupported: t("settings.channels.config.testCodeUnsupported"),
-    }),
-    [t],
-  );
-
   const guide = useMemo(() => {
     const definition = GUIDE_DEFS[name];
     if (!definition) return null;
@@ -419,6 +400,7 @@ export function ChannelConfigPanel({
   };
 
   const applyMessage = (result: ChannelPutResult) => {
+    if (result.applied === "stored") return t("settings.channels.config.appliedStored");
     if (result.applied === "refreshed") return t("settings.channels.config.appliedInPlace");
     if (result.applied === "reset" && result.reset_reason) return t("settings.channels.config.appliedReset");
     if (result.applied === "deferred" || result.applied === "reset") return t("settings.channels.config.appliedOnStart");
@@ -459,33 +441,6 @@ export function ChannelConfigPanel({
       toast.error(message);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const runTest = async () => {
-    if (!entry.supports_test) return;
-    setTesting(true);
-    setError(null);
-    setErrorDetail(null);
-    setTestResult(null);
-    try {
-      // Pristine forms exercise the saved config (empty body); a dirty form
-      // tests exactly what is on screen, including a typed-but-unsaved secret.
-      const body: ChannelTestBody = { config: buildPatch() };
-      for (const field of entry.fields) {
-        if (field.secret && clears[field.key]) body[`clear_${field.key}`] = true;
-      }
-      const result = await api.testChannel(name, isDirty ? body : undefined);
-      setTestResult(result);
-      if (result.ok) toast.success(t("settings.channels.config.testOk"));
-      else toast.error(testCodeText[result.code]);
-    } catch (testError) {
-      const failure = describeApiFailure(testError);
-      showError(t("settings.channels.config.testFailed", {
-        message: failure.message || t("settings.unknownError"),
-      }));
-    } finally {
-      setTesting(false);
     }
   };
 
@@ -778,15 +733,6 @@ export function ChannelConfigPanel({
 
         <div className="flex flex-wrap items-center gap-3">
           <button
-            type="button"
-            onClick={() => void runTest()}
-            disabled={!entry.supports_test || busy}
-            className="inline-flex items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
-            {testing ? t("settings.channels.config.testing") : t("settings.channels.config.test")}
-          </button>
-          <button
             type="submit"
             disabled={formDisabled || !isDirty}
             className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
@@ -794,35 +740,8 @@ export function ChannelConfigPanel({
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             {saving ? t("settings.saving") : t("settings.channels.config.save")}
           </button>
-          <span className={hintClass}>{t("settings.channels.config.hotApply")}</span>
         </div>
       </form>
-
-      {testResult ? (
-        <div
-          role="status"
-          className={`rounded-md border px-3 py-2 text-sm ${
-            testResult.ok
-              ? "border-success/30 bg-success/5 text-success"
-              : "border-warning/40 bg-warning/10 text-warning-foreground"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {testResult.ok
-              ? <CheckCircle2 className="h-4 w-4 shrink-0" />
-              : <XCircle className="h-4 w-4 shrink-0" />}
-            <span className="font-medium">{testCodeText[testResult.code]}</span>
-          </div>
-          {testResult.detail ? (
-            <div className="mt-1 text-xs">{testResult.detail}</div>
-          ) : null}
-          <div className="mt-1 text-xs">
-            {testResult.tested_saved_config
-              ? t("settings.channels.config.testedSavedConfig")
-              : t("settings.channels.config.testedDraftConfig")}
-          </div>
-        </div>
-      ) : null}
 
       {guide ? (
         <div className="rounded-md border">

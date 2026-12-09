@@ -607,6 +607,7 @@
         "appliedReset": "Settings saved. Channel connections were restarted.",
         "appliedOnStart": "Settings saved. Changes will apply when channels start.",
         "appliedReconnect": "Settings saved. This channel was reconnected.",
+        "appliedStored": "Configuration saved. No delivery adapter is implemented, so nothing is sent or received.",
         "saveFailed": "Failed to save the channel configuration: {{message}}",
         "test": "Test connection",
         "testing": "Testing…",

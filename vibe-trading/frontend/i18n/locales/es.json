@@ -607,6 +607,7 @@
         "appliedReset": "Ajustes guardados. Se reiniciaron las conexiones de los canales.",
         "appliedOnStart": "Ajustes guardados. Los cambios se aplicarán al iniciar los canales.",
         "appliedReconnect": "Ajustes guardados. Se reconectó este canal.",
+        "appliedStored": "Configuración guardada. No hay ningún adaptador de entrega implementado, por lo que no se envía ni se recibe nada.",
         "saveFailed": "No se pudo guardar la configuración del canal: {{message}}",
         "test": "Probar conexión",
         "testing": "Probando…",

@@ -607,6 +607,7 @@
         "appliedReset": "Pengaturan disimpan. Koneksi kanal telah dimulai ulang.",
         "appliedOnStart": "Pengaturan disimpan. Perubahan akan diterapkan saat kanal dimulai.",
         "appliedReconnect": "Pengaturan disimpan. Kanal ini telah tersambung kembali.",
+        "appliedStored": "Konfigurasi disimpan. Tidak ada adaptor pengiriman yang diimplementasikan, jadi tidak ada yang dikirim atau diterima.",
         "saveFailed": "Gagal menyimpan konfigurasi channel: {{message}}",
         "test": "Uji koneksi",
         "testing": "Menguji…",

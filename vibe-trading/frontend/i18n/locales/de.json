@@ -607,6 +607,7 @@
         "appliedReset": "Einstellungen gespeichert. Die Kanalverbindungen wurden neu gestartet.",
         "appliedOnStart": "Einstellungen gespeichert. Die Änderungen werden beim Start der Kanäle angewendet.",
         "appliedReconnect": "Einstellungen gespeichert. Dieser Kanal wurde erneut verbunden.",
+        "appliedStored": "Konfiguration gespeichert. Es ist kein Zustelladapter implementiert, daher wird nichts gesendet oder empfangen.",
         "saveFailed": "Kanal-Konfiguration konnte nicht gespeichert werden: {{message}}",
         "test": "Verbindung testen",
         "testing": "Wird getestet…",

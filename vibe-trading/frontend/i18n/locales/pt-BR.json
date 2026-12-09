@@ -607,6 +607,7 @@
         "appliedReset": "Configurações salvas. As conexões dos canais foram reiniciadas.",
         "appliedOnStart": "Configurações salvas. As alterações serão aplicadas quando os canais iniciarem.",
         "appliedReconnect": "Configurações salvas. Este canal foi reconectado.",
+        "appliedStored": "Configuração salva. Nenhum adaptador de entrega está implementado, então nada é enviado ou recebido.",
         "saveFailed": "Falha ao salvar a configuração do canal: {{message}}",
         "test": "Testar conexão",
         "testing": "Testando…",

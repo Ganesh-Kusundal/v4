@@ -912,24 +912,14 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   getChannelStatus: () => request<ChannelRuntimeStatus>("/channels/status"),
-  startChannels: () => request<ChannelRuntimeActionResponse>("/channels/start", { method: "POST" }),
-  stopChannels: () => request<ChannelRuntimeActionResponse>("/channels/stop", { method: "POST" }),
-  runChannelPairingCommand: (body: ChannelPairingCommandRequest) =>
-    request<ChannelPairingCommandResponse>("/channels/pairing/command", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   // Web-based IM channel configuration; non-2xx (400/422) throws ApiError.
+  // Config only — no delivery adapter is implemented, so there are no
+  // start/stop/pairing/test endpoints.
   getChannelsConfig: () => request<ChannelsConfigResponse>("/channels/config"),
   putChannelConfig: (name: string, body: ChannelPutBody) =>
     request<ChannelPutResult>(`/channels/config/${encodeURIComponent(name)}`, {
       method: "PUT",
       body: JSON.stringify(body),
-    }),
-  testChannel: (name: string, body?: ChannelTestBody) =>
-    request<ChannelTestResult>(`/channels/${encodeURIComponent(name)}/test`, {
-      method: "POST",
-      body: JSON.stringify(body ?? {}),
     }),
   // Alpha Zoo API
   getAlphaReadiness: () => request<AlphaReadiness>("/alpha/readiness", {}, METADATA_TIMEOUT_MS),
@@ -1377,20 +1367,6 @@ export interface ChannelRuntimeStatus {
   channels: Record<string, ChannelAdapterStatus>;
 }
 
-export interface ChannelRuntimeActionResponse extends ChannelRuntimeStatus {
-  status: string;
-}
-
-export interface ChannelPairingCommandRequest {
-  channel: string;
-  command: string;
-}
-
-export interface ChannelPairingCommandResponse {
-  channel: string;
-  reply: string;
-}
-
 export interface ChannelFieldHint {
   key: string;
   type: "text" | "password" | "bool" | "list";
@@ -1440,22 +1416,8 @@ export type ChannelPutBody = {
 
 export interface ChannelPutResult {
   channel: ChannelConfigEntry;
-  applied: "refreshed" | "hot_swapped" | "reset" | "deferred";
+  applied: "refreshed" | "hot_swapped" | "reset" | "deferred" | "stored";
   reset_reason?: string;
-}
-
-export type ChannelTestBody = {
-  config?: Record<string, unknown>;
-} & {
-  [clearFlag: `clear_${string}`]: boolean | undefined;
-};
-
-export interface ChannelTestResult {
-  ok: boolean;
-  code: "ok" | "invalid_credentials" | "network" | "unsupported";
-  detail?: string;
-  sdk_available: boolean;
-  tested_saved_config: boolean;
 }
 
 // --- Types matching backend API contracts ---

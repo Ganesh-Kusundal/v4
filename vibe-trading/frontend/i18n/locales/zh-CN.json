@@ -601,6 +601,7 @@
         "appliedReset": "设置已保存，渠道连接已重启。",
         "appliedOnStart": "设置已保存，将在渠道启动时生效。",
         "appliedReconnect": "设置已保存，此渠道已重新连接。",
+        "appliedStored": "配置已保存。尚未实现投递适配器，因此不会发送或接收任何内容。",
         "saveFailed": "保存渠道配置失败：{{message}}",
         "test": "测试连接",
         "testing": "测试中…",
