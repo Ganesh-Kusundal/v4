@@ -147,6 +147,9 @@ class BaseBroker:
         self._transport = transport
         self._registry = registry or InstrumentRegistry()
         self._loaded_instruments: list[Instrument] = []
+        self._universe_cache_key: tuple[int, int, int, int] | None = None
+        self._universe_cache: list[Instrument] = []
+        self._universe_search_index: list[tuple[str, Instrument]] = []
         self._connected = False
         self._allow_order_operations = allow_order_operations
         self._capabilities = capabilities
@@ -713,9 +716,20 @@ class BaseBroker:
 
     def search(self, query: str) -> list[Instrument]:
         q = query.strip().upper()
-        return [i for i in self._universe() if q in i.symbol.upper()]
+        if not q:
+            return []
+        self._universe()
+        return [inst for sym_upper, inst in self._universe_search_index if q in sym_upper]
 
     def _universe(self) -> list[Instrument]:
+        cache_key = (
+            id(self._loaded_instruments),
+            len(self._loaded_instruments),
+            len(self._fallback_equities),
+            len(self._fallback_index_keys),
+        )
+        if self._universe_cache_key == cache_key:
+            return self._universe_cache
         fallback: list[Instrument] = [
             Equity.of("NSE", s) for s in self._fallback_equities
         ]
@@ -726,7 +740,11 @@ class BaseBroker:
         by_id.update(
             {str(item.instrument_id): item for item in self._loaded_instruments}
         )
-        return list(by_id.values())
+        universe = list(by_id.values())
+        self._universe_search_index = [(inst.symbol.upper(), inst) for inst in universe]
+        self._universe_cache = universe
+        self._universe_cache_key = cache_key
+        return universe
 
     # ------------------------------------------------------------------
     # market data — capability-gated batch / chain helpers

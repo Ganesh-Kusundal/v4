@@ -14,6 +14,8 @@ import glob
 import os
 import re
 import threading
+import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -284,6 +286,9 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
             "detail": str(exc),
         }
 
+    if getattr(report, "written", 0) > 0:
+        _invalidate_lake_cache()
+
     return {
         "ok": True,
         "dry_run": False,
@@ -342,6 +347,45 @@ def _gap_sync_worker(args: dict[str, Any]) -> None:
             )
 
 
+_LAKE_CACHE_TTL_S = 300.0
+_lake_result_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_lake_cache_lock = threading.Lock()
+_lake_flight_locks: dict[tuple[Any, ...], threading.Lock] = {}
+
+
+def _invalidate_lake_cache() -> None:
+    with _lake_cache_lock:
+        _lake_result_cache.clear()
+
+
+def _cached_lake_call(
+    key: tuple[Any, ...],
+    fn: Callable[[], dict[str, Any]],
+    ttl_seconds: float = _LAKE_CACHE_TTL_S,
+) -> dict[str, Any]:
+    now = time.monotonic()
+    with _lake_cache_lock:
+        cached = _lake_result_cache.get(key)
+        if cached is not None and now < cached[0]:
+            return dict(cached[1])
+        flight_lock = _lake_flight_locks.get(key)
+        if flight_lock is None:
+            flight_lock = threading.Lock()
+            _lake_flight_locks[key] = flight_lock
+
+    with flight_lock:
+        now = time.monotonic()
+        with _lake_cache_lock:
+            cached = _lake_result_cache.get(key)
+            if cached is not None and now < cached[0]:
+                return dict(cached[1])
+        result = fn()
+        if isinstance(result, dict) and result.get("ok") is True:
+            with _lake_cache_lock:
+                _lake_result_cache[key] = (time.monotonic() + ttl_seconds, result)
+        return dict(result) if isinstance(result, dict) else result
+
+
 def _make_query_service():
     from duck_analytics import AnalyticsConfig, DuckDBCatalog
     from duck_analytics.query import QueryService
@@ -349,6 +393,7 @@ def _make_query_service():
     cfg = AnalyticsConfig(base_path=_ohlcv_base_path())
     cat = DuckDBCatalog(cfg)
     cat.connection.execute("SET enable_progress_bar = false;")
+    cat.connection.execute("SET threads TO 4;")
     return cat, QueryService(cat, cfg)
 
 
@@ -409,12 +454,13 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
     con = duckdb.connect()
     try:
         con.execute("SET enable_progress_bar = false;")
+        con.execute("SET threads TO 4;")
         sql = f"""
         WITH daily AS (
             SELECT
                 symbol,
                 timestamp::DATE AS dt,
-                last(close ORDER BY timestamp) AS close
+                arg_max(close, timestamp) AS close
             FROM read_parquet(?, hive_partitioning=true)
             GROUP BY symbol, dt
         ),
@@ -672,15 +718,16 @@ def _run_intraday_screener(
     con = duckdb.connect()
     try:
         con.execute("SET enable_progress_bar = false;")
+        con.execute("SET threads TO 4;")
         sql = f"""
         WITH daily AS (
             SELECT
                 symbol,
                 timestamp::DATE AS dt,
-                first(open ORDER BY timestamp) AS open,
+                arg_min(open, timestamp) AS open,
                 max(high) AS high,
                 min(low) AS low,
-                last(close ORDER BY timestamp) AS close,
+                arg_max(close, timestamp) AS close,
                 sum(volume) AS volume
             FROM read_parquet(?, hive_partitioning=true)
             GROUP BY symbol, dt
@@ -957,6 +1004,7 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     con = duckdb.connect()
     try:
         con.execute("SET enable_progress_bar = false;")
+        con.execute("SET threads TO 4;")
         if not (as_of_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date)):
             day_filter = (
                 "dt = (SELECT dt FROM (SELECT dt, count(*) AS cnt FROM scan_agg "
@@ -1169,6 +1217,7 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     con = duckdb.connect()
     try:
         con.execute("SET enable_progress_bar = false;")
+        con.execute("SET threads TO 4;")
         sql = f"""
         {ctes},
         eval_days AS (
@@ -1503,6 +1552,7 @@ def _run_candles(symbol_raw: str, days_arg: Any, interval_raw: str) -> dict[str,
         con = duckdb.connect()
         try:
             con.execute("SET enable_progress_bar = false;")
+            con.execute("SET threads TO 4;")
             sql = f"""
             SELECT time, open, high, low, close, volume
             FROM (
@@ -1567,6 +1617,63 @@ def _run_candles(symbol_raw: str, days_arg: Any, interval_raw: str) -> dict[str,
             con.close()
 
     days = max(5, min(500, int(days_arg or 126)))
+    months_back = max(2, min(36, int((days * 1.6) / 28) + 2))
+    recent_files, _ = _recent_parquet_files(months_back=months_back, symbols=[sym])
+    if recent_files:
+        con = duckdb.connect()
+        try:
+            con.execute("SET enable_progress_bar = false;")
+            con.execute("SET threads TO 4;")
+            sql = f"""
+            SELECT time, open, high, low, close, volume
+            FROM (
+                SELECT
+                    timestamp::DATE::VARCHAR AS time,
+                    round(arg_min(open, timestamp), 4) AS open,
+                    round(max(high), 4) AS high,
+                    round(min(low), 4) AS low,
+                    round(arg_max(close, timestamp), 4) AS close,
+                    round(sum(volume), 2) AS volume,
+                    timestamp::DATE AS dt
+                FROM read_parquet(?, hive_partitioning=true)
+                WHERE symbol = '{sym}'
+                GROUP BY dt
+                ORDER BY dt DESC
+                LIMIT {days}
+            )
+            ORDER BY dt ASC
+            """
+            cur = con.execute(sql, [recent_files])
+            bars = [
+                {
+                    "time": str(row[0]),
+                    "open": float(row[1]),
+                    "high": float(row[2]),
+                    "low": float(row[3]),
+                    "close": float(row[4]),
+                    "volume": float(row[5] or 0),
+                }
+                for row in cur.fetchall()
+                if row[1] is not None and row[4] is not None
+            ]
+            if not bars:
+                return {
+                    "ok": True,
+                    "source": "unavailable",
+                    "symbol": sym,
+                    "interval": "1d",
+                    "bars": [],
+                }
+            return {
+                "ok": True,
+                "source": "datalake",
+                "symbol": sym,
+                "interval": "1d",
+                "bars": bars,
+            }
+        finally:
+            con.close()
+
     start_year = max(2020, datetime.now().year - max(1, (days // 220) + 1))
     cat, svc = _make_query_service()
     try:
@@ -1833,7 +1940,11 @@ async def lake_query(body: LakeQueryRequest) -> dict[str, Any]:
 async def lake_breadth(body: LakeBreadthRequest) -> dict[str, Any]:
     dma = max(5, min(200, int(body.dma or 50)))
     days = max(1, min(60, int(body.days or 10)))
-    return await asyncio.to_thread(_run_breadth, dma, days)
+    return await asyncio.to_thread(
+        _cached_lake_call,
+        ("breadth", str(_ohlcv_base_path()), dma, days),
+        lambda: _run_breadth(dma, days),
+    )
 
 
 @router.post("/momentum", dependencies=[Depends(require_auth)])
@@ -1852,11 +1963,13 @@ async def lake_momentum(body: LakeMomentumRequest) -> dict[str, Any]:
 
 @router.post("/intraday-screener", dependencies=[Depends(require_auth)])
 async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> dict[str, Any]:
-    limit = max(5, min(120, int(body.limit or 60)))
+    limit = max(5, min(500, int(body.limit or 60)))
     min_price = max(5.0, float(body.min_price or 20))
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
     return await asyncio.to_thread(
-        _run_intraday_screener, limit, min_price, min_avg_volume
+        _cached_lake_call,
+        ("intraday_screener", str(_ohlcv_base_path()), limit, min_price, min_avg_volume),
+        lambda: _run_intraday_screener(limit, min_price, min_avg_volume),
     )
 
 

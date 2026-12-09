@@ -246,6 +246,9 @@ class InstrumentDirectory:
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         wanted = asset_class.strip().lower() if asset_class else None
+        q_upper = query.strip().upper()
+        if not q_upper:
+            return []
         merged: dict[str, dict[str, Any]] = {}
         for name, runtime in self._runtimes.items():
             for instrument in runtime.search(query):
@@ -254,23 +257,36 @@ class InstrumentDirectory:
                 key = str(instrument.instrument_id)
                 entry = merged.setdefault(
                     key,
-                    {"instrument": instrument, "brokers": set(), "lot_sizes": {}},
+                    {"instrument": instrument, "brokers": set()},
                 )
                 entry["brokers"].add(name)
-                lot_size = runtime.lot_size(instrument.instrument_id)
+
+        def _sort_key(item: tuple[str, dict[str, Any]]) -> tuple[int, int, str, str]:
+            iid_str, entry = item
+            inst: Instrument = entry["instrument"]
+            sym_u = inst.symbol.upper()
+            ac = str(inst.asset_class.value).lower()
+            exact_rank = 0 if sym_u == q_upper else (1 if sym_u.startswith(q_upper) else 2)
+            spot_rank = 0 if ac in {"index", "equity"} else 1
+            return (exact_rank, spot_rank, ac, iid_str)
+
+        top_entries = sorted(merged.items(), key=_sort_key)[:limit]
+        rows: list[dict[str, Any]] = []
+        for _, entry in top_entries:
+            inst = entry["instrument"]
+            broker_names = sorted(entry["brokers"])
+            lot_sizes: dict[str, int | None] = {}
+            for name in broker_names:
+                lot_size = self._runtimes[name].lot_size(inst.instrument_id)
                 if lot_size is not None:
-                    entry["lot_sizes"][name] = lot_size
-        rows = [
-            {
-                **self.instrument_meta(
-                    entry["instrument"], sorted(entry["brokers"]), entry["lot_sizes"]
-                ),
-                "tick_size": self.tick_size(entry["instrument"].instrument_id),
-            }
-            for entry in merged.values()
-        ]
-        rows.sort(key=lambda row: (row["asset_class"], row["instrument_id"]))
-        return rows[:limit]
+                    lot_sizes[name] = lot_size
+            rows.append(
+                {
+                    **self.instrument_meta(inst, broker_names, lot_sizes),
+                    "tick_size": self.tick_size(inst.instrument_id),
+                }
+            )
+        return rows
 
     def expiries(self, underlying: Instrument) -> list[date]:
         key = str(underlying.instrument_id)

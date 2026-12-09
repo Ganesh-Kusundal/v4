@@ -16,14 +16,17 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.routes.lake_query import (
+    _cached_lake_call,
     _make_query_service,
     _normalize_lake_symbol,
     _ohlcv_base_path,
+    _recent_parquet_files,
 )
 
 router = APIRouter(prefix="/api/lake", tags=["lake"])
@@ -49,10 +52,86 @@ class LakeSimulateRequest(BaseModel):
     risk_free_rate_pct: float = 6.5
 
 
+def _load_daily_bars_batch(
+    symbols_raw: list[str], limit_days: int, end_date: str | None
+) -> dict[str, list[dict[str, Any]]]:
+    """Fast partition-pruned daily bar load for multiple symbols in one DuckDB scan."""
+    raw_to_lake: dict[str, str] = {}
+    valid_lake_syms: list[str] = []
+    seen_lake: set[str] = set()
+    ohlcv_base = _ohlcv_base_path()
+    for raw in symbols_raw:
+        lake = _normalize_lake_symbol(raw)
+        if not lake or not re.fullmatch(r"[A-Z0-9.\-&]+", lake):
+            continue
+        if not (ohlcv_base / f"symbol={lake}").is_dir():
+            continue
+        raw_to_lake[raw] = lake
+        if lake not in seen_lake:
+            seen_lake.add(lake)
+            valid_lake_syms.append(lake)
+
+    if not valid_lake_syms:
+        return {raw: [] for raw in symbols_raw}
+
+    months_back = max(3, min(48, int((int(limit_days) * 1.6) / 28) + 2))
+    files, _ = _recent_parquet_files(months_back=months_back, symbols=valid_lake_syms)
+    if not files:
+        return {raw: [] for raw in symbols_raw}
+
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_progress_bar = false;")
+        con.execute("SET threads TO 4;")
+        where_end = f"AND timestamp::DATE <= DATE '{end_date}'" if end_date else ""
+        sql = f"""
+        WITH daily AS (
+            SELECT
+                symbol,
+                timestamp::DATE AS dt,
+                round(first(open ORDER BY timestamp), 4) AS open,
+                round(max(high), 4) AS high,
+                round(min(low), 4) AS low,
+                round(last(close ORDER BY timestamp), 4) AS close,
+                round(sum(volume), 2) AS volume,
+                row_number() OVER (PARTITION BY symbol ORDER BY timestamp::DATE DESC) AS rn_desc
+            FROM read_parquet(?, hive_partitioning=true)
+            WHERE 1=1 {where_end}
+            GROUP BY symbol, dt
+        )
+        SELECT symbol, dt::VARCHAR AS time, open, high, low, close, volume
+        FROM daily
+        WHERE rn_desc <= {int(limit_days)}
+        ORDER BY symbol ASC, dt ASC
+        """
+        cur = con.execute(sql, [files])
+        by_lake: dict[str, list[dict[str, Any]]] = {s: [] for s in valid_lake_syms}
+        for sym, time_str, o, h, l, c, v in cur.fetchall():
+            if o is None or c is None:
+                continue
+            by_lake.setdefault(str(sym), []).append(
+                {
+                    "time": str(time_str),
+                    "open": float(o),
+                    "high": float(h),
+                    "low": float(l),
+                    "close": float(c),
+                    "volume": float(v or 0),
+                }
+            )
+        return {raw: by_lake.get(raw_to_lake.get(raw, ""), []) for raw in symbols_raw}
+    finally:
+        con.close()
+
+
 def _load_daily_bars(
     symbol_raw: str, limit_days: int, end_date: str | None
 ) -> list[dict[str, Any]]:
-    """Daily bars through the guardrailed query door (candles daily path)."""
+    """Daily bars through partition-pruned DuckDB read, falling back to full catalog if older."""
+    if not end_date and int(limit_days) <= 900:
+        fast = _load_daily_bars_batch([symbol_raw], limit_days, None).get(symbol_raw, [])
+        if fast:
+            return fast
     sym = _normalize_lake_symbol(symbol_raw)
     if not sym or not re.fullmatch(r"[A-Z0-9.\-&]+", sym):
         return []
@@ -377,16 +456,19 @@ def _run_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
             unique_codes.append(sym)
     days = max(30, min(730, int(body.days or 180)))
     method = "spearman" if str(body.method or "pearson").lower() == "spearman" else "pearson"
-    series_map: dict[str, list[dict[str, Any]]] = {}
-    for sym in unique_codes:
-        series_map[sym] = _load_daily_bars(sym, max(40, days), None)
+    series_map = _load_daily_bars_batch(unique_codes, max(40, days), None)
     result = compute_correlation(series_map, unique_codes, days, method, bool(body.include_regime))
     return {**result, "via": "core"}
 
 
 @router.post("/correlation", dependencies=[Depends(require_auth)])
 async def lake_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
-    return await asyncio.to_thread(_run_correlation, body)
+    codes_key = tuple(str(c).strip().upper() for c in body.codes if str(c).strip())
+    days = max(30, min(730, int(body.days or 180)))
+    method = "spearman" if str(body.method or "pearson").lower() == "spearman" else "pearson"
+    include_regime = bool(body.include_regime)
+    cache_key = ("correlation", str(_ohlcv_base_path()), codes_key, days, method, include_regime)
+    return await asyncio.to_thread(_cached_lake_call, cache_key, lambda: _run_correlation(body))
 
 
 def simulate_portfolio(

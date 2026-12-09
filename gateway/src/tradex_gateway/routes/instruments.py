@@ -18,8 +18,8 @@ async def search(
     asset_class: str | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    return await request.app.state.run(
-        request.app.state.directory.search,
+    # In-memory directory scan: run directly instead of queuing behind broker HTTP calls.
+    return request.app.state.directory.search(
         q,
         asset_class=asset_class,
         limit=max(1, min(limit, 200)),
@@ -32,7 +32,8 @@ async def resolve(
     q: str,
     asset_class: str | None = None,
 ) -> dict[str, Any]:
-    resolved = await request.app.state.run(request.app.state.directory.resolve, q, asset_class)
+    # In-memory canonical resolve: avoid executor starvation under broker load.
+    resolved = request.app.state.directory.resolve(q, asset_class)
     return {
         **InstrumentDirectory.instrument_meta(
             resolved.instrument, resolved.brokers, resolved.lot_sizes
