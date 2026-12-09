@@ -380,7 +380,7 @@ export async function autoTitleSession(sid: string): Promise<string> {
     } else {
       const ai = getGeminiClient();
       const resp = await ai.models.generateContent({
-        model: llmSettingsState.model_name || "gemini-4-hydrogen",
+        model: llmSettingsState.model_name,
         contents: titlePrompt,
       });
       rawTitle = resp.text ?? "";
@@ -699,9 +699,12 @@ async function runAgentTurn(session: SessionRecord, attemptId: string, userPromp
   try {
     const systemInstruction = buildAgentSystemPrompt();
     const activeProvider = llmSettingsState.provider || "openrouter";
-    let model =
-      llmSettingsState.model_name ||
-      (activeProvider === "openrouter" ? OPENROUTER_DEFAULT_MODEL : "gemini-4-hydrogen");
+    let model = llmSettingsState.model_name || OPENROUTER_DEFAULT_MODEL;
+    if (activeProvider !== "openrouter" && !llmSettingsState.model_name.trim()) {
+      throw new Error(
+        "No Gemini model configured. Set GEMINI_MODEL or pick a real model in Settings > LLM Settings.",
+      );
+    }
 
     let fullText = "";
 
@@ -1097,7 +1100,7 @@ async function executeSwarmRun(run: SwarmRunRecord, title: string) {
         });
       } else {
         const resp = await ai!.models.generateContent({
-          model: llmSettingsState.model_name || "gemini-4-hydrogen",
+          model: llmSettingsState.model_name,
           contents: swarmPrompt,
         });
         task.output = (resp.text ?? "").trim();

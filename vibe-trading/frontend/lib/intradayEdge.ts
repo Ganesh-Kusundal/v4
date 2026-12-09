@@ -285,6 +285,8 @@ export interface IntradayComputedPayload {
 export interface IntradayWorkspacePayload {
   state: IntradayEdgeState;
   computed: IntradayComputedPayload;
+  /** True only for payloads produced from the canned demo scenario. */
+  demo?: boolean;
 }
 
 export interface MacroVolatilityInstrumentSummary {
@@ -434,6 +436,8 @@ export interface IndianScreenerResponse {
   as_of: string;
   market: "IN";
   currency: "INR";
+  universeCount?: number;
+  evaluatedSymbols?: number;
   benchmarks: {
     // Null means no session-correct baseline; render "—", never "+0.00%".
     nifty50: { symbol: string; name: string; last: number; changePct: number | null };

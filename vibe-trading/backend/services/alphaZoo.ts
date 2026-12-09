@@ -1,5 +1,3 @@
-import crypto from "node:crypto";
-import type { Response } from "express";
 
 export interface AlphaRecord {
   id: string;
@@ -200,216 +198,27 @@ export const ALPHA_CATALOG: AlphaRecord[] = [
   },
 ];
 
-interface AlphaJob<T> {
-  job_id: string;
-  kind: "bench" | "compare";
-  status: "queued" | "running" | "done" | "error";
-  progress: { n_done: number; n_total: number; current_alpha_id?: string; stage?: "loading_data" | "preparing_returns" | "computing" };
-  result: T | null;
-  error: string | null;
-  listeners: Set<Response>;
-}
-
-const benchJobs = new Map<string, AlphaJob<Record<string, unknown>>>();
-const compareJobs = new Map<string, AlphaJob<Record<string, unknown>>>();
-
-function sendSse(res: Response, event: string, data: unknown) {
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-}
-
-function deterministicJitter(key: string): number {
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
-  return (((h >>> 0) % 1000) / 1000 - 0.5) * 0.018;
-}
-
+/**
+ * Readiness is derived from lake coverage, never asserted: the lake in
+ * this build is NSE-equity-only and no alpha universe (us_sp500, csi300,
+ * hk_hsi, crypto_top20) is backed by it yet, so every universe reports
+ * not-ready until real IC computation lands (Part D) with a coverage query.
+ */
 export function getAlphaReadiness() {
   const zooCounts: Record<string, number> = {};
+  const universes = new Set<string>();
   for (const a of ALPHA_CATALOG) {
     zooCounts[a.zoo] = (zooCounts[a.zoo] ?? 0) + 1;
+    for (const u of a.universe) universes.add(u);
   }
   return {
-    universes: {
-      us_sp500: { ready: true, reason: "public_data" as const },
-      crypto_top20: { ready: true, reason: "public_data" as const },
-      hk_hsi: { ready: true, reason: "public_data" as const },
-      csi300: { ready: true, reason: "public_data" as const },
-    },
+    universes: Object.fromEntries(
+      [...universes].sort().map((u) => [u, { ready: false, reason: "no_lake_coverage" as const }]),
+    ),
     zoo_counts: zooCounts,
   };
 }
 
-export function startAlphaBenchJob(body: { zoo?: string; universe?: string; period?: string; top?: number; alpha_id?: string }) {
-  const jobId = `bench_${crypto.randomBytes(6).toString("hex")}`;
-  const filtered = ALPHA_CATALOG.filter((a) => {
-    if (body.alpha_id) return a.id === body.alpha_id;
-    if (body.zoo && body.zoo !== "all" && a.zoo !== body.zoo) return false;
-    return true;
-  });
-  const targets = filtered.length > 0 ? filtered : ALPHA_CATALOG;
-
-  const job: AlphaJob<Record<string, unknown>> = {
-    job_id: jobId,
-    kind: "bench",
-    status: "running",
-    progress: { n_done: 0, n_total: targets.length, stage: "loading_data" },
-    result: null,
-    error: null,
-    listeners: new Set(),
-  };
-  benchJobs.set(jobId, job);
-
-  let idx = 0;
-  const rows: Array<{ id: string; ic_mean: number; ir: number; theme: string[]; formula_latex: string; category: "alive" | "reversed" | "dead"; source: string }> = [];
-  const timer = setInterval(() => {
-    if (idx < targets.length) {
-      const a = targets[idx];
-      const jitter = deterministicJitter(`${a.id}_${body.universe}_${body.period}`);
-      const ic = Number((a.base_ic + jitter).toFixed(4));
-      const ir = Number((a.base_ir + jitter * 14).toFixed(3));
-      const category: "alive" | "reversed" | "dead" = ir >= 0.45 ? "alive" : ir <= -0.35 ? "reversed" : "dead";
-      rows.push({ id: a.id, ic_mean: ic, ir, theme: a.theme, formula_latex: a.formula_latex, category, source: "catalog_base" });
-      idx++;
-      job.progress = { n_done: idx, n_total: targets.length, current_alpha_id: a.id, stage: "computing" };
-      for (const res of job.listeners) sendSse(res, "progress", job.progress);
-    } else {
-      clearInterval(timer);
-      const sorted = [...rows].sort((a, b) => b.ir - a.ir);
-      const byTheme: Record<string, { alive: number; reversed: number; dead: number }> = {};
-      for (const r of rows) {
-        for (const th of r.theme) {
-          if (!byTheme[th]) byTheme[th] = { alive: 0, reversed: 0, dead: 0 };
-          byTheme[th][r.category]++;
-        }
-      }
-      job.result = {
-        n_alphas_tested: rows.length,
-        meta: { fetched_instruments: 0, requested_instruments: 0, missing_instruments: [], survivorship_bias: false, degraded: true },
-        source: "catalog_base",
-        alive: rows.filter((r) => r.category === "alive").length,
-        reversed: rows.filter((r) => r.category === "reversed").length,
-        dead: rows.filter((r) => r.category === "dead").length,
-        skipped: 0,
-        top5_by_ir: sorted.slice(0, body.top ?? 5),
-        dead_examples: rows.filter((r) => r.category === "dead").slice(0, 3),
-        by_theme: byTheme,
-      };
-      job.status = "done";
-      for (const res of job.listeners) {
-        sendSse(res, "result", job.result);
-        sendSse(res, "done", { status: "done" });
-        res.end();
-      }
-      job.listeners.clear();
-    }
-  }, 110);
-
-  return jobId;
-}
-
-export function startAlphaCompareJob(body: { alpha_ids: string[]; universe: string; period: string; sort?: string }) {
-  const jobId = `cmp_${crypto.randomBytes(6).toString("hex")}`;
-  const sortKey = body.sort || "ir";
-  const ids = body.alpha_ids?.length ? body.alpha_ids : ALPHA_CATALOG.slice(0, 4).map((a) => a.id);
-  const targets = ids.map((id) => ALPHA_CATALOG.find((a) => a.id === id)).filter((x): x is AlphaRecord => Boolean(x));
-
-  const job: AlphaJob<Record<string, unknown>> = {
-    job_id: jobId,
-    kind: "compare",
-    status: "running",
-    progress: { n_done: 0, n_total: targets.length, stage: "preparing_returns" },
-    result: null,
-    error: null,
-    listeners: new Set(),
-  };
-  compareJobs.set(jobId, job);
-
-  let idx = 0;
-  const rawRows: Array<{ id: string; zoo: string; ic_mean: number; ic_std: number; ir: number; ic_positive_ratio: number; ic_count: number; source: string }> = [];
-  const timer = setInterval(() => {
-    if (idx < targets.length) {
-      const a = targets[idx];
-      const jitter = deterministicJitter(`${a.id}_${body.universe}_${body.period}`);
-      const ic = Number((a.base_ic + jitter).toFixed(4));
-      const ir = Number((a.base_ir + jitter * 14).toFixed(3));
-      const std = Math.abs(ir) > 0.05 ? Number(Math.abs(ic / ir).toFixed(4)) : 0.065;
-      rawRows.push({
-        id: a.id,
-        zoo: a.zoo,
-        ic_mean: ic,
-        ic_std: std,
-        ir,
-        ic_positive_ratio: Number(Math.max(0.25, Math.min(0.85, 0.5 + ir * 0.22)).toFixed(3)),
-        ic_count: 180,
-        source: "catalog_base",
-      });
-      idx++;
-      job.progress = { n_done: idx, n_total: targets.length, current_alpha_id: a.id, stage: "computing" };
-      for (const res of job.listeners) sendSse(res, "progress", job.progress);
-    } else {
-      clearInterval(timer);
-      const getVal = (row: (typeof rawRows)[number]) => Number((row as Record<string, unknown>)[sortKey] ?? row.ir);
-      rawRows.sort((a, b) => getVal(b) - getVal(a));
-      const best = rawRows[0] ? getVal(rawRows[0]) : 0;
-      const ranking = rawRows.map((r, i) => ({
-        rank: i + 1,
-        ...r,
-        [`delta_${sortKey}_vs_best`]: Number((getVal(r) - best).toFixed(4)),
-      }));
-      job.result = {
-        meta: { fetched_instruments: 0, requested_instruments: 0, missing_instruments: [], survivorship_bias: false, degraded: true },
-        source: "catalog_base",
-        universe: body.universe,
-        period: body.period,
-        sort: sortKey,
-        n_compared: ranking.length,
-        n_skipped: 0,
-        winner: ranking[0]?.id ?? "",
-        ranking,
-        skipped: [],
-      };
-      job.status = "done";
-      for (const res of job.listeners) {
-        sendSse(res, "result", job.result);
-        sendSse(res, "done", { status: "done" });
-        res.end();
-      }
-      job.listeners.clear();
-    }
-  }, 120);
-
-  return jobId;
-}
-
-export function getAlphaJob(kind: "bench" | "compare", jobId: string) {
-  const job = kind === "bench" ? benchJobs.get(jobId) : compareJobs.get(jobId);
-  if (!job) return null;
-  return {
-    job_id: job.job_id,
-    status: job.status,
-    progress: job.progress,
-    result: job.result,
-    error: job.error,
-  };
-}
-
-export function attachAlphaStream(kind: "bench" | "compare", jobId: string, res: Response) {
-  const job = kind === "bench" ? benchJobs.get(jobId) : compareJobs.get(jobId);
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-cache");
-  res.setHeader("Connection", "keep-alive");
-  if (!job) {
-    sendSse(res, "error", { message: "Job not found" });
-    res.end();
-    return;
-  }
-  sendSse(res, "progress", job.progress);
-  if (job.status === "done") {
-    if (job.result) sendSse(res, "result", job.result);
-    sendSse(res, "done", { status: "done" });
-    res.end();
-    return;
-  }
-  job.listeners.add(res);
-  res.on("close", () => job.listeners.delete(res));
-}
+// No bench/compare execution: the previous implementation returned catalog
+// constants plus deterministic jitter as measured IC/IR. Real computation
+// over lake bars is Part D of the design-correction plan.

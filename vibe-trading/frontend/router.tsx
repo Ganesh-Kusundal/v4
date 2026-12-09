@@ -95,9 +95,6 @@ const Reports = lazyWithRetry(() =>
 const ResearchArtifacts = lazyWithRetry(() =>
   import("@/pages/ResearchArtifacts").then((m) => ({ default: m.ResearchArtifacts })),
 );
-const ResearchLab = lazyWithRetry(() =>
-  import("@/pages/ResearchLab").then((m) => ({ default: m.ResearchLab })),
-);
 const PaperTrading = lazyWithRetry(() =>
   import("@/pages/PaperTrading").then((m) => ({ default: m.PaperTrading })),
 );
@@ -168,7 +165,6 @@ export const router = createBrowserRouter([
           { path: "/scheduled", element: wrap(Scheduled) },
           { path: "/reports", element: wrap(Reports) },
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
-          { path: "/research-lab", element: wrap(ResearchLab) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/paper-trading", element: wrap(PaperTrading) },

@@ -158,18 +158,32 @@ test("gateway failure falls back without surfacing an error and never calls Yaho
   });
 });
 
-test("a blocked Yahoo feed is reported as Yahoo, not as a broker failure", async () => {
-  // The live shape from the 2026-12-03 check: Yahoo 429s this machine, every
-  // `YH:` surface answers `no_healthy_broker` / "all news brokers failed", and a
-  // reader who pinned Yahoo is sent looking for a broker outage. The caller gets
-  // the source that failed instead.
+test("topic sentiment falls back to RSS when Yahoo refuses, and reports Yahoo unavailable if RSS also fails", async () => {
+  // 1) Yahoo fails (429 / 503) while RSS feeds respond: live RSS headlines keep Market Sentiment alive.
   const stub = stubRouter(
     () => null,
     { error: { code: "no_healthy_broker", message: "all news brokers failed", retryable: true, retry_after: 63 } },
   );
-  const got = await getMarketSentiment({ topic: "india", forceRefresh: true });
+  const withRss = await getMarketSentiment({ topic: "india", forceRefresh: true });
+  assert.equal(stub.news().length, 1, "gateway Yahoo request still tried first");
+  assert.ok(withRss.headlines.length > 0, "RSS fallback supplies live headlines when Yahoo fails");
+  assert.match(withRss.provider, /^RSS /);
+  assert.equal(withRss.note, undefined);
 
-  assert.equal(stub.news().length, 1, "the topic chain goes straight to the YH: family");
+  // 2) When both Yahoo AND RSS fail, report Yahoo unavailable without exposing broker wording.
+  resetGatewayCache();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = String(input);
+    if (u.startsWith("http://gw.test/v1/news")) {
+      return new Response(
+        JSON.stringify({ error: { code: "no_healthy_broker", message: "all news brokers failed", retryable: true } }),
+        { status: 503 },
+      );
+    }
+    return new Response("", { status: 503 });
+  }) as typeof fetch;
+
+  const got = await getMarketSentiment({ topic: "india", forceRefresh: true });
   assert.equal(got.headlines.length, 0);
   assert.equal(got.note, "Yahoo is unavailable");
   assert.ok(

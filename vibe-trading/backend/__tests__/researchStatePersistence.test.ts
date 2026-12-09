@@ -4,16 +4,16 @@ import { afterEach, test } from "node:test";
 import express from "express";
 import { createWorkspaceRouter } from "../routes/workspaceRoutes.ts";
 import { __resetEntityPersistenceForTest } from "../services/entityPersistence.ts";
-import { labJobs, researchArtifacts, scheduledRuns } from "../services/state.ts";
+import { researchArtifacts, scheduledRuns } from "../services/state.ts";
 import {
   hydrateResearchFromCore,
-  persistLabJob,
   persistResearchArtifact,
   persistScheduledRun,
 } from "../services/researchPersistence.ts";
 
-// Spec 0007 P3 Task 4: artifact revisions, lab jobs and scheduled runs
-// persist in core and rehydrate after a restart, in order.
+// Spec 0007 P3 Task 4: artifact revisions and scheduled runs persist in
+// core and rehydrate after a restart, in order. (Lab jobs were removed
+// with the fabricated Research Lab surface.)
 
 const realFetch = globalThis.fetch;
 const seededArtifactIds = new Set(researchArtifacts.map((a) => a.revision_id));
@@ -88,10 +88,9 @@ afterEach(() => {
   for (let i = scheduledRuns.length - 1; i >= 0; i--) {
     if (!seededScheduledIds.has(String(scheduledRuns[i].id))) scheduledRuns.splice(i, 1);
   }
-  labJobs.clear();
 });
 
-test("artifact revisions, lab jobs and scheduled runs survive rehydration in order", async () => {
+test("artifact revisions and scheduled runs survive rehydration in order", async () => {
   installCoreMock();
   const app = express();
   app.use(express.json());
@@ -109,22 +108,6 @@ test("artifact revisions, lab jobs and scheduled runs survive rehydration in ord
     const { revision } = (await art.json()) as { revision: { revision_id: string } };
     await waitFor(() => store.has(`research_artifact:${revision.revision_id}`), "artifact persisted");
 
-    // Lab job via the real route, then a status transition persisted directly.
-    const jobRes = await realFetch(`${base}/api/research-lab/jobs`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "cost_sensitivity", request: { codes: ["TCS"] } }),
-    });
-    assert.equal(jobRes.status, 200);
-    const job = (await jobRes.json()) as { id: string; status: string };
-    await waitFor(() => store.has(`lab_job:${job.id}`), "lab job persisted");
-    labJobs.get(job.id)!.status = "failed";
-    persistLabJob(labJobs.get(job.id)!);
-    await waitFor(
-      () => (store.get(`lab_job:${job.id}`)?.data.status as string) === "failed",
-      "lab job transition persisted",
-    );
-
     // Scheduled runs with distinct created_at for deterministic ordering.
     const older = { id: "sched_p3_old", title: "Old", created_at: 100, status: "pending" };
     const newer = { id: "sched_p3_new", title: "New", created_at: 200, status: "pending" };
@@ -136,15 +119,13 @@ test("artifact revisions, lab jobs and scheduled runs survive rehydration in ord
     // Simulate restart: drop the new records from memory only.
     const artIdx = researchArtifacts.findIndex((a) => a.revision_id === revision.revision_id);
     researchArtifacts.splice(artIdx, 1);
-    labJobs.delete(job.id);
     for (let i = scheduledRuns.length - 1; i >= 0; i--) {
       const id = String(scheduledRuns[i].id);
       if (id === "sched_p3_old" || id === "sched_p3_new") scheduledRuns.splice(i, 1);
     }
 
-    assert.ok((await hydrateResearchFromCore()) >= 4);
+    assert.ok((await hydrateResearchFromCore()) >= 3);
     assert.ok(researchArtifacts.some((a) => a.revision_id === revision.revision_id));
-    assert.equal(labJobs.get(job.id)?.status, "failed");
     const ids = scheduledRuns.map((r) => String(r.id));
     assert.ok(ids.indexOf("sched_p3_new") < ids.indexOf("sched_p3_old"), `order: ${ids.join(",")}`);
   } finally {

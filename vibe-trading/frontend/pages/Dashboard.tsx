@@ -52,10 +52,11 @@ import {
   UNKNOWN_TEXT,
 } from "../../shared/format.ts";
 import { rankSectorExtremes } from "../../shared/marketView.ts";
+import { isIndianDisplaySymbol, toDisplaySymbol } from "../../shared/symbols.ts";
 
 const RANGES: MarketOverviewRange[] = ["1M", "3M", "6M", "1Y"];
-const IN_HEADLINE_SYMBOLS = ["^NSEI", "^NSEBANK", "^BSESN", "^INDIAVIX"];
-const IN_DEFAULT_ACTIVE_SYMBOLS = ["^NSEI", "^NSEBANK", "^BSESN", "^CNXIT", "GOLDBEES.NS", "USDINR=X"];
+const IN_HEADLINE_SYMBOLS = ["NIFTY", "BANKNIFTY", "SENSEX", "INDIAVIX"];
+const IN_DEFAULT_ACTIVE_SYMBOLS = ["NIFTY", "BANKNIFTY", "SENSEX", "NIFTY IT", "GOLDBEES", "USDINR=X"];
 const GLOBAL_HEADLINE_SYMBOLS = ["^GSPC", "^IXIC", "^FTSE", "^VIX"];
 const GLOBAL_DEFAULT_ACTIVE_SYMBOLS = ["^GSPC", "^IXIC", "^DJI", "^FTSE", "^N225", "GC=F"];
 
@@ -70,9 +71,7 @@ const WORKSPACE_LINKS = [
 
 function formatPrice(value: number, unit?: string, symbol?: string): string {
   if (!Number.isFinite(value)) return "—";
-  const isInr =
-    unit === "INR" ||
-    Boolean(symbol && (symbol.endsWith(".NS") || symbol.endsWith(".BO") || symbol === "USDINR=X"));
+  const isInr = unit === "INR" || isIndianDisplaySymbol(symbol);
   const isUsd = unit === "USD";
   const decimals = value >= 1000 ? 0 : 2;
   if (isInr) {
@@ -841,10 +840,10 @@ export function Dashboard() {
                 />
                 <input
                   type="text"
-                  aria-label="Yahoo Finance ticker lookup"
+                  aria-label="Market ticker lookup"
                   value={quoteInput}
                   onChange={(e) => setQuoteInput(e.target.value)}
-                  placeholder="Yahoo ticker (AAPL, NVDA, ^HSI, GC=F, RELIANCE.NS)"
+                  placeholder="Ticker (RELIANCE, TCS, NIFTY, AAPL, GC=F)"
                   className="w-full rounded-md border border-border bg-background pl-8 pr-2.5 py-1.5 font-mono text-[11px] focus:border-primary focus:outline-none"
                 />
               </div>
@@ -864,7 +863,7 @@ export function Dashboard() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono font-semibold text-foreground">
-                      {quoteResult.symbol}
+                      {toDisplaySymbol(quoteResult.symbol)}
                     </span>
                     <span className="text-[10px] text-muted-foreground">
                       {provenanceLabel(quoteResult.source)}

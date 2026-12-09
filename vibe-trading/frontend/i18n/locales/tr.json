@@ -364,13 +364,13 @@
     "examples": {
       "crossMarketPortfolio": "Üç hisselik portföyü dengele",
       "crossMarketPortfolioDesc": "Parayı üç A hissesi arasında eşit risk sağlayacak şekilde dağıt (risk paritesi), ardından eşit ağırlıklarla karşılaştır",
-      "crossMarketPortfolioPrompt": "RELIANCE.NS, TCS.NS ve HDFCBANK.NS ile risk paritesi portföyü oluştur, 2024 yılının tamamını geriye dönük test et ve eşit ağırlıklı referansla karşılaştır",
+      "crossMarketPortfolioPrompt": "RELIANCE, TCS ve HDFCBANK ile risk paritesi portföyü oluştur, 2024 yılının tamamını geriye dönük test et ve eşit ağırlıklı referansla karşılaştır",
       "btcMacd": "A hisseleri için MACD stratejisi",
       "btcMacdDesc": "Dakikalık A hissesi verileriyle MACD stratejisi testi",
-      "btcMacdPrompt": "RELIANCE.NS için son 30 günün 5 dakikalık barlarında MACD stratejisini test et: hızlı=12, yavaş=26, sinyal=9",
+      "btcMacdPrompt": "RELIANCE için son 30 günün 5 dakikalık barlarında MACD stratejisini test et: hızlı=12, yavaş=26, sinyal=9",
       "usTechMaxDiv": "Riski büyük şirketlere dağıt",
       "usTechMaxDivDesc": "Beş büyük şirkete tek bir hissenin riske hâkim olmasını önleyecek ağırlıklar ver (azami çeşitlendirme optimizasyonu)",
-      "usTechMaxDivPrompt": "TCS.NS, HDFCBANK.NS, INFY.NS, RELIANCE.NS ve ICICIBANK.NS için azami çeşitlendirme portföyünü 2024 yılının tamamında test et",
+      "usTechMaxDivPrompt": "TCS, HDFCBANK, INFY, RELIANCE ve ICICIBANK için azami çeşitlendirme portföyünü 2024 yılının tamamında test et",
       "multiFactorAlpha": "Çok faktörlü alfa modeli",
       "multiFactorAlphaDesc": "Dört hisse seçme sinyalini 300 hissede, getirileri tahmin etme başarısına (IC) göre ağırlıklandırarak birleştir",
       "multiFactorAlphaPrompt": "Nifty 500 bileşenlerinde momentum, tersine dönüş, oynaklık ve devir oranını IC ağırlıklı birleştiren çok faktörlü alfa modeli kur; 2023–2024 döneminde test et",
@@ -379,19 +379,19 @@
       "optionsGreeksPrompt": "Black-Scholes ile opsiyon Yunanlarını hesapla: spot=100, kullanım fiyatı=105, risksiz faiz=%3, oynaklık=%25, vade=90 gün; Delta/Gamma/Theta/Vega analizi yap",
       "valueCommittee": "Değer yatırımı komitesi",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu: tek hisse üzerine dört yaklaşımın tartışması",
-      "valueCommitteePrompt": "run_swarm aracını value_investing_committee ön ayarıyla kullanarak Tencent’i (RELIANCE.NS) analiz et: Buffett rekabet avantajı ve fiyatı, Munger tersinden düşünmeyi, Duan Yongping işletme ve yönetimi, Li Lu 10 yıllık öngörülebilirliği incelesin; başkan ortak görüşleri ve çelişkileri birleştirsin",
+      "valueCommitteePrompt": "run_swarm aracını value_investing_committee ön ayarıyla kullanarak Tencent’i (RELIANCE) analiz et: Buffett rekabet avantajı ve fiyatı, Munger tersinden düşünmeyi, Duan Yongping işletme ve yönetimi, Li Lu 10 yıllık öngörülebilirliği incelesin; başkan ortak görüşleri ve çelişkileri birleştirsin",
       "bottleneckHunter": "Tedarik zinciri darboğaz avcısı",
       "bottleneckHunterDesc": "Büyük bir eğilimin vazgeçemeyeceği küçük tedarikçileri bul, hâlâ ucuz olup olmadıklarını kontrol et",
       "bottleneckHunterPrompt": "bottleneck-hunter becerisiyle yapay zekâ altyapısında (optik / lazer / InP altlıkları) ikinci ve üçüncü katman tedarik zinciri darboğaz fırsatlarını bul; darboğazları puanla ve değerleme eşiğini geçen şirketleri listele",
       "thesisTracker": "Yatırım tezi izleyicisi",
       "thesisTrackerDesc": "Neden sahip olduğunu beş cümleyle ve satmana neden olacak kırmızı çizgilerle yaz",
-      "thesisTrackerPrompt": "thesis-tracker becerisiyle TCS (TCS.NS) için yatırım tezi oluştur: beş cümlelik ana tez, yanlışlanabilir varsayımlar, kırmızı çizgiler ve değerleme dayanakları; financial_rigor ile doğrula",
+      "thesisTrackerPrompt": "thesis-tracker becerisiyle TCS (TCS) için yatırım tezi oluştur: beş cümlelik ana tez, yanlışlanabilir varsayımlar, kırmızı çizgiler ve değerleme dayanakları; financial_rigor ile doğrula",
       "valuationCheck": "Hissenin pahalı olup olmadığını kontrol et",
       "valuationCheckDesc": "F/K, PD/DD, özkaynak kârlılığı ve piyasa değerini kuruşuna kadar yeniden hesapla; üç büyüme senaryosunda stres testi yap",
       "valuationCheckPrompt": "financial_rigor ile TCS değerlemesini doğrula: fiyat 1500, hisse başına kâr 68.6, hisse başına defter değeri 180; F/K, PD/DD ve özkaynak kârlılığını tam hesapla. Ardından üç senaryoda değerle: büyüme %12/%8/%0, F/K 22/18/14, süre 3 yıl",
       "investmentCommittee": "Almak mı satmak mı? Komite tartışsın",
       "investmentCommitteeDesc": "Çok aracılı tartışma: uzun/kısa pozisyon, risk incelemesi ve portföy yöneticisi kararı",
-      "investmentCommitteePrompt": "[Swarm Team Mode] investment_committee ön ayarıyla mevcut piyasa koşullarında TCS.NS için uzun veya kısa pozisyonu değerlendir",
+      "investmentCommitteePrompt": "[Swarm Team Mode] investment_committee ön ayarıyla mevcut piyasa koşullarında TCS için uzun veya kısa pozisyonu değerlendir",
       "quantStrategyDesk": "Nicel strateji masası",
       "quantStrategyDeskDesc": "Screening â†’ factor research â†’ backtest â†’ risk audit pipeline",
       "quantStrategyDeskPrompt": "[Swarm Team Mode] quant_strategy_desk ön ayarıyla Nifty 500 bileşenlerinde en iyi momentum stratejisini bul ve geriye dönük test et",
@@ -415,7 +415,7 @@
       "analyzePortfolioPrompt": "Seçili işlem bağlantısından hesabımı, pozisyonlarımı, yoğunlaşmayı, nakdi ve portföy riskini özetle. Emir verme veya emirleri değiştirme.",
       "quoteTrend": "Fiyat ve eğilim",
       "quoteTrendDesc": "Seçili bağlantıdan güncel fiyatı ve yakın dönemin günlük barlarını getir",
-      "quoteTrendPrompt": "Seçili işlem bağlantısından TCS.NS fiyatını ve 30 günlük barlarını getir, ardından güncel fiyatı son eğilimle karşılaştır. Yalnızca okuma yap.",
+      "quoteTrendPrompt": "Seçili işlem bağlantısından TCS fiyatını ve 30 günlük barlarını getir, ardından güncel fiyatı son eğilimle karşılaştır. Yalnızca okuma yap.",
       "trainShadow": "Günlükten gölge hesabımı eğit",
       "trainShadowDesc": "Aracı kurum CSV’sinden strateji kurallarını çıkarıp gölge profil kaydet",
       "trainShadowPrompt": "Yüklediğim işlem günlüğünden gölge hesabımı eğit; çıkarılan kuralları göster ve davranışıma uyup uymadığını doğrula",
@@ -1022,7 +1022,7 @@
           "step2": "Uygulamaya bot özelliği ekleyip akış modunu etkinleştirin.",
           "step3": "Uygulamanın AppKey değerini istemci kimliğine, AppSecret değerini istemci gizli anahtarına kopyalayın.",
           "step4": "Kuruluşunuzun erişebilmesi için uygulamayı yayımlayın.",
-          "step5": "Buraya dönüp bağlantıyı test edin, ardından kanalı etkinleştirin.",
+          "step5": "Buraya dönüp kanalı etkinleştirin.",
           "docsLabel": "DingTalk geliştirici konsolunu aç"
         },
         "qq": {
@@ -1032,7 +1032,7 @@
           "step2": "Botun geliştirme ayarlarından AppID ve AppSecret değerlerini kopyalayın.",
           "step3": "Yukarıdaki AppID ve AppSecret alanlarına yapıştırın.",
           "step4": "Platformun deneme ortamı ve yayımlama kurallarına uyarak botu bir QQ grubuna ekleyin veya özel mesajla konuşun.",
-          "step5": "Buraya dönüp bağlantıyı test edin, ardından kanalı etkinleştirin.",
+          "step5": "Buraya dönüp kanalı etkinleştirin.",
           "docsLabel": "QQ Açık Platformu’nu aç"
         },
         "email": {
@@ -1041,7 +1041,7 @@
           "step1": "E-posta sağlayıcınızdan IMAP ve SMTP sunucu adlarını ve portlarını alın (genellikle 993’te imap.<provider>, 587’de smtp.<provider>).",
           "step2": "Posta kutusu ayarlarında IMAP ve SMTP erişimini etkinleştirin; sağlayıcı gerektiriyorsa (Gmail, QQ Mail ve diğer 2FA sağlayıcıları) uygulama parolası oluşturun.",
           "step3": "Yukarıdaki IMAP ve SMTP kimlik bilgilerini doldurun, gönderen adresini ayarlayın ve kendi adresinizi izin verilen gönderenlere ekleyin.",
-          "step4": "Bağlantıyı test et’e tıklayın; IMAP girişi, posta klasörü ve SMTP girişi kontrol edilir.",
+          "step4": "Kaydetmeden önce yukarıdaki IMAP girişini, posta klasörünü ve SMTP girişini kontrol edin.",
           "step5": "Onay verildi kutusunu işaretleyip kanalı etkinleştirin; otomatik yanıtlar DKIM/SPF kontrollerini geçen iletilerin gönderenlerine ulaşır.",
           "docsLabel": "Vibe-Trading belgelerini aç"
         },
@@ -1052,7 +1052,7 @@
           "step2": "İstemcilerin kısa ömürlü belirteç isteyebilmesi için statik belirteç veya belirteç üretim yolu ile bearer sırrını ayarlayın.",
           "step3": "İstemcileri ws://host:port/path?client_id=...&token=... ile bağlayın.",
           "step4": "Kanal çalışırken kaydetmek sunucuyu anında değiştirir; bağlı istemciler (bu web sohbeti dahil) kısa süreliğine kopup yeniden bağlanır.",
-          "step5": "Bağlantıyı test et’e tıklayın; SSL sertifika/anahtar verileri ve adres kullanılabilirliği yerel olarak doğrulanır.",
+          "step5": "Kaydetmeden önce yukarıdaki SSL sertifika/anahtar verilerini ve adres kullanılabilirliğini kontrol edin.",
           "docsLabel": "Vibe-Trading belgelerini aç"
         },
         "feishu": {
@@ -1062,7 +1062,7 @@
           "step2": "Uygulamaya Bot özelliğini ekleyin.",
           "step3": "Event Subscription’da mesaj alma olayına (im.message.receive_v1) abone olun ve Long Connection modunu seçin.",
           "step4": "Credentials & Basic Info’dan App ID ve App Secret değerlerini kopyalayıp yukarıdaki alanlara yapıştırın.",
-          "step5": "Bir sürüm oluşturup uygulamayı yayımlayın (kurumunuz gerektiriyorsa yönetici onayıyla), ardından kanalı burada etkinleştirin; yeniden başlatmadan uygulanır. Uluslararası Lark kurumları için domain değerini \"lark\" yapın.",
+          "step5": "Bir sürüm oluşturup uygulamayı yayımlayın (kurumunuz gerektiriyorsa yönetici onayıyla), ardından etkinleştirme ayarını burada kaydedin — bu derlemede hiçbir teslim bağdaştırıcısı uygulanmadı, dolayısıyla etkinleştirmek yalnızca yapılandırmayı depolar. Uluslararası Lark kurumları için domain değerini \"lark\" yapın.",
           "docsLabel": "Feishu Open Platform’u aç"
         },
         "discord": {
@@ -1072,7 +1072,7 @@
           "step2": "Bot sayfasını açın, belirteci sıfırlayıp kopyalayın.",
           "step3": "Privileged Gateway Intents altında MESSAGE CONTENT INTENT’i etkinleştirin; varsayılan intent’ler bunu gerektirir.",
           "step4": "bot (ve applications.commands) kapsamıyla OAuth2 davet URL’si üretip botu sunucunuza ekleyin.",
-          "step5": "Belirteci buraya yapıştırın, Bağlantıyı test et’e tıklayın ve kanalı etkinleştirin.",
+          "step5": "Belirteci buraya yapıştırın ve kanalı etkinleştirin.",
           "docsLabel": "Discord geliştirici belgelerini aç"
         }
       }
@@ -1178,7 +1178,7 @@
     "save": "Kaydet",
     "cancelGoal": "Hedefi iptal et",
     "describeGoal": "Bu oturuma eklenecek araştırma hedefini açıklayın",
-    "placeholder": "Örn. RELIANCE.NS üzerinde 2024 yılı için basit hareketli ortalama stratejisini test et",
+    "placeholder": "Örn. RELIANCE üzerinde 2024 yılı için basit hareketli ortalama stratejisini test et",
     "send": "Mesaj gönder",
     "messageInputLabel": "Aracıya mesaj",
     "inputHint": "Göndermek için Enter · Yeni satır için Shift+Enter",
@@ -1525,7 +1525,7 @@
   "correlation": {
     "title": "Korelasyon Matrisi",
     "assetCodes": "Varlık kodları",
-    "assetCodesHint": "Virgülle ayrılmış semboller; örn. RELIANCE.NS,TCS.NS,HDFCBANK.NS",
+    "assetCodesHint": "Virgülle ayrılmış semboller; örn. RELIANCE,TCS,HDFCBANK",
     "windowDays": "Pencere (gün)",
     "method": "Yöntem",
     "method_pearson": "Pearson",

@@ -138,6 +138,64 @@ test("PUT /api/connections/:id/endpoint persists the socket endpoint", async () 
   assert.deepEqual(conn?.endpoint, { host: "127.0.0.1", port: 7497 });
 });
 
+test("POST /api/connections with an unknown profile is a 404, not profiles[0]", async () => {
+  const res = await fetch(`${base}/api/connections`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "ghost-conn", profile_id: "alpaca_paper", label: "Ghost" }),
+  });
+  assert.equal(res.status, 404);
+  const listed = (await (await fetch(`${base}/api/connections`)).json()) as {
+    connections: Array<{ id: string }>;
+  };
+  assert.ok(!listed.connections.some((c) => c.id === "ghost-conn"));
+});
+
+test("a newly created connection does not claim credentials_configured", async () => {
+  const res = await fetch(`${base}/api/connections`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "gw-fresh", profile_id: "tradex_gateway", label: "Fresh" }),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { connection: { credentials_configured: boolean } };
+  assert.equal(body.connection.credentials_configured, false);
+});
+
+test("POST /api/connections/:id/credentials is absent — no vault stores nothing as saved", async () => {
+  await createGatewayConnection();
+  const res = await fetch(`${base}/api/connections/gw-1/credentials`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ values: { api_key: "sk-whatever" } }),
+  });
+  assert.equal(res.status, 404);
+});
+
+test("PUT /api/connections/:id/account 404s for unknown connections instead of editing connections[0]", async () => {
+  const res = await fetch(`${base}/api/connections/ghost/account`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ account_ref: "ACC-1" }),
+  });
+  assert.equal(res.status, 404);
+  const missing = await fetch(`${base}/api/connections/gw-1/account`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(missing.status, 400);
+});
+
+test("POST /api/portfolio/imports/extraetf is absent — the CSV was discarded and ok fabricated", async () => {
+  const res = await fetch(`${base}/api/portfolio/imports/extraetf`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ csv_text: "Symbol,Qty\nRELIANCE,10", label: "export" }),
+  });
+  assert.equal(res.status, 404);
+});
+
 test("PUT /api/connections/:id/endpoint on an unknown connection is a 404", async () => {
   const res = await fetch(`${base}/api/connections/ghost/endpoint`, {
     method: "PUT",

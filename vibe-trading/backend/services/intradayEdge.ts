@@ -306,6 +306,8 @@ export interface IntradayComputedPayload {
 export interface IntradayWorkspacePayload {
   state: IntradayEdgeState;
   computed: IntradayComputedPayload;
+  /** True only for payloads produced from the canned demo scenario. */
+  demo?: boolean;
 }
 
 export function classifyMacroSentiment(macro: Omit<MacroContext, "overallSentiment">): MacroSentiment {

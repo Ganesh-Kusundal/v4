@@ -122,26 +122,12 @@ test("LLM usage counters persist with settings and rehydrate", async () => {
   }
 });
 
-test("AlphaZoo bench results are honestly marked as catalogue-base, not computed", async () => {
-  const { ALPHA_CATALOG, getAlphaJob, startAlphaBenchJob } = await import(
-    "../services/alphaZoo.ts"
-  );
-  const target = ALPHA_CATALOG[0];
-  const jobId = startAlphaBenchJob({ alpha_id: target.id });
-  const deadline = Date.now() + 5000;
-  let job = getAlphaJob("bench", jobId);
-  while (job?.status !== "done" && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 10));
-    job = getAlphaJob("bench", jobId);
+test("AlphaZoo readiness honestly reports no lake coverage (bench removed, not jittered)", async () => {
+  const { ALPHA_CATALOG, getAlphaReadiness } = await import("../services/alphaZoo.ts");
+  assert.ok(ALPHA_CATALOG.length > 0);
+  const readiness = getAlphaReadiness();
+  for (const [universe, info] of Object.entries(readiness.universes)) {
+    assert.equal(info.ready, false, universe);
+    assert.equal(info.reason, "no_lake_coverage", universe);
   }
-  assert.equal(job?.status, "done");
-  const result = job!.result as {
-    source?: string;
-    meta?: { fetched_instruments?: number; degraded?: boolean };
-    top5_by_ir?: Array<{ source?: string }>;
-  };
-  assert.equal(result.source, "catalog_base");
-  assert.equal(result.meta?.degraded, true);
-  assert.equal(result.meta?.fetched_instruments, 0);
-  assert.equal(result.top5_by_ir?.[0]?.source, "catalog_base");
 });

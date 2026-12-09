@@ -10,7 +10,6 @@ export type NavigationItemId =
   | "intradayEdge"
   | "backtestingLab"
   | "alphaZoo"
-  | "researchLab"
   | "optionsLab"
   | "correlation"
   | "pixelOffice"
@@ -48,7 +47,6 @@ export const NAVIGATION_GROUPS: readonly NavigationGroupDef[] = [
       { id: "intradayEdge", to: "/intraday-edge", icon: Target },
       { id: "backtestingLab", to: "/backtesting-lab", icon: SlidersHorizontal },
       { id: "alphaZoo", to: "/alpha-zoo", icon: Layers },
-      { id: "researchLab", to: "/research-lab", icon: FlaskConical },
       { id: "optionsLab", to: "/options", icon: CandlestickChart },
       { id: "correlation", to: "/correlation", icon: BarChart3 },
     ],

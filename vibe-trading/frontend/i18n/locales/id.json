@@ -413,13 +413,13 @@
     "examples": {
       "crossMarketPortfolio": "Seimbangkan portofolio 3 saham",
       "crossMarketPortfolioDesc": "Bagi dana ke 3 A-share agar masing-masing memiliki risiko yang sama (risk parity), lalu bandingkan dengan bobot yang sama",
-      "crossMarketPortfolioPrompt": "Buat portofolio risk-parity dengan RELIANCE.NS, TCS.NS, HDFCBANK.NS, lakukan backtest untuk sepanjang 2024, lalu bandingkan dengan benchmark equal-weighted",
+      "crossMarketPortfolioPrompt": "Buat portofolio risk-parity dengan RELIANCE, TCS, HDFCBANK, lakukan backtest untuk sepanjang 2024, lalu bandingkan dengan benchmark equal-weighted",
       "btcMacd": "Strategi MACD A-Share",
       "btcMacdDesc": "Backtest strategi MACD A-share pada level menit",
-      "btcMacdPrompt": "Lakukan backtest strategi MACD pada bar 5 menit RELIANCE.NS: fast=12, slow=26, signal=9, 30 hari terakhir",
+      "btcMacdPrompt": "Lakukan backtest strategi MACD pada bar 5 menit RELIANCE: fast=12, slow=26, signal=9, 30 hari terakhir",
       "usTechMaxDiv": "Sebarkan Risiko di Saham Blue Chip",
       "usTechMaxDivDesc": "Atur bobot 5 saham blue chip agar tidak ada satu saham yang mendominasi risiko (optimizer max-diversification)",
-      "usTechMaxDivPrompt": "Lakukan backtest portofolio maximum diversification untuk TCS.NS, HDFCBANK.NS, INFY.NS, RELIANCE.NS, ICICIBANK.NS sepanjang 2024",
+      "usTechMaxDivPrompt": "Lakukan backtest portofolio maximum diversification untuk TCS, HDFCBANK, INFY, RELIANCE, ICICIBANK sepanjang 2024",
       "multiFactorAlpha": "Model Alpha Multi-Faktor",
       "multiFactorAlphaDesc": "Gabungkan 4 sinyal pemilihan saham pada 300 saham, dengan bobot berdasarkan seberapa baik masing-masing memprediksi return (IC)",
       "multiFactorAlphaPrompt": "Buat model alpha multi-faktor menggunakan momentum, reversal, volatilitas, dan turnover pada konstituen Nifty 500 dengan sintesis faktor berbobot IC, lalu backtest 2023-2024",
@@ -428,19 +428,19 @@
       "optionsGreeksPrompt": "Hitung option Greeks menggunakan Black-Scholes: spot=100, strike=105, risk-free rate=3%, vol=25%, expiry=90 hari, analisis Delta/Gamma/Theta/Vega",
       "valueCommittee": "Value Investing Committee",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu — debat empat master untuk satu saham",
-      "valueCommitteePrompt": "Gunakan run_swarm dengan preset value_investing_committee untuk menganalisis Reliance Industries (RELIANCE.NS): Buffett membahas moat & price, Munger membahas inversion, Duan Yongping membahas bisnis & manajemen, Li Lu membahas kepastian 10 tahun, lalu ketua merangkum konsensus dan kontradiksi",
+      "valueCommitteePrompt": "Gunakan run_swarm dengan preset value_investing_committee untuk menganalisis Reliance Industries (RELIANCE): Buffett membahas moat & price, Munger membahas inversion, Duan Yongping membahas bisnis & manajemen, Li Lu membahas kepastian 10 tahun, lalu ketua merangkum konsensus dan kontradiksi",
       "bottleneckHunter": "Pemburu Bottleneck Supply Chain",
       "bottleneckHunterDesc": "Temukan pemasok kecil yang sangat dibutuhkan oleh tren besar, lalu periksa apakah valuasinya masih murah",
       "bottleneckHunterPrompt": "Gunakan skill bottleneck-hunter untuk mencari peluang bottleneck supply chain Layer 2/3 pada infrastruktur AI (optics / lasers / InP substrates), beri skor setiap choke point dan daftar perusahaan kandidat yang lolos valuation gate",
       "thesisTracker": "Pelacak Tesis Investasi",
       "thesisTrackerDesc": "Tuliskan alasan Anda memilikinya dalam 5 kalimat, ditambah red line yang akan membuat Anda menjual",
-      "thesisTrackerPrompt": "Gunakan skill thesis-tracker untuk membuat tesis investasi TCS (TCS.NS): tesis inti 5 kalimat, asumsi yang dapat diuji, red line, dan anchor valuasi, lalu verifikasi dengan financial_rigor",
+      "thesisTrackerPrompt": "Gunakan skill thesis-tracker untuk membuat tesis investasi TCS (TCS): tesis inti 5 kalimat, asumsi yang dapat diuji, red line, dan anchor valuasi, lalu verifikasi dengan financial_rigor",
       "valuationCheck": "Periksa apakah saham terlalu mahal",
       "valuationCheckDesc": "Hitung ulang PE / PB / ROE / market cap hingga presisi sen, lalu stress-test dengan 3 skenario pertumbuhan",
       "valuationCheckPrompt": "Gunakan tool financial_rigor untuk memverifikasi valuasi TCS: harga 1500, EPS 68.6, book value per share 180 — hitung PE, PB, ROE secara tepat, lalu valuasi tiga skenario (growth 12%/8%/0%, PE 22/18/14, 3 tahun)",
       "investmentCommittee": "Beli atau jual? Biarkan komite berdebat",
       "investmentCommitteeDesc": "Debat multi-agent: long vs short, review risiko, keputusan PM",
-      "investmentCommitteePrompt": "[Swarm Team Mode] Gunakan preset investment_committee untuk mengevaluasi apakah akan long atau short TCS.NS berdasarkan kondisi market saat ini",
+      "investmentCommitteePrompt": "[Swarm Team Mode] Gunakan preset investment_committee untuk mengevaluasi apakah akan long atau short TCS berdasarkan kondisi market saat ini",
       "quantStrategyDesk": "Quant Strategy Desk",
       "quantStrategyDeskDesc": "Screening → riset faktor → backtest → audit risiko",
       "quantStrategyDeskPrompt": "[Swarm Team Mode] Gunakan preset quant_strategy_desk untuk mencari dan melakukan backtest strategi momentum terbaik pada konstituen Nifty 500",
@@ -464,7 +464,7 @@
       "analyzePortfolioPrompt": "Gunakan profil connector trading yang dipilih untuk merangkum akun, posisi, konsentrasi, kas, dan risiko portofolio saya. Jangan membuat atau mengubah order.",
       "quoteTrend": "Quote & Tren",
       "quoteTrendDesc": "Ambil quote dan bar harian terbaru melalui connector yang dipilih",
-      "quoteTrendPrompt": "Gunakan connector trading yang dipilih untuk mengambil quote TCS.NS dan 30 bar harian, lalu rangkum quote saat ini dibandingkan tren terbaru. Tetap read-only.",
+      "quoteTrendPrompt": "Gunakan connector trading yang dipilih untuk mengambil quote TCS dan 30 bar harian, lalu rangkum quote saat ini dibandingkan tren terbaru. Tetap read-only.",
       "trainShadow": "Latih Shadow Saya dari Jurnal",
       "trainShadowDesc": "Ekstrak aturan strategi Anda dari CSV broker dan simpan sebagai profil Shadow",
       "trainShadowPrompt": "Latih shadow account saya dari jurnal trading yang baru saya unggah — tampilkan aturan yang diekstrak dan konfirmasi apakah sesuai dengan perilaku saya",
@@ -1064,7 +1064,7 @@
           "step2": "Tambahkan kemampuan bot ke aplikasi dan aktifkan Stream Mode untuknya.",
           "step3": "Salin AppKey aplikasi ke Client ID dan AppSecret-nya ke Client Secret.",
           "step4": "Publikasikan aplikasi agar tersedia untuk organisasi Anda.",
-          "step5": "Kembali ke sini, klik Uji koneksi, lalu aktifkan channel.",
+          "step5": "Kembali ke sini lalu aktifkan kanal.",
           "docsLabel": "Buka konsol developer DingTalk"
         },
         "qq": {
@@ -1074,7 +1074,7 @@
           "step2": "Salin AppID dan AppSecret dari halaman pengaturan pengembangan bot.",
           "step3": "Tempelkan keduanya ke field AppID dan AppSecret di atas.",
           "step4": "Tambahkan bot ke grup QQ atau chat dengannya secara pribadi, sesuai aturan sandbox/publikasi platform.",
-          "step5": "Kembali ke sini, klik Uji koneksi, lalu aktifkan channel.",
+          "step5": "Kembali ke sini lalu aktifkan kanal.",
           "docsLabel": "Buka QQ Open Platform"
         },
         "email": {
@@ -1083,7 +1083,7 @@
           "step1": "Dapatkan host dan port IMAP serta SMTP dari penyedia email Anda (biasanya imap.<penyedia> port 993 dan smtp.<penyedia> port 587).",
           "step2": "Aktifkan IMAP dan SMTP di pengaturan kotak surat, lalu buat kata sandi aplikasi jika penyedia mensyaratkannya (Gmail, QQ Mail, dan lain-lain dengan verifikasi dua langkah).",
           "step3": "Isi kredensial IMAP dan SMTP di atas, atur alamat pengirim, dan tambahkan alamat Anda ke «Pengirim yang diizinkan».",
-          "step4": "Klik «Uji koneksi»; pengujian memeriksa login IMAP, folder kotak surat, dan login SMTP.",
+          "step4": "Periksa login IMAP, folder kotak surat, dan login SMTP di atas sebelum menyimpan.",
           "step5": "Centang «Persetujuan diberikan» lalu aktifkan kanal; balasan otomatis akan sampai ke pengirim yang lolos pemeriksaan DKIM/SPF.",
           "docsLabel": "Buka dokumentasi Vibe-Trading"
         },
@@ -1094,7 +1094,7 @@
           "step2": "Atur token statis, atau path penerbitan token beserta rahasia Bearer-nya agar klien bisa meminta token berumur pendek.",
           "step3": "Hubungkan klien dengan ws://host:port/path?client_id=...&token=...",
           "step4": "Menyimpan saat kanal berjalan akan menukar server secara panas: klien yang terhubung (termasuk obrolan Web UI ini) sempat terputus lalu tersambung kembali.",
-          "step5": "Klik «Uji koneksi»; pengujian memvalidasi materi sertifikat/kunci SSL dan ketersediaan alamat secara lokal.",
+          "step5": "Periksa materi sertifikat/kunci SSL dan ketersediaan alamat di atas sebelum menyimpan.",
           "docsLabel": "Buka dokumentasi Vibe-Trading"
         },
         "feishu": {
@@ -1104,7 +1104,7 @@
           "step2": "Tambahkan kemampuan Bot ke aplikasi.",
           "step3": "Di Langganan Event, berlangganan «Menerima pesan im.message.receive_v1» dan pilih mode Long Connection.",
           "step4": "Salin App ID dan App Secret dari halaman Kredensial & Info Dasar, lalu tempel di kolom di atas.",
-          "step5": "Buat versi dan publikasikan aplikasi (perlu persetujuan admin jika tenant Anda mensyaratkannya), lalu aktifkan kanal di sini — berlaku seketika tanpa restart. Untuk tenant Lark internasional, set domain ke lark.",
+          "step5": "Buat versi dan publikasikan aplikasi (perlu persetujuan admin jika tenant Anda mensyaratkannya), lalu simpan pengaturan aktif di sini — tidak ada adaptor pengiriman yang diimplementasikan dalam build ini, jadi mengaktifkan hanya menyimpan konfigurasi. Untuk tenant Lark internasional, set domain ke lark.",
           "docsLabel": "Buka Feishu Open Platform"
         },
         "discord": {
@@ -1114,7 +1114,7 @@
           "step2": "Buka halaman Bot, atur ulang token, lalu salin.",
           "step3": "Di Privileged Gateway Intents, aktifkan MESSAGE CONTENT INTENT — intent default membutuhkannya.",
           "step4": "Buat URL undangan OAuth2 dengan cakupan bot (dan applications.commands), lalu tambahkan bot ke server Anda.",
-          "step5": "Tempel token di sini, klik Uji koneksi, lalu aktifkan kanal.",
+          "step5": "Tempel token di sini lalu aktifkan kanal.",
           "docsLabel": "Buka dokumentasi pengembang Discord"
         }
       }
@@ -1218,7 +1218,7 @@
     "save": "Simpan",
     "cancelGoal": "Batalkan tujuan",
     "describeGoal": "Jelaskan tujuan riset yang ingin dikaitkan dengan sesi ini",
-    "placeholder": "mis. Uji strategi moving average sederhana pada RELIANCE.NS selama 2024",
+    "placeholder": "mis. Uji strategi moving average sederhana pada RELIANCE selama 2024",
     "send": "Kirim pesan",
     "messageInputLabel": "Pesan untuk Agent",
     "inputHint": "Enter untuk mengirim · Shift+Enter untuk baris baru",
@@ -1565,7 +1565,7 @@
   "correlation": {
     "title": "Matriks Korelasi",
     "assetCodes": "Kode aset",
-    "assetCodesHint": "Simbol ticker dipisahkan koma, mis. RELIANCE.NS,TCS.NS,HDFCBANK.NS",
+    "assetCodesHint": "Simbol ticker dipisahkan koma, mis. RELIANCE,TCS,HDFCBANK",
     "windowDays": "Window (hari)",
     "method": "Metode",
     "method_pearson": "Pearson",

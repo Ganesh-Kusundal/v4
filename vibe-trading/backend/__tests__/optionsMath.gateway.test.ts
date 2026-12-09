@@ -133,6 +133,28 @@ test("a gateway chain failure falls back to the BSM ladder", async () => {
   assert.ok(got.data.calls.every((c: { last_price: number }) => Number.isFinite(c.last_price)));
 });
 
+test("index symbols like NIFTY route through IDX:NIFTY instead of falling back to synthetic US equity", async () => {
+  resetGatewayCache();
+  let seenUrl = "";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = String(input);
+    if (u.includes("v1/option-chain")) {
+      seenUrl = u;
+      return new Response(
+        JSON.stringify({ ...gatewayChainBody(10), underlying: "IDX:NIFTY", broker: "dhan" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    throw new Error(`unexpected fetch: ${u}`);
+  }) as typeof fetch;
+
+  const got = await generateOptionsChain("NIFTY", undefined, 8);
+  assert.ok(seenUrl.includes("/v1/option-chain/IDX%3ANIFTY"), `expected IDX:NIFTY url, got ${seenUrl}`);
+  assert.equal(got.source, "gateway_dhan");
+  assert.equal(got.market, "in_equity");
+  assert.equal(got.data.calls.length, 8);
+});
+
 test("zero-filled quotes read as no market, not as a free option", async () => {
   resetGatewayCache();
   const body = gatewayChainBody(10);

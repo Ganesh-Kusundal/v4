@@ -1,12 +1,5 @@
 import { Router } from "express";
-import {
-  ALPHA_CATALOG,
-  attachAlphaStream,
-  getAlphaJob,
-  getAlphaReadiness,
-  startAlphaBenchJob,
-  startAlphaCompareJob,
-} from "../services/alphaZoo.ts";
+import { ALPHA_CATALOG, getAlphaReadiness } from "../services/alphaZoo.ts";
 
 export function createAlphaRouter(): Router {
   const router = Router();
@@ -34,35 +27,9 @@ export function createAlphaRouter(): Router {
     });
   });
 
-  router.post("/alpha/bench", (req, res) => {
-    const jobId = startAlphaBenchJob(req.body ?? {});
-    res.json({ status: "ok", job_id: jobId });
-  });
-
-  router.get("/alpha/bench/:jobId", (req, res) => {
-    const snap = getAlphaJob("bench", req.params.jobId);
-    if (!snap) return res.status(404).json({ detail: "Bench job not found" });
-    res.json(snap);
-  });
-
-  router.get("/alpha/bench/:jobId/stream", (req, res) => {
-    attachAlphaStream("bench", req.params.jobId, res);
-  });
-
-  router.post("/alpha/compare", (req, res) => {
-    const jobId = startAlphaCompareJob(req.body ?? {});
-    res.json({ status: "ok", job_id: jobId });
-  });
-
-  router.get("/alpha/compare/:jobId", (req, res) => {
-    const snap = getAlphaJob("compare", req.params.jobId);
-    if (!snap) return res.status(404).json({ detail: "Compare job not found" });
-    res.json(snap);
-  });
-
-  router.get("/alpha/compare/:jobId/stream", (req, res) => {
-    attachAlphaStream("compare", req.params.jobId, res);
-  });
+  // No /alpha/bench or /alpha/compare execution routes: the previous
+  // handlers returned catalog constants plus jitter as measured IC/IR.
+  // Real computation over lake bars is Part D of the design-correction plan.
 
   router.get("/alpha/:alphaId", (req, res) => {
     const alpha = ALPHA_CATALOG.find((a) => a.id === req.params.alphaId);

@@ -101,6 +101,24 @@ test("PUT /channels/config/:name persists the enabled flag and stays honest", as
   assert.equal(status.channels?.telegram?.running, false);
 });
 
+test("PUT /channels/config/:name rejects a body with nothing persistable", async () => {
+  // Only config.enabled is stored in this build; other keys used to be
+  // silently discarded while the response still claimed applied:"stored".
+  for (const config of [{}, { token: "should-not-be-stored" }, { enabled: "yes" }]) {
+    const res = await fetch(`${base}/channels/config/telegram`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ config }),
+    });
+    assert.equal(res.status, 400, `config ${JSON.stringify(config)} must be rejected`);
+  }
+  assert.equal(
+    (channelState.channels.telegram as Record<string, unknown>).token,
+    undefined,
+    "nothing was silently stored",
+  );
+});
+
 test("PUT /channels/config/:name returns 404 for an unknown channel", async () => {
   const res = await fetch(`${base}/channels/config/notachannel`, {
     method: "PUT",

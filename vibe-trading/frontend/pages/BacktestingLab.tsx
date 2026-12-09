@@ -24,7 +24,7 @@ import {
 } from "@/components/backtest/BacktestCharts";
 
 const DEFAULT_PARAMS: BacktestSimulationParams = {
-  symbol: "RELIANCE.NS",
+  symbol: "RELIANCE",
   strategy: "sma_crossover",
   lookback_days: 252,
   initial_capital: 100_000,
@@ -41,7 +41,7 @@ const DEFAULT_PARAMS: BacktestSimulationParams = {
   risk_free_rate_pct: 6.5,
 };
 
-const QUICK_SYMBOLS = ["^NSEI", "^NSEBANK", "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "INFY.NS"];
+const QUICK_SYMBOLS = ["NIFTY", "BANKNIFTY", "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY"];
 
 const LOOKBACK_OPTIONS = [
   { label: "6M", days: 126 },
@@ -387,7 +387,7 @@ export function BacktestingLab() {
                 type="text"
                 value={customSymbol}
                 onChange={(e) => setCustomSymbol(e.target.value.toUpperCase())}
-                placeholder="RELIANCE.NS, TCS.NS, ^NSEI..."
+                placeholder="RELIANCE, TCS, NIFTY..."
                 maxLength={14}
                 className="mt-1 w-full rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25"
               />

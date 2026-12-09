@@ -5,6 +5,7 @@ import {
   type GatewayCallOutcome,
   type GatewayNewsItem,
 } from "./gateway.ts";
+import { toDisplaySymbol } from "../../shared/symbols.ts";
 
 export type SentimentLabel = "bullish" | "neutral" | "bearish";export type AggregateSentimentLabel =
   | "Bullish"
@@ -165,7 +166,31 @@ const BEARISH_TERMS = [
 ];
 
 const CACHE_TTL_MS = 3 * 60 * 1000;
+const EMPTY_CACHE_TTL_MS = 15 * 1000;
 const newsCache = new Map<string, { data: MarketSentimentResponse; fetchedAt: number }>();
+
+const SYMBOL_NEWS_KEYWORDS: Record<string, string[]> = {
+  RELIANCE: ["reliance", "jio"],
+  TCS: ["tcs", "tata consultancy"],
+  HDFCBANK: ["hdfc bank", "hdfc"],
+  INFY: ["infosys", "infy"],
+  ICICIBANK: ["icici bank", "icici"],
+  SBIN: ["sbi", "state bank"],
+  NIFTY: ["nifty", "nse"],
+  BANKNIFTY: ["bank nifty", "banking"],
+  SENSEX: ["sensex", "bse"],
+  BTC: ["bitcoin", "btc"],
+  ETH: ["ethereum", "eth"],
+};
+
+function matchesSymbolNews(title: string, rawSymbol: string): boolean {
+  const clean = toDisplaySymbol(rawSymbol).replace(/[^A-Z0-9]/g, "");
+  if (!clean) return false;
+  const lower = title.toLowerCase();
+  const extra = SYMBOL_NEWS_KEYWORDS[clean] ?? [];
+  const terms = [clean.toLowerCase(), ...extra];
+  return terms.some((term) => term.length >= 3 && lower.includes(term));
+}
 
 function sanitizeHttpUrl(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw.trim()) return null;
@@ -515,7 +540,8 @@ export async function getMarketSentiment(options: {
 
   const cacheKey = `${topic}:${filterSymbol ?? "*"}`;
   const cached = newsCache.get(cacheKey);
-  if (!options.forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+  const ttl = cached && cached.data.headlines.length > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
+  if (!options.forceRefresh && cached && Date.now() - cached.fetchedAt < ttl) {
     return cached.data;
   }
 
@@ -546,17 +572,43 @@ export async function getMarketSentiment(options: {
 
   if (collected.length === 0) {
     provider = "Yahoo (via gateway)";
-    // Last resort of the chain, and still the gateway: the Yahoo symbols this
-    // topic stands for go out as one `YH:`-family request.
+    // Try gateway `YH:` feed first; if Yahoo refuses (e.g. 429 rate-limit),
+    // fall back to live multi-outlet RSS headlines so Market Sentiment stays live.
     const symbolsToQuery = filterSymbol ? [filterSymbol] : TOPIC_SYMBOLS[topic];
     const ids = yahooNewsIds(symbolsToQuery);
     const yahooOutcome: GatewayCallOutcome = { reached: false };
     collected = await fetchGatewayNews(ids, filterSymbol ? 14 : 6, yahooOutcome);
-    // Nothing left to show and the Yahoo feed refused the request: name the source
-    // that failed. The gateway's own wording for a dead capability is
-    // "all news brokers failed", which sends a reader who pinned Yahoo looking
-    // for a broker outage; a `YH:` id has exactly one source behind it.
-    if (collected.length === 0 && ids.length) note = gatewayFailureMessage(ids[0], yahooOutcome);
+
+    if (collected.length === 0) {
+      const rssResults = await Promise.allSettled(
+        GLOBAL_NEWS_FEEDS.map((feed) => fetchRssOutletNews(feed)),
+      );
+      const rssItems: MarketNewsItem[] = [];
+      for (const res of rssResults) {
+        if (res.status !== "fulfilled") continue;
+        for (const item of res.value) {
+          if (filterSymbol && !matchesSymbolNews(item.title, filterSymbol)) continue;
+          rssItems.push({
+            id: item.id,
+            title: item.title,
+            publisher: item.publisher,
+            url: item.url,
+            published_at: item.published_at,
+            related_tickers: item.related_tickers,
+            sentiment: item.sentiment,
+            sentiment_score: item.sentiment_score,
+            topic: item.topic,
+          });
+        }
+      }
+      if (rssItems.length > 0) {
+        collected = rssItems;
+        const pubs = Array.from(new Set(rssItems.map((i) => i.publisher))).slice(0, 3);
+        provider = `RSS (${pubs.join(", ")})`;
+      } else if (ids.length) {
+        note = gatewayFailureMessage(ids[0], yahooOutcome);
+      }
+    }
   }
 
   // Deduplicate by normalized title and URL, sort newest-first

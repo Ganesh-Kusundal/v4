@@ -129,7 +129,7 @@ test("settings and connection mutations persist to core", async () => {
     const created = await realFetch(`${base}/api/connections`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label: "Persisted Conn" }),
+      body: JSON.stringify({ profile_id: "tradex_gateway", label: "Persisted Conn" }),
     });
     assert.equal(created.status, 200);
     const conn = (await created.json()) as { connection: { id: string } };

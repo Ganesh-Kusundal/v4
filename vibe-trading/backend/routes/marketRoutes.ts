@@ -1,10 +1,13 @@
 import { Router } from "express";
 import {
   gatewayHistory,
+  gatewayIndexId,
   gatewayInstrumentsResolve,
   gatewayInstrumentsSearch,
+  gatewaySymbol,
   type GatewayCallOutcome,
 } from "../services/gateway.ts";
+import { coreUniverseSymbols } from "../services/coreClient.ts";
 import {
   computeCorrelationAnalysis,
   getIndianIntradayScreener,
@@ -230,23 +233,91 @@ export function createMarketRouter(deps: MarketRouterDeps = {}): Router {
         typeof req.query.asset_class === "string" && req.query.asset_class.trim()
           ? req.query.asset_class.trim()
           : undefined;
-      const limit = req.query.limit ? Number(req.query.limit) : 50;
+      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
       const outcome: GatewayCallOutcome = { reached: false };
       const items = await gatewayInstrumentsSearch(q, assetClass, limit, outcome);
-      if (items === null) {
-        res.status(503).json({
-          error: outcome.message ?? "Instrument search unavailable",
-        });
+      if (items !== null) {
+        res.json({ query: q, count: items.length, items });
         return;
       }
-      res.json({ query: q, count: items.length, items });
+
+      const qUpper = q.toUpperCase();
+      const wantedAsset = assetClass?.toLowerCase();
+      const indexNames = [
+        "NIFTY",
+        "BANKNIFTY",
+        "SENSEX",
+        "NIFTY IT",
+        "NIFTY AUTO",
+        "NIFTY PHARMA",
+        "NIFTY FMCG",
+        "NIFTY METAL",
+        "NIFTY ENERGY",
+        "NIFTY REALTY",
+        "INDIAVIX",
+      ];
+      const coreSyms = (await coreUniverseSymbols("nifty500", 2_000).catch(() => null)) ?? [];
+      const fallbackItems: Array<Record<string, unknown>> = [];
+      const seenIds = new Set<string>();
+
+      for (const idxSym of indexNames) {
+        if (wantedAsset && wantedAsset !== "index") continue;
+        if (!idxSym.includes(qUpper)) continue;
+        const iid = gatewayIndexId(idxSym) ?? `IDX:${idxSym}`;
+        if (seenIds.has(iid)) continue;
+        seenIds.add(iid);
+        fallbackItems.push({
+          instrument_id: iid,
+          symbol: idxSym,
+          exchange: "IDX",
+          asset_class: "index",
+          expiry: null,
+          strike: null,
+          right: null,
+          lot_size: null,
+          lot_size_by_broker: {},
+          brokers: [],
+        });
+      }
+
+      for (const eqSym of coreSyms) {
+        if (wantedAsset && wantedAsset !== "equity") continue;
+        if (!eqSym.includes(qUpper)) continue;
+        const iid = gatewaySymbol(eqSym) ?? `NSE:${eqSym}`;
+        if (seenIds.has(iid)) continue;
+        seenIds.add(iid);
+        fallbackItems.push({
+          instrument_id: iid,
+          symbol: eqSym,
+          exchange: "NSE",
+          asset_class: "equity",
+          expiry: null,
+          strike: null,
+          right: null,
+          lot_size: 1,
+          lot_size_by_broker: {},
+          brokers: [],
+        });
+      }
+
+      fallbackItems.sort((a, b) => {
+        const symA = String(a.symbol);
+        const symB = String(b.symbol);
+        const rankA = symA === qUpper ? 0 : symA.startsWith(qUpper) ? 1 : 2;
+        const rankB = symB === qUpper ? 0 : symB.startsWith(qUpper) ? 1 : 2;
+        if (rankA !== rankB) return rankA - rankB;
+        return symA.localeCompare(symB);
+      });
+
+      const sliced = fallbackItems.slice(0, limit);
+      res.json({ query: q, count: sliced.length, items: sliced });
     }),
   );
 
   router.get(
     "/api/instruments/resolve",
     asyncHandler(async (req, res) => {
-      const q = String(req.query.q ?? "").trim();
+      const q = String(req.query.q ?? req.query.symbol ?? "").trim();
       if (!q) {
         res.status(400).json({ error: "q query parameter is required" });
         return;
@@ -270,7 +341,7 @@ export function createMarketRouter(deps: MarketRouterDeps = {}): Router {
   router.get(
     "/correlation/analysis",
     asyncHandler(async (req, res) => {
-      const codes = String(req.query.codes ?? "RELIANCE.NS,TCS.NS,HDFCBANK.NS,ICICIBANK.NS,INFY.NS,^NSEI");
+      const codes = String(req.query.codes ?? "RELIANCE,TCS,HDFCBANK,ICICIBANK,INFY,NIFTY");
       const days = Math.max(30, Math.min(730, Number(req.query.days) || 180));
       const method = req.query.method === "spearman" ? "spearman" : "pearson";
       const includeRegime = req.query.include_regime !== "false";
@@ -282,7 +353,7 @@ export function createMarketRouter(deps: MarketRouterDeps = {}): Router {
   router.get(
     "/correlation/regime",
     asyncHandler(async (req, res) => {
-      const codes = String(req.query.codes ?? "RELIANCE.NS,TCS.NS,HDFCBANK.NS,^NSEI");
+      const codes = String(req.query.codes ?? "RELIANCE,TCS,HDFCBANK,NIFTY");
       const days = Math.max(30, Math.min(730, Number(req.query.days) || 180));
       const data = await computeCorrelationAnalysis(codes, days, "pearson", true);
       res.json(data.regime);
@@ -293,7 +364,7 @@ export function createMarketRouter(deps: MarketRouterDeps = {}): Router {
     "/correlation",
     asyncHandler(async (req, res, next) => {
       if (isHtmlNav(req)) return next();
-      const codes = String(req.query.codes ?? "RELIANCE.NS,TCS.NS,HDFCBANK.NS,^NSEI");
+      const codes = String(req.query.codes ?? "RELIANCE,TCS,HDFCBANK,NIFTY");
       const days = Math.max(30, Math.min(730, Number(req.query.days) || 180));
       const method = req.query.method === "spearman" ? "spearman" : "pearson";
       const data = await computeCorrelationAnalysis(codes, days, method, false);

@@ -100,8 +100,18 @@ afterEach(() => {
   restoreSeedBoard();
 });
 
+const fixtureAgent = {
+  id: "alpha_scout",
+  name: "Fixture Scout",
+  role: "Research",
+  color: "#a855f7",
+  rank: "Operator" as const,
+  load: 0,
+};
+
 test("pixel-office action mutations persist the board to core", async () => {
   installCoreMock();
+  pixelOfficeState.agents.push({ ...fixtureAgent });
   const app = express();
   app.use(express.json());
   app.use(createWorkspaceRouter());
@@ -137,6 +147,7 @@ test("pixel-office action mutations persist the board to core", async () => {
 
 test("hydrate restores agents and tasks from core after a restart", async () => {
   installCoreMock();
+  pixelOfficeState.agents.push({ ...fixtureAgent });
   pixelOfficeState.tasks.unshift({
     id: "task_hydrate",
     title: "Hydrated Task",
@@ -161,8 +172,18 @@ test("hydrate restores agents and tasks from core after a restart", async () => 
   );
 });
 
-test("hydrate keeps the local seed board when core is empty", async () => {
+test("hydrate keeps the local board when core is empty", async () => {
   installCoreMock();
+  pixelOfficeState.agents.push({ ...fixtureAgent });
+  pixelOfficeState.tasks.push({
+    id: "task_local",
+    title: "Local Task",
+    description: "",
+    priority: "normal",
+    assigned_to: "alpha_scout",
+    status: "queued",
+    result: "",
+  });
   assert.equal(await hydratePixelOfficeFromCore(), 0);
   assert.ok(pixelOfficeState.agents.length > 0);
   assert.ok(pixelOfficeState.tasks.length > 0);

@@ -7,6 +7,7 @@
  */
 import { getCoreApiUrl, getCoreServiceToken } from "./config.ts";
 import type { OhlcvBar } from "./marketData.ts";
+import { simulatePortfolioResultSchema } from "../../shared/schemas.ts";
 
 export interface CoreHealthStatus {
   configured: boolean;
@@ -124,7 +125,7 @@ export async function coreHistoryById(
   if (!match) return null;
 
   const exchange = match[1].toUpperCase();
-  const symbol = match[2].toUpperCase();
+  const symbol = match[2].toUpperCase().replace(/\.(NS|BO)$/i, "");
   const params = new URLSearchParams({
     interval: toCoreInterval(timeframe),
     limit: "5000",
@@ -212,7 +213,7 @@ export async function coreIntradayBars(
   if (!match) return null;
 
   const exchange = match[1].toUpperCase();
-  const symbol = match[2].toUpperCase();
+  const symbol = match[2].toUpperCase().replace(/\.(NS|BO)$/i, "");
   const params = new URLSearchParams({
     interval: toCoreInterval(timeframe),
     limit: "5000",
@@ -922,8 +923,13 @@ export async function coreLakeSimulatePortfolio(
     });
     if (!res.ok) return null;
     const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!json || typeof json !== "object" || !("equity_curve" in json)) return null;
-    return json;
+    if (!json || typeof json !== "object") return null;
+    // Contract check: a wrong-typed equity_curve must fail closed to
+    // unavailable (callers mark the run unavailable), never leak into
+    // metric arithmetic as NaN.
+    const parsed = simulatePortfolioResultSchema.safeParse(json);
+    if (!parsed.success) return null;
+    return parsed.data as Record<string, unknown>;
   } catch {
     return null;
   } finally {

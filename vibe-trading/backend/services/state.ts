@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { listStoredRuns, getStoredRun } from "./backtestData.ts";
 import { loadMarketSeries } from "./marketData.ts";
 import { DEFAULT_OPENROUTER_FREE_MODELS, OPENROUTER_DEFAULT_BASE_URL, OPENROUTER_DEFAULT_MODEL, isConfiguredApiKey } from "./openrouter.ts";
 
@@ -75,47 +74,8 @@ export interface PaperAccountRecord {
   history: Array<Record<string, unknown>>;
 }
 
-export const paperAccounts: PaperAccountRecord[] = [
-  {
-    id: "paper_us_core",
-    label: "US Tech Momentum Paper",
-    market: "us",
-    currency: "USD",
-    start_on: "2026-09-01",
-    last_date: "2026-11-20",
-    revision: 2,
-    account_state: {
-      cash: 48240.0,
-      positions: [
-        { symbol: "NVDA", qty: 200, avg_cost: 124.5 },
-        { symbol: "AAPL", qty: 120, avg_cost: 215.2 },
-      ],
-    },
-    last_result: {
-      end_state: {
-        cash: 48240.0,
-        positions: [
-          { symbol: "NVDA", qty: 200, avg_cost: 124.5 },
-          { symbol: "AAPL", qty: 120, avg_cost: 215.2 },
-        ],
-      },
-      fills: [
-        { trade_date: "2026-11-18", symbol: "NVDA", side: "buy", qty: 50, price: 131.2, fee: 3.28 },
-      ],
-      rejected_orders: [],
-      nav_series: [
-        { date: "2026-09-01", nav: 100000, cash: 100000 },
-        { date: "2026-10-01", nav: 102450, cash: 54800 },
-        { date: "2026-11-01", nav: 104910, cash: 54800 },
-        { date: "2026-11-20", nav: 107680, cash: 48240 },
-      ],
-      warnings: [],
-      data_provenance: { source: "vibe_market_feed", bars_as_of: "2026-11-20" },
-    },
-    history: [],
-  },
-];
-paperAccounts[0].history = [paperAccounts[0].last_result!];
+export const paperAccounts: PaperAccountRecord[] = [];
+// No seeded demo account: accounts are created through POST /api/paper-accounts.
 
 export async function advancePaperAccount(
   id: string,
@@ -193,49 +153,15 @@ export async function advancePaperAccount(
 
 export const pixelOfficeState = {
   mode: "manual_planning" as const,
-  agents: [
-    { id: "macro_lead", name: "Maya Chen", role: "Macro Strategist", color: "#3b82f6", rank: "Lead" as const, load: 1 },
-    { id: "quant_researcher", name: "Devon Park", role: "Quant Researcher", color: "#10b981", rank: "Senior" as const, load: 1 },
-    { id: "risk_officer", name: "Elena Rostova", role: "Risk & Execution", color: "#f59e0b", rank: "Senior" as const, load: 1 },
-    { id: "alpha_scout", name: "Kai Sato", role: "Alpha Scout", color: "#8b5cf6", rank: "Operator" as const, load: 0 },
-  ],
-  tasks: [
-    {
-      id: "task_1",
-      title: "Audit Q4 semiconductor momentum turnover",
-      description: "Compare 10/30 vs 15/45 SMA filters across NVDA, AVGO, TSM under 10 bps slippage.",
-      priority: "high" as "low" | "normal" | "high",
-      assigned_to: "quant_researcher" as string | null,
-      status: "assigned" as "queued" | "assigned" | "completed",
-      result: "",
-    },
-    {
-      id: "task_2",
-      title: "Cross-asset correlation regime stress check",
-      description: "Monitor SPY/TLT/GLD correlation fusion density ahead of macro rate print.",
-      priority: "normal" as const,
-      assigned_to: "macro_lead" as string | null,
-      status: "assigned" as "queued" | "assigned" | "completed",
-      result: "",
-    },
-    {
-      id: "task_3",
-      title: "Verify options skew convexity on AAPL chain",
-      description: "Run butterfly convexity diagnostic across 30D and 60D slices.",
-      priority: "normal" as const,
-      assigned_to: "risk_officer" as string | null,
-      status: "completed" as "queued" | "assigned" | "completed",
-      result: "Zero static arbitrage violations across 13 strikes; put wing skew steepened +1.4 vol pts.",
-    },
-  ],
+  // No seeded agents/tasks: the board starts empty; agents are added by the user.
+  agents: [] as Array<{ id: string; name: string; role: string; color: string; rank: "Operator" | "Senior" | "Lead"; load: number }>,
+  tasks: [] as Array<{ id: string; title: string; description: string; priority: "low" | "normal" | "high"; assigned_to: string | null; status: "queued" | "assigned" | "completed"; result: string }>,
 };
 
 // --- Research Artifacts ---
 
-function shaHex(s: string) {
-  return crypto.createHash("sha256").update(s).digest("hex");
-}
-
+// No seeded artifacts: the store starts empty and only revisions
+// created through the API (or hydrated from core) exist.
 export const researchArtifacts: Array<{
   revision_id: string;
   artifact_id: string;
@@ -257,199 +183,11 @@ export const researchArtifacts: Array<{
   goal_id: string | null;
   session_id: string | null;
   run_id: string | null;
-}> = [
-  {
-    revision_id: "rev_tech_mom_001",
-    artifact_id: "art_us_tech_momentum",
-    revision_number: 1,
-    previous_revision_id: null,
-    subject: "US Mega-Cap Tech Dual-MA Momentum Thesis",
-    universe: "NVDA, AAPL, MSFT, QQQ",
-    content: "# Thesis\n\nTrend persistence across US large-cap AI infrastructure leaders remains statistically significant at the 10/30 daily SMA horizon.\n\n## Key Findings\n- Positive out-of-sample walk-forward Sharpe across 3 of 4 rolling quarters.\n- Drawdowns cluster during correlation fusion regimes; adding a 20D realized-vol cap reduces tail loss.\n",
-    content_hash: shaHex("us_tech_mom_v1"),
-    provenance_hash: shaHex("prov_v1"),
-    identity_hash: shaHex("id_v1"),
-    data_as_of: "2026-11-20",
-    created_at: "2026-11-22T09:15:00.000Z",
-    evidence: [{ source: "backtest", run_id: "run_20261124_us_tech_momentum", note: "1Y dual-MA backtest metrics" }],
-    evidence_missing: false,
-    verification_status: "verified",
-    completeness: "complete",
-    hypothesis_id: "hyp_mom_01",
-    goal_id: null,
-    session_id: null,
-    run_id: "run_20261124_us_tech_momentum",
-  },
-  {
-    revision_id: "rev_crypto_trend_001",
-    artifact_id: "art_crypto_trend",
-    revision_number: 1,
-    previous_revision_id: null,
-    subject: "Crypto Trend-Following Volatility Filter",
-    universe: "BTC-USD, ETH-USD",
-    content: "# Crypto Trend Filter\n\nA 14/40 dual moving average filter captures directional upside in BTC-USD and ETH-USD while sidestepping extended drawdown regimes.\n\n## Next Steps\n- Test fee sensitivity at 2x and 4x exchange taker fees in Research Lab.\n",
-    content_hash: shaHex("crypto_trend_v1"),
-    provenance_hash: shaHex("prov_c1"),
-    identity_hash: shaHex("id_c1"),
-    data_as_of: "2026-11-21",
-    created_at: "2026-11-21T17:00:00.000Z",
-    evidence: [{ source: "backtest", run_id: "run_20261121_crypto_trend", note: "Crypto dual-MA run" }],
-    evidence_missing: false,
-    verification_status: "verified",
-    completeness: "complete",
-    hypothesis_id: "hyp_crypto_02",
-    goal_id: null,
-    session_id: null,
-    run_id: "run_20261121_crypto_trend",
-  },
-];
-
-// --- Research Lab Jobs ---
-
-export const labJobs = new Map<string, Record<string, unknown>>();
-
-export function getResearchLabCatalog() {
-  const runs = listStoredRuns(20).map((r) => {
-    const full = getStoredRun(r.run_id);
-    const ctx = (full?.data.run_context ?? {}) as Record<string, string | number | boolean | null>;
-    return {
-      id: r.run_id,
-      codes: r.codes ?? [],
-      start_date: r.start_date ?? "2025-11-24",
-      end_date: r.end_date ?? "2026-11-20",
-      has_prices: true,
-      has_trace: true,
-      parameters: { fast_ma: ctx.fast_ma ?? 10, slow_ma: ctx.slow_ma ?? 30 },
-    };
-  });
-  return {
-    runs,
-    cases: [
-      { id: "case_grounding_backtest", scenario: "Backtest Evidence Grounding", prompt: "Verify all cited Sharpe and drawdown figures match equity.csv", checks: ["metrics_citation", "no_lookahead", "fee_disclosure"] },
-      { id: "case_options_arb", scenario: "Options Surface Arbitrage Check", prompt: "Verify European call slices satisfy vertical spread and butterfly convexity", checks: ["vertical_bounds", "butterfly_convexity"] },
-    ],
-  };
-}
-
-export function createResearchLabJob(action: "cost_sensitivity" | "walk_forward" | "factor_audit" | "replay", requestBody: Record<string, unknown>) {
-  const id = `lab_${crypto.randomBytes(5).toString("hex")}`;
-  let result: Record<string, unknown>;
-  if (action === "cost_sensitivity") {
-    result = {
-      kind: "cost_sensitivity",
-      rows: [
-        { name: "Baseline (1x fees, +0 bps)", fee_multiplier: 1, extra_slippage_bps: 0, total_return: 0.246, max_drawdown: -0.112, sharpe: 1.48 },
-        { name: "Moderate (2x fees, +5 bps)", fee_multiplier: 2, extra_slippage_bps: 5, total_return: 0.218, max_drawdown: -0.119, sharpe: 1.31 },
-        { name: "Stressed (3x fees, +10 bps)", fee_multiplier: 3, extra_slippage_bps: 10, total_return: 0.184, max_drawdown: -0.128, sharpe: 1.11 },
-        { name: "Severe (5x fees, +20 bps)", fee_multiplier: 5, extra_slippage_bps: 20, total_return: 0.112, max_drawdown: -0.149, sharpe: 0.68 },
-      ],
-      break_even_brackets: [{ fee_multiplier_interval: [7.5, 9.0], extra_slippage_bps: 35 }],
-    };
-  } else if (action === "walk_forward") {
-    result = {
-      kind: "walk_forward",
-      folds: [
-        { fold: 1, name: "Fold 1 (Q1 OOS)", parameters: { fast_ma: 10, slow_ma: 30 }, test_start: "2026-01-02", test_end: "2026-03-31", test: { metrics: { total_return: 0.064, max_drawdown: -0.048, sharpe: 1.41 }, run_dir: "runs/wf_fold_1" } },
-        { fold: 2, name: "Fold 2 (Q2 OOS)", parameters: { fast_ma: 12, slow_ma: 35 }, test_start: "2026-04-01", test_end: "2026-06-30", test: { metrics: { total_return: 0.052, max_drawdown: -0.062, sharpe: 1.18 }, run_dir: "runs/wf_fold_2" } },
-        { fold: 3, name: "Fold 3 (Q3 OOS)", parameters: { fast_ma: 10, slow_ma: 28 }, test_start: "2026-07-01", test_end: "2026-09-30", test: { metrics: { total_return: -0.014, max_drawdown: -0.071, sharpe: -0.22 }, run_dir: "runs/wf_fold_3" } },
-        { fold: 4, name: "Fold 4 (Q4 OOS)", parameters: { fast_ma: 14, slow_ma: 40 }, test_start: "2026-10-01", test_end: "2026-11-20", test: { metrics: { total_return: 0.079, max_drawdown: -0.039, sharpe: 1.84 }, run_dir: "runs/wf_fold_4" } },
-      ],
-      oos_total_return: 0.189,
-      holdout: {
-        fold: 5,
-        name: "Final Holdout",
-        parameters: { fast_ma: 12, slow_ma: 35 },
-        test_start: "2026-10-15",
-        test_end: "2026-11-20",
-        total_return: 0.051,
-        test: { metrics: { total_return: 0.051, max_drawdown: -0.031, sharpe: 1.62 }, run_dir: "runs/wf_holdout" },
-      },
-    };
-  } else if (action === "factor_audit") {
-    result = {
-      kind: "factor_audit",
-      count: 4,
-      finding_count: 1,
-      rows: [
-        { id: "wq101_alpha006", minimum_bars: 10, policy: "full_window", valid: true, findings: [] },
-        { id: "wq101_alpha041", minimum_bars: 5, policy: "full_window", valid: true, findings: [] },
-        { id: "gtja191_alpha067", minimum_bars: 24, policy: "recursive_seed", valid: true, findings: [] },
-        { id: "custom_lookahead_probe", minimum_bars: 20, policy: "partial_window", valid: false, findings: ["Warmup bars below minimum window threshold"] },
-      ],
-    };
-  } else {
-    result = {
-      kind: "replay",
-      evaluation_status: "passed",
-      summary: { evaluation_coverage: 1.0 },
-      reports: [
-        {
-          case_id: String(requestBody.case_id || "case_grounding_backtest"),
-          verdicts: [
-            { status: "pass", code: "metrics_citation", detail: "All numerical metrics verified against equity.csv artifact." },
-            { status: "pass", code: "no_lookahead", detail: "Signal timestamps strictly precede execution bars." },
-          ],
-        },
-      ],
-    };
-  }
-
-  const job = {
-    id,
-    action,
-    status: "completed",
-    progress: { completed: 4, total: 4, phase: "done", label: "Completed" },
-    result,
-    request: requestBody,
-  };
-  labJobs.set(id, job);
-  return job;
-}
+}> = [];
 
 // --- Scheduled Runs ---
 
-export const scheduledRuns: Array<Record<string, unknown>> = [
-  {
-    id: "sched_morning_brief",
-    prompt: "Summarize pre-market momentum and volatility regimes across SPY, QQQ, NVDA, and BTC-USD.",
-    title: "Daily Market Regime Brief",
-    source_type: "prompt",
-    playbook_slug: null,
-    end_at: null,
-    schedule: "0 8 * * 1-5",
-    timezone: "America/New_York",
-    next_run_at: Math.floor(Date.now() / 1000) + 14400,
-    status: "completed",
-    created_at: Math.floor(Date.now() / 1000) - 86400 * 5,
-    last_run_at: Math.floor(Date.now() / 1000) - 72000,
-    consecutive_failures: 0,
-    last_error: null,
-    failure_kind: null,
-    config: {},
-    delivery_channel: null,
-    delivery_target: null,
-    delivery_format: null,
-    protect_pdf: false,
-    delivery_target_ref: null,
-    delivery_target_label: null,
-    delivery_status: "none",
-    delivery_error: null,
-    delivery_updated_at: null,
-    delivery_attempts: 0,
-    delivery_provider_message_id: null,
-    last_verdict: {
-      session_id: "sess_welcome",
-      recorded_at: Math.floor(Date.now() / 1000) - 72000,
-      parse: "ok",
-      outcome: "bullish_bias",
-      items: [
-        { symbol: "NVDA", state: "bullish", reason: "10D SMA above 30D SMA with healthy volume" },
-        { symbol: "SPY", state: "neutral", reason: "Low realized vol, awaiting macro catalyst" },
-      ],
-      previous: null,
-    },
-  },
-];
+export const scheduledRuns: Array<Record<string, unknown>> = [];
 
 // --- Settings: LLM, Channels ---
 
@@ -495,7 +233,7 @@ const openRouterConfiguredByDefault =
 
 export const llmSettingsState = {
   provider: openRouterConfiguredByDefault ? "openrouter" : "gemini",
-  model_name: openRouterConfiguredByDefault ? OPENROUTER_DEFAULT_MODEL : "gemini-4-hydrogen",
+  model_name: openRouterConfiguredByDefault ? OPENROUTER_DEFAULT_MODEL : (process.env.GEMINI_MODEL?.trim() || ""),
   base_url: openRouterConfiguredByDefault
     ? (process.env.OPENROUTER_BASE_URL || OPENROUTER_DEFAULT_BASE_URL)
     : "https://generativelanguage.googleapis.com",
@@ -531,10 +269,10 @@ export const llmSettingsState = {
       label: "Gemini (Server-Side)",
       backend: "google_genai",
       automatic_model_list: false,
-      model_options: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
+      model_options: [] as string[],
       api_key_env: "GEMINI_API_KEY",
       base_url_env: "GEMINI_BASE_URL",
-      default_model: "gemini-4-hydrogen",
+      default_model: process.env.GEMINI_MODEL?.trim() || "",
       default_base_url: "https://generativelanguage.googleapis.com",
       api_key_required: false,
       auth_type: "api_key",
@@ -704,7 +442,7 @@ export const SWARM_PRESETS = [
     description: "Fundamental analyst, technical strategist, and risk officer collaborate on a full investment memo.",
     agent_count: 3,
     variables: [
-      { name: "symbol", description: "Primary ticker symbol (e.g., RELIANCE.NS, TCS.NS, HDFCBANK.NS)", required: true },
+      { name: "symbol", description: "Primary ticker symbol (e.g., RELIANCE, TCS, HDFCBANK)", required: true },
       { name: "horizon", description: "Investment horizon (e.g., 3 months, 1 year)", required: false },
     ],
   },

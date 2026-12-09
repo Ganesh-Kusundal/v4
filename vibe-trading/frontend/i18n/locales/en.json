@@ -413,13 +413,13 @@
     "examples": {
       "crossMarketPortfolio": "Balance a 3-stock portfolio",
       "crossMarketPortfolioDesc": "Split money across 3 NSE blue chips so each carries equal risk (risk parity), then compare to equal weights",
-      "crossMarketPortfolioPrompt": "Build a risk-parity portfolio with RELIANCE.NS, TCS.NS, HDFCBANK.NS, backtest over the past year, and compare with equal-weighted benchmark",
+      "crossMarketPortfolioPrompt": "Build a risk-parity portfolio with RELIANCE, TCS, HDFCBANK, backtest over the past year, and compare with equal-weighted benchmark",
       "btcMacd": "NSE MACD Strategy",
       "btcMacdDesc": "Minute-level NSE MACD strategy backtest",
-      "btcMacdPrompt": "Backtest MACD strategy on RELIANCE.NS 5-minute bars: fast=12, slow=26, signal=9, last 30 days",
+      "btcMacdPrompt": "Backtest MACD strategy on RELIANCE 5-minute bars: fast=12, slow=26, signal=9, last 30 days",
       "usTechMaxDiv": "Spread Risk Across Blue Chips",
       "usTechMaxDivDesc": "Weights 5 blue chips so no single name dominates the risk (max-diversification optimizer)",
-      "usTechMaxDivPrompt": "Backtest the maximum diversification portfolio for TCS.NS, HDFCBANK.NS, INFY.NS, RELIANCE.NS, ICICIBANK.NS over the past year",
+      "usTechMaxDivPrompt": "Backtest the maximum diversification portfolio for TCS, HDFCBANK, INFY, RELIANCE, ICICIBANK over the past year",
       "multiFactorAlpha": "Multi-Factor Alpha Model",
       "multiFactorAlphaDesc": "Blend 4 stock-picking signals across Nifty 500 stocks, weighted by how well each predicted returns (IC)",
       "multiFactorAlphaPrompt": "Build a multi-factor alpha model using momentum, reversal, volatility, and turnover on Nifty 500 constituents with IC-weighted factor synthesis, backtest 2025-2026",
@@ -428,19 +428,19 @@
       "optionsGreeksPrompt": "Calculate option Greeks using Black-Scholes: spot=100, strike=105, risk-free rate=3%, vol=25%, expiry=90 days, analyze Delta/Gamma/Theta/Vega",
       "valueCommittee": "Value Investing Committee",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu — four-master debate on one stock",
-      "valueCommitteePrompt": "Use run_swarm with the value_investing_committee preset to analyze Reliance Industries (RELIANCE.NS): Buffett on moat & price, Munger on inversion, Duan Yongping on business & management, Li Lu on 10-year certainty, then the chair synthesizes consensus and contradictions",
+      "valueCommitteePrompt": "Use run_swarm with the value_investing_committee preset to analyze Reliance Industries (RELIANCE): Buffett on moat & price, Munger on inversion, Duan Yongping on business & management, Li Lu on 10-year certainty, then the chair synthesizes consensus and contradictions",
       "bottleneckHunter": "Supply-Chain Bottleneck Hunter",
       "bottleneckHunterDesc": "Find the small suppliers a big trend can't run without, then check if they're still cheap",
       "bottleneckHunterPrompt": "Use the bottleneck-hunter skill to find Layer 2/3 supply-chain bottleneck opportunities in AI infrastructure (optics / lasers / InP substrates), score each choke point and list candidate companies that pass the valuation gate",
       "thesisTracker": "Investment Thesis Tracker",
       "thesisTrackerDesc": "Write down why you own it in 5 sentences, plus the red lines that would make you sell",
-      "thesisTrackerPrompt": "Use the thesis-tracker skill to build an investment thesis for TCS (TCS.NS): 5-sentence core thesis, falsifiable assumptions, red lines, and valuation anchors, verified with financial_rigor",
+      "thesisTrackerPrompt": "Use the thesis-tracker skill to build an investment thesis for TCS (TCS): 5-sentence core thesis, falsifiable assumptions, red lines, and valuation anchors, verified with financial_rigor",
       "valuationCheck": "Check if a stock is expensive",
       "valuationCheckDesc": "Recompute PE / PB / ROE / market cap to the cent, then stress it under 3 growth scenarios",
       "valuationCheckPrompt": "Use the financial_rigor tool to verify TCS's valuation: price 2500, EPS 135, book value per share 280 — compute PE, PB, ROE exactly, then a three-scenario valuation (growth 12%/8%/0%, PE 22/18/14, 3 years)",
       "investmentCommittee": "Buy or sell? Let a committee debate",
       "investmentCommitteeDesc": "Multi-agent debate: long vs short, risk review, PM decision",
-      "investmentCommitteePrompt": "[Swarm Team Mode] Use the investment_committee preset to evaluate whether to go long or short on TCS.NS given current market conditions",
+      "investmentCommitteePrompt": "[Swarm Team Mode] Use the investment_committee preset to evaluate whether to go long or short on TCS given current market conditions",
       "quantStrategyDesk": "Quant Strategy Desk",
       "quantStrategyDeskDesc": "Screening → factor research → backtest → risk audit pipeline",
       "quantStrategyDeskPrompt": "[Swarm Team Mode] Use the quant_strategy_desk preset to find and backtest the best momentum strategy on Nifty 500 constituents",
@@ -464,7 +464,7 @@
       "analyzePortfolioPrompt": "Use the selected trading connector profile to summarize my account, positions, concentration, cash, and portfolio risk. Do not place or modify orders.",
       "quoteTrend": "Quote & Trend",
       "quoteTrendDesc": "Fetch a quote plus recent daily bars through the selected connector",
-      "quoteTrendPrompt": "Use the selected trading connector to fetch a TCS.NS quote and 30 daily bars, then summarize the current quote versus the recent trend. Keep it read-only.",
+      "quoteTrendPrompt": "Use the selected trading connector to fetch a TCS quote and 30 daily bars, then summarize the current quote versus the recent trend. Keep it read-only.",
       "trainShadow": "Train My Shadow from Journal",
       "trainShadowDesc": "Extract your strategy rules from a broker CSV and persist a Shadow profile",
       "trainShadowPrompt": "Train my shadow account from the trading journal I just uploaded — show the extracted rules and confirm they look like my behavior",
@@ -1064,7 +1064,7 @@
           "step2": "Add the bot capability to the app and enable Stream Mode for it.",
           "step3": "Copy the app's AppKey into Client ID and its AppSecret into Client Secret.",
           "step4": "Publish the app so it is available to your organization.",
-          "step5": "Return here, click Test connection, then enable the channel.",
+          "step5": "Return here and enable the channel.",
           "docsLabel": "Open the DingTalk developer console"
         },
         "qq": {
@@ -1074,7 +1074,7 @@
           "step2": "Copy the AppID and AppSecret from the bot's development settings page.",
           "step3": "Paste them into the AppID and AppSecret fields above.",
           "step4": "Add the bot to a QQ group or chat with it privately, following the platform's sandbox/publish rules.",
-          "step5": "Return here, click Test connection, then enable the channel.",
+          "step5": "Return here and enable the channel.",
           "docsLabel": "Open the QQ Open Platform"
         },
         "email": {
@@ -1083,7 +1083,7 @@
           "step1": "Get the IMAP and SMTP host names and ports from your mail provider (usually imap.<provider> on 993 and smtp.<provider> on 587).",
           "step2": "Enable IMAP and SMTP access in your mailbox settings and, if the provider requires one (Gmail, QQ Mail and other 2FA providers), create an app password.",
           "step3": "Fill in the IMAP and SMTP credentials above, set From address, and add your own address to Allowed senders.",
-          "step4": "Click Test connection — it probes the IMAP login, the mailbox folder, and the SMTP login.",
+          "step4": "Double-check the IMAP and SMTP host, port and credentials above before saving.",
           "step5": "Tick Consent granted, then enable the channel; automatic replies then reach senders whose mail passes the DKIM/SPF checks.",
           "docsLabel": "Open the Vibe-Trading docs"
         },
@@ -1094,7 +1094,7 @@
           "step2": "Set a static token, or a token-issue path plus its bearer secret so clients can request short-lived tokens.",
           "step3": "Connect clients with ws://host:port/path?client_id=...&token=...",
           "step4": "Saving while the channel is running hot-swaps the server: connected clients (including this Web UI chat) briefly disconnect and reconnect.",
-          "step5": "Click Test connection — it validates the SSL certificate/key material and the address availability locally.",
+          "step5": "Double-check the SSL certificate/key paths and bind address above before saving.",
           "docsLabel": "Open the Vibe-Trading docs"
         },
         "feishu": {
@@ -1104,7 +1104,7 @@
           "step2": "Add the Bot capability to the app.",
           "step3": "Under Event Subscription, subscribe to receiving messages (im.message.receive_v1) and choose Long Connection mode.",
           "step4": "Copy the App ID and App Secret from Credentials & Basic Info and paste them into the fields above.",
-          "step5": "Create a version and publish the app (admin approval if your tenant requires it), then enable the channel here — it hot-applies with no restart. For international Lark tenants, set domain to \"lark\".",
+          "step5": "Create a version and publish the app (admin approval if your tenant requires it), then save the enabled setting here — no delivery adapter is implemented in this build, so enabling stores configuration only. For international Lark tenants, set domain to \"lark\".",
           "docsLabel": "Open the Feishu Open Platform"
         },
         "discord": {
@@ -1114,7 +1114,7 @@
           "step2": "Open the Bot page, reset the token, and copy it.",
           "step3": "Under Privileged Gateway Intents, enable MESSAGE CONTENT INTENT — the default intents require it.",
           "step4": "Generate an OAuth2 invite URL with the bot (and applications.commands) scope and add the bot to your server.",
-          "step5": "Paste the token here, click Test connection, then enable the channel.",
+          "step5": "Paste the token here, then enable the channel.",
           "docsLabel": "Open the Discord developer documentation"
         }
       }
@@ -1218,7 +1218,7 @@
     "save": "Save",
     "cancelGoal": "Cancel goal",
     "describeGoal": "Describe the research goal to attach to this session",
-    "placeholder": "e.g. Test a simple moving-average strategy on RELIANCE.NS over the past year",
+    "placeholder": "e.g. Test a simple moving-average strategy on RELIANCE over the past year",
     "send": "Send message",
     "messageInputLabel": "Message to the agent",
     "inputHint": "Enter to send · Shift+Enter for a new line",
@@ -1565,7 +1565,7 @@
   "correlation": {
     "title": "Correlation Matrix",
     "assetCodes": "Asset codes",
-    "assetCodesHint": "Comma-separated ticker symbols, e.g. RELIANCE.NS,TCS.NS,HDFCBANK.NS",
+    "assetCodesHint": "Comma-separated ticker symbols, e.g. RELIANCE,TCS,HDFCBANK",
     "windowDays": "Window (days)",
     "method": "Method",
     "method_pearson": "Pearson",

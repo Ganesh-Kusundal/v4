@@ -1,10 +1,12 @@
-import { labJobs, researchArtifacts, scheduledRuns } from "./state.ts";
+import { researchArtifacts, scheduledRuns } from "./state.ts";
 import { entityPersistence, type EntityRow } from "./entityPersistence.ts";
 
 /**
- * Research-state persistence (spec 0007 P3): artifact revisions, lab jobs
- * and scheduled runs live in core entities; the state.ts arrays/Map are the
- * cache. Artifact revisions are immutable documents keyed by revision_id.
+ * Research-state persistence (spec 0007 P3): artifact revisions and
+ * scheduled runs live in core entities; the state.ts arrays are the cache.
+ * Artifact revisions are immutable documents keyed by revision_id.
+ * (Lab jobs were removed with the fabricated Research Lab surface; any
+ * persisted `lab_job` entities in core are ignored on hydrate.)
  */
 
 type ArtifactRecord = (typeof researchArtifacts)[number];
@@ -25,14 +27,6 @@ function sortArtifacts(): void {
 export function persistResearchArtifact(rev: ArtifactRecord): void {
   entityPersistence.enqueuePut("research_artifact", rev.revision_id, rev as unknown as Record<string, unknown>, (_kind, _id, remote) => {
     if (remote) upsertArtifact(remote.data);
-  });
-}
-
-export function persistLabJob(job: Record<string, unknown>): void {
-  const id = String(job.id ?? "");
-  if (!id) return;
-  entityPersistence.enqueuePut("lab_job", id, job, (_kind, entityId, remote) => {
-    if (remote) labJobs.set(entityId, remote.data);
   });
 }
 
@@ -62,7 +56,7 @@ function createdAtSeconds(row: EntityRow): number {
   return typeof v === "number" ? v : 0;
 }
 
-/** Hydrate artifacts, lab jobs and scheduled runs from core. Returns rows loaded. */
+/** Hydrate artifacts and scheduled runs from core. Returns rows loaded. */
 export async function hydrateResearchFromCore(): Promise<number> {
   let loaded = 0;
 
@@ -71,12 +65,6 @@ export async function hydrateResearchFromCore(): Promise<number> {
     for (const row of artifacts) upsertArtifact(row.data);
     sortArtifacts();
     loaded += artifacts.length;
-  }
-
-  const jobs = await entityPersistence.hydrate("lab_job");
-  if (jobs) {
-    for (const row of jobs) labJobs.set(row.entity_id, row.data);
-    loaded += jobs.length;
   }
 
   const runs = await entityPersistence.hydrate("scheduled_run");

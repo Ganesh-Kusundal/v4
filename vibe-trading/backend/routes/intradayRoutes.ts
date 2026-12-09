@@ -41,8 +41,8 @@ export function createIntradayRouter(): Router {
 
   router.get("/api/intraday/demos", (_req, res) => {
     res.json({
-      active_banking: hydrateIntradayWorkspace(buildDemoScenario("active_banking")),
-      no_trade: hydrateIntradayWorkspace(buildDemoScenario("no_trade")),
+      active_banking: { ...hydrateIntradayWorkspace(buildDemoScenario("active_banking")), demo: true },
+      no_trade: { ...hydrateIntradayWorkspace(buildDemoScenario("no_trade")), demo: true },
     });
   });
 
@@ -73,7 +73,7 @@ export function createIntradayRouter(): Router {
     }
     if (mode === "active_banking" || mode === "no_trade") {
       const loaded = setServerIntradayState(buildDemoScenario(mode));
-      return res.json(loaded);
+      return res.json({ ...loaded, demo: true });
     }
     return res.status(400).json({ detail: "Invalid demo mode. Expected active_banking, no_trade, or fresh." });
   });

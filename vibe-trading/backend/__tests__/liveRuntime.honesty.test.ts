@@ -66,26 +66,16 @@ test("GET /live/status still answers with an honest (possibly empty) broker list
   assert.equal(typeof body.global_halted, "boolean");
 });
 
-// /live/halt + /live/resume stay: they flip liveRuntimeState.global_halted,
-// which GET /live/status reads back — a real (if minimal) kill switch.
-test("POST /live/halt and /live/resume still toggle the global halt flag", async () => {
-  const halt = await fetch(`${base}/live/halt`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ reason: "test" }),
-  });
-  assert.equal(halt.status, 200);
-  const haltBody = (await halt.json()) as { halted?: boolean };
-  assert.equal(haltBody.halted, true);
-
-  const statusHalted = await fetch(`${base}/live/status`);
-  const statusBody = (await statusHalted.json()) as { global_halted?: boolean };
-  assert.equal(statusBody.global_halted, true);
-
-  const resume = await fetch(`${base}/live/resume`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({}),
-  });
-  assert.equal(resume.status, 200);
+// /live/halt + /live/resume were removed: no frontend caller remains (the
+// wrappers were deleted with the live-runner UI), so the toggle mutated
+// state nothing could set. global_halted stays readable via /live/status.
+test("POST /live/halt and /live/resume are absent (no frontend caller remains)", async () => {
+  for (const path of ["/live/halt", "/live/resume"]) {
+    const res = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(res.status, 404, path);
+  }
 });

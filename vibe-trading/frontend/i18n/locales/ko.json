@@ -417,13 +417,13 @@
       "optionsGreeksDesc": "옵션 가격을 계산하고 주가·시간·변동성 변화에 얼마나 민감한지(Greeks) 확인",
       "valueCommittee": "가치투자 위원회",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu 네 관점으로 한 종목 토론",
-      "valueCommitteePrompt": "run_swarm으로 value_investing_committee 프리셋을 사용해 Reliance Industries (RELIANCE.NS)를 분석하세요: Buffett은 moat와 가격, Munger는 역발상, Duan Yongping은 사업과 경영진, Li Lu는 10년 확실성을 평가하고 의장이 합의점과 모순을 종합하세요",
+      "valueCommitteePrompt": "run_swarm으로 value_investing_committee 프리셋을 사용해 Reliance Industries (RELIANCE)를 분석하세요: Buffett은 moat와 가격, Munger는 역발상, Duan Yongping은 사업과 경영진, Li Lu는 10년 확실성을 평가하고 의장이 합의점과 모순을 종합하세요",
       "bottleneckHunter": "공급망 병목 헌터",
       "bottleneckHunterDesc": "큰 흐름에 꼭 필요한 소규모 공급업체를 찾고 아직 저평가되어 있는지 확인",
       "bottleneckHunterPrompt": "bottleneck-hunter 스킬을 사용해 AI 인프라(광통신 / 레이저 / InP 기판)의 Layer 2/3 공급망 병목 기회를 찾고, 각 병목을 점수화한 뒤 밸류에이션 게이트를 통과하는 후보 기업을 나열하세요",
       "thesisTracker": "투자 테제 트래커",
       "thesisTrackerDesc": "보유 이유를 5문장으로 정리하고 매도를 결정할 레드라인도 설정",
-      "thesisTrackerPrompt": "thesis-tracker 스킬로 TCS (TCS.NS)의 투자 테제를 작성하세요: 5문장 핵심 테제, 반증 가능한 가정, 레드라인, 밸류에이션 앵커를 financial_rigor로 검증하세요",
+      "thesisTrackerPrompt": "thesis-tracker 스킬로 TCS (TCS)의 투자 테제를 작성하세요: 5문장 핵심 테제, 반증 가능한 가정, 레드라인, 밸류에이션 앵커를 financial_rigor로 검증하세요",
       "valuationCheck": "고평가 여부 점검(PE/PB/ROE)",
       "valuationCheckDesc": "PE / PB / ROE / 시가총액을 세부 단위까지 다시 계산하고 3가지 성장 시나리오로 스트레스 테스트",
       "valuationCheckPrompt": "financial_rigor 도구로 TCS의 밸류에이션을 검증하세요: 가격 1500, EPS 68.6, 주당순자산 180으로 PE, PB, ROE를 정확히 계산하고, 3년 3개 시나리오(성장률 12%/8%/0%, PE 22/18/14)도 계산하세요",
@@ -451,12 +451,12 @@
       "shadowDeltaDesc": "섀도우 전략을 백테스트하고 실제 PnL과의 차이를 귀인 분석",
       "shadowReport": "섀도우 리포트 생성",
       "shadowReportDesc": "공유 가능한 8개 섹션 보고서로 계정 가치 추이, 위험조정 수익률, 수익 발생 원인을 제공",
-      "crossMarketPortfolioPrompt": "RELIANCE.NS, TCS.NS, HDFCBANK.NS로 리스크 패리티 포트폴리오를 구축하고 2024년 전체 백테스트하여 등가중 벤치마크와 비교",
-      "btcMacdPrompt": "RELIANCE.NS 5분봉으로 MACD 전략 백테스트: 단기선12, 장기선26, 시그널9, 최근 30일",
-      "usTechMaxDivPrompt": "TCS.NS, HDFCBANK.NS, INFY.NS, RELIANCE.NS, ICICIBANK.NS의 최대 분산 포트폴리오를 2024년 전체 백테스트",
+      "crossMarketPortfolioPrompt": "RELIANCE, TCS, HDFCBANK로 리스크 패리티 포트폴리오를 구축하고 2024년 전체 백테스트하여 등가중 벤치마크와 비교",
+      "btcMacdPrompt": "RELIANCE 5분봉으로 MACD 전략 백테스트: 단기선12, 장기선26, 시그널9, 최근 30일",
+      "usTechMaxDivPrompt": "TCS, HDFCBANK, INFY, RELIANCE, ICICIBANK의 최대 분산 포트폴리오를 2024년 전체 백테스트",
       "multiFactorAlphaPrompt": "Nifty 500 구성 종목에서 모멘텀, 반전, 거래량, 변동성을 활용한 다중 요인 Alpha 모델을 IC 가중 요인 합성으로 구축하고 2023-2024년 백테스트",
       "optionsGreeksPrompt": "Black-Scholes로 옵션 Greeks 계산: 현물=100, 행사가=105, 무위험 이자율=3%, 변동성=25%, 만기=90일, Delta/Gamma/Theta/Vega 분석",
-      "investmentCommitteePrompt": "[Swarm 팀 모드] investment_committee 프리셋을 사용하여 현재 시장 환경에서 TCS.NS를 롱할지 숏할지 평가",
+      "investmentCommitteePrompt": "[Swarm 팀 모드] investment_committee 프리셋을 사용하여 현재 시장 환경에서 TCS를 롱할지 숏할지 평가",
       "quantStrategyDeskPrompt": "[Swarm 팀 모드] quant_strategy_desk 프리셋을 사용하여 Nifty 500 구성 종목에서 최적의 모멘텀 전략을 찾아 백테스트",
       "earningsReportPrompt": "업로드한 실적 보고서의 주요 재무 지표, 리스크, 전망을 요약",
       "macroResearchPrompt": "최신 중앙은행 통화 정책 보고서를 읽고 A주 시장에 미치는 영향을 요약",
@@ -464,7 +464,7 @@
       "diagnoseBehaviorPrompt": "매매 일지에 4가지 행동 진단(처분 효과, 과매매, 모멘텀 추격, 닻 고정)을 실행하고 어떤 편향이 PnL에 가장 해로운지 알려주세요",
       "checkConnectorPrompt": "내 트레이딩 커넥터 프로필을 나열하고 선택된 것을 보여준 다음 해당 커넥터를 확인하세요. 준비되지 않았다면 어떤 설정 단계가 누락되었는지 정확히 알려주세요. 주문하지 마세요.",
       "analyzePortfolioPrompt": "선택한 트레이딩 커넥터 프로필을 사용하여 내 계좌, 포지션, 집중도, 현금, 포트폴리오 리스크를 요약하세요. 주문하지 마세요.",
-      "quoteTrendPrompt": "선택한 트레이딩 커넥터로 TCS.NS의 시세와 30일 일봉을 가져온 다음 현재 시세를 최근 추세와 비교하여 요약하세요. 읽기 전용으로 유지하세요.",
+      "quoteTrendPrompt": "선택한 트레이딩 커넥터로 TCS의 시세와 30일 일봉을 가져온 다음 현재 시세를 최근 추세와 비교하여 요약하세요. 읽기 전용으로 유지하세요.",
       "trainShadowPrompt": "방금 업로드한 매매 일지에서 내 섀도우 계좌를 학습 — 추출된 규칙을 보여주고 내 행동과 일치하는지 확인",
       "shadowDeltaPrompt": "지난 90일간의 섀도우 백테스트를 실행하고 실제 PnL이 섀도우와 갈라진 부분(규칙 위반, 조기 퇴장, 시그널 놓침)을 세분화하여 분석",
       "shadowReportPrompt": "섀도우 리포트를 렌더링하고 URL을 제공 — 내 PnL vs 섀도우 델타를 선두에 표시",
@@ -1058,7 +1058,7 @@
           "step2": "앱에 봇 기능을 추가하고 Stream 모드를 사용 설정합니다.",
           "step3": "앱의 AppKey를 Client ID에, AppSecret을 Client Secret에 붙여 넣습니다.",
           "step4": "앱을 게시하여 조직에서 사용할 수 있게 합니다.",
-          "step5": "여기로 돌아와 '연결 테스트'를 클릭한 다음 채널을 사용 설정합니다.",
+          "step5": "여기로 돌아와 채널을 사용 설정합니다.",
           "docsLabel": "DingTalk 개발자 콘솔 열기"
         },
         "qq": {
@@ -1068,7 +1068,7 @@
           "step2": "봇의 개발 설정 페이지에서 AppID와 AppSecret을 복사합니다.",
           "step3": "위의 AppID 및 AppSecret 필드에 붙여 넣습니다.",
           "step4": "플랫폼의 샌드박스/게시 규칙에 따라 봇을 QQ 그룹에 추가하거나 개인 채팅을 시작합니다.",
-          "step5": "여기로 돌아와 '연결 테스트'를 클릭한 다음 채널을 사용 설정합니다.",
+          "step5": "여기로 돌아와 채널을 사용 설정합니다.",
           "docsLabel": "QQ 오픈 플랫폼 열기"
         },
         "email": {
@@ -1077,7 +1077,7 @@
           "step1": "메일 제공업체의 IMAP/SMTP 호스트와 포트를 확인합니다(보통 imap.<제공업체>의 993, smtp.<제공업체>의 587).",
           "step2": "메일함 설정에서 IMAP과 SMTP를 활성화하고, 제공업체가 요구하면(Gmail, QQ 메일 등 2단계 인증 사용 시) 앱 비밀번호를 만듭니다.",
           "step3": "위의 IMAP/SMTP 자격 증명을 입력하고 보낸 사람 주소를 설정한 뒤, 본인 주소를 ‘허용 발신자’에 추가합니다.",
-          "step4": "‘연결 테스트’를 클릭합니다. IMAP 로그인, 메일함 폴더, SMTP 로그인을 차례로 점검합니다.",
+          "step4": "저장하기 전에 위의 IMAP 로그인, 메일함 폴더, SMTP 로그인을 확인하세요.",
           "step5": "‘동의 승인’을 체크하고 채널을 활성화하면 DKIM/SPF 검증을 통과한 발신자에게 자동 답장이 전달됩니다.",
           "docsLabel": "Vibe-Trading 문서 열기"
         },
@@ -1088,7 +1088,7 @@
           "step2": "정적 토큰을 설정하거나, 토큰 발급 경로와 Bearer 시크릿을 설정해 클라이언트가 단기 토큰을 받도록 합니다.",
           "step3": "클라이언트는 ws://host:port/path?client_id=...&token=... 으로 연결합니다.",
           "step4": "채널 실행 중에 저장하면 서버가 핫 스왑됩니다. 연결된 클라이언트(이 웹 UI 채팅 포함)는 잠시 끊겼다가 자동으로 다시 연결됩니다.",
-          "step5": "‘연결 테스트’를 클릭하면 SSL 인증서/키 자료와 주소 사용 가능 여부를 로컬에서 검증합니다.",
+          "step5": "저장하기 전에 위의 SSL 인증서/키 자료와 주소 사용 가능 여부를 확인하세요.",
           "docsLabel": "Vibe-Trading 문서 열기"
         },
         "feishu": {
@@ -1098,7 +1098,7 @@
           "step2": "앱에 봇 기능을 추가하세요.",
           "step3": "이벤트 구독에서 '메시지 받기 im.message.receive_v1'를 구독하고 롱커넥션 모드를 선택하세요.",
           "step4": "'자격 증명 및 기본 정보'에서 App ID와 App Secret을 복사해 위 입력칸에 붙여넣으세요.",
-          "step5": "버전을 만들어 앱을 게시(테넌트에 따라 관리자 승인 필요)한 뒤 여기서 채널을 활성화하면 재시작 없이 즉시 적용됩니다. 국제 Lark 테넌트는 도메인을 lark로 설정하세요.",
+          "step5": "버전을 만들어 앱을 게시(테넌트에 따라 관리자 승인 필요)한 뒤 여기서 활성화 설정을 저장하세요 — 이 빌드에는 전송 어댑터가 구현되어 있지 않아 활성화해도 구성만 저장됩니다. 국제 Lark 테넌트는 도메인을 lark로 설정하세요.",
           "docsLabel": "Feishu 오픈 플랫폼 열기"
         },
         "discord": {
@@ -1108,7 +1108,7 @@
           "step2": "Bot 페이지를 열고 토큰을 재설정(Reset Token)한 뒤 복사하세요.",
           "step3": "Privileged Gateway Intents에서 MESSAGE CONTENT INTENT를 활성화하세요(기본 인텐트에 필요합니다).",
           "step4": "bot(및 applications.commands) 범위의 OAuth2 초대 URL을 생성해 봇을 서버에 추가하세요.",
-          "step5": "여기에 토큰을 붙여넣고 '연결 테스트'를 클릭한 다음 채널을 사용 설정하세요.",
+          "step5": "여기에 토큰을 붙여넣고 채널을 사용 설정하세요.",
           "docsLabel": "Discord 개발자 문서 열기"
         }
       }
@@ -1212,7 +1212,7 @@
     "save": "저장",
     "cancelGoal": "목표 취소",
     "describeGoal": "이 세션에 첨부할 리서치 목표를 설명하세요",
-    "placeholder": "예: RELIANCE.NS의 단순 이동평균 전략을 2024년 구간에서 테스트",
+    "placeholder": "예: RELIANCE의 단순 이동평균 전략을 2024년 구간에서 테스트",
     "send": "보내기",
     "messageInputLabel": "에이전트에게 보낼 메시지",
     "inputHint": "Enter로 전송 · Shift+Enter로 줄바꿈",
@@ -1559,7 +1559,7 @@
   "correlation": {
     "title": "상관 행렬",
     "assetCodes": "자산 코드",
-    "assetCodesHint": "쉼표로 구분된 티커 심볼(예: RELIANCE.NS,TCS.NS,HDFCBANK.NS)",
+    "assetCodesHint": "쉼표로 구분된 티커 심볼(예: RELIANCE,TCS,HDFCBANK)",
     "windowDays": "윈도우(일)",
     "method": "방법",
     "compute": "계산",

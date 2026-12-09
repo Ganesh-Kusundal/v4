@@ -14,6 +14,11 @@ export const GATEWAY_LIVE_INDEX_IDS: Record<string, string> = {
   "^BSESN": "IDX:SENSEX",
   "^INDIAVIX": "IDX:INDIA VIX",
   "^CNXIT": "IDX:NIFTY IT",
+  NIFTY: "IDX:NIFTY",
+  BANKNIFTY: "IDX:BANKNIFTY",
+  SENSEX: "IDX:SENSEX",
+  INDIAVIX: "IDX:INDIA VIX",
+  "NIFTY IT": "IDX:NIFTY IT",
 };
 
 export function gatewayLiveIndexId(symbol: string): string | null {

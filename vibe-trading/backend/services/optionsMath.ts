@@ -1,5 +1,6 @@
 import { gatewayOptionChain } from "./gateway.ts";
-import { loadMarketSeries, normalizeIndianSymbol } from "./marketData.ts";
+import { loadMarketSeries } from "./marketData.ts";
+import { isIndianDisplaySymbol } from "../../shared/symbols.ts";
 
 export interface OptionLegInput {
   option_type: "call" | "put";
@@ -625,7 +626,7 @@ async function buildBrokerChain(
   // wants the ISO date it lists. Fetching without it would relabel the default
   // ladder, so the requested date goes out and a mismatched ladder is a miss.
   const wanted = expiration ? new Date(expiration * 1000).toISOString().slice(0, 10) : undefined;
-  const payload = await gatewayOptionChain(normalizeIndianSymbol(sym), wanted);
+  const payload = await gatewayOptionChain(sym, wanted);
   if (!payload || payload.strikes.length === 0) return null;
   if (wanted && payload.expiry !== wanted) return null;
 
@@ -776,7 +777,7 @@ export async function generateOptionsChain(ticker: string, expiration?: number, 
 
   return {
     ok: true,
-    market: "us_equity",
+    market: isIndianDisplaySymbol(sym) ? "in_equity" : "us_equity",
     source: source === "yahoo" ? "yahoo_derived" : "synthetic_bsm",
     data: {
       ticker: sym,

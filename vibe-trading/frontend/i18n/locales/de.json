@@ -413,13 +413,13 @@
     "examples": {
       "crossMarketPortfolio": "Ein 3-Aktien-Portfolio ausbalancieren",
       "crossMarketPortfolioDesc": "Geld auf 3 A-Shares aufteilen, so dass jede das gleiche Risiko trägt (Risk Parity), dann mit gleichgewichteten Portfolios vergleichen",
-      "crossMarketPortfolioPrompt": "Erstelle ein Risk-Parity-Portfolio mit RELIANCE.NS, TCS.NS, HDFCBANK.NS, Backtest für das gesamte Jahr 2024, und vergleiche mit gleichgewichtetem Benchmark",
+      "crossMarketPortfolioPrompt": "Erstelle ein Risk-Parity-Portfolio mit RELIANCE, TCS, HDFCBANK, Backtest für das gesamte Jahr 2024, und vergleiche mit gleichgewichtetem Benchmark",
       "btcMacd": "A-Share-MACD-Strategie",
       "btcMacdDesc": "Minütliche A-Share-MACD-Strategie-Backtest",
-      "btcMacdPrompt": "Backtest der MACD-Strategie auf RELIANCE.NS 5-Minuten-Bars: fast=12, slow=26, signal=9, letzte 30 Tage",
+      "btcMacdPrompt": "Backtest der MACD-Strategie auf RELIANCE 5-Minuten-Bars: fast=12, slow=26, signal=9, letzte 30 Tage",
       "usTechMaxDiv": "Risiko über Blue Chips streuen",
       "usTechMaxDivDesc": "Gewichtet 5 Blue Chips so, dass kein einzelner Name das Risiko dominiert (Max-Diversification-Optimierer)",
-      "usTechMaxDivPrompt": "Backtest des Maximum-Diversification-Portfolio für TCS.NS, HDFCBANK.NS, INFY.NS, RELIANCE.NS, ICICIBANK.NS für das gesamte Jahr 2024",
+      "usTechMaxDivPrompt": "Backtest des Maximum-Diversification-Portfolio für TCS, HDFCBANK, INFY, RELIANCE, ICICIBANK für das gesamte Jahr 2024",
       "multiFactorAlpha": "Multi-Faktor-Alpha-Modell",
       "multiFactorAlphaDesc": "Kombiniert 4 Aktienauswahl-Signale über 300 Aktien, gewichtet nach Vorhersagekraft (IC)",
       "multiFactorAlphaPrompt": "Erstelle ein Multi-Faktor-Alpha-Modell mit Momentum, Reversal, Volatilität und Umsatz auf CSI-300-Konstituenten mit IC-gewichteter Faktorsynthese, Backtest 2023–2024",
@@ -428,19 +428,19 @@
       "optionsGreeksPrompt": "Berechne Option-Greeks mit Black-Scholes: Spot=100, Strike=105, risikofreier Zins=3 %, Vol=25 %, Ablauf=90 Tage, analysiere Delta/Gamma/Theta/Vega",
       "valueCommittee": "Value-Investing-Komitee",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu — Vier-Meister-Debatte über eine Aktie",
-      "valueCommitteePrompt": "Verwende run_swarm mit dem Preset value_investing_committee, um Reliance Industries (RELIANCE.NS) zu analysieren: Buffett zu Burg und Preis, Munger zu Inversion, Duan Yongping zu Geschäftsmodell und Management, Li Lu zur 10-Jahres-Sicherheit, dann fasst der Vorsitzende Konsens und Widersprüche zusammen",
+      "valueCommitteePrompt": "Verwende run_swarm mit dem Preset value_investing_committee, um Reliance Industries (RELIANCE) zu analysieren: Buffett zu Burg und Preis, Munger zu Inversion, Duan Yongping zu Geschäftsmodell und Management, Li Lu zur 10-Jahres-Sicherheit, dann fasst der Vorsitzende Konsens und Widersprüche zusammen",
       "bottleneckHunter": "Lieferketten-Engpass-Jäger",
       "bottleneckHunterDesc": "Finde die kleinen Zulieferer, ohne die ein großer Trend nicht läuft, dann prüfe ob sie noch günstig sind",
       "bottleneckHunterPrompt": "Verwende die bottleneck-hunter-Fähigkeit, um Layer-2/3-Lieferketten-Engpass-Chancen in der KI-Infrastruktur zu finden (Optik / Laser / InP-Substrate), bewerte jeden Engpass und liste Kandidaten-Unternehmen, die das Bewertungs-Gate bestehen",
       "thesisTracker": "Investment-These-Tracker",
       "thesisTrackerDesc": "Schreib in 5 Sätzen auf, warum du sie hältst, plus die roten Linien, die dich zum Verkauf bewegen würden",
-      "thesisTrackerPrompt": "Verwende die thesis-tracker-Fähigkeit, um eine Investment-These für TCS (TCS.NS) zu erstellen: 5-Satz-Kernthese, falsifizierbare Annahmen, rote Linien und Bewertungsanker, verifiziert mit financial_rigor",
+      "thesisTrackerPrompt": "Verwende die thesis-tracker-Fähigkeit, um eine Investment-These für TCS (TCS) zu erstellen: 5-Satz-Kernthese, falsifizierbare Annahmen, rote Linien und Bewertungsanker, verifiziert mit financial_rigor",
       "valuationCheck": "Prüfen, ob eine Aktie teuer ist",
       "valuationCheckDesc": "PE / PB / ROE / Marktkapitalisierung auf den Cent genau nachrechnen, dann unter 3 Wachstumsszenarien belasten",
       "valuationCheckPrompt": "Verwende das Tool financial_rigor, um die Bewertung von TCS zu verifizieren: Preis 1500, EPS 68,6, Buchwert je Aktie 180 — berechne PE, PB, ROE exakt, dann eine Drei-Szenario-Bewertung (Wachstum 12 %/8 %/0 %, PE 22/18/14, 3 Jahre)",
       "investmentCommittee": "Kaufen oder verkaufen? Lass ein Komitee debattieren",
       "investmentCommitteeDesc": "Multi-Agent-Debatte: Long vs. Short, Risiko-Review, PM-Entscheidung",
-      "investmentCommitteePrompt": "[Swarm-Team-Modus] Verwende das Preset investment_committee, um zu bewerten, ob man TCS.NS long oder short gehen sollte, angesichts aktueller Marktbedingungen",
+      "investmentCommitteePrompt": "[Swarm-Team-Modus] Verwende das Preset investment_committee, um zu bewerten, ob man TCS long oder short gehen sollte, angesichts aktueller Marktbedingungen",
       "quantStrategyDesk": "Quant-Strategie-Desk",
       "quantStrategyDeskDesc": "Screening → Faktor-Recherche → Backtest → Risiko-Audit-Pipeline",
       "quantStrategyDeskPrompt": "[Swarm-Team-Modus] Verwende das Preset quant_strategy_desk, um die beste Momentum-Strategie auf CSI-300-Konstituenten zu finden und zu backtesten",
@@ -464,7 +464,7 @@
       "analyzePortfolioPrompt": "Verwende das ausgewählte Trading-Connector-Profil, um mein Konto, meine Positionen, Konzentration, Cash und Portfolio-Risiko zusammenzufassen. Keine Orders platzieren oder ändern.",
       "quoteTrend": "Kurs & Trend",
       "quoteTrendDesc": "Kurs plus aktuelle Tages-Balken über den ausgewählten Connector abrufen",
-      "quoteTrendPrompt": "Verwende den ausgewählten Trading-Connector, um einen TCS.NS-Kurs und 30 Tages-Balken abzurufen, dann fasse den aktuellen Kurs im Vergleich zum recenten Trend zusammen. Nur schreibgeschützt.",
+      "quoteTrendPrompt": "Verwende den ausgewählten Trading-Connector, um einen TCS-Kurs und 30 Tages-Balken abzurufen, dann fasse den aktuellen Kurs im Vergleich zum recenten Trend zusammen. Nur schreibgeschützt.",
       "trainShadow": "Mein Shadow aus dem Journal trainieren",
       "trainShadowDesc": "Strategie-Regeln aus einer Broker-CSV extrahieren und ein Shadow-Profil speichern",
       "trainShadowPrompt": "Trainiere mein Shadow-Konto aus dem soeben hochgeladenen Trade-Journal — zeige die extrahierten Regeln und bestätige, dass sie wie mein Verhalten aussehen",
@@ -1064,7 +1064,7 @@
           "step2": "Füge der App die Bot-Funktion hinzu und aktiviere den Stream-Modus.",
           "step3": "Kopiere den AppKey der App in Client ID und das AppSecret in Client Secret.",
           "step4": "Veröffentliche die App, damit sie in deiner Organisation verfügbar ist.",
-          "step5": "Kehre hierher zurück, klicke auf „Verbindung testen“ und aktiviere den Kanal.",
+          "step5": "Kehre hierher zurück und aktiviere den Kanal.",
           "docsLabel": "DingTalk-Entwicklerkonsole öffnen"
         },
         "qq": {
@@ -1074,7 +1074,7 @@
           "step2": "Kopiere AppID und AppSecret von der Entwicklungsseite des Bots.",
           "step3": "Füge sie oben in die Felder AppID und AppSecret ein.",
           "step4": "Füge den Bot gemäß den Sandbox-/Veröffentlichungsregeln der Plattform einer QQ-Gruppe hinzu oder chatte privat mit ihm.",
-          "step5": "Kehre hierher zurück, klicke auf „Verbindung testen“ und aktiviere den Kanal.",
+          "step5": "Kehre hierher zurück und aktiviere den Kanal.",
           "docsLabel": "QQ Open Platform öffnen"
         },
         "email": {
@@ -1083,7 +1083,7 @@
           "step1": "Ermittle Hostnamen und Ports für IMAP und SMTP bei deinem Anbieter (meist imap.<Anbieter> auf 993 und smtp.<Anbieter> auf 587).",
           "step2": "Aktiviere IMAP und SMTP in den Postfach-Einstellungen und erstelle – falls der Anbieter es verlangt (Gmail, QQ Mail und andere mit 2FA) – ein App-Passwort.",
           "step3": "Trage die IMAP- und SMTP-Zugangsdaten oben ein, setze die Absenderadresse und nimm deine eigene Adresse in „Erlaubte Absender“ auf.",
-          "step4": "Klicke auf „Verbindung testen“ – geprüft werden IMAP-Anmeldung, Postfachordner und SMTP-Anmeldung.",
+          "step4": "Prüfe IMAP-Host, -Port und -Anmeldedaten sowie die SMTP-Einstellungen oben, bevor du speicherst.",
           "step5": "Setze „Einwilligung erteilt“ und aktiviere den Kanal; automatische Antworten erreichen dann Absender, die die DKIM-/SPF-Prüfung bestehen.",
           "docsLabel": "Vibe-Trading-Dokumentation öffnen"
         },
@@ -1094,7 +1094,7 @@
           "step2": "Setze ein statisches Token oder einen Token-Ausgabepfad samt Bearer-Geheimnis, damit Clients kurzlebige Token anfordern können.",
           "step3": "Verbinde Clients mit ws://host:port/path?client_id=...&token=...",
           "step4": "Speichern im laufenden Betrieb tauscht den Server live aus: Verbundene Clients (einschließlich dieses Web-UI-Chats) verlieren kurz die Verbindung und verbinden sich neu.",
-          "step5": "Klicke auf „Verbindung testen“ – Zertifikat/Schlüssel für SSL und die Verfügbarkeit der Adresse werden lokal geprüft.",
+          "step5": "Prüfe Zertifikat/Schlüssel für SSL und die Verfügbarkeit der Adresse oben, bevor du speicherst.",
           "docsLabel": "Vibe-Trading-Dokumentation öffnen"
         },
         "feishu": {
@@ -1104,7 +1104,7 @@
           "step2": "Füge der App die Bot-Funktion hinzu.",
           "step3": "Abonniere im Ereignisabo »Nachrichten empfangen im.message.receive_v1« und wähle den Long-Connection-Modus.",
           "step4": "Kopiere App ID und App Secret aus „Anmeldedaten & Basisinformationen“ und füge sie oben ein.",
-          "step5": "Erstelle eine Version und veröffentliche die App (je nach Tenant mit Admin-Freigabe), dann aktiviere den Kanal hier — er wird ohne Neustart heiß übernommen. Für internationale Lark-Tenants die Domain auf lark setzen.",
+          "step5": "Erstelle eine Version und veröffentliche die App (je nach Tenant mit Admin-Freigabe), danach speichere hier die Aktivierung — in diesem Build ist kein Zustelladapter implementiert, sodass das Aktivieren nur die Konfiguration speichert. Für internationale Lark-Tenants die Domain auf lark setzen.",
           "docsLabel": "Feishu Open Platform öffnen"
         },
         "discord": {
@@ -1114,7 +1114,7 @@
           "step2": "Öffne die Bot-Seite, setze das Token zurück und kopiere es.",
           "step3": "Aktiviere unter Privileged Gateway Intents die MESSAGE CONTENT INTENT — die Standard-Intents benötigen sie.",
           "step4": "Erzeuge eine OAuth2-Einlade-URL mit dem bot-Scope (und applications.commands) und füge den Bot zu deinem Server hinzu.",
-          "step5": "Füge das Token hier ein, klicke auf „Verbindung testen“ und aktiviere dann den Kanal.",
+          "step5": "Füge das Token hier ein und aktiviere dann den Kanal.",
           "docsLabel": "Discord-Entwicklerdokumentation öffnen"
         }
       }
@@ -1218,7 +1218,7 @@
     "save": "Speichern",
     "cancelGoal": "Ziel abbrechen",
     "describeGoal": "Beschreiben Sie das Forschungsziel, das dieser Sitzung zugeordnet werden soll",
-    "placeholder": "z. B. Testen Sie eine einfache Moving-Average-Strategie auf RELIANCE.NS über 2024",
+    "placeholder": "z. B. Testen Sie eine einfache Moving-Average-Strategie auf RELIANCE über 2024",
     "send": "Nachricht senden",
     "messageInputLabel": "Nachricht an den Agenten",
     "inputHint": "Eingabe zum Senden · Umschalt+Eingabe für eine neue Zeile",
@@ -1565,7 +1565,7 @@
   "correlation": {
     "title": "Korrelationsmatrix",
     "assetCodes": "Anlage-Codes",
-    "assetCodesHint": "Durch Komma getrennte Ticker-Symbole, z. B. RELIANCE.NS,TCS.NS,HDFCBANK.NS",
+    "assetCodesHint": "Durch Komma getrennte Ticker-Symbole, z. B. RELIANCE,TCS,HDFCBANK",
     "windowDays": "Fenster (Tage)",
     "method": "Methode",
     "method_pearson": "Pearson",

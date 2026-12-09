@@ -145,10 +145,17 @@ test("created and advanced paper accounts persist to core and rehydrate", async 
   }
 });
 
-test("hydrate keeps local-only accounts (first-boot seed) when core is empty", async () => {
+test("hydrate keeps local-only accounts when core is empty", async () => {
   installCoreMock();
-  assert.equal(await hydratePaperAccountsFromCore(), 0);
-  assert.ok(paperAccounts.some((a) => a.id === "paper_us_core"));
+  const local = makeAccount("paper_local_only", "Local Only");
+  paperAccounts.push(local);
+  try {
+    assert.equal(await hydratePaperAccountsFromCore(), 0);
+    assert.ok(paperAccounts.some((a) => a.id === "paper_local_only"));
+  } finally {
+    const idx = paperAccounts.findIndex((a) => a.id === "paper_local_only");
+    if (idx >= 0) paperAccounts.splice(idx, 1);
+  }
 });
 
 test("a CAS conflict adopts the remote account record", async () => {

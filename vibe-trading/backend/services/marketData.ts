@@ -6,6 +6,7 @@ import {
   SYNTHETIC_SOURCE,
   UNAVAILABLE_SOURCE,
 } from "../../shared/format.ts";
+import { toDisplaySymbol } from "../../shared/symbols.ts";
 import { coreHistoryById, coreLakeCorrelation, coreUniverseSymbols } from "./coreClient.ts";
 import { getIntradayScreenerLake, getMarketBreadth } from "./duckdbService.ts";
 import type {
@@ -218,6 +219,8 @@ const cache = new Map<string, { bars: OhlcvBar[]; source: string; fetchedAt: num
 export function resetMarketDataCache(): void {
   cache.clear();
   lakeScreenerCache = null;
+  lakeScreenerInFlight = null;
+  indianScreenerResponseCache = null;
 }
 
 export function generateSyntheticSeries(symbol: string, days: number, endDateStr = "2026-11-20"): OhlcvBar[] {
@@ -410,6 +413,7 @@ function gatewayBarsToOhlcv(bars: GatewayBar[]): OhlcvBar[] {
 }
 
 const SERIES_BUDGET_MS = 1500;
+const BATCH_PREFETCH_BUDGET_MS = 8000;
 
 /**
  * How long a cached series may be reused. Real gateway candles earn ten
@@ -476,10 +480,12 @@ async function serveGatewaySeries(
  * `IDX:` for an index, `YH:` for everything else.
  */
 export function gatewaySeriesIds(raw: string, includeBrokerId = true): string[] {
+  const idx = gatewayIndexId(raw);
+  if (idx) return [idx];
   const ids: string[] = [];
   const broker = includeBrokerId ? gatewaySymbol(raw) : null;
   if (broker) ids.push(broker);
-  const proxied = gatewayIndexId(raw) ?? gatewayYahooSymbol(raw);
+  const proxied = gatewayYahooSymbol(raw);
   if (proxied && !ids.includes(proxied)) ids.push(proxied);
   return ids;
 }
@@ -506,43 +512,52 @@ async function prefetchSeriesBatch(symbols: string[], days: number): Promise<voi
 
   if (pending.length === 0) return;
 
-  const batchPromise = gatewayHistoryBatch(
-    pending.map((entry) => ({
-      instrument_id: entry.id,
-      timeframe: "1d",
-      from,
-    })),
-  );
+  // Isolate broker/index calls from Yahoo (`YH:`) so a slow or 429 Yahoo quote
+  // never stalls Indian index/equity batches.
+  const runBatchGroup = async (group: typeof pending) => {
+    if (group.length === 0) return;
+    const batchPromise = gatewayHistoryBatch(
+      group.map((entry) => ({
+        instrument_id: entry.id,
+        timeframe: "1d",
+        from,
+      })),
+    );
 
-  const adopt = (items: GatewayHistoryBatchItem[]) => {
-    if (!Array.isArray(items) || items.length === 0) return;
-    const byId = new Map<string, GatewayHistoryPayload>();
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (!item || !("bars" in item) || !Array.isArray(item.bars)) continue;
-      const keyId = typeof item.instrument === "string" && item.instrument ? item.instrument : pending[i]?.id;
-      if (keyId) byId.set(keyId, item);
-    }
-    for (const entry of pending) {
-      const payload = byId.get(entry.id);
-      if (!payload) continue;
-      try {
-        const bars = gatewayBarsToOhlcv(payload.bars);
-        if (bars.length >= 5) {
-          cache.set(entry.cacheKey, { bars, source: entry.sourceLabel, fetchedAt: Date.now() });
-        }
-      } catch {
-        // Ignore malformed batch element on background adopt path
+    const adopt = (items: GatewayHistoryBatchItem[]) => {
+      if (!Array.isArray(items) || items.length === 0) return;
+      const byId = new Map<string, GatewayHistoryPayload>();
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item || !("bars" in item) || !Array.isArray(item.bars)) continue;
+        const keyId = typeof item.instrument === "string" && item.instrument ? item.instrument : group[i]?.id;
+        if (keyId) byId.set(keyId, item);
       }
-    }
+      for (const entry of group) {
+        const payload = byId.get(entry.id);
+        if (!payload) continue;
+        try {
+          const bars = gatewayBarsToOhlcv(payload.bars);
+          if (bars.length >= 5) {
+            cache.set(entry.cacheKey, { bars, source: entry.sourceLabel, fetchedAt: Date.now() });
+          }
+        } catch {
+          // Ignore malformed batch element on background adopt path
+        }
+      }
+    };
+
+    void batchPromise.then(adopt, () => null);
+    const resolved = await Promise.race([
+      batchPromise,
+      new Promise<GatewayHistoryBatchItem[]>((resolve) => setTimeout(() => resolve([]), BATCH_PREFETCH_BUDGET_MS)),
+    ]);
+    adopt(resolved);
   };
 
-  void batchPromise.then(adopt, () => null);
-  const resolved = await Promise.race([
-    batchPromise,
-    new Promise<GatewayHistoryBatchItem[]>((resolve) => setTimeout(() => resolve([]), SERIES_BUDGET_MS)),
-  ]);
-  adopt(resolved);
+  const brokerGroup = pending.filter((p) => !p.id.startsWith("YH:"));
+  const yahooGroup = pending.filter((p) => p.id.startsWith("YH:"));
+  await Promise.all([runBatchGroup(brokerGroup), runBatchGroup(yahooGroup)]);
 }
 
 export async function loadMarketSeries(
@@ -563,13 +578,14 @@ export async function loadMarketSeries(
       return { bars: trimSessions(hit.bars, days), source: hit.source };
     }
   }
-  // Gateway-first: daily candles from the broker/proxy gateway, then Core's
-  // Parquet datalake for Indian equities, then unavailable (or local_sim only
-  // when explicitly opted-in for deterministic demo backtests).
+  // Gateway-first: broker/index gateway leg first, then Core's Parquet
+  // datalake for Indian equities, then Yahoo (`YH:`) only if neither answered,
+  // and finally unavailable (or local_sim when explicitly opted-in).
   const from = gatewayDayIso(
     new Date(Date.now() - calendarDaysForSessions(days) * 86_400_000).toISOString().slice(0, 10),
   );
-  for (const id of gatewaySeriesIds(resolved)) {
+  const ids = gatewaySeriesIds(resolved);
+  for (const id of ids.filter((cand) => !cand.startsWith("YH:"))) {
     const gw = await serveGatewaySeries(key, gatewayHistoryById(id, "1d", from), gatewaySourceLabel(id));
     if (gw) return { bars: trimSessions(gw.bars, days), source: gw.source };
   }
@@ -582,6 +598,11 @@ export async function loadMarketSeries(
       cache.set(key, { bars: trimmed, source: core.source, fetchedAt: Date.now() });
       return { bars: trimmed, source: core.source };
     }
+  }
+
+  for (const id of ids.filter((cand) => cand.startsWith("YH:"))) {
+    const gw = await serveGatewaySeries(key, gatewayHistoryById(id, "1d", from), gatewaySourceLabel(id));
+    if (gw) return { bars: trimSessions(gw.bars, days), source: gw.source };
   }
 
   if (allowSynthetic) {
@@ -763,7 +784,46 @@ export async function computeCorrelationAnalysis(
     { symbol: string; market: string; source: string | null; attempts: Array<{ source: string; reason: "source_unavailable" | "fetch_failed" | "no_data" }> }
   > = {};
 
+  // Fast path: Core computes correlation directly over the DuckDB Parquet datalake.
+  // Only fall back to per-symbol gateway diagnostics for symbols absent from Core.
+  const coreResult = await coreLakeCorrelation({
+    codes: uniqueCodes,
+    days,
+    method,
+    include_regime: includeRegime,
+  }, 45_000).catch(() => null);
+
+  const coreCoverage = (coreResult?.coverage ?? {}) as Record<string, unknown>;
+  const coreMissing = new Set(((coreCoverage.missing as string[] | undefined) ?? []));
   const missing: string[] = [];
+
+  if (coreResult) {
+    for (const sym of uniqueCodes) {
+      const isMissing = coreMissing.has(sym);
+      if (isMissing) missing.push(sym);
+      diagnostics[sym] = {
+        symbol: sym,
+        market: inferAssetClass(sym),
+        source: isMissing ? null : "datalake",
+        attempts: isMissing
+          ? [{ source: "datalake", reason: "no_data" as const }]
+          : [],
+      };
+    }
+    return {
+      correlation: coreResult.correlation as { labels: string[]; matrix: (number | null)[][] },
+      regime: (coreResult.regime ?? null) as Record<string, unknown> | null,
+      errors: {},
+      coverage: {
+        requested: uniqueCodes,
+        missing,
+        observations: Number(coreCoverage.observations ?? 0),
+        first_date: (coreCoverage.first_date as string | null) ?? null,
+        last_date: (coreCoverage.last_date as string | null) ?? null,
+        diagnostics,
+      },
+    };
+  }
 
   await Promise.all(
     uniqueCodes.map(async (sym) => {
@@ -785,40 +845,6 @@ export async function computeCorrelationAnalysis(
       };
     }),
   );
-
-  const missingSet = new Set(missing);
-  const availableCodes = uniqueCodes.filter((c) => !missingSet.has(c));
-
-  // P2: matrix and regime math live on core (POST /api/lake/correlation).
-  // Gateway series above still own diagnostics/provenance shaping here.
-  const coreResult = await coreLakeCorrelation({
-    codes: uniqueCodes,
-    days,
-    method,
-    include_regime: includeRegime,
-  }).catch(() => null);
-  if (coreResult) {
-    const coreCoverage = (coreResult.coverage ?? {}) as Record<string, unknown>;
-    // Core missingness is lake-based; keep gateway diagnostics authoritative
-    // for symbols the gateway could not serve either.
-    const mergedMissing = Array.from(new Set([
-      ...missing,
-      ...((coreCoverage.missing as string[] | undefined) ?? []),
-    ]));
-    return {
-      correlation: coreResult.correlation as { labels: string[]; matrix: (number | null)[][] },
-      regime: (coreResult.regime ?? null) as Record<string, unknown> | null,
-      errors: {},
-      coverage: {
-        requested: uniqueCodes,
-        missing: mergedMissing,
-        observations: Number(coreCoverage.observations ?? 0),
-        first_date: (coreCoverage.first_date as string | null) ?? null,
-        last_date: (coreCoverage.last_date as string | null) ?? null,
-        diagnostics,
-      },
-    };
-  }
 
   // P2: no local correlation math. Without a core result the matrix is
   // honestly unavailable (nulls) while diagnostics still explain why.
@@ -851,23 +877,23 @@ const RANGE_DAYS: Record<OverviewRange, number> = {
 };
 
 const BENCHMARK_SPECS = [
-  { symbol: "^NSEI", name: "Nifty 50", category: "NSE Benchmark", unit: "pts", color: "#2563eb" },
-  { symbol: "^NSEBANK", name: "Bank Nifty", category: "Banking Index", unit: "pts", color: "#0f766e" },
-  { symbol: "^BSESN", name: "BSE Sensex", category: "BSE Benchmark", unit: "pts", color: "#6366f1" },
-  { symbol: "^CNXIT", name: "Nifty IT", category: "IT Services", unit: "pts", color: "#0891b2" },
-  { symbol: "GOLDBEES.NS", name: "Gold BeES (INR)", category: "Commodities", unit: "INR", color: "#d97706" },
+  { symbol: "NIFTY", name: "Nifty 50", category: "NSE Benchmark", unit: "pts", color: "#2563eb" },
+  { symbol: "BANKNIFTY", name: "Bank Nifty", category: "Banking Index", unit: "pts", color: "#0f766e" },
+  { symbol: "SENSEX", name: "BSE Sensex", category: "BSE Benchmark", unit: "pts", color: "#6366f1" },
+  { symbol: "NIFTY IT", name: "Nifty IT", category: "IT Services", unit: "pts", color: "#0891b2" },
+  { symbol: "GOLDBEES", name: "Gold BeES (INR)", category: "Commodities", unit: "INR", color: "#d97706" },
   { symbol: "USDINR=X", name: "USD / INR", category: "FX Rate", unit: "INR", color: "#64748b" },
-  { symbol: "^INDIAVIX", name: "India VIX", category: "Volatility Index", unit: "pts", color: "#ea580c" },
+  { symbol: "INDIAVIX", name: "India VIX", category: "Volatility Index", unit: "pts", color: "#ea580c" },
 ] as const;
 
 const SECTOR_SPECS = [
-  { symbol: "^NSEBANK", name: "Nifty Bank" },
-  { symbol: "^CNXIT", name: "Nifty IT" },
-  { symbol: "^CNXAUTO", name: "Nifty Auto" },
-  { symbol: "^CNXPHARMA", name: "Nifty Pharma" },
-  { symbol: "^CNXFMCG", name: "Nifty FMCG" },
-  { symbol: "^CNXMETAL", name: "Nifty Metal" },
-  { symbol: "^CNXENERGY", name: "Nifty Energy" },
+  { symbol: "BANKNIFTY", name: "Nifty Bank" },
+  { symbol: "NIFTY IT", name: "Nifty IT" },
+  { symbol: "NIFTY AUTO", name: "Nifty Auto" },
+  { symbol: "NIFTY PHARMA", name: "Nifty Pharma" },
+  { symbol: "NIFTY FMCG", name: "Nifty FMCG" },
+  { symbol: "NIFTY METAL", name: "Nifty Metal" },
+  { symbol: "NIFTY ENERGY", name: "Nifty Energy" },
 ] as const;
 
 const GLOBAL_BENCHMARK_SPECS = [
@@ -932,14 +958,36 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
 
   const benchmarkSpecs = market === "GLOBAL" ? GLOBAL_BENCHMARK_SPECS : BENCHMARK_SPECS;
   const sectorSpecs = market === "GLOBAL" ? GLOBAL_SECTOR_SPECS : SECTOR_SPECS;
-  const anchorSymbol = market === "GLOBAL" ? "^GSPC" : "^NSEI";
-  const secondaryVolSymbol = market === "GLOBAL" ? "^IXIC" : "^NSEBANK";
-  const vixSymbol = market === "GLOBAL" ? "^VIX" : "^INDIAVIX";
+  const anchorSymbol = market === "GLOBAL" ? "^GSPC" : "NIFTY";
+  const secondaryVolSymbol = market === "GLOBAL" ? "^IXIC" : "BANKNIFTY";
+  const vixSymbol = market === "GLOBAL" ? "^VIX" : "INDIAVIX";
 
   const allSymbols = Array.from(new Set([...benchmarkSpecs.map((b) => b.symbol), ...sectorSpecs.map((s) => s.symbol)]));
   const loaded = new Map<string, { bars: OhlcvBar[]; source: string }>();
 
-  await prefetchSeriesBatch(allSymbols, fetchDays);
+  const quoteIds =
+    market === "IN"
+      ? Array.from(
+          new Set(
+            allSymbols
+              .map((sym) => gatewayIndexId(sym) ?? gatewaySymbol(sym))
+              .filter((id): id is string => id !== null),
+          ),
+        )
+      : [];
+
+  const [, batchQuotes] = await Promise.all([
+    prefetchSeriesBatch(allSymbols, fetchDays),
+    quoteIds.length > 0
+      ? gatewayQuotesBatch(quoteIds, { timeoutMs: 8_000 }).catch(() => ({ quotes: {} as Record<string, GatewayQuotePayload>, errors: {} }))
+      : Promise.resolve({ quotes: {} as Record<string, GatewayQuotePayload>, errors: {} }),
+  ]);
+
+  const quoteForOverviewSym = (sym: string): GatewayQuotePayload | null => {
+    const id = gatewayIndexId(sym) ?? gatewaySymbol(sym);
+    return id ? (batchQuotes.quotes[id] ?? null) : null;
+  };
+
   await Promise.all(
     allSymbols.map(async (sym) => {
       const res = await loadMarketSeries(sym, fetchDays);
@@ -961,7 +1009,35 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
   const indices = benchmarkSpecs.map((spec) => {
     const entry = loaded.get(spec.symbol) ?? { bars: [], source: UNAVAILABLE_SOURCE };
     const fullBars = entry.bars;
+    const liveQ = quoteForOverviewSym(spec.symbol);
+    const liveLtp = typeof liveQ?.ltp === "number" && liveQ.ltp > 0 && Number.isFinite(liveQ.ltp) ? liveQ.ltp : null;
+
     if (fullBars.length === 0 || dates.length === 0) {
+      if (liveLtp !== null) {
+        const livePrev =
+          typeof liveQ?.prev_close === "number" && liveQ.prev_close > 0
+            ? liveQ.prev_close
+            : typeof liveQ?.ohlc?.open === "number" && liveQ.ohlc.open > 0
+              ? liveQ.ohlc.open
+              : liveLtp;
+        const chg = livePrev > 0 ? ((liveLtp - livePrev) / livePrev) * 100 : 0;
+        return {
+          symbol: spec.symbol,
+          name: spec.name,
+          category: spec.category,
+          unit: spec.unit,
+          color: spec.color,
+          last: Number(liveLtp.toFixed(2)),
+          prev_close: Number(livePrev.toFixed(2)),
+          change_1d_pct: Number(chg.toFixed(2)),
+          change_period_pct: Number(chg.toFixed(2)),
+          high: Number(liveLtp.toFixed(2)),
+          low: Number(liveLtp.toFixed(2)),
+          ann_vol_pct: 0,
+          source: "gateway",
+          sparkline: [] as Array<{ time: string; close: number }>,
+        };
+      }
       return {
         symbol: spec.symbol,
         name: spec.name,
@@ -997,13 +1073,19 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
       return carry;
     });
 
+    if (liveLtp !== null && alignedCloses.length > 0) {
+      alignedCloses[alignedCloses.length - 1] = liveLtp;
+    }
+
     const first = Math.max(1e-9, alignedCloses[0] ?? 1);
-    const last = alignedCloses[alignedCloses.length - 1] ?? first;
+    const last = liveLtp ?? alignedCloses[alignedCloses.length - 1] ?? first;
+    const sessionDay = resolveQuoteSessionDay(liveQ, fullBars);
+    const liveBaseline = dayBaselinePct(last, fullBars, liveQ, sessionDay);
     const prev = alignedCloses[alignedCloses.length - 2] ?? last;
-    const change1d = ((last - prev) / Math.max(1e-9, prev)) * 100;
+    const change1d = liveBaseline !== null ? liveBaseline : ((last - prev) / Math.max(1e-9, prev)) * 100;
     const changePeriod = ((last - first) / first) * 100;
-    const high = Math.max(...alignedCloses);
-    const low = Math.min(...alignedCloses);
+    const high = Math.max(...alignedCloses, last);
+    const low = Math.min(...alignedCloses, last);
     const annVol = calcAnnualizedVol(fullBars.map((b) => b.close), 20);
 
     performanceSeries[spec.symbol] = {
@@ -1043,7 +1125,27 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
     .map((spec) => {
       const entry = loaded.get(spec.symbol) ?? { bars: [], source: UNAVAILABLE_SOURCE };
       const bars = entry.bars.slice(-targetDays);
+      const liveQ = quoteForOverviewSym(spec.symbol);
+      const liveLtp = typeof liveQ?.ltp === "number" && liveQ.ltp > 0 && Number.isFinite(liveQ.ltp) ? liveQ.ltp : null;
       if (bars.length === 0) {
+        if (liveLtp !== null) {
+          const livePrev =
+            typeof liveQ?.prev_close === "number" && liveQ.prev_close > 0
+              ? liveQ.prev_close
+              : typeof liveQ?.ohlc?.open === "number" && liveQ.ohlc.open > 0
+                ? liveQ.ohlc.open
+                : liveLtp;
+          const chg = livePrev > 0 ? Number((((liveLtp - livePrev) / livePrev) * 100).toFixed(2)) : 0;
+          return {
+            symbol: spec.symbol,
+            name: spec.name,
+            last: Number(liveLtp.toFixed(2)),
+            return_period_pct: chg,
+            return_5d_pct: chg,
+            ann_vol_pct: 0,
+            source: "gateway",
+          };
+        }
         return {
           symbol: spec.symbol,
           name: spec.name,
@@ -1056,7 +1158,7 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
       }
       const closes = bars.map((b) => b.close);
       const first = Math.max(1e-9, closes[0] ?? 1);
-      const last = closes[closes.length - 1] ?? first;
+      const last = liveLtp ?? closes[closes.length - 1] ?? first;
       const prev5 = Math.max(1e-9, closes[Math.max(0, closes.length - 6)] ?? first);
       return {
         symbol: spec.symbol,
@@ -1065,7 +1167,7 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
         return_period_pct: Number((((last - first) / first) * 100).toFixed(2)),
         return_5d_pct: Number((((last - prev5) / prev5) * 100).toFixed(2)),
         ann_vol_pct: calcAnnualizedVol(entry.bars.map((b) => b.close), 20),
-        source: entry.source,
+        source: liveLtp !== null && entry.source === UNAVAILABLE_SOURCE ? "gateway" : entry.source,
       };
     })
     .sort((a, b) => {
@@ -1698,6 +1800,8 @@ export interface IndianScreenerResponse {
   as_of: string;
   market: "IN";
   currency: "INR";
+  universeCount?: number;
+  evaluatedSymbols?: number;
   benchmarks: {
     // Null means the series carries no session-correct baseline — an
     // unpriceable benchmark must not render as a flat "+0.00%".
@@ -1801,33 +1905,49 @@ interface CachedLakeScreener {
 }
 
 let lakeScreenerCache: CachedLakeScreener | null = null;
+let lakeScreenerInFlight: Promise<CachedLakeScreener | null> | null = null;
+let indianScreenerResponseCache: { at: number; value: IndianScreenerResponse } | null = null;
 const LAKE_SCREENER_TTL_MS = 5 * 60 * 1000;
+const INDIAN_SCREENER_CACHE_TTL_MS = 15_000;
 
 async function loadCachedLakeScreener(): Promise<CachedLakeScreener | null> {
   if (lakeScreenerCache && Date.now() - lakeScreenerCache.at < LAKE_SCREENER_TTL_MS) {
     return lakeScreenerCache;
   }
+  if (!lakeScreenerInFlight) {
+    lakeScreenerInFlight = getIntradayScreenerLake({
+      limit: 500,
+      min_price: 20,
+      min_avg_volume: 50_000,
+    })
+      .then((lake) => {
+        if (!lake || !lake.ok || lake.rows.length === 0) return null;
+        lakeScreenerCache = {
+          at: Date.now(),
+          universeCount: lake.universe_count,
+          evaluatedSymbols: lake.evaluated_symbols,
+          advances: lake.advances,
+          declines: lake.declines,
+          pctAboveSma20: lake.pct_above_sma20,
+          dataMaxDate: lake.data_max_date,
+          rows: lake.rows,
+        };
+        return lakeScreenerCache;
+      })
+      .catch(() => null)
+      .finally(() => {
+        lakeScreenerInFlight = null;
+      });
+  }
   try {
-    const lake = await budgeted(getIntradayScreenerLake({ limit: 45, min_price: 20, min_avg_volume: 50_000 }), 8_500);
-    if (!lake || !lake.ok || lake.rows.length === 0) return null;
-    lakeScreenerCache = {
-      at: Date.now(),
-      universeCount: lake.universe_count,
-      evaluatedSymbols: lake.evaluated_symbols,
-      advances: lake.advances,
-      declines: lake.declines,
-      pctAboveSma20: lake.pct_above_sma20,
-      dataMaxDate: lake.data_max_date,
-      rows: lake.rows,
-    };
-    return lakeScreenerCache;
+    return await budgeted(lakeScreenerInFlight, 25_000);
   } catch {
     return null;
   }
 }
 
 export async function getIntradayMarketBreadth(): Promise<IntradayMarketBreadthSnapshot> {
-  const cached = lakeScreenerCache ?? (await loadCachedLakeScreener());
+  const cached = await loadCachedLakeScreener();
   if (cached && cached.evaluatedSymbols > 0) {
     return {
       as_of: cached.dataMaxDate ?? new Date().toISOString().slice(0, 10),
@@ -1841,7 +1961,7 @@ export async function getIntradayMarketBreadth(): Promise<IntradayMarketBreadthS
     };
   }
   try {
-    const mb = await budgeted(getMarketBreadth({ dma: 20, days: 1 }), 7_500);
+    const mb = await budgeted(getMarketBreadth({ dma: 20, days: 1 }), 25_000);
     const rows = Array.isArray(mb?.rows) ? (mb.rows as Array<Record<string, unknown>>) : [];
     const top = rows[0];
     if (top) {
@@ -1874,6 +1994,14 @@ export async function getIntradayMarketBreadth(): Promise<IntradayMarketBreadthS
 }
 
 export async function getIndianIntradayScreener(): Promise<IndianScreenerResponse> {
+  if (
+    !process.env.NODE_TEST_CONTEXT &&
+    indianScreenerResponseCache &&
+    Date.now() - indianScreenerResponseCache.at < INDIAN_SCREENER_CACHE_TTL_MS &&
+    indianScreenerResponseCache.value.items.length >= 200
+  ) {
+    return indianScreenerResponseCache.value;
+  }
   const curatedMap = new Map(INDIAN_SCREENER_UNIVERSE.map((m) => [m.symbol, m]));
   // Spec 0006 AC-7 universe resolution: core Nifty 500 first, then the CSV
   // list shipped in Dependencies/, then the curated leaders as last resort.
@@ -1892,7 +2020,7 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
   const lakePromise = process.env.NODE_TEST_CONTEXT ? Promise.resolve(null) : loadCachedLakeScreener();
 
   await prefetchSeriesBatch(
-    ["^NSEI", "^BSESN", ...INDIAN_SCREENER_UNIVERSE.map((item) => item.yahooSymbol)],
+    ["^NSEI", "^BSESN", ...INDIAN_SCREENER_UNIVERSE.map((item) => item.symbol)],
     252,
   );
 
@@ -1901,7 +2029,7 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
     loadMarketSeries("^BSESN", 30),
     lakePromise,
     gatewayQuotesBatch(["IDX:NIFTY", "IDX:SENSEX"], { timeoutMs: 3_500 }).catch(() => ({ quotes: {} as Record<string, GatewayQuotePayload>, errors: {} as Record<string, unknown> })),
-    ...INDIAN_SCREENER_UNIVERSE.map((item) => loadMarketSeries(item.yahooSymbol, 252)),
+    ...INDIAN_SCREENER_UNIVERSE.map((item) => loadMarketSeries(item.symbol, 252)),
   ]);
 
   const niftyQuote = benchQuotes.quotes["IDX:NIFTY"] ?? null;
@@ -1925,40 +2053,51 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
   const asOf =
     niftySessionDay ?? niftyEntry.bars[niftyEntry.bars.length - 1]?.time ?? new Date().toISOString().slice(0, 10);
 
-  // Merge the 18 curated NSE leaders with top Nifty 500 lake candidates
-  const lakeExtraSymbols = (lakeData?.rows ?? [])
-    .filter((r) => !curatedMap.has(r.symbol) && !universeSymbols?.includes(r.symbol))
-    .slice(0, 22);
+  const lakeBySymbol = new Map((lakeData?.rows ?? []).map((r) => [r.symbol.toUpperCase(), r]));
+  const universeSet = new Set(universeSymbols.map((s) => s.toUpperCase()));
 
-  // Universe members beyond the curated eighteen (spec 0006 AC-7): batch
-  // quotes for the full resolved universe, daily bars only for enrichment.
-  const universeExtraSymbols = (universeSymbols ?? []).filter((s) => !curatedMap.has(s));
-  const universeExtraIds = universeExtraSymbols
-    .map((s) => gatewaySymbol(s))
-    .filter((id): id is string => id !== null);
+  // Extra symbols from the DuckDB lake beyond the resolved universe & curated leaders
+  const lakeExtraRows = (lakeData?.rows ?? []).filter(
+    (r) => !curatedMap.has(r.symbol.toUpperCase()) && !universeSet.has(r.symbol.toUpperCase()),
+  );
 
-  // Batch-load recent daily bars & live quotes for all extra Nifty 500 symbols
-  const extraIds = [
-    ...lakeExtraSymbols.map((r) => gatewaySymbol(r.symbol)).filter((id): id is string => id !== null),
-    ...universeExtraIds,
-  ];
-  const allLiveIds = [
-    ...INDIAN_SCREENER_UNIVERSE.map((m) => gatewaySymbol(m.symbol)).filter((id): id is string => id !== null),
-    ...extraIds,
-  ];
+  // For full 500-stock coverage without >15s timeouts: symbols already covered by
+  // DuckDB lake rows have ATR14 / avgDailyVolume / prev_close / 52W H-L locally;
+  // only query `gatewayHistoryBatch` for symbols absent from the DuckDB lake!
+  const universeExtraSymbols = universeSymbols.filter((s) => !curatedMap.has(s.toUpperCase()));
+  const historyNeededIds =
+    lakeData && lakeData.rows.length >= 200
+      ? []
+      : universeExtraSymbols
+          .filter((s) => !lakeBySymbol.has(s.toUpperCase()))
+          .map((s) => gatewaySymbol(s))
+          .filter((id): id is string => id !== null);
+
+  const allLiveIds = Array.from(
+    new Set(
+      [
+        ...INDIAN_SCREENER_UNIVERSE.map((m) => gatewaySymbol(m.symbol)),
+        ...universeExtraSymbols.map((s) => gatewaySymbol(s)),
+        ...lakeExtraRows.map((r) => gatewaySymbol(r.symbol)),
+      ].filter((id): id is string => id !== null),
+    ),
+  );
 
   const endIso = new Date().toISOString();
   const fromIso = new Date(Date.now() - 35 * 86_400_000).toISOString();
 
   const [extraBatchBars, liveEqQuotes] = await Promise.all([
-    extraIds.length > 0
-      ? gatewayHistoryBatch(
-          extraIds.map((id) => ({ instrument_id: id, timeframe: "1d", from: fromIso, to: endIso })),
-          { timeoutMs: 8_000 },
-        ).catch(() => [])
+    historyNeededIds.length > 0
+      ? budgeted(
+          gatewayHistoryBatch(
+            historyNeededIds.map((id) => ({ instrument_id: id, timeframe: "1d", from: fromIso, to: endIso })),
+            { timeoutMs: 7_500 },
+          ),
+          8_000,
+        ).then((r) => r ?? [])
       : Promise.resolve([]),
     allLiveIds.length > 0 && !process.env.NODE_TEST_CONTEXT
-      ? budgeted(gatewayQuotesBatch(allLiveIds, { timeoutMs: 4_000 }), 4_200).then((r) => r?.quotes ?? {})
+      ? budgeted(gatewayQuotesBatch(allLiveIds, { timeoutMs: 10_000 }), 10_500).then((r) => r?.quotes ?? {})
       : Promise.resolve({} as Record<string, GatewayQuotePayload>),
   ]);
 
@@ -1985,10 +2124,6 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
     if (bars.length === 0 && !opts.lakeRow) return null;
 
     const sessionDay = bars.length > 0 ? resolveQuoteSessionDay(quote, bars) : (opts.lakeRow?.last_date ?? asOf);
-    // Avoid showing month-old stale lake symbols if neither recent bar nor live quote reaches `asOf`
-    if (opts.lakeRow && bars.length === 0 && !quote && opts.lakeRow.last_date < asOf) {
-      return null;
-    }
 
     const lastBar = bars[bars.length - 1];
     const brokerLtp =
@@ -2083,26 +2218,28 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
 
   const curatedItems = INDIAN_SCREENER_UNIVERSE.flatMap((meta, idx) => {
     const entry = curatedEntries[idx];
+    const lakeRow = lakeBySymbol.get(meta.symbol.toUpperCase());
     const item = buildScreenerItem({
       symbol: meta.symbol,
-      yahooSymbol: meta.yahooSymbol,
+      yahooSymbol: meta.symbol,
       name: meta.name,
       sector: meta.sector,
       bars: entry?.bars ?? [],
-      source: entry?.source ?? UNAVAILABLE_SOURCE,
+      lakeRow,
+      source: entry?.source !== UNAVAILABLE_SOURCE ? entry.source : (lakeRow ? "datalake" : UNAVAILABLE_SOURCE),
     });
     return item ? [item] : [];
   });
 
-  const extraItems = lakeExtraSymbols.flatMap((row) => {
+  const extraItems = lakeExtraRows.flatMap((row) => {
     const id = gatewaySymbol(row.symbol);
     const bars = id ? (extraBarsById.get(id) ?? []) : [];
-    const ySym = `${row.symbol}.NS`;
+    const clean = toDisplaySymbol(row.symbol);
     const item = buildScreenerItem({
-      symbol: row.symbol,
-      yahooSymbol: ySym,
-      name: `${row.symbol} (NSE)`,
-      sector: inferSector(ySym),
+      symbol: clean,
+      yahooSymbol: clean,
+      name: `${clean} (NSE)`,
+      sector: inferSector(`${clean}.NS`),
       bars,
       lakeRow: row,
       source: bars.length > 0 ? "datalake+gateway" : "datalake",
@@ -2111,18 +2248,20 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
   });
 
   const universeItems = universeExtraSymbols.flatMap((symbol) => {
-    const id = gatewaySymbol(symbol);
+    const clean = toDisplaySymbol(symbol);
+    const id = gatewaySymbol(clean);
     const bars = id ? (extraBarsById.get(id) ?? []) : [];
-    const ySym = `${symbol}.NS`;
+    const lakeRow = lakeBySymbol.get(clean.toUpperCase());
     const item = buildScreenerItem({
-      symbol,
-      yahooSymbol: ySym,
-      name: `${symbol} (NSE)`,
-      sector: inferSector(ySym),
+      symbol: clean,
+      yahooSymbol: clean,
+      name: `${clean} (NSE)`,
+      sector: inferSector(`${clean}.NS`),
       bars,
-      source: bars.length > 0 ? `datalake+gateway:${universeSource}` : universeSource,
+      lakeRow,
+      source: bars.length > 0 ? `datalake+gateway:${universeSource}` : (lakeRow ? "datalake" : universeSource),
     });
-    // A universe symbol with no quote and no bars is absent, never zero-priced.
+    // A universe symbol with no quote, no bars, and no lakeRow is absent, never zero-priced.
     return item ? [item] : [];
   });
 
@@ -2130,46 +2269,50 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
     (a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct),
   );
 
-  // Spec 0006 AC-7 pace enrichment: top 50 movers get elapsed-window pace
-  // from session 15m bars; volumeRatio now means pace ratio on those rows.
-  // Rows without a measured pace keep paceRatio null (unknown, never faked).
+  // Spec 0006 AC-7 pace enrichment: top movers get elapsed-window pace from
+  // session 15m bars under a bounded budget so 500-stock scans never time out.
   const istNow = new Date(Date.now() + IST_OFFSET_MS);
   const nowMinutesIST = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
-  const paceTargets = items.slice(0, 50);
-  await Promise.all(
-    paceTargets.map(async (item) => {
-      const bars15m = await loadIntradayBars(item.symbol, "15m", asOf).catch(() => ({ bars: [], source: "" }));
-      if (bars15m.bars.length === 0) {
-        item.paceRatio = null;
-        item.paceMethod = null;
-        return;
-      }
-      const pace = measuredVolumePace({
-        todayBars: bars15m.bars,
-        priorSessions: [],
-        avgDailyVolume: item.avgDailyVolume,
-        nowMinutesIST,
-      });
-      item.paceRatio = pace.ratio === null ? null : Number(pace.ratio.toFixed(2));
-      item.paceMethod = pace.method;
-      if (item.paceRatio !== null) item.volumeRatio = item.paceRatio;
-    }),
+  const paceTargets = items.slice(0, 20);
+  await budgeted(
+    Promise.all(
+      paceTargets.map(async (item) => {
+        const bars15m = await loadIntradayBars(item.symbol, "15m", asOf).catch(() => ({ bars: [], source: "" }));
+        if (bars15m.bars.length === 0) {
+          item.paceRatio = null;
+          item.paceMethod = null;
+          return;
+        }
+        const pace = measuredVolumePace({
+          todayBars: bars15m.bars,
+          priorSessions: [],
+          avgDailyVolume: item.avgDailyVolume,
+          nowMinutesIST,
+        });
+        item.paceRatio = pace.ratio === null ? null : Number(pace.ratio.toFixed(2));
+        item.paceMethod = pace.method;
+        if (item.paceRatio !== null) item.volumeRatio = item.paceRatio;
+      }),
+    ),
+    3_000,
   );
   items.sort((a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct));
 
-  return {
+  const response: IndianScreenerResponse = {
     as_of: asOf,
     market: "IN",
     currency: "INR",
+    universeCount: lakeData?.universeCount ?? universeSymbols.length,
+    evaluatedSymbols: items.length,
     benchmarks: {
       nifty50: {
-        symbol: "^NSEI",
+        symbol: "NIFTY",
         name: "Nifty 50",
         last: Number(niftyLastRaw.toFixed(2)),
         changePct: niftyChg === null ? null : Number(niftyChg.toFixed(2)),
       },
       sensex: {
-        symbol: "^BSESN",
+        symbol: "SENSEX",
         name: "BSE Sensex",
         last: Number(sensexLastRaw.toFixed(2)),
         changePct: sensexChg === null ? null : Number(sensexChg.toFixed(2)),
@@ -2177,6 +2320,10 @@ export async function getIndianIntradayScreener(): Promise<IndianScreenerRespons
     },
     items,
   };
+  if (items.length > 0) {
+    indianScreenerResponseCache = { at: Date.now(), value: response };
+  }
+  return response;
 }
 
 // A cold fundamentals/depth read is a live provider fill at the gateway (5-7s

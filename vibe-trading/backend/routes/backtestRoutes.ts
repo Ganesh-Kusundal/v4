@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { BacktestValidationError, coreLakeSimulate, sanitizeBacktestParams } from "../services/coreClient.ts";
-import { ensureSeededRuns, getStoredRun, listStoredRuns, type StoredRun } from "../services/backtestData.ts";
+import { getStoredRun, listStoredRuns, type StoredRun } from "../services/backtestData.ts";
 import { SYNTHETIC_SOURCE, UNAVAILABLE_SOURCE } from "../../shared/format.ts";
 import { asyncHandler, isHtmlNav } from "../utils/http.ts";
 
@@ -63,7 +63,6 @@ export function createBacktestRouter(): Router {
   router.get(
     "/runs",
     asyncHandler(async (req, res) => {
-      await ensureSeededRuns();
       const limit = Number(req.query.limit) || 100;
       res.json(listStoredRuns(limit));
     }),
@@ -73,7 +72,6 @@ export function createBacktestRouter(): Router {
     "/runs/:id",
     asyncHandler(async (req, res, next) => {
       if (isHtmlNav(req)) return next();
-      await ensureSeededRuns();
       const run = getStoredRun(req.params.id);
       if (!run) return res.status(404).json({ detail: `Run ${req.params.id} not found` });
       res.json(run.data);
@@ -83,7 +81,6 @@ export function createBacktestRouter(): Router {
   router.get(
     "/runs/:id/preview",
     asyncHandler(async (req, res) => {
-      await ensureSeededRuns();
       const run = getStoredRun(req.params.id);
       if (!run) return res.status(404).json({ detail: "Run not found" });
       res.json({
@@ -99,7 +96,6 @@ export function createBacktestRouter(): Router {
   router.get(
     "/runs/:id/code",
     asyncHandler(async (req, res) => {
-      await ensureSeededRuns();
       const run = getStoredRun(req.params.id);
       if (!run) return res.status(404).json({ detail: "Run not found" });
       res.json(run.codeFiles);
@@ -109,7 +105,6 @@ export function createBacktestRouter(): Router {
   router.get(
     "/runs/:id/factor",
     asyncHandler(async (req, res) => {
-      await ensureSeededRuns();
       const run = getStoredRun(req.params.id);
       if (!run) return res.status(404).json({ detail: "Run not found" });
       res.json(run.factorReport);
@@ -119,7 +114,6 @@ export function createBacktestRouter(): Router {
   router.get(
     "/runs/:id/attribution",
     asyncHandler(async (req, res) => {
-      await ensureSeededRuns();
       const run = getStoredRun(req.params.id);
       if (!run) return res.status(404).json({ detail: "Run not found" });
       res.json(run.attribution);
@@ -129,7 +123,6 @@ export function createBacktestRouter(): Router {
   router.get(
     "/runs/:id/pine",
     asyncHandler(async (req, res) => {
-      await ensureSeededRuns();
       const run = getStoredRun(req.params.id);
       if (!run) return res.status(404).json({ detail: "Run not found" });
       res.json({ exists: true, content: run.pineScript });
@@ -139,7 +132,6 @@ export function createBacktestRouter(): Router {
   router.get(
     "/runs/:id/positions/sectors",
     asyncHandler(async (req, res) => {
-      await ensureSeededRuns();
       const run = getStoredRun(req.params.id);
       if (!run) return res.status(404).json({ detail: "Run not found" });
       res.json(run.sectorMap);

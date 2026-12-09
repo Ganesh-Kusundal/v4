@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { SYNTHETIC_SOURCE, UNAVAILABLE_SOURCE } from "../../shared/format.ts";
+import { provenanceFromSourceLabel, type Provenance } from "../../shared/provenance.ts";
 import { coreLakeSimulatePortfolio } from "./coreClient.ts";
 import { inferAssetClass, inferSector, loadMarketSeries, type OhlcvBar } from "./marketData.ts";
 import { APP_VERSION } from "./version.ts";
@@ -81,6 +82,39 @@ function sha(txt: string) {
   return crypto.createHash("sha256").update(txt).digest("hex").slice(0, 16);
 }
 
+/** Full byte size + sha256 of an actual artifact string (never estimated). */
+export function artifactDigest(content: string): { size_bytes: number; sha256: string } {
+  return {
+    size_bytes: Buffer.byteLength(content, "utf8"),
+    sha256: crypto.createHash("sha256").update(content, "utf8").digest("hex"),
+  };
+}
+
+function csvField(value: unknown): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function rowsToCsv(rows: Array<Record<string, unknown>>): string {
+  if (rows.length === 0) return "";
+  const headers: string[] = [];
+  for (const row of rows) for (const k of Object.keys(row)) if (!headers.includes(k)) headers.push(k);
+  const lines = [headers.join(",")];
+  for (const row of rows) lines.push(headers.map((h) => csvField(row[h])).join(","));
+  return lines.join("\n") + "\n";
+}
+
+function provenanceBySymbol(
+  codes: string[],
+  sourceBySymbol: Record<string, string>,
+  asOf: string | null,
+): Array<Provenance & { symbol: string }> {
+  return codes.map((sym) => ({
+    symbol: sym,
+    ...provenanceFromSourceLabel(sourceBySymbol[sym] ?? UNAVAILABLE_SOURCE, asOf),
+  }));
+}
+
 export async function runDynamicBacktest(opts: {
   runId?: string;
   prompt: string;
@@ -90,8 +124,9 @@ export async function runDynamicBacktest(opts: {
   slowMa?: number;
   createdAt?: string;
 }): Promise<StoredRun> {
+  const startedAtMs = performance.now();
   const runId = opts.runId || `run_${new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14)}_${crypto.randomBytes(2).toString("hex")}`;
-  const codes = opts.codes.length > 0 ? opts.codes.map((c) => c.toUpperCase()) : ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS"];
+  const codes = opts.codes.length > 0 ? opts.codes.map((c) => c.toUpperCase()) : ["RELIANCE", "TCS", "HDFCBANK"];
   const days = opts.days ?? 252;
   const fastMa = opts.fastMa ?? 12;
   const slowMa = opts.slowMa ?? 35;
@@ -198,6 +233,7 @@ if ta.crossunder(fastMA, slowMA)
       run_stage: "unavailable",
       report_worthy: false,
       source_by_symbol: sourceBySymbol,
+      provenance: provenanceBySymbol(codes, sourceBySymbol, opts.createdAt ?? new Date().toISOString()),
       run_context: { codes, start_date: null, end_date: null, fast_ma: fastMa, slow_ma: slowMa, initial_capital: initialCapital },
       metrics: nullMetrics(),
       artifacts: [],
@@ -366,24 +402,34 @@ if ta.crossunder(fastMA, slowMA)
   });
 
   const data_sources = [...new Set(Object.values(sourceBySymbol))].sort();
+  const provenance = provenanceBySymbol(codes, sourceBySymbol, endDate || null);
+  const equityCsv = rowsToCsv(equityCurve.map((pt) => ({ timestamp: pt.time, equity: pt.equity, drawdown: pt.drawdown })));
+  const tradesCsvText = rowsToCsv(tradesCsv as Array<Record<string, unknown>>);
+  const positionsCsvText = rowsToCsv(positionsCsv as Array<Record<string, unknown>>);
+  const equityDigest = artifactDigest(equityCsv);
+  const tradesDigest = artifactDigest(tradesCsvText);
+  const positionsDigest = artifactDigest(positionsCsvText);
+  const strategyDigest = artifactDigest(strategyPy);
+  const elapsedSeconds = Number(((performance.now() - startedAtMs) / 1000).toFixed(3));
   const validationError = "Validation not computed for this run: no Monte Carlo, bootstrap, or walk-forward simulation was executed.";
   const runData = {
     status: "completed",
     data_status: "completed",
     run_id: runId,
     prompt: opts.prompt,
-    elapsed_seconds: 3.4,
+    elapsed_seconds: elapsedSeconds,
     run_directory: `runs/${runId}`,
     run_stage: "completed",
     report_worthy: true,
     source_by_symbol: sourceBySymbol,
+    provenance,
     run_context: { codes, start_date: startDate, end_date: endDate, fast_ma: fastMa, slow_ma: slowMa, initial_capital: initialCapital },
     metrics,
     artifacts: [
-      { name: "equity.csv", path: `runs/${runId}/equity.csv`, type: "csv", size: equityCurve.length * 42, exists: true },
-      { name: "trades.csv", path: `runs/${runId}/trades.csv`, type: "csv", size: Math.max(120, tradesCsv.length * 64), exists: true },
-      { name: "positions.csv", path: `runs/${runId}/positions.csv`, type: "csv", size: positionsCsv.length * 48, exists: true },
-      { name: "strategy.py", path: `runs/${runId}/strategy.py`, type: "python", size: strategyPy.length, exists: true },
+      { name: "equity.csv", path: `runs/${runId}/equity.csv`, type: "csv", size: equityDigest.size_bytes, exists: true },
+      { name: "trades.csv", path: `runs/${runId}/trades.csv`, type: "csv", size: tradesDigest.size_bytes, exists: true },
+      { name: "positions.csv", path: `runs/${runId}/positions.csv`, type: "csv", size: positionsDigest.size_bytes, exists: true },
+      { name: "strategy.py", path: `runs/${runId}/strategy.py`, type: "python", size: strategyDigest.size_bytes, exists: true },
     ],
     run_card: {
       schema_version: "1.0",
@@ -395,8 +441,8 @@ if ta.crossunder(fastMA, slowMA)
       metrics,
       warnings: [] as string[],
       artifacts: [
-        { path: "equity.csv", size_bytes: equityCurve.length * 42, sha256: sha(JSON.stringify(equityCurve)) },
-        { path: "strategy.py", size_bytes: strategyPy.length, sha256: sha(strategyPy) },
+        { path: "equity.csv", size_bytes: equityDigest.size_bytes, sha256: equityDigest.sha256 },
+        { path: "strategy.py", size_bytes: strategyDigest.size_bytes, sha256: strategyDigest.sha256 },
       ],
       tool_traces: [
         { tool: "load_data", started_at: startDate, ended_at: endDate, status: "ok", args_hash: sha(codes.join(",")), result_hash: sha(String(minLen)) },
@@ -404,8 +450,7 @@ if ta.crossunder(fastMA, slowMA)
         { tool: "backtest", started_at: startDate, ended_at: endDate, status: "ok", args_hash: sha(runId), result_hash: sha(JSON.stringify(metrics)) },
       ],
       citations: [
-        { metric: "sharpe", artifact_id: "metrics.csv", column: "sharpe", row: 1, sha256: sha(String(metrics.sharpe)) },
-        { metric: "total_return", artifact_id: "equity.csv", column: "equity", row: equityCurve.length, sha256: sha(String(metrics.total_return)) },
+        { metric: "total_return", artifact_id: "equity.csv", column: "equity", row: equityCurve.length, sha256: equityDigest.sha256 },
       ],
     },
     risk_xray: {
@@ -538,41 +583,6 @@ if ta.crossunder(fastMA, slowMA)
 }
 
 let seededPromise: Promise<void> | null = null;
-
-export async function ensureSeededRuns() {
-  if (!seededPromise) {
-    seededPromise = (async () => {
-      await runDynamicBacktest({
-        runId: "run_20261124_nifty_largecap_momentum",
-        prompt: "Backtest dual-MA momentum rotation across RELIANCE.NS, TCS.NS, HDFCBANK.NS, and ICICIBANK.NS with 5 bps fees.",
-        codes: ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS"],
-        days: 252,
-        fastMa: 10,
-        slowMa: 30,
-        createdAt: "2026-11-24T08:15:00.000Z",
-      });
-      await runDynamicBacktest({
-        runId: "run_20261121_banknifty_trend",
-        prompt: "Test a 14/40 trend-following strategy on Bank Nifty leaders HDFCBANK.NS, ICICIBANK.NS, SBIN.NS, and AXISBANK.NS.",
-        codes: ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS", "AXISBANK.NS"],
-        days: 220,
-        fastMa: 14,
-        slowMa: 40,
-        createdAt: "2026-11-21T16:40:00.000Z",
-      });
-      await runDynamicBacktest({
-        runId: "run_20261118_india_macro_core",
-        prompt: "Evaluate cross-asset Indian macro trend allocation across ^NSEI (Nifty 50), GOLDBEES.NS, and INFY.NS.",
-        codes: ["^NSEI", "GOLDBEES.NS", "INFY.NS"],
-        days: 252,
-        fastMa: 15,
-        slowMa: 45,
-        createdAt: "2026-11-18T11:20:00.000Z",
-      });
-    })();
-  }
-  await seededPromise;
-}
 
 export function listStoredRuns(limit = 50) {
   return Array.from(runsStore.values())

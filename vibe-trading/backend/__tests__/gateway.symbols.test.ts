@@ -38,7 +38,10 @@ test("an index alias resolves to the same id as its Yahoo symbol", () => {
     assert.equal(gatewayIndexId(alias), GATEWAY_INDEX_IDS[symbol], alias);
   }
   assert.equal(gatewayIndexId("nifty"), "IDX:NIFTY");
+  assert.equal(gatewayIndexId("NIFTY IT"), "IDX:NIFTY IT");
   assert.equal(gatewayIndexId("IDX:SENSEX"), "IDX:SENSEX", "an id passes through");
+  assert.equal(gatewaySymbol("NSE:FLUOROCHEM.NS"), "NSE:FLUOROCHEM");
+  assert.equal(gatewaySymbol("BSE:RELIANCE.BO"), "BSE:RELIANCE");
 });
 
 test("anything that is not an index goes out as a YH: id", () => {

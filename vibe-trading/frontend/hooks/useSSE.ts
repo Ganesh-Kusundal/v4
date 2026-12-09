@@ -91,7 +91,7 @@ export function useSSE(config?: SSEConfig) {
       "attempt.cancelled",
       "message.received", "session.created",
       "goal.created", "goal.evidence", "goal.updated",
-      "scheduled_research.proposal", "order.proposal",
+      "order.proposal",
       "heartbeat", "done",
     ];
 

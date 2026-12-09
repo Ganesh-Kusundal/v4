@@ -10,6 +10,12 @@ import type {
   VolatilitySurfaceResponse,
 } from "@/lib/options";
 import type { SurfaceDiagnosticsRequest, SurfaceDiagnosticsResponse } from "@/lib/surfaceDiagnostics";
+import {
+  portfolioSnapshotEnvelopeSchema,
+  runDataSchema,
+  runListSchema,
+  runPreviewSchema,
+} from "../../shared/schemas";
 
 const BASE = "";
 const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
@@ -482,6 +488,27 @@ export async function request<T>(path: string, options?: RequestInit, timeoutMs?
   }, timeoutMs);
 }
 
+/**
+ * `request` + runtime contract validation: a payload that violates its
+ * schema fails closed with `contract_violation` instead of reaching
+ * components as undefined/NaN. Used for migrated domains (runs, portfolio).
+ */
+async function requestValidated<T>(
+  path: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  schema: { safeParse: (data: unknown) => { success: true; data: any } | { success: false; error: { issues: Array<{ message: string }> } } },
+  options?: RequestInit,
+  timeoutMs?: number,
+): Promise<T> {
+  const raw = await request<unknown>(path, options, timeoutMs);
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]?.message ?? "invalid payload";
+    throw new ApiError(`Contract violation from ${path}: ${issue}`, 502, "contract_violation");
+  }
+  return parsed.data as T;
+}
+
 export interface UploadResult {
   status: string;
   file_path: string;
@@ -586,24 +613,6 @@ export interface SaveResearchArtifactRequest {
   run_id?: string;
 }
 
-export type LabAction = "cost_sensitivity" | "walk_forward" | "factor_audit" | "replay";
-export interface LabCatalog {
-  runs: Array<{ id: string; codes: string[]; start_date: string; end_date: string; has_prices: boolean; has_trace: boolean; parameters: Record<string, string | number | boolean | null> }>;
-  cases: Array<{ id: string; scenario: string; prompt: string; checks: string[] }>;
-}
-interface LabMetrics { total_return: number; max_drawdown: number; sharpe: number }
-interface LabFold { fold: number; name: string; parameters: Record<string, unknown>; test_start: string; test_end: string; test: { metrics: LabMetrics; run_dir: string } }
-export type LabResult =
-  | { kind: "cost_sensitivity"; rows: Array<LabMetrics & { name: string; fee_multiplier: number; extra_slippage_bps: number }>; break_even_brackets: Array<{ fee_multiplier_interval: number[]; extra_slippage_bps: number }> }
-  | { kind: "walk_forward"; folds: LabFold[]; oos_total_return: number; holdout: (LabFold & { total_return: number }) | null }
-  | { kind: "factor_audit"; count: number; finding_count: number; rows: Array<{ id: string; minimum_bars: number; policy: "full_window" | "recursive_seed" | "partial_window" | "conditional_sample"; valid: boolean; findings?: string[] }> }
-  | { kind: "replay"; evaluation_status: "passed" | "failed" | "not_evaluable" | "invalid_artifact"; summary: { evaluation_coverage: number }; reports: Array<{ case_id: string; verdicts: Array<{ status: string; code: string; detail?: string }> }> };
-export interface LabJob {
-  id: string; action: LabAction; status: "pending" | "running" | "completed" | "failed";
-  progress?: { completed: number; total: number; phase: string; label?: string };
-  result?: LabResult; error?: string; request?: Record<string, unknown>;
-}
-
 export interface SoftwareUpdate {
   current_version: string;
   latest_version: string | null;
@@ -656,12 +665,6 @@ export const api = {
       body: JSON.stringify(body),
       signal,
     }),
-  getResearchLabCatalog: () => request<LabCatalog>("/api/research-lab/catalog"),
-  startResearchLabJob: (action: LabAction, body: Record<string, unknown>) =>
-    request<LabJob>("/api/research-lab/jobs", { method: "POST", body: JSON.stringify({ action, request: body }) }),
-  getResearchLabJob: (id: string) => request<LabJob>(`/api/research-lab/jobs/${encodeURIComponent(id)}`),
-  downloadResearchLabOosEquity: (id: string): Promise<Blob> =>
-    performRequest(`/api/research-lab/jobs/${encodeURIComponent(id)}/report?format=oos_equity_csv`, { headers: authHeaders() }, (response) => response.blob()),
   getPixelOffice: () => request<OfficeSnapshot>("/api/pixel-office"),
   updatePixelOffice: (action: "create" | "assign" | "complete" | "rank", arguments_: Record<string, unknown>) =>
     request<OfficeSnapshot>("/api/pixel-office/actions", { method: "POST", body: JSON.stringify({ action, arguments: arguments_ }) }),
@@ -700,7 +703,11 @@ export const api = {
     request<CorrelationRegimeResponse>(
       `/correlation/regime?codes=${encodeURIComponent(codes)}&days=${encodeURIComponent(String(days))}`,
     ),
-  getPortfolio: () => request<{ status: string; snapshot: PortfolioSnapshot | null }>("/api/portfolio"),
+  getPortfolio: () =>
+    requestValidated<{ status: string; snapshot: PortfolioSnapshot | null }>(
+      "/api/portfolio",
+      portfolioSnapshotEnvelopeSchema,
+    ),
   getPortfolioAnalysisContext: (snapshotId: string) =>
     request<{ status: string; context: Record<string, unknown> }>(`/api/portfolio/analysis-context?snapshot_id=${encodeURIComponent(snapshotId)}`),
   refreshPortfolio: () => request<{ status: string; snapshot: PortfolioSnapshot }>("/api/portfolio/refresh", { method: "POST" }),
@@ -721,11 +728,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  saveConnectionCredentials: (connectionId: string, values: Record<string, string>) =>
-    request<{ status: string; credential_status: Record<string, boolean> }>(
-      `/api/connections/${encodeURIComponent(connectionId)}/credentials`,
-      { method: "POST", body: JSON.stringify({ values }) },
-    ),
   saveConnectionEndpoint: (connectionId: string, endpoint: SocketEndpoint) =>
     request<{ status: string }>(
       `/api/connections/${encodeURIComponent(connectionId)}/endpoint`,
@@ -750,8 +752,6 @@ export const api = {
       `/api/connections/${encodeURIComponent(connectionId)}`,
       { method: "DELETE" },
     ),
-  importExtraEtf: (payload: { csv_text: string; label: string; source_mtime: string; expected_positions: number; max_age_days: number }) =>
-    request<{ status: string; import: { id: string } }>("/api/portfolio/imports/extraetf", { method: "POST", body: JSON.stringify(payload) }),
   proposePortfolioRebalance: (snapshotId: string, targetWeights: Record<string, number>) =>
     request<{ status: string; proposal: RebalanceProposal }>("/api/portfolio/rebalance", { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights }) }),
   getPortfolioHistory: (limit = 180) =>
@@ -759,15 +759,20 @@ export const api = {
   downloadPortfolioCsv: async () => {
     return performRequest("/api/portfolio/export.csv", { headers: authHeaders() }, (response) => response.blob());
   },
-  listRuns: (limit?: number) => request<RunListItem[]>(`/runs${limit ? `?limit=${encodeURIComponent(String(limit))}` : ""}`),
+  listRuns: (limit?: number) =>
+    requestValidated<RunListItem[]>(
+      `/runs${limit ? `?limit=${encodeURIComponent(String(limit))}` : ""}`,
+      runListSchema,
+    ),
   getRun: (id: string, params: RunDetailParams = {}) => {
     const q = new URLSearchParams();
     if (params.chart_payload) q.set("chart_payload", params.chart_payload);
     if (params.chart_symbol) q.set("chart_symbol", params.chart_symbol);
     const qs = q.toString();
-    return request<RunData>(`/runs/${id}${qs ? `?${qs}` : ""}`);
+    return requestValidated<RunData>(`/runs/${id}${qs ? `?${qs}` : ""}`, runDataSchema);
   },
-  getRunPreview: (id: string) => request<RunPreview>(`/runs/${id}/preview`),
+  getRunPreview: (id: string) =>
+    requestValidated<RunPreview>(`/runs/${id}/preview`, runPreviewSchema),
   getRunCode: (id: string) => request<Record<string, string>>(`/runs/${id}/code`),
   getRunFactor: (id: string) => request<FactorReportPayload>(`/runs/${id}/factor`),
   getRunAttribution: (id: string) => request<AttributionResponse>(`/runs/${encodeURIComponent(id)}/attribution`),
@@ -791,16 +796,6 @@ export const api = {
     }),
   deleteScheduledRun: (id: string) =>
     request<void>(`/scheduled-runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  commitScheduledResearchProposal: (proposalId: string) =>
-    request<ScheduledResearchProposal>(
-      `/scheduled-runs/proposals/${encodeURIComponent(proposalId)}/commit`,
-      { method: "POST" },
-    ),
-  discardScheduledResearchProposal: (proposalId: string) =>
-    request<ScheduledResearchProposal>(
-      `/scheduled-runs/proposals/${encodeURIComponent(proposalId)}/discard`,
-      { method: "POST" },
-    ),
   sendMessage: (sid: string, content: string) => request<{ message_id: string; attempt_id: string }>(`/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify({ content }) }),
   cancelSession: (sid: string) => request<{ status: string }>(`/sessions/${sid}/cancel`, { method: "POST" }),
   getSessionMessages: (sid: string) => request<MessageItem[]>(`/sessions/${sid}/messages`),
@@ -895,8 +890,6 @@ export const api = {
     }),
   // Alpha Zoo API
   getAlphaReadiness: () => request<AlphaReadiness>("/alpha/readiness", {}, METADATA_TIMEOUT_MS),
-  getAlphaBenchJob: (jobId: string) => request<AlphaJobSnapshot<AlphaBenchResult>>(`/alpha/bench/${encodeURIComponent(jobId)}`, {}, METADATA_TIMEOUT_MS),
-  getAlphaCompareJob: (jobId: string) => request<AlphaJobSnapshot<AlphaCompareResult>>(`/alpha/compare/${encodeURIComponent(jobId)}`, {}, METADATA_TIMEOUT_MS),
   listAlphas: (params: AlphaListParams = {}) => {
     const q = new URLSearchParams();
     if (params.zoo) q.set("zoo", params.zoo);
@@ -908,21 +901,6 @@ export const api = {
   },
   getAlpha: (alphaId: string) =>
     request<AlphaDetailResponse>(`/alpha/${encodeURIComponent(alphaId)}`),
-  createAlphaBench: (body: AlphaBenchRequest) =>
-    request<{ status: string; job_id: string }>("/alpha/bench", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  alphaBenchStreamUrl: (jobId: string) =>
-    withAuthTicket(`${BASE}/alpha/bench/${encodeURIComponent(jobId)}/stream`),
-  createAlphaCompare: (body: AlphaCompareRequest) =>
-    request<{ status: string; job_id: string }>("/alpha/compare", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  alphaCompareStreamUrl: (jobId: string) =>
-    withAuthTicket(`${BASE}/alpha/compare/${encodeURIComponent(jobId)}/stream`),
-
   // Options Lab
   analyzeOptionsPayoff: (body: OptionsPayoffRequest, signal?: AbortSignal) =>
     request<OptionsPayoffResponse>("/options/payoff", {
@@ -1022,7 +1000,8 @@ export interface ScheduledRun {
   playbook_slug: string | null;
   end_at: number | null;
   schedule: string;
-  next_run_at: number;
+  /** Epoch ms of the next computed fire time; null when the schedule expression yields none. */
+  next_run_at: number | null;
   status: string;
   created_at: number;
   last_run_at: number | null;
@@ -1076,38 +1055,6 @@ export interface UpdateScheduledRunRequest {
   delivery_target_ref?: string | null;
   delivery_format?: "html" | "pdf" | null;
   protect_pdf?: boolean;
-}
-
-export interface ScheduledResearchProposalJob {
-  id: string;
-  title: string;
-  state: string;
-  source: { kind: string; playbook_slug?: string | null; prompt?: string | null };
-  schedule: {
-    expression: string;
-    timezone: string | null;
-    next_run_at: number | null;
-    end_at: number | null;
-  };
-  delivery: {
-    channel: string | null;
-    target_ref: string | null;
-    target_label: string | null;
-    format?: "html" | "pdf" | null;
-    protect_pdf?: boolean;
-    status: string;
-  };
-}
-
-export interface ScheduledResearchProposal {
-  type: "scheduled_research.proposal";
-  proposal_id: string;
-  operation: "create" | "cancel";
-  status: "pending" | "committed" | "discarded" | "expired";
-  expires_at: number;
-  job: ScheduledResearchProposalJob;
-  job_id?: string | null;
-  committed_job_id?: string | null;
 }
 
 // --- Swarm types ---
@@ -2043,89 +1990,9 @@ export interface AlphaDetailResponse {
   source_code: string;
 }
 
-export interface AlphaBenchRequest {
-  request_id?: string;
-  zoo: string;
-  universe: string;
-  period: string;
-  top?: number;
-  alpha_id?: string;
-}
-
 export interface AlphaReadiness {
-  universes: Record<string, { ready: boolean; reason: "public_data" | "tushare_ready" | "tushare_token_missing" | "tushare_dependency_missing" | "single_asset" }>;
+  universes: Record<string, { ready: boolean; reason: "no_lake_coverage" | "lake_coverage" }>;
   zoo_counts: Record<string, number>;
-}
-
-export interface AlphaProgress { n_done: number; n_total: number; current_alpha_id?: string; stage?: "loading_data" | "preparing_returns" | "computing" }
-export interface AlphaJobSnapshot<T> { job_id: string; status: "queued" | "running" | "done" | "error"; progress: AlphaProgress; result: T | null; error: string | null }
-
-export interface AlphaBenchTopRow {
-  id: string;
-  ic_mean: number;
-  ir: number;
-  theme: string[];
-  formula_latex: string;
-  category: "alive" | "reversed" | "dead";
-}
-
-export interface AlphaDataMeta {
-  fetched_instruments?: number;
-  requested_instruments?: number;
-  missing_instruments?: string[];
-  survivorship_bias?: boolean;
-  degraded?: boolean;
-}
-
-export interface AlphaBenchResult {
-  n_alphas_tested?: number;
-  meta?: AlphaDataMeta;
-  alive: number;
-  reversed: number;
-  dead: number;
-  skipped?: number;
-  top5_by_ir: AlphaBenchTopRow[];
-  dead_examples: AlphaBenchTopRow[];
-  by_theme: Record<string, { alive: number; reversed: number; dead: number }>;
-}
-
-export interface AlphaCompareRequest {
-  request_id?: string;
-  alpha_ids: string[];
-  universe: string;
-  period: string;
-  /** One of: ir | ic_mean | ic_positive_ratio | ic_count (default ir). */
-  sort?: string;
-}
-
-export interface AlphaCompareRow {
-  rank: number;
-  id: string;
-  zoo: string;
-  ic_mean: number;
-  ic_std: number;
-  ir: number;
-  ic_positive_ratio: number;
-  ic_count: number;
-  /** `delta_<sort>_vs_best` — gap to the top-ranked alpha on the active metric. */
-  [deltaKey: string]: number | string;
-}
-
-export interface AlphaCompareSkip {
-  id: string;
-  reason: string;
-}
-
-export interface AlphaCompareResult {
-  meta?: AlphaDataMeta;
-  universe: string;
-  period: string;
-  sort: string;
-  n_compared: number;
-  n_skipped: number;
-  winner: string;
-  ranking: AlphaCompareRow[];
-  skipped: AlphaCompareSkip[];
 }
 
 // --- Chat order proposal types (propose_order tool + order.proposal SSE) ---

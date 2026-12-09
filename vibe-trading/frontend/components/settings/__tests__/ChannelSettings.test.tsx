@@ -690,7 +690,7 @@ describe("ChannelSettings config panel", () => {
     expect(screen.getByText(/enable Stream Mode/)).toBeInTheDocument();
     expect(screen.getByText(/Copy the app's AppKey into Client ID/)).toBeInTheDocument();
     expect(screen.getByText(/Publish the app/)).toBeInTheDocument();
-    expect(screen.getByText(/then enable the channel/)).toBeInTheDocument();
+    expect(screen.getByText(/Return here and enable the channel/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the DingTalk developer console" }))
       .toHaveAttribute("href", "https://open-dev.dingtalk.com/");
 
@@ -732,7 +732,8 @@ describe("ChannelSettings config panel", () => {
     expect(screen.getByText(/Copy the AppID and AppSecret/)).toBeInTheDocument();
     expect(screen.getByText(/Paste them into the AppID and AppSecret fields above/)).toBeInTheDocument();
     expect(screen.getByText(/Add the bot to a QQ group/)).toBeInTheDocument();
-    expect(screen.getByText(/click Test connection, then enable the channel/)).toBeInTheDocument();
+    expect(screen.getByText(/Return here and enable the channel/)).toBeInTheDocument();
+    expect(screen.queryByText(/click Test connection/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the QQ Open Platform" }))
       .toHaveAttribute("href", "https://q.qq.com/");
 
@@ -782,7 +783,8 @@ describe("ChannelSettings config panel", () => {
     expect(screen.getByText(/no public callback URL is needed/)).toBeInTheDocument();
     expect(screen.getByText(/IMAP and SMTP host names and ports/)).toBeInTheDocument();
     expect(screen.getByText(/create an app password/)).toBeInTheDocument();
-    expect(screen.getByText(/it probes the IMAP login, the mailbox folder, and the SMTP login/)).toBeInTheDocument();
+    expect(screen.getByText(/Double-check the IMAP and SMTP host, port and credentials above before saving/)).toBeInTheDocument();
+    expect(screen.queryByText(/click Test connection/)).not.toBeInTheDocument();
     expect(screen.getByText(/Tick Consent granted, then enable the channel/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the Vibe-Trading docs" }))
       .toHaveAttribute("href", "https://vibetrading.wiki/docs/");
@@ -830,7 +832,8 @@ describe("ChannelSettings config panel", () => {
     expect(screen.getByText(/token-issue path plus its bearer secret/)).toBeInTheDocument();
     expect(screen.getByText(/ws:\/\/host:port\/path\?client_id=\.\.\.&token=\.\.\./)).toBeInTheDocument();
     expect(screen.getByText(/hot-swaps the server/)).toBeInTheDocument();
-    expect(screen.getByText(/validates the SSL certificate\/key material/)).toBeInTheDocument();
+    expect(screen.getByText(/Double-check the SSL certificate\/key paths and bind address above before saving/)).toBeInTheDocument();
+    expect(screen.queryByText(/click Test connection/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the Vibe-Trading docs" }))
       .toHaveAttribute("href", "https://vibetrading.wiki/docs/");
 
@@ -883,6 +886,8 @@ describe("ChannelSettings config panel", () => {
     expect(screen.getByText(/subscribe to receiving messages \(im\.message\.receive_v1\)/)).toBeInTheDocument();
     expect(screen.getByText(/Copy the App ID and App Secret from Credentials & Basic Info/)).toBeInTheDocument();
     expect(screen.getByText(/Create a version and publish the app/)).toBeInTheDocument();
+    expect(screen.queryByText(/hot-applies/)).not.toBeInTheDocument();
+    expect(screen.getByText(/no delivery adapter is implemented/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the Feishu Open Platform" }))
       .toHaveAttribute("href", "https://open.feishu.cn/");
 
@@ -1082,7 +1087,8 @@ describe("ChannelSettings config panel", () => {
     expect(screen.getByText(/reset the token/)).toBeInTheDocument();
     expect(screen.getByText(/enable MESSAGE CONTENT INTENT/)).toBeInTheDocument();
     expect(screen.getByText(/applications\.commands/)).toBeInTheDocument();
-    expect(screen.getByText(/click Test connection, then enable the channel/)).toBeInTheDocument();
+    expect(screen.getByText(/Paste the token here, then enable the channel/)).toBeInTheDocument();
+    expect(screen.queryByText(/click Test connection/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the Discord developer documentation" }))
       .toHaveAttribute("href", "https://discord.com/developers/docs/intro");
 

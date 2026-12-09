@@ -1,16 +1,12 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import { GoogleGenAI } from "@google/genai";
-import { ensureSeededRuns } from "../services/backtestData.ts";
 import { coreHealthReady } from "../services/coreClient.ts";
 import { gatewayHealth } from "../services/gateway.ts";
 import { callOpenRouterCompletion, fetchOpenRouterModels, isConfiguredApiKey } from "../services/openrouter.ts";
 import {
   channelState,
-  createResearchLabJob,
   customProviders,
-  getResearchLabCatalog,
-  labJobs,
   liveRuntimeState,
   clearProviderApiKey,
   getLlmSettingsSnapshot,
@@ -22,6 +18,7 @@ import {
   scheduledRuns,
 } from "../services/state.ts";
 import { confirmOrderProposal } from "../services/orderProposals.ts";
+import { fetchGeminiModelIds } from "../services/geminiModels.ts";
 import { asyncHandler } from "../utils/http.ts";
 import {
   persistChannelSettings,
@@ -30,7 +27,6 @@ import {
   persistProviderKeys,
 } from "../services/settingsPersistence.ts";
 import {
-  persistLabJob,
   persistResearchArtifact,
   persistScheduledRun,
   persistScheduledRunDelete,
@@ -177,9 +173,12 @@ export function createWorkspaceRouter(): Router {
       data_as_of: String(req.body?.data_as_of ?? new Date().toISOString().slice(0, 10)),
       created_at: new Date().toISOString(),
       evidence: Array.isArray(req.body?.evidence) ? req.body.evidence : [],
-      evidence_missing: false,
-      verification_status: String(req.body?.verification_status ?? "verified"),
-      completeness: String(req.body?.completeness ?? "complete"),
+      // Honest defaults: nothing is verified or complete merely because a
+      // revision was saved, and missing evidence is derived, not asserted.
+      evidence_missing:
+        !(Array.isArray(req.body?.evidence) && req.body.evidence.length > 0),
+      verification_status: String(req.body?.verification_status ?? "unverified"),
+      completeness: String(req.body?.completeness ?? "unknown"),
       hypothesis_id: req.body?.hypothesis_id ?? null,
       goal_id: req.body?.goal_id ?? null,
       session_id: req.body?.session_id ?? null,
@@ -196,51 +195,153 @@ export function createWorkspaceRouter(): Router {
     res.json({ revision: rev });
   });
 
-  router.get("/api/research-artifacts/:artifactId/compare", (req, res) => {
-    const from =
-      researchArtifacts.find((a) => a.revision_id === req.query.from_revision_id) ??
-      researchArtifacts[0];
-    const to =
-      researchArtifacts.find((a) => a.revision_id === req.query.to_revision_id) ??
-      researchArtifacts[0];
-    res.json({
-      comparison: {
-        artifact_id: req.params.artifactId,
-        from: {
-          revision_id: from.revision_id,
-          revision_number: from.revision_number,
-          created_at: from.created_at,
-          content_hash: from.content_hash,
-          provenance_hash: from.provenance_hash,
-        },
-        to: {
-          revision_id: to.revision_id,
-          revision_number: to.revision_number,
-          created_at: to.created_at,
-          content_hash: to.content_hash,
-          provenance_hash: to.provenance_hash,
-        },
-        content: {
-          changed: from.content !== to.content,
-          from_hash: from.content_hash,
-          to_hash: to.content_hash,
-          from_line_count: from.content.split("\n").length,
-          to_line_count: to.content.split("\n").length,
-          from_newline_style: "lf",
-          to_newline_style: "lf",
-          diff: to.content.split("\n").map((l) => `+ ${l}`),
-          truncated: false,
-        },
-        evidence: {
-          added: [],
-          removed: [],
-          unchanged_count: to.evidence.length,
-          order_changed: false,
-          changed: false,
-        },
-        metadata: {},
-      },
+  // Real revision comparison: both revisions must exist and belong to the
+  // named artifact (previously missing ids silently fell back to the first
+  // seeded artifact, the diff was every line of `to` re-prefixed with "+",
+  // and evidence/metadata were reported as eternally unchanged).
+  type ArtifactRevision = (typeof researchArtifacts)[number];
+  function lineDiff(fromLines: string[], toLines: string[]): { diff: string[]; truncated: boolean } {
+    const MAX_CELLS = 1_000_000;
+    if (fromLines.length * toLines.length > MAX_CELLS) {
+      return { diff: [], truncated: true };
+    }
+    // LCS table over lines; backtrack into a unified-style diff.
+    const rows = fromLines.length + 1;
+    const cols = toLines.length + 1;
+    const lcs = new Uint32Array(rows * cols);
+    for (let i = fromLines.length - 1; i >= 0; i--) {
+      for (let j = toLines.length - 1; j >= 0; j--) {
+        lcs[i * cols + j] =
+          fromLines[i] === toLines[j]
+            ? lcs[(i + 1) * cols + j + 1] + 1
+            : Math.max(lcs[(i + 1) * cols + j], lcs[i * cols + j + 1]);
+      }
+    }
+    const diff: string[] = [];
+    let i = 0;
+    let j = 0;
+    while (i < fromLines.length && j < toLines.length) {
+      if (fromLines[i] === toLines[j]) {
+        diff.push(` ${fromLines[i]}`);
+        i++;
+        j++;
+      } else if (lcs[(i + 1) * cols + j] >= lcs[i * cols + j + 1]) {
+        diff.push(`-${fromLines[i]}`);
+        i++;
+      } else {
+        diff.push(`+${toLines[j]}`);
+        j++;
+      }
+    }
+    while (i < fromLines.length) diff.push(`-${fromLines[i++]}`);
+    while (j < toLines.length) diff.push(`+${toLines[j++]}`);
+    return { diff, truncated: false };
+  }
+
+  function newlineStyle(content: string): string {
+    return content.includes("\r\n") ? "crlf" : "lf";
+  }
+
+  function buildArtifactComparison(artifactId: string, from: ArtifactRevision, to: ArtifactRevision) {
+    const fromLines = from.content.split(/\r?\n/);
+    const toLines = to.content.split(/\r?\n/);
+    const { diff, truncated } = lineDiff(fromLines, toLines);
+    const keyOf = (item: unknown) => JSON.stringify(item);
+    const fromKeys = from.evidence.map(keyOf);
+    const toKeys = to.evidence.map(keyOf);
+    const pool = new Map<string, number>();
+    for (const k of fromKeys) pool.set(k, (pool.get(k) ?? 0) + 1);
+    const added: Array<Record<string, unknown>> = [];
+    let unchanged = 0;
+    to.evidence.forEach((item, idx) => {
+      const k = toKeys[idx];
+      const available = pool.get(k) ?? 0;
+      if (available > 0) {
+        pool.set(k, available - 1);
+        unchanged++;
+      } else {
+        added.push(item);
+      }
     });
+    const toPool = new Map<string, number>();
+    for (const k of toKeys) toPool.set(k, (toPool.get(k) ?? 0) + 1);
+    const removed = from.evidence.filter((item) => {
+      const k = keyOf(item);
+      const available = toPool.get(k) ?? 0;
+      if (available > 0) {
+        toPool.set(k, available - 1);
+        return false;
+      }
+      return true;
+    });
+    const sameMultiset = added.length === 0 && removed.length === 0;
+    const orderChanged =
+      sameMultiset && fromKeys.some((k, idx) => k !== toKeys[idx]);
+    const metadata: Record<string, { from: unknown; to: unknown }> = {};
+    for (const field of [
+      "subject", "universe", "data_as_of", "verification_status", "completeness",
+      "hypothesis_id", "goal_id", "session_id", "run_id",
+    ] as const) {
+      if (from[field] !== to[field]) metadata[field] = { from: from[field], to: to[field] };
+    }
+    return {
+      artifact_id: artifactId,
+      from: {
+        revision_id: from.revision_id,
+        revision_number: from.revision_number,
+        created_at: from.created_at,
+        content_hash: from.content_hash,
+        provenance_hash: from.provenance_hash,
+      },
+      to: {
+        revision_id: to.revision_id,
+        revision_number: to.revision_number,
+        created_at: to.created_at,
+        content_hash: to.content_hash,
+        provenance_hash: to.provenance_hash,
+      },
+      content: {
+        changed: from.content !== to.content,
+        from_hash: from.content_hash,
+        to_hash: to.content_hash,
+        from_line_count: fromLines.length,
+        to_line_count: toLines.length,
+        from_newline_style: newlineStyle(from.content),
+        to_newline_style: newlineStyle(to.content),
+        diff,
+        truncated,
+      },
+      evidence: {
+        added,
+        removed,
+        unchanged_count: unchanged,
+        order_changed: orderChanged,
+        changed: added.length > 0 || removed.length > 0 || orderChanged,
+      },
+      metadata,
+    };
+  }
+
+  function findArtifactRevisionPair(req: { params: { artifactId: string }; query: Record<string, unknown> }) {
+    const fromId = typeof req.query.from_revision_id === "string" ? req.query.from_revision_id : "";
+    const toId = typeof req.query.to_revision_id === "string" ? req.query.to_revision_id : "";
+    const belongs = (revId: string) =>
+      researchArtifacts.find(
+        (a) => a.revision_id === revId && a.artifact_id === req.params.artifactId,
+      );
+    const from = fromId ? belongs(fromId) : undefined;
+    const to = toId ? belongs(toId) : undefined;
+    return from && to ? { from, to } : null;
+  }
+
+  router.get("/api/research-artifacts/:artifactId/compare", (req, res) => {
+    const pair = findArtifactRevisionPair(req);
+    if (!pair) {
+      return res.status(404).json({
+        detail: "Both revisions must exist and belong to this artifact (from_revision_id, to_revision_id).",
+      });
+    }
+    res.json({ comparison: buildArtifactComparison(req.params.artifactId, pair.from, pair.to) });
   });
 
   router.get("/api/research-artifacts/:artifactId/export", (req, res) => {
@@ -248,6 +349,37 @@ export function createWorkspaceRouter(): Router {
     const latest = revs[revs.length - 1];
     if (!latest) return res.status(404).json({ detail: "Artifact not found" });
     const fmt = req.query.format === "markdown" ? "markdown" : "json";
+    const wantsComparison =
+      req.query.from_revision_id !== undefined || req.query.to_revision_id !== undefined;
+    if (wantsComparison) {
+      const pair = findArtifactRevisionPair(req);
+      if (!pair) {
+        return res.status(404).json({
+          detail: "Both revisions must exist and belong to this artifact (from_revision_id, to_revision_id).",
+        });
+      }
+      const comparison = buildArtifactComparison(req.params.artifactId, pair.from, pair.to);
+      const content =
+        fmt === "markdown"
+          ? [
+              `# Research revision comparison`,
+              ``,
+              `- Artifact: ${comparison.artifact_id}`,
+              `- From: r${comparison.from.revision_number} (${comparison.from.revision_id})`,
+              `- To: r${comparison.to.revision_number} (${comparison.to.revision_id})`,
+              ``,
+              ...comparison.content.diff,
+              ...(comparison.content.truncated ? [``, `(diff truncated: too many lines to diff exactly)`] : []),
+            ].join("\n") + "\n"
+          : JSON.stringify(comparison, null, 2);
+      res.json({
+        filename: `${latest.artifact_id}-comparison.${fmt === "markdown" ? "md" : "json"}`,
+        media_type: fmt === "markdown" ? "text/markdown" : "application/json",
+        content,
+        sha256: crypto.createHash("sha256").update(content).digest("hex"),
+      });
+      return;
+    }
     const content = fmt === "markdown" ? latest.content : JSON.stringify(latest, null, 2);
     res.json({
       filename: `${latest.artifact_id}.${fmt === "markdown" ? "md" : "json"}`,
@@ -263,37 +395,156 @@ export function createWorkspaceRouter(): Router {
     res.json({ artifact: revs[revs.length - 1], revisions: revs });
   });
 
-  // --- Research Lab ---
-
-  router.get(
-    "/api/research-lab/catalog",
-    asyncHandler(async (_req, res) => {
-      await ensureSeededRuns();
-      res.json(getResearchLabCatalog());
-    }),
-  );
-
-  router.post("/api/research-lab/jobs", (req, res) => {
-    const action = req.body?.action ?? "cost_sensitivity";
-    const job = createResearchLabJob(action, req.body?.request ?? {});
-    persistLabJob(job);
-    res.json(job);
-  });
-
-  router.get("/api/research-lab/jobs/:id", (req, res) => {
-    const job = labJobs.get(req.params.id);
-    if (!job) return res.status(404).json({ detail: "Lab job not found" });
-    res.json(job);
-  });
-
-  router.get("/api/research-lab/jobs/:id/report", (_req, res) => {
-    res.setHeader("Content-Type", "text/csv");
-    res.send(
-      "date,oos_equity\n2026-01-02,1.0000\n2026-04-01,1.0640\n2026-07-01,1.1193\n2026-10-01,1.1036\n2026-11-20,1.1890\n",
-    );
-  });
+  // No Research Lab surface: its jobs returned canned quantitative results
+  // (hardcoded Sharpe/drawdown/walk-forward folds) and a fabricated CSV
+  // report regardless of the requested run, parameters or costs. There is
+  // no cost-sensitivity/walk-forward/replay engine in this build, so the
+  // routes are absent (404) rather than dishonest. Saved backtest runs
+  // remain available through Backtesting Lab / Reports.
 
   // --- Scheduled Runs ---
+
+  // Next-fire computation for scheduled records. The stored schedule is an
+  // interval-ms string or a 5-field cron evaluated on the wall clock of the
+  // run's IANA timezone — compute the real next fire time (epoch ms) from
+  // that instead of the previous now+1h fabrication (which was also in
+  // seconds while the UI read milliseconds). Returns null when no fire
+  // time can be derived (invalid expression/timezone, or none before end).
+  function parseCronField(field: string, min: number, max: number): Set<number> | null {
+    const values = new Set<number>();
+    for (const atom of field.split(",")) {
+      const [base, stepRaw] = atom.split("/");
+      const step = stepRaw === undefined ? 1 : Number(stepRaw);
+      if (!Number.isInteger(step) || step < 1) return null;
+      let lo: number;
+      let hi: number;
+      if (base === "*") {
+        lo = min;
+        hi = max;
+      } else if (/^\d+$/.test(base)) {
+        lo = Number(base);
+        hi = stepRaw === undefined ? lo : max;
+      } else {
+        const m = /^(\d+)-(\d+)$/.exec(base);
+        if (!m) return null;
+        lo = Number(m[1]);
+        hi = Number(m[2]);
+      }
+      if (lo < min || hi > max || lo > hi) return null;
+      for (let v = lo; v <= hi; v += step) values.add(v);
+    }
+    return values.size > 0 ? values : null;
+  }
+
+  function tzWallParts(epochMs: number, tz: string) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).formatToParts(new Date(epochMs));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+    return {
+      year: get("year"),
+      month: get("month"),
+      day: get("day"),
+      hour: get("hour") % 24,
+      minute: get("minute"),
+      second: get("second"),
+    };
+  }
+
+  function tzOffsetMs(epochMs: number, tz: string): number {
+    const w = tzWallParts(epochMs, tz);
+    const wallAsUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+    return wallAsUtc - Math.floor(epochMs / 1000) * 1000;
+  }
+
+  function wallClockToEpochMs(
+    year: number, month: number, day: number, hour: number, minute: number, tz: string,
+  ): number {
+    let epoch = Date.UTC(year, month - 1, day, hour, minute, 0);
+    for (let i = 0; i < 2; i++) {
+      epoch = Date.UTC(year, month - 1, day, hour, minute, 0) - tzOffsetMs(epoch, tz);
+    }
+    return epoch;
+  }
+
+  function computeNextRunAt(
+    scheduleRaw: unknown,
+    timezoneRaw: unknown,
+    endAtRaw: unknown,
+    nowMs = Date.now(),
+  ): number | null {
+    const schedule = typeof scheduleRaw === "string" ? scheduleRaw.trim() : "";
+    if (!schedule) return null;
+    const endMs =
+      typeof endAtRaw === "number" && Number.isFinite(endAtRaw)
+        ? endAtRaw < 1e11
+          ? endAtRaw * 1000
+          : endAtRaw
+        : null;
+    if (/^[1-9][0-9]*$/.test(schedule)) {
+      const candidate = nowMs + Number(schedule);
+      return endMs !== null && candidate > endMs ? null : candidate;
+    }
+    const fields = schedule.split(/\s+/);
+    if (fields.length !== 5) return null;
+    const [minuteSet, hourSet, domSet, monthSet, dowSet] = [
+      parseCronField(fields[0], 0, 59),
+      parseCronField(fields[1], 0, 23),
+      parseCronField(fields[2], 1, 31),
+      parseCronField(fields[3], 1, 12),
+      (() => {
+        const dow = parseCronField(fields[4].replace(/(^|,)(7)([,]|$)/g, (_m, a, _s, b) => `${a}0${b}`), 0, 6);
+        return dow;
+      })(),
+    ] as Array<Set<number> | null>;
+    if (!minuteSet || !hourSet || !domSet || !monthSet || !dowSet) return null;
+    const tz = typeof timezoneRaw === "string" && timezoneRaw.trim() ? timezoneRaw.trim() : "UTC";
+    let nowWall: ReturnType<typeof tzWallParts>;
+    try {
+      nowWall = tzWallParts(nowMs, tz);
+    } catch {
+      return null;
+    }
+    const domRestricted = fields[2] !== "*";
+    const dowRestricted = fields[4] !== "*";
+    const hours = [...hourSet].sort((a, b) => a - b);
+    const minutes = [...minuteSet].sort((a, b) => a - b);
+    for (let dayOffset = 0; dayOffset <= 366; dayOffset++) {
+      const dayUtc = new Date(Date.UTC(nowWall.year, nowWall.month - 1, nowWall.day + dayOffset));
+      const year = dayUtc.getUTCFullYear();
+      const month = dayUtc.getUTCMonth() + 1;
+      const day = dayUtc.getUTCDate();
+      if (!monthSet.has(month)) continue;
+      const domMatch = domSet.has(day);
+      const dowMatch = dowSet.has(dayUtc.getUTCDay());
+      const dayMatches =
+        domRestricted && dowRestricted ? domMatch || dowMatch : domMatch && dowMatch;
+      if (!dayMatches) continue;
+      for (const hour of hours) {
+        for (const minute of minutes) {
+          const candidate = wallClockToEpochMs(year, month, day, hour, minute, tz);
+          if (candidate <= nowMs) continue;
+          if (endMs !== null && candidate > endMs) return null;
+          const back = tzWallParts(candidate, tz);
+          if (
+            back.year !== year || back.month !== month || back.day !== day ||
+            back.hour !== hour || back.minute !== minute
+          ) {
+            continue; // wall time skipped by a DST transition
+          }
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
 
   router.get("/scheduled-runs", (_req, res) => {
     res.json(scheduledRuns);
@@ -309,7 +560,11 @@ export function createWorkspaceRouter(): Router {
       end_at: req.body?.end_at ?? null,
       schedule: String(req.body?.schedule ?? "0 8 * * 1-5"),
       timezone: req.body?.timezone ?? "America/New_York",
-      next_run_at: Math.floor(Date.now() / 1000) + 3600,
+      next_run_at: computeNextRunAt(
+        req.body?.schedule ?? "0 8 * * 1-5",
+        req.body?.timezone ?? "America/New_York",
+        req.body?.end_at ?? null,
+      ),
       status: "pending",
       created_at: Math.floor(Date.now() / 1000),
       last_run_at: null,
@@ -339,6 +594,13 @@ export function createWorkspaceRouter(): Router {
     const item = scheduledRuns.find((r) => r.id === req.params.id);
     if (!item) return res.status(404).json({ detail: "Not found" });
     Object.assign(item, req.body ?? {});
+    if (
+      req.body?.schedule !== undefined ||
+      req.body?.timezone !== undefined ||
+      req.body?.end_at !== undefined
+    ) {
+      item.next_run_at = computeNextRunAt(item.schedule, item.timezone, item.end_at);
+    }
     persistScheduledRun(item);
     res.json(item);
   });
@@ -352,25 +614,10 @@ export function createWorkspaceRouter(): Router {
     res.status(204).end();
   });
 
-  router.post("/scheduled-runs/proposals/:id/commit", (req, res) => {
-    res.json({
-      type: "scheduled_research.proposal",
-      proposal_id: req.params.id,
-      operation: "create",
-      status: "committed",
-      expires_at: Date.now() / 1000 + 3600,
-    });
-  });
-
-  router.post("/scheduled-runs/proposals/:id/discard", (req, res) => {
-    res.json({
-      type: "scheduled_research.proposal",
-      proposal_id: req.params.id,
-      operation: "create",
-      status: "discarded",
-      expires_at: Date.now() / 1000 + 3600,
-    });
-  });
+  // No scheduled-research proposal surface: no producer emits
+  // `scheduled_research.proposal` events in this build, and the old
+  // commit/discard endpoints fabricated a committed/discarded result
+  // without creating or deleting any scheduled run. Absent (404).
 
   // No history-job runner, data scanner, or history-storage service exists in
   // this build: every /data/* route used to return hardcoded state or
@@ -488,24 +735,48 @@ export function createWorkspaceRouter(): Router {
         });
       }
 
-      return res.json({
-        provider: "gemini",
-        models: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
-        free_models: [],
-        source: "default",
-        effort_levels: {
-          "gemini-4-hydrogen": ["low", "medium", "high"],
-          "gemini-3.1-flash-lite": ["low", "medium", "high"],
-        },
-        default_effort_levels: {
-          "gemini-4-hydrogen": "medium",
-          "gemini-3.1-flash-lite": "medium",
-        },
-        model_labels: {
-          "gemini-4-hydrogen": "Gemini 4 Hydrogen",
-          "gemini-3.1-flash-lite": "Gemini 3.1 Flash Lite",
-        },
-      });
+      // Real catalogue from the provider's models.list — never invented
+      // names. No key or a failed fetch is an honest empty list + warning.
+      const geminiKey =
+        typeof req.body?.api_key === "string" && isConfiguredApiKey(req.body.api_key)
+          ? req.body.api_key.trim()
+          : getProviderApiKey("gemini");
+      if (!isConfiguredApiKey(geminiKey)) {
+        return res.json({
+          provider: "gemini",
+          models: [],
+          free_models: [],
+          source: "unavailable",
+          warning_code: "api_key_required",
+          effort_levels: {},
+          default_effort_levels: {},
+          model_labels: {},
+        });
+      }
+      try {
+        const models = await fetchGeminiModelIds(geminiKey);
+        return res.json({
+          provider: "gemini",
+          models,
+          free_models: [],
+          source: "provider",
+          warning_code: null,
+          effort_levels: Object.fromEntries(models.map((m) => [m, []])),
+          default_effort_levels: {},
+          model_labels: Object.fromEntries(models.map((m) => [m, m])),
+        });
+      } catch {
+        return res.json({
+          provider: "gemini",
+          models: [],
+          free_models: [],
+          source: "unavailable",
+          warning_code: "provider_unreachable",
+          effort_levels: {},
+          default_effort_levels: {},
+          model_labels: {},
+        });
+      }
     }),
   );
 
@@ -598,8 +869,19 @@ export function createWorkspaceRouter(): Router {
     }),
   );
 
+  // Never echo a stored key, and never trust a persisted api_key_configured
+  // flag (rows saved before keys were actually stored claim true): derive it
+  // from whether a key for this provider id is really configured.
+  function publicCustomProvider(p: Record<string, unknown>) {
+    const { api_key: _rawKey, ...rest } = p;
+    return {
+      ...rest,
+      api_key_configured: isConfiguredApiKey(getProviderApiKey(String(p.id ?? ""))),
+    };
+  }
+
   router.get("/settings/custom-providers", (_req, res) => {
-    res.json({ status: "ok", providers: customProviders });
+    res.json({ status: "ok", providers: customProviders.map(publicCustomProvider) });
   });
 
   // Real reachability probe: GET {base_url}/models (the OpenAI-compatible
@@ -644,7 +926,29 @@ export function createWorkspaceRouter(): Router {
         });
       }
       const latencyMs = Date.now() - started;
-      const bodyText = (await resp.text().catch(() => "")).slice(0, 200);
+      // Read at most 4 KiB for the preview instead of buffering the whole
+      // (user-configured, unbounded) response body before slicing.
+      let bodyText = "";
+      if (resp.body) {
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffered = 0;
+        try {
+          while (buffered < 4096) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffered += value.byteLength;
+            bodyText += decoder.decode(value, { stream: true });
+            if (buffered >= 4096) await reader.cancel().catch(() => undefined);
+          }
+        } catch {
+          // Preview falls back to whatever was read before the failure.
+        }
+        bodyText += decoder.decode();
+      } else {
+        bodyText = await resp.text().catch(() => "");
+      }
+      bodyText = bodyText.slice(0, 200);
       if (!resp.ok) {
         return res.status(502).json({
           status: "error",
@@ -667,25 +971,73 @@ export function createWorkspaceRouter(): Router {
   );
 
   router.post("/settings/custom-providers", (req, res) => {
-    const p = {
-      id: req.body?.id || `prov_${crypto.randomBytes(4).toString("hex")}`,
-      label: req.body?.label || "Custom",
-      base_url: req.body?.base_url || "",
-      model: req.body?.model || "",
-      api_key_configured: true,
-      active: false,
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    for (const field of ["id", "label", "base_url", "model", "api_key"]) {
+      if (body[field] !== undefined && typeof body[field] !== "string") {
+        return res.status(400).json({ detail: `invalid ${field}` });
+      }
+    }
+    const id =
+      typeof body.id === "string" && body.id.trim()
+        ? body.id.trim()
+        : `prov_${crypto.randomBytes(4).toString("hex")}`;
+    const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
+    if (apiKey) {
+      // Store the key in the same override map LLM settings use (persisted
+      // via persistProviderKeys) — under this provider's id, so several
+      // custom providers cannot overwrite each other's configuration.
+      setProviderApiKey(id, apiKey);
+      persistProviderKeys();
+    }
+    const fields = {
+      label:
+        typeof body.label === "string" && body.label.trim() ? body.label.trim() : "Custom",
+      base_url: typeof body.base_url === "string" ? body.base_url.trim() : "",
+      model: typeof body.model === "string" ? body.model.trim() : "",
+      api_key_configured: isConfiguredApiKey(getProviderApiKey(id)),
     };
-    customProviders.push(p);
+    const existing = customProviders.find((p) => p.id === id);
+    const p = existing ?? { id, active: false };
+    Object.assign(p, fields);
+    // A re-saved row may carry a legacy raw key; the override map is the store.
+    delete p.api_key;
+    if (!existing) customProviders.push(p);
     persistCustomProviders();
-    res.json({ status: "ok", provider: p });
+    res.json({ status: "ok", provider: publicCustomProvider(p) });
   });
 
   router.post("/settings/custom-providers/:id/activate", (req, res) => {
+    const target = customProviders.find((p) => p.id === req.params.id);
+    if (!target) {
+      return res.status(404).json({ detail: "Custom provider not found" });
+    }
+    for (const p of customProviders) {
+      p.active = p === target;
+      p.api_key_configured = isConfiguredApiKey(getProviderApiKey(String(p.id ?? "")));
+    }
+    // Custom providers are OpenAI-compatible endpoints, so activation routes
+    // them through the openrouter-compatible path: apply base_url/model to
+    // the live LLM settings and its stored key as the openrouter override.
+    llmSettingsState.provider = "openrouter";
+    if (typeof target.base_url === "string" && target.base_url.trim()) {
+      llmSettingsState.base_url = target.base_url.trim();
+    }
+    if (typeof target.model === "string" && target.model.trim()) {
+      llmSettingsState.model_name = target.model.trim();
+    }
+    const storedKey = getProviderApiKey(String(target.id ?? ""));
+    if (isConfiguredApiKey(storedKey)) {
+      setProviderApiKey("openrouter", storedKey);
+      persistProviderKeys();
+    }
+    persistCustomProviders();
+    persistLlmSettings();
     res.json({
       status: "ok",
-      active_id: req.params.id,
+      active_id: target.id,
       model: llmSettingsState.model_name,
       base_url: llmSettingsState.base_url,
+      provider: publicCustomProvider(target),
     });
   });
 
@@ -755,10 +1107,17 @@ export function createWorkspaceRouter(): Router {
       return res.status(404).json({ detail: "Unknown channel" });
     }
     const config = (req.body?.config ?? {}) as Record<string, unknown>;
-    if (typeof config.enabled === "boolean") {
-      (target as Record<string, unknown>).enabled = config.enabled;
-      persistChannelSettings();
+    // Only the enabled flag is persistable in this build. Claiming "stored"
+    // for a request that carried nothing persistable would be a lie, so
+    // reject it instead of silently discarding the other keys.
+    if (typeof config.enabled !== "boolean") {
+      return res.status(400).json({
+        detail:
+          "config.enabled must be a boolean; only the enabled flag is stored in this build.",
+      });
     }
+    (target as Record<string, unknown>).enabled = config.enabled;
+    persistChannelSettings();
     res.json({
       channel: channelConfigEntry(name, target as Record<string, unknown>),
       applied: "stored",
@@ -767,32 +1126,71 @@ export function createWorkspaceRouter(): Router {
 
   // --- Live Runtime & Mandates ---
 
-  router.get("/live/status", (_req, res) => res.json(liveRuntimeState));
+  let lastLiveBrokers: Array<Record<string, unknown>> = [];
+  let lastLiveBrokersAt = 0;
+  const LIVE_BROKERS_CACHE_TTL_MS = 60_000;
 
-  router.post("/live/halt", (req, res) => {
-    liveRuntimeState.global_halted = true;
-    for (const b of liveRuntimeState.brokers) {
-      b.halted = true;
-      b.runner.alive = false;
-    }
-    res.json({
-      halted: true,
-      broker: req.body?.broker ?? null,
-      reason: req.body?.reason ?? "User halted",
-      sentinel: "HALTED",
-    });
-  });
+  router.get(
+    "/live/status",
+    asyncHandler(async (_req, res) => {
+      if (liveRuntimeState.brokers.length > 0) {
+        res.json(liveRuntimeState);
+        return;
+      }
+      const gw = await gatewayHealth(4_000).catch(() => null);
+      const liveBrokers = (gw?.brokers ?? [])
+        .filter((b) => String(b.name ?? "") !== "yahoo")
+        .map((b) => {
+          const name = String(b.name ?? "broker");
+          const available = Boolean(b.available);
+          const caps = b.health && typeof b.health === "object"
+            ? Object.entries(b.health as Record<string, Record<string, unknown>>)
+                .filter(([, v]) => Boolean(v?.available))
+                .map(([k]) => k)
+            : [];
+          return {
+            broker: name,
+            connector: {
+              broker: name,
+              oauth_token_present: available,
+              is_live_broker: available,
+              profile_id: `${name}_live`,
+              transport: "tradex_gateway",
+              connection_state: available ? "connected" : "disconnected",
+              configured: true,
+              sdk_installed: true,
+              capabilities: caps,
+            },
+            mandate: null,
+            runner: {
+              broker: name,
+              alive: available && gw?.feed?.broker === name,
+              last_tick: null,
+              last_tick_age_seconds: null,
+            },
+            halted: liveRuntimeState.global_halted,
+          };
+        });
+      if (liveBrokers.length > 0) {
+        lastLiveBrokers = liveBrokers;
+        lastLiveBrokersAt = Date.now();
+      }
+      const resolvedBrokers =
+        liveBrokers.length > 0
+          ? liveBrokers
+          : Date.now() - lastLiveBrokersAt <= LIVE_BROKERS_CACHE_TTL_MS
+            ? lastLiveBrokers
+            : [];
+      res.json({
+        global_halted: liveRuntimeState.global_halted,
+        brokers: resolvedBrokers,
+      });
+    }),
+  );
 
-  router.post("/live/resume", (req, res) => {
-    liveRuntimeState.global_halted = false;
-    for (const b of liveRuntimeState.brokers) b.halted = false;
-    res.json({
-      halted: false,
-      broker: req.body?.broker ?? null,
-      reason: "Resumed",
-      sentinel: "ACTIVE",
-    });
-  });
+  // No /live/halt or /live/resume: their frontend wrappers were removed
+  // with the live-runner UI, leaving endpoints that mutated a flag nobody
+  // could set. global_halted remains readable (always false) on status.
 
   return router;
 }

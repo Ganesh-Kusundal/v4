@@ -59,7 +59,8 @@ function displayZone(run: ScheduledRun): string {
   return run.timezone ?? "UTC";
 }
 
-function formatInZone(epochMs: number, zone: string, locale: string): string {
+function formatInZone(epochMs: number | null, zone: string, locale: string): string {
+  if (epochMs === null || !Number.isFinite(epochMs)) return "—";
   const date = new Date(epochMs);
   if (Number.isNaN(date.getTime())) return "—";
   try {

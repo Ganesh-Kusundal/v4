@@ -10,6 +10,7 @@
  * UI and chat request paths.
  */
 import { getGatewayApiKey, getGatewayUrl } from "./config.ts";
+import { gatewayHealthSchema } from "../../shared/schemas.ts";
 
 export interface GatewayQuotePayload {
   instrument: string;
@@ -188,6 +189,13 @@ export const INDIAN_INDEX_ALIASES: Record<string, string> = {
   "NIFTY BANK": "^NSEBANK",
   INDIAVIX: "^INDIAVIX",
   "INDIA VIX": "^INDIAVIX",
+  "NIFTY IT": "^CNXIT",
+  "NIFTY PHARMA": "^CNXPHARMA",
+  "NIFTY AUTO": "^CNXAUTO",
+  "NIFTY FMCG": "^CNXFMCG",
+  "NIFTY METAL": "^CNXMETAL",
+  "NIFTY ENERGY": "^CNXENERGY",
+  "NIFTY REALTY": "^CNXREALTY",
 };
 
 /** Ticker roots that are definitely not Indian equities, so `.NS` must not be appended. */
@@ -226,6 +234,9 @@ export const GATEWAY_INDEX_IDS: Record<string, string> = {
 export function gatewaySymbol(raw: string): string | null {
   const s = raw.trim().toUpperCase();
   if (!s) return null;
+  if (/^(NSE|BSE):[A-Z0-9.\-&]+$/i.test(s)) {
+    return s.replace(/\.(NS|BO)$/i, "");
+  }
   if (/^[A-Z]{2,4}:[A-Z0-9.\-|]+$/i.test(s)) return s;
   if (s.endsWith(".NS")) return `NSE:${s.slice(0, -3)}`;
   if (s.endsWith(".BO")) return `BSE:${s.slice(0, -3)}`;
@@ -403,12 +414,21 @@ export async function gatewayHealth(timeoutMs = 2000): Promise<GatewayHealthStat
       error: outcome.message,
     };
   }
+  const parsed = gatewayHealthSchema.safeParse(json);
+  if (!parsed.success) {
+    return {
+      reachable: true,
+      status: "degraded",
+      ready: false,
+      error: "gateway health contract violation",
+    };
+  }
   return {
     reachable: true,
-    status: typeof json.status === "string" ? json.status : json.ready ? "ok" : "degraded",
-    ready: Boolean(json.ready),
-    brokers: Array.isArray(json.brokers) ? (json.brokers as Array<Record<string, unknown>>) : undefined,
-    feed: isRecord(json.feed) ? json.feed : undefined,
+    status: typeof parsed.data.status === "string" ? parsed.data.status : parsed.data.ready ? "ok" : "degraded",
+    ready: Boolean(parsed.data.ready),
+    brokers: parsed.data.brokers as Array<Record<string, unknown>> | undefined,
+    feed: parsed.data.feed as Record<string, unknown> | undefined,
   };
 }
 
@@ -522,51 +542,64 @@ export async function gatewayHistoryById(
     : null;
 }
 
-/** Batch history (`POST /v1/history/batch`) with fallback to single calls if unsupported. */
+/** Batch history (`POST /v1/history/batch`) chunked in 200-request slices with single-call fallback. */
 export async function gatewayHistoryBatch(
   requests: GatewayHistoryBatchRequestItem[],
   opts: { fillGaps?: boolean; timeoutMs?: number; outcome?: GatewayCallOutcome } = {},
 ): Promise<GatewayHistoryBatchItem[]> {
   if (!requests.length) return [];
-  const sliced = requests.slice(0, 200);
-  const localOutcome: GatewayCallOutcome = { reached: false };
-  const payload = await gwRequest<unknown>("POST", "/v1/history/batch", {
-    body: { requests: sliced, fill_gaps: Boolean(opts.fillGaps) },
-    ttlMs: 60_000,
-    timeoutMs: opts.timeoutMs ?? 25_000,
-    outcome: localOutcome,
-    allowArray: true,
-  });
-  if (opts.outcome) Object.assign(opts.outcome, localOutcome);
-
-  if (Array.isArray(payload)) {
-    return payload as GatewayHistoryBatchItem[];
+  const CHUNK_SIZE = 200;
+  const chunks: GatewayHistoryBatchRequestItem[][] = [];
+  for (let i = 0; i < requests.length; i += CHUNK_SIZE) {
+    chunks.push(requests.slice(i, i + CHUNK_SIZE));
   }
 
-  if (isUnsupportedBatchEndpoint(localOutcome)) {
-    return await Promise.all(
-      sliced.map(async (req) => {
-        const callOutcome: GatewayCallOutcome = { reached: false };
-        const single = await gatewayHistoryById(
-          req.instrument_id,
-          req.timeframe ?? "1d",
-          req.from,
-          req.to,
-          callOutcome,
-        );
-        if (single) return single;
-        return {
-          instrument_id: req.instrument_id,
-          error: {
-            code: callOutcome.code ?? "history_unavailable",
-            message: callOutcome.message ?? "history unavailable",
-          },
-        };
-      }),
-    );
-  }
+  const runChunk = async (sliced: GatewayHistoryBatchRequestItem[]): Promise<GatewayHistoryBatchItem[]> => {
+    const localOutcome: GatewayCallOutcome = { reached: false };
+    const payload = await gwRequest<unknown>("POST", "/v1/history/batch", {
+      body: { requests: sliced, fill_gaps: Boolean(opts.fillGaps) },
+      ttlMs: 60_000,
+      timeoutMs: opts.timeoutMs ?? 25_000,
+      outcome: localOutcome,
+      allowArray: true,
+    });
+    if (opts.outcome) Object.assign(opts.outcome, localOutcome);
 
-  return [];
+    if (Array.isArray(payload)) {
+      return payload as GatewayHistoryBatchItem[];
+    }
+
+    if (isUnsupportedBatchEndpoint(localOutcome)) {
+      return await Promise.all(
+        sliced.map(async (req) => {
+          const callOutcome: GatewayCallOutcome = { reached: false };
+          const single = await gatewayHistoryById(
+            req.instrument_id,
+            req.timeframe ?? "1d",
+            req.from,
+            req.to,
+            callOutcome,
+          );
+          if (single) return single;
+          return {
+            instrument_id: req.instrument_id,
+            error: {
+              code: callOutcome.code ?? "history_unavailable",
+              message: callOutcome.message ?? "history unavailable",
+            },
+          };
+        }),
+      );
+    }
+
+    return [];
+  };
+
+  if (chunks.length === 1) {
+    return await runChunk(chunks[0]);
+  }
+  const results = await Promise.all(chunks.map((c) => runChunk(c)));
+  return results.flat();
 }
 
 /** Broker-id history. Use `gatewayHistoryById` for an `IDX:` or `YH:` id. */
@@ -718,13 +751,13 @@ export async function gatewayOptionChain(
   underlying: string,
   expiry?: string,
 ): Promise<GatewayChainPayload | null> {
-  const iid = gatewaySymbol(underlying);
+  const iid = gatewayIndexId(underlying) ?? gatewaySymbol(underlying);
   if (!iid) return null;
   const params = expiry ? `?expiry=${encodeURIComponent(expiry)}` : "";
   const json = await gwFetch(
     `/v1/option-chain/${encodeURIComponent(iid)}${params}`,
-    60_000,
-    7_000,
+    120_000,
+    22_000,
   );
   return isRecord(json) && Array.isArray(json.strikes)
     ? (json as unknown as GatewayChainPayload)
@@ -766,7 +799,7 @@ export async function gatewayInstrumentsSearch(
   const payload = await gwRequest<unknown>(
     "GET",
     `/v1/instruments/search?${params.toString()}`,
-    { ttlMs: 120_000, timeoutMs: 4_000, outcome, allowArray: true },
+    { ttlMs: 120_000, timeoutMs: 10_000, outcome, allowArray: true },
   );
   if (Array.isArray(payload)) return payload as GatewayInstrumentMatch[];
   if (isRecord(payload) && Array.isArray(payload.items)) {
@@ -783,9 +816,10 @@ export async function gatewayInstrumentsResolve(
 ): Promise<GatewayInstrumentResolution | null> {
   const query = q.trim();
   if (!query) return null;
-  const params = new URLSearchParams({ q: query });
+  const canonical = gatewayIndexId(query) ?? gatewaySymbol(query) ?? query;
+  const params = new URLSearchParams({ q: canonical });
   if (assetClass && assetClass.trim()) params.set("asset_class", assetClass.trim());
-  return await gwFetch(`/v1/instruments/resolve?${params.toString()}`, 120_000, 4_000, false, outcome) as GatewayInstrumentResolution | null;
+  return await gwFetch(`/v1/instruments/resolve?${params.toString()}`, 120_000, 10_000, false, outcome) as GatewayInstrumentResolution | null;
 }
 
 /** Futures contracts chain for an underlying (`GET /v1/futures/{underlying}`). */

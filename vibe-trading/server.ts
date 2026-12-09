@@ -6,7 +6,6 @@ import express from "express";
 import { createServer as createViteServer } from "vite";
 import { createBackendApp } from "./backend/app.ts";
 import { assertBindAllowed } from "./backend/services/config.ts";
-import { ensureSeededRuns } from "./backend/services/backtestData.ts";
 import { attachWsTickRelay } from "./backend/services/wsTickRelay.ts";
 import { hydrateSessionsFromCore, hydrateSwarmRunsFromCore } from "./backend/services/geminiAgent.ts";
 import { hydrateSettingsFromCore } from "./backend/services/settingsPersistence.ts";
@@ -27,7 +26,7 @@ async function start() {
   // assertBindAllowed. Auth wiring itself lives in backend/app.ts.
   const host = process.env.HOST || "127.0.0.1";
   assertBindAllowed(host);
-  await ensureSeededRuns();
+  // No seeded demo runs at boot: Reports lists only runs created this process.
   // Spec 0007 P3: the in-memory session map is a cache over the core entity
   // store; hydrate it before serving so a restart loses nothing.
   const hydrated = await hydrateSessionsFromCore();

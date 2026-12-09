@@ -417,13 +417,13 @@
       "optionsGreeksDesc": "オプションを評価し、株価・時間・ボラティリティの変化にどれだけ反応するか（Greeks）を確認",
       "valueCommittee": "バリュー投資委員会",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu の4視点で1銘柄を討論",
-      "valueCommitteePrompt": "run_swarm で value_investing_committee プリセットを使い、Reliance Industries (RELIANCE.NS) を分析してください: Buffett は moat と価格、Munger は反転思考、Duan Yongping は事業と経営陣、Li Lu は10年確度を評価し、議長が合意点と矛盾点を統合してください",
+      "valueCommitteePrompt": "run_swarm で value_investing_committee プリセットを使い、Reliance Industries (RELIANCE) を分析してください: Buffett は moat と価格、Munger は反転思考、Duan Yongping は事業と経営陣、Li Lu は10年確度を評価し、議長が合意点と矛盾点を統合してください",
       "bottleneckHunter": "サプライチェーン・ボトルネックハンター",
       "bottleneckHunterDesc": "大きなトレンドに欠かせない小規模サプライヤーを見つけ、まだ割安かを確認",
       "bottleneckHunterPrompt": "bottleneck-hunter スキルを使い、AI インフラ (光通信 / レーザー / InP 基板) の Layer 2/3 サプライチェーン・ボトルネック機会を探し、各ボトルネックを採点して、バリュエーションゲートを通過する候補企業を挙げてください",
       "thesisTracker": "投資テーシス・トラッカー",
       "thesisTrackerDesc": "保有理由を5文で整理し、売却判断につながるレッドラインも設定",
-      "thesisTrackerPrompt": "thesis-tracker スキルを使い、TCS (TCS.NS) の投資テーシスを作ってください: 5文の中核テーシス、反証可能な仮説、レッドライン、評価アンカーを financial_rigor で検証してください",
+      "thesisTrackerPrompt": "thesis-tracker スキルを使い、TCS (TCS) の投資テーシスを作ってください: 5文の中核テーシス、反証可能な仮説、レッドライン、評価アンカーを financial_rigor で検証してください",
       "valuationCheck": "割高かどうかを検証（PE/PB/ROE）",
       "valuationCheckDesc": "PE / PB / ROE / 時価総額を端数まで再計算し、3つの成長シナリオでストレステスト",
       "valuationCheckPrompt": "financial_rigor ツールで TCS の評価を検証してください: 価格 1500、EPS 68.6、1株当たり純資産 180 から PE、PB、ROE を厳密に計算し、3年の3シナリオ評価 (成長率 12%/8%/0%、PE 22/18/14) も実行してください",
@@ -451,12 +451,12 @@
       "shadowDeltaDesc": "シャドウ戦略をバックテストし、実際損益との差分を要因分解",
       "shadowReport": "シャドウレポートを生成",
       "shadowReportDesc": "共有可能な8部構成のレポート。口座価値の推移、リスク調整後リターン、利益の発生源を掲載",
-      "crossMarketPortfolioPrompt": "RELIANCE.NS、TCS.NS、HDFCBANK.NS でリスクパリティポートフォリオを構築し、2024年通年でバックテスト、等ウェイトベンチマークと比較",
-      "btcMacdPrompt": "RELIANCE.NS の5分足でMACD戦略をバックテスト: 快線12、慢線26、シグナル9、直近30日",
-      "usTechMaxDivPrompt": "TCS.NS、HDFCBANK.NS、INFY.NS、RELIANCE.NS、ICICIBANK.NS の最大分散ポートフォリオを2024年通年でバックテスト",
+      "crossMarketPortfolioPrompt": "RELIANCE、TCS、HDFCBANK でリスクパリティポートフォリオを構築し、2024年通年でバックテスト、等ウェイトベンチマークと比較",
+      "btcMacdPrompt": "RELIANCE の5分足でMACD戦略をバックテスト: 快線12、慢線26、シグナル9、直近30日",
+      "usTechMaxDivPrompt": "TCS、HDFCBANK、INFY、RELIANCE、ICICIBANK の最大分散ポートフォリオを2024年通年でバックテスト",
       "multiFactorAlphaPrompt": "Nifty 500 構成銘柄でモメンタム、リバーサル、出来高、ボラティリティを用いたマルチファクター Alpha モデルを IC 重み付きファクター合成で構築、2023-2024 年をバックテスト",
       "optionsGreeksPrompt": "Black-Scholes でオプション Greeks を計算: 現物=100、行使価格=105、無リスク金利=3%、ボラティリティ=25%、満期=90日、Delta/Gamma/Theta/Vega を分析",
-      "investmentCommitteePrompt": "[Swarm チームモード] investment_committee プリセットを使用して、現在の市場環境で TCS.NS をロングするかショートするかを評価",
+      "investmentCommitteePrompt": "[Swarm チームモード] investment_committee プリセットを使用して、現在の市場環境で TCS をロングするかショートするかを評価",
       "quantStrategyDeskPrompt": "[Swarm チームモード] quant_strategy_desk プリセットを使用して、Nifty 500 構成銘柄で最適なモメンタム戦略を発見しバックテスト",
       "earningsReportPrompt": "アップロードした決算報告書の主要な財務指標、リスク、見通しを要約",
       "macroResearchPrompt": "最新の中央銀行金融政策報告書を読み、A株市場への影響を要約",
@@ -464,7 +464,7 @@
       "diagnoseBehaviorPrompt": "トレードジャーナルで4つの行動診断 (処分効果、過剰取引、モメンタム追従、アンカリング) を実行し、どのバイアスがPnLに最も悪影響を与えているかを示す",
       "checkConnectorPrompt": "トレーディングコネクタプロファイルをリストし、選択中のものを表示し、そのコネクタを検証。準備ができていない場合は、どのセットアップステップが不足しているか正確に教えて。注文はしないで。",
       "analyzePortfolioPrompt": "選択したトレーディングコネクタプロファイルを使用して、アカウント、ポジション、集中度、現金、ポートフォリオリスクを要約。注文はしないで。",
-      "quoteTrendPrompt": "選択したトレーディングコネクタで TCS.NS のクォートと30日足バーを取得し、現在のクォートを最近のトレンドと比較して要約。読み取り専用に保つ。",
+      "quoteTrendPrompt": "選択したトレーディングコネクタで TCS のクォートと30日足バーを取得し、現在のクォートを最近のトレンドと比較して要約。読み取り専用に保つ。",
       "trainShadowPrompt": "アップロードしたトレードジャーナルからシャドウアカウントを学習 — 抽出されたルールを表示し、自分の行動に合っているか確認",
       "shadowDeltaPrompt": "過去90日間のシャドウバックテストを実行し、実際のPnLとシャドウが乖離した箇所 (ルール違反、早期退出、シグナル見逃し) を詳細に分析",
       "shadowReportPrompt": "シャドウレポートをレンダリングしてURLを渡す — あなた vs シャドウのデルタを先頭に表示",
@@ -1058,7 +1058,7 @@
           "step2": "アプリにボット機能を追加し、Stream モードを有効にします。",
           "step3": "アプリの AppKey を Client ID に、AppSecret を Client Secret に貼り付けます。",
           "step4": "アプリを公開して、組織内で利用できるようにします。",
-          "step5": "ここに戻って「接続テスト」をクリックし、チャンネルを有効化します。",
+          "step5": "ここに戻ってチャンネルを有効化します。",
           "docsLabel": "DingTalk 開発者コンソールを開く"
         },
         "qq": {
@@ -1068,7 +1068,7 @@
           "step2": "ボットの開発設定ページで AppID と AppSecret をコピーします。",
           "step3": "それらを上の AppID と AppSecret のフィールドに貼り付けます。",
           "step4": "プラットフォームのサンドボックス／公開ルールに従って、ボットを QQ グループに追加するか、個別にチャットします。",
-          "step5": "ここに戻って「接続テスト」をクリックし、チャンネルを有効化します。",
+          "step5": "ここに戻ってチャンネルを有効化します。",
           "docsLabel": "QQ 公式プラットフォームを開く"
         },
         "email": {
@@ -1077,7 +1077,7 @@
           "step1": "メールプロバイダーの IMAP / SMTP のホスト名とポートを確認します（通常は imap.<プロバイダー> の 993 と smtp.<プロバイダー> の 587）。",
           "step2": "メールボックスの設定で IMAP と SMTP を有効にし、プロバイダーが求める場合（Gmail、QQ メールなど 2 段階認証を使う場合）はアプリパスワードを作成します。",
           "step3": "上の IMAP / SMTP 認証情報を入力し、送信元アドレスを設定して、自分のアドレスを「許可する送信者」に追加します。",
-          "step4": "「接続テスト」をクリックします。IMAP ログイン、メールボックスフォルダー、SMTP ログインの順に確認されます。",
+          "step4": "保存前に、上記の IMAP ログイン、メールボックスフォルダー、SMTP ログインを確認してください。",
           "step5": "「同意済み」にチェックを入れてチャンネルを有効にすると、DKIM/SPF 検証を通過した送信者に自動返信が届きます。",
           "docsLabel": "Vibe-Trading のドキュメントを開く"
         },
@@ -1088,7 +1088,7 @@
           "step2": "静的トークンを設定するか、トークン発行パスとその Bearer シークレットを設定して、クライアントが短期トークンを取得できるようにします。",
           "step3": "クライアントは ws://host:port/path?client_id=...&token=... で接続します。",
           "step4": "チャンネル実行中に保存するとサーバーがホットスワップされます。接続中のクライアント（この Web UI チャットを含む）は一時的に切断され、自動的に再接続します。",
-          "step5": "「接続テスト」をクリックすると、SSL 証明書/鍵の素材とアドレスの可用性をローカルで検証します。",
+          "step5": "保存前に、上記の SSL 証明書/鍵とアドレスの可用性を確認してください。",
           "docsLabel": "Vibe-Trading のドキュメントを開く"
         },
         "feishu": {
@@ -1098,7 +1098,7 @@
           "step2": "アプリにボット機能を追加します。",
           "step3": "イベント購読で「メッセージ受信 im.message.receive_v1」を購読し、ロングコネクションモードを選択します。",
           "step4": "「認証情報と基本情報」から App ID と App Secret をコピーして、上の欄に貼り付けます。",
-          "step5": "バージョンを作成してアプリを公開し（テナントの仕様により管理者の承認が必要な場合があります）、ここでチャンネルを有効にすると再起動不要で即座に反映されます。国際版 Lark のテナントはドメインを lark に設定してください。",
+          "step5": "バージョンを作成してアプリを公開し（テナントの仕様により管理者の承認が必要な場合があります）、ここで有効化設定を保存してください — このビルドには配信アダプターが実装されていないため、有効化しても設定の保存のみが行われます。国際版 Lark のテナントはドメインを lark に設定してください。",
           "docsLabel": "Feishu Open Platform を開く"
         },
         "discord": {
@@ -1108,7 +1108,7 @@
           "step2": "Bot ページを開き、トークンをリセットしてコピーします。",
           "step3": "Privileged Gateway Intents で MESSAGE CONTENT INTENT を有効にします（デフォルトのインテントに必要です）。",
           "step4": "bot（および applications.commands）スコープの OAuth2 招待 URL を生成し、ボットをサーバーに追加します。",
-          "step5": "ここにトークンを貼り付け、「接続テスト」をクリックしてからチャンネルを有効にします。",
+          "step5": "ここにトークンを貼り付けて、チャンネルを有効化します。",
           "docsLabel": "Discord 開発者ドキュメントを開く"
         }
       }
@@ -1212,7 +1212,7 @@
     "save": "保存",
     "cancelGoal": "目標をキャンセル",
     "describeGoal": "このセッションに添付するリサーチ目標を記述してください",
-    "placeholder": "例: RELIANCE.NS で単純な移動平均戦略を2024年について検証する",
+    "placeholder": "例: RELIANCE で単純な移動平均戦略を2024年について検証する",
     "send": "送信",
     "messageInputLabel": "エージェントへのメッセージ",
     "inputHint": "Enter で送信 · Shift+Enter で改行",
@@ -1559,7 +1559,7 @@
   "correlation": {
     "title": "相関行列",
     "assetCodes": "アセットコード",
-    "assetCodesHint": "カンマ区切りのティッカーシンボル（例: RELIANCE.NS,TCS.NS,HDFCBANK.NS）",
+    "assetCodesHint": "カンマ区切りのティッカーシンボル（例: RELIANCE,TCS,HDFCBANK）",
     "windowDays": "ウィンドウ(日)",
     "method": "手法",
     "compute": "計算",

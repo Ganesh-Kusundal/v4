@@ -180,9 +180,10 @@ export function createPortfolioRouter(): Router {
     }),
   );
 
-  router.post("/api/portfolio/imports/extraetf", (_req, res) => {
-    res.json({ status: "ok", import: { id: `imp_${crypto.randomBytes(4).toString("hex")}` } });
-  });
+  // No ExtraETF CSV import: the old endpoint discarded the uploaded CSV
+  // and returned a fabricated import id. No CSV parser or positions store
+  // for imported holdings exists in this build, so the route is absent
+  // (404) and the UI import form was removed with it.
 
   router.get("/api/connections", (_req, res) => {
     res.json({
@@ -194,12 +195,14 @@ export function createPortfolioRouter(): Router {
   });
 
   router.post("/api/connections", (req, res) => {
-    const profile =
-      portfolioState.profiles.find((p) => p.id === req.body?.profile_id) ??
-      portfolioState.profiles[0];
+    const profile = portfolioState.profiles.find((p) => p.id === req.body?.profile_id);
+    if (!profile) {
+      return res.status(404).json({ detail: "Unknown connection profile" });
+    }
+    const id = String(req.body?.id || `conn_${crypto.randomBytes(4).toString("hex")}`);
     const conn = {
       portfolio_eligible: true,
-      id: String(req.body?.id || `conn_${crypto.randomBytes(4).toString("hex")}`),
+      id,
       profile_id: profile.id,
       label: String(req.body?.label || profile.label),
       account_ref: "DEFAULT",
@@ -211,8 +214,10 @@ export function createPortfolioRouter(): Router {
       capabilities: profile.capabilities,
       supports_reconnect: profile.supports_reconnect,
       credential_fields: profile.credential_fields,
-      credential_status: {},
-      credentials_configured: true,
+      credential_status: {} as Record<string, boolean>,
+      // Nothing has been stored yet: configured only when the profile
+      // declares no credential fields at all.
+      credentials_configured: profile.credential_fields.length === 0,
       portfolio_compatibility: profile.portfolio_compatibility,
       endpoint: null,
     };
@@ -221,9 +226,10 @@ export function createPortfolioRouter(): Router {
     res.json({ status: "ok", connection: conn });
   });
 
-  router.post("/api/connections/:id/credentials", (_req, res) => {
-    res.json({ status: "ok", credential_status: { api_key: true } });
-  });
+  // No credential-vault endpoint: the old handler returned
+  // {api_key: true} while storing nothing, and no vault exists in this
+  // build for connection secrets to be stored in. Absent (404), and the
+  // ConnectionCenter credential inputs were removed with it.
 
   // Socket endpoint for local-plugin/sdks connections. Persisted on the
   // connection record so `GET /api/connections` reflects what was saved;
@@ -298,10 +304,12 @@ export function createPortfolioRouter(): Router {
   });
 
   router.put("/api/connections/:id/account", (req, res) => {
-    const c =
-      portfolioState.connections.find((x) => x.id === req.params.id) ??
-      portfolioState.connections[0];
-    if (req.body?.account_ref) c.account_ref = req.body.account_ref;
+    const c = portfolioState.connections.find((x) => x.id === req.params.id);
+    if (!c) return res.status(404).json({ detail: "Connection not found" });
+    if (typeof req.body?.account_ref !== "string" || !req.body.account_ref.trim()) {
+      return res.status(400).json({ detail: "account_ref is required" });
+    }
+    c.account_ref = req.body.account_ref;
     persistPortfolioState();
     res.json({ status: "ok", connection: c });
   });

@@ -12,7 +12,7 @@ import {
 import { useSessionsStore } from "@/stores/sessions";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type ChatOrderProposal, type GoalSnapshot, type ScheduledResearchProposal, type LLMSettings, type RunPreview } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type ChatOrderProposal, type GoalSnapshot, type LLMSettings, type RunPreview } from "@/lib/api";
 import {
   extractUploadedAttachments,
 } from "@/lib/attachments";
@@ -28,7 +28,6 @@ import { ConversationTimeline } from "@/components/chat/ConversationTimeline";
 import { ActivityLine } from "@/components/chat/ActivityLine";
 import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
 import { OrderProposalCard } from "@/components/chat/OrderProposalCard";
-import { ScheduledResearchProposalCard } from "@/components/chat/ScheduledResearchProposalCard";
 import { SwarmStatusCard } from "@/components/chat/SwarmStatusCard";
 import {
   Composer,
@@ -162,15 +161,11 @@ function toDisplayPrompt(content: string): {
 }
 
 /* ---------- Live-channel timeline items ----------
- * Order/scheduled-research proposals render as standalone timeline items,
- * never folded into the thinking timeline. They are driven by dedicated state
- * rather than the chat message store because they are privileged-surface
- * artifacts, not chat messages. */
-interface ScheduledProposalItem {
-  kind: "scheduled_proposal";
-  timestamp: number;
-  proposal: ScheduledResearchProposal;
-}
+ * Order proposals render as standalone timeline items, never folded into
+ * the thinking timeline. They are driven by dedicated state rather than
+ * the chat message store because they are privileged-surface artifacts,
+ * not chat messages. (Scheduled-research proposals were removed with
+ * their fabricated commit endpoint: no producer ever emitted them.) */
 interface OrderProposalItem {
   kind: "order_proposal";
   timestamp: number;
@@ -179,7 +174,7 @@ interface OrderProposalItem {
    *  re-arm after a remount and keeps the proposal out of the pending set. */
   submitted?: { orderId: string; status: string } | null;
 }
-type LiveItem = ScheduledProposalItem | OrderProposalItem;
+type LiveItem = OrderProposalItem;
 
 function isCriterionStatusMet(status: string): boolean {
   return !["", "pending", "open", "unsatisfied"].includes(status.toLowerCase());
@@ -1186,17 +1181,6 @@ export function Agent() {
         scrollToBottom();
       },
 
-      "scheduled_research.proposal": (d) => {
-        touch();
-        const proposal = d as unknown as ScheduledResearchProposal;
-        if (!proposal.proposal_id || !proposal.job) return;
-        setLiveItems((items) => [
-          ...items,
-          { kind: "scheduled_proposal", timestamp: Date.now(), proposal },
-        ]);
-        scrollToBottom();
-      },
-
       heartbeat: () => {},
       reconnect: (d) => { act().setSseStatus("reconnecting", Number(d.attempt ?? 0)); },
     });
@@ -1679,9 +1663,7 @@ export function Agent() {
       return { sort: ts, render: "group", group: g, key };
     });
     for (const item of liveItems) {
-      const key = item.kind === "scheduled_proposal"
-          ? `${sessionId ?? "draft"}_srp_${item.proposal.proposal_id}`
-          : `${sessionId ?? "draft"}_op_${item.proposal.confirmation_token}`;
+      const key = `${sessionId ?? "draft"}_op_${item.proposal.confirmation_token}`;
       rows.push({ sort: item.timestamp, render: "live", item, key });
     }
     return rows.sort((a, b) => a.sort - b.sort);
@@ -1795,13 +1777,6 @@ export function Agent() {
               rowIdx >= mountRowCountRef.current
             );
             if (row.render === "live") {
-              if (row.item.kind === "scheduled_proposal") {
-                return (
-                  <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
-                    <ScheduledResearchProposalCard proposal={row.item.proposal} />
-                  </div>
-                );
-              }
               if (row.item.kind === "order_proposal") {
                 const proposalToken = row.item.proposal.confirmation_token;
                 return (
