@@ -238,6 +238,10 @@ class LiveHub:
         self._monitor: threading.Thread | None = None
         self._next_switch_at = 0.0
         self._stale_snapshot: set[str] = set()
+        self._switch_level = 0
+        self._halted_since: float | None = None
+        self._halt_broadcast = False
+        self._last_active: str | None = None
 
     # -- client lifecycle -------------------------------------------------
     def add_client(
@@ -542,14 +546,31 @@ class LiveHub:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            return {
-                "state": "ready" if self._active else "halted",
-                "broker": self._active,
-                "clients": len(self._clients),
-                "instruments": len(
-                    {key for client in self._clients.values() for key in client.subscriptions}
-                ),
-            }
+            instruments = len(
+                {key for client in self._clients.values() for key in client.subscriptions}
+            )
+            active = self._active
+        if active:
+            state = "ready"
+        elif (
+            instruments > 0
+            and self._halted_since is not None
+            and self._clock() - self._halted_since < self._config.halt_after_seconds
+        ):
+            # Transient double-failure inside the halt grace window: serve
+            # last-known state as degraded instead of broadcasting halted.
+            state = "degraded"
+        else:
+            state = "halted"
+        return {
+            "state": state,
+            "broker": active,
+            "clients": len(self._clients),
+            "instruments": instruments,
+            "halted_for_s": round(self._clock() - self._halted_since, 3)
+            if self._halted_since is not None
+            else 0.0,
+        }
 
     # -- feed selection ---------------------------------------------------
     def _wanted(self) -> _Wanted:
@@ -616,6 +637,67 @@ class LiveHub:
             return runtime.name, effective
         return None
 
+    # -- anti-thrash / halt-grace helpers -----------------------------------
+    # Switch backoff escalates per consecutive switch that produced no fresh
+    # ticks; a flat retry cadence turned one dead Dhan socket into a
+    # ready→switching→halted flap loop every ~10–25s.
+    _SWITCH_DELAYS = (10.0, 20.0, 40.0, 60.0)
+
+    def _switch_delay(self) -> float:
+        delay = self._SWITCH_DELAYS[min(self._switch_level, len(self._SWITCH_DELAYS) - 1)]
+        self._switch_level += 1
+        return delay
+
+    def _record_live_failure(self, broker_name: str, message: str) -> None:
+        runtime = self._runtimes.get(broker_name)
+        if runtime is None:
+            return
+        failures = runtime.health.state("live").consecutive_failures + 1
+        cooldown = min(15.0 * float(2 ** min(failures - 1, 3)), 120.0)
+        runtime.health.record_failure("live", cooldown, message)
+
+    def _log_transition(self, state: str, broker: str | None, reason: str, stale_count: int = 0) -> None:
+        halted_for = self._clock() - self._halted_since if self._halted_since is not None else 0.0
+        log.warning(
+            "live_state_change state=%s broker=%s reason=%s stale=%d halted_for_s=%.1f ts=%s",
+            state,
+            broker,
+            reason,
+            stale_count,
+            halted_for,
+            datetime.now(UTC).isoformat(),
+        )
+
+    def _wanted_keys(self) -> set[str]:
+        wanted = self._wanted()
+        return set(wanted.quotes) | set(wanted.depths) | set(wanted.greeks)
+
+    def _enter_no_feed(self, reason: str) -> None:
+        """No broker is serving right now. Broadcast degraded during the
+        halt grace window; only a sustained outage becomes halted."""
+        now = self._clock()
+        if self._halted_since is None:
+            self._halted_since = now
+            self._halt_broadcast = False
+        stale_count = len(self._wanted_keys())
+        if now - self._halted_since >= self._config.halt_after_seconds:
+            if not self._halt_broadcast:
+                self._halt_broadcast = True
+                self._log_transition("halted", None, reason, stale_count)
+                self._broadcast({"op": "status", "state": "halted", "broker": None})
+        else:
+            self._log_transition("degraded", self._last_active, reason, stale_count)
+            self._broadcast(
+                {"op": "status", "state": "degraded", "broker": self._last_active, "stale": sorted(self._wanted_keys())}
+            )
+
+    def _leave_no_feed(self) -> None:
+        if self._halted_since is not None and self._halt_broadcast:
+            self._event("live_halted_total")
+        self._halted_since = None
+        self._halt_broadcast = False
+        self._switch_level = 0
+
     def _rebalance(self) -> str | None:
         wanted = self._wanted()
         keys = set(wanted.quotes) | set(wanted.depths) | set(wanted.greeks)
@@ -625,7 +707,7 @@ class LiveHub:
             return None
         choice = self._choose_broker(wanted.levels if wanted.depths else 5)
         if choice is None:
-            self._broadcast({"op": "status", "state": "halted", "broker": None})
+            self._enter_no_feed("no_healthy_broker")
             return None
         broker_name, effective_levels = choice
         if self._active != broker_name or self._feed is None:
@@ -640,7 +722,10 @@ class LiveHub:
             # Class name, agreeing with the health record on the next line: the
             # adapter's own text names its endpoint and its session token.
             log.warning("live subscribe failed on %s: %s", broker_name, type(exc).__name__)
-            self._runtimes[broker_name].health.record_failure("live", 15.0, type(exc).__name__)
+            self._record_live_failure(broker_name, type(exc).__name__)
+            if self._clock() < self._next_switch_at:
+                return self._active
+            self._next_switch_at = self._clock() + self._switch_delay()
             self._switch_to(self._other_broker(broker_name), reason="failover")
             return self._active
         self._ensure_monitor()
@@ -650,8 +735,11 @@ class LiveHub:
         self, current: str | None, exclude: frozenset[str] = frozenset()
     ) -> str | None:
         for runtime in self._router.order("live"):
-            if runtime.name != current and runtime.name not in exclude:
-                return runtime.name
+            if runtime.name == current or runtime.name in exclude:
+                continue
+            if not runtime.health.available("live"):
+                continue
+            return runtime.name
         return None
 
     def _switch_to(
@@ -663,10 +751,11 @@ class LiveHub:
     ) -> None:
         if broker_name is None or broker_name in attempted:
             self._active = None
-            self._broadcast({"op": "status", "state": "halted", "broker": None})
+            self._enter_no_feed(reason)
             return
         attempted = attempted | {broker_name}
         self._event("live_switches_total")
+        self._log_transition("switching", broker_name, reason)
         self._broadcast({"op": "status", "state": "switching", "broker": broker_name})
         with self._switch_lock:
             with self._lock:
@@ -681,7 +770,7 @@ class LiveHub:
 
             runtime = self._runtimes.get(broker_name)
             if runtime is None or runtime.broker is None:
-                self._broadcast({"op": "status", "state": "halted", "broker": None})
+                self._enter_no_feed(reason)
                 return
 
             feed = _BrokerFeed(runtime, self)
@@ -691,19 +780,28 @@ class LiveHub:
             try:
                 self._sync_feed(feed, wanted, effective)
             except Exception as exc:  # noqa: BLE001 - try the other broker
-                runtime.health.record_failure("live", 15.0, type(exc).__name__)
+                self._record_live_failure(broker_name, type(exc).__name__)
                 feed.stop()
                 target = self._other_broker(broker_name, exclude=attempted)
                 if target is not None:
                     self._switch_to(target, reason=reason, attempted=attempted)
                 else:
-                    self._broadcast({"op": "status", "state": "halted", "broker": None})
+                    self._enter_no_feed(reason)
                 return
 
             with self._lock:
                 self._feed = feed
                 self._active = broker_name
-
+                self._last_active = broker_name
+                # Freshness baseline resets at switch: instruments are judged
+                # stale from the switch moment, not from the previous
+                # broker's last tick — otherwise the new feed is instantly
+                # "all stale" and the supervisor rotates straight back.
+                now = self._clock()
+                for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
+                    self._last_tick[key] = now
+            self._leave_no_feed()
+            self._log_transition("ready", broker_name, reason)
             self._broadcast({"op": "status", "state": "ready", "broker": broker_name})
             if previous is not None and previous != broker_name:
                 for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
@@ -755,6 +853,7 @@ class LiveHub:
         if set(stale) != self._stale_snapshot:
             self._stale_snapshot = set(stale)
             if stale:
+                self._log_transition("degraded", self._active, "stale_instruments", len(stale))
                 self._broadcast(
                     {
                         "op": "status",
@@ -764,6 +863,9 @@ class LiveHub:
                     }
                 )
             else:
+                # Fresh ticks observed: the switch backoff ladder resets.
+                self._switch_level = 0
+                self._log_transition("ready", self._active, "ticks_resumed")
                 self._broadcast(
                     {
                         "op": "status",
@@ -775,14 +877,18 @@ class LiveHub:
             return
         stale_broker = self._active
         if stale_broker is None:
-            self._next_switch_at = now + 10.0
+            self._next_switch_at = now + self._switch_delay()
             self._rebalance()
             return
-        self._runtimes[stale_broker].health.record_failure("live", 15.0, "StaleFeed")
-        self._next_switch_at = now + 10.0
+        self._record_live_failure(stale_broker, "StaleFeed")
+        self._next_switch_at = now + self._switch_delay()
         target = self._other_broker(stale_broker)
         if target is not None:
             self._switch_to(target, reason="stale_feed")
+        else:
+            # No healthy alternative: keep serving the stale feed (clients
+            # fail-safe on stale data) instead of flapping to halted.
+            self._log_transition("degraded", stale_broker, "stale_feed_no_healthy_broker", len(stale))
 
     def _monitor_loop(self) -> None:
         interval = max(1.0, min(2.0, self._config.stale_after_seconds / 3))

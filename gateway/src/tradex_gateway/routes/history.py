@@ -26,7 +26,7 @@ async def history(
 ) -> dict[str, Any]:
     end = _query_moment(to) if to else datetime.now(UTC)
     start = _query_moment(from_) if from_ else end - timedelta(days=5)
-    return await request.app.state.run(
+    return await request.app.state.run_history(
         request.app.state.history.history,
         instrument_id,
         timeframe,
@@ -41,6 +41,6 @@ async def history(
 @router.post("/v1/history/batch")
 async def history_batch(request: Request, payload: HistoryBatchRequest) -> list[dict[str, Any]]:
     requests = [item.model_dump() for item in payload.requests]
-    return await request.app.state.run(
+    return await request.app.state.run_history(
         request.app.state.history.batch, requests, fill_gaps=payload.fill_gaps
     )

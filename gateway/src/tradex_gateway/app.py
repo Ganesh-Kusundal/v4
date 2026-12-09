@@ -41,7 +41,7 @@ from tradex_gateway.routes import (
     quotes,
     stream,
 )
-from tradex_gateway.routes.deps import _run
+from tradex_gateway.routes.deps import _run, _run_history
 from tradex_gateway.snapshots import QuoteSnapshots
 from tradex_gateway.yahoo import YahooConfig, build_yahoo_runtime
 
@@ -93,6 +93,12 @@ def create_app(
         app.state.batch_executor = ThreadPoolExecutor(
             max_workers=cfg.broker_workers, thread_name_prefix="gateway-batch"
         )
+        # History gets its own small pool, decoupled from live rotation:
+        # switch storms must not be able to starve /v1/history.
+        app.state.history_executor = ThreadPoolExecutor(
+            max_workers=max(2, cfg.broker_workers // 2),
+            thread_name_prefix="gateway-history",
+        )
         if app.state.runtimes is None:
             load_local_env()
             app.state.runtimes = await asyncio.get_running_loop().run_in_executor(
@@ -108,6 +114,9 @@ def create_app(
             batch_executor = getattr(app.state, "batch_executor", None)
             if batch_executor is not None:
                 batch_executor.shutdown(wait=False, cancel_futures=True)
+            history_executor = getattr(app.state, "history_executor", None)
+            if history_executor is not None:
+                history_executor.shutdown(wait=False, cancel_futures=True)
             app.state.executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(
@@ -126,6 +135,7 @@ def create_app(
     # (getattr first, so tests can pin one).
     app.state.runtimes = runtimes
     app.state.batch_executor = None
+    app.state.history_executor = None
     app.state.metrics = _Metrics()
     app.state.limiter = TokenBucket(cfg.rest_rate_per_second, cfg.rest_burst)
     if cfg.rest_per_minute > 0:
@@ -133,6 +143,7 @@ def create_app(
     else:
         app.state.minute_limiter = None
     app.state.run = partial(_run, app.state)
+    app.state.run_history = partial(_run_history, app.state)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):

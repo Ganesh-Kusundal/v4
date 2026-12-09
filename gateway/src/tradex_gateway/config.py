@@ -75,6 +75,7 @@ class GatewayConfig:
     rest_per_minute: int = 600
     max_subscriptions: int = 1000
     stale_after_seconds: float = 15.0
+    halt_after_seconds: float = 60.0
     broker_workers: int = 8
     request_timeout: float = 30.0
     quote_fallback_cap: int = 25
@@ -110,6 +111,7 @@ class GatewayConfig:
             rest_per_minute=_as_int(source.get("GATEWAY_REST_PER_MINUTE"), 600),
             max_subscriptions=_as_int(source.get("GATEWAY_MAX_SUBSCRIPTIONS"), 1000),
             stale_after_seconds=_as_float(source.get("GATEWAY_STALE_AFTER_SECONDS"), 15.0),
+            halt_after_seconds=_as_float(source.get("GATEWAY_HALT_AFTER_SECONDS"), 60.0),
             broker_workers=_as_int(source.get("GATEWAY_BROKER_WORKERS"), 8),
             request_timeout=_as_float(source.get("GATEWAY_REQUEST_TIMEOUT"), 30.0),
             quote_fallback_cap=_as_int(source.get("GATEWAY_QUOTE_FALLBACK_CAP"), 25),
@@ -137,6 +139,8 @@ class GatewayConfig:
             raise ValueError("GATEWAY_MAX_SUBSCRIPTIONS must be > 0")
         if self.stale_after_seconds <= 0:
             raise ValueError("GATEWAY_STALE_AFTER_SECONDS must be > 0")
+        if self.halt_after_seconds < 0:
+            raise ValueError("GATEWAY_HALT_AFTER_SECONDS must be >= 0")
         if self.broker_workers <= 0:
             raise ValueError("GATEWAY_BROKER_WORKERS must be > 0")
         if self.request_timeout <= 0:

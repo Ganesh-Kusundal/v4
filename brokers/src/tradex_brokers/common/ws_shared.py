@@ -16,10 +16,11 @@ from tradex_domain.value_objects import Price, Quantity
 
 #: WebSocket keepalive (AC-12). A TCP half-open socket blocks ``recv()``
 #: forever with no exception, so the library-level ping/pong is the only
-#: thing that turns "silently dead" into a reconnect. 20s keepalive /
-#: 20s timeout keeps detection well inside the frame-age watchdog.
-WS_PING_INTERVAL = 20.0
-WS_PING_TIMEOUT = 20.0
+#: thing that turns "silently dead" into a reconnect. Dhan's server pings
+#: every 10s and closes clients that don't pong within 40s, so a 10s/10s
+#: client keepalive bounds dead-socket detection to ~20s worst case.
+WS_PING_INTERVAL = 10.0
+WS_PING_TIMEOUT = 10.0
 
 
 def default_ws_factory(url: str) -> Any:

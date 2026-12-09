@@ -250,8 +250,10 @@ def test_batch_route_fans_out_on_the_app_batch_executor():
 
     dhan.history_impl = upstox.history_impl = history
     with TestClient(app) as client:
-        recorder = _RecordingExecutor(app.state.executor)
-        app.state.executor = recorder
+        # History (incl. batch outer calls) runs on the dedicated history
+        # pool, decoupled from live/quote work on the request pool.
+        recorder = _RecordingExecutor(app.state.history_executor)
+        app.state.history_executor = recorder
         response = client.post(
             "/v1/history/batch",
             json={
@@ -273,12 +275,12 @@ def test_batch_route_fans_out_on_the_app_batch_executor():
         results = response.json()
         assert len(results) == 2
         assert all(item["bars"] for item in results)
-        # The route submits batch() once (one request-pool task per HTTP call)
-        # and every item runs on a worker of the dedicated batch pool, whose
-        # threads carry the "gateway-batch" prefix. A per-request nested pool
-        # would have run them on "ThreadPoolExecutor-…" threads and the request
-        # pool's own "gateway-broker" threads are the ones that must stay free,
-        # because batch() itself occupies one of them while it waits.
+        # The route submits batch() once (one history-pool task per HTTP
+        # call) and every item runs on a worker of the dedicated batch pool,
+        # whose threads carry the "gateway-batch" prefix. A per-request
+        # nested pool would have run them on "ThreadPoolExecutor-…"
+        # threads; the outer batch() call occupying one history-pool thread
+        # while it waits is safe because children run on the batch pool.
         assert len(recorder.submitted) == 1
         assert len(worker_names) == 2
         assert all(name.startswith("gateway-batch") for name in worker_names)
