@@ -35,6 +35,7 @@ import {
   persistScheduledRun,
   persistScheduledRunDelete,
 } from "../services/researchPersistence.ts";
+import { persistPixelOffice } from "../services/pixelPersistence.ts";
 import { entityPersistence } from "../services/entityPersistence.ts";
 import { APP_VERSION } from "../services/version.ts";
 
@@ -137,6 +138,7 @@ export function createWorkspaceRouter(): Router {
         (t) => t.assigned_to === ag.id && t.status !== "completed",
       ).length;
     }
+    persistPixelOffice();
     res.json(pixelOfficeState);
   });
 
