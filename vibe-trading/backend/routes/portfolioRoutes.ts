@@ -7,6 +7,7 @@ import {
 } from "../services/state.ts";
 import { getBrokerPortfolio } from "../services/portfolio.ts";
 import { persistPaperAccount } from "../services/paperPersistence.ts";
+import { persistPortfolioState } from "../services/portfolioPersistence.ts";
 import { gatewayHealth } from "../services/gateway.ts";
 import { asyncHandler } from "../utils/http.ts";
 
@@ -116,6 +117,7 @@ export function createPortfolioRouter(): Router {
     if (Array.isArray(req.body?.sources)) {
       portfolioState.settings.sources = req.body.sources;
     }
+    persistPortfolioState();
     res.json({ status: "ok", settings: portfolioState.settings, catalog: [] });
   });
 
@@ -215,6 +217,7 @@ export function createPortfolioRouter(): Router {
       endpoint: null,
     };
     portfolioState.connections.push(conn);
+    persistPortfolioState();
     res.json({ status: "ok", connection: conn });
   });
 
@@ -239,6 +242,7 @@ export function createPortfolioRouter(): Router {
       port <= 65535;
     if (!valid) return res.status(400).json({ detail: "Invalid endpoint" });
     conn.endpoint = { host, port };
+    persistPortfolioState();
     res.json({ status: "ok", connection: conn });
   });
 
@@ -298,12 +302,16 @@ export function createPortfolioRouter(): Router {
       portfolioState.connections.find((x) => x.id === req.params.id) ??
       portfolioState.connections[0];
     if (req.body?.account_ref) c.account_ref = req.body.account_ref;
+    persistPortfolioState();
     res.json({ status: "ok", connection: c });
   });
 
   router.delete("/api/connections/:id", (req, res) => {
     const idx = portfolioState.connections.findIndex((x) => x.id === req.params.id);
-    if (idx >= 0) portfolioState.connections.splice(idx, 1);
+    if (idx >= 0) {
+      portfolioState.connections.splice(idx, 1);
+      persistPortfolioState();
+    }
     res.json({ status: "ok", deleted: req.params.id });
   });
 

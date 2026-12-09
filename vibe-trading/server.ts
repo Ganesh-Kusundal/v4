@@ -13,6 +13,7 @@ import { hydrateSettingsFromCore } from "./backend/services/settingsPersistence.
 import { hydrateResearchFromCore } from "./backend/services/researchPersistence.ts";
 import { hydratePaperAccountsFromCore } from "./backend/services/paperPersistence.ts";
 import { hydratePixelOfficeFromCore } from "./backend/services/pixelPersistence.ts";
+import { hydratePortfolioStateFromCore } from "./backend/services/portfolioPersistence.ts";
 
 const PORT = Number(process.env.PORT) || 3000;
 const distDir = path.resolve(import.meta.dirname, "dist");
@@ -39,6 +40,8 @@ async function start() {
   if (hydratedPaper > 0) console.log(`[paper] hydrated ${hydratedPaper} account(s) from core`);
   const hydratedPixel = await hydratePixelOfficeFromCore();
   if (hydratedPixel > 0) console.log(`[pixel-office] hydrated ${hydratedPixel} record(s) from core`);
+  const hydratedPortfolio = await hydratePortfolioStateFromCore();
+  if (hydratedPortfolio > 0) console.log(`[portfolio] hydrated ${hydratedPortfolio} record(s) from core`);
   const hydratedSwarm = await hydrateSwarmRunsFromCore();
   if (hydratedSwarm > 0) console.log(`[swarm] hydrated ${hydratedSwarm} run(s) from core`);
 
