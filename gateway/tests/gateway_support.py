@@ -299,6 +299,7 @@ def gateway_config(**overrides) -> GatewayConfig:
         "primary_depth": "dhan",
         "primary_chain": "dhan",
         "stale_after_seconds": 3600.0,
+        "halt_after_seconds": 7200.0,
         "rest_rate_per_second": 1000.0,
         "rest_burst": 1000,
         "max_subscriptions": 100,

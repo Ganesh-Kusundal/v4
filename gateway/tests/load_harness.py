@@ -249,6 +249,7 @@ def build_app(
         rest_rate_per_second=rest_rate,
         rest_burst=rest_burst,
         stale_after_seconds=3600.0,
+        halt_after_seconds=7200.0,
         max_subscriptions=200,
     )
     return create_app(config, runtimes), brokers, universe

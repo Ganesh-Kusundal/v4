@@ -108,7 +108,7 @@ def test_transient_double_failure_degrades_before_it_halts():
         assert hub.status()["instruments"] == 1
 
         # Still failing after the halt threshold ⇒ now halted is honest.
-        clock.advance(61)
+        clock.advance(hub._config.halt_after_seconds + 1)
         hub._monitor_cycle()
         await asyncio.sleep(0)
         assert hub.status()["state"] == "halted"

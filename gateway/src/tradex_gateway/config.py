@@ -141,6 +141,13 @@ class GatewayConfig:
             raise ValueError("GATEWAY_STALE_AFTER_SECONDS must be > 0")
         if self.halt_after_seconds < 0:
             raise ValueError("GATEWAY_HALT_AFTER_SECONDS must be >= 0")
+        if self.halt_after_seconds < self.stale_after_seconds:
+            # Timing coherence (C12): the halt grace must outlast a full
+            # stale-detection window, or the feed would declare HALTED
+            # before staleness could even be established.
+            raise ValueError(
+                "GATEWAY_HALT_AFTER_SECONDS must be >= GATEWAY_STALE_AFTER_SECONDS"
+            )
         if self.broker_workers <= 0:
             raise ValueError("GATEWAY_BROKER_WORKERS must be > 0")
         if self.request_timeout <= 0:
