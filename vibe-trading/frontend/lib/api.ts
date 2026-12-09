@@ -1227,7 +1227,11 @@ export interface CustomProviderProfile {
 
 export interface CustomProviderTestResponse {
   status: "ok";
+  ok: boolean;
   test_id: string;
+  /** Real HTTP status of the probe response (e.g. GET {base_url}/models). */
+  http_status?: number;
+  /** Truncated real response body — never a canned string. */
   response_preview: string;
   latency_ms: number;
 }

@@ -600,14 +600,69 @@ export function createWorkspaceRouter(): Router {
     res.json({ status: "ok", providers: customProviders });
   });
 
-  router.post("/settings/custom-providers/test", (_req, res) => {
-    res.json({
-      status: "ok",
-      test_id: `test_${crypto.randomBytes(4).toString("hex")}`,
-      response_preview: "OK",
-      latency_ms: 85,
-    });
-  });
+  // Real reachability probe: GET {base_url}/models (the OpenAI-compatible
+  // endpoint these custom providers expose) with a 5s timeout. Any HTTP
+  // response proves the server is up; non-2xx (bad key, missing route) is a
+  // failed test reported with the real status — never a canned "OK".
+  router.post(
+    "/settings/custom-providers/test",
+    asyncHandler(async (req, res) => {
+      const started = Date.now();
+      const baseUrlRaw = typeof req.body?.base_url === "string" ? req.body.base_url.trim() : "";
+      if (!baseUrlRaw) {
+        return res.status(400).json({ detail: "base_url is required." });
+      }
+      let baseUrl: URL;
+      try {
+        baseUrl = new URL(baseUrlRaw);
+      } catch {
+        return res.status(400).json({ detail: "base_url must be a valid URL." });
+      }
+      if (baseUrl.protocol !== "http:" && baseUrl.protocol !== "https:") {
+        return res.status(400).json({ detail: "base_url must be http(s)." });
+      }
+      baseUrl.pathname = baseUrl.pathname.replace(/\/+$/, "");
+      const probeUrl = `${baseUrl.origin}${baseUrl.pathname}/models`;
+      const apiKey = typeof req.body?.api_key === "string" ? req.body.api_key.trim() : "";
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+      let resp: Response;
+      try {
+        resp = await fetch(probeUrl, {
+          headers,
+          signal: AbortSignal.timeout(5_000),
+        });
+      } catch (err) {
+        return res.status(502).json({
+          status: "error",
+          ok: false,
+          latency_ms: Date.now() - started,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      const latencyMs = Date.now() - started;
+      const bodyText = (await resp.text().catch(() => "")).slice(0, 200);
+      if (!resp.ok) {
+        return res.status(502).json({
+          status: "error",
+          ok: false,
+          http_status: resp.status,
+          latency_ms: latencyMs,
+          error: `Provider returned HTTP ${resp.status}`,
+          response_preview: bodyText,
+        });
+      }
+      res.json({
+        status: "ok",
+        ok: true,
+        test_id: `test_${crypto.randomBytes(4).toString("hex")}`,
+        http_status: resp.status,
+        latency_ms: latencyMs,
+        response_preview: bodyText || `HTTP ${resp.status}`,
+      });
+    }),
+  );
 
   router.post("/settings/custom-providers", (req, res) => {
     const p = {

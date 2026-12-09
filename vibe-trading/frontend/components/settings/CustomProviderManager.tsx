@@ -59,7 +59,9 @@ export function CustomProviderManager({ onActivated }: { onActivated?: () => voi
         api_key: draft.api_key,
       });
       setTestId(result.test_id);
-      setTestPreview(`${result.response_preview} · ${result.latency_ms} ms`);
+      setTestPreview(
+        `${result.http_status ? `HTTP ${result.http_status} · ` : ""}${result.response_preview} · ${result.latency_ms} ms`,
+      );
       toast.success(t("customProviders.testPassed"));
     } catch (error: unknown) {
       setTestError(error instanceof Error ? error.message : t("customProviders.testFailed"));
