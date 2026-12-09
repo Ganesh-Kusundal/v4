@@ -301,74 +301,12 @@ export function createPortfolioRouter(): Router {
   });
 
   // --- Shannon Portfolio Risk Diagnosis ---
+  // There is no Gildata/Shannon integration, so there is nothing honest to
+  // serve: status answers "not configured" and the catalog/diagnosis routes
+  // are removed outright — an unmatched path 404s instead of fabricating
+  // universes or risk numbers.
 
-  router.get("/api/shannon/status", (_req, res) => res.json({ configured: true }));
-
-  router.get("/api/shannon/catalog", (_req, res) => {
-    res.json({
-      data: {
-        universes: [
-          { id: "csi300", ready: true, current_as_of: "2026-11-20" },
-          { id: "csi500", ready: true, current_as_of: "2026-11-20" },
-        ],
-      },
-    });
-  });
-
-  router.post("/api/shannon/diagnosis", (req, res) => {
-    const holdings = Array.isArray(req.body?.holdings) ? req.body.holdings : [];
-    const equalW = holdings.length ? 1 / holdings.length : 0;
-    res.json({
-      status: "ok",
-      requested_date: String(req.body?.date ?? "2026-11-20"),
-      weight_assumption: holdings.every((h: { weight?: number }) => typeof h.weight === "number")
-        ? "custom"
-        : "equal",
-      data: {
-        exposures: {
-          portfolio: {
-            BETA: 0.24,
-            VALUE: 0.41,
-            GROWTH: 0.18,
-            QUALITY: 0.62,
-            MOMENTUM_12M: 0.35,
-            MOMENTUM_6M: 0.29,
-            VOLATILITY: -0.15,
-            LIQUIDITY: 0.22,
-            SIZE: 0.54,
-            LEVERAGE: -0.18,
-          },
-        },
-        holdings: holdings.map((h: { code: string; weight?: number }) => ({
-          ts_code: h.code,
-          name: h.code,
-          industry: "A-Share Equity",
-          normalized_weight: h.weight ?? equalW,
-          exposures: { BETA: 0.2, VALUE: 0.4, GROWTH: 0.2, QUALITY: 0.5 },
-        })),
-        missing: [],
-        risk_attribution: {
-          total_risk: 0.168,
-          top_stock_contributions: Object.fromEntries(
-            holdings
-              .slice(0, 5)
-              .map((h: { code: string }) => [
-                h.code,
-                Number((0.168 / Math.max(1, holdings.length)).toFixed(4)),
-              ]),
-          ),
-        },
-      },
-      meta: {
-        as_of: "2026-11-20",
-        requested_holding_count: holdings.length,
-        included_holding_count: holdings.length,
-        excluded_holding_count: 0,
-        risk_window_days: 252,
-      },
-      warnings: [],
-    });
-  });
+  router.get("/api/shannon/status", (_req, res) => res.json({ configured: false }));
 
   return router;
 }
