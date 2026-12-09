@@ -20,6 +20,7 @@ from tradex_domain.market_calendar import to_ist_naive
 from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
 
 from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.feed_supervisor import FeedSupervisor
 from tradex_gateway.config import GatewayConfig
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.market import CachedDepth, depth_payload, quote_payload
@@ -263,7 +264,7 @@ class LiveHub:
         self._switch_lock = threading.RLock()
         self._lock = threading.RLock()
         self._stop = threading.Event()
-        self._monitor: threading.Thread | None = None
+        self._supervisor: FeedSupervisor | None = None
         self._next_switch_at = 0.0
         self._stale_snapshot: set[str] = set()
         self._switch_level = 0
@@ -290,7 +291,7 @@ class LiveHub:
     def remove_client(self, client_id: str) -> None:
         with self._lock:
             self._clients.pop(client_id, None)
-        self._rebalance()
+        self._supervisor_rebalance()
 
     def subscribe(
         self,
@@ -339,7 +340,7 @@ class LiveHub:
                 client.subscriptions[key] = _Subscription(mode, clamped_levels, timeframe)
             subscription_id = uuid.uuid4().hex
             client.subscription_map[subscription_id] = list(accepted)
-        broker = self._rebalance()
+        broker = self._supervisor_rebalance()
         return {
             "op": "ack",
             "subscription_id": subscription_id,
@@ -382,7 +383,7 @@ class LiveHub:
                 client.subscriptions.pop(key, None)
                 client.instruments.pop(key, None)
                 removed.append(key)
-        self._rebalance()
+        self._supervisor_rebalance()
         return {"op": "ack", "unsubscribed": removed}
 
     def close_requested(self, client_id: str) -> bool:
@@ -878,14 +879,42 @@ class LiveHub:
                 feed.stop()  # I/O outside the state lock
 
     # -- staleness monitor ------------------------------------------------
+    @property
+    def _supervisor_thread(self) -> threading.Thread | None:
+        return self._supervisor.thread if self._supervisor is not None else None
+
+    def _ensure_supervisor(self) -> FeedSupervisor:
+        if self._supervisor is None:
+            interval = max(1.0, min(2.0, self._config.stale_after_seconds / 3))
+            self._supervisor = FeedSupervisor(self, interval)
+        self._supervisor.start()
+        return self._supervisor
+
+    def _supervisor_rebalance(self) -> str | None:
+        """Route a rebalance through the supervisor actor (T34).
+
+        Callers on the actor thread itself (monitor cycles) run inline;
+        everyone else waits for the actor to process the request, which
+        preserves synchronous ack semantics while serializing all
+        feed-state transitions onto one thread.
+        """
+        supervisor = self._supervisor
+        if (
+            supervisor is None
+            or self._stop.is_set()
+            or threading.current_thread() is supervisor.thread
+        ):
+            return self._rebalance()
+        try:
+            return self._ensure_supervisor().request_rebalance()
+        except Exception:  # noqa: BLE001 - actor failure must not break clients
+            log.exception("feed supervisor rebalance failed; returning current broker")
+            return self._active
+
     def _ensure_monitor(self) -> None:
-        with self._lock:
-            if self._monitor is not None and self._monitor.is_alive():
-                return
-            self._monitor = threading.Thread(
-                target=self._monitor_loop, name="gateway-live-monitor", daemon=True
-            )
-            self._monitor.start()
+        # The supervisor actor's timer drives monitor cycles (T34);
+        # ensuring the monitor now means ensuring the supervisor runs.
+        self._ensure_supervisor()
 
     def _stale_instruments(self, now: float, wanted: set[str]) -> list[str]:
         return sorted(
@@ -921,7 +950,7 @@ class LiveHub:
         stale_broker = self._active
         if stale_broker is None:
             self._next_switch_at = now + self._switch_delay()
-            self._rebalance()
+            self._supervisor_rebalance()
             return
         self._record_live_failure(stale_broker, "StaleFeed")
         self._next_switch_at = now + self._switch_delay()
@@ -933,16 +962,11 @@ class LiveHub:
             # fail-safe on stale data) instead of flapping to halted.
             self._log_transition("degraded", stale_broker, "stale_feed_no_healthy_broker", len(stale))
 
-    def _monitor_loop(self) -> None:
-        interval = max(1.0, min(2.0, self._config.stale_after_seconds / 3))
-        while not self._stop.wait(interval):
-            try:
-                self._monitor_cycle()
-            except Exception:  # noqa: BLE001
-                log.exception("live monitor iteration failed")
-
     def stop(self) -> None:
         self._stop.set()
+        if self._supervisor is not None:
+            self._supervisor.stop()
+            self._supervisor = None
         self._stop_feed()
         with self._bar_lock:
             for aggregator in self._aggregators.values():

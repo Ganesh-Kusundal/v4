@@ -276,17 +276,8 @@ def test_monitor_switches_only_when_every_instrument_is_stale(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_monitor_loop_survives_a_failing_cycle():
-    class StubStop:
-        def __init__(self) -> None:
-            self.waits = 0
-
-        def wait(self, timeout: float) -> bool:
-            self.waits += 1
-            return self.waits > 2
-
-        def set(self) -> None:
-            pass
+def test_supervisor_survives_a_failing_monitor_cycle():
+    import time as _time
 
     dhan = FakeBroker("dhan")
     runtimes = {"dhan": BrokerRuntime("dhan", dhan)}
@@ -294,7 +285,6 @@ def test_monitor_loop_survives_a_failing_cycle():
     hub = LiveHub(
         config, MarketDataRouter(config, runtimes), InstrumentDirectory(runtimes), runtimes
     )
-    hub._stop = StubStop()
     calls: list[int] = []
 
     def flaky_cycle() -> None:
@@ -302,9 +292,13 @@ def test_monitor_loop_survives_a_failing_cycle():
         if len(calls) == 1:
             raise RuntimeError("boom")
 
-    hub._monitor_cycle = flaky_cycle
-    hub._monitor_loop()
-    assert len(calls) == 2
+    hub._monitor_cycle = flaky_cycle  # type: ignore[method-assign]
+    hub._ensure_monitor()
+    deadline = _time.monotonic() + 10
+    while len(calls) < 2 and _time.monotonic() < deadline:
+        _time.sleep(0.05)
+    hub.stop()
+    assert len(calls) >= 2
 
 
 def test_unsubscribe_prunes_hub_state():
