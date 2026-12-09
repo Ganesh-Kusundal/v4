@@ -1025,59 +1025,19 @@ export const api = {
     return request<Record<string, unknown>>(`/options/expired/candles?${q.toString()}`);
   },
 
-  // Connector runtime channel — privileged surface actions (NOT agent tools).
-  // commit is the ONLY action that writes a mandate; halt trips the kill switch.
-  getLiveAccounts: (broker: string) =>
-    request<{ status: string; broker: string; account_selection_required: boolean; accounts: BrokerAccountChoice[] }>(
-      `/live/accounts?broker=${encodeURIComponent(broker)}`,
-    ),
-  commitMandate: (body: CommitMandateRequest) =>
-    request<CommitMandateResponse>("/mandate/commit", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+  // Read the persistent runtime status across all authorized brokers (SPEC §7.5).
+  // Polled by the RunnerStatus panel; a plain authenticated GET, never a chat message.
+  getLiveStatus: (signal?: AbortSignal) => request<LiveStatus>("/live/status", { signal }),
   confirmOrderProposal: (token: string) =>
     request<{ order_id: string; status: string; proposal_id: string | null; source: string }>("/orders/confirm", {
       method: "POST",
       body: JSON.stringify({ token }),
     }),
-  haltLive: (session_id?: string, broker?: string, reason?: string) =>
-    request<HaltLiveResponse>("/live/halt", {
-      method: "POST",
-      body: JSON.stringify({ session_id, broker, reason }),
-    }),
-  resumeLive: (session_id?: string, broker?: string) =>
-    request<HaltLiveResponse>("/live/resume", {
-      method: "POST",
-      body: JSON.stringify({ session_id, broker }),
-    }),
-  // Read the persistent runtime status across all authorized brokers (SPEC §7.5).
-  // Polled by the RunnerStatus panel; a plain authenticated GET, never a chat message.
-  getLiveStatus: (signal?: AbortSignal) => request<LiveStatus>("/live/status", { signal }),
-  verifyConnector: (profileId: string) =>
-    request<ConnectorVerifyResponse>(`/live/connectors/${encodeURIComponent(profileId)}/verify?force=true`, {
-      method: "POST",
-    }),
-  authorizeLive: (broker: string) =>
-    request<LiveAuthorizeResponse>("/live/authorize", {
-      method: "POST",
-      body: JSON.stringify({ broker }),
-    }),
-  // Start/stop the persistent runner (SPEC §7.5). Privileged surface actions, not agent tools.
-  startLiveRunner: (broker: string) =>
-    request<LiveRunnerResponse>("/live/runner/start", {
-      method: "POST",
-      body: JSON.stringify({ broker }),
-    }),
+  // Runner decision-budget settings (SPEC §7.5). Privileged surface action, not an agent tool.
   saveRunnerSettings: (broker: string, settings: LiveDecisionSettings) =>
     request<LiveDecisionBudget>(`/live/runner/settings?broker=${encodeURIComponent(broker)}`, {
       method: "PUT",
       body: JSON.stringify(settings),
-    }),
-  stopLiveRunner: (broker: string) =>
-    request<LiveRunnerResponse>("/live/runner/stop", {
-      method: "POST",
-      body: JSON.stringify({ broker }),
     }),
 };
 
@@ -2305,55 +2265,6 @@ export interface ChatOrderProposal {
 
 // --- Connector runtime channel types ---
 
-/** One mandate profile inside a `mandate.proposal` event (SPEC Consent §1). */
-export interface MandateProfile {
-  ordinal: number;
-  label: string;
-  /** Concrete ticker list, or a structural universe descriptor (e.g. "tech_sector"). */
-  universe: string[] | string;
-  max_order_usd: number;
-  daily_trade_cap: number;
-  /** "none" for cash-only, otherwise a leverage descriptor/multiple. */
-  leverage: string | number;
-  instruments: string[];
-  notes?: string;
-}
-
-/** Account block of a `mandate.proposal` event. */
-export interface MandateProposalAccount {
-  broker: string;
-  type: string;
-  funded_by: string;
-}
-
-/** Payload of the `mandate.proposal` SSE event (SPEC Consent §1). */
-export interface MandateProposal {
-  type?: string;
-  proposal_id: string;
-  session_id?: string;
-  intent_normalized?: string;
-  account?: MandateProposalAccount;
-  ceilings_ref?: string;
-  profiles: MandateProfile[];
-  funding_note?: string;
-  halt_note?: string;
-  /** Present only when this proposal was triggered by a mandate breach (SPEC Consent §3). */
-  reauth_for?: { breach_id?: string } | null;
-}
-
-/** Payload of the `mandate.committed` SSE event (SPEC Consent §1 COMMIT). */
-export interface MandateCommitted {
-  proposal_id?: string;
-  mandate_id?: string;
-  consent_record_id?: string;
-  selected_ordinal?: number;
-  broker?: string;
-  /** Resolved limits, surfaced for the compact active-mandate badge. */
-  max_order_usd?: number;
-  daily_trade_cap?: number;
-  expires_at?: string;
-}
-
 /** Payload of the `live.halted` SSE event (SPEC Consent §4). */
 export interface LiveHalted {
   broker?: string | null;
@@ -2372,48 +2283,6 @@ export interface LiveAction {
   broker?: string;
   remote_tool?: string;
   error?: string | null;
-}
-
-export interface CommitMandateRequest {
-  broker: string;
-  proposal_id: string;
-  selected_ordinal: number;
-  /** Present only on the adjust path (SPEC Consent §3); null otherwise. */
-  adjustments?: Record<string, unknown> | null;
-  /** Explicit affirmative consent; the surface sets it on the user's click. */
-  consent_ack: boolean;
-  session_id?: string;
-  account_ref?: string;
-  lifetime_days?: number;
-}
-
-export interface CommitMandateResponse {
-  mandate_id: string;
-  consent_record_id: string;
-  selected_ordinal?: number;
-  broker?: string;
-  max_order_usd?: number;
-  daily_trade_cap?: number;
-  expires_at?: string;
-}
-
-export interface HaltLiveResponse {
-  halted: boolean;
-  broker?: string | null;
-  reason: string;
-  sentinel: string;
-}
-
-export interface LiveAuthorizeRequest {
-  broker: string;
-}
-
-export interface LiveAuthorizeResponse {
-  broker: string;
-  connector_profile: string;
-  oauth_token_present: boolean;
-  instruction: string;
-  note?: string;
 }
 
 /** Mandate limits surfaced inside a `GET /live/status` broker entry (SPEC §7.5). */
@@ -2468,23 +2337,6 @@ export interface LiveBrokerAuthStatus {
   error?: string | null;
 }
 
-export interface ConnectorVerifyResponse {
-  status?: string;
-  profile_id?: string | null;
-  transport?: string | null;
-  connection_state?: string | null;
-  configured?: boolean | null;
-  credential_source?: string | null;
-  sdk_installed?: boolean | null;
-  last_checked_at?: string | null;
-  environment_identity?: string | null;
-  readonly?: boolean | null;
-  capabilities?: string[] | null;
-  error_code?: string | null;
-  error?: string | null;
-  [key: string]: unknown;
-}
-
 /** One broker entry in the `GET /live/status` response. */
 export interface LiveBrokerStatus {
   auth: LiveBrokerAuthStatus;
@@ -2516,15 +2368,6 @@ export interface LiveDecisionBudget {
 export interface LiveStatus {
   brokers: LiveBrokerStatus[];
   global_halted: boolean;
-}
-
-/** Response of `POST /live/runner/start|stop`. */
-export interface LiveRunnerResponse {
-  broker: string;
-  started?: boolean;
-  already_running?: boolean;
-  stopped?: boolean;
-  was_running?: boolean;
 }
 
 export interface MessageItem {

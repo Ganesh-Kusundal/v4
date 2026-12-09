@@ -12,7 +12,7 @@ import {
 import { useSessionsStore } from "@/stores/sessions";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type ChatOrderProposal, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type LLMSettings, type RunPreview } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type ChatOrderProposal, type GoalSnapshot, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type LLMSettings, type RunPreview } from "@/lib/api";
 import {
   extractUploadedAttachments,
 } from "@/lib/attachments";
@@ -27,7 +27,6 @@ import { ThinkingTimeline } from "@/components/chat/ThinkingTimeline";
 import { ConversationTimeline } from "@/components/chat/ConversationTimeline";
 import { ActivityLine } from "@/components/chat/ActivityLine";
 import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
-import { MandateProposalCard } from "@/components/chat/MandateProposalCard";
 import { OrderProposalCard } from "@/components/chat/OrderProposalCard";
 import { ScheduledResearchProposalCard } from "@/components/chat/ScheduledResearchProposalCard";
 import { SwarmStatusCard } from "@/components/chat/SwarmStatusCard";
@@ -37,7 +36,7 @@ import {
   type ComposerHandle,
 } from "@/components/chat/Composer";
 import { GoalPanel } from "@/components/chat/GoalPanel";
-import { LiveActionChip } from "@/components/chat/LiveRuntimePanel";
+import { LiveActionChip } from "@/components/chat/LiveActionChip";
 import {
   applySwarmEvent,
   buildSwarmStatusFromRunDetail,
@@ -169,12 +168,6 @@ function toDisplayPrompt(content: string): {
  * are driven by dedicated state rather than the chat message store because they
  * are privileged-surface artifacts, not chat messages, and the proposal card
  * needs commit/adjust callbacks the generic MessageBubble does not carry. */
-interface ProposalItem {
-  kind: "proposal";
-  timestamp: number;
-  proposal: MandateProposal;
-  committed: MandateCommitted | null;
-}
 interface LiveActionItem {
   kind: "live_action";
   timestamp: number;
@@ -193,7 +186,7 @@ interface OrderProposalItem {
    *  re-arm after a remount and keeps the proposal out of the pending set. */
   submitted?: { orderId: string; status: string } | null;
 }
-type LiveItem = ProposalItem | ScheduledProposalItem | LiveActionItem | OrderProposalItem;
+type LiveItem = ScheduledProposalItem | LiveActionItem | OrderProposalItem;
 
 function isCriterionStatusMet(status: string): boolean {
   return !["", "pending", "open", "unsatisfied"].includes(status.toLowerCase());
@@ -1186,29 +1179,6 @@ export function Agent() {
         loadGoalSnapshot(sid);
       },
 
-      "mandate.proposal": (d) => {
-        touch();
-        const proposal = d as unknown as MandateProposal;
-        if (!proposal.proposal_id || !Array.isArray(proposal.profiles)) return;
-        setLiveItems((items) => [
-          ...items,
-          { kind: "proposal", timestamp: Date.now(), proposal, committed: null },
-        ]);
-        scrollToBottom();
-      },
-
-      "mandate.committed": (d) => {
-        touch();
-        const committed = d as unknown as MandateCommitted;
-        if (!committed.proposal_id) return;
-        setLiveItems((items) => items.map((item) => (
-          item.kind === "proposal" && item.proposal.proposal_id === committed.proposal_id
-            ? { ...item, committed }
-            : item
-        )));
-        scrollToBottom();
-      },
-
       "order.proposal": (d) => {
         touch();
         const proposal = d as unknown as ChatOrderProposal;
@@ -1725,7 +1695,7 @@ export function Agent() {
   }, [sessionId]);
 
   /* Merge message groups with live-channel items, ordered by timestamp, so a
-   * mandate proposal / live-action chip renders inline at the point it arrived. */
+   * live-action chip / proposal card renders inline at the point it arrived. */
   type TimelineRow =
     | { sort: number; render: "group"; group: MsgGroup; key: string }
     | { sort: number; render: "live"; item: LiveItem; key: string };
@@ -1738,9 +1708,7 @@ export function Agent() {
       return { sort: ts, render: "group", group: g, key };
     });
     for (const item of liveItems) {
-      const key = item.kind === "proposal"
-        ? `${sessionId ?? "draft"}_lp_${item.proposal.proposal_id}`
-        : item.kind === "scheduled_proposal"
+      const key = item.kind === "scheduled_proposal"
           ? `${sessionId ?? "draft"}_srp_${item.proposal.proposal_id}`
           : item.kind === "order_proposal"
             ? `${sessionId ?? "draft"}_op_${item.proposal.confirmation_token}`
@@ -1858,17 +1826,6 @@ export function Agent() {
               rowIdx >= mountRowCountRef.current
             );
             if (row.render === "live") {
-              if (row.item.kind === "proposal") {
-                return (
-                  <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
-                    <MandateProposalCard
-                      proposal={row.item.proposal}
-                      committed={row.item.committed}
-                      onAdjust={submitComposerPrompt}
-                    />
-                  </div>
-                );
-              }
               if (row.item.kind === "scheduled_proposal") {
                 return (
                   <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>

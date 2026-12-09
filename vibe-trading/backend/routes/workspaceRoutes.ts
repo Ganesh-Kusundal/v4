@@ -833,35 +833,6 @@ export function createWorkspaceRouter(): Router {
 
   router.get("/live/status", (_req, res) => res.json(liveRuntimeState));
 
-  router.get("/live/accounts", (req, res) => {
-    res.json({
-      status: "ok",
-      broker: String(req.query.broker ?? "alpaca"),
-      account_selection_required: false,
-      accounts: [
-        {
-          account_ref: "PA-849201",
-          label: "Primary Paper Account",
-          is_default: true,
-          agentic_allowed: true,
-          deactivated: false,
-        },
-      ],
-    });
-  });
-
-  router.post("/mandate/commit", (req, res) => {
-    res.json({
-      mandate_id: `mnd_${crypto.randomBytes(4).toString("hex")}`,
-      consent_record_id: `con_${crypto.randomBytes(4).toString("hex")}`,
-      selected_ordinal: req.body?.selected_ordinal ?? 1,
-      broker: req.body?.broker ?? "alpaca",
-      max_order_usd: 5000,
-      daily_trade_cap: 10,
-      expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
-    });
-  });
-
   router.post("/live/halt", (req, res) => {
     liveRuntimeState.global_halted = true;
     for (const b of liveRuntimeState.brokers) {
@@ -884,26 +855,6 @@ export function createWorkspaceRouter(): Router {
       broker: req.body?.broker ?? null,
       reason: "Resumed",
       sentinel: "ACTIVE",
-    });
-  });
-
-  router.post("/live/connectors/:profileId/verify", (req, res) => {
-    res.json({
-      status: "ok",
-      profile_id: req.params.profileId,
-      connection_state: "connected",
-      configured: true,
-      sdk_installed: true,
-      last_checked_at: new Date().toISOString(),
-    });
-  });
-
-  router.post("/live/authorize", (req, res) => {
-    res.json({
-      broker: req.body?.broker ?? "alpaca",
-      connector_profile: "alpaca_paper",
-      oauth_token_present: true,
-      instruction: "Authorized in workspace paper mode.",
     });
   });
 

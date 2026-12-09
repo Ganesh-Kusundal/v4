@@ -4,7 +4,6 @@ import type { LiveBrokerStatus, LiveStatus } from "@/lib/api";
 
 const apiMock = vi.hoisted(() => ({
   getLiveStatus: vi.fn(),
-  verifyConnector: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -139,7 +138,6 @@ function deferred<T>() {
 describe("Runtime page", () => {
   beforeEach(() => {
     apiMock.getLiveStatus.mockReset();
-    apiMock.verifyConnector.mockReset();
   });
 
   it("renders broker auth, runner, mandate, and risk state from live status", async () => {
@@ -270,7 +268,7 @@ describe("Runtime page", () => {
     expect(document.querySelector('input[type="password"]')).not.toBeInTheDocument();
   });
 
-  it("renders a verify action when Longbridge is ready", async () => {
+  it("shows the ready state without a verify action when Longbridge is ready", async () => {
     apiMock.getLiveStatus.mockResolvedValue(makeLongbridgeStatus({
       connection_state: "ready",
     }));
@@ -278,7 +276,8 @@ describe("Runtime page", () => {
     render(<Runtime />);
 
     expect(await screen.findByText("Ready to verify")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Verify connection" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Verify connection" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -458,37 +457,10 @@ describe("Runtime page", () => {
     render(<Runtime />);
 
     expect(await screen.findByText("Connection failed")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(screen.getByText("authentication_failed")).toBeInTheDocument();
     expect(screen.getByText("Authentication failed. Check the configured credentials.")).toBeInTheDocument();
     expect(screen.queryByText("raw diagnostic must stay hidden")).not.toBeInTheDocument();
-  });
-
-  it("verifies once, disables the action while pending, then refreshes status", async () => {
-    const verification = deferred<Record<string, unknown>>();
-    apiMock.getLiveStatus
-      .mockResolvedValueOnce(makeLongbridgeStatus({ connection_state: "ready" }))
-      .mockResolvedValueOnce(makeLongbridgeStatus({ connection_state: "connected" }));
-    apiMock.verifyConnector.mockReturnValueOnce(verification.promise);
-
-    render(<Runtime />);
-
-    const verifyButton = await screen.findByRole("button", { name: "Verify connection" });
-    fireEvent.click(verifyButton);
-
-    expect(apiMock.verifyConnector).toHaveBeenCalledTimes(1);
-    expect(apiMock.verifyConnector).toHaveBeenCalledWith("longbridge-live-sdk-readonly");
-    expect(verifyButton).toBeDisabled();
-    fireEvent.click(verifyButton);
-    expect(apiMock.verifyConnector).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      verification.resolve({ connection_state: "connected" });
-      await verification.promise;
-    });
-
-    expect(apiMock.getLiveStatus).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText("Connected · Read-only")).toBeInTheDocument();
   });
 
   it("retains IBKR and Robinhood OAuth status cards without SDK verify actions", async () => {
@@ -526,7 +498,6 @@ describe("Runtime page", () => {
     expect(screen.getByText("auth missing")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Verify connection" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
-    expect(apiMock.verifyConnector).not.toHaveBeenCalled();
   });
 
   describe("connector order", () => {

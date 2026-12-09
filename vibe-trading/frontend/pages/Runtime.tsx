@@ -245,7 +245,7 @@ function BrokerRuntimeCard({
   const mandateCountdown = formatCountdown(mandate?.expires_at, t, nowMs);
 
   if (broker.auth.transport === "broker_sdk") {
-    return <SdkBrokerRuntimeCard broker={broker} t={t} onRefresh={onRefresh} />;
+    return <SdkBrokerRuntimeCard broker={broker} t={t} />;
   }
 
   return (
@@ -299,26 +299,9 @@ function BrokerRuntimeCard({
   );
 }
 
-function SdkBrokerRuntimeCard({ broker, t, onRefresh }: { broker: LiveBrokerStatus; t: TFunction; onRefresh: () => Promise<void> }) {
+function SdkBrokerRuntimeCard({ broker, t }: { broker: LiveBrokerStatus; t: TFunction }) {
   const auth = broker.auth;
-  const [verifying, setVerifying] = useState(false);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
-  const profileId = auth.profile_id || `${auth.broker}-live-sdk-readonly`;
   const state = connectorState(auth, t);
-
-  const verify = useCallback(async () => {
-    if (verifying) return;
-    setVerifying(true);
-    setVerifyError(null);
-    try {
-      await api.verifyConnector(profileId);
-      await onRefresh();
-    } catch {
-      setVerifyError(t("runtime.connectorVerifyFailed"));
-    } finally {
-      setVerifying(false);
-    }
-  }, [onRefresh, profileId, t, verifying]);
 
   return (
     <article className="rounded-xl border border-border/60 bg-card p-4 shadow-sm">
@@ -332,17 +315,6 @@ function SdkBrokerRuntimeCard({ broker, t, onRefresh }: { broker: LiveBrokerStat
             <p className="mt-2 text-sm text-muted-foreground">{t("runtime.sdkConnectorProfile")}</p>
           ) : null}
         </div>
-        {state.action ? (
-          <button
-            type="button"
-            onClick={verify}
-            disabled={verifying}
-            className="inline-flex items-center gap-2 rounded-md border border-border/60 px-4 py-2 text-sm font-medium transition hover:bg-muted/60 disabled:opacity-50"
-          >
-            {verifying ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            {t(state.action)}
-          </button>
-        ) : null}
       </div>
 
       {state.kind === "not_configured" ? (
@@ -364,7 +336,6 @@ function SdkBrokerRuntimeCard({ broker, t, onRefresh }: { broker: LiveBrokerStat
           </RuntimePanel>
         </div>
       )}
-      {verifyError ? <p role="alert" className="mt-3 text-sm text-danger">{verifyError}</p> : null}
     </article>
   );
 }
@@ -383,7 +354,6 @@ function connectorState(auth: LiveBrokerStatus["auth"], t: TFunction): {
   kind: ConnectorKind;
   label: string;
   tone: "success" | "danger" | "warning" | "neutral";
-  action?: "runtime.verifyConnection" | "runtime.retry";
 } {
   const kind = connectorKind(auth);
   if (kind === "connected") {
@@ -396,10 +366,10 @@ function connectorState(auth: LiveBrokerStatus["auth"], t: TFunction): {
     return { kind, label: t("runtime.notConfigured"), tone: "neutral" };
   }
   if (kind === "error") {
-    return { kind, label: t("runtime.connectionFailed"), tone: "danger", action: "runtime.retry" };
+    return { kind, label: t("runtime.connectionFailed"), tone: "danger" };
   }
   if (kind === "ready") {
-    return { kind, label: t("runtime.readyToVerify"), tone: "warning", action: "runtime.verifyConnection" };
+    return { kind, label: t("runtime.readyToVerify"), tone: "warning" };
   }
   return { kind, label: t("runtime.connectorStatusUnavailable"), tone: "neutral" };
 }
