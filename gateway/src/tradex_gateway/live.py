@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -204,6 +205,33 @@ class _BrokerFeed:
             self._levels = 0
 
 
+
+class FeedState(Enum):
+    """Explicit feed state machine (C11). The hub is the single transition
+    authority: every client-visible status broadcast is derived from a
+    transition through `_set_feed_state`, never broadcast ad hoc."""
+
+    INIT = "init"
+    CONNECTING = "connecting"
+    READY = "ready"
+    DEGRADED = "degraded"
+    SWITCHING = "switching"
+    NO_FEED = "no_feed"
+    HALTED = "halted"
+
+
+#: Client-wire state per FSM state (existing op vocabulary, unchanged).
+_CLIENT_STATE: dict[FeedState, str] = {
+    FeedState.INIT: "halted",
+    FeedState.CONNECTING: "switching",
+    FeedState.READY: "ready",
+    FeedState.DEGRADED: "degraded",
+    FeedState.SWITCHING: "switching",
+    FeedState.NO_FEED: "degraded",
+    FeedState.HALTED: "halted",
+}
+
+
 class LiveHub:
     def __init__(
         self,
@@ -239,6 +267,7 @@ class LiveHub:
         self._next_switch_at = 0.0
         self._stale_snapshot: set[str] = set()
         self._switch_level = 0
+        self._feed_state = FeedState.INIT
         self._halted_since: float | None = None
         self._halt_broadcast = False
         self._last_active: str | None = None
@@ -550,17 +579,8 @@ class LiveHub:
                 {key for client in self._clients.values() for key in client.subscriptions}
             )
             active = self._active
-        if active:
-            state = "ready"
-        elif (
-            instruments > 0
-            and self._halted_since is not None
-            and self._clock() - self._halted_since < self._config.halt_after_seconds
-        ):
-            # Transient double-failure inside the halt grace window: serve
-            # last-known state as degraded instead of broadcasting halted.
-            state = "degraded"
-        else:
+        state = _CLIENT_STATE[self._feed_state]
+        if state == "degraded" and instruments == 0:
             state = "halted"
         return {
             "state": state,
@@ -668,6 +688,31 @@ class LiveHub:
             datetime.now(UTC).isoformat(),
         )
 
+    def _set_feed_state(
+        self,
+        to_state: FeedState,
+        broker: str | None,
+        reason: str,
+        stale_count: int = 0,
+        *,
+        stale: list[str] | None = None,
+        force: bool = False,
+    ) -> None:
+        """Single transition authority: log + broadcast exactly once per
+        actual transition (or when forced, e.g. a changed stale list)."""
+        changed = to_state is not self._feed_state or force
+        self._feed_state = to_state
+        if to_state is FeedState.HALTED:
+            self._halt_broadcast = True
+        if not changed:
+            return
+        client_state = _CLIENT_STATE[to_state]
+        self._log_transition(client_state, broker, reason, stale_count)
+        frame: dict[str, Any] = {"op": "status", "state": client_state, "broker": broker}
+        if stale is not None:
+            frame["stale"] = stale
+        self._broadcast(frame)
+
     def _wanted_keys(self) -> set[str]:
         wanted = self._wanted()
         return set(wanted.quotes) | set(wanted.depths) | set(wanted.greeks)
@@ -679,20 +724,16 @@ class LiveHub:
         if self._halted_since is None:
             self._halted_since = now
             self._halt_broadcast = False
-        stale_count = len(self._wanted_keys())
+        stale_keys = sorted(self._wanted_keys())
         if now - self._halted_since >= self._config.halt_after_seconds:
-            if not self._halt_broadcast:
-                self._halt_broadcast = True
-                self._log_transition("halted", None, reason, stale_count)
-                self._broadcast({"op": "status", "state": "halted", "broker": None})
+            self._set_feed_state(FeedState.HALTED, None, reason, len(stale_keys))
         else:
-            self._log_transition("degraded", self._last_active, reason, stale_count)
-            self._broadcast(
-                {"op": "status", "state": "degraded", "broker": self._last_active, "stale": sorted(self._wanted_keys())}
+            self._set_feed_state(
+                FeedState.NO_FEED, self._last_active, reason, len(stale_keys), stale=stale_keys
             )
 
     def _leave_no_feed(self) -> None:
-        if self._halted_since is not None and self._halt_broadcast:
+        if self._feed_state is FeedState.HALTED:
             self._event("live_halted_total")
         self._halted_since = None
         self._halt_broadcast = False
@@ -755,8 +796,13 @@ class LiveHub:
             return
         attempted = attempted | {broker_name}
         self._event("live_switches_total")
-        self._log_transition("switching", broker_name, reason)
-        self._broadcast({"op": "status", "state": "switching", "broker": broker_name})
+        if self._feed_state in (FeedState.NO_FEED, FeedState.HALTED):
+            # Retry from no-feed: the attempt is logged, but clients already
+            # hold the degraded/halted status — re-broadcasting
+            # switching→degraded on every retry is flap spam (the incident).
+            self._log_transition("switching", broker_name, reason)
+        else:
+            self._set_feed_state(FeedState.SWITCHING, broker_name, reason)
         with self._switch_lock:
             with self._lock:
                 previous = self._active
@@ -801,8 +847,7 @@ class LiveHub:
                 for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
                     self._last_tick[key] = now
             self._leave_no_feed()
-            self._log_transition("ready", broker_name, reason)
-            self._broadcast({"op": "status", "state": "ready", "broker": broker_name})
+            self._set_feed_state(FeedState.READY, broker_name, reason)
             if previous is not None and previous != broker_name:
                 for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
                     self._broadcast(
@@ -823,6 +868,12 @@ class LiveHub:
                 feed = self._feed
                 self._feed = None
                 self._active = None
+                # No subscriptions remain: back to INIT (status reports
+                # halted while idle, as before) without a broadcast.
+                if self._feed_state is not FeedState.INIT:
+                    self._feed_state = FeedState.INIT
+                    self._halted_since = None
+                    self._halt_broadcast = False
             if feed is not None:
                 feed.stop()  # I/O outside the state lock
 
@@ -853,26 +904,18 @@ class LiveHub:
         if set(stale) != self._stale_snapshot:
             self._stale_snapshot = set(stale)
             if stale:
-                self._log_transition("degraded", self._active, "stale_instruments", len(stale))
-                self._broadcast(
-                    {
-                        "op": "status",
-                        "state": "degraded",
-                        "stale": stale,
-                        "broker": self._active,
-                    }
-                )
+                if self._active is not None:
+                    self._set_feed_state(
+                        FeedState.DEGRADED, self._active, "stale_instruments", len(stale),
+                        stale=stale, force=True,
+                    )
+                # No active feed: NO_FEED already communicated degradation;
+                # a stale-list broadcast here would only add flap spam.
             else:
                 # Fresh ticks observed: the switch backoff ladder resets.
                 self._switch_level = 0
-                self._log_transition("ready", self._active, "ticks_resumed")
-                self._broadcast(
-                    {
-                        "op": "status",
-                        "state": "ready",
-                        "broker": self._active,
-                    }
-                )
+                if self._active is not None:
+                    self._set_feed_state(FeedState.READY, self._active, "ticks_resumed")
         if len(stale) != len(keys) or now < self._next_switch_at:
             return
         stale_broker = self._active
