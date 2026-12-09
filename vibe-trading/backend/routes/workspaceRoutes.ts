@@ -858,35 +858,5 @@ export function createWorkspaceRouter(): Router {
     });
   });
 
-  router.post("/live/runner/start", (req, res) => {
-    const broker = String(req.body?.broker ?? "alpaca");
-    const entry = liveRuntimeState.brokers.find((b) => b.auth.broker === broker);
-    if (entry) {
-      entry.runner.alive = true;
-      entry.runner.last_tick = Math.floor(Date.now() / 1000);
-      entry.runner.last_tick_age_seconds = 0;
-    }
-    res.json({ broker, started: true, already_running: false });
-  });
-
-  router.post("/live/runner/stop", (req, res) => {
-    const broker = String(req.body?.broker ?? "alpaca");
-    const entry = liveRuntimeState.brokers.find((b) => b.auth.broker === broker);
-    if (entry) entry.runner.alive = false;
-    res.json({ broker, stopped: true, was_running: true });
-  });
-
-  router.put("/live/runner/settings", (req, res) => {
-    const broker = String(req.query.broker ?? "alpaca");
-    const entry = liveRuntimeState.brokers.find((b) => b.auth.broker === broker);
-    if (entry?.decision_budget) {
-      entry.decision_budget.settings = {
-        ...entry.decision_budget.settings,
-        ...(req.body ?? {}),
-      };
-    }
-    res.json(entry?.decision_budget ?? {});
-  });
-
   return router;
 }

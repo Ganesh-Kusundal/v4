@@ -1025,19 +1025,13 @@ export const api = {
     return request<Record<string, unknown>>(`/options/expired/candles?${q.toString()}`);
   },
 
-  // Read the persistent runtime status across all authorized brokers (SPEC §7.5).
-  // Polled by the RunnerStatus panel; a plain authenticated GET, never a chat message.
+  // Read the broker runtime status (SPEC §7.5). Polled by the Runtime page;
+  // a plain authenticated GET, never a chat message.
   getLiveStatus: (signal?: AbortSignal) => request<LiveStatus>("/live/status", { signal }),
   confirmOrderProposal: (token: string) =>
     request<{ order_id: string; status: string; proposal_id: string | null; source: string }>("/orders/confirm", {
       method: "POST",
       body: JSON.stringify({ token }),
-    }),
-  // Runner decision-budget settings (SPEC §7.5). Privileged surface action, not an agent tool.
-  saveRunnerSettings: (broker: string, settings: LiveDecisionSettings) =>
-    request<LiveDecisionBudget>(`/live/runner/settings?broker=${encodeURIComponent(broker)}`, {
-      method: "PUT",
-      body: JSON.stringify(settings),
     }),
 };
 
@@ -2263,27 +2257,7 @@ export interface ChatOrderProposal {
   note: string;
 }
 
-// --- Connector runtime channel types ---
-
-/** Payload of the `live.halted` SSE event (SPEC Consent §4). */
-export interface LiveHalted {
-  broker?: string | null;
-  tripped_at?: string;
-  by?: string;
-  reason?: string;
-}
-
-/** Payload of the `live.action` SSE event (SPEC Consent §5 audit notify). */
-export interface LiveAction {
-  audit_id?: string;
-  ts?: string;
-  kind: string;
-  intent_normalized?: string;
-  outcome?: string;
-  broker?: string;
-  remote_tool?: string;
-  error?: string | null;
-}
+// --- Live runtime status types ---
 
 /** Mandate limits surfaced inside a `GET /live/status` broker entry (SPEC §7.5). */
 export interface LiveMandateLimits {
@@ -2343,25 +2317,6 @@ export interface LiveBrokerStatus {
   mandate?: LiveMandateStatus | null;
   runner: LiveRunnerLiveness;
   halted: boolean;
-  decision_budget?: LiveDecisionBudget | null;
-}
-
-export interface LiveDecisionSettings {
-  interval_seconds: number;
-  daily_at: string | null;
-  timezone: string;
-  max_daily_turns: number;
-  max_daily_tokens: number;
-  max_daily_cost_usd: number | null;
-  input_usd_per_million: number | null;
-  output_usd_per_million: number | null;
-}
-
-export interface LiveDecisionBudget {
-  settings?: LiveDecisionSettings;
-  usage?: { day: string; turns: number; tokens: number; estimated_cost_usd: number | null; unaccounted_turns: number };
-  projected_daily_cost_usd?: number | null;
-  error?: string;
 }
 
 /** Response of `GET /live/status` (SPEC §7.5 runner status panel + C2). */

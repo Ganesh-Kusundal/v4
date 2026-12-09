@@ -34,6 +34,11 @@ const STUBBED_ENDPOINTS: Array<{ method: string; path: string }> = [
   { method: "POST", path: "/mandate/commit" },
   { method: "POST", path: "/live/connectors/longbridge%2Flive/verify?force=true" },
   { method: "POST", path: "/live/authorize" },
+  // Runner control endpoints mutated an in-memory entry list that is always
+  // empty and claimed started/stopped unconditionally — fabricated responses.
+  { method: "POST", path: "/live/runner/start" },
+  { method: "POST", path: "/live/runner/stop" },
+  { method: "PUT", path: "/live/runner/settings?broker=alpaca" },
 ];
 
 for (const { method, path } of STUBBED_ENDPOINTS) {
@@ -59,4 +64,28 @@ test("GET /live/status still answers with an honest (possibly empty) broker list
   const body = (await res.json()) as { brokers?: unknown[]; global_halted?: boolean };
   assert.ok(Array.isArray(body.brokers));
   assert.equal(typeof body.global_halted, "boolean");
+});
+
+// /live/halt + /live/resume stay: they flip liveRuntimeState.global_halted,
+// which GET /live/status reads back — a real (if minimal) kill switch.
+test("POST /live/halt and /live/resume still toggle the global halt flag", async () => {
+  const halt = await fetch(`${base}/live/halt`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ reason: "test" }),
+  });
+  assert.equal(halt.status, 200);
+  const haltBody = (await halt.json()) as { halted?: boolean };
+  assert.equal(haltBody.halted, true);
+
+  const statusHalted = await fetch(`${base}/live/status`);
+  const statusBody = (await statusHalted.json()) as { global_halted?: boolean };
+  assert.equal(statusBody.global_halted, true);
+
+  const resume = await fetch(`${base}/live/resume`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(resume.status, 200);
 });

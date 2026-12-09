@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RunnerBudgetControls } from "@/components/chat/RunnerBudgetControls";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -170,7 +169,6 @@ export function Runtime() {
                     globalHalted={status.global_halted}
                     t={t}
                     nowMs={nowMs}
-                    onRefresh={() => loadStatus("refresh")}
                   />
                 ))}
               </section>
@@ -229,13 +227,11 @@ function BrokerRuntimeCard({
   globalHalted,
   t,
   nowMs,
-  onRefresh,
 }: {
   broker: LiveBrokerStatus;
   globalHalted: boolean;
   t: TFunction;
   nowMs: number;
-  onRefresh: () => Promise<void>;
 }) {
   const brokerKey = broker.auth.broker;
   const runnerAlive = broker.runner?.alive ?? false;
@@ -294,7 +290,6 @@ function BrokerRuntimeCard({
           <p className="text-sm text-muted-foreground">{risk.description}</p>
         </RuntimePanel>
       </div>
-      <div className="mt-3"><RunnerBudgetControls broker={brokerKey} budget={broker.decision_budget} running={runnerAlive} onRefresh={() => { void onRefresh(); }} /></div>
     </article>
   );
 }

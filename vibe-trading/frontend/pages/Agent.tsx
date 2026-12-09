@@ -12,7 +12,7 @@ import {
 import { useSessionsStore } from "@/stores/sessions";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type ChatOrderProposal, type GoalSnapshot, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type LLMSettings, type RunPreview } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type ChatOrderProposal, type GoalSnapshot, type ScheduledResearchProposal, type LLMSettings, type RunPreview } from "@/lib/api";
 import {
   extractUploadedAttachments,
 } from "@/lib/attachments";
@@ -36,7 +36,6 @@ import {
   type ComposerHandle,
 } from "@/components/chat/Composer";
 import { GoalPanel } from "@/components/chat/GoalPanel";
-import { LiveActionChip } from "@/components/chat/LiveActionChip";
 import {
   applySwarmEvent,
   buildSwarmStatusFromRunDetail,
@@ -162,17 +161,11 @@ function toDisplayPrompt(content: string): {
   };
 }
 
-/* ---------- Connector runtime channel ----------
- * Mandate proposals and live-action chips render as standalone timeline items,
- * never folded into the thinking timeline (SPEC Consent §2 grouping note). They
- * are driven by dedicated state rather than the chat message store because they
- * are privileged-surface artifacts, not chat messages, and the proposal card
- * needs commit/adjust callbacks the generic MessageBubble does not carry. */
-interface LiveActionItem {
-  kind: "live_action";
-  timestamp: number;
-  action: LiveAction;
-}
+/* ---------- Live-channel timeline items ----------
+ * Order/scheduled-research proposals render as standalone timeline items,
+ * never folded into the thinking timeline. They are driven by dedicated state
+ * rather than the chat message store because they are privileged-surface
+ * artifacts, not chat messages. */
 interface ScheduledProposalItem {
   kind: "scheduled_proposal";
   timestamp: number;
@@ -186,7 +179,7 @@ interface OrderProposalItem {
    *  re-arm after a remount and keeps the proposal out of the pending set. */
   submitted?: { orderId: string; status: string } | null;
 }
-type LiveItem = ScheduledProposalItem | LiveActionItem | OrderProposalItem;
+type LiveItem = ScheduledProposalItem | OrderProposalItem;
 
 function isCriterionStatusMet(status: string): boolean {
   return !["", "pending", "open", "unsatisfied"].includes(status.toLowerCase());
@@ -1204,28 +1197,6 @@ export function Agent() {
         scrollToBottom();
       },
 
-      "live.halted": (d) => {
-        touch();
-        void (d as unknown as LiveHalted);
-        toast.warning(t('agent.connectorHalted'));
-      },
-
-      "live.resumed": (d) => {
-        touch();
-        // Kill switch cleared via a privileged surface action (SPEC Consent §4);
-        // clear the halted banner and re-poll runtime status.
-        void d;
-        toast.success(t('agent.connectionRestored'));
-      },
-
-      "live.action": (d) => {
-        touch();
-        const action = d as unknown as LiveAction;
-        if (!action.kind) return;
-        setLiveItems((items) => [...items, { kind: "live_action", timestamp: Date.now(), action }]);
-        scrollToBottom();
-      },
-
       heartbeat: () => {},
       reconnect: (d) => { act().setSseStatus("reconnecting", Number(d.attempt ?? 0)); },
     });
@@ -1710,9 +1681,7 @@ export function Agent() {
     for (const item of liveItems) {
       const key = item.kind === "scheduled_proposal"
           ? `${sessionId ?? "draft"}_srp_${item.proposal.proposal_id}`
-          : item.kind === "order_proposal"
-            ? `${sessionId ?? "draft"}_op_${item.proposal.confirmation_token}`
-            : `${sessionId ?? "draft"}_la_${item.action.audit_id || item.timestamp}`;
+          : `${sessionId ?? "draft"}_op_${item.proposal.confirmation_token}`;
       rows.push({ sort: item.timestamp, render: "live", item, key });
     }
     return rows.sort((a, b) => a.sort - b.sort);
@@ -1854,11 +1823,7 @@ export function Agent() {
                   </div>
                 );
               }
-              return (
-                <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
-                  <LiveActionChip action={row.item.action} />
-                </div>
-              );
+              return null;
             }
             const g = row.group;
             if (g.kind === "timeline") {
