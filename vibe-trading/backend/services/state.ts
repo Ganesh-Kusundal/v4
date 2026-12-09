@@ -35,7 +35,11 @@ export const portfolioState = {
     credential_status: Record<string, boolean>;
     credentials_configured: boolean;
     portfolio_compatibility: { level: "native" | "contract_tested" | "experimental"; contract_version: number; asset_scope: string; note: string };
+    endpoint?: { host: string; port: number } | null;
   }>,
+  // Only profiles with a real adapter belong here. `tradex_gateway` is served
+  // by the local TradeX gateway; alpaca/binance had no adapter anywhere in
+  // this backend, so offering them as connection templates was a lie.
   profiles: [
     {
       portfolio_eligible: true,
@@ -52,41 +56,6 @@ export const portfolioState = {
       supports_reconnect: false,
       account_selection_required: false,
       portfolio_compatibility: { level: "native" as const, contract_version: 2, asset_scope: "Indian Equities & F&O", note: "Served by the gateway /v1/portfolio endpoint" },
-    },
-    {
-      portfolio_eligible: true,
-      id: "alpaca_paper",
-      connector: "alpaca",
-      label: "Alpaca Paper",
-      environment: "paper" as const,
-      transport: "broker_sdk" as const,
-      capabilities: ["portfolio_read", "orders_paper"],
-      readonly: false,
-      notes: "Paper trading account for US equities and ETFs.",
-      local_plugin: false,
-      credential_fields: [
-        { name: "api_key", label: "API Key", secret: true, required: true },
-        { name: "api_secret", label: "API Secret", secret: true, required: true },
-      ],
-      supports_reconnect: true,
-      account_selection_required: false,
-      portfolio_compatibility: { level: "native" as const, contract_version: 2, asset_scope: "US Equities", note: "Supported" },
-    },
-    {
-      portfolio_eligible: true,
-      id: "binance_readonly",
-      connector: "binance",
-      label: "Binance Read-Only",
-      environment: "live" as const,
-      transport: "broker_sdk" as const,
-      capabilities: ["portfolio_read"],
-      readonly: true,
-      notes: "Spot wallet valuation.",
-      local_plugin: false,
-      credential_fields: [{ name: "api_key", label: "API Key", secret: true, required: true }],
-      supports_reconnect: true,
-      account_selection_required: false,
-      portfolio_compatibility: { level: "contract_tested" as const, contract_version: 2, asset_scope: "Crypto", note: "Supported" },
     },
   ],
 };

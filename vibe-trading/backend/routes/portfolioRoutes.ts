@@ -6,6 +6,7 @@ import {
   portfolioState,
 } from "../services/state.ts";
 import { getBrokerPortfolio } from "../services/portfolio.ts";
+import { gatewayHealth } from "../services/gateway.ts";
 import { asyncHandler } from "../utils/http.ts";
 
 export function createPortfolioRouter(): Router {
@@ -210,6 +211,7 @@ export function createPortfolioRouter(): Router {
       credential_status: {},
       credentials_configured: true,
       portfolio_compatibility: profile.portfolio_compatibility,
+      endpoint: null,
     };
     portfolioState.connections.push(conn);
     res.json({ status: "ok", connection: conn });
@@ -219,28 +221,74 @@ export function createPortfolioRouter(): Router {
     res.json({ status: "ok", credential_status: { api_key: true } });
   });
 
-  router.put("/api/connections/:id/endpoint", (_req, res) => {
-    res.json({ status: "ok" });
+  // Socket endpoint for local-plugin/sdks connections. Persisted on the
+  // connection record so `GET /api/connections` reflects what was saved;
+  // there is no live socket to probe here.
+  router.put("/api/connections/:id/endpoint", (req, res) => {
+    const conn = portfolioState.connections.find((x) => x.id === req.params.id);
+    if (!conn) return res.status(404).json({ detail: "Connection not found" });
+    const host = typeof req.body?.host === "string" ? req.body.host.trim() : "";
+    const port = Number(req.body?.port);
+    const valid =
+      host.length > 0 &&
+      host.length <= 253 &&
+      !/[\s/\\@?#]/.test(host) &&
+      Number.isInteger(port) &&
+      port >= 1 &&
+      port <= 65535;
+    if (!valid) return res.status(400).json({ detail: "Invalid endpoint" });
+    conn.endpoint = { host, port };
+    res.json({ status: "ok", connection: conn });
   });
 
-  router.post("/api/connections/:id/check", (req, res) => {
-    res.json({ status: "ok", connection_id: req.params.id, report: { ok: true, latency_ms: 42 } });
-  });
+  // A real probe, not a canned pass: `tradex_gateway` connections check the
+  // gateway's own /v1/health; every other connector has no adapter in this
+  // backend and reports that honestly.
+  router.post(
+    "/api/connections/:id/check",
+    asyncHandler(async (req, res) => {
+      const conn = portfolioState.connections.find((x) => x.id === req.params.id);
+      if (!conn) return res.status(404).json({ detail: "Connection not found" });
+      if (conn.connector !== "tradex_gateway") {
+        return res.json({
+          status: "ok",
+          connection_id: req.params.id,
+          report: {
+            ok: false,
+            status: "error",
+            error: `no adapter implemented for connector "${conn.connector}"`,
+          },
+        });
+      }
+      const started = Date.now();
+      const health = await gatewayHealth();
+      const latency_ms = Date.now() - started;
+      const ok = health.reachable && health.ready;
+      res.json({
+        status: "ok",
+        connection_id: req.params.id,
+        report: ok
+          ? { ok: true, status: "ok", latency_ms }
+          : {
+              ok: false,
+              status: "error",
+              error: health.error ?? `gateway ${health.status}`,
+              latency_ms,
+            },
+      });
+    }),
+  );
 
+  // No connection in this backend can enumerate broker accounts — the gateway
+  // portfolio is a different endpoint. Empty list, never a fabricated ref.
   router.get("/api/connections/:id/accounts", (req, res) => {
+    const conn = portfolioState.connections.find((x) => x.id === req.params.id);
+    if (!conn) return res.status(404).json({ detail: "Connection not found" });
     res.json({
       status: "ok",
       connection_id: req.params.id,
-      account_ref: "PA-849201",
-      accounts: [
-        {
-          account_ref: "PA-849201",
-          label: "Primary Paper Account",
-          is_default: true,
-          agentic_allowed: true,
-          deactivated: false,
-        },
-      ],
+      account_ref: conn.account_ref ?? "",
+      accounts: [],
     });
   });
 
