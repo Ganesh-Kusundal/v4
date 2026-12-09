@@ -6,6 +6,7 @@ import {
   portfolioState,
 } from "../services/state.ts";
 import { getBrokerPortfolio } from "../services/portfolio.ts";
+import { persistPaperAccount } from "../services/paperPersistence.ts";
 import { gatewayHealth } from "../services/gateway.ts";
 import { asyncHandler } from "../utils/http.ts";
 
@@ -329,6 +330,7 @@ export function createPortfolioRouter(): Router {
       history: [],
     };
     paperAccounts.push(acct);
+    persistPaperAccount(acct);
     const { history: _h, ...out } = acct;
     res.json(out);
   });
@@ -338,6 +340,7 @@ export function createPortfolioRouter(): Router {
     asyncHandler(async (req, res) => {
       const out = await advancePaperAccount(req.params.id, req.body ?? {});
       if (!out) return res.status(404).json({ detail: "Paper account not found" });
+      persistPaperAccount(out.account);
       const { history: _h, ...acct } = out.account;
       res.json({ account: acct, result: out.result, committed: out.committed });
     }),

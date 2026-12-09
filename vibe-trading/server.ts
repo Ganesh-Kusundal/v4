@@ -11,6 +11,7 @@ import { attachWsTickRelay } from "./backend/services/wsTickRelay.ts";
 import { hydrateSessionsFromCore, hydrateSwarmRunsFromCore } from "./backend/services/geminiAgent.ts";
 import { hydrateSettingsFromCore } from "./backend/services/settingsPersistence.ts";
 import { hydrateResearchFromCore } from "./backend/services/researchPersistence.ts";
+import { hydratePaperAccountsFromCore } from "./backend/services/paperPersistence.ts";
 
 const PORT = Number(process.env.PORT) || 3000;
 const distDir = path.resolve(import.meta.dirname, "dist");
@@ -33,6 +34,8 @@ async function start() {
   if (hydratedSettings > 0) console.log(`[settings] hydrated ${hydratedSettings} famil(ies) from core`);
   const hydratedResearch = await hydrateResearchFromCore();
   if (hydratedResearch > 0) console.log(`[research] hydrated ${hydratedResearch} record(s) from core`);
+  const hydratedPaper = await hydratePaperAccountsFromCore();
+  if (hydratedPaper > 0) console.log(`[paper] hydrated ${hydratedPaper} account(s) from core`);
   const hydratedSwarm = await hydrateSwarmRunsFromCore();
   if (hydratedSwarm > 0) console.log(`[swarm] hydrated ${hydratedSwarm} run(s) from core`);
 
