@@ -482,33 +482,7 @@ export const scheduledRuns: Array<Record<string, unknown>> = [
   },
 ];
 
-// --- History Storage & Data Scans ---
-
-export const historyStorageState = {
-  quota_bytes: 2 * 1024 * 1024 * 1024,
-  retention_days: 90,
-  used_bytes: 18_420_000,
-  reserved_bytes: 4_194_304,
-  path: "~/.vibe-trading/history",
-};
-
-export const historyJobs: Array<Record<string, unknown>> = [
-  {
-    id: "hist_job_us_core",
-    state: "completed",
-    pinned: 1,
-    error: null,
-    sources: ["yahoo"],
-    rows: 1260,
-    completed_chunks: 4,
-    total_chunks: 4,
-    spec: { codes: ["NVDA", "AAPL", "MSFT", "QQQ"], start_date: "2025-11-24", end_date: "2026-11-20", interval: "1d" },
-  },
-];
-
-export const scanJobs: Array<Record<string, unknown>> = [];
-
-// --- Settings: LLM, Data Sources, Channels ---
+// --- Settings: LLM, Channels ---
 
 const llmApiKeyOverrides = new Map<string, string>();
 
@@ -644,23 +618,6 @@ export function getLlmSettingsSnapshot() {
 }
 
 export const customProviders: Array<Record<string, unknown>> = [];
-
-export const dataSourceSettingsState = {
-  gildata_features: ["fin_query", "market_quotes"],
-  tushare_token_configured: false,
-  tushare_token_hint: null,
-  gildata_token_configured: false,
-  gildata_token_hint: null,
-  baostock_supported: false,
-  baostock_installed: false,
-  baostock_message: "Web runtime uses HTTP market feeds (Yahoo Finance / Binance) with local fallback.",
-  env_path: ".env",
-  source_orders: [
-    { market: "us_equity", env_var: "VIBE_US_SOURCES", default_order: ["yahoo", "stooq"], effective_order: ["yahoo", "stooq"], override: null, override_invalid: false },
-    { market: "crypto", env_var: "VIBE_CRYPTO_SOURCES", default_order: ["binance", "yahoo"], effective_order: ["binance", "yahoo"], override: null, override_invalid: false },
-    { market: "a_share", env_var: "VIBE_CN_SOURCES", default_order: ["eastmoney", "yahoo"], effective_order: ["eastmoney", "yahoo"], override: null, override_invalid: false },
-  ],
-};
 
 export const channelState = {
   running: false,

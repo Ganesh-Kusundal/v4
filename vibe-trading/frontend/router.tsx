@@ -80,11 +80,6 @@ const RunDetail = lazyWithRetry(() =>
 const Compare = lazyWithRetry(() =>
   import("@/pages/Compare").then((m) => ({ default: m.Compare })),
 );
-const HistoryStorage = lazyWithRetry(() =>
-  import("@/components/settings/HistoryStorageSettings").then((m) => ({
-    default: m.HistoryStorageSettings,
-  })),
-);
 const Settings = lazyWithRetry(() =>
   import("@/pages/Settings").then((m) => ({ default: m.Settings })),
 );
@@ -179,7 +174,6 @@ export const router = createBrowserRouter([
           { path: "/paper-trading", element: wrap(PaperTrading) },
           { path: "/portfolio", element: wrap(Portfolio) },
           { path: "/settings", element: wrap(Settings) },
-          { path: "/history-storage", element: wrap(HistoryStorage) },
           { path: "/runs/:runId", element: wrap(RunDetail) },
           { path: "/compare", element: wrap(Compare) },
           { path: "/correlation", element: wrap(Correlation) },

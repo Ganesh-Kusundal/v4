@@ -8,7 +8,6 @@ import {
   channelState,
   clearProviderApiKey,
   customProviders,
-  dataSourceSettingsState,
   getLlmSettingsSnapshot,
   getProviderApiKey,
   llmSettingsState,
@@ -17,7 +16,6 @@ import {
   hydrateSettingsFromCore,
   persistChannelSettings,
   persistCustomProviders,
-  persistDataSourceSettings,
 } from "../services/settingsPersistence.ts";
 
 // Spec 0007 P3 Task 3: settings families persist in core and rehydrate after
@@ -99,7 +97,6 @@ afterEach(() => {
   delete process.env.CORE_API_URL;
   __resetEntityPersistenceForTest();
   customProviders.length = 0;
-  dataSourceSettingsState.gildata_features = ["fin_query", "market_quotes"];
   channelState.channels.telegram.enabled = false;
   resetSettingsState();
   for (const [k, v] of [
@@ -158,25 +155,21 @@ test("LLM settings and provider key persist through the route and rehydrate mask
   }
 });
 
-test("custom providers, data sources and channels persist and rehydrate", async () => {
+test("custom providers and channels persist and rehydrate", async () => {
   installCoreMock();
   __resetEntityPersistenceForTest();
 
   customProviders.push({ id: "p1", label: "Mine", base_url: "https://x.example", model: "m1" });
-  dataSourceSettingsState.gildata_features = ["fin_query"];
   channelState.channels.telegram.enabled = true;
   persistCustomProviders();
-  persistDataSourceSettings();
   persistChannelSettings();
-  await waitFor(() => store.size >= 3, "families persisted");
+  await waitFor(() => store.size >= 2, "families persisted");
 
   customProviders.length = 0;
-  dataSourceSettingsState.gildata_features = ["market_quotes"];
   channelState.channels.telegram.enabled = false;
 
-  assert.equal(await hydrateSettingsFromCore(), 3);
+  assert.equal(await hydrateSettingsFromCore(), 2);
   assert.equal(customProviders[0]?.id, "p1");
-  assert.deepEqual(dataSourceSettingsState.gildata_features, ["fin_query"]);
   assert.equal(channelState.channels.telegram.enabled, true);
   assert.equal(channelState.running, false, "runtime flag is never restored as running");
   await entityPersistence.flush();

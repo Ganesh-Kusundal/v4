@@ -41,10 +41,8 @@ import { Settings } from "../Settings";
 
 const apiMock = vi.hoisted(() => ({
   getLLMSettings: vi.fn(),
-  getDataSourceSettings: vi.fn(),
   listLLMModels: vi.fn(),
   updateLLMSettings: vi.fn(),
-  updateDataSourceSettings: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -62,9 +60,6 @@ vi.mock("@/lib/apiAuth", () => ({
 }));
 
 vi.mock("@/components/settings/ChannelSettings", () => ({ ChannelSettings: () => null }));
-vi.mock("@/components/settings/SourcePrioritySettings", () => ({
-  SourcePrioritySettings: () => null,
-}));
 
 const providers = [
   { name: "openai-codex", label: "OpenAI Codex", api_key_env: null, base_url_env: null,
@@ -150,7 +145,6 @@ it.each([
   vi.stubGlobal("vibeDesktop", isDesktop ? desktop : undefined);
   try {
     apiMock.getLLMSettings.mockResolvedValue(settings);
-    apiMock.getDataSourceSettings.mockResolvedValue({});
     apiMock.updateLLMSettings.mockResolvedValue(settings);
     render(<Settings />);
     const form = (await screen.findByDisplayValue(provider.label)).closest("form")!;
@@ -174,13 +168,6 @@ it.each([
 describe("Settings with the claude-cli provider", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMock.getDataSourceSettings.mockResolvedValue({
-      tushare_token_configured: false,
-      baostock_supported: true,
-      baostock_installed: true,
-      baostock_message: "BaoStock available",
-      env_path: "agent/.env",
-    });
     apiMock.listLLMModels.mockResolvedValue(modelList);
   });
 
@@ -291,7 +278,6 @@ describe("Settings with the claude-cli provider", () => {
 describe("Settings with Codex OAuth discovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMock.getDataSourceSettings.mockResolvedValue({});
     apiMock.getLLMSettings.mockResolvedValue(llmSettings({
       provider: "openai-codex", model_name: "openai-codex/saved-model",
     }));
@@ -332,17 +318,3 @@ describe("Settings with Codex OAuth discovery", () => {
   });
 });
 
-it("saves only the explicitly selected Gildata feature for an existing token", async () => {
-  const saved = { gildata_token_configured: true, gildata_features: [] };
-  apiMock.getLLMSettings.mockResolvedValue(llmSettings());
-  apiMock.getDataSourceSettings.mockResolvedValue(saved);
-  apiMock.updateDataSourceSettings.mockResolvedValue({ ...saved, gildata_features: ["fin_query"] });
-  render(<Settings />);
-  const query = await screen.findByRole("checkbox", { name: "Combined financial queries" });
-  expect(query).not.toBeChecked();
-  fireEvent.click(query);
-  fireEvent.click(screen.getByRole("button", { name: /save data source settings/i }));
-  await waitFor(() => expect(apiMock.updateDataSourceSettings).toHaveBeenCalledWith(
-    expect.objectContaining({ gildata_features: ["fin_query"] }),
-  ));
-});

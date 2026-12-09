@@ -3,13 +3,11 @@ import { Settings } from "../Settings";
 
 const apiMock = vi.hoisted(() => ({
   getLLMSettings: vi.fn(),
-  getDataSourceSettings: vi.fn(),
   getChannelStatus: vi.fn(),
   getChannelsConfig: vi.fn(),
   listLLMModels: vi.fn(),
   putChannelConfig: vi.fn(),
   updateLLMSettings: vi.fn(),
-  updateDataSourceSettings: vi.fn(),
   listCustomProviders: vi.fn().mockResolvedValue({status: "ok", providers: []}),
 }));
 
@@ -53,16 +51,6 @@ function llmSettings() {
         auth_type: "api_key",
       },
     ],
-  };
-}
-
-function dataSourceSettings() {
-  return {
-    tushare_token_configured: false,
-    baostock_supported: true,
-    baostock_installed: true,
-    baostock_message: "BaoStock available",
-    env_path: "agent/.env",
   };
 }
 
@@ -127,7 +115,6 @@ describe("Settings IM channels panel", () => {
     // The channels panel is experimental-gated in Settings (see Settings.tsx).
     window.history.pushState({}, "", "/settings?experimental=1");
     apiMock.getLLMSettings.mockResolvedValue(llmSettings());
-    apiMock.getDataSourceSettings.mockResolvedValue(dataSourceSettings());
     apiMock.getChannelStatus.mockResolvedValue(channelStatus());
     apiMock.getChannelsConfig.mockResolvedValue(channelsConfig());
     apiMock.listLLMModels.mockResolvedValue({
@@ -155,7 +142,7 @@ describe("Settings IM channels panel", () => {
     await waitFor(() => expect(apiMock.getChannelStatus).toHaveBeenCalledTimes(2));
   });
 
-  it("still renders LLM and data source settings when channel status fails", async () => {
+  it("still renders LLM settings when channel status fails", async () => {
     apiMock.getChannelStatus.mockRejectedValue(
       new Error('Expected JSON from /channels/status, got text/html: <!doctype html>'),
     );
@@ -163,7 +150,6 @@ describe("Settings IM channels panel", () => {
     render(<Settings />);
 
     expect(await screen.findByText("LLM Settings")).toBeInTheDocument();
-    expect(screen.getByText("Data Source Settings")).toBeInTheDocument();
     expect(screen.getByText("IM Channels")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     // No delivery adapter exists, so there is no start/stop control.

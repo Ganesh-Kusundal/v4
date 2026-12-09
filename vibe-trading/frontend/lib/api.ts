@@ -604,13 +604,6 @@ export interface LabJob {
   result?: LabResult; error?: string; request?: Record<string, unknown>;
 }
 
-export interface ScanJob { id: string; state: string; total: number; completed: number; failed: number; remaining: number; retries: number; last_error: string | null }
-export interface HistoryStorage { quota_bytes: number; retention_days: number; used_bytes: number; reserved_bytes: number; path: string }
-export interface HistorySpec { codes: string[]; start_date: string; end_date: string; interval: string; source?: string }
-export interface HistoryJob { auto_resume?: number; retry_at?: number; retry_count?: number; sources?: string[]; id: string; state: string; pinned: number; error: string | null; spec?: HistorySpec; rows?: number; completed_chunks?: number; total_chunks?: number }
-export interface GatewayCapabilities { history_datasets: { markets: string[]; intervals: string[]; sources: Array<{ source: string; markets: string[]; intervals: string[] | null; requires_auth: boolean }> } }
-export interface HistoryPlan { routes?: Record<string, { market: string; candidates: string[] }>; chunks: number; estimated_max_rows: number; estimated_uncompressed_bytes: number; storage: HistoryStorage }
-
 export interface SoftwareUpdate {
   current_version: string;
   latest_version: string | null;
@@ -620,21 +613,6 @@ export interface SoftwareUpdate {
 }
 
 export const api = {
-  dataScans: () => request<ScanJob[]>("/data/scans"),
-  createDataScan: (spec: HistorySpec) => request<ScanJob>("/data/scans", { method: "POST", body: JSON.stringify(spec) }),
-  cancelDataScan: (id: string) => request<ScanJob>(`/data/scans/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
-  dataCapabilities: () => request<GatewayCapabilities>("/data/capabilities"),
-  historyStorage: () => request<HistoryStorage>("/data/history/storage"),
-  saveHistoryStorage: (quota_bytes: number, retention_days: number) => request<HistoryStorage>("/data/history/storage", { method: "PUT", body: JSON.stringify({ quota_bytes, retention_days }) }),
-  historyJobs: () => request<HistoryJob[]>("/data/history/jobs"),
-  historyJob: (id: string) => request<HistoryJob>(`/data/history/jobs/${encodeURIComponent(id)}`),
-  planHistory: (spec: HistorySpec) => request<HistoryPlan>("/data/history/plan", { method: "POST", body: JSON.stringify(spec) }),
-  createHistory: (spec: HistorySpec) => request<HistoryJob>("/data/history/jobs", { method: "POST", body: JSON.stringify(spec) }),
-  historyAction: (id: string, action: "resume" | "cancel") => request<HistoryJob>(`/data/history/jobs/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
-  pinHistory: (id: string, pinned: boolean) => request<HistoryJob>(`/data/history/jobs/${encodeURIComponent(id)}/pin?pinned=${pinned}`, { method: "PUT" }),
-  deleteHistory: (id: string) => request(`/data/history/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  pruneHistory: () => request<HistoryStorage>("/data/history/prune", { method: "POST" }),
-
   checkForUpdates: () => request<SoftwareUpdate>("/api/system/update"),
   getMarketOverview: (
     range: "1M" | "3M" | "6M" | "1Y" = "3M",
@@ -905,12 +883,6 @@ export const api = {
         body: JSON.stringify({ confirm: true }),
       },
     ),
-  getDataSourceSettings: () => request<DataSourceSettings>("/settings/data-sources"),
-  updateDataSourceSettings: (settings: UpdateDataSourceSettingsRequest) =>
-    request<DataSourceSettings>("/settings/data-sources", {
-      method: "PUT",
-      body: JSON.stringify(settings),
-    }),
   getChannelStatus: () => request<ChannelRuntimeStatus>("/channels/status"),
   // Web-based IM channel configuration; non-2xx (400/422) throws ApiError.
   // Config only — no delivery adapter is implemented, so there are no
@@ -1284,56 +1256,6 @@ export interface LLMModelsResponse {
   model_labels?: Record<string, string> | null;
   default_effort_levels?: Record<string, string> | null;
   model_details?: Record<string, LLMModelDetail> | null;
-}
-
-export interface SourceOrderEntry {
-  market: string;
-  env_var: string;
-  default_order: string[];
-  effective_order: string[];
-  override?: string[] | null;
-  override_invalid: boolean;
-}
-
-export interface SourceOrderUpdate {
-  market: string;
-  /** New order (permutation of default_order). null/omitted = reset to default. */
-  order?: string[] | null;
-}
-
-export const gildataFeatures = [
-  "fin_query",
-  "stock_selection",
-  "symbol_search",
-  "shannon",
-  "market_quotes",
-  "fund_nav",
-  "macro_series",
-  "announcements",
-  "broker_reports",
-] as const;
-export type GildataFeature = typeof gildataFeatures[number];
-
-export interface DataSourceSettings {
-  gildata_features?: GildataFeature[];
-  tushare_token_configured: boolean;
-  tushare_token_hint?: string | null;
-  gildata_token_configured: boolean;
-  gildata_token_hint?: string | null;
-  baostock_supported: boolean;
-  baostock_installed: boolean;
-  baostock_message: string;
-  env_path: string;
-  source_orders?: SourceOrderEntry[];
-}
-
-export interface UpdateDataSourceSettingsRequest {
-  gildata_features?: GildataFeature[];
-  tushare_token?: string;
-  clear_tushare_token?: boolean;
-  gildata_token?: string;
-  clear_gildata_token?: boolean;
-  source_orders?: SourceOrderUpdate[];
 }
 
 export interface DeliveryTargetSuggestion {

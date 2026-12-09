@@ -3,7 +3,6 @@ import {
   channelState,
   customProviders,
   applyLlmUsageData,
-  dataSourceSettingsState,
   getProviderApiKeyOverrides,
   llmUsageState,
   llmSettingsState,
@@ -12,7 +11,7 @@ import { entityPersistence } from "./entityPersistence.ts";
 
 /**
  * Settings persistence (spec 0007 P3): LLM settings, provider keys, custom
- * providers, data-source settings and channel configuration live in core
+ * providers, usage counters and channel configuration live in core
  * `settings` entities. The in-memory state objects remain the working cache;
  * reads never expose raw provider keys (the snapshot masks them).
  */
@@ -59,15 +58,6 @@ function applyCustomProvidersData(data: Record<string, unknown>): void {
   customProviders.push(...rows);
 }
 
-function applyDataSourcesData(data: Record<string, unknown>): void {
-  if (
-    Array.isArray(data.gildata_features) &&
-    data.gildata_features.every((f) => typeof f === "string")
-  ) {
-    dataSourceSettingsState.gildata_features = data.gildata_features;
-  }
-}
-
 function applyChannelsData(data: Record<string, unknown>): void {
   const channels = data.channels;
   if (!channels || typeof channels !== "object" || Array.isArray(channels)) return;
@@ -86,7 +76,6 @@ const APPLIERS: Record<string, (data: Record<string, unknown>) => void> = {
   llm: applyLlmData,
   provider_keys: applyProviderKeysData,
   custom_providers: applyCustomProvidersData,
-  data_sources: applyDataSourcesData,
   channels: applyChannelsData,
 };
 
@@ -129,17 +118,6 @@ export function persistCustomProviders(): void {
     KIND,
     "custom_providers",
     { providers: customProviders },
-    (_kind, id, remote) => {
-      if (remote) adoptSettings(id, remote.data);
-    },
-  );
-}
-
-export function persistDataSourceSettings(): void {
-  entityPersistence.enqueuePut(
-    KIND,
-    "data_sources",
-    { gildata_features: [...dataSourceSettingsState.gildata_features] },
     (_kind, id, remote) => {
       if (remote) adoptSettings(id, remote.data);
     },

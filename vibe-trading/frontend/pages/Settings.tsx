@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Database, KeyRound, Loader2, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal } from "lucide-react";
+import { KeyRound, Loader2, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { SoftwareUpdateSettings } from "@/components/settings/SoftwareUpdateSettings";
@@ -7,9 +7,7 @@ import { ChannelSettings } from "@/components/settings/ChannelSettings";
 import { isExperimentalTabsEnabled } from "@/components/layout/navigation";
 import { CustomProviderManager } from "@/components/settings/CustomProviderManager";
 import { ModelPicker } from "@/components/settings/ModelPicker";
-import { HistoryStorageSettings } from "@/components/settings/HistoryStorageSettings";
-import { SourcePrioritySettings } from "@/components/settings/SourcePrioritySettings";
-import { api, gildataFeatures, type GildataFeature, isAuthRequiredError, type DataSourceSettings, type LLMProviderOption, type LLMSettings } from "@/lib/api";
+import { api, isAuthRequiredError, type LLMProviderOption, type LLMSettings } from "@/lib/api";
 import { getApiAuthKey, setApiAuthKey } from "@/lib/apiAuth";
 import { effortLabelKey } from "@/lib/reasoningEffort";
 
@@ -44,7 +42,6 @@ export function Settings() {
   const { t } = useTranslation();
   const isDesktop = window.vibeDesktop?.isDesktop === true;
   const [settings, setSettings] = useState<LLMSettings | null>(null);
-  const [dataSettings, setDataSettings] = useState<DataSourceSettings | null>(null);
   const [form, setForm] = useState<LLMFormState | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [modelOptions, setModelOptions] = useState<string[]>([]);
@@ -55,59 +52,35 @@ export function Settings() {
   const [defaultEffortsByModel, setDefaultEffortsByModel] = useState<Record<string, string>>({});
   const [localApiKey, setLocalApiKeyState] = useState(() => getApiAuthKey());
   const [clearApiKey, setClearApiKey] = useState(false);
-  const [tushareToken, setTushareToken] = useState("");
-  const [clearTushareToken, setClearTushareToken] = useState(false);
-  const [features, setFeatures] = useState<GildataFeature[]>([]);
-  const [gildataToken, setGildataToken] = useState("");
-  const [clearGildataToken, setClearGildataToken] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [dataSaving, setDataSaving] = useState(false);
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
 
-    Promise.allSettled([
-      api.getLLMSettings(),
-      api.getDataSourceSettings(),
-    ])
-      .then(([llmResult, dataSourceResult]) => {
+    api.getLLMSettings()
+      .then((llmResult) => {
         if (!alive) return;
 
-        if (llmResult.status === "fulfilled") {
-          setSettings(llmResult.value);
-          setForm(toForm(llmResult.value));
-          setModelOptions(Array.from(new Set([
-            llmResult.value.model_name,
-            llmResult.value.providers.find((provider) => provider.name === llmResult.value.provider)?.default_model ?? "",
-            ...(llmResult.value.providers.find((provider) => provider.name === llmResult.value.provider)?.model_options ?? []),
-          ].filter(Boolean))));
+        setSettings(llmResult);
+        setForm(toForm(llmResult));
+        setModelOptions(Array.from(new Set([
+          llmResult.model_name,
+          llmResult.providers.find((provider) => provider.name === llmResult.provider)?.default_model ?? "",
+          ...(llmResult.providers.find((provider) => provider.name === llmResult.provider)?.model_options ?? []),
+        ].filter(Boolean))));
+      })
+      .catch((llmError) => {
+        if (!alive) return;
+        const message = llmError instanceof Error
+          ? llmError.message
+          : t("settings.unknownError", { defaultValue: "Unknown error" });
+        setSettingsLoadError(message);
+        if (isAuthRequiredError(llmError)) {
+          toast.error(message);
         } else {
-          const message = llmResult.reason instanceof Error
-            ? llmResult.reason.message
-            : t("settings.unknownError", { defaultValue: "Unknown error" });
-          setSettingsLoadError(message);
-          if (isAuthRequiredError(llmResult.reason)) {
-            toast.error(message);
-          } else {
-            toast.error(t("settings.loadLlmSettingsFailed", { message }));
-          }
-        }
-
-        if (dataSourceResult.status === "fulfilled") {
-          setDataSettings(dataSourceResult.value);
-          setFeatures(dataSourceResult.value.gildata_features ?? []);
-        } else {
-          const message = dataSourceResult.reason instanceof Error
-            ? dataSourceResult.reason.message
-            : t("settings.unknownError", { defaultValue: "Unknown error" });
-          setSettingsLoadError(message);
-          if (isAuthRequiredError(dataSourceResult.reason)) {
-            toast.error(message);
-          } else {
-            toast.error(t("settings.loadDataSourceSettingsFailed", { message }));
-          }
+          toast.error(t("settings.loadLlmSettingsFailed", { message }));
         }
       })
       .finally(() => {
@@ -268,51 +241,6 @@ export function Settings() {
     }
   };
 
-  const submitDataSources = async (event: FormEvent) => {
-    event.preventDefault();
-    setDataSaving(true);
-    try {
-      const desktop = window.vibeDesktop;
-      const updated = await api.updateDataSourceSettings({
-        tushare_token: isDesktop ? undefined : tushareToken.trim() || undefined,
-        clear_tushare_token: isDesktop ? false : clearTushareToken,
-        gildata_features: features,
-        gildata_token: isDesktop ? undefined : gildataToken.trim() || undefined,
-        clear_gildata_token: isDesktop ? false : clearGildataToken,
-      });
-      if (desktop && (tushareToken.trim() || clearTushareToken)) {
-        await desktop.setCredential(
-          "TUSHARE_TOKEN",
-          clearTushareToken ? null : tushareToken.trim(),
-        );
-      }
-      if (desktop && (gildataToken.trim() || clearGildataToken)) {
-        await desktop.setCredential(
-          "GILDATA_TOKEN",
-          clearGildataToken ? null : gildataToken.trim(),
-        );
-      }
-      setDataSettings(updated);
-      setTushareToken("");
-      setClearTushareToken(false);
-      setGildataToken("");
-      setClearGildataToken(false);
-      toast.success(t("settings.dataSourceSettingsSaved"));
-      if (desktop && (tushareToken.trim() || clearTushareToken || gildataToken.trim() || clearGildataToken)) {
-        toast.info(t("settings.desktopCredentialRestarting"));
-        await desktop.restartBackend();
-      }
-    } catch (error) {
-      toast.error(t("settings.saveDataSourceSettingsFailed", {
-        message: error instanceof Error
-          ? error.message
-          : t("settings.unknownError", { defaultValue: "Unknown error" }),
-      }));
-    } finally {
-      setDataSaving(false);
-    }
-  };
-
   const localApiAccessSection = (
     <form onSubmit={submitLocalApiKey} className="rounded-lg border bg-card p-5 shadow-sm">
       <div className="mb-4 space-y-1">
@@ -346,17 +274,7 @@ export function Settings() {
     </form>
   );
 
-  const partnerSection = (
-    <section className="rounded-lg border bg-card p-5">
-      <h2 className="text-lg font-semibold">{t("gildata.partner")}</h2>
-      <div className="mt-2 flex flex-wrap gap-4 text-sm text-primary underline">
-        <a href="https://www.gildata.com/products/datamap" target="_blank" rel="noreferrer">{t("gildata.website")}</a>
-        {dataSettings && <a href="#gildata-settings">{t("gildata.features")}</a>}
-      </div>
-    </section>
-  );
-
-  if (loading || !form || !settings || !dataSettings) {
+  if (loading || !form || !settings) {
     return (
       <div className="mx-auto max-w-5xl space-y-6 p-6">
         <div className="space-y-2">
@@ -365,7 +283,6 @@ export function Settings() {
         </div>
         <SoftwareUpdateSettings />
         {!isDesktop && localApiAccessSection}
-        {partnerSection}
         <div className="flex min-h-32 items-center justify-center rounded-lg border bg-card p-5 text-sm text-muted-foreground">
           {settingsLoadError ? (
             <div className="text-center">
@@ -394,12 +311,6 @@ export function Settings() {
         ? t("settings.providerUsesManagedAuth", { command: selectedProvider.login_command })
         : t("settings.noApiKeyRequired");
   const apiKeyDisabled = !selectedProvider?.api_key_required || clearApiKey;
-  const tushareStatus = dataSettings.tushare_token_configured
-    ? t("settings.configured")
-    : t("settings.keepCurrentToken");
-  const gildataStatus = dataSettings.gildata_token_configured
-    ? t("settings.configured")
-    : t("settings.keepCurrentToken");
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6">
@@ -410,8 +321,6 @@ export function Settings() {
 
       <SoftwareUpdateSettings />
       {!isDesktop && localApiAccessSection}
-
-      {partnerSection}
 
       {isExperimentalTabsEnabled() && <ChannelSettings />}
 
@@ -644,134 +553,6 @@ export function Settings() {
       <CustomProviderManager onActivated={() => {
         void api.getLLMSettings().then((value) => { setSettings(value); setForm(toForm(value)); });
       }} />
-
-      <form onSubmit={submitDataSources} className="rounded-lg border bg-card p-5 shadow-sm">
-        <div className="mb-5 space-y-1">
-          <div className="flex items-center gap-2">
-            <Database className="h-4 w-4 text-primary" />
-            <h2 className="text-base font-semibold">{t("settings.dataSourceSettings")}</h2>
-          </div>
-          <p className="text-sm text-muted-foreground">{t("settings.dataSourceSettingsDesc")}</p>
-        </div>
-
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(280px,0.9fr)]">
-          <div className="grid gap-4">
-            <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.tushareToken")}</span>
-              <div className="relative">
-                <KeyRound className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                <input
-                  type="password"
-                  value={tushareToken}
-                  onChange={(event) => setTushareToken(event.target.value)}
-                  className={`${fieldClass} ps-9`}
-                  placeholder={tushareStatus}
-                  autoComplete="current-password"
-                  disabled={clearTushareToken}
-                />
-              </div>
-              <div className="flex items-start justify-between gap-3">
-                <span className={hintClass}>
-                  {t("settings.tushareTokenDesc", {
-                    defaultValue: "Used for China A-share, futures, fund, and macro data. If unset, the project falls back to AKShare where available.",
-                  })}
-                </span>
-                <label className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    checked={clearTushareToken}
-                    onChange={(event) => {
-                      setClearTushareToken(event.target.checked);
-                      if (event.target.checked) setTushareToken("");
-                    }}
-                    className="h-3.5 w-3.5 accent-primary"
-                  />
-                  {t("settings.clearTushareToken")}
-                </label>
-              </div>
-            </label>
-
-            <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.gildataToken")}</span>
-              <div className="relative">
-                <KeyRound className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                <input
-                  type="password"
-                  value={gildataToken}
-                  onChange={(event) => setGildataToken(event.target.value)}
-                  className={`${fieldClass} ps-9`}
-                  placeholder={gildataStatus}
-                  autoComplete="current-password"
-                  disabled={clearGildataToken}
-                />
-              </div>
-              <div className="flex items-start justify-between gap-3">
-                <span className={hintClass}>
-                  {t("settings.gildataTokenDesc", {
-                    defaultValue: "Optional Gildata data credentials.",
-                  })}
-                </span>
-                <label className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    checked={clearGildataToken}
-                    onChange={(event) => {
-                      setClearGildataToken(event.target.checked);
-                      if (event.target.checked) setGildataToken("");
-                    }}
-                    className="h-3.5 w-3.5 accent-primary"
-                  />
-                  {t("settings.clearGildataToken")}
-                </label>
-              </div>
-            </label>
-
-            <fieldset id="gildata-settings" disabled={dataSaving} className="grid gap-2 rounded-md border p-3">
-              <legend className="px-1 text-sm font-medium">{t("gildata.features")}</legend>
-              <p className="text-sm text-muted-foreground">{t("gildata.optInHelp")}</p>
-              {gildataFeatures.map(feature => <label key={feature} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={features.includes(feature)}
-                  onChange={event => setFeatures(event.target.checked
-                    ? [...features, feature] : features.filter(item => item !== feature))} />
-                {t(`gildata.${feature}`)}
-              </label>)}
-            </fieldset>
-            <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">{t("settings.saved")}: </span>
-              <span className="break-all font-mono">{dataSettings.env_path}</span>
-            </div>
-
-            <button
-              type="submit"
-              disabled={dataSaving}
-              className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              {dataSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              {dataSaving ? t("settings.saving") : t("settings.saveDataSourceSettings")}
-            </button>
-          </div>
-
-          <div className="rounded-md border bg-muted/20 p-4">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <span className="text-sm font-medium">{t("settings.baostock")}</span>
-              <span className={`rounded-full px-2 py-0.5 text-xs ${dataSettings.baostock_supported ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>
-                {dataSettings.baostock_supported ? t("settings.loaderAvailable") : t("settings.noProjectLoader")}
-              </span>
-            </div>
-            <div className="space-y-2 text-sm text-muted-foreground">
-              <p>{dataSettings.baostock_message}</p>
-              <p>
-                {dataSettings.baostock_installed
-                  ? t("settings.pythonPackageInstalled")
-                  : t("settings.pythonPackageNotInstalled")}
-              </p>
-            </div>
-          </div>
-        </div>
-      </form>
-
-      <SourcePrioritySettings />
-      <HistoryStorageSettings />
     </div>
   );
 }

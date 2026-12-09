@@ -9,10 +9,7 @@ import {
   channelState,
   createResearchLabJob,
   customProviders,
-  dataSourceSettingsState,
   getResearchLabCatalog,
-  historyJobs,
-  historyStorageState,
   labJobs,
   liveRuntimeState,
   clearProviderApiKey,
@@ -22,7 +19,6 @@ import {
   setProviderApiKey,
   pixelOfficeState,
   researchArtifacts,
-  scanJobs,
   scheduledRuns,
 } from "../services/state.ts";
 import { confirmOrderProposal } from "../services/orderProposals.ts";
@@ -30,7 +26,6 @@ import { asyncHandler } from "../utils/http.ts";
 import {
   persistChannelSettings,
   persistCustomProviders,
-  persistDataSourceSettings,
   persistLlmSettings,
   persistProviderKeys,
 } from "../services/settingsPersistence.ts";
@@ -375,123 +370,13 @@ export function createWorkspaceRouter(): Router {
     });
   });
 
-  // --- History Storage & Data Gateway ---
+  // No history-job runner, data scanner, or history-storage service exists in
+  // this build: every /data/* route used to return hardcoded state or
+  // fabricate a "completed" job, so the whole surface is absent (404) rather
+  // than dishonest. The same applies to /settings/data-sources — no
+  // Gildata/Tushare/Baostock adapter exists to configure.
 
-  router.get("/data/scans", (_req, res) => res.json(scanJobs));
-
-  router.post("/data/scans", (req, res) => {
-    const codes = Array.isArray(req.body?.codes) ? req.body.codes : ["AAPL"];
-    const job = {
-      id: `scan_${crypto.randomBytes(4).toString("hex")}`,
-      state: "completed",
-      total: codes.length,
-      completed: codes.length,
-      failed: 0,
-      remaining: 0,
-      retries: 0,
-      last_error: null,
-    };
-    scanJobs.unshift(job);
-    res.json(job);
-  });
-
-  router.post("/data/scans/:id/cancel", (req, res) => {
-    const job = scanJobs.find((j) => j.id === req.params.id);
-    if (job) job.state = "cancelled";
-    res.json(job ?? { id: req.params.id, state: "cancelled" });
-  });
-
-  router.get("/data/capabilities", (_req, res) => {
-    res.json({
-      history_datasets: {
-        markets: ["us_equity", "crypto", "hk_equity", "a_share"],
-        intervals: ["1d", "1h", "15m"],
-        sources: [
-          {
-            source: "yahoo",
-            markets: ["us_equity", "hk_equity", "a_share", "crypto"],
-            intervals: ["1d", "1h"],
-            requires_auth: false,
-          },
-          {
-            source: "binance",
-            markets: ["crypto"],
-            intervals: ["1d", "1h", "15m"],
-            requires_auth: false,
-          },
-        ],
-      },
-    });
-  });
-
-  router.get("/data/history/storage", (_req, res) => res.json(historyStorageState));
-
-  router.put("/data/history/storage", (req, res) => {
-    if (req.body?.quota_bytes) historyStorageState.quota_bytes = Number(req.body.quota_bytes);
-    if (req.body?.retention_days) {
-      historyStorageState.retention_days = Number(req.body.retention_days);
-    }
-    res.json(historyStorageState);
-  });
-
-  router.get("/data/history/jobs", (_req, res) => res.json(historyJobs));
-
-  router.get("/data/history/jobs/:id", (req, res) => {
-    const job = historyJobs.find((j) => j.id === req.params.id);
-    if (!job) return res.status(404).json({ detail: "History job not found" });
-    res.json(job);
-  });
-
-  router.post("/data/history/plan", (req, res) => {
-    const codes = Array.isArray(req.body?.codes) ? req.body.codes : [];
-    res.json({
-      routes: Object.fromEntries(
-        codes.map((c: string) => [c, { market: "us_equity", candidates: ["yahoo"] }]),
-      ),
-      chunks: Math.max(1, codes.length),
-      estimated_max_rows: codes.length * 252,
-      estimated_uncompressed_bytes: codes.length * 252 * 128,
-      storage: historyStorageState,
-    });
-  });
-
-  router.post("/data/history/jobs", (req, res) => {
-    const job = {
-      id: `hist_${crypto.randomBytes(4).toString("hex")}`,
-      state: "completed",
-      pinned: 0,
-      error: null,
-      sources: ["yahoo"],
-      rows: (req.body?.codes?.length ?? 1) * 252,
-      completed_chunks: req.body?.codes?.length ?? 1,
-      total_chunks: req.body?.codes?.length ?? 1,
-      spec: req.body,
-    };
-    historyJobs.unshift(job);
-    res.json(job);
-  });
-
-  router.post("/data/history/jobs/:id/:action", (req, res) => {
-    const job = historyJobs.find((j) => j.id === req.params.id);
-    if (job) job.state = req.params.action === "cancel" ? "cancelled" : "completed";
-    res.json(job ?? {});
-  });
-
-  router.put("/data/history/jobs/:id/pin", (req, res) => {
-    const job = historyJobs.find((j) => j.id === req.params.id);
-    if (job) job.pinned = req.query.pinned === "true" ? 1 : 0;
-    res.json(job ?? {});
-  });
-
-  router.delete("/data/history/jobs/:id", (req, res) => {
-    const idx = historyJobs.findIndex((j) => j.id === req.params.id);
-    if (idx >= 0) historyJobs.splice(idx, 1);
-    res.json({ status: "ok" });
-  });
-
-  router.post("/data/history/prune", (_req, res) => res.json(historyStorageState));
-
-  // --- Settings: LLM, Data Sources, Channels ---
+  // --- Settings: LLM, Channels ---
 
   router.get("/settings/llm", (_req, res) => {
     res.json(getLlmSettingsSnapshot());
@@ -745,20 +630,6 @@ export function createWorkspaceRouter(): Router {
       model: llmSettingsState.model_name,
       base_url: llmSettingsState.base_url,
     });
-  });
-
-  router.get("/settings/data-sources", (_req, res) => res.json(dataSourceSettingsState));
-
-  router.put("/settings/data-sources", (req, res) => {
-    if (req.body?.gildata_features !== undefined) {
-      const features = req.body.gildata_features;
-      if (!Array.isArray(features) || !features.every((f: unknown) => typeof f === "string")) {
-        return res.status(400).json({ detail: "invalid gildata_features" });
-      }
-      dataSourceSettingsState.gildata_features = features;
-    }
-    persistDataSourceSettings();
-    res.json(dataSourceSettingsState);
   });
 
   // No channel delivery adapter exists in this build: there is nothing to
