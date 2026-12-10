@@ -340,6 +340,7 @@ class LiveHub:
         quote_sink: Callable[[dict[str, Any]], None] | None = None,
         connections: ConnectionManager | None = None,
         wall_clock: Callable[[], datetime] | None = None,
+        on_gauge: Callable[[str, float], None] | None = None,
     ) -> None:
         self._config = config
         self._router = router
@@ -347,6 +348,7 @@ class LiveHub:
         self._runtimes = dict(runtimes)
         self._clock = clock
         self._event = on_event or (lambda _name: None)
+        self._on_gauge = on_gauge
         self._quote_sink = quote_sink or (lambda _payload: None)
         self._clients: dict[str, _Client] = {}
         self._active: str | None = None
@@ -1146,7 +1148,27 @@ class LiveHub:
         illiquid/silent by nature; switching cannot manufacture ticks."""
         return any(key in self._last_real_tick for key in keys)
 
+    def _emit_gauges(self) -> None:
+        if self._on_gauge is None:
+            return
+        now = self._clock()
+        freshest = max(self._last_tick.values(), default=None)
+        self._on_gauge(
+            "live_tick_age_seconds",
+            float(now - freshest) if freshest is not None else float(self._config.stale_after_seconds),
+        )
+        self._on_gauge(
+            "live_halted_seconds",
+            float(now - self._halted_since) if self._halted_since is not None else 0.0,
+        )
+        for name, runtime in self._runtimes.items():
+            self._on_gauge(
+                f"live_consecutive_failures_{name}",
+                float(runtime.health.state("live").consecutive_failures),
+            )
+
     def _monitor_cycle(self) -> None:
+        self._emit_gauges()
         wanted = self._wanted()
         keys = set(wanted.quotes) | set(wanted.depths) | set(wanted.greeks)
         if not keys:

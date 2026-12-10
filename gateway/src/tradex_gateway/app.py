@@ -269,6 +269,7 @@ def _wire(app: FastAPI) -> None:
         directory,
         runtimes,
         on_event=app.state.metrics.inc,
+        on_gauge=app.state.metrics.set,
         quote_sink=record_stream_quote,
     )
     app.state.directory = directory

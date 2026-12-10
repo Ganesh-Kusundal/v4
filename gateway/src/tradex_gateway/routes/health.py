@@ -23,6 +23,14 @@ async def health(request: Request) -> dict[str, Any]:
     ready = any(
         runtime.available for runtime in runtimes_now.values() if not runtime.exclusive
     )
+    # Readiness is a feed question on top of boot state (T38/G10): a
+    # sustained halt with subscribers waiting is not ready even though
+    # broker sessions booted. Idle boot (no instruments) stays ready.
+    hub = getattr(request.app.state, "hub", None)
+    if hub is not None:
+        feed_status = hub.status()
+        if feed_status["state"] == "halted" and feed_status["instruments"] > 0:
+            ready = False
     summary = {"status": "ok" if ready else "degraded", "ready": ready}
     # Liveness stays open for monitors; broker errors and feed detail need the key.
     try:
