@@ -11,13 +11,13 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time as _time_of_day
 from typing import Any, cast
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
-from tradex_domain.market_calendar import to_ist_naive
+from tradex_domain.market_calendar import IST, NSETradingCalendar, to_ist_naive
 from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
 
 from tradex_gateway.brokers import BrokerRuntime
@@ -339,6 +339,7 @@ class LiveHub:
         on_event: Callable[[str], None] | None = None,
         quote_sink: Callable[[dict[str, Any]], None] | None = None,
         connections: ConnectionManager | None = None,
+        wall_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._config = config
         self._router = router
@@ -351,6 +352,13 @@ class LiveHub:
         self._active: str | None = None
         self._feed: _BrokerFeed | None = None
         self._last_tick: dict[str, float] = {}
+        # Real ticks only (never set by switch baseline resets): the
+        # freshness-eligibility signal distinguishing "feed died" from
+        # "instrument is simply quiet" (T37).
+        self._last_real_tick: dict[str, float] = {}
+        self._wall_clock = wall_clock or (lambda: datetime.now(IST))
+        self._nse_calendar = NSETradingCalendar()
+        self._stale_suppressed_logged = False
         self._last_depth: dict[str, CachedDepth] = {}
         self._aggregators: dict[tuple[str, str], BarAggregator] = {}
         self._bar_lock = threading.RLock()
@@ -498,6 +506,7 @@ class LiveHub:
             if broker_name != self._active:
                 return
             self._last_tick[instrument_id] = self._clock()
+            self._last_real_tick[instrument_id] = self._clock()
             if quote.depth is not None:
                 self._last_depth[instrument_id] = CachedDepth(
                     depth=quote.depth,
@@ -555,6 +564,7 @@ class LiveHub:
             if broker_name != self._active:
                 return
             self._last_tick[instrument_id] = self._clock()
+            self._last_real_tick[instrument_id] = self._clock()
             self._last_depth[instrument_id] = CachedDepth(
                 depth=depth,
                 broker=broker_name,
@@ -1036,6 +1046,23 @@ class LiveHub:
             if now - self._last_tick.get(key, 0.0) > self._config.stale_after_seconds
         )
 
+    def _instrument_market_open(self, instrument: Instrument) -> bool:
+        now = self._wall_clock()
+        exchange = str(instrument.instrument_id.exchange).upper()
+        if exchange == "MCX":
+            return now.weekday() < 5 and _time_of_day(9, 0) <= now.time() <= _time_of_day(23, 30)
+        return self._nse_calendar.is_market_open(now)
+
+    def _any_wanted_market_open(self, wanted: _Wanted) -> bool:
+        instruments = {**wanted.quotes, **wanted.depths, **wanted.greeks}
+        return any(self._instrument_market_open(inst) for inst in instruments.values())
+
+    def _switch_eligible(self, keys: set[str]) -> bool:
+        """All-stale is only a broker-death signal if the feed was ever
+        proven alive on these instruments. Never-ticked instruments are
+        illiquid/silent by nature; switching cannot manufacture ticks."""
+        return any(key in self._last_real_tick for key in keys)
+
     def _monitor_cycle(self) -> None:
         wanted = self._wanted()
         keys = set(wanted.quotes) | set(wanted.depths) | set(wanted.greeks)
@@ -1060,6 +1087,7 @@ class LiveHub:
                 # forever and cooldowns pinned at max).
                 self._switch_level = 0
                 self._stale_episode_recorded = False
+                self._stale_suppressed_logged = False
                 if self._active is not None:
                     self._runtimes[self._active].health.record_success("live")
                     self._set_feed_state(FeedState.READY, self._active, "ticks_resumed")
@@ -1069,6 +1097,15 @@ class LiveHub:
         if stale_broker is None:
             self._next_switch_at = now + self._switch_delay()
             self._supervisor_rebalance()
+            return
+        if not self._any_wanted_market_open(wanted) or not self._switch_eligible(keys):
+            # Silence is expected (market closed) or uninformative (nothing
+            # ever ticked): stay on the current broker, record nothing.
+            if not self._stale_suppressed_logged:
+                self._stale_suppressed_logged = True
+                self._log_transition(
+                    "degraded", stale_broker, "stale_suppressed_not_eligible", len(stale)
+                )
             return
         if not self._stale_episode_recorded:
             # Once per all-stale episode: re-recording every backoff cycle

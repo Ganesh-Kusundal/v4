@@ -89,7 +89,7 @@ class GatewayConfig:
     rest_burst: int = 40
     rest_per_minute: int = 600
     max_subscriptions: int = 1000
-    stale_after_seconds: float = 15.0
+    stale_after_seconds: float = 30.0
     halt_after_seconds: float = 60.0
     # C12 timing budget. These rows and the two above are one table: they are
     # reviewed together and validated against each other in ``validate``. Socket
@@ -133,7 +133,7 @@ class GatewayConfig:
             rest_burst=_as_int(source.get("GATEWAY_REST_BURST"), 40),
             rest_per_minute=_as_int(source.get("GATEWAY_REST_PER_MINUTE"), 600),
             max_subscriptions=_as_int(source.get("GATEWAY_MAX_SUBSCRIPTIONS"), 1000),
-            stale_after_seconds=_as_float(source.get("GATEWAY_STALE_AFTER_SECONDS"), 15.0),
+            stale_after_seconds=_as_float(source.get("GATEWAY_STALE_AFTER_SECONDS"), 30.0),
             halt_after_seconds=_as_float(source.get("GATEWAY_HALT_AFTER_SECONDS"), 60.0),
             switch_delays_seconds=_as_float_ladder(
                 source.get("GATEWAY_SWITCH_DELAYS_SECONDS"), (10.0, 20.0, 40.0, 60.0)
