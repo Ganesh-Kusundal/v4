@@ -64,6 +64,7 @@ def _make_harness(make_backend):
         def __init__(self, index: int) -> None:
             self.index = index
             self.sent: list[Any] = []
+            self.closed = False
 
         def send(self, data: Any) -> None:
             self.sent.append(data)
@@ -77,7 +78,7 @@ def _make_harness(make_backend):
             raise ConnectionError("socket closed by test")
 
         def close(self) -> None:
-            pass
+            self.closed = True
 
     def factory(url: str) -> FakeWS:
         ws = FakeWS(index=len(opened))
@@ -363,3 +364,22 @@ class TestReconnectHealHarness:
             drop.set()
             time.sleep(0.1)  # give any stray reconnect worker a chance
             assert len(opened) == 1, f"{name}: closed backend reopened a socket"
+
+
+def test_dead_socket_is_closed_before_reconnect_opens():
+    """Close-before-open (T36/G7): the dead socket must be closed so the
+    provider frees its slot before the replacement connects — otherwise
+    half-dead sockets count against Dhan's 5-per-account limit until the
+    40s pong deadline and the provider drops the oldest (805)."""
+    for name, builder in BACKENDS.items():
+        backend, opened, drop = _make_harness(builder)
+        try:
+            _subscribe_all(backend)
+            drop.set()
+            deadline = time.monotonic() + 5
+            while len(opened) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(opened) >= 2, f"{name}: reconnect did not open a fresh socket"
+            assert opened[0].closed, f"{name}: dead socket was not closed before reopen"
+        finally:
+            backend.close()

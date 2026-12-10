@@ -160,6 +160,7 @@ class DhanOrderStreamBackend(AutoReconnectMixin):
                     if current:
                         self._ws = None
                 if not closing and current:
+                    self._close_dead_socket(ws)
                     log.warning("dhan_order_ws_recv_failed", exc_info=True)
                     self._schedule_reconnect()
                 return
@@ -379,6 +380,7 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
                     if current:
                         self._ws = None
                 if not closing and current:
+                    self._close_dead_socket(ws)
                     log.warning("dhan_market_ws_recv_failed", exc_info=True)
                     self._schedule_reconnect()
                 return
@@ -660,6 +662,7 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
                     if current:
                         self._ws = None
                 if not closing and current:
+                    self._close_dead_socket(ws)
                     log.warning("dhan_depth_ws_recv_failed", exc_info=True)
                     self._schedule_reconnect()
                 return

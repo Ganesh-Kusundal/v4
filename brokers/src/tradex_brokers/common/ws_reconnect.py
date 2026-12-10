@@ -275,6 +275,20 @@ class AutoReconnectMixin:
         self._last_success_at = time.monotonic()
         self._on_reconnect: Callable[[], None] | None = None
 
+    def _close_dead_socket(self, ws: Any) -> None:
+        """Close a dead socket so the provider frees its slot at once.
+
+        Discarding the reference without closing leaves a half-open
+        connection counting against per-account limits (Dhan: 5, code 805
+        drops the oldest) until the server's pong deadline expires.
+        """
+        close = getattr(ws, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - socket already dead
+                pass
+
     def _schedule_reconnect(self) -> None:
         """Start (or queue) the next reconnection attempt after a socket drop."""
         with self._state_lock:

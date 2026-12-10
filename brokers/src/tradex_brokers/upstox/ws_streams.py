@@ -169,6 +169,7 @@ class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
                     if current:
                         self._ws = None
                 if not closing and current:
+                    self._close_dead_socket(ws)
                     log.warning("upstox_portfolio_ws_recv_failed", exc_info=True)
                     self._schedule_reconnect()
                 return
@@ -511,6 +512,7 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
                     if current:
                         self._ws = None
                 if not closing and current:
+                    self._close_dead_socket(ws)
                     log.warning("upstox_market_ws_recv_failed", exc_info=True)
                     self._schedule_reconnect()
                 return
