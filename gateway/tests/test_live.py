@@ -23,6 +23,7 @@ from tradex_gateway.history import to_epoch_ms
 from tradex_gateway.live import LiveHub
 from tradex_gateway.market import CachedDepth
 from tradex_gateway.router import MarketDataRouter
+from tradex_domain.market_calendar import IST
 from tradex_gateway.snapshots import QuoteSnapshots
 
 
@@ -183,6 +184,7 @@ def test_monitor_reports_partial_staleness_without_switching(monkeypatch):
             InstrumentDirectory(runtimes),
             runtimes,
             clock=clock,
+            wall_clock=lambda: datetime(2026, 12, 10, 11, 0, tzinfo=IST),
         )
         monkeypatch.setattr(hub, "_ensure_monitor", lambda: None)
         loop = asyncio.get_running_loop()
@@ -244,6 +246,7 @@ def test_monitor_switches_only_when_every_instrument_is_stale(monkeypatch):
             InstrumentDirectory(runtimes),
             runtimes,
             clock=clock,
+            wall_clock=lambda: datetime(2026, 12, 10, 11, 0, tzinfo=IST),
         )
         monkeypatch.setattr(hub, "_ensure_monitor", lambda: None)
         loop = asyncio.get_running_loop()
@@ -353,6 +356,7 @@ def test_latest_depth_carries_receipt_time_and_keeps_exchange_ts(monkeypatch):
             InstrumentDirectory(runtimes),
             runtimes,
             clock=clock,
+            wall_clock=lambda: datetime(2026, 12, 10, 11, 0, tzinfo=IST),
         )
         monkeypatch.setattr(hub, "_ensure_monitor", lambda: None)
         loop = asyncio.get_running_loop()
