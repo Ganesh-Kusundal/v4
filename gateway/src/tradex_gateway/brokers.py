@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
@@ -258,12 +259,20 @@ def build_runtimes(
     never builds a broker directly.
     """
     factory = session_factory or _boot_session
-    runtimes: dict[str, BrokerRuntime] = {}
-    for name in config.brokers:
+
+    def _boot_one(name: str) -> BrokerRuntime:
         try:
             session = factory(name)
-            runtimes[name] = BrokerRuntime(name, session.broker, session=session)
+            return BrokerRuntime(name, session.broker, session=session)
         except Exception as exc:  # noqa: BLE001 - one broker outage must not stop the gateway
             # Error class only: message text must not reach the brokers surface.
-            runtimes[name] = BrokerRuntime(name, None, error=type(exc).__name__)
-    return runtimes
+            return BrokerRuntime(name, None, error=type(exc).__name__)
+
+    # Sessions boot independent brokers (token mint + master load per
+    # broker); sequential boots made cold start ~2min. Results are
+    # collected in config order regardless of completion order.
+    if len(config.brokers) <= 1:
+        return {name: _boot_one(name) for name in config.brokers}
+    with ThreadPoolExecutor(max_workers=min(4, len(config.brokers))) as pool:
+        futures = {name: pool.submit(_boot_one, name) for name in config.brokers}
+        return {name: futures[name].result() for name in config.brokers}
