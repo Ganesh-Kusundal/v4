@@ -43,9 +43,12 @@ export function createWorkspaceRouter(): Router {
   router.get(
     "/api/health",
     asyncHandler(async (_req, res) => {
+      // Probe budgets sized for loaded services (core health measured at
+      // ~9.5s under load): 1.5s budgets reported healthy-but-slow
+      // dependencies as down. Parallel probes bound wall time by the max.
       const [gateway, core] = await Promise.all([
-        gatewayHealth(1500),
-        coreHealthReady(1500),
+        gatewayHealth(5000),
+        coreHealthReady(10000),
       ]);
       res.json({
         status: gateway.ready && !entityPersistence.isDegraded() ? "ok" : "degraded",
