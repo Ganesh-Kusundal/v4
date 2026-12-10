@@ -378,6 +378,8 @@ class LiveHub:
         self._last_active: str | None = None
         self._connections = connections or ConnectionManager(brokers=self._runtimes.keys())
         self._stale_episode_recorded = False
+        self._healthy_since: dict[str, float] = {}
+        self._probe_at: dict[str, float] = {}
 
     # -- client lifecycle -------------------------------------------------
     def add_client(
@@ -760,7 +762,14 @@ class LiveHub:
         elif feed.has_depths():
             feed.sync_depth({}, 0)
 
+    def _dwell_ok(self, runtime: BrokerRuntime) -> bool:
+        if runtime.name == self._active:
+            return True
+        since = self._healthy_since.get(runtime.name)
+        return since is not None and self._clock() - since >= self._config.failback_dwell_seconds
+
     def _choose_broker(self, depth_levels: int) -> tuple[str, int] | None:
+        candidates: list[tuple[BrokerRuntime, int]] = []
         for runtime in self._router.order("live"):
             health = runtime.health
             if not health.available("live"):
@@ -770,8 +779,80 @@ class LiveHub:
             if depth_levels > 5 and declared < min(depth_levels, 6):
                 continue
             effective = min(depth_levels, declared) if depth_levels > 5 else 5
-            return runtime.name, effective
-        return None
+            candidates.append((runtime, effective))
+        if not candidates:
+            return None
+        # Dwell first: a cooled-down primary whose health is unproven does
+        # not win back the feed on cooldown expiry alone (T37/G12).
+        for runtime, effective in candidates:
+            if self._dwell_ok(runtime):
+                return runtime.name, effective
+        # Stick with the live broker while no candidate is dwell-proven.
+        for runtime, effective in candidates:
+            if runtime.name == self._active:
+                return runtime.name, effective
+        runtime, effective = candidates[0]
+        return runtime.name, effective
+
+    def _probe_broker(self, broker_name: str, instrument: Instrument) -> bool:
+        """Half-open probe: one real subscription + first-tick wait on the
+        candidate broker's connector worker. Success stamps healthy_since;
+        the dwell window in _choose_broker gates actual readmission."""
+        runtime = self._runtimes.get(broker_name)
+        if runtime is None or runtime.broker is None:
+            return False
+        self._probe_at[broker_name] = self._clock()
+
+        def _probe() -> bool:
+            got = threading.Event()
+
+            def handler(_quote: Quote) -> None:
+                got.set()
+
+            sub = runtime.broker.subscribe_quotes([instrument], handler)
+            try:
+                return got.wait(timeout=3.0)
+            finally:
+                try:
+                    runtime.broker.unsubscribe_instruments([instrument])
+                except Exception:  # noqa: BLE001 - probe cleanup best effort
+                    pass
+                try:
+                    runtime.broker.unsubscribe(sub)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        try:
+            ok = self._workers.call(broker_name, "quotes", _probe).result(timeout=10)
+        except Exception:  # noqa: BLE001 - probe failure is data, not an error path
+            ok = False
+        if ok:
+            runtime.health.record_success("live")
+            self._healthy_since[broker_name] = self._clock()
+        return ok
+
+    def _maybe_failback(self, wanted: _Wanted) -> None:
+        if self._active is None:
+            return
+        order = self._router.order("live")
+        if not order:
+            return
+        primary = order[0]
+        if primary.name == self._active or primary.exclusive:
+            return
+        if not primary.health.available("live"):
+            return
+        if self._dwell_ok(primary):
+            self._switch_to(primary.name, reason="failback")
+            return
+        now = self._clock()
+        if now - self._probe_at.get(primary.name, 0.0) < max(
+            self._config.failback_dwell_seconds, 10.0
+        ):
+            return
+        instruments = {**wanted.quotes, **wanted.depths, **wanted.greeks}
+        if instruments:
+            self._probe_broker(primary.name, next(iter(instruments.values())))
 
     # -- anti-thrash / halt-grace helpers -----------------------------------
     # Switch backoff escalates per consecutive switch that produced no fresh
@@ -795,6 +876,7 @@ class LiveHub:
         steps = math.ceil(math.log2(cap / base)) if cap > base else 0
         cooldown = min(base * float(2**min(failures - 1, steps)), cap)
         runtime.health.record_failure("live", cooldown, message)
+        self._healthy_since.pop(broker_name, None)
 
     def _log_transition(self, state: str, broker: str | None, reason: str, stale_count: int = 0) -> None:
         halted_for = self._clock() - self._halted_since if self._halted_since is not None else 0.0
@@ -970,6 +1052,7 @@ class LiveHub:
             for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
                 self._last_tick[key] = now
         runtime.health.record_success("live")
+        self._healthy_since[broker_name] = self._clock()
         self._leave_no_feed()
         self._set_feed_state(FeedState.READY, broker_name, reason)
         if previous is not None and previous != broker_name:
@@ -1090,8 +1173,10 @@ class LiveHub:
                 self._stale_suppressed_logged = False
                 if self._active is not None:
                     self._runtimes[self._active].health.record_success("live")
+                    self._healthy_since[self._active] = self._clock()
                     self._set_feed_state(FeedState.READY, self._active, "ticks_resumed")
         if len(stale) != len(keys) or now < self._next_switch_at:
+            self._maybe_failback(wanted)
             return
         stale_broker = self._active
         if stale_broker is None:

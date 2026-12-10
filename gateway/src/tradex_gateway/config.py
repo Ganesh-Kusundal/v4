@@ -99,6 +99,7 @@ class GatewayConfig:
     switch_delays_seconds: tuple[float, ...] = (10.0, 20.0, 40.0, 60.0)
     breaker_base_cooldown_seconds: float = 15.0
     breaker_max_cooldown_seconds: float = 120.0
+    failback_dwell_seconds: float = 30.0
     broker_workers: int = 8
     request_timeout: float = 30.0
     quote_fallback_cap: int = 25
@@ -143,6 +144,9 @@ class GatewayConfig:
             ),
             breaker_max_cooldown_seconds=_as_positive_float(
                 source.get("GATEWAY_BREAKER_MAX_COOLDOWN_SECONDS"), 120.0
+            ),
+            failback_dwell_seconds=_as_float(
+                source.get("GATEWAY_FAILBACK_DWELL_SECONDS"), 30.0
             ),
             broker_workers=_as_int(source.get("GATEWAY_BROKER_WORKERS"), 8),
             request_timeout=_as_float(source.get("GATEWAY_REQUEST_TIMEOUT"), 30.0),
@@ -202,6 +206,8 @@ class GatewayConfig:
                 "GATEWAY_BREAKER_MAX_COOLDOWN_SECONDS must be >= "
                 "GATEWAY_BREAKER_BASE_COOLDOWN_SECONDS"
             )
+        if self.failback_dwell_seconds < 0:
+            raise ValueError("GATEWAY_FAILBACK_DWELL_SECONDS must be >= 0")
         if self.request_timeout <= 0:
             raise ValueError("GATEWAY_REQUEST_TIMEOUT must be > 0")
         if self.quote_fallback_cap <= 0:
