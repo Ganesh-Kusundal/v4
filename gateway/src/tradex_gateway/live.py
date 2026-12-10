@@ -22,6 +22,7 @@ from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
 
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.connection_manager import Connection, ConnectionManager
+from tradex_gateway.connector_workers import ConnectorWorkers
 from tradex_gateway.feed_supervisor import FeedSupervisor
 from tradex_gateway.config import GatewayConfig
 from tradex_gateway.directory import InstrumentDirectory
@@ -142,6 +143,12 @@ class _BrokerFeed:
             self.hub._note_socket_refused(self.name, kind)
         return conn
 
+    def _io(self, kind: str, fn: Callable[[], Any]) -> Any:
+        """Broker I/O runs on the (broker, kind) connector worker, never on
+        the caller's thread (T36/G2). The feed lock still serializes sync_*
+        per feed; the hub switch lock is never held across this wait."""
+        return self.hub._workers.call_sync(self.name, kind, fn)
+
     def supports_option_greeks(self) -> bool:
         return callable(getattr(self.broker, "subscribe_option_greeks", None))
 
@@ -157,8 +164,9 @@ class _BrokerFeed:
             # changed set means dropping the whole greeks subscription and
             # re-subscribing the new one.
             if self._greeks_sub is not None:
+                sub = self._greeks_sub
                 try:
-                    self.broker.unsubscribe(self._greeks_sub)
+                    self._io("greeks", lambda: self.broker.unsubscribe(sub))
                 except Exception:  # noqa: BLE001 - teardown is best effort
                     pass
                 self._greeks_sub = None
@@ -170,7 +178,9 @@ class _BrokerFeed:
             self._greeks_conn = self._acquire("greeks")
             if self._greeks_conn is None:
                 return
-            self._greeks_sub = sub_fn(list(instruments.values()), self._make_quote_cb(self._greeks_conn))
+            greeks_values = list(instruments.values())
+            greeks_cb = self._make_quote_cb(self._greeks_conn)
+            self._greeks_sub = self._io("greeks", lambda: sub_fn(greeks_values, greeks_cb))
             self._greeks = dict(instruments)
 
     def sync_quotes(self, instruments: Mapping[str, Instrument]) -> None:
@@ -184,14 +194,16 @@ class _BrokerFeed:
                         return
                     # New socket, new generation: the handler must carry it.
                     self._quote_cb = self._make_quote_cb(self._quote_conn)
-                    self._quote_sub = self.broker.subscribe_quotes(add, self._quote_cb)
+                    self._quote_sub = self._io(
+                        "quotes", lambda: self.broker.subscribe_quotes(add, self._quote_cb)
+                    )
                 else:
                     # Same socket, same generation: re-binding a fresh handler
                     # here would register a duplicate (backends key by
                     # ``id(handler)``), so the live callback is reused.
-                    self.broker.subscribe_quotes(add, self._quote_cb)
+                    self._io("quotes", lambda: self.broker.subscribe_quotes(add, self._quote_cb))
             if remove:
-                self.broker.unsubscribe_instruments(remove)
+                self._io("quotes", lambda: self.broker.unsubscribe_instruments(remove))
             self._quotes = dict(instruments)
 
     def has_depths(self) -> bool:
@@ -227,20 +239,22 @@ class _BrokerFeed:
         declared = int(getattr(self.runtime.capabilities, "depth_levels", 0) or 0)
         deep = getattr(self.broker, "subscribe_depth_30", None)
         if levels > 5 and declared >= 30 and callable(deep):
-            return deep(instruments, handler)
-        return self.broker.subscribe_depth(instruments, handler)
+            return self._io("depth", lambda: deep(instruments, handler))
+        return self._io("depth", lambda: self.broker.subscribe_depth(instruments, handler))
 
     def _stop_depth(self) -> None:
         self._depth_refused = None
         if self._depth_sub is not None:
+            sub = self._depth_sub
             try:
-                self.broker.unsubscribe(self._depth_sub)
+                self._io("depth", lambda: self.broker.unsubscribe(sub))
             except Exception:  # noqa: BLE001 - teardown is best effort
                 pass
             self._depth_sub = None
         if self._depths:
+            depths = list(self._depths.values())
             try:
-                self.broker.unsubscribe_instruments(list(self._depths.values()))
+                self._io("depth", lambda: self.broker.unsubscribe_instruments(depths))
             except Exception:  # noqa: BLE001 - teardown is best effort
                 pass
         self._depths = {}
@@ -257,13 +271,17 @@ class _BrokerFeed:
             )
             if instruments:
                 try:
-                    self.broker.unsubscribe_instruments(instruments)
+                    self._io("quotes", lambda: self.broker.unsubscribe_instruments(instruments))
                 except Exception:  # noqa: BLE001 - teardown is best effort
                     pass
-            for subscription in (self._quote_sub, self._depth_sub, self._greeks_sub):
+            for kind, subscription in (
+                ("quotes", self._quote_sub),
+                ("depth", self._depth_sub),
+                ("greeks", self._greeks_sub),
+            ):
                 if subscription is not None:
                     try:
-                        self.broker.unsubscribe(subscription)
+                        self._io(kind, lambda sub=subscription: self.broker.unsubscribe(sub))
                     except Exception:  # noqa: BLE001 - teardown is best effort
                         pass
             for conn in (self._quote_conn, self._depth_conn, self._greeks_conn):
@@ -342,6 +360,7 @@ class LiveHub:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._supervisor: FeedSupervisor | None = None
+        self._workers = ConnectorWorkers()
         self._next_switch_at = 0.0
         self._stale_snapshot: set[str] = set()
         self._switch_level = 0
@@ -901,58 +920,61 @@ class LiveHub:
                 wanted = self._wanted()
                 self._feed = None
                 self._active = None
+        # Broker I/O (stop + sync) runs outside _switch_lock on connector
+        # workers (T36/G2): the lock guards pointer swaps only. Switch
+        # serialization in production comes from the supervisor actor.
 
-            if old_feed is not None:
-                old_feed.stop()  # I/O outside the state lock
+        if old_feed is not None:
+            old_feed.stop()
 
-            runtime = self._runtimes.get(broker_name)
-            if runtime is None or runtime.broker is None:
+        runtime = self._runtimes.get(broker_name)
+        if runtime is None or runtime.broker is None:
+            self._enter_no_feed(reason)
+            return
+
+        feed = _BrokerFeed(runtime, self)
+        effective = min(
+            wanted.levels, int(getattr(runtime.capabilities, "depth_levels", 0) or 5)
+        )
+        try:
+            self._sync_feed(feed, wanted, effective)
+        except Exception as exc:  # noqa: BLE001 - try the other broker
+            self._record_live_failure(broker_name, type(exc).__name__)
+            feed.stop()
+            target = self._other_broker(broker_name, exclude=attempted)
+            if target is not None:
+                self._switch_to(target, reason=reason, attempted=attempted)
+            else:
                 self._enter_no_feed(reason)
-                return
+            return
 
-            feed = _BrokerFeed(runtime, self)
-            effective = min(
-                wanted.levels, int(getattr(runtime.capabilities, "depth_levels", 0) or 5)
-            )
-            try:
-                self._sync_feed(feed, wanted, effective)
-            except Exception as exc:  # noqa: BLE001 - try the other broker
-                self._record_live_failure(broker_name, type(exc).__name__)
-                feed.stop()
-                target = self._other_broker(broker_name, exclude=attempted)
-                if target is not None:
-                    self._switch_to(target, reason=reason, attempted=attempted)
-                else:
-                    self._enter_no_feed(reason)
-                return
-
-            with self._lock:
-                self._feed = feed
-                self._active = broker_name
-                self._last_active = broker_name
-                # Freshness baseline resets at switch: instruments are judged
-                # stale from the switch moment, not from the previous
-                # broker's last tick — otherwise the new feed is instantly
-                # "all stale" and the supervisor rotates straight back.
-                now = self._clock()
-                for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
-                    self._last_tick[key] = now
-            runtime.health.record_success("live")
-            self._leave_no_feed()
-            self._set_feed_state(FeedState.READY, broker_name, reason)
-            if previous is not None and previous != broker_name:
-                for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
-                    self._broadcast(
-                        {
-                            "op": "gap",
-                            "instrument": key,
-                            "from_ms": None,
-                            "to_ms": int(time.time() * 1000),
-                            "reason": reason,
-                            "broker": broker_name,
-                        }
-                    )
-            self._ensure_monitor()
+        with self._lock:
+            self._feed = feed
+            self._active = broker_name
+            self._last_active = broker_name
+            # Freshness baseline resets at switch: instruments are judged
+            # stale from the switch moment, not from the previous
+            # broker's last tick — otherwise the new feed is instantly
+            # "all stale" and the supervisor rotates straight back.
+            now = self._clock()
+            for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
+                self._last_tick[key] = now
+        runtime.health.record_success("live")
+        self._leave_no_feed()
+        self._set_feed_state(FeedState.READY, broker_name, reason)
+        if previous is not None and previous != broker_name:
+            for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
+                self._broadcast(
+                    {
+                        "op": "gap",
+                        "instrument": key,
+                        "from_ms": None,
+                        "to_ms": int(time.time() * 1000),
+                        "reason": reason,
+                        "broker": broker_name,
+                    }
+                )
+        self._ensure_monitor()
 
     def _stop_feed(self) -> None:
         with self._switch_lock:
@@ -966,8 +988,8 @@ class LiveHub:
                     self._feed_state = FeedState.INIT
                     self._halted_since = None
                     self._halt_broadcast = False
-            if feed is not None:
-                feed.stop()  # I/O outside the state lock
+        if feed is not None:
+            feed.stop()  # outside the switch lock, on connector workers
 
     # -- staleness monitor ------------------------------------------------
     @property
@@ -1076,6 +1098,7 @@ class LiveHub:
             for client in self._clients.values():
                 client.close_requested = True
             self._clients.clear()
+        self._workers.stop_all()
 
 
 def _bar_payload(frame: BarFrame) -> dict[str, Any]:
