@@ -11,19 +11,20 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from datetime import UTC, datetime, time as _time_of_day
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
-from tradex_domain.market_calendar import IST, NSETradingCalendar, to_ist_naive
+from tradex_domain.market_calendar import IST, to_ist_naive
 from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
 
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.connection_manager import Connection, ConnectionManager
 from tradex_gateway.connector_workers import ConnectorWorkers
 from tradex_gateway.feed_supervisor import FeedSupervisor
+from tradex_gateway.freshness import FreshnessTracker
 from tradex_gateway.config import GatewayConfig
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.market import CachedDepth, depth_payload, quote_payload
@@ -353,13 +354,12 @@ class LiveHub:
         self._clients: dict[str, _Client] = {}
         self._active: str | None = None
         self._feed: _BrokerFeed | None = None
-        self._last_tick: dict[str, float] = {}
-        # Real ticks only (never set by switch baseline resets): the
-        # freshness-eligibility signal distinguishing "feed died" from
-        # "instrument is simply quiet" (T37).
-        self._last_real_tick: dict[str, float] = {}
+        # Freshness state owned by FreshnessTracker (T37+): tick timestamps,
+        # staleness, eligibility and market-session gating in one component.
+        self._freshness = FreshnessTracker(
+            clock, stale_after_seconds=config.stale_after_seconds, wall_clock=wall_clock
+        )
         self._wall_clock = wall_clock or (lambda: datetime.now(IST))
-        self._nse_calendar = NSETradingCalendar()
         self._stale_suppressed_logged = False
         self._last_depth: dict[str, CachedDepth] = {}
         self._aggregators: dict[tuple[str, str], BarAggregator] = {}
@@ -509,8 +509,7 @@ class LiveHub:
         with self._lock:
             if broker_name != self._active:
                 return
-            self._last_tick[instrument_id] = self._clock()
-            self._last_real_tick[instrument_id] = self._clock()
+            self._freshness.record_tick(instrument_id)
             if quote.depth is not None:
                 self._last_depth[instrument_id] = CachedDepth(
                     depth=quote.depth,
@@ -567,8 +566,7 @@ class LiveHub:
         with self._lock:
             if broker_name != self._active:
                 return
-            self._last_tick[instrument_id] = self._clock()
-            self._last_real_tick[instrument_id] = self._clock()
+            self._freshness.record_tick(instrument_id)
             self._last_depth[instrument_id] = CachedDepth(
                 depth=depth,
                 broker=broker_name,
@@ -735,9 +733,7 @@ class LiveHub:
     def _prune_state(self, wanted: _Wanted) -> None:
         keys = set(wanted.quotes) | set(wanted.depths) | set(wanted.greeks)
         with self._lock:
-            for key in list(self._last_tick):
-                if key not in keys:
-                    self._last_tick.pop(key, None)
+            self._freshness.prune(keys)
             for key in list(self._last_depth):
                 if key not in keys:
                     self._last_depth.pop(key, None)
@@ -1050,9 +1046,9 @@ class LiveHub:
             # stale from the switch moment, not from the previous
             # broker's last tick — otherwise the new feed is instantly
             # "all stale" and the supervisor rotates straight back.
-            now = self._clock()
-            for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
-                self._last_tick[key] = now
+            self._freshness.reset_baseline(
+                {*wanted.quotes, *wanted.depths, *wanted.greeks}, self._clock()
+            )
         runtime.health.record_success("live")
         self._healthy_since[broker_name] = self._clock()
         self._leave_no_feed()
@@ -1087,6 +1083,10 @@ class LiveHub:
             feed.stop()  # outside the switch lock, on connector workers
 
     # -- staleness monitor ------------------------------------------------
+    @property
+    def _last_tick(self) -> dict[str, float]:
+        return self._freshness.last_tick
+
     @property
     def _supervisor_thread(self) -> threading.Thread | None:
         return self._supervisor.thread if self._supervisor is not None else None
@@ -1125,34 +1125,23 @@ class LiveHub:
         self._ensure_supervisor()
 
     def _stale_instruments(self, now: float, wanted: set[str]) -> list[str]:
-        return sorted(
-            key
-            for key in wanted
-            if now - self._last_tick.get(key, 0.0) > self._config.stale_after_seconds
-        )
+        return self._freshness.stale_instruments(now, wanted)
 
     def _instrument_market_open(self, instrument: Instrument) -> bool:
-        now = self._wall_clock()
-        exchange = str(instrument.instrument_id.exchange).upper()
-        if exchange == "MCX":
-            return now.weekday() < 5 and _time_of_day(9, 0) <= now.time() <= _time_of_day(23, 30)
-        return self._nse_calendar.is_market_open(now)
+        return self._freshness.instrument_market_open(instrument)
 
     def _any_wanted_market_open(self, wanted: _Wanted) -> bool:
         instruments = {**wanted.quotes, **wanted.depths, **wanted.greeks}
-        return any(self._instrument_market_open(inst) for inst in instruments.values())
+        return self._freshness.any_market_open(instruments.values())
 
     def _switch_eligible(self, keys: set[str]) -> bool:
-        """All-stale is only a broker-death signal if the feed was ever
-        proven alive on these instruments. Never-ticked instruments are
-        illiquid/silent by nature; switching cannot manufacture ticks."""
-        return any(key in self._last_real_tick for key in keys)
+        return self._freshness.switch_eligible(keys)
 
     def _emit_gauges(self) -> None:
         if self._on_gauge is None:
             return
         now = self._clock()
-        freshest = max(self._last_tick.values(), default=None)
+        freshest = self._freshness.freshest_tick()
         self._on_gauge(
             "live_tick_age_seconds",
             float(now - freshest) if freshest is not None else float(self._config.stale_after_seconds),
