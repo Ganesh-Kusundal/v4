@@ -82,7 +82,9 @@ class ChaosBroker:
         fail_rate: float = 0.0,
         seed: int = 0,
         depth_levels: int | None = None,
+        sockets_dead: bool = False,
     ) -> None:
+        self.sockets_dead = sockets_dead
         self.name = name
         self.registry = FakeRegistry()
         self.capabilities = BrokerCapabilities(
@@ -179,6 +181,8 @@ class ChaosBroker:
 
     # -- streams ----------------------------------------------------------
     def subscribe_quotes(self, instruments, handler):
+        if self.sockets_dead:
+            raise ConnectionError("socket killed (chaos-sockets)")
         with self._lock:
             self.subscribe_quotes_calls += 1
             self.quote_handlers.append(handler)
@@ -186,6 +190,8 @@ class ChaosBroker:
         return f"{self.name}-quotes-{self.subscribe_quotes_calls}"
 
     def subscribe_depth(self, instruments, handler):
+        if self.sockets_dead:
+            raise ConnectionError("socket killed (chaos-sockets)")
         with self._lock:
             self.subscribe_depth_calls += 1
             self.depth_handlers.append(handler)
@@ -233,11 +239,12 @@ def build_app(
     seed: int,
     rest_rate: float = 100_000.0,
     rest_burst: int = 100_000,
+    chaos_sockets: bool = False,
 ) -> tuple[Any, dict[str, ChaosBroker], list[Any]]:
     universe = build_universe()
     brokers = {
-        "dhan": ChaosBroker("dhan", universe, fail_rate=fail_rate, seed=seed),
-        "upstox": ChaosBroker("upstox", universe, fail_rate=fail_rate, seed=seed + 1),
+        "dhan": ChaosBroker("dhan", universe, fail_rate=fail_rate, seed=seed, sockets_dead=chaos_sockets),
+        "upstox": ChaosBroker("upstox", universe, fail_rate=fail_rate, seed=seed + 1, sockets_dead=chaos_sockets),
     }
     runtimes = {name: BrokerRuntime(name, broker) for name, broker in brokers.items()}
     config = gateway_config(
@@ -385,8 +392,11 @@ async def run_load(
     concurrency: int = 20,
     seed: int = 1337,
     fail_rate: float = 0.20,
+    chaos_sockets: bool = False,
 ) -> dict[str, Any]:
-    app, brokers, universe = build_app(fail_rate=fail_rate, seed=seed)
+    app, brokers, universe = build_app(
+        fail_rate=fail_rate, seed=seed, chaos_sockets=chaos_sockets
+    )
     rng = random.Random(seed)
     instruments = [str(item.instrument_id) for item in universe]
     underlyings = ["IDX:NIFTY", "NSE:RELIANCE"]
@@ -601,6 +611,7 @@ async def run_all(
     fail_rate: float,
     skip_hub: bool = False,
     skip_rate_limit: bool = False,
+    chaos_sockets: bool = False,
 ) -> dict[str, Any]:
     report: dict[str, Any] = {
         "load": await run_load(
@@ -608,12 +619,18 @@ async def run_all(
             concurrency=concurrency,
             seed=seed,
             fail_rate=fail_rate,
+            chaos_sockets=chaos_sockets,
         ),
         "degraded_startup": await run_degraded_startup(seed=seed),
     }
     if not skip_rate_limit:
         report["consumer_rate_limit"] = await run_consumer_rate_limit(seed=seed)
-    if not skip_hub:
+    if chaos_sockets:
+        # Socket-kill chaos targets REST isolation: the hub multiplexing
+        # section asserts live subscribe success, which dead sockets
+        # honestly cannot provide.
+        report["hub"] = {"skipped": "chaos_sockets"}
+    elif not skip_hub:
         report["hub"] = await run_hub_multiplexing(seed=seed)
     return report
 
@@ -626,6 +643,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fail-rate", type=float, default=0.20)
     parser.add_argument("--skip-hub", action="store_true")
     parser.add_argument("--skip-rate-limit", action="store_true")
+    parser.add_argument(
+        "--chaos-sockets",
+        action="store_true",
+        help="kill broker sockets: subscribe calls raise ConnectionError; REST load must stay served",
+    )
     args = parser.parse_args(argv)
     report = asyncio.run(
         run_all(
@@ -635,6 +657,7 @@ def main(argv: list[str] | None = None) -> int:
             fail_rate=args.fail_rate,
             skip_hub=args.skip_hub,
             skip_rate_limit=args.skip_rate_limit,
+            chaos_sockets=args.chaos_sockets,
         )
     )
     print(json.dumps(report, indent=2))
