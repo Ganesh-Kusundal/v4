@@ -272,9 +272,16 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
                 if inst not in self._subscribed_instruments:
                     self._subscribed_instruments.append(inst)
                     new_instruments.append(inst)
-        self._ensure_ws()
-        if new_instruments:
-            self._send_subscribe(new_instruments)
+        try:
+            self._ensure_ws()
+            if new_instruments:
+                self._send_subscribe(new_instruments)
+        except Exception:
+            # Registration must be atomic: a failed open/send otherwise
+            # leaks this handler in the registry forever (the caller never
+            # receives the subscription id, so it can never unsubscribe).
+            self.unsubscribe(subscription_id)
+            raise
         return subscription_id
 
     def unsubscribe(self, subscription: str) -> None:
@@ -559,9 +566,16 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
                 if inst not in self._subscribed_instruments:
                     self._subscribed_instruments.append(inst)
                     new_instruments.append(inst)
-        self._ensure_ws()
-        if new_instruments:
-            self._send_subscribe(new_instruments)
+        try:
+            self._ensure_ws()
+            if new_instruments:
+                self._send_subscribe(new_instruments)
+        except Exception:
+            # Registration must be atomic: a failed open/send otherwise
+            # leaks this handler in the registry forever (the caller never
+            # receives the subscription id, so it can never unsubscribe).
+            self.unsubscribe(subscription_id)
+            raise
         return subscription_id
 
     def unsubscribe(self, subscription: str) -> None:

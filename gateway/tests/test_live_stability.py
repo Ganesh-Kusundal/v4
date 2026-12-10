@@ -7,13 +7,18 @@ health books, so monitor cycles are stepped explicitly instead of sleeping.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import logging
 
+from tradex_domain.market_calendar import IST
 from gateway_support import FakeBroker, FakeClock, equity, gateway_config, make_quote
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.live import LiveHub
 from tradex_gateway.router import MarketDataRouter
+
+
+_OPEN_WALL = datetime(2026, 12, 10, 11, 0, tzinfo=IST)  # Thu 11:00 IST, NSE open
 
 
 def _hub(fake_dhan, fake_upstox, clock, events, **config_overrides):
@@ -24,7 +29,7 @@ def _hub(fake_dhan, fake_upstox, clock, events, **config_overrides):
     directory = InstrumentDirectory(runtimes)
     config = gateway_config(stale_after_seconds=15.0, **config_overrides)
     router = MarketDataRouter(config, runtimes, clock=clock)
-    hub = LiveHub(config, router, directory, runtimes, clock=clock, on_event=events.append)
+    hub = LiveHub(config, router, directory, runtimes, clock=clock, on_event=events.append, wall_clock=lambda: _OPEN_WALL)
     return hub
 
 

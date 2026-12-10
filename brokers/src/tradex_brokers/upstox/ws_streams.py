@@ -270,8 +270,12 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
                 raise SessionStateError("Upstox market-data stream is closed")
             self._quote_handlers[subscription_id] = handler
             self._record_subscription(subscription_id, instruments, mode="full")
-        self._ensure_ws()
-        self._send_subscribes(instruments)
+        try:
+            self._ensure_ws()
+            self._send_subscribes(instruments)
+        except Exception:
+            self.unsubscribe(subscription_id)
+            raise
         return subscription_id
 
     def subscribe_depth(
@@ -283,8 +287,12 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
                 raise SessionStateError("Upstox market-data stream is closed")
             self._depth_handlers[subscription_id] = handler
             self._record_subscription(subscription_id, instruments, mode="full")
-        self._ensure_ws()
-        self._send_subscribes(instruments)
+        try:
+            self._ensure_ws()
+            self._send_subscribes(instruments)
+        except Exception:
+            self.unsubscribe(subscription_id)
+            raise
         return subscription_id
 
     def subscribe_depth_30(
@@ -297,8 +305,12 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
                 raise SessionStateError("Upstox market-data stream is closed")
             self._depth_handlers[subscription_id] = handler
             self._record_subscription(subscription_id, instruments, mode="full_d30")
-        self._ensure_ws()
-        self._send_subscribes(instruments, mode="full_d30")
+        try:
+            self._ensure_ws()
+            self._send_subscribes(instruments, mode="full_d30")
+        except Exception:
+            self.unsubscribe(subscription_id)
+            raise
         return subscription_id
 
     def _record_subscription(

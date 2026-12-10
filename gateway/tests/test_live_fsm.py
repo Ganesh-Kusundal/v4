@@ -8,12 +8,17 @@ spam degraded frames), and `status()` reports the FSM state.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 
+from tradex_domain.market_calendar import IST
 from gateway_support import FakeBroker, FakeClock, equity, gateway_config, make_quote
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.live import FeedState, LiveHub
 from tradex_gateway.router import MarketDataRouter
+
+
+_OPEN_WALL = datetime(2026, 12, 10, 11, 0, tzinfo=IST)  # Thu 11:00 IST, NSE open
 
 
 def _hub(clock, events):
@@ -25,7 +30,7 @@ def _hub(clock, events):
     directory = InstrumentDirectory(runtimes)
     config = gateway_config(stale_after_seconds=15.0)
     router = MarketDataRouter(config, runtimes, clock=clock)
-    hub = LiveHub(config, router, directory, runtimes, clock=clock, on_event=events.append)
+    hub = LiveHub(config, router, directory, runtimes, clock=clock, on_event=events.append, wall_clock=lambda: _OPEN_WALL)
     return hub, dhan, upstox
 
 
