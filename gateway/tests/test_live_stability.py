@@ -154,3 +154,93 @@ def test_state_transitions_emit_one_structured_log_line_each():
         hub.stop()
 
     asyncio.run(scenario())
+
+
+def test_switch_backoff_follows_the_configured_ladder():
+    """The ladder is C12 config, not a hub constant (T32)."""
+    hub = LiveHub(
+        gateway_config(switch_delays_seconds=(3.0, 7.0)),
+        None,  # type: ignore[arg-type] - the ladder reads no router
+        None,  # type: ignore[arg-type]
+        {},
+        clock=lambda: 1000.0,
+    )
+    assert [hub._switch_delay() for _ in range(4)] == [3.0, 7.0, 7.0, 7.0]
+
+
+def test_live_cooldown_follows_the_configured_breaker():
+    clock = FakeClock(1000.0)
+    runtimes = {"dhan": BrokerRuntime("dhan", FakeBroker("dhan"), clock=clock)}
+    hub = LiveHub(
+        gateway_config(
+            switch_delays_seconds=(3.0, 6.0),
+            breaker_base_cooldown_seconds=5.0,
+            breaker_max_cooldown_seconds=11.0,
+        ),
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        runtimes,
+        clock=clock,
+    )
+    for attempt, expected in enumerate((5.0, 10.0, 11.0, 11.0), start=1):
+        hub._record_live_failure("dhan", f"boom{attempt}")
+        assert runtimes["dhan"].health.retry_after("live") == expected
+
+
+def test_live_health_resets_on_fresh_ticks_and_records_once_per_episode():
+    """Ticks must clear live failure state (record_success was never called
+    in the live path, so counters climbed forever), and one all-stale
+    episode must record StaleFeed once — not once per backoff cycle."""
+
+    async def scenario() -> None:
+        clock = FakeClock(1000.0)
+        events: list[str] = []
+        dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+        hub = _hub(dhan, upstox, clock, events)
+        queue = await _client(hub)
+        hub.subscribe("c1", ["NSE:RELIANCE"], "quote", 5)
+        dhan.quote_handlers[-1](make_quote(equity()))
+        await asyncio.sleep(0)
+
+        # Episode 1: all stale -> one switch, dhan failure recorded once.
+        clock.advance(16)
+        hub._monitor_cycle()
+        assert hub._active == "upstox"
+        dhan_health = hub._runtimes["dhan"].health.state("live")
+        assert dhan_health.consecutive_failures == 1
+
+        # Upstox ticks resume -> its live health resets to clean.
+        upstox.quote_handlers[-1](make_quote(equity()))
+        clock.advance(1)
+        hub._monitor_cycle()
+        upstox_health = hub._runtimes["upstox"].health.state("live")
+        # (failure recorded below in episode 2, then cleared by ticks)
+
+        # Episode 2: silence again -> switch happens, upstox records once.
+        clock.advance(16)
+        hub._monitor_cycle()
+        await asyncio.sleep(0)
+        assert hub._active == "dhan"
+        assert hub._runtimes["upstox"].health.state("live").consecutive_failures == 1
+
+        # Staying silent through further backoff cycles must NOT keep
+        # recording failures on the active broker every cycle.
+        for _ in range(3):
+            clock.advance(70)
+            hub._monitor_cycle()
+            await asyncio.sleep(0)
+        active_health = hub._runtimes[hub._active].health.state("live")
+        assert active_health.consecutive_failures <= 1, active_health.consecutive_failures
+
+        # Fresh ticks clear the active broker's failure state entirely.
+        broker = dhan if hub._active == "dhan" else upstox
+        broker.quote_handlers[-1](make_quote(equity()))
+        clock.advance(1)
+        hub._monitor_cycle()
+        cleared = hub._runtimes[hub._active].health.state("live")
+        assert cleared.consecutive_failures == 0
+        assert cleared.last_error is None
+        assert cleared.last_success is not None
+        hub.stop()
+
+    asyncio.run(scenario())

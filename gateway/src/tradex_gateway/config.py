@@ -58,6 +58,21 @@ def _as_positive_float(value: str | None, default: float) -> float:
     return parsed if math.isfinite(parsed) and parsed > 0 else default
 
 
+def _as_float_ladder(value: str | None, default: tuple[float, ...]) -> tuple[float, ...]:
+    """A comma list of seconds. Any unparseable entry degrades the whole list.
+
+    Partial acceptance would silently shorten an escalation ladder, which is the
+    opposite of what a ladder is for.
+    """
+    if value is None or value.strip() == "":
+        return default
+    try:
+        parsed = tuple(float(part.strip()) for part in value.split(",") if part.strip())
+    except ValueError:
+        return default
+    return parsed or default
+
+
 @dataclass(frozen=True)
 class GatewayConfig:
     host: str = "127.0.0.1"
@@ -76,6 +91,14 @@ class GatewayConfig:
     max_subscriptions: int = 1000
     stale_after_seconds: float = 15.0
     halt_after_seconds: float = 60.0
+    # C12 timing budget. These rows and the two above are one table: they are
+    # reviewed together and validated against each other in ``validate``. Socket
+    # liveness (ping 10s/10s) and the adapter reconnect ladder are deliberately
+    # absent — the broker layer owns those, and mirroring them here would put a
+    # second copy of a timer where the review found too many already.
+    switch_delays_seconds: tuple[float, ...] = (10.0, 20.0, 40.0, 60.0)
+    breaker_base_cooldown_seconds: float = 15.0
+    breaker_max_cooldown_seconds: float = 120.0
     broker_workers: int = 8
     request_timeout: float = 30.0
     quote_fallback_cap: int = 25
@@ -112,6 +135,15 @@ class GatewayConfig:
             max_subscriptions=_as_int(source.get("GATEWAY_MAX_SUBSCRIPTIONS"), 1000),
             stale_after_seconds=_as_float(source.get("GATEWAY_STALE_AFTER_SECONDS"), 15.0),
             halt_after_seconds=_as_float(source.get("GATEWAY_HALT_AFTER_SECONDS"), 60.0),
+            switch_delays_seconds=_as_float_ladder(
+                source.get("GATEWAY_SWITCH_DELAYS_SECONDS"), (10.0, 20.0, 40.0, 60.0)
+            ),
+            breaker_base_cooldown_seconds=_as_positive_float(
+                source.get("GATEWAY_BREAKER_BASE_COOLDOWN_SECONDS"), 15.0
+            ),
+            breaker_max_cooldown_seconds=_as_positive_float(
+                source.get("GATEWAY_BREAKER_MAX_COOLDOWN_SECONDS"), 120.0
+            ),
             broker_workers=_as_int(source.get("GATEWAY_BROKER_WORKERS"), 8),
             request_timeout=_as_float(source.get("GATEWAY_REQUEST_TIMEOUT"), 30.0),
             quote_fallback_cap=_as_int(source.get("GATEWAY_QUOTE_FALLBACK_CAP"), 25),
@@ -150,6 +182,26 @@ class GatewayConfig:
             )
         if self.broker_workers <= 0:
             raise ValueError("GATEWAY_BROKER_WORKERS must be > 0")
+        if not self.switch_delays_seconds:
+            raise ValueError("GATEWAY_SWITCH_DELAYS_SECONDS must name at least one delay")
+        if any(delay <= 0 for delay in self.switch_delays_seconds):
+            raise ValueError("GATEWAY_SWITCH_DELAYS_SECONDS entries must be > 0")
+        if any(
+            earlier > later
+            for earlier, later in zip(
+                self.switch_delays_seconds, self.switch_delays_seconds[1:], strict=False
+            )
+        ):
+            # A descending ladder retries a switch sooner on the third failure
+            # than on the first, which is the flap the anti-thrash gate exists to stop.
+            raise ValueError("GATEWAY_SWITCH_DELAYS_SECONDS must be non-decreasing")
+        if self.breaker_base_cooldown_seconds <= 0:
+            raise ValueError("GATEWAY_BREAKER_BASE_COOLDOWN_SECONDS must be > 0")
+        if self.breaker_max_cooldown_seconds < self.breaker_base_cooldown_seconds:
+            raise ValueError(
+                "GATEWAY_BREAKER_MAX_COOLDOWN_SECONDS must be >= "
+                "GATEWAY_BREAKER_BASE_COOLDOWN_SECONDS"
+            )
         if self.request_timeout <= 0:
             raise ValueError("GATEWAY_REQUEST_TIMEOUT must be > 0")
         if self.quote_fallback_cap <= 0:

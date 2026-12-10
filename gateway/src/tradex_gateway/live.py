@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 import uuid
@@ -20,6 +21,7 @@ from tradex_domain.market_calendar import to_ist_naive
 from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
 
 from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.connection_manager import Connection, ConnectionManager
 from tradex_gateway.feed_supervisor import FeedSupervisor
 from tradex_gateway.config import GatewayConfig
 from tradex_gateway.directory import InstrumentDirectory
@@ -75,7 +77,14 @@ class _Wanted:
 
 
 class _BrokerFeed:
-    """One broker's upstream subscriptions for the current wanted sets."""
+    """One broker's upstream subscriptions for the current wanted sets.
+
+    Every handler is bound to the ``Connection`` generation it was registered
+    under (T35). The broker backend keeps its handler for the life of the socket,
+    so ``unsubscribe`` does not unbind it: without the captured generation a
+    superseded depth stream keeps publishing into the client after the hub has
+    re-opened it.
+    """
 
     def __init__(self, runtime: BrokerRuntime, hub: LiveHub) -> None:
         self.runtime = runtime
@@ -93,10 +102,45 @@ class _BrokerFeed:
         self._quote_sub: Any | None = None
         self._depth_sub: Any | None = None
         self._greeks_sub: Any | None = None
-        # Bind once: broker backends key handlers by id(handler), and a fresh
-        # bound method per subscribe would register a distinct handler.
-        self._quote_cb = self._on_quote
-        self._depth_cb = self._on_depth
+        self._quote_conn: Connection | None = None
+        self._depth_conn: Connection | None = None
+        self._greeks_conn: Connection | None = None
+        self._depth_refused: tuple[frozenset[str], int] | None = None
+        # A handler registered before any connection exists is unfenced, so the
+        # default capture is ``None`` rather than a generation. ``_quote_cb``
+        # must stay the *same object* for the life of one quote socket: the
+        # backends key handlers by ``id(handler)``, so a fresh closure per
+        # incremental ``subscribe_quotes`` would register a duplicate and publish
+        # every tick twice.
+        self._quote_cb = self._make_quote_cb(None)
+
+    def _make_quote_cb(self, conn: Connection | None) -> Callable[[Quote], None]:
+        def on_quote(quote: Quote) -> None:
+            if not self._current(conn, "quote"):
+                return
+            self.hub._publish_quote(quote, self.name)
+
+        return on_quote
+
+    def _make_depth_cb(self, conn: Connection | None) -> Callable[[Depth], None]:
+        def on_depth(depth: Depth) -> None:
+            if not self._current(conn, "depth"):
+                return
+            self.hub._publish_depth(depth, self.name)
+
+        return on_depth
+
+    def _current(self, conn: Connection | None, kind: str) -> bool:
+        if self.hub._connections.is_current(conn):
+            return True
+        self.hub._note_stale_callback(self.name, kind)
+        return False
+
+    def _acquire(self, kind: str) -> Connection | None:
+        conn = self.hub._connections.acquire(self.name, kind)
+        if conn is None:
+            self.hub._note_socket_refused(self.name, kind)
+        return conn
 
     def supports_option_greeks(self) -> bool:
         return callable(getattr(self.broker, "subscribe_option_greeks", None))
@@ -119,9 +163,15 @@ class _BrokerFeed:
                     pass
                 self._greeks_sub = None
             self._greeks = {}
-            if instruments:
-                self._greeks_sub = sub_fn(list(instruments.values()), self._quote_cb)
-                self._greeks = dict(instruments)
+            self.hub._connections.release(self._greeks_conn)
+            self._greeks_conn = None
+            if not instruments:
+                return
+            self._greeks_conn = self._acquire("greeks")
+            if self._greeks_conn is None:
+                return
+            self._greeks_sub = sub_fn(list(instruments.values()), self._make_quote_cb(self._greeks_conn))
+            self._greeks = dict(instruments)
 
     def sync_quotes(self, instruments: Mapping[str, Instrument]) -> None:
         with self._lock:
@@ -129,8 +179,16 @@ class _BrokerFeed:
             remove = [inst for iid, inst in self._quotes.items() if iid not in instruments]
             if add:
                 if self._quote_sub is None:
+                    self._quote_conn = self._acquire("quotes")
+                    if self._quote_conn is None:
+                        return
+                    # New socket, new generation: the handler must carry it.
+                    self._quote_cb = self._make_quote_cb(self._quote_conn)
                     self._quote_sub = self.broker.subscribe_quotes(add, self._quote_cb)
                 else:
+                    # Same socket, same generation: re-binding a fresh handler
+                    # here would register a duplicate (backends key by
+                    # ``id(handler)``), so the live callback is reused.
                     self.broker.subscribe_quotes(add, self._quote_cb)
             if remove:
                 self.broker.unsubscribe_instruments(remove)
@@ -144,21 +202,36 @@ class _BrokerFeed:
         with self._lock:
             if levels == self._levels and set(instruments) == set(self._depths):
                 return
+            refused_key = (frozenset(instruments), levels)
+            if self._depth_refused == refused_key:
+                # Declined once for exactly this request. Retrying on every
+                # rebalance tick would count a refusal per second; a changed
+                # instrument set or depth level clears it and tries again.
+                return
             if self._depth_sub is not None:
                 self._stop_depth()
-            if instruments:
-                self._depth_sub = self._subscribe_depth(list(instruments.values()), levels)
-                self._depths = dict(instruments)
-                self._levels = levels
+            if not instruments:
+                return
+            self._depth_conn = self._acquire("depth")
+            if self._depth_conn is None:
+                self._depth_refused = refused_key
+                return
+            self._depth_sub = self._subscribe_depth(
+                list(instruments.values()), levels, self._depth_conn
+            )
+            self._depths = dict(instruments)
+            self._levels = levels
 
-    def _subscribe_depth(self, instruments: list[Instrument], levels: int) -> Any:
+    def _subscribe_depth(self, instruments: list[Instrument], levels: int, conn: Connection) -> Any:
+        handler = self._make_depth_cb(conn)
         declared = int(getattr(self.runtime.capabilities, "depth_levels", 0) or 0)
         deep = getattr(self.broker, "subscribe_depth_30", None)
         if levels > 5 and declared >= 30 and callable(deep):
-            return deep(instruments, self._depth_cb)
-        return self.broker.subscribe_depth(instruments, self._depth_cb)
+            return deep(instruments, handler)
+        return self.broker.subscribe_depth(instruments, handler)
 
     def _stop_depth(self) -> None:
+        self._depth_refused = None
         if self._depth_sub is not None:
             try:
                 self.broker.unsubscribe(self._depth_sub)
@@ -172,12 +245,8 @@ class _BrokerFeed:
                 pass
         self._depths = {}
         self._levels = 0
-
-    def _on_quote(self, quote: Quote) -> None:
-        self.hub._publish_quote(quote, self.name)
-
-    def _on_depth(self, depth: Depth) -> None:
-        self.hub._publish_depth(depth, self.name)
+        self.hub._connections.release(self._depth_conn)
+        self._depth_conn = None
 
     def stop(self) -> None:
         with self._lock:
@@ -197,13 +266,20 @@ class _BrokerFeed:
                         self.broker.unsubscribe(subscription)
                     except Exception:  # noqa: BLE001 - teardown is best effort
                         pass
+            for conn in (self._quote_conn, self._depth_conn, self._greeks_conn):
+                self.hub._connections.release(conn)
             self._quote_sub = None
             self._depth_sub = None
             self._greeks_sub = None
+            self._quote_conn = None
+            self._depth_conn = None
+            self._greeks_conn = None
             self._quotes = {}
             self._depths = {}
             self._greeks = {}
             self._levels = 0
+            self._depth_refused = None
+
 
 
 
@@ -244,6 +320,7 @@ class LiveHub:
         clock: Callable[[], float] = time.monotonic,
         on_event: Callable[[str], None] | None = None,
         quote_sink: Callable[[dict[str, Any]], None] | None = None,
+        connections: ConnectionManager | None = None,
     ) -> None:
         self._config = config
         self._router = router
@@ -272,6 +349,8 @@ class LiveHub:
         self._halted_since: float | None = None
         self._halt_broadcast = False
         self._last_active: str | None = None
+        self._connections = connections or ConnectionManager(brokers=self._runtimes.keys())
+        self._stale_episode_recorded = False
 
     # -- client lifecycle -------------------------------------------------
     def add_client(
@@ -574,6 +653,12 @@ class LiveHub:
         with self._lock:
             return self._last_depth.get(instrument_id)
 
+    def _note_stale_callback(self, broker: str, kind: str) -> None:
+        self._event("live_stale_callback_total")
+
+    def _note_socket_refused(self, broker: str, kind: str) -> None:
+        self._event("live_socket_budget_refused_total")
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             instruments = len(
@@ -591,6 +676,7 @@ class LiveHub:
             "halted_for_s": round(self._clock() - self._halted_since, 3)
             if self._halted_since is not None
             else 0.0,
+            "connections": self._connections.snapshot(),
         }
 
     # -- feed selection ---------------------------------------------------
@@ -661,11 +747,12 @@ class LiveHub:
     # -- anti-thrash / halt-grace helpers -----------------------------------
     # Switch backoff escalates per consecutive switch that produced no fresh
     # ticks; a flat retry cadence turned one dead Dhan socket into a
-    # ready→switching→halted flap loop every ~10–25s.
-    _SWITCH_DELAYS = (10.0, 20.0, 40.0, 60.0)
+    # ready→switching→halted flap loop every ~10–25s. Both ladders are C12
+    # config rows, reviewed and validated with the stale and halt windows.
 
     def _switch_delay(self) -> float:
-        delay = self._SWITCH_DELAYS[min(self._switch_level, len(self._SWITCH_DELAYS) - 1)]
+        ladder = self._config.switch_delays_seconds
+        delay = ladder[min(self._switch_level, len(ladder) - 1)]
         self._switch_level += 1
         return delay
 
@@ -674,7 +761,10 @@ class LiveHub:
         if runtime is None:
             return
         failures = runtime.health.state("live").consecutive_failures + 1
-        cooldown = min(15.0 * float(2 ** min(failures - 1, 3)), 120.0)
+        base = self._config.breaker_base_cooldown_seconds
+        cap = self._config.breaker_max_cooldown_seconds
+        steps = math.ceil(math.log2(cap / base)) if cap > base else 0
+        cooldown = min(base * float(2**min(failures - 1, steps)), cap)
         runtime.health.record_failure("live", cooldown, message)
 
     def _log_transition(self, state: str, broker: str | None, reason: str, stale_count: int = 0) -> None:
@@ -847,6 +937,7 @@ class LiveHub:
                 now = self._clock()
                 for key in {*wanted.quotes, *wanted.depths, *wanted.greeks}:
                     self._last_tick[key] = now
+            runtime.health.record_success("live")
             self._leave_no_feed()
             self._set_feed_state(FeedState.READY, broker_name, reason)
             if previous is not None and previous != broker_name:
@@ -941,9 +1032,14 @@ class LiveHub:
                 # No active feed: NO_FEED already communicated degradation;
                 # a stale-list broadcast here would only add flap spam.
             else:
-                # Fresh ticks observed: the switch backoff ladder resets.
+                # Fresh ticks observed: the switch backoff ladder resets and
+                # the active broker's live health clears (record_success was
+                # never called in the live path, so failure counters climbed
+                # forever and cooldowns pinned at max).
                 self._switch_level = 0
+                self._stale_episode_recorded = False
                 if self._active is not None:
+                    self._runtimes[self._active].health.record_success("live")
                     self._set_feed_state(FeedState.READY, self._active, "ticks_resumed")
         if len(stale) != len(keys) or now < self._next_switch_at:
             return
@@ -952,7 +1048,11 @@ class LiveHub:
             self._next_switch_at = now + self._switch_delay()
             self._supervisor_rebalance()
             return
-        self._record_live_failure(stale_broker, "StaleFeed")
+        if not self._stale_episode_recorded:
+            # Once per all-stale episode: re-recording every backoff cycle
+            # inflated consecutive_failures into the hundreds overnight.
+            self._record_live_failure(stale_broker, "StaleFeed")
+            self._stale_episode_recorded = True
         self._next_switch_at = now + self._switch_delay()
         target = self._other_broker(stale_broker)
         if target is not None:
