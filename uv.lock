@@ -1931,14 +1931,20 @@ name = "tradex-application"
 version = "0.1.0"
 source = { editable = "application" }
 dependencies = [
+    { name = "tradex-analytics" },
     { name = "tradex-domain" },
     { name = "tradex-execution" },
+    { name = "tradex-reactive" },
+    { name = "tradex-strategy" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "tradex-analytics", editable = "analytics" },
     { name = "tradex-domain", editable = "domain" },
     { name = "tradex-execution", editable = "execution" },
+    { name = "tradex-reactive", editable = "reactive" },
+    { name = "tradex-strategy", editable = "strategy" },
 ]
 
 [[package]]
@@ -2165,6 +2171,7 @@ dependencies = [
     { name = "pyarrow" },
     { name = "tradex-config" },
     { name = "tradex-domain" },
+    { name = "tradex-observability" },
 ]
 
 [package.metadata]
@@ -2174,6 +2181,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=14,<20" },
     { name = "tradex-config", editable = "config" },
     { name = "tradex-domain", editable = "domain" },
+    { name = "tradex-observability", editable = "observability" },
 ]
 
 [[package]]
@@ -2203,6 +2211,7 @@ source = { editable = "replay" }
 dependencies = [
     { name = "rx" },
     { name = "tradex-analytics" },
+    { name = "tradex-application" },
     { name = "tradex-domain" },
     { name = "tradex-execution" },
     { name = "tradex-market-data" },
@@ -2214,6 +2223,7 @@ dependencies = [
 requires-dist = [
     { name = "rx", specifier = ">=3.2,<4" },
     { name = "tradex-analytics", editable = "analytics" },
+    { name = "tradex-application", editable = "application" },
     { name = "tradex-domain", editable = "domain" },
     { name = "tradex-execution", editable = "execution" },
     { name = "tradex-market-data", editable = "market_data" },
@@ -2227,6 +2237,7 @@ version = "0.1.0"
 source = { editable = "runtime" }
 dependencies = [
     { name = "rx" },
+    { name = "tradex-application" },
     { name = "tradex-brokers" },
     { name = "tradex-config" },
     { name = "tradex-domain" },
@@ -2241,6 +2252,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "rx", specifier = ">=3.2,<4" },
+    { name = "tradex-application", editable = "application" },
     { name = "tradex-brokers", editable = "brokers" },
     { name = "tradex-config", editable = "config" },
     { name = "tradex-domain", editable = "domain" },
