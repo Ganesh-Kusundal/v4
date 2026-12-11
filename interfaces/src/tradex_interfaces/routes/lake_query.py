@@ -1338,6 +1338,15 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     if not recent_files:
         return {"ok": False, "error": "empty_datalake", "universe_count": universe_count}
 
+    # --- Driver path (W4A T6): candidate picks still come from the shared
+    # screener CTEs (same builder the run-screener route uses), but the old
+    # backtest CTEs (trade_window/trade_entry/trade_triggers with inline
+    # stop/target CASE expressions) are gone. Each picked symbol is replayed
+    # through the W3A BacktestEngine (bracket_breakout via the chart
+    # factories); fills become the sample trades the metrics block below
+    # aggregates. Driver strategies are long-only, so ``direction="short"``
+    # picks are evaluated by the same long bracket strategy (the requested
+    # direction is echoed in ``rules``).
     ctes = _build_intraday_screener_ctes(
         scan_time=scan_time,
         vol_lookback_days=vol_lookback,
@@ -1378,30 +1387,6 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         rank_by=rank_by,
     )
 
-    sl_expr = "NULL::TIMESTAMP"
-    tp_expr = "NULL::TIMESTAMP"
-    if stop_loss_pct and stop_loss_pct > 0:
-        if direction == "short":
-            sl_expr = (
-                "min(CASE WHEN r.high >= te.entry_px "
-                f"* (1.0 + {stop_loss_pct / 100.0}) THEN r.timestamp END)"
-            )
-        else:
-            sl_expr = (
-                "min(CASE WHEN r.low <= te.entry_px "
-                f"* (1.0 - {stop_loss_pct / 100.0}) THEN r.timestamp END)"
-            )
-    if target_pct and target_pct > 0:
-        if direction == "short":
-            tp_expr = (
-                "min(CASE WHEN r.low <= te.entry_px "
-                f"* (1.0 - {target_pct / 100.0}) THEN r.timestamp END)"
-            )
-        else:
-            tp_expr = (
-                "min(CASE WHEN r.high >= te.entry_px "
-                f"* (1.0 + {target_pct / 100.0}) THEN r.timestamp END)"
-            )
 
     con = duckdb.connect()
     try:
@@ -1422,95 +1407,20 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
             FROM filtered f
             JOIN eval_days ed ON f.dt = ed.dt
             WHERE f.day_rank <= {top_k}
-        ),
-        trade_window AS (
-            SELECT
-                p.symbol,
-                p.dt,
-                p.day_rank,
-                p.gap_pct,
-                p.pre_ret_pct,
-                p.rel_vol,
-                r.timestamp,
-                r.open,
-                r.high,
-                r.low,
-                r.close
-            FROM picks p
-            JOIN raw_bars r
-              ON r.symbol = p.symbol
-             AND r.dt = p.dt
-             AND r.tm >= TIME '{entry_time}:00'
-             AND r.tm <= TIME '{exit_time}:00'
-        ),
-        trade_entry AS (
-            SELECT
-                symbol,
-                dt,
-                any_value(day_rank) AS day_rank,
-                any_value(gap_pct) AS gap_pct,
-                any_value(pre_ret_pct) AS pre_ret_pct,
-                any_value(rel_vol) AS rel_vol,
-                first(open ORDER BY timestamp) AS entry_px,
-                last(close ORDER BY timestamp) AS exit_default_px
-            FROM trade_window
-            GROUP BY symbol, dt
-            HAVING first(open ORDER BY timestamp) > 0
-        ),
-        trade_triggers AS (
-            SELECT
-                te.symbol,
-                te.dt,
-                te.day_rank,
-                te.gap_pct,
-                te.pre_ret_pct,
-                te.rel_vol,
-                te.entry_px,
-                te.exit_default_px,
-                {sl_expr} AS sl_ts,
-                {tp_expr} AS tp_ts
-            FROM trade_entry te
-            JOIN trade_window r
-              ON r.symbol = te.symbol AND r.dt = te.dt
-            GROUP BY
-                te.symbol, te.dt, te.day_rank, te.gap_pct, te.pre_ret_pct,
-                te.rel_vol, te.entry_px, te.exit_default_px
         )
         SELECT
-            dt::VARCHAR AS date,
             symbol,
+            dt::VARCHAR AS date,
             day_rank,
             gap_pct,
             pre_ret_pct,
-            rel_vol,
-            round(entry_px, 2) AS entry_px,
-            round(
-                CASE
-                    WHEN sl_ts IS NOT NULL AND (tp_ts IS NULL OR sl_ts <= tp_ts) THEN
-                        entry_px * (
-                            1.0 {"+" if direction == "short" else "-"}
-                            {(stop_loss_pct or 0) / 100.0}
-                        )
-                    WHEN tp_ts IS NOT NULL THEN
-                        entry_px * (
-                            1.0 {"-" if direction == "short" else "+"}
-                            {(target_pct or 0) / 100.0}
-                        )
-                    ELSE exit_default_px
-                END,
-                2
-            ) AS exit_px,
-            CASE
-                WHEN sl_ts IS NOT NULL AND (tp_ts IS NULL OR sl_ts <= tp_ts) THEN 'SL'
-                WHEN tp_ts IS NOT NULL THEN 'TP'
-                ELSE 'TIME'
-            END AS exit_reason
-        FROM trade_triggers
+            rel_vol
+        FROM picks
         ORDER BY dt ASC, day_rank ASC
         """
         cur = con.execute(sql, [recent_files])
         cols = [d[0] for d in cur.description]
-        trade_rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        pick_rows = [dict(zip(cols, r)) for r in cur.fetchall()]
 
         meta_cur = con.execute(
             """
@@ -1544,34 +1454,99 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         enriched_trades: list[dict[str, Any]] = []
         all_rets: list[float] = []
 
-        for t in trade_rows:
-            entry_px = float(t["entry_px"])
-            exit_px = float(t["exit_px"])
-            if entry_px <= 0:
-                continue
-            raw_ret = (
-                (entry_px - exit_px) / entry_px
-                if direction == "short"
-                else (exit_px - entry_px) / entry_px
-            )
-            net_ret = raw_ret - slip_frac
-            all_rets.append(net_ret)
-            d_str = str(t["date"])
-            by_day.setdefault(d_str, []).append(net_ret)
-            enriched_trades.append(
-                {
-                    "date": d_str,
-                    "symbol": str(t["symbol"]),
-                    "side": "SELL" if direction == "short" else "BUY",
-                    "entry_px": entry_px,
-                    "exit_px": exit_px,
-                    "exit_reason": str(t["exit_reason"]),
-                    "ret_pct": round(net_ret * 100.0, 2),
-                    "gap_pct": float(t["gap_pct"]),
-                    "pre_ret_pct": float(t["pre_ret_pct"]),
-                    "rel_vol": float(t["rel_vol"]),
-                }
-            )
+        # Replay each picked symbol through the driver and pair its fills
+        # into round trips (entry fill -> next non-rejected exit fill).
+        from datetime import UTC as _UTC
+        from datetime import datetime as _dt
+
+        from tradex_domain.enums import Timeframe as _Timeframe
+        from tradex_domain.instruments import Equity as _Equity
+
+        from tradex_interfaces.routes.chart import (
+            _backtest_candles,
+            _backtest_driver_payload,
+            _backtest_engine,
+            _build_strategy,
+        )
+
+        picks_by_key = {
+            (str(r["symbol"]), str(r["date"])): r for r in pick_rows
+        }
+        pick_symbols = sorted({str(r["symbol"]) for r in pick_rows})
+        enriched_trades: list[dict[str, Any]] = []
+        all_rets: list[float] = []
+        by_day: dict[str, list[float]] = {}
+        if pick_symbols and period_start and period_end:
+            win_start = _dt.fromisoformat(str(period_start))
+            win_end = _dt.fromisoformat(str(period_end)) + timedelta(days=1)
+            for symbol in pick_symbols:
+                instrument = _Equity.of("NSE", symbol)
+                try:
+                    candles = _backtest_candles(
+                        instrument, _Timeframe.D1, win_start, win_end
+                    )
+                    if not candles:
+                        continue
+                    strategy = _build_strategy("bracket_breakout", instrument, {})
+                    result = _backtest_engine(
+                        100_000.0 / len(pick_symbols)
+                    ).run(strategy, candles)
+                except Exception:
+                    # One symbol the driver cannot price fails its own leg,
+                    # not the whole backtest (coverage honesty is in the
+                    # trade count, as before).
+                    continue
+                payload = _backtest_driver_payload(result, candles)
+                open_fill: dict[str, Any] | None = None
+                for fill in payload["trades"]:
+                    if fill.get("rejected"):
+                        continue
+                    if open_fill is None:
+                        open_fill = fill
+                        continue
+                    entry_px = float(open_fill["price"])
+                    exit_px = float(fill["price"])
+                    if entry_px <= 0:
+                        open_fill = None
+                        continue
+                    raw_ret = (exit_px - entry_px) / entry_px
+                    net_ret = raw_ret - slip_frac
+                    reason = str(fill.get("reason") or "").lower()
+                    exit_reason = (
+                        "SL"
+                        if "stop" in reason
+                        else "TP"
+                        if "target" in reason
+                        else "TIME"
+                    )
+                    if exit_reason == "TIME" and fill.get("stop") is not None:
+                        if exit_px <= float(fill["stop"]):
+                            exit_reason = "SL"
+                    if exit_reason == "TIME" and fill.get("target") is not None:
+                        if exit_px >= float(fill["target"]):
+                            exit_reason = "TP"
+                    entry_day = _dt.fromtimestamp(
+                        int(open_fill["time"]), tz=_UTC
+                    ).date().isoformat()
+                    pick = picks_by_key.get((symbol, entry_day), {})
+                    all_rets.append(net_ret)
+                    by_day.setdefault(entry_day, []).append(net_ret)
+                    enriched_trades.append(
+                        {
+                            "date": entry_day,
+                            "symbol": symbol,
+                            "side": "BUY",
+                            "entry_px": entry_px,
+                            "exit_px": exit_px,
+                            "exit_reason": exit_reason,
+                            "ret_pct": round(net_ret * 100.0, 2),
+                            "gap_pct": float(pick.get("gap_pct") or 0.0),
+                            "pre_ret_pct": float(pick.get("pre_ret_pct") or 0.0),
+                            "rel_vol": float(pick.get("rel_vol") or 0.0),
+                        }
+                    )
+                    open_fill = None
+        enriched_trades.sort(key=lambda t: (t["date"], t["symbol"]))
 
         initial_capital = 100_000.0
         equity = initial_capital

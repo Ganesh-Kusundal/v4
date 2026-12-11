@@ -1,11 +1,13 @@
-"""Daily-bar lab simulator: core port of the BFF ``backtestEngine.ts``.
+"""Daily-bar lab routes backed by the W3A backtest driver (W4A T6).
 
-Spec 0007 P2 Task 1. Pure function over already-loaded daily bars; the
-route layer owns bar loading. Semantics mirror the TS simulator exactly
-(pinned by ``test_lake_simulate_parity.py`` goldens): prior-bar signal
-executes at today's open, intrabar protection runs stop-before-target
-over the whole bar including same-bar entries, gap-through fills at the
-open, final bar closes at close.
+Spec 0007 P2 Task 1 originally ported the TS simulator here; T6 deleted that
+economics (``simulate``/``simulate_portfolio`` and their indicator helpers,
+pinned by the removed TS-golden parity suites) in favour of the one driver:
+``/simulate`` and ``/simulate-portfolio`` load daily bars as before, then run
+``BacktestEngine`` via the chart route's strategy factories and payload
+mapping. Sanitisation/clamps and the unknown symbol/strategy 400 surface are
+unchanged; strategies with no driver factory are a 400, never substituted.
+Correlation maths (not trading economics) stays.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from tradex_domain.instruments import Equity
 
 from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import (
@@ -184,6 +187,88 @@ def _load_daily_bars(
         cat.close()
 
 
+def _daily_candles(bars: list[dict[str, Any]], instrument: Any) -> list[Any]:
+    """Lake daily bar dicts -> domain D1 candles for the backtest driver."""
+    from decimal import Decimal
+
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.market import OHLC, Candle
+    from tradex_domain.value_objects import Price, Quantity
+
+    candles: list[Any] = []
+    for bar in bars:
+        day = date.fromisoformat(str(bar["time"])[:10])
+
+        def _price(value: Any) -> Price:
+            return Price(Decimal(str(value)))
+
+        candles.append(
+            Candle(
+                instrument=instrument,
+                timeframe=Timeframe.D1,
+                ohlc=OHLC(
+                    open=_price(bar["open"]),
+                    high=_price(bar["high"]),
+                    low=_price(bar["low"]),
+                    close=_price(bar["close"]),
+                ),
+                volume=Quantity(Decimal(str(bar.get("volume") or 0))),
+                timestamp=datetime(day.year, day.month, day.day),
+            )
+        )
+    return candles
+
+
+def _simulate_strategy(params: dict[str, Any], instrument: Any) -> Any:
+    """Lake strategy name -> W3A driver factory (chart ``_build_strategy``).
+
+    Only strategies with a registered driver factory run; anything else is a
+    400, never a silent substitution (W1E T12 / W4A T6).
+    """
+    from tradex_interfaces.routes.chart import _build_strategy
+
+    name = str(params["strategy"])
+    if name == "sma_crossover":
+        factory, driver_params = "sma_cross", {
+            "fast": params["fast_period"],
+            "slow": params["slow_period"],
+        }
+    elif name == "rsi_mean_reversion":
+        factory, driver_params = "mean_reversion", {"period": params["fast_period"]}
+    else:
+        raise SimulateValidationError(f"Unknown strategy: {name!r}")
+    try:
+        return _build_strategy(factory, instrument, driver_params)
+    except HTTPException as exc:
+        raise SimulateValidationError(str(exc.detail)) from exc
+
+
+def _align_equity_curves(
+    curves: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Inner-join per-symbol equity curves on common timestamps; sum equity."""
+    if not curves:
+        return []
+    by_time = {
+        sym: {point["time"]: point["value"] for point in points}
+        for sym, points in curves.items()
+    }
+    common = sorted(set.intersection(*(set(m) for m in by_time.values())))
+    out: list[dict[str, Any]] = []
+    peak: float | None = None
+    for t in common:
+        equity = round(sum(m[t] for m in by_time.values()), 2)
+        peak = equity if peak is None else max(peak, equity)
+        out.append(
+            {
+                "time": t,
+                "equity": equity,
+                "drawdown": round((equity - peak) / peak, 5) if peak else 0.0,
+            }
+        )
+    return out
+
+
 def _run_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
     try:
         params = sanitize_simulate_params(body.model_dump())
@@ -221,8 +306,30 @@ def _run_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
             "detail": "no datalake daily bars for symbol",
             "via": "none",
         }
-    result = simulate(bars, params)
-    return {"params": params, "source": "datalake", "via": "core", **result}
+    instrument = Equity.of("NSE", str(params["symbol"]).removesuffix(".NS"))
+    candles = _daily_candles(bars, instrument)
+    try:
+        strategy = _simulate_strategy(params, instrument)
+    except SimulateValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    from tradex_interfaces.routes.chart import _backtest_driver_payload, _backtest_engine
+
+    try:
+        result = _backtest_engine(params["initial_capital"]).run(strategy, candles)
+    except ValueError as exc:
+        # Same surface as the chart backtest route: an unaffordable run is a
+        # 422 with the engine's reason, not a silent flat curve or a 500.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    payload = _backtest_driver_payload(result, candles)
+    return {
+        "params": params,
+        "source": "datalake",
+        "via": "core",
+        **payload,
+        "start_date": str(bars[0]["time"]),
+        "end_date": str(bars[-1]["time"]),
+        "trading_days": len(candles),
+    }
 
 
 #: Failure classes whose payload keeps its shape but must not ride HTTP 200
@@ -269,14 +376,36 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
         bars = _load_daily_bars(sym, days, None)
         series[sym] = bars
         sources[sym] = "datalake" if bars else "unavailable"
-    result = simulate_portfolio(
-        series,
-        codes,
-        fast_ma,
-        slow_ma,
-        float(body.initial_capital),
-        float(body.fee_rate),
+    from tradex_interfaces.routes.chart import (
+        _backtest_driver_payload,
+        _backtest_engine,
+        _build_strategy,
     )
+
+    results: dict[str, Any] = {}
+    curves: dict[str, list[dict[str, Any]]] = {}
+    total_fees = 0.0
+    capital = float(body.initial_capital)
+    for sym in codes:
+        sym_bars = series.get(sym) or []
+        if not sym_bars:
+            continue
+        instrument = Equity.of("NSE", sym.removesuffix(".NS"))
+        candles = _daily_candles(sym_bars, instrument)
+        strategy = _build_strategy(
+            "sma_cross", instrument, {"fast": fast_ma, "slow": slow_ma}
+        )
+        try:
+            driver_result = _backtest_engine(capital / len(codes)).run(
+                strategy, candles
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        payload = _backtest_driver_payload(driver_result, candles)
+        results[sym] = payload
+        curves[sym] = payload["equity_curve"]
+        total_fees += float(payload["metrics"].get("total_fees") or 0)
+    combined = _align_equity_curves(curves)
     return {
         "codes": codes,
         "days": days,
@@ -284,7 +413,10 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
         "slow_ma": slow_ma,
         "source_by_symbol": sources,
         "via": "core",
-        **result,
+        "results": results,
+        "equity_curve": combined,
+        "final_equity": combined[-1]["equity"] if combined else capital,
+        "total_fees": round(total_fees, 2),
     }
 
 
@@ -502,231 +634,6 @@ async def lake_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
     return await asyncio.to_thread(_cached_lake_call, cache_key, lambda: _run_correlation(body))
 
 
-def simulate_portfolio(
-    price_series: dict[str, list[dict[str, Any]]],
-    codes: list[str],
-    fast_ma: int,
-    slow_ma: int,
-    initial_capital: float = 100_000,
-    fee_rate: float = 0.0005,
-) -> dict[str, Any]:
-    """TS ``simulateSeededPortfolio`` parity: equal-weight dual-MA portfolio.
-
-    Signals form at close i and execute at bar i+1's open. Buys spend an
-    equal cash slice with integer shares, fees hit cash immediately, and
-    anything open at the end force-closes at the final close so win rate
-    is realized. Alignment is an inner join on the dates every symbol has.
-    """
-    sma_fast: dict[str, dict[str, float]] = {}
-    sma_slow: dict[str, dict[str, float]] = {}
-    for sym in codes:
-        bars = price_series.get(sym) or []
-        closes = [float(b["close"]) for b in bars]
-        fast_vals = _sma(closes, fast_ma)
-        slow_vals = _sma(closes, slow_ma)
-        sma_fast[sym] = {bars[i]["time"]: v for i, v in enumerate(fast_vals) if v is not None}
-        sma_slow[sym] = {bars[i]["time"]: v for i, v in enumerate(slow_vals) if v is not None}
-
-    # Inner join on dates: each symbol's bar for a shared date, never by position.
-    index = {c: {b["time"]: i for i, b in enumerate(price_series.get(c) or [])} for c in codes}
-    primary_bars = (price_series.get(codes[0]) or []) if codes else []
-    aligned_dates = [
-        b["time"] for b in primary_bars if all(b["time"] in index[c] for c in codes)
-    ]
-    min_len = len(aligned_dates)
-
-    def offset(sym: str, i: int) -> int:
-        return index[sym][aligned_dates[i]]
-
-    cash = float(initial_capital)
-    peak = float(initial_capital)
-    max_dd = 0.0
-    total_fees = 0.0
-    equity_curve: list[dict[str, Any]] = []
-    daily_rets: list[float] = []
-    trade_markers: list[dict[str, Any]] = []
-    trade_log: list[dict[str, str]] = []
-    trades_csv: list[dict[str, str]] = []
-    positions_csv: list[dict[str, str]] = []
-    targets_csv: list[dict[str, str]] = []
-    held_qty: dict[str, int] = {}
-    entry_price: dict[str, float] = {}
-    entry_fee: dict[str, float] = {}
-    wins = 0
-    total_closed = 0
-    pending: dict[str, str] = {}
-
-    for i in range(min_len):
-        dt = aligned_dates[i]
-        for sym in codes:
-            action = pending.pop(sym, None)
-            if action is None:
-                continue
-            bar = (price_series.get(sym) or [])[offset(sym, i)]
-            exec_price = float(bar["open"]) if float(bar["open"]) > 0 else float(bar["close"])
-            if action == "BUY" and sym not in held_qty:
-                budget = cash / max(1, len(codes))
-                fee = budget * fee_rate
-                qty = max(1, math.floor((budget - fee) / exec_price)) if exec_price > 0 else 0
-                cost = qty * exec_price + fee
-                if qty > 0 and cost <= cash:
-                    cash -= cost
-                    total_fees += fee
-                    held_qty[sym] = qty
-                    entry_price[sym] = exec_price
-                    entry_fee[sym] = fee
-                    trade_markers.append(
-                        {
-                            "time": dt,
-                            "code": sym,
-                            "side": "BUY",
-                            "price": exec_price,
-                            "qty": qty,
-                            "reason": f"SMA{fast_ma} crossed above SMA{slow_ma} (prior close)",
-                        }
-                    )
-                    row = {
-                        "timestamp": dt,
-                        "symbol": sym,
-                        "side": "BUY",
-                        "price": f"{exec_price:.2f}",
-                        "qty": str(qty),
-                        "fee": f"{fee:.2f}",
-                        "pnl": "0.00",
-                    }
-                    trade_log.append(row)
-                    trades_csv.append(row)
-            elif action == "SELL" and sym in held_qty:
-                qty = held_qty[sym]
-                ep = entry_price.get(sym, exec_price)
-                ef = entry_fee.get(sym, 0.0)
-                fee = qty * exec_price * fee_rate
-                pnl = (exec_price - ep) * qty - ef - fee
-                cash += qty * exec_price - fee
-                total_fees += fee
-                total_closed += 1
-                if pnl > 0:
-                    wins += 1
-                del held_qty[sym]
-                entry_price.pop(sym, None)
-                entry_fee.pop(sym, None)
-                trade_markers.append(
-                    {
-                        "time": dt,
-                        "code": sym,
-                        "side": "SELL",
-                        "price": exec_price,
-                        "qty": qty,
-                        "reason": f"SMA{fast_ma} crossed below SMA{slow_ma} (prior close)",
-                    }
-                )
-                row = {
-                    "timestamp": dt,
-                    "symbol": sym,
-                    "side": "SELL",
-                    "price": f"{exec_price:.2f}",
-                    "qty": str(qty),
-                    "fee": f"{fee:.2f}",
-                    "pnl": f"{pnl:.2f}",
-                }
-                trade_log.append(row)
-                trades_csv.append(row)
-
-        holdings = 0.0
-        for sym in codes:
-            qty = held_qty.get(sym)
-            if qty:
-                holdings += qty * float((price_series.get(sym) or [])[offset(sym, i)]["close"])
-        equity = cash + holdings
-        if equity > peak:
-            peak = equity
-        dd = (equity - peak) / peak if peak > 0 else 0.0
-        if dd < max_dd:
-            max_dd = dd
-        prev_equity = equity_curve[-1]["equity"] if equity_curve else float(initial_capital)
-        daily_rets.append(0.0 if i == 0 else (equity / prev_equity - 1 if prev_equity > 0 else 0.0))
-        equity_curve.append({"time": dt, "equity": _round2(equity), "drawdown": round(dd, 5)})
-
-        if i < min_len - 1:
-            for sym in codes:
-                f = sma_fast.get(sym, {}).get(dt)
-                s = sma_slow.get(sym, {}).get(dt)
-                if f is None or s is None:
-                    continue
-                if sym not in held_qty and f > s * 1.002:
-                    pending[sym] = "BUY"
-                elif sym in held_qty and f < s * 0.998:
-                    pending[sym] = "SELL"
-
-        pos_row: dict[str, str] = {"timestamp": dt}
-        tgt_row: dict[str, str] = {"timestamp": dt}
-        for sym in codes:
-            w = f"{1 / len(codes):.4f}" if sym in held_qty else "0.0000"
-            pos_row[sym] = w
-            tgt_row[sym] = w
-        positions_csv.append(pos_row)
-        targets_csv.append(tgt_row)
-
-    final_date = aligned_dates[min_len - 1] if min_len > 0 else ""
-    for sym in codes:
-        qty = held_qty.get(sym)
-        if not qty:
-            continue
-        bars = price_series.get(sym) or []
-        exec_price = float(bars[-1]["close"]) if bars else 0.0
-        if exec_price <= 0:
-            continue
-        ep = entry_price.get(sym, exec_price)
-        ef = entry_fee.get(sym, 0.0)
-        fee = qty * exec_price * fee_rate
-        pnl = (exec_price - ep) * qty - ef - fee
-        cash += qty * exec_price - fee
-        total_fees += fee
-        total_closed += 1
-        if pnl > 0:
-            wins += 1
-        del held_qty[sym]
-        trade_markers.append(
-            {
-                "time": final_date,
-                "code": sym,
-                "side": "SELL",
-                "price": exec_price,
-                "qty": qty,
-                "reason": "end_of_window",
-            }
-        )
-        row = {
-            "timestamp": final_date,
-            "symbol": sym,
-            "side": "SELL",
-            "price": f"{exec_price:.2f}",
-            "qty": str(qty),
-            "fee": f"{fee:.2f}",
-            "pnl": f"{pnl:.2f}",
-        }
-        trade_log.append(row)
-        trades_csv.append(row)
-    if equity_curve:
-        equity_curve[-1] = {**equity_curve[-1], "equity": _round2(cash)}
-
-    return {
-        "equity_curve": equity_curve,
-        "daily_rets": daily_rets,
-        "positions_csv": positions_csv,
-        "targets_csv": targets_csv,
-        "trade_log": trade_log,
-        "trades_csv": trades_csv,
-        "trade_markers": trade_markers,
-        "final_equity": cash,
-        "max_drawdown": max_dd,
-        "total_fees": total_fees,
-        "wins": wins,
-        "total_closed": total_closed,
-        "min_len": min_len,
-    }
-
-
 VALID_STRATEGIES = {
     "sma_crossover",
     "rsi_mean_reversion",
@@ -843,384 +750,4 @@ def sanitize_simulate_params(raw: dict[str, Any]) -> dict[str, Any]:
         "commission_bps": _round2(_clamp_number(raw.get("commission_bps"), 0, 100, 5)),
         "slippage_bps": _round2(_clamp_number(raw.get("slippage_bps"), 0, 100, 5)),
         "risk_free_rate_pct": _round2(_clamp_number(raw.get("risk_free_rate_pct"), 0, 15, 6.5)),
-    }
-
-
-def _sma(values: list[float], period: int) -> list[float | None]:
-    out: list[float | None] = [None] * len(values)
-    total = 0.0
-    for i, v in enumerate(values):
-        total += v
-        if i >= period:
-            total -= values[i - period]
-        if i >= period - 1:
-            out[i] = total / period
-    return out
-
-
-def _rsi(values: list[float], period: int) -> list[float | None]:
-    out: list[float | None] = [None] * len(values)
-    if len(values) <= period:
-        return out
-    gain_sum = 0.0
-    loss_sum = 0.0
-    for i in range(1, period + 1):
-        diff = values[i] - values[i - 1]
-        if diff >= 0:
-            gain_sum += diff
-        else:
-            loss_sum -= diff
-    avg_gain = gain_sum / period
-    avg_loss = loss_sum / period
-    out[period] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
-    for i in range(period + 1, len(values)):
-        diff = values[i] - values[i - 1]
-        gain = diff if diff > 0 else 0.0
-        loss = -diff if diff < 0 else 0.0
-        avg_gain = (avg_gain * (period - 1) + gain) / period
-        avg_loss = (avg_loss * (period - 1) + loss) / period
-        out[i] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
-    return out
-
-
-def _bollinger(
-    values: list[float], period: int, std_mult: float
-) -> list[tuple[float, float, float] | None]:
-    out: list[tuple[float, float, float] | None] = [None] * len(values)
-    for i in range(period - 1, len(values)):
-        mean = sum(values[j] for j in range(i - period + 1, i + 1)) / period
-        var_sum = sum((values[j] - mean) ** 2 for j in range(i - period + 1, i + 1))
-        sd = math.sqrt(var_sum / period)
-        out[i] = (mean, mean + std_mult * sd, mean - std_mult * sd)
-    return out
-
-
-def _build_signals(bars: list[dict[str, Any]], params: dict[str, Any]) -> list[int]:
-    closes = [float(b["close"]) for b in bars]
-    highs = [float(b["high"]) for b in bars]
-    lows = [float(b["low"]) for b in bars]
-    signals = [0] * len(bars)
-    strategy = params["strategy"]
-
-    if strategy == "sma_crossover":
-        fast = _sma(closes, int(params["fast_period"]))
-        slow = _sma(closes, int(params["slow_period"]))
-        for i in range(1, len(bars)):
-            f, s = fast[i], slow[i]
-            if f is None or s is None:
-                continue
-            signals[i] = 1 if f > s else -1
-        return signals
-
-    if strategy == "rsi_mean_reversion":
-        rsi = _rsi(closes, int(params["fast_period"]))
-        for i in range(len(bars)):
-            r = rsi[i]
-            if r is None:
-                continue
-            if r <= params["rsi_oversold"]:
-                signals[i] = 1
-            elif r >= params["rsi_overbought"]:
-                signals[i] = -1
-        return signals
-
-    if strategy == "breakout_channel":
-        entry_len = int(params["slow_period"])
-        exit_len = max(2, min(int(params["fast_period"]), entry_len))
-        for i in range(entry_len, len(bars)):
-            prev_high = max(highs[j] for j in range(i - entry_len, i))
-            prev_low = min(lows[j] for j in range(i - exit_len, i))
-            if closes[i] > prev_high:
-                signals[i] = 1
-            elif closes[i] < prev_low:
-                signals[i] = -1
-        return signals
-
-    bands = _bollinger(closes, int(params["fast_period"]), float(params["bollinger_std"]))
-    for i in range(len(bars)):
-        band = bands[i]
-        if band is None:
-            continue
-        _mid, _upper, lower = band
-        if closes[i] <= lower:
-            signals[i] = 1
-        elif closes[i] >= band[0]:
-            signals[i] = -1
-    return signals
-
-
-def _currency_for_symbol(symbol: str) -> str:
-    s = symbol.strip().upper()
-    if (
-        s.endswith(".NS")
-        or s.endswith(".BO")
-        or s.startswith("^NSE")
-        or s.startswith("^BSE")
-        or s.startswith("^CNX")
-        or s == "^INDIAVIX"
-    ):
-        return "INR"
-    return "USD"
-
-
-def simulate(bars: list[dict[str, Any]], params: dict[str, Any]) -> dict[str, Any]:
-    """TS ``simulateBacktest`` parity over daily bars (pure core)."""
-    signals = _build_signals(bars, params)
-    fee_rate = (float(params["commission_bps"]) + float(params["slippage_bps"])) / 10_000
-    alloc_frac = float(params["position_size_pct"]) / 100
-    rf_daily = float(params["risk_free_rate_pct"]) / 100 / 252
-    initial_capital = float(params["initial_capital"])
-
-    cash = initial_capital
-    shares = 0.0
-    entry_price = 0.0
-    entry_date = ""
-    entry_index = -1
-    entry_fee = 0.0
-    total_fees = 0.0
-    invested_days = 0
-
-    first_close = float(bars[0]["close"]) if bars else 1.0
-    if not first_close:
-        first_close = 1.0
-    bench_shares = initial_capital / first_close
-
-    peak_strategy = initial_capital
-    peak_benchmark = initial_capital
-    max_dd = 0.0
-    dd_streak = 0
-    max_dd_duration = 0
-
-    trades: list[dict[str, Any]] = []
-    daily_returns: list[float] = []
-    curve: list[dict[str, Any]] = []
-    prev_equity = initial_capital
-
-    def close_position(i: int, fill_price: float, reason: str) -> None:
-        nonlocal cash, shares, entry_price, entry_date, entry_index, entry_fee, total_fees
-        gross = shares * fill_price
-        exit_fee = gross * fee_rate
-        net = gross - exit_fee
-        entry_cost = shares * entry_price + entry_fee
-        pnl = net - entry_cost
-        ret_pct = (pnl / entry_cost) * 100 if entry_cost > 0 else 0.0
-        cash += net
-        total_fees += exit_fee
-        trades.append(
-            {
-                "trade_no": len(trades) + 1,
-                "entry_date": entry_date,
-                "exit_date": bars[i]["time"],
-                "entry_price": _round2(entry_price),
-                "exit_price": _round2(fill_price),
-                "shares": round(shares, 4),
-                "pnl": _round2(pnl),
-                "pnl_usd": _round2(pnl),
-                "return_pct": _round2(ret_pct),
-                "holding_days": max(1, i - entry_index),
-                "exit_reason": reason,
-            }
-        )
-        shares = 0.0
-        entry_price = 0.0
-        entry_date = ""
-        entry_index = -1
-        entry_fee = 0.0
-
-    last_index = len(bars) - 1
-    for i, bar in enumerate(bars):
-        sig = signals[i - 1] if i > 0 else 0
-        open_px = float(bar["open"])
-        exec_price = open_px if open_px > 0 else float(bar["close"])
-
-        exited_at_open = False
-        if shares > 0 and sig == -1:
-            close_position(i, exec_price, "signal")
-            exited_at_open = True
-        if not exited_at_open and shares == 0 and sig == 1 and i < last_index:
-            budget = cash * alloc_frac
-            buy_fee = budget * fee_rate
-            deployable = max(0.0, budget - buy_fee)
-            if deployable > 0 and exec_price > 0:
-                shares = deployable / exec_price
-                cash -= budget
-                entry_price = exec_price
-                entry_date = bar["time"]
-                entry_index = i
-                entry_fee = buy_fee
-                total_fees += buy_fee
-
-        if shares > 0 and i < last_index:
-            stop_level = (
-                entry_price * (1 - float(params["stop_loss_pct"]) / 100)
-                if float(params["stop_loss_pct"]) > 0
-                else None
-            )
-            tp_level = (
-                entry_price * (1 + float(params["take_profit_pct"]) / 100)
-                if float(params["take_profit_pct"]) > 0
-                else None
-            )
-            if stop_level is not None and float(bar["low"]) <= stop_level:
-                close_position(i, min(exec_price, stop_level), "stop_loss")
-            elif tp_level is not None and float(bar["high"]) >= tp_level:
-                close_position(i, max(exec_price, tp_level), "take_profit")
-
-        if i == last_index and shares > 0:
-            close_position(i, float(bar["close"]), "end_of_window")
-
-        if shares > 0:
-            invested_days += 1
-
-        close_px = float(bar["close"])
-        strategy_equity = cash + shares * close_px
-        benchmark_equity = bench_shares * close_px
-
-        if strategy_equity > peak_strategy:
-            peak_strategy = strategy_equity
-            dd_streak = 0
-        else:
-            dd_streak += 1
-            if dd_streak > max_dd_duration:
-                max_dd_duration = dd_streak
-        if benchmark_equity > peak_benchmark:
-            peak_benchmark = benchmark_equity
-
-        strat_dd_pct = ((strategy_equity / peak_strategy) - 1) * 100 if peak_strategy > 0 else 0.0
-        bench_dd_pct = (
-            ((benchmark_equity / peak_benchmark) - 1) * 100 if peak_benchmark > 0 else 0.0
-        )
-        if strat_dd_pct < max_dd:
-            max_dd = strat_dd_pct
-
-        daily_ret = 0.0 if i == 0 or prev_equity <= 0 else strategy_equity / prev_equity - 1
-        if i > 0:
-            daily_returns.append(daily_ret)
-        prev_equity = strategy_equity
-
-        rolling_sharpe: float | None = None
-        if len(daily_returns) >= 20:
-            win = daily_returns[-20:]
-            mean = sum(win) / len(win)
-            variance = sum((r - mean) ** 2 for r in win) / len(win)
-            std = math.sqrt(variance)
-            rolling_sharpe = (
-                _round2(max(-6.0, min(6.0, ((mean - rf_daily) / std) * math.sqrt(252))))
-                if std > 1e-9
-                else 0
-            )
-
-        curve.append(
-            {
-                "date": bar["time"],
-                "close": _round2(close_px),
-                "strategy_equity": _round2(strategy_equity),
-                "benchmark_equity": _round2(benchmark_equity),
-                "strategy_return_pct": _round2(((strategy_equity / initial_capital) - 1) * 100),
-                "benchmark_return_pct": _round2(((benchmark_equity / initial_capital) - 1) * 100),
-                "strategy_drawdown_pct": _round2(strat_dd_pct),
-                "benchmark_drawdown_pct": _round2(bench_dd_pct),
-                "rolling_sharpe": rolling_sharpe,
-                "position": 1 if shares > 0 else 0,
-            }
-        )
-
-    monthly_map: dict[str, dict[str, float]] = {}
-    prev_strat_eq = initial_capital
-    prev_bench_eq = initial_capital
-    for pt in curve:
-        month_key = pt["date"][:7]
-        existing = monthly_map.get(month_key)
-        if existing is None:
-            monthly_map[month_key] = {
-                "startStrat": prev_strat_eq,
-                "endStrat": pt["strategy_equity"],
-                "startBench": prev_bench_eq,
-                "endBench": pt["benchmark_equity"],
-            }
-        else:
-            existing["endStrat"] = pt["strategy_equity"]
-            existing["endBench"] = pt["benchmark_equity"]
-        prev_strat_eq = pt["strategy_equity"]
-        prev_bench_eq = pt["benchmark_equity"]
-
-    monthly_returns = [
-        {
-            "month": month,
-            "strategy_return_pct": _round2(
-                ((v["endStrat"] / v["startStrat"]) - 1) * 100 if v["startStrat"] > 0 else 0.0
-            ),
-            "benchmark_return_pct": _round2(
-                ((v["endBench"] / v["startBench"]) - 1) * 100 if v["startBench"] > 0 else 0.0
-            ),
-        }
-        for month, v in monthly_map.items()
-    ]
-
-    final_equity = curve[-1]["strategy_equity"] if curve else initial_capital
-    benchmark_final = curve[-1]["benchmark_equity"] if curve else initial_capital
-    roi_pct = ((final_equity / initial_capital) - 1) * 100
-    benchmark_roi_pct = ((benchmark_final / initial_capital) - 1) * 100
-    years = max(1 / 252, len(bars) / 252)
-    cagr_pct = (max(0.01, final_equity / initial_capital) ** (1 / years) - 1) * 100
-
-    mean_daily = sum(daily_returns) / len(daily_returns) if daily_returns else 0.0
-    if len(daily_returns) > 1:
-        var_daily = sum((r - mean_daily) ** 2 for r in daily_returns) / (len(daily_returns) - 1)
-    else:
-        var_daily = 0.0
-    std_daily = math.sqrt(var_daily)
-    ann_vol_pct = std_daily * math.sqrt(252) * 100
-    sharpe = ((mean_daily - rf_daily) / std_daily) * math.sqrt(252) if std_daily > 1e-9 else 0.0
-
-    downside_sq = sum((r - rf_daily) ** 2 for r in daily_returns if (r - rf_daily) < 0)
-    downside_dev = math.sqrt(downside_sq / len(daily_returns)) if daily_returns else 0.0
-    sortino = (
-        ((mean_daily - rf_daily) / downside_dev) * math.sqrt(252) if downside_dev > 1e-9 else sharpe
-    )
-    calmar = cagr_pct / abs(max_dd) if abs(max_dd) > 0.05 else 0.0
-
-    winners = [t for t in trades if t["pnl"] > 0]
-    losers = [t for t in trades if t["pnl"] <= 0]
-    gross_win = sum(t["pnl"] for t in winners)
-    gross_loss = abs(sum(t["pnl"] for t in losers))
-    profit_factor = _round2(gross_win / gross_loss) if gross_loss > 0 else None
-    avg_win_pct = sum(t["return_pct"] for t in winners) / len(winners) if winners else 0.0
-    avg_loss_pct = sum(t["return_pct"] for t in losers) / len(losers) if losers else 0.0
-
-    return {
-        "start_date": bars[0]["time"] if bars else "",
-        "end_date": bars[-1]["time"] if bars else "",
-        "trading_days": len(bars),
-        "metrics": {
-            "roi_pct": _round2(roi_pct),
-            "cagr_pct": _round2(cagr_pct),
-            "benchmark_roi_pct": _round2(benchmark_roi_pct),
-            "alpha_pct": _round2(roi_pct - benchmark_roi_pct),
-            "sharpe_ratio": _round2(sharpe),
-            "sortino_ratio": _round2(sortino),
-            "calmar_ratio": _round2(calmar),
-            "annualized_vol_pct": _round2(ann_vol_pct),
-            "max_drawdown_pct": _round2(max_dd),
-            "max_drawdown_duration_days": max_dd_duration,
-            "current_drawdown_pct": _round2(curve[-1]["strategy_drawdown_pct"] if curve else 0.0),
-            "final_equity": _round2(final_equity),
-            "benchmark_final_equity": _round2(benchmark_final),
-            "currency": _currency_for_symbol(str(params["symbol"])),
-            "net_profit": _round2(final_equity - initial_capital),
-            "net_profit_usd": _round2(final_equity - initial_capital),
-            "total_trades": len(trades),
-            "winning_trades": len(winners),
-            "losing_trades": len(losers),
-            "win_rate_pct": _round2((len(winners) / len(trades)) * 100 if trades else 0.0),
-            "profit_factor": profit_factor,
-            "avg_win_pct": _round2(avg_win_pct),
-            "avg_loss_pct": _round2(avg_loss_pct),
-            "exposure_pct": _round2((invested_days / len(bars)) * 100 if bars else 0.0),
-            "total_fees": _round2(total_fees),
-            "total_fees_usd": _round2(total_fees),
-        },
-        "equity_curve": curve,
-        "monthly_returns": monthly_returns,
-        "trades": list(reversed(trades)),
     }
