@@ -69,6 +69,16 @@ METRIC_READ_FAILED = "venue_read_failed_total"
 #: Gauge of how many instruments the last adoption wrote.
 METRIC_LAST_ADOPTED = "venue_adoption_last_adopted"
 
+#: Pipeline-stage family (W5A T1). Same rule as above: names live here only.
+#: Histogram of seconds spent in one pipeline stage, labelled ``stage``.
+METRIC_STAGE_LATENCY = "pipeline_stage_latency_seconds"
+#: Counter of market-data frames dropped, labelled ``reason``.
+METRIC_FRAMES_DROPPED = "pipeline_frames_dropped_total"
+#: Counter of items a stage rejected, labelled ``stage`` and ``reason``.
+METRIC_STAGE_REJECTED = "pipeline_stage_rejected_total"
+#: Gauge of seconds the journal trails the live pipeline.
+METRIC_JOURNAL_LAG = "pipeline_journal_lag_seconds"
+
 #: A series key: the label set as a sorted tuple of ``(key, value)`` string
 #: pairs. Sorting is what makes label order irrelevant.
 LabelKey = tuple[tuple[str, str], ...]
