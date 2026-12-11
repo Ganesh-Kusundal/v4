@@ -32,7 +32,7 @@ from tradex_domain.events import (
 from tradex_domain.execution import OrderRequest
 from tradex_domain.protective import stop_hit, target_hit
 from tradex_domain.utils import q2
-from tradex_domain.value_objects import CorrelationId, Money, Price, Quantity
+from tradex_domain.value_objects import CorrelationId, Money, OrderId, Price, Quantity
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import FillSource, SimulatedFillSource
@@ -149,6 +149,40 @@ def _stop_gap_price(
         # Short: the exit buys back, so the adverse direction is up.
         adverse = max(level_d * (Decimal(1) + gap), Decimal(str(bar_high)))
     return float(max(adverse, _MIN_FILL_PRICE))
+
+
+#: ``stress``: a triggered stop fills at the worse of the modelled gap and the bar's
+#: worst print (adverse by design, not a claim about the venue). ``ohlc``: raw-price
+#: execution from the bar alone: a stop gapped through fills at the open, otherwise at
+#: its level less the named gap; a limit target fills at its level or the open if better.
+EXECUTION_POLICIES: Final = frozenset({"stress", "ohlc"})
+
+
+def _protective_fill_price(
+    policy: str,
+    kind: str,
+    entry_side: OrderSide,
+    level: float,
+    candle: Candle,
+    gap_bps: Decimal,
+) -> float:
+    """Price a triggered protective leg under the declared execution *policy*."""
+    low = float(candle.ohlc.low.value)
+    high = float(candle.ohlc.high.value)
+    if policy == "stress":
+        return _stop_gap_price(kind, entry_side, level, low, high, gap_bps)
+    open_ = float(candle.ohlc.open.value)
+    long = entry_side is OrderSide.BUY
+    if kind == "stop":
+        if (long and open_ <= level) or (not long and open_ >= level):
+            return open_  # gapped through: the first price available
+        gap = float(gap_bps) / 10_000.0
+        slipped = level * (1 - gap) if long else level * (1 + gap)
+        return max(slipped, low) if long else min(slipped, high)
+    # target: a limit, filled at its level or at the open when that is better
+    if (long and open_ >= level) or (not long and open_ <= level):
+        return open_
+    return level
 
 
 def _candles_timestamp_index(
@@ -446,12 +480,19 @@ class BacktestResult:
     calmar: float = 0.0
     #: Annualised standard deviation of per-bar returns.
     volatility: float = 0.0
-    #: Fraction of closed round trips that were profitable.
+    #: Fraction of closed round trips that were profitable, GROSS OF FEES: the
+    #: round trips are rebuilt from fills, which carry no per-order cost, so a
+    #: trip that loses money after fees can still count as a win.
     win_rate: float = 0.0
-    #: Gross profit over gross loss across closed round trips (0 when no loss).
+    #: Gross profit over gross loss across closed round trips (0 when no loss),
+    #: GROSS OF FEES (see ``win_rate``).
     profit_factor: float = 0.0
-    #: Average net P&L per closed round trip.
+    #: Average P&L per closed round trip, GROSS OF FEES (see ``win_rate``); the
+    #: fees are in ``total_fees`` and the equity curve, not in this figure.
     expectancy: float = 0.0
+    #: Names of the fields above that are gross of fees. Net versions are not
+    #: implemented yet; a consumer must not present these as net.
+    gross_metrics: tuple[str, ...] = ("win_rate", "profit_factor", "expectancy")
     #: Fraction of the entry-to-exit span spent holding a position.
     exposure: float = 0.0
     # --- Risk x-ray: drawdown episodes from the equity curve (not just the
@@ -477,6 +518,7 @@ class BacktestEngine:
         initial_capital: Decimal | float | str = DEFAULT_INITIAL_CAPITAL,
         sharpe_frequency: str = "1m",
         stop_gap_bps: Decimal | float | str = DEFAULT_STOP_GAP_BPS,
+        execution_policy: str = "stress",
         sizer: PositionSizer | None = None,
         max_order_value: Decimal | float | str = DEFAULT_MAX_ORDER_VALUE,
         risk_fraction: Decimal | float | str | None = DEFAULT_BACKTEST_RISK_FRACTION,
@@ -572,6 +614,12 @@ class BacktestEngine:
                 "may not fill better than the price it was stopped at"
             )
         self._stop_gap_bps = gap_bps
+        if execution_policy not in EXECUTION_POLICIES:
+            raise ValueError(
+                f"execution_policy must be one of {sorted(EXECUTION_POLICIES)} "
+                f"(got {execution_policy!r})"
+            )
+        self._execution_policy = execution_policy
         self._sizer = sizer
         self._max_order_value = Decimal(str(max_order_value))
         self._risk_fraction = None if risk_fraction is None else Decimal(str(risk_fraction))
@@ -808,13 +856,12 @@ class BacktestEngine:
         # stop/target and qty, erasing its protection entirely.
         active_brackets: dict[Any, list[_OpenBracket]] = {}
         protective_seq = 0
-        remainder_seq = 0
         #: Bar each instrument's current lot was opened on, so a corporate
         #: action is applied only to the lots that existed at its ex-date.
         lot_opened_at: dict[Any, datetime] = {}
         #: P0.2 remainder chase: unfilled quantity left by a volume-capped
         #: fill, re-submitted at each following bar's open until filled.
-        pending_remainder: list[dict[str, Any]] = []
+        resting_orders: dict[str, dict[str, Any]] = {}
         #: Protective exits awaiting their outcome, keyed by correlation id
         #: (Finding 11).  A triggered lot is registered here *before*
         #: submit and shrinks only when a fill confirms quantity; a
@@ -945,6 +992,16 @@ class BacktestEngine:
                     return (rec["stop"], rec["target"], rec["trailing_jump"])
             return None
 
+        def _pending_exit_field(f: Any, field: str, default: Any) -> Any:
+            key = _pending_key(getattr(f, "correlation_id", None))
+            rec = pending_protective.get(key) if key is not None else None
+            if rec is None:
+                for cand in pending_protective.values():
+                    if cand["order_id"] is not None and cand["order_id"] == f.order_id.value:
+                        rec = cand
+                        break
+            return rec[field] if rec is not None and field in rec else default
+
         def _settle_protective_fill(f: Any) -> None:
             """Shrink the pending lot by this fill's confirmed quantity.
 
@@ -1046,6 +1103,8 @@ class BacktestEngine:
                 "qty": float(f.quantity.value),
                 "rejected": False,
                 "reason": "",
+                "exit_kind": _pending_exit_field(f, "kind", None),
+                "dual_hit": _pending_exit_field(f, "dual_hit", False),
                 # The levels the order carried, for a chart to draw.
                 "stop": stop,
                 "target": target,
@@ -1061,15 +1120,8 @@ class BacktestEngine:
             # through its order legs instead (see ``_flush_remainder``),
             # so settlement by correlation id covers it too.
             _settle_protective_fill(f)
-            # A remainder chase of a protective exit carries the bracket's
-            # legs for the record, but it is still the exit executing: it
-            # must settle the pending lot, never register a new one.  Its
-            # tag is the tell (the chase keeps ``backtest-remainder``).
-            fill_tag = getattr(cache.get_order(f.order_id.value), "tag", None)
-            is_remainder_chase = fill_tag == "backtest-remainder"
             if (
                 (stop is not None or trailing is not None)
-                and not is_remainder_chase
                 and pending_legs is None
             ):
                 _register_bracket(f, stop, target, trailing)
@@ -1113,28 +1165,6 @@ class BacktestEngine:
                 # invented a gain (AC-19). Cleared above when the lot goes flat,
                 # so a later lot gets its own stamp.
                 lot_opened_at[inst_id] = f.timestamp
-            # P0.2: schedule the unfilled remainder of a volume-capped fill.
-            if self._partial_fills:
-                order = cache.get_order(f.order_id.value)
-                if order is not None:
-                    remaining = order.quantity.value - order.filled_quantity.value
-                    if remaining > 0:
-                        # A protective remainder keeps the bracket's levels:
-                        # the chase order carries them, so its fill record
-                        # and any later settlement see the same stop/target
-                        # the unfilled remainder is still protected by
-                        # (Finding 11).  Plain orders carry None.
-                        legs = _protective_legs_for_fill(
-                            f.order_id.value, getattr(f, "correlation_id", None)
-                        )
-                        pending_remainder.append({
-                            "instrument": f.instrument,
-                            "side": f.side,
-                            "remaining": remaining,
-                            "stop_loss_price": legs[0] if legs else None,
-                            "target_price": legs[1] if legs else None,
-                            "trailing_jump": legs[2] if legs else None,
-                        })
 
         bus.of_type(OrderFilled).subscribe(_on_fill)
 
@@ -1397,8 +1427,16 @@ class BacktestEngine:
             # worse of the modelled slippage past the trigger and the worst
             # price the bar actually printed (AC-19). A take-profit is a limit
             # order and is left alone — see `_stop_gap_price`.
-            exit_price = _stop_gap_price(
-                kind, bracket.side, level, low, high, self._stop_gap_bps,
+            exit_price = _protective_fill_price(
+                self._execution_policy, kind, bracket.side, level, candle,
+                self._stop_gap_bps,
+            )
+            # Stop-first on a bar that pierces both legs is a convention, not an
+            # observation: record that the bar was ambiguous.
+            dual_hit = bracket.target is not None and stop_hit(
+                candle, Price(value=Decimal(str(bracket.stop))), bracket.side
+            ) and target_hit(
+                candle, Price(value=Decimal(str(bracket.target))), bracket.side
             )
             # Size from the lot's remaining qty, capped by the live position:
             # the lot book alone can overstate the position (e.g. a bracketed
@@ -1425,6 +1463,8 @@ class BacktestEngine:
                 "stop": bracket.stop,
                 "target": bracket.target,
                 "trailing_jump": bracket.trailing_jump,
+                "kind": kind,
+                "dual_hit": dual_hit,
             }
             exit_side = (
                 OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
@@ -1531,63 +1571,43 @@ class BacktestEngine:
             queued.pop(0)
             _bridge_signal(signal, candle)
 
-        def _flush_remainder(candle: Candle) -> None:
-            """Re-submit one instrument's unfilled remainder at *candle*'s open.
+        def _track_resting(ev: OrderPlaced) -> None:
+            if self._partial_fills and ev.order.order_type is OrderType.MARKET:
+                resting_orders[ev.order.order_id.value] = {
+                    "instrument_id": ev.order.instrument.instrument_id,
+                    "since": self._clock.now(),
+                }
 
-            P0.2 only. A volume-capped fill leaves a remainder; this drives it
-            at each following bar's open until it fills or the data runs out. If
-            the bar has no liquidity (no fill at all), the remainder is kept for
-            the next bar rather than dropped.
+        bus.of_type(OrderPlaced).subscribe(_track_resting)
+
+        def _flush_remainder(candle: Candle) -> None:
+            """Advance this instrument's resting orders on *candle*, as themselves.
+
+            P0.2/T11. A volume-capped order keeps its identity, attributes and
+            protection: the fill source simply gives it the next fill the bar's
+            liquidity allows (none on a zero-volume bar) until it is complete.
+            An order never trades on the bar that placed it or last advanced it,
+            so one bar's volume cap is spent at most once.
             """
-            nonlocal remainder_seq
-            if not pending_remainder:
-                return
             inst_id = candle.instrument.instrument_id
-            idx = next(
-                (
-                    i for i, rec in enumerate(pending_remainder)
-                    if rec["instrument"].instrument_id == inst_id
-                ),
-                None,
-            )
-            if idx is None:
-                return
-            rec = pending_remainder.pop(idx)
-            qty = rec["remaining"]
-            if qty <= 0:
-                return
             open_price = Price(value=Decimal(str(candle.ohlc.open.value)))
-            remainder_seq += 1
-            request = OrderRequest(
-                instrument=rec["instrument"],
-                side=rec["side"],
-                order_type=OrderType.MARKET,
-                quantity=Quantity(value=qty),
-                price=open_price,
-                stop_loss_price=(
-                    None if rec.get("stop_loss_price") is None
-                    else Price(value=Decimal(str(rec["stop_loss_price"])))
-                ),
-                target_price=(
-                    None if rec.get("target_price") is None
-                    else Price(value=Decimal(str(rec["target_price"])))
-                ),
-                trailing_jump=(
-                    None if rec.get("trailing_jump") is None
-                    else Price(value=Decimal(str(rec["trailing_jump"])))
-                ),
-                correlation_id=CorrelationId(
-                    value=mint_correlation_id("backtest-remainder", remainder_seq)
-                ),
-                tag="backtest-remainder",
-                reference_timestamp=candle.timestamp,
-            )
-            receipt = engine.submit(request)
-            # No fill (zero liquidity this bar): keep chasing on the next bar.
-            # A partial fill re-queues itself through ``_on_fill`` instead.
-            new_order = cache.get_order(receipt.order_id.value)
-            if new_order is not None and new_order.filled_quantity.value <= 0:
-                pending_remainder.append(rec)
+            for oid, rec in list(resting_orders.items()):
+                if rec["instrument_id"] != inst_id or candle.timestamp <= rec["since"]:
+                    continue
+                order = engine.advance_resting(
+                    OrderId(value=oid),
+                    reference_timestamp=candle.timestamp,
+                    price=open_price,
+                )
+                rec["since"] = candle.timestamp
+                if (
+                    order is None
+                    or order.status in (
+                        OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
+                    )
+                    or order.filled_quantity.value >= order.quantity.value
+                ):
+                    del resting_orders[oid]
 
         # Stream historical events through the unified pipeline.
         equity_curve_dec: list[Decimal] = [initial_capital]
@@ -1643,6 +1663,12 @@ class BacktestEngine:
         unfilled = len(strategy_engine.pending_snapshot()) + sum(
             len(queued) for queued in bridge_pending.values()
         )
+        # T11: an order still resting when the data ends keeps what it filled;
+        # only its unfilled remainder is released, and it is counted here.
+        for oid in resting_orders:
+            if not pipeline_errors:
+                engine.cancel(OrderId(value=oid))
+            unfilled += 1
         if unfilled and not pipeline_errors:
             log.warning(
                 "backtest left %d signal(s) unfilled: the run ended before the "
