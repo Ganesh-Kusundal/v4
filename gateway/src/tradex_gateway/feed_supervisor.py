@@ -30,7 +30,8 @@ class _RebalanceRequest:
 class FeedSupervisor:
     """Serializes rebalance + monitor-cycle execution onto one thread."""
 
-    def __init__(self, hub: Any, interval: float) -> None:
+    def __init__(self, hub: Any, interval: float, timeout: float = 60.0) -> None:
+        self._timeout = timeout
         self._hub = hub
         self._interval = interval
         self._queue: queue.Queue[_RebalanceRequest | None] = queue.Queue()
@@ -55,7 +56,7 @@ class FeedSupervisor:
         self.start()
         future: Future = Future()
         self._queue.put(_RebalanceRequest(future=future))
-        return future.result()
+        return future.result(timeout=self._timeout)
 
     def stop(self) -> None:
         with self._lock:

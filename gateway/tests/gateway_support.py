@@ -184,6 +184,8 @@ class FakeBroker:
         self.depth30_sub_calls = 0
         self.fail_subscribe = False
         self.unsubscribed: list = []
+        self.unsubscribe_instruments_subs: list = []
+        self._sub_instruments: dict = {}
         self.universe = (
             universe if universe is not None else [equity(), index(), option(), option(right="PE")]
         )
@@ -233,7 +235,9 @@ class FakeBroker:
             raise RuntimeError("websocket unavailable")
         self.quote_sub_calls += 1
         self.quote_handlers.append(handler)
-        return f"{self.name}-quotes-{self.quote_sub_calls}"
+        sub = f"{self.name}-quotes-{self.quote_sub_calls}"
+        self._sub_instruments.setdefault(sub, []).extend(str(i.instrument_id) for i in instruments)
+        return sub
 
     def subscribe_depth(self, instruments, handler):
         self.depth_sub_calls += 1
@@ -245,11 +249,16 @@ class FakeBroker:
         self.depth_handlers.append(handler)
         return f"{self.name}-depth30-{self.depth30_sub_calls}"
 
-    def unsubscribe_instruments(self, instruments):
+    def unsubscribe_instruments(self, instruments, subscription=None):
+        self.unsubscribe_instruments_subs.append(subscription)
         self.unsubscribed.extend(str(item.instrument_id) for item in instruments)
 
     def unsubscribe(self, subscription):
         self.calls.append(("unsubscribe", subscription))
+        # Real adapters release a subscription's holds here.
+        for iid in self._sub_instruments.pop(subscription, []):
+            if iid not in self.unsubscribed:
+                self.unsubscribed.append(iid)
 
     def close(self):
         self.calls.append(("close",))

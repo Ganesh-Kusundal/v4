@@ -10,8 +10,8 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from enum import Enum
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Any, cast
 
 from tradex_domain.enums import Timeframe
@@ -21,12 +21,12 @@ from tradex_domain.market_calendar import IST, to_ist_naive
 from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
 
 from tradex_gateway.brokers import BrokerRuntime
+from tradex_gateway.config import GatewayConfig
 from tradex_gateway.connection_manager import Connection, ConnectionManager
 from tradex_gateway.connector_workers import ConnectorWorkers
+from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.feed_supervisor import FeedSupervisor
 from tradex_gateway.freshness import FreshnessTracker
-from tradex_gateway.config import GatewayConfig
-from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.market import CachedDepth, depth_payload, quote_payload
 from tradex_gateway.router import MarketDataRouter
 
@@ -38,6 +38,11 @@ log = logging.getLogger(__name__)
 #: overflow accounting and the queues built there share one source.
 _TICK_QUEUE_MAX = 4096
 _CONTROL_QUEUE_MAX = 256
+
+#: Ops whose frames supersede themselves per instrument while a drain is
+#: pending. Depth frames are full snapshots and quotes are last-price updates,
+#: so keeping only the newest of each loses nothing.
+_COALESCED_OPS = frozenset({"quote", "depth"})
 
 
 @dataclass(frozen=True)
@@ -59,9 +64,9 @@ class _Client:
     close_requested: bool = False
     dropped: int = 0
     # 3c scheduling-backlog state, all guarded by ``send_lock``: the latest
-    # not-yet-scheduled quote frame per instrument (coalescing replaces the
-    # value in place instead of scheduling another callback), plus whether
-    # a drain callback is already pending on the client loop.
+    # not-yet-scheduled frame per (op, instrument) — coalescing replaces the
+    # value in place instead of scheduling another callback — plus whether a
+    # drain callback is already pending on the client loop.
     send_lock: threading.Lock = field(default_factory=threading.Lock)
     pending_quotes: dict[str, dict[str, Any]] = field(default_factory=dict)
     send_scheduled: bool = False
@@ -102,6 +107,7 @@ class _BrokerFeed:
         self._greeks: dict[str, Instrument] = {}
         self._levels = 0
         self._quote_sub: Any | None = None
+        self._extra_quote_subs: list[Any] = []  # incremental adds on the same socket
         self._depth_sub: Any | None = None
         self._greeks_sub: Any | None = None
         self._quote_conn: Connection | None = None
@@ -181,7 +187,12 @@ class _BrokerFeed:
                 return
             greeks_values = list(instruments.values())
             greeks_cb = self._make_quote_cb(self._greeks_conn)
-            self._greeks_sub = self._io("greeks", lambda: sub_fn(greeks_values, greeks_cb))
+            try:
+                self._greeks_sub = self._io("greeks", lambda: sub_fn(greeks_values, greeks_cb))
+            except Exception:
+                self.hub._connections.release(self._greeks_conn)
+                self._greeks_conn = None
+                raise
             self._greeks = dict(instruments)
 
     def sync_quotes(self, instruments: Mapping[str, Instrument]) -> None:
@@ -202,9 +213,19 @@ class _BrokerFeed:
                     # Same socket, same generation: re-binding a fresh handler
                     # here would register a duplicate (backends key by
                     # ``id(handler)``), so the live callback is reused.
-                    self._io("quotes", lambda: self.broker.subscribe_quotes(add, self._quote_cb))
+                    extra = self._io(
+                        "quotes", lambda: self.broker.subscribe_quotes(add, self._quote_cb)
+                    )
+                    if extra is not None:
+                        self._extra_quote_subs.append(extra)
             if remove:
-                self._io("quotes", lambda: self.broker.unsubscribe_instruments(remove))
+                # Named, so only the quote hold goes: depth and greeks streams
+                # on the same instrument keep theirs.
+                sub = self._quote_sub
+                self._io(
+                    "quotes",
+                    lambda: self.broker.unsubscribe_instruments(remove, subscription=sub),
+                )
             self._quotes = dict(instruments)
 
     def has_depths(self) -> bool:
@@ -229,9 +250,14 @@ class _BrokerFeed:
             if self._depth_conn is None:
                 self._depth_refused = refused_key
                 return
-            self._depth_sub = self._subscribe_depth(
-                list(instruments.values()), levels, self._depth_conn
-            )
+            try:
+                self._depth_sub = self._subscribe_depth(
+                    list(instruments.values()), levels, self._depth_conn
+                )
+            except Exception:
+                self.hub._connections.release(self._depth_conn)
+                self._depth_conn = None
+                raise
             self._depths = dict(instruments)
             self._levels = levels
 
@@ -252,12 +278,8 @@ class _BrokerFeed:
             except Exception:  # noqa: BLE001 - teardown is best effort
                 pass
             self._depth_sub = None
-        if self._depths:
-            depths = list(self._depths.values())
-            try:
-                self._io("depth", lambda: self.broker.unsubscribe_instruments(depths))
-            except Exception:  # noqa: BLE001 - teardown is best effort
-                pass
+        # No unsubscribe_instruments here: unsubscribe(sub) already released the
+        # depth holds, and the instrument-wide drop would take the quote holds.
         self._depths = {}
         self._levels = 0
         self.hub._connections.release(self._depth_conn)
@@ -265,18 +287,11 @@ class _BrokerFeed:
 
     def stop(self) -> None:
         with self._lock:
-            instruments = (
-                list(self._quotes.values())
-                + list(self._depths.values())
-                + list(self._greeks.values())
-            )
-            if instruments:
-                try:
-                    self._io("quotes", lambda: self.broker.unsubscribe_instruments(instruments))
-                except Exception:  # noqa: BLE001 - teardown is best effort
-                    pass
+            # Released by named subscription: an instrument-wide drop would take
+            # holds belonging to other subscriptions on the same instrument.
             for kind, subscription in (
                 ("quotes", self._quote_sub),
+                *(("quotes", extra) for extra in self._extra_quote_subs),
                 ("depth", self._depth_sub),
                 ("greeks", self._greeks_sub),
             ):
@@ -288,6 +303,7 @@ class _BrokerFeed:
             for conn in (self._quote_conn, self._depth_conn, self._greeks_conn):
                 self.hub._connections.release(conn)
             self._quote_sub = None
+            self._extra_quote_subs = []
             self._depth_sub = None
             self._greeks_sub = None
             self._quote_conn = None
@@ -370,7 +386,7 @@ class LiveHub:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._supervisor: FeedSupervisor | None = None
-        self._workers = ConnectorWorkers()
+        self._workers = ConnectorWorkers(timeout=config.request_timeout)
         self._next_switch_at = 0.0
         self._stale_snapshot: set[str] = set()
         self._switch_level = 0
@@ -450,7 +466,18 @@ class LiveHub:
                 client.subscriptions[key] = _Subscription(mode, clamped_levels, timeframe)
             subscription_id = uuid.uuid4().hex
             client.subscription_map[subscription_id] = list(accepted)
-        broker = self._supervisor_rebalance()
+        try:
+            broker = self._supervisor_rebalance(strict=True)
+        except Exception as exc:  # noqa: BLE001 - never ack a subscribe that did not bind
+            # The client was told it failed, so a later rebalance must not bind it.
+            with self._lock:
+                client = self._clients.get(client_id)
+                if client is not None:
+                    client.subscription_map.pop(subscription_id, None)
+                    for key in added:
+                        client.subscriptions.pop(key, None)
+                        client.instruments.pop(key, None)
+            return _error("feed_unavailable", type(exc).__name__)
         return {
             "op": "ack",
             "subscription_id": subscription_id,
@@ -591,9 +618,11 @@ class LiveHub:
         of pending callbacks ahead of the 4096-frame queue bound (probe
         P5: 10 sends, 10 pending callbacks, 0 drops). Now:
 
-        * quote frames (``op == "quote"`` with an instrument) coalesce:
-          only the latest frame per instrument is kept pending, and each
-          superseded send counts as dropped;
+        * quote and depth frames coalesce per (op, instrument): only the
+          latest of each is kept pending, and each superseded send counts as
+          dropped. Depth frames are whole snapshots, so last-wins loses
+          nothing, and without this a stalled loop grew one pending entry per
+          depth frame — the unbounded backlog this method exists to prevent;
         * at most ONE drain callback is pending per client at any time -
           all other frames (control lane, depth, bars) ride the same
           scheduled drain in arrival order;
@@ -603,22 +632,30 @@ class LiveHub:
         """
         op = frame.get("op")
         instrument = frame.get("instrument")
-        coalescible = op == "quote" and isinstance(instrument, str) and bool(instrument)
+        coalescible = (
+            op in _COALESCED_OPS
+            and isinstance(instrument, str)
+            and bool(instrument)
+        )
+        # Keyed by op as well as instrument: a quote must never overwrite a
+        # pending depth snapshot for the same instrument, while repeated frames
+        # of one op do replace each other.
+        coalesce_key = f"{op}:{instrument}"
         with client.send_lock:
             if coalescible and client.send_scheduled:
                 # A drain is already pending on the loop: replace the staged
-                # quote for this instrument in place instead of scheduling
+                # frame for this instrument in place instead of scheduling
                 # another callback. The superseded send counts as dropped;
                 # the count rides on the next eviction report / frame.
-                if instrument in client.pending_quotes:
+                if coalesce_key in client.pending_quotes:
                     client.dropped += 1
-                client.pending_quotes[str(instrument)] = frame
+                client.pending_quotes[coalesce_key] = frame
                 return
             if coalescible:
-                # No drain pending yet: stage under the instrument key (a
+                # No drain pending yet: stage under the coalesce key (a
                 # following send before the drain runs finds send_scheduled
                 # set and coalesces onto this slot).
-                client.pending_quotes[str(instrument)] = frame
+                client.pending_quotes[coalesce_key] = frame
             else:
                 # Non-coalescible frames join the same pending drain queue
                 # under a synthetic key so they keep arrival order behind
@@ -750,15 +787,24 @@ class LiveHub:
         wanted: _Wanted,
         levels: int,
     ) -> None:
+        # Quote failures propagate (failover trigger); depth/greeks failures
+        # degrade only that stream and never move the quote feed.
         if feed.supports_option_greeks():
             feed.sync_quotes(wanted.quotes)
-            feed.sync_option_greeks(wanted.greeks)
+            self._degradable(feed, "greeks", lambda: feed.sync_option_greeks(wanted.greeks))
         else:
             feed.sync_quotes({**wanted.quotes, **wanted.greeks})
         if wanted.depths:
-            feed.sync_depth(wanted.depths, levels)
+            self._degradable(feed, "depth", lambda: feed.sync_depth(wanted.depths, levels))
         elif feed.has_depths():
-            feed.sync_depth({}, 0)
+            self._degradable(feed, "depth", lambda: feed.sync_depth({}, 0))
+
+    @staticmethod
+    def _degradable(feed: _BrokerFeed, kind: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 - this stream only
+            log.warning("live %s sync failed on %s: %s", kind, feed.name, type(exc).__name__)
 
     def _dwell_ok(self, runtime: BrokerRuntime) -> bool:
         if runtime.name == self._active:
@@ -811,10 +857,8 @@ class LiveHub:
             try:
                 return got.wait(timeout=3.0)
             finally:
-                try:
-                    runtime.broker.unsubscribe_instruments([instrument])
-                except Exception:  # noqa: BLE001 - probe cleanup best effort
-                    pass
+                # unsubscribe(sub) releases the probe's own hold; an
+                # instrument-wide drop would release another holder's too.
                 try:
                     runtime.broker.unsubscribe(sub)
                 except Exception:  # noqa: BLE001
@@ -904,6 +948,9 @@ class LiveHub:
         self._feed_state = to_state
         if to_state is FeedState.HALTED:
             self._halt_broadcast = True
+        elif to_state is FeedState.READY:
+            self._halted_since = None
+            self._halt_broadcast = False
         if not changed:
             return
         client_state = _CLIENT_STATE[to_state]
@@ -947,6 +994,11 @@ class LiveHub:
             self._stop_feed()
             return None
         choice = self._choose_broker(wanted.levels if wanted.depths else 5)
+        if choice is None and self._feed is not None and self._active is not None:
+            # Nobody choosable (active broker cooling down) but a feed is live:
+            # keep it and bind the new subscriptions on it rather than acking
+            # a subscribe that never reaches the wire.
+            choice = (self._active, 5)
         if choice is None:
             self._enter_no_feed("no_healthy_broker")
             return None
@@ -1094,11 +1146,13 @@ class LiveHub:
     def _ensure_supervisor(self) -> FeedSupervisor:
         if self._supervisor is None:
             interval = max(1.0, min(2.0, self._config.stale_after_seconds / 3))
-            self._supervisor = FeedSupervisor(self, interval)
+            self._supervisor = FeedSupervisor(
+                self, interval, timeout=2 * self._config.request_timeout
+            )
         self._supervisor.start()
         return self._supervisor
 
-    def _supervisor_rebalance(self) -> str | None:
+    def _supervisor_rebalance(self, *, strict: bool = False) -> str | None:
         """Route a rebalance through the supervisor actor (T34).
 
         Callers on the actor thread itself (monitor cycles) run inline;
@@ -1106,17 +1160,17 @@ class LiveHub:
         preserves synchronous ack semantics while serializing all
         feed-state transitions onto one thread.
         """
-        supervisor = self._supervisor
-        if (
-            supervisor is None
-            or self._stop.is_set()
-            or threading.current_thread() is supervisor.thread
-        ):
-            return self._rebalance()
         try:
-            return self._ensure_supervisor().request_rebalance()
+            if self._stop.is_set():
+                return self._rebalance()
+            supervisor = self._ensure_supervisor()
+            if threading.current_thread() is supervisor.thread:
+                return self._rebalance()
+            return supervisor.request_rebalance()
         except Exception:  # noqa: BLE001 - actor failure must not break clients
-            log.exception("feed supervisor rebalance failed; returning current broker")
+            log.exception("feed supervisor rebalance failed")
+            if strict:
+                raise
             return self._active
 
     def _ensure_monitor(self) -> None:

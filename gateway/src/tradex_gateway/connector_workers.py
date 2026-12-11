@@ -12,8 +12,9 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+from collections.abc import Callable
 from concurrent.futures import Future
-from typing import Any, Callable, TypeVar
+from typing import TypeVar
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +24,9 @@ T = TypeVar("T")
 class ConnectorWorkers:
     """Lazily-created daemon worker per (broker, kind), FIFO command queue."""
 
-    def __init__(self) -> None:
+    def __init__(self, timeout: float = 30.0) -> None:
+        # Deadline for call_sync; the hub passes GATEWAY_REQUEST_TIMEOUT.
+        self._timeout = timeout
         self._lock = threading.Lock()
         self._queues: dict[tuple[str, str], queue.Queue] = {}
         self._threads: dict[tuple[str, str], threading.Thread] = {}
@@ -35,7 +38,10 @@ class ConnectorWorkers:
         return future
 
     def call_sync(self, broker: str, kind: str, fn: Callable[[], T]) -> T:
-        return self.call(broker, kind, fn).result()
+        # A timeout raises TimeoutError, which callers treat as a broker error.
+        # shortcut: the hung call keeps its worker thread; later calls on the
+        # same (broker, kind) queue behind it and time out in turn.
+        return self.call(broker, kind, fn).result(timeout=self._timeout)
 
     def stop_all(self, timeout: float = 5.0) -> None:
         with self._lock:

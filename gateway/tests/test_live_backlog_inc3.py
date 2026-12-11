@@ -109,6 +109,40 @@ def test_control_frames_are_not_coalesced_even_when_scheduled() -> None:
     assert [frame["n"] for frame in drained] == list(range(8))
 
 
+def test_stalled_loop_coalesces_depth_frames_without_losing_quotes() -> None:
+    """Depth coalesces per instrument and never evicts a pending quote.
+
+    A depth frame is a whole snapshot, so last-wins loses nothing — and
+    without coalescing a stalled loop grew one pending entry per depth frame,
+    the unbounded backlog this method exists to prevent.
+    """
+    hub = _hub()
+    fake_loop = _CountingLoop()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=_TICK_QUEUE_MAX)
+    control: asyncio.Queue = asyncio.Queue(maxsize=_CONTROL_QUEUE_MAX)
+    hub.add_client("c1", fake_loop, queue, control)  # type: ignore[arg-type]
+    client = hub._clients["c1"]
+
+    sends = 32
+    for n in range(sends):
+        hub._send(client, {"op": "quote", "instrument": "NSE:RELIANCE", "n": n})
+        hub._send(client, {"op": "depth", "instrument": "NSE:RELIANCE", "n": n})
+
+    # One pending frame per (op, instrument), not one per send.
+    assert len(client.pending_quotes) == 2
+    assert len(fake_loop.scheduled) <= 1
+
+    for callback in fake_loop.scheduled:
+        callback()  # type: ignore[operator]
+    drained = []
+    while not queue.empty():
+        drained.append(queue.get_nowait())
+    assert {(frame["op"], frame["n"]) for frame in drained} == {
+        ("quote", sends - 1),
+        ("depth", sends - 1),
+    }
+
+
 def test_queue_max_constants_are_the_stream_queue_sizes() -> None:
     """live.py's constants must be the single source for stream.py queues."""
     assert _TICK_QUEUE_MAX == STREAM_TICK_MAX == 4096

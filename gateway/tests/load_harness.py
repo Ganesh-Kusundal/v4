@@ -115,6 +115,7 @@ class ChaosBroker:
         self.subscribe_depth_calls = 0
         self.subscribed: list[str] = []
         self.unsubscribed_instruments: list[str] = []
+        self._sub_instruments: dict[str, list[str]] = {}
         self.quote_handlers: list[Any] = []
         self.depth_handlers: list[Any] = []
 
@@ -187,7 +188,9 @@ class ChaosBroker:
             self.subscribe_quotes_calls += 1
             self.quote_handlers.append(handler)
             self.subscribed.extend(str(item.instrument_id) for item in instruments)
-        return f"{self.name}-quotes-{self.subscribe_quotes_calls}"
+            sub = f"{self.name}-quotes-{self.subscribe_quotes_calls}"
+            self._sub_instruments.setdefault(sub, []).extend(str(i.instrument_id) for i in instruments)
+        return sub
 
     def subscribe_depth(self, instruments, handler):
         if self.sockets_dead:
@@ -201,12 +204,13 @@ class ChaosBroker:
     def subscribe_depth_30(self, instruments, handler):
         return self.subscribe_depth(instruments, handler)
 
-    def unsubscribe_instruments(self, instruments):
+    def unsubscribe_instruments(self, instruments, subscription=None):
         with self._lock:
             self.unsubscribed_instruments.extend(str(item.instrument_id) for item in instruments)
 
     def unsubscribe(self, subscription):
-        return None
+        with self._lock:
+            self.unsubscribed_instruments.extend(self._sub_instruments.pop(subscription, []))
 
     def close(self) -> None:
         return None
