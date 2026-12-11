@@ -1,9 +1,4 @@
-"""Desk inputs.
-
-shortcut: ``RiskLimits`` here carries only what sizing reads. W2A's frozen domain
-``RiskLimits`` (wave 2a) is not in the tree yet; swap this for it once it lands.
-``Candidate``/``MarketView`` are the T4 products; these are the fields T1 consumes.
-"""
+"""Desk inputs: ``Candidate`` and ``MarketView`` (limits are domain ``RiskLimits``)."""
 
 from __future__ import annotations
 
@@ -11,16 +6,12 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)
-class RiskLimits:
-    total_capital: float
-    max_risk_pct: float
-
-
-@dataclass(frozen=True, slots=True)
 class Candidate:
     symbol: str
     planned_entry: float
     planned_stop_loss: float
+    total_capital: float = 0.0
+    max_risk_pct: float = 1.0
     planned_target: float | None = None
     side: str = "LONG"  # LONG | SHORT
     product_mode: str = "MIS"  # MIS | CNC

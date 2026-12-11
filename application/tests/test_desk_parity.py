@@ -3,10 +3,21 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from tradex_application.desk import Candidate, MarketView, RiskLimits, evaluate_gates, plan_position
+from tradex_application.desk import Candidate, MarketView, evaluate_gates, plan_position
+from tradex_domain.risk_budget import RiskLimits
+
+BIG = Decimal(10**12)
+LIMITS = RiskLimits(
+    max_order_value=BIG,
+    max_position_value=BIG,
+    max_orders_per_minute=100,
+    max_daily_loss_amt=BIG,
+    max_drawdown_pct=Decimal(100),
+)
 
 _FX = Path(__file__).resolve().parents[2] / "tests/golden/fixtures/ts_parity"
 
@@ -29,8 +40,10 @@ def test_plan_position_matches_fixture(case: dict) -> None:
             side=opt["side"],
             product_mode=opt["productMode"],
             tick_size=opt["tickSize"],
+            total_capital=i["totalCapital"],
+            max_risk_pct=i["maxRiskPct"],
         ),
-        RiskLimits(total_capital=i["totalCapital"], max_risk_pct=i["maxRiskPct"]),
+        LIMITS,
     )
     got = {
         "maxRiskAmount": plan.max_risk_amount,
@@ -112,3 +125,18 @@ def test_evaluate_gates_matches_fixture(case: dict) -> None:
     assert r.spread == of["liquidity"]["spread"]
     assert r.atr_pct_of_price == of["volatility"]["atrPctOfPrice"]
     assert r.fee_schedule == "unverified"
+
+
+def test_plan_position_caps_quantity_at_max_order_value() -> None:
+    cand = Candidate(
+        symbol="X", planned_entry=500, planned_stop_loss=490, total_capital=100000, max_risk_pct=1
+    )
+    tight = RiskLimits(
+        max_order_value=Decimal(10000),
+        max_position_value=BIG,
+        max_orders_per_minute=100,
+        max_daily_loss_amt=BIG,
+        max_drawdown_pct=Decimal(100),
+    )
+    assert plan_position(cand, LIMITS).calculated_quantity == 91
+    assert plan_position(cand, tight).calculated_quantity == 20  # floor(10000 / 500)

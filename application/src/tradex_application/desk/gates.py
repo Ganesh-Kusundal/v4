@@ -44,7 +44,8 @@ def _liquidity(m: MarketView, price: float, planned_qty: int) -> list[str]:
     bq = m.bid_depth_qty
     if bq is not None and bq > 0 and planned_qty > 0 and bq < _MIN_TOP_BOOK_COVERAGE * planned_qty:
         reasons.append(
-            f"Gate 1: Thin top of book ({int(bq + 0.5)} shares bid vs {planned_qty} planned, slippage risk)"
+            f"Gate 1: Thin top of book ({int(bq + 0.5)} shares bid vs "
+            f"{planned_qty} planned, slippage risk)"
         )
     return reasons
 

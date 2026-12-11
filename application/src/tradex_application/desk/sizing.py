@@ -11,10 +11,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from tradex_domain.enums import OrderSide, ProductType
+from tradex_domain.risk_budget import RiskLimits
 from tradex_execution.fees import schedule_for
 
 from tradex_application.desk._num import round_to_tick, to_fixed
-from tradex_application.desk.types import Candidate, RiskLimits
+from tradex_application.desk.types import Candidate
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,8 +63,8 @@ def _finite(x: float, default: float) -> float:
 
 
 def plan_position(candidate: Candidate, limits: RiskLimits) -> PositionPlan:
-    capital = max(0.0, _finite(limits.total_capital, 0.0))
-    risk_pct = max(0.1, min(10.0, _finite(limits.max_risk_pct, 1.0)))
+    capital = max(0.0, _finite(candidate.total_capital, 0.0))
+    risk_pct = max(0.1, min(10.0, _finite(candidate.max_risk_pct, 1.0)))
     tick = (
         candidate.tick_size
         if math.isfinite(candidate.tick_size) and candidate.tick_size > 0
@@ -99,6 +100,10 @@ def plan_position(candidate: Candidate, limits: RiskLimits) -> PositionPlan:
         if qty * rps + fees_at_stop(qty) <= max_risk + 1e-9:
             break
         qty = max(0, qty - max(1, math.floor(qty * 0.05)))
+
+    # Session limit: a single order may not exceed max_order_value (shrinking only lowers risk).
+    cap = math.floor(limits.max_order_value / Decimal(str(entry)))
+    qty = min(qty, int(cap))
 
     f_stop = fees_at_stop(qty)
     f_target = (
