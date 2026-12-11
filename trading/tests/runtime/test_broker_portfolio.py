@@ -11,7 +11,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from gateway_support import FakeBroker, FakeClock, gateway_config, make_quote
+
+# gateway_support moved to market_data/tests in W3B T1 (INT merge fix).
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "market_data" / "tests"))
+from gateway_support import FakeBroker, FakeClock, gateway_config, make_quote  # noqa: E402
 from tradex_domain.errors import (
     AuthenticationError,
     BudgetExhaustedError,

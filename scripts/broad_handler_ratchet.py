@@ -49,7 +49,12 @@ def _is_broad(h: ast.ExceptHandler) -> bool:
 def count(root: Path) -> dict[str, int]:
     out: dict[str, int] = {}
     for pkg in sorted(root.glob("**/src/*")):
-        if not pkg.is_dir() or ".venv" in pkg.relative_to(root).parts:
+        if not pkg.is_dir():
+            continue
+        parts = pkg.relative_to(root).parts
+        # Skip venvs, node_modules, and nested worktrees: only the repo's own
+        # top-level packages count (INT fix after ** glob swept them in).
+        if any(p == ".venv" or p == "node_modules" or p == ".worktrees" or p.startswith(".") for p in parts):
             continue
         n = 0
         for f in sorted(pkg.rglob("*.py")):

@@ -1,0 +1,18 @@
+{
+  "analytics/src/tradex_analytics": 0,
+  "application/src/tradex_application": 0,
+  "brokers/src/tradex_brokers": 51,
+  "config/src/tradex_config": 0,
+  "domain/src/tradex_domain": 0,
+  "execution/src/tradex_execution": 40,
+  "gateway/src/tradex_gateway": 1,
+  "httputil/src/tradex_http": 0,
+  "interfaces/src/tradex_interfaces": 74,
+  "market_data/src/tradex_market_data": 63,
+  "observability/src/tradex_observability": 0,
+  "reactive/src/tradex_reactive": 8,
+  "replay/src/tradex_replay": 2,
+  "runtime/src/tradex_runtime": 85,
+  "services/duckdb-analytics/src/duck_analytics": 1,
+  "strategy/src/tradex_strategy": 7
+}
