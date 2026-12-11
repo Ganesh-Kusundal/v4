@@ -1,0 +1,31 @@
+{
+  "recorded_at": "2026-12-11T07:04:00.814872+00:00",
+  "note": "Baseline timing on today's code (W0 T5): recorded, not targeted. Smallest honest run exercising the backtest path: one seeded symbol, five 1m sessions. The brief's Nifty 500 window was NOT run; targets for later waves must not be read off this single-symbol figure. Reproduce with tests/golden/measure_baseline.py.",
+  "reproducer": "python tests/golden/measure_baseline.py",
+  "what_was_run": {
+    "path": "ParquetMarketProvider/MarketWindowLoader -> BacktestEngine().run (internal ExecutionEngine, as routes/chart.py constructs it)",
+    "strategy": "SmaCrossStrategy(strategy_id='w0-baseline-sma', fast=3, slow=6)",
+    "universe_size": 1,
+    "symbols": [
+      "RELIANCE"
+    ],
+    "timeframe": "1m",
+    "window": {
+      "start": "2026-06-29 09:15:00",
+      "end": "2026-07-03 15:29:00",
+      "bar_count": 1545
+    },
+    "seed_command": "python trading/scripts/seed_e2e_datalake.py --root <scratch> --days 5 --seed 20260913 --end 2026-07-03 --force",
+    "result_of_timed_run": {
+      "num_trades": 269,
+      "fills": 269
+    }
+  },
+  "reps": 3,
+  "runs_seconds": [
+    0.071335,
+    0.06608,
+    0.066329
+  ],
+  "median_seconds": 0.066329
+}

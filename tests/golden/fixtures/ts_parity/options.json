@@ -1,0 +1,108 @@
+{
+  "generated_by": "vibe-trading/backend/__tests__/captureParityFixtures.test.ts",
+  "note": "W0 T3 capture of bsmPriceAndGreeks (Black-Scholes-Merton) over fixed inputs.",
+  "functions": {
+    "bsmPriceAndGreeks": [
+      {
+        "label": "atm-call",
+        "input": {
+          "optionType": "call",
+          "S": 100,
+          "K": 100,
+          "T": 0.25,
+          "r": 0.06,
+          "sigma": 0.2,
+          "q": 0
+        },
+        "output": {
+          "price": 4.746878052304197,
+          "delta": 0.5792596846244751,
+          "gamma": 0.03910426939754559,
+          "theta": -0.030168765216760866,
+          "vega": 0.19552134698772794,
+          "rho": 0.1329477260253583
+        }
+      },
+      {
+        "label": "atm-put",
+        "input": {
+          "optionType": "put",
+          "S": 100,
+          "K": 100,
+          "T": 0.25,
+          "r": 0.06,
+          "sigma": 0.2,
+          "q": 0
+        },
+        "output": {
+          "price": 3.2580720126104623,
+          "delta": -0.4207403153755249,
+          "gamma": 0.03910426939754559,
+          "theta": -0.013975144291779016,
+          "vega": 0.19552134698772794,
+          "rho": -0.11333025887540737
+        }
+      },
+      {
+        "label": "itm-call",
+        "input": {
+          "optionType": "call",
+          "S": 100,
+          "K": 90,
+          "T": 0.5,
+          "r": 0.06,
+          "sigma": 0.25,
+          "q": 0.01
+        },
+        "output": {
+          "price": 14.365110732276932,
+          "delta": 0.7915788001004097,
+          "gamma": 0.015967033312331236,
+          "theta": -0.02215256237443546,
+          "vega": 0.19958791640414048,
+          "rho": 0.3239638463888202
+        }
+      },
+      {
+        "label": "otm-put",
+        "input": {
+          "optionType": "put",
+          "S": 100,
+          "K": 110,
+          "T": 0.5,
+          "r": 0.06,
+          "sigma": 0.3,
+          "q": 0
+        },
+        "output": {
+          "price": 12.515435055276228,
+          "delta": -0.5799669992319854,
+          "gamma": 0.018427230578278952,
+          "theta": -0.011127467565800112,
+          "vega": 0.2764084586741843,
+          "rho": -0.3525606748923738
+        }
+      },
+      {
+        "label": "deep-otm-call",
+        "input": {
+          "optionType": "call",
+          "S": 100,
+          "K": 150,
+          "T": 0.1,
+          "r": 0.06,
+          "sigma": 0.15,
+          "q": 0
+        },
+        "output": {
+          "price": 0,
+          "delta": 0,
+          "gamma": 4.0843984271698904e-17,
+          "theta": -1.2588899261825005e-17,
+          "vega": 6.126597640754836e-17,
+          "rho": 0
+        }
+      }
+    ]
+  }
+}
