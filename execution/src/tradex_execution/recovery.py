@@ -9,12 +9,14 @@ from decimal import Decimal
 
 from tradex_domain.enums import OrderStatus, OrderType, TimeInForce
 from tradex_domain.events import (
+    BrokerOrderAcknowledged,
+    BrokerOrderRequested,
     CashAccountInitialized,
     CashReconciled,
     DomainEvent,
     OrderFilled,
 )
-from tradex_domain.execution import Order
+from tradex_domain.execution import Order, OrderRequest
 from tradex_domain.protocols import EventStore
 from tradex_domain.value_objects import Money, Price, Quantity
 
@@ -69,6 +71,12 @@ class RecoveryOutcome:
 
     recovery: RecoveryResult
     cash: CashState | None
+    #: Dispatch intents (``BrokerOrderRequested``) with no matching ACK in
+    #: the log (W1A T7): the venue may hold these orders, so recovery
+    #: surfaces them for reconciliation instead of dropping them silently.
+    #: Matched by correlation id when present; an uncorrelated intent is
+    #: matched by the ACK's order request fingerprint (instrument/side/qty).
+    uncertain_dispatches: tuple[OrderRequest, ...] = ()
 
     @property
     def events_replayed(self) -> int:
@@ -332,7 +340,49 @@ def recover_trading_cache(
         if any(isinstance(e, CashAccountInitialized) for e in events)
         else None
     )
-    return RecoveryOutcome(recovery=recovery, cash=cash)
+    return RecoveryOutcome(
+        recovery=recovery, cash=cash,
+        uncertain_dispatches=_uncertain_dispatches(events),
+    )
+
+
+def _uncertain_dispatches(
+    events: Sequence[DomainEvent],
+) -> tuple[OrderRequest, ...]:
+    """Intents journaled but never ACKed, in log order (T7).
+
+    Matching is sequential: an ACK with a correlation id settles the intent
+    carrying the same id; without ids, an ACK settles the earliest still
+    open intent for the same instrument/side/quantity.
+    """
+    open_intents: list[OrderRequest] = []
+
+    def _key(req: OrderRequest) -> str | None:
+        return req.correlation_id.value if req.correlation_id is not None else None
+
+    for event in events:
+        if isinstance(event, BrokerOrderRequested):
+            open_intents.append(event.request)
+        elif isinstance(event, BrokerOrderAcknowledged):
+            _ack_obj = event.correlation_id
+            if _ack_obj is None:
+                _ack_obj = getattr(event.order, "correlation_id", None)
+            ack_key = _ack_obj.value if _ack_obj is not None else None
+            match_index = None
+            for i, req in enumerate(open_intents):
+                if ack_key is not None and _key(req) == ack_key:
+                    match_index = i
+                    break
+                if ack_key is None and _key(req) is None and (
+                    req.instrument == event.order.instrument
+                    and req.side == event.order.side
+                    and req.quantity == event.order.quantity
+                ):
+                    match_index = i
+                    break
+            if match_index is not None:
+                open_intents.pop(match_index)
+    return tuple(open_intents)
 
 
 

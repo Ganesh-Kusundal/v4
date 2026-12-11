@@ -191,19 +191,35 @@ class TestBootPersistenceWiring:
         finally:
             session.stop()
 
-    def test_live_boot_requires_persistence_path(self, monkeypatch, tmp_path) -> None:
+    def test_live_boot_derives_default_persistence_path(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        # W1A T1 (journal always): a live boot without an explicit persistence
+        # path no longer raises — _compose_durability derives
+        # default_persistence_path(mode, broker) under the runtime dir.
+        # Supersedes the pre-W1A "requires persistence path" expectation.
         import tradex_runtime.live as live_mod
 
+        monkeypatch.setenv("TRADEX_RUNTIME_DIR", str(tmp_path))
         broker = MagicMock()
         broker.capabilities = dhan_capabilities()
         backend = MagicMock()
+        backend.subscribe_orders = MagicMock()
         broker.stream_backend.return_value = backend
+        broker.get_orderbook.return_value = []
+        broker.get_positions.return_value = []
+        broker.master_loader = None
         monkeypatch.setattr(live_mod, "build_broker_from_env", lambda _p, **_kw: broker)
 
         cfg = AppConfig(
             risk=permissive_risk(), mode="live",
             broker_id=BrokerId.DHAN, live_enabled=True,
+            runtime_dir=str(tmp_path),
             execution=ExecutionConfig(strategy_ids=("test_strategy",)),
         )
-        with pytest.raises(ValueError, match="persistence"):
-            boot(cfg)
+        session = boot(cfg)
+        try:
+            assert session.engine._require_durable_events is True  # noqa: SLF001
+            assert session.engine._event_store is not None  # noqa: SLF001
+        finally:
+            session.stop()

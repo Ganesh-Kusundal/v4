@@ -269,6 +269,40 @@ class CashReconciled(DomainEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class KillSwitchTripped(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """Kill switch tripped (W1A T2/T8). ``timestamp`` is when it tripped.
+
+    Journaled so a tripped switch survives a restart: boot rebuilds the
+    tripped state from the latest safety event instead of starting armed.
+    ``shutdown()`` deliberately does NOT emit this — stopping a process is
+    not a trip, and a clean restart must not boot halted.
+    """
+
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class KillSwitchReset(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """Kill switch explicitly reset (W1A T8). Clears the trip only — it does
+    not arm live orders; arming stays a separate ``LiveOrdersArmed`` step."""
+
+
+@dataclass(frozen=True, slots=True)
+class LiveOrdersArmed(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """Live order entry armed (W1A T8). The second explicit step after a
+    reset: reset clears the halt, arming re-opens admission."""
+
+
+@dataclass(frozen=True, slots=True)
+class LiveOrdersDisarmed(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """Live order entry disarmed (W1A T8). Admission denied until armed."""
+
+
+@dataclass(frozen=True, slots=True)
 class BarRevised(DomainEvent):
     stream: ClassVar[str] = "system"
     """A closed bar was corrected by a print that arrived late.
@@ -376,6 +410,10 @@ __all__ = [
     "ErrorOccurred",
     "FeedGapDetected",
     "FeedRecovered",
+    "KillSwitchReset",
+    "KillSwitchTripped",
+    "LiveOrdersArmed",
+    "LiveOrdersDisarmed",
     "OrderCancelled",
     "OrderFilled",
     "OrderModified",

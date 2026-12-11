@@ -75,3 +75,46 @@ def test_broker_is_not_called_when_the_intent_write_fails() -> None:
         "the order reached the broker despite a failed durable intent write"
     )
     assert engine.kill_switch is True
+
+
+def test_halt_between_reserve_and_ack_leaves_no_orphan() -> None:
+    """Trip lands while the venue call is in flight: the ACKed order is recorded and cancelled.
+
+    Without a post-ACK halt check the order is live at the venue, recorded
+    ACK in the local book, and returned as submitted — the trip's cancel-all
+    ran before the order existed locally, so nothing ever cancels it.
+    """
+    from tradex_domain.enums import OrderStatus
+    from tradex_execution.fill_sources import make_order
+
+    store = InMemoryEventStore()
+    holder: dict = {}
+
+    class _HaltingSource:
+        reaches_venue = True
+        submission_boundary_crossed = False
+        position_projection_owned = False
+
+        def submit(self, request):
+            holder["engine"].trip("halt during dispatch")
+            return make_order(request, status=OrderStatus.ACK), None
+
+        def cancel(self, order_id):
+            holder.setdefault("cancelled", []).append(order_id.value)
+
+    source = _HaltingSource()
+    engine = ExecutionEngine(
+        bus=_bus(), fill_source=source, cache=TradingCache(),
+        event_store=store, cash=Decimal("100000"), require_durable_events=True,
+    )
+    holder["engine"] = engine
+    try:
+        receipt = engine.submit(_request())
+        assert receipt.status is not OrderStatus.ACK
+        orders = engine.cache.all_orders()
+        assert orders and orders[0].status is OrderStatus.CANCELLED, (
+            f"halted-after-ACK order left orphaned as {orders}"
+        )
+        assert holder.get("cancelled") == [orders[0].order_id.value]
+    finally:
+        engine.shutdown()

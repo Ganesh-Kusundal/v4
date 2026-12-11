@@ -247,3 +247,59 @@ def test_a_raising_risk_check_releases_the_key_for_a_retry() -> None:
     assert risk.calls == 2, "the retry must reach the risk gate, not idempotency_in_flight"
     assert receipt.message == "submitted"
     assert source.submit_calls == 1
+
+
+def test_paper_boot_has_event_store(tmp_path) -> None:
+    """W1A T1: a paper boot with no persistence path still gets a durable journal."""
+    from tradex_config.schema import AppConfig
+    from tradex_domain.enums import BrokerId, Mode
+    from tradex_runtime.startup import boot
+    from trading.tests.risk_support import permissive_risk
+
+    cfg = AppConfig(
+        broker_id=BrokerId.PAPER, mode=Mode.PAPER, runtime_dir=str(tmp_path),
+        risk=permissive_risk(),
+    )
+    session = boot(cfg)
+    try:
+        store = getattr(session, "event_store", None) or getattr(
+            session.engine, "_event_store", None
+        )
+        assert store is not None, "paper boot built an engine with no event store"
+        assert session.engine.orders_allowed().allowed is True
+    finally:
+        session.stop()
+
+
+def test_property_cash_conservation_and_idempotent_reapply() -> None:
+    """Task 9 property: cash = anchor - buys + sells - fees; re-applying a fill is a no-op."""
+    import itertools
+
+    from tradex_domain.events import CashAccountInitialized, OrderFilled
+    from tradex_domain.execution import Fill as _Fill
+    from tradex_domain.value_objects import OrderId
+    from tradex_execution.recovery import fold_cash
+
+    anchor = Decimal("100000")
+    inst = _request().instrument
+    for buy_qty, sell_qty in itertools.product([0, 5, 10], [0, 3]):
+        events: list = [CashAccountInitialized(amount=anchor)]
+        expected = anchor
+        fills = []
+        if buy_qty:
+            fills.append(_Fill(
+                order_id=OrderId("b1"), instrument=inst, side=OrderSide.BUY,
+                quantity=Quantity(Decimal(buy_qty)), price=Price(Decimal("100")),
+            ))
+            expected -= Decimal(buy_qty) * 100
+        if sell_qty:
+            fills.append(_Fill(
+                order_id=OrderId("s1"), instrument=inst,
+                side=OrderSide.SELL, quantity=Quantity(Decimal(sell_qty)),
+                price=Price(Decimal("110")),
+            ))
+            expected += Decimal(sell_qty) * 110
+        for f in fills:
+            events.append(OrderFilled(fill=f))
+            events.append(OrderFilled(fill=f))  # idempotent re-apply
+        assert fold_cash(events).cash == expected, (buy_qty, sell_qty)

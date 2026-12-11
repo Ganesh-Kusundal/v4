@@ -180,6 +180,21 @@ def from_env() -> AppConfig:
     )
 
 
+def default_persistence_path(
+    mode: str, broker: str, *, runtime_dir: str | Path | None = None,
+) -> Path:
+    """The journal path for *mode*/*broker* — a path in every mode (W1A T1).
+
+    Resolves the OPEN-2 signature conflict: the master signature is
+    ``(mode, broker)`` but today's path depends on ``config.runtime_dir``;
+    ``runtime_dir`` is therefore an optional keyword defaulting to
+    :func:`default_runtime_dir_str`, and boot passes ``cfg.runtime_dir``
+    explicitly. Live keeps its historical ``live/<broker>.sqlite`` shape.
+    """
+    base = Path(runtime_dir) if runtime_dir is not None else Path(default_runtime_dir_str())
+    return base / str(mode).lower() / f"{str(broker).lower()}.sqlite"
+
+
 def serve_config(config: AppConfig, *, broker_id: BrokerId, mode: str) -> AppConfig:
     """Apply the serve command's explicit broker/mode to a loaded config.
 
@@ -240,4 +255,10 @@ def load_env_file(path: str | Path, *, override: bool = False) -> tuple[str, ...
     return tuple(loaded)
 
 
-__all__ = ["_parse_bool", "from_env", "load_env_file", "serve_config"]
+__all__ = [
+    "_parse_bool",
+    "default_persistence_path",
+    "from_env",
+    "load_env_file",
+    "serve_config",
+]

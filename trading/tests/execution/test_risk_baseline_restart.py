@@ -181,6 +181,48 @@ def test_without_the_store_a_restart_forgets_the_peak(tmp_path) -> None:
     assert rm2.check(_buy(tag="alpha@1.0.0"), now=now) is True
 
 
+def test_daily_loss_guard_survives_restart(tmp_path) -> None:
+    """Account-level (unattributed) daily loss survives a restart via the store.
+
+    Day starts flat, book loses 200 against a 100 limit (breaker tripped),
+    process restarts over the same store file: the guard must still deny.
+    """
+    path = str(tmp_path / "risk.db")
+    now = datetime.now(UTC)
+    pnl = [Decimal("0")]
+
+    def _acct_book():
+        return [
+            _OwnedPosition(
+                strategy_id="", realized=pnl[0],
+                quantity=Quantity(value=Decimal("10")),
+                mark_price=Price(value=Decimal("100")), marked_at=now,
+            )
+        ]
+
+    store1 = SQLiteRiskBaselineStore(path)
+    rm1 = RiskManager(
+        max_daily_loss_amt=Decimal("100"), baseline_store=store1,
+        positions_provider=_acct_book, clock=_CLOCK,
+    )
+    rm1.check(_buy(), now=now)  # day-start baseline at flat
+    pnl[0] = Decimal("-200")
+    assert rm1.check(_buy(), now=now) is False
+    store1.close()
+
+    store2 = SQLiteRiskBaselineStore(path)
+    rm2 = RiskManager(
+        max_daily_loss_amt=Decimal("100"), baseline_store=store2,
+        positions_provider=_acct_book, clock=_CLOCK,
+    )
+    try:
+        assert rm2.check(_buy(), now=now) is False, (
+            "account daily-loss guard forgot the loss across restart"
+        )
+    finally:
+        store2.close()
+
+
 def test_a_previous_days_baseline_is_not_reused(tmp_path) -> None:
     """A row stamped with yesterday's date must not leak into today's limit.
     The day rolls forward, so an old row is dropped on load and today starts

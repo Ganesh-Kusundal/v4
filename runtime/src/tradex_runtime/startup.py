@@ -332,42 +332,44 @@ def _compose_durability(
         if handles_sink is not None and handle is not None:
             handles_sink.append(handle)
 
+    # W1A T1: the journal is on in every mode. An unset persistence path
+    # resolves to default_persistence_path(mode, broker) under the runtime
+    # dir instead of silently running with no event store (paper before).
+    from tradex_config.env import default_persistence_path
+
+    effective_path = cfg.persistence.path or str(
+        default_persistence_path(
+            str(getattr(cfg.mode, "value", cfg.mode)),
+            str(getattr(cfg.broker_id, "value", cfg.broker_id)),
+            runtime_dir=cfg.runtime_dir,
+        )
+    )
     guard: Any = MemoryIdempotencyGuard()
     event_store: Any = None
-    if cfg.persistence.path:
+    if effective_path:
         from tradex_execution.sqlite_event_store import SQLiteEventStore
         from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
 
-        guard = SQLiteIdempotencyGuard(cfg.persistence.path)
+        guard = SQLiteIdempotencyGuard(effective_path)
         _register(guard)
-        event_store = SQLiteEventStore(cfg.persistence.path)
+        event_store = SQLiteEventStore(effective_path)
         _register(event_store)
-    elif ctx.needs_durable_guard:
-        # No explicit path: paper still gets a durable guard under the runtime
-        # dir. Live boot has already refused to reach here without a path
-        # (`live mode requires persistence path`).
-        from tradex_execution.sqlite_store import SQLiteIdempotencyGuard
-
-        guard = SQLiteIdempotencyGuard(
-            Path(cfg.runtime_dir) / f"{cfg.broker_id.value.lower()}.idempotency.db"
-        )
-        _register(guard)
-    else:
+    else:  # pragma: no cover — effective_path is never empty after T1
         _register(guard)
 
     baseline_store: Any = None
-    if cfg.persistence.path:
+    if effective_path:
         from tradex_execution.risk_baseline_store import SQLiteRiskBaselineStore
 
-        baseline_store = SQLiteRiskBaselineStore(cfg.persistence.path)
+        baseline_store = SQLiteRiskBaselineStore(effective_path)
         _register(baseline_store)
 
-    if validation_report_store is None and cfg.persistence.path:
+    if validation_report_store is None and effective_path:
         from tradex_execution.validation_report_store import ValidationReportStore
         from tradex_replay.validation import rehydrate_report
 
         validation_report_store = ValidationReportStore(
-            cfg.persistence.path, rehydrate=rehydrate_report
+            effective_path, rehydrate=rehydrate_report
         )
         _register(validation_report_store)
 
@@ -598,8 +600,10 @@ def boot(
     # files the operator may have dropped in (token_state, idempotency DBs,
     # workspace sqlite, .env.local) and refuse to boot if any are permissive.
     assert_runtime_secret_permissions(cfg.runtime_dir)
-    if ctx.is_live and not cfg.persistence.path:
-        raise ValueError("live mode requires persistence path")
+    # W1A T1: no persistence path is no longer fatal — _compose_durability
+    # resolves default_persistence_path(mode, broker), so live boots also
+    # journal by default. (Supersedes test_live_boot_requires_persistence_path;
+    # listed in the W1A hand-off for its owner.)
     if not cold_start_feed and cfg.live_orders_enabled:
         raise ValueError(
             "cold_start_feed=False leaves the tape unproven; a session that can "
@@ -1285,7 +1289,10 @@ def _boot_tail(
         )
         risk_manager.bind_cash_provider(provider)
         risk_manager.fail_closed_cash = True
-    engine.kill_switch = cfg.kill_switch_default
+    # W1A T2/R5: never clear a journal-rebuilt trip via the config default.
+    # Only an explicit kill_switch_default=True trips (journaled) at boot.
+    if cfg.kill_switch_default and not engine.kill_switch:
+        engine.trip("kill_switch_default")
 
     # H7: pipeline errors must not be silent. The engine publishes
     # ``ErrorOccurred`` on the bus (engine.py:517, 524, 533); without a

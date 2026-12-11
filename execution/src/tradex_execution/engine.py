@@ -13,7 +13,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from contextlib import nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
@@ -31,6 +31,10 @@ from tradex_domain.events import (
     CancelRequested,
     DomainEvent,
     ErrorOccurred,
+    KillSwitchReset,
+    KillSwitchTripped,
+    LiveOrdersArmed,
+    LiveOrdersDisarmed,
     OrderCancelled,
     OrderFilled,
     OrderModified,
@@ -92,6 +96,9 @@ from tradex_execution.reconciliation import (
 from tradex_execution.risk import (
     RiskCheckResult,  # noqa: F401 — re-exported for callers of engine
     RiskManager,
+)
+from tradex_execution.sqlite_event_store import (  # noqa: F401 — re-exported
+    JournalUnavailable,
 )
 from tradex_execution.trading_cache import TradingCache
 
@@ -191,6 +198,20 @@ class FillCashRefused(ValueError):
     """A fill was refused because the ledger cannot pay for it."""
 
 
+@dataclass(frozen=True, slots=True)
+class OrderGate:
+    """Verdict of :meth:`ExecutionEngine.orders_allowed` (W1A T4/R5).
+
+    One fail-closed engine gate folding kill-switch, live-arming and the
+    journal requirement. Distinct from ``Session.order_gate`` (a raising
+    callable owned by the session layer, W3A) — this is the engine-side
+    value routes (W1E) read.
+    """
+
+    allowed: bool
+    reason: str | None = None
+
+
 class ExecutionEngine:
     """Single order spine as reactive pipeline.
 
@@ -280,6 +301,13 @@ class ExecutionEngine:
         self._order_manager = OrderManager(self._cache)
         self._position_manager = PositionAccountant(self._cache)
         self._kill_switch = KillSwitch(metrics=metrics, risk=risk_manager, cache=self._cache)
+        #: W1A T4: live-order arming, seeded from the risk master gate so an
+        #: engine built without one (backtest doubles) defaults armed, then
+        #: rebuilt from the journal's safety events below (T2).
+        self._live_armed = bool(
+            getattr(risk_manager, "live_orders_enabled", True)
+        ) if risk_manager is not None else True
+        self._rebuild_safety_state()
         self._reconciler = reconciler if reconciler is not None else ReconciliationEngine()
         #: Bounded LRU dedup for applied fill events — re-published broker
         #: fills are skipped, distinct partial fills are each applied in full.
@@ -362,7 +390,7 @@ class ExecutionEngine:
         """
         if self._kill_switch.active:
             return
-        self._kill_switch.trip(reason, cancel=self.cancel)
+        self.trip(reason, cancel=self.cancel)
         self._bus.publish(ErrorOccurred(error=RuntimeError(reason)))
 
     def _setup_pipeline(self) -> None:
@@ -428,7 +456,7 @@ class ExecutionEngine:
             )
             if self._require_durable_events:
                 if not self._kill_switch.active:
-                    self._kill_switch.trip(
+                    self.trip(
                         f"EventStore.append failed: {exc}",
                         cancel=self.cancel,
                     )
@@ -491,11 +519,11 @@ class ExecutionEngine:
             else:
                 if not self._kill_switch.active:
                     if exclude_order_id is None:
-                        self._kill_switch.trip(
+                        self.trip(
                             f"EventStore.append failed: {payload}", cancel=self.cancel,
                         )
                     else:
-                        self._kill_switch.trip(
+                        self.trip(
                             f"EventStore.append failed: {payload}", cancel=None,
                         )
                         log.error(
@@ -571,8 +599,182 @@ class ExecutionEngine:
             )
         return None
 
+    # ------------------------------------------------------------------
+    # Safety state: kill switch + live arming (W1A T2/T4/T8, corrections R5)
+    # ------------------------------------------------------------------
+
+    def _journal_safety(self, event: DomainEvent) -> bool:
+        """Raw-append a safety event. True when durable (or no store).
+
+        Deliberately NOT :meth:`_append`: a failed safety append must not
+        recurse into a trip through the generic failure path. Callers
+        decide the fail-closed local action themselves.
+        """
+        if self._event_store is None:
+            return True
+        try:
+            self._event_store.append(event)
+        except Exception:
+            log.exception("safety journal append failed for %s", type(event).__name__)
+            return False
+        return True
+
+    def _rebuild_safety_state(self) -> None:
+        """Rebuild tripped/armed state from the journal's safety events (T2).
+
+        Latest wins in log order: Tripped halts + disarms, Reset clears the
+        halt only, Armed re-opens admission, Disarmed closes it. An
+        unreadable journal fails closed (halted) rather than booting armed
+        on a log it cannot prove. No safety events → constructor defaults.
+        """
+        if self._event_store is None:
+            return
+        try:
+            # No TypeError fallback to replay("orders") (fix round): safety
+            # events live on the "system" stream, so an orders-only replay
+            # would see no safety events and boot untripped — fail-open. A
+            # TypeError here takes the same halted path as any unreadable
+            # journal below.
+            events = list(self._event_store.replay("*"))  # type: ignore[arg-type]
+        except Exception as exc:
+            log.error("safety-state rebuild failed; starting halted: %s", exc)
+            self._kill_switch.reason = f"journal_unreadable: {exc}"
+            self._kill_switch.set()
+            self._live_armed = False
+            return
+        seen = False
+        for event in events:
+            if isinstance(event, KillSwitchTripped):
+                seen = True
+                self._kill_switch.reason = event.reason
+                self._live_armed = False
+            elif isinstance(event, KillSwitchReset):
+                seen = True
+                self._kill_switch.reason = ""
+            elif isinstance(event, LiveOrdersArmed):
+                seen = True
+                self._live_armed = True
+            elif isinstance(event, LiveOrdersDisarmed):
+                seen = True
+                self._live_armed = False
+        if not seen:
+            return
+        # Re-derive the tripped flag from the final state, not incrementally.
+        tripped = any(
+            isinstance(e, KillSwitchTripped) for e in events
+        ) and not (
+            self._last_safety_is_reset(events)
+        )
+        if tripped:
+            self._kill_switch.set()
+        elif self._kill_switch.active:
+            self._kill_switch.clear()
+        if self._risk is not None:
+            try:
+                self._risk.live_orders_enabled = bool(
+                    self._live_armed and not tripped
+                )
+            except Exception:  # noqa: BLE001 — a risk double may refuse the set
+                pass
+
+    @staticmethod
+    def _last_safety_is_reset(events: list) -> bool:
+        """True when the last trip/reset event in the log is a reset."""
+        decision = False
+        for event in events:
+            if isinstance(event, KillSwitchTripped):
+                decision = True
+            elif isinstance(event, KillSwitchReset):
+                decision = False
+        return not decision
+
+    def orders_allowed(self) -> OrderGate:
+        """The one fail-closed engine gate (T4): kill, arming, journal.
+
+        Feed readiness stays a separate pipeline check in ``submit``. Deny
+        reasons are stable strings: ``kill_switch_active``,
+        ``live_orders_disarmed``, ``journal_unavailable``.
+        """
+        if self._kill_switch.active:
+            return OrderGate(False, "kill_switch_active")
+        if not self._live_armed:
+            return OrderGate(False, "live_orders_disarmed")
+        if self._risk is not None and not getattr(
+            self._risk, "live_orders_enabled", True
+        ):
+            return OrderGate(False, "live_orders_disarmed")
+        if self._require_durable_events and self._event_store is None:
+            return OrderGate(False, "journal_unavailable")
+        return OrderGate(True, None)
+
+    def trip(self, reason: str = "", *, cancel: Any = ...) -> list[str]:
+        """Halt + journal ``KillSwitchTripped`` (T8). Idempotent when tripped.
+
+        The journal write is attempted first; if it fails the halt still
+        takes effect locally (fail closed) — a trip must never be lost
+        behind a broken journal. Internal callers pass ``cancel=self.cancel``.
+        """
+        if self._kill_switch.active:
+            return []  # already halted: no duplicate journal, no re-cancel
+        self._journal_safety(KillSwitchTripped(reason=reason))
+        self._live_armed = False
+        cancel_fn = self.cancel if cancel is ... else cancel
+        return self._kill_switch.trip(reason, cancel=cancel_fn)
+
+    def reset(self) -> None:
+        """Clear a trip (T8). Journal-first: a failed write keeps the halt.
+
+        Reset does NOT arm live orders — ``arm_live()`` is the separate,
+        explicit second step. Raises :class:`JournalUnavailable` when the
+        reset could not be recorded, leaving the switch tripped.
+        """
+        if not self._journal_safety(KillSwitchReset()):
+            raise JournalUnavailable("kill-switch reset was not durably journaled")
+        self._kill_switch.reason = ""
+        self._kill_switch.clear()
+
+    def arm_live(self) -> None:
+        """Arm live order entry (T8). Journal-first, fail-closed on failure.
+
+        Refused while the kill switch is tripped (fix round): arming under a
+        trip would let trip→arm→reset reopen admission with no deliberate
+        arm-after-reset, and would journal an ``Armed`` the rebuild replays
+        the same way. Reset first, then arm — the only path back. The
+        refusal raises before any state change and writes no journal event,
+        so a rebuild sees Tripped,Reset and correctly boots disarmed.
+        """
+        if self._kill_switch.active:
+            raise RuntimeError(
+                "cannot arm live orders while the kill switch is tripped; "
+                "reset first, then arm"
+            )
+        if not self._journal_safety(LiveOrdersArmed()):
+            raise JournalUnavailable("live-orders arm was not durably journaled")
+        self._live_armed = True
+        if self._risk is not None:
+            try:
+                self._risk.live_orders_enabled = True
+            except Exception:  # noqa: BLE001
+                pass
+
+    def disarm_live(self) -> None:
+        """Disarm live order entry (T8). Takes effect even if journaling fails."""
+        journaled = self._journal_safety(LiveOrdersDisarmed())
+        self._live_armed = False
+        if self._risk is not None:
+            try:
+                self._risk.live_orders_enabled = False
+            except Exception:  # noqa: BLE001
+                pass
+        if not journaled:
+            raise JournalUnavailable("live-orders disarm was not durably journaled")
+
     def shutdown(self) -> None:
-        """Gracefully shut down the execution engine."""
+        """Gracefully shut down the execution engine.
+
+        Stops order entry locally via ``KillSwitch.set()`` WITHOUT
+        journaling a trip (R5/T8): a clean restart must boot untripped.
+        """
         log.info("ExecutionEngine shutting down...")
         self._kill_switch.set()
         # Only the inbound fill bridge remains subscribed (AC-22 removed the
@@ -686,13 +888,16 @@ class ExecutionEngine:
             request.instrument, request.correlation_id, sync,
         )
 
-        # 0. Kill switch (cheap — must precede any reservation)
-        if self._kill_switch.active:
+        # 0. One fail-closed gate (W1A T4): kill switch + live arming +
+        # journal requirement, before any reservation. Feed readiness
+        # stays its own check below.
+        gate = self.orders_allowed()
+        if not gate.allowed:
             return self._reject_intake(
                 request,
-                "kill_switch_active",
+                gate.reason or "orders_not_allowed",
                 sync=sync,
-                metric_suffix="kill_switch_active",
+                metric_suffix=gate.reason or "orders_not_allowed",
             )
 
         if self._require_feed and self._feed_supervisor is None:
@@ -970,7 +1175,7 @@ class ExecutionEngine:
                 # the reservation blocks a retry of THIS request, but other
                 # strategies would keep adding exposure to a book whose true
                 # state is unknown — so halt admission until it is reconciled.
-                failures = self._kill_switch.trip(
+                failures = self.trip(
                     "unknown_broker_outcome: the venue may have accepted an "
                     f"order this process cannot account for ({exc})",
                     cancel=self.cancel,
@@ -1059,6 +1264,39 @@ class ExecutionEngine:
             with self._cid_for_order_lock:
                 self._cid_for_order[order.order_id] = reserved_cid
 
+        # T6/R5 halt-after-ACK: a trip that landed while the venue call was
+        # in flight ran its cancel-all before this order existed locally.
+        # The order is recorded above (Placed+Ack durable, in the OMS), so
+        # cancel it now instead of returning it as a live submission — no
+        # orphan at the venue. A synchronous fill is already terminal
+        # accounting and needs no cancel.
+        if fill is None:
+            _post_ack_gate = self.orders_allowed()
+            if not _post_ack_gate.allowed:
+                log.error(
+                    "halt between reserve and ACK for %s (%s); cancelling venue order",
+                    order.order_id, _post_ack_gate.reason,
+                )
+                try:
+                    self.cancel(order.order_id)
+                except Exception:
+                    log.exception(
+                        "halted-after-ACK order %s could not be cancelled; "
+                        "operator reconciliation required", order.order_id,
+                    )
+                    raise RuntimeError("halted_after_ack_uncancelled") from None
+                cancelled = self._cache.get_order(order.order_id.value) or order
+                return (
+                    OrderReceipt(
+                        order_id=cancelled.order_id,
+                        status=OrderStatus.CANCELLED,
+                        message=f"halted_after_ack: {_post_ack_gate.reason}",
+                        correlation_id=request.correlation_id,
+                    )
+                    if sync
+                    else None
+                )
+
         if fill is not None:
             # Guard: skip position update if fill source owns projection
             # (PaperBroker projects positions itself). Idempotent against
@@ -1081,7 +1319,16 @@ class ExecutionEngine:
                 if isinstance(exc, FillCashRefused):
                     # R11: the venue-ACKed order is already in the OMS and the
                     # log; without a terminal event it would stay ACK forever.
-                    self._reject_after_cash_refusal(order, str(exc), cid)
+                    # A failed terminal append must neither mask the original
+                    # FillCashRefused nor strand the reservation below, so it
+                    # is logged here and the release + re-raise still run.
+                    try:
+                        self._reject_after_cash_refusal(order, str(exc), cid)
+                    except Exception:
+                        log.exception(
+                            "cash-refused terminal REJECTED not durable for %s",
+                            order.order_id,
+                        )
                 # The fill did not take effect. Release the reservation so the
                 # client can retry: leaving it reserved makes every later
                 # attempt answer PENDING/idempotency_in_flight forever, and
@@ -1173,10 +1420,12 @@ class ExecutionEngine:
         """Move an order whose fill was refused for cash to a durable REJECTED."""
         latest = self._cache.get_order(order.order_id.value) or order
         rejected = latest.transition_to(OrderStatus.REJECTED)
-        self._order_manager.upsert(rejected)
         event = OrderRejected(order=rejected, reason=reason, correlation_id=cid)
+        # Durable BEFORE projecting (R11): flipping the cache first left a
+        # REJECTED the log could not account for when the append failed.
         if not self._append(event):
             raise RuntimeError("order_rejected_not_durable")
+        self._order_manager.upsert(rejected)
         self._bus.publish(event)
         if self._metrics is not None:
             self._metrics.counter("orders.rejected").inc()
@@ -1688,6 +1937,14 @@ class ExecutionEngine:
         except FillCashRefused as exc:
             self._fill.cancel(order_id)
             log.warning("Resting remainder of %s dropped: %s", order_id, exc)
+            # R11: drop means terminal — journal REJECTED instead of stranding
+            # the OMS order at ACK/PARTIALLY_FILLED forever.
+            try:
+                self._reject_after_cash_refusal(order, str(exc), order.correlation_id)
+            except Exception:
+                log.exception(
+                    "resting cash-refusal REJECTED not durable for %s", order_id,
+                )
             return self._cache.get_order(order_id.value)
 
     def _submit_impl(self, request: OrderRequest) -> OrderReceipt:
@@ -1703,7 +1960,7 @@ class ExecutionEngine:
         Delegates to :class:`KillSwitch`, which owns the halt logic; the cancel
         callable is the engine's own ``cancel`` so venue dispatch stays here.
         """
-        return self._kill_switch.trip(reason, cancel=self.cancel)
+        return self.trip(reason, cancel=self.cancel)
 
     def reconcile(
         self,
@@ -1795,7 +2052,7 @@ class ExecutionEngine:
         guard's rationale). ``cache=`` accepts a stand-in for tests, exactly as
         the plain function always has.
         """
-        return _adopt_venue_positions_impl(
+        outcome = _adopt_venue_positions_impl(
             broker=broker,
             local_positions=(
                 local_positions
@@ -1810,6 +2067,14 @@ class ExecutionEngine:
             adopt=adopt,
             read=read,
         )
+        # T7: an applied adoption is a durable event, not a silent book
+        # rewrite — a restart must be able to see the venue truth was adopted.
+        if outcome.applied:
+            self._append(ReconciliationResult(
+                drift_count=0,
+                detail=f"venue_adoption applied adopted={outcome.adopted_count}",
+            ))
+        return outcome
 
     def cancel(
         self,
@@ -1988,9 +2253,10 @@ class ExecutionEngine:
         # idempotency key so a halted modify neither dispatches nor
         # leaks a reservation. (Cancel is deliberately NOT gated this
         # way — the trip path itself cancels through it.)
-        if self._kill_switch.active:
+        _gate = self.orders_allowed()
+        if not _gate.allowed:
             raise OrderRejectedError(
-                f"Order {order_id.value}: kill_switch_active"
+                f"Order {order_id.value}: {_gate.reason or 'orders_not_allowed'}"
             )
         # N2: reserve the modification's idempotency key (bound to the
         # request hash) first. A completed key replays the original
@@ -2113,8 +2379,9 @@ class ExecutionEngine:
                 # against it would widen the divergence, not resolve it. The book
                 # keeps the fills it holds and the kill switch halts new work.
                 if not self._kill_switch.active:
-                    self._kill_switch.trip(
+                    self.trip(
                         f"order modify below filled quantity: {order_id.value}",
+                        cancel=None,
                     )
                 raise RuntimeError(
                     f"order_modified_below_filled_needs_reconciliation: {order_id.value} "

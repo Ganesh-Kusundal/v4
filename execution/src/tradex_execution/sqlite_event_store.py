@@ -85,6 +85,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
+from tradex_domain.errors import SDKError
 from tradex_domain.events import DomainEvent
 from tradex_domain.execution import Fill
 
@@ -148,6 +149,17 @@ GENESIS_HASH = "0" * 64
 #: keeps the bare stream names of the pre-2.0 schema, which is the shape every
 #: existing database on disk still holds.
 UNSCOPED_ACCOUNT = "*"
+
+
+class JournalUnavailable(SDKError):
+    """The durable journal could not record a safety-critical transition.
+
+    Raised where acting without the record would be unsafe: arming live
+    orders or resetting a tripped kill switch whose journal write failed
+    must not take effect locally — fail closed, stay halted/disarmed.
+    Placement is ``tradex_execution`` (W1A owns it this wave;
+    ``domain/errors.py`` is not a W1A file).
+    """
 
 
 class EventDecodeError(RuntimeError):
@@ -364,6 +376,10 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     ("tradex_domain.events", "ErrorOccurred"),
     ("tradex_domain.events", "FeedGapDetected"),
     ("tradex_domain.events", "FeedRecovered"),
+    ("tradex_domain.events", "KillSwitchReset"),
+    ("tradex_domain.events", "KillSwitchTripped"),
+    ("tradex_domain.events", "LiveOrdersArmed"),
+    ("tradex_domain.events", "LiveOrdersDisarmed"),
     ("tradex_domain.events", "OrderCancelled"),
     ("tradex_domain.events", "OrderFilled"),
     ("tradex_domain.events", "OrderModified"),

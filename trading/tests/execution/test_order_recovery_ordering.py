@@ -73,6 +73,44 @@ def _rebuild(*events):
     return cache
 
 
+def test_recovery_replays_uncertain_dispatch() -> None:
+    """A dispatch intent with no ACK is surfaced by recovery, not dropped.
+
+    Crash after BrokerOrderRequested was journaled but before the venue
+    answer: recovery must report the uncertain dispatch so reconciliation
+    can ask the venue, instead of rebuilding a book that pretends the
+    order never existed.
+    """
+    from tradex_domain.enums import OrderType, TimeInForce
+    from tradex_domain.events import BrokerOrderAcknowledged, BrokerOrderRequested
+    from tradex_domain.execution import OrderRequest
+    from tradex_domain.value_objects import CorrelationId
+
+    request = OrderRequest(
+        instrument=INSTRUMENT, side=OrderSide.BUY, order_type=OrderType.LIMIT,
+        quantity=Quantity(value=Decimal("10")), price=Price(value=Decimal("100")),
+        time_in_force=TimeInForce.DAY,
+        correlation_id=CorrelationId("uncertain-1"),
+    )
+    store = InMemoryEventStore()
+    store.append(CashAccountInitialized(amount=Decimal("100000")))
+    store.append(BrokerOrderRequested(request=request, correlation_id=CorrelationId("uncertain-1")))
+    outcome = recover_trading_cache(store, TradingCache())
+    assert outcome.uncertain_dispatches == (request,)
+
+    # Once the ACK lands, the dispatch is certain and leaves the list.
+    store2 = InMemoryEventStore()
+    store2.append(CashAccountInitialized(amount=Decimal("100000")))
+    store2.append(BrokerOrderRequested(
+        request=request, correlation_id=CorrelationId("uncertain-1"),
+    ))
+    store2.append(BrokerOrderAcknowledged(
+        order=_order("o9", OrderStatus.ACK), correlation_id=CorrelationId("uncertain-1"),
+    ))
+    outcome2 = recover_trading_cache(store2, TradingCache())
+    assert outcome2.uncertain_dispatches == ()
+
+
 def test_partial_fill_then_cancel_recovers_as_cancelled() -> None:
     cache = _rebuild(
         OrderPlaced(order=_order("o1", OrderStatus.ACK)),

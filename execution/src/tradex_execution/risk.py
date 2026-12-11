@@ -1175,14 +1175,11 @@ class RiskManager:
             entry = (today, self._equity_pnl_for(strategy_id), Decimal(0))
         net = self._equity_pnl_for(strategy_id) - entry[1]
         peak = max(entry[2], net)
-        # The unattributed bucket is the account aggregate; it is held in memory
-        # (there is no strategy id to key a durable row by) so its day-start
-        # baseline is stable for the session. A real strategy id is also written
-        # through to the durable store so a restart resumes the same baseline.
-        if strategy_id is None:
-            self._strategy_baselines[key] = (entry[0], entry[1], peak)
-        else:
-            self._persist_baseline(strategy_id, (entry[0], entry[1], peak))
+        # The unattributed bucket is the account aggregate. It persists under
+        # the empty-string key (W1A T5): a restart must resume the account
+        # daily-loss baseline, not reset it to a flattering zero — keying by
+        # "" is a perfectly good SQLite TEXT primary key.
+        self._persist_baseline(key, (entry[0], entry[1], peak))
         return net, peak
 
     def _drawdown_of(self, peak: Decimal, net: Decimal) -> Decimal | None:

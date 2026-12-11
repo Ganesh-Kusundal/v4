@@ -236,6 +236,59 @@ def test_repeated_rejections_never_latch_the_session_halting() -> None:
         engine.shutdown()
 
 
+def test_append_failure_on_unknown_outcome_stops_entry() -> None:
+    """Journal failure recording the unknown outcome: entry stops, trip journaled-or-local.
+
+    The UnknownSubmission append raises; the engine must still halt entry
+    (kill switch set, orders_allowed denied) rather than keep trading on a
+    book it could not record.
+    """
+    from tradex_domain.events import DomainEvent
+
+    class _FailUnknown(InMemoryEventStore):
+        def append(self, event: DomainEvent) -> int:
+            if type(event).__name__ in {"UnknownSubmission", "KillSwitchTripped"}:
+                raise RuntimeError("disk full")
+            return super().append(event)
+
+    fill_source = MagicMock()
+    fill_source.submission_boundary_crossed = True
+    fill_source.submit.side_effect = OSError("connection lost")
+    engine = ExecutionEngine(
+        bus=_bus(), fill_source=fill_source, cache=TradingCache(),
+        event_store=_FailUnknown(), cash=Decimal("100000"),
+        require_durable_events=True,
+    )
+    try:
+        with pytest.raises(OrderSubmissionUnknownError):
+            engine.submit(_request())
+        assert engine.kill_switch is True
+        assert engine.orders_allowed().allowed is False
+        # A subsequent order is refused at intake, never reaching the venue.
+        fill_source.submit.reset_mock()
+        engine.submit(_request())
+        fill_source.submit.assert_not_called()
+    finally:
+        engine.shutdown()
+
+
+def test_broker_timeout_keeps_record_and_trips() -> None:
+    """A broker timeout after send keeps the durable record and trips."""
+    from tradex_domain.events import UnknownSubmission
+
+    engine = _live_engine(_BrokerThatFailsAfterSend())
+    store = engine._event_store
+    try:
+        with pytest.raises(OrderSubmissionUnknownError):
+            engine.submit(_tagged("timeout-1"))
+        assert engine.kill_switch is True
+        recorded = [e for e in store.replay("orders") if isinstance(e, UnknownSubmission)]
+        assert recorded, "no durable UnknownSubmission record kept"
+        assert "transport" in recorded[0].detail.lower()
+    finally:
+        engine.shutdown()
+
+
 def test_a_transport_failure_after_send_still_halts() -> None:
     """The fix must not weaken the genuine case: uncertainty still stops us."""
     engine = _live_engine(_BrokerThatFailsAfterSend())

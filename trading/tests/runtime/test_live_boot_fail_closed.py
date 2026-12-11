@@ -78,14 +78,15 @@ def test_live_boot_without_event_store_refuses_ready(monkeypatch, tmp_path) -> N
         session.stop()
 
 
-def test_paper_boot_does_not_require_fail_closed_flags() -> None:
-    """Paper mode must not enable live-only engine gates."""
+def test_paper_boot_requires_durable_events() -> None:
+    """Journal always (W1A T1): paper boots durable too — durable-events is
+    no longer a live-only gate. Risk/feed gates stay live-only."""
     session = startup_mod.boot(AppConfig(risk=permissive_risk(), mode="paper"))
     try:
         engine = session.engine
         assert engine._require_risk is False  # noqa: SLF001
         assert engine._require_feed is False  # noqa: SLF001
-        assert engine._require_durable_events is False  # noqa: SLF001
+        assert engine._require_durable_events is True  # noqa: SLF001
         assert session.state == SessionState.READY
     finally:
         session.stop()

@@ -59,6 +59,94 @@ def test_cash_refused_sync_fill_ends_rejected_with_a_durable_event() -> None:
     assert [o.status for o in recovered.all_orders()] == [OrderStatus.REJECTED]
 
 
+def test_cash_refused_append_failure_releases_key_and_preserves_error() -> None:
+    """R11 failure path: REJECTED append fails -> original error, key released.
+
+    Before the fix the cache was flipped to REJECTED before the append, so
+    a failed append (a) masked FillCashRefused with RuntimeError and
+    (b) stranded the idempotency reservation before the caller's release
+    could run.
+    """
+    from tradex_domain.events import DomainEvent as _DE
+
+    class _FailRejected(InMemoryEventStore):
+        def append(self, event: _DE) -> int:
+            if isinstance(event, OrderRejected):
+                raise RuntimeError("disk full")
+            return super().append(event)
+
+    from tradex_execution.idempotency import MemoryIdempotencyGuard
+
+    guard = MemoryIdempotencyGuard()
+    engine = ExecutionEngine(
+        bus=ReactiveBus(), fill_source=SimulatedFillSource(), cache=TradingCache(),
+        event_store=_FailRejected(), cash=NOTIONAL, fee_calculator=FeeCalculator(),
+        idempotency_guard=guard,
+    )
+    try:
+        with pytest.raises(ValueError, match="insufficient buying power"):
+            engine.submit(_buy())
+        # Key handed back: a retry is not answered idempotency_in_flight.
+        assert guard.check_and_reserve(CorrelationId("c1")) is None
+    finally:
+        engine.shutdown()
+
+
+def test_advance_resting_cash_refusal_ends_rejected() -> None:
+    """R11: a resting remainder refused for cash gets a durable terminal REJECTED."""
+
+    store = InMemoryEventStore()
+    engine = _engine(Decimal("100000"), store)
+    try:
+        receipt = engine.submit(_buy("rest-1"))  # fills immediately at 1000; cash now 98999-ish
+        assert receipt.status is OrderStatus.FILLED
+        # Drain cash so the resting advance cannot pay, then rest an order:
+        # simpler — construct via a fresh engine whose source rests.
+        engine.shutdown()
+    finally:
+        pass
+    # Direct resting path with a source that returns a too-expensive fill.
+
+    class _Resting:
+        reaches_venue = False
+        position_projection_owned = False
+
+        def submit(self, request):
+            from tradex_execution.fill_sources import make_order
+
+            return make_order(request, status=OrderStatus.ACK), None
+
+        def cancel(self, order_id):  # noqa: ARG002
+            return None
+
+        def advance(self, order_id, *, reference_timestamp, price):
+            from tradex_domain.execution import Fill as _Fill
+
+            order = engine2.cache.get_order(order_id.value)
+            return _Fill(
+                order_id=order_id, instrument=INST, side=OrderSide.BUY,
+                quantity=Quantity(Decimal("10")), price=Price(Decimal("100")),
+                product_type=order.product_type,
+            )
+
+    engine2 = ExecutionEngine(
+        bus=ReactiveBus(), fill_source=_Resting(), cache=TradingCache(),
+        event_store=store, cash=Decimal("500"), fee_calculator=FeeCalculator(),
+    )
+    try:
+        engine2.submit(_buy("rest-2"))
+        resting = engine2.cache.all_orders()[0]
+        assert resting.status is OrderStatus.ACK
+        result = engine2.advance_resting(
+            resting.order_id, reference_timestamp=TS, price=Price(Decimal("100")),
+        )
+        assert result is not None and result.status is OrderStatus.REJECTED, result
+        rejected = [e for e in store.replay("orders") if isinstance(e, OrderRejected)]
+        assert rejected and rejected[-1].order.order_id == resting.order_id
+    finally:
+        engine2.shutdown()
+
+
 def _pending_buy() -> Order:
     return Order(
         order_id=OrderId("p1"), instrument=INST, side=OrderSide.BUY,
