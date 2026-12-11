@@ -202,7 +202,75 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
     try:
         yield
     finally:
+        # Compat-router teardown (W3B T10): stop its hub + executors; the
+        # broker session itself is stopped by _stop_bound_session below.
+        _hub = getattr(app.state, "hub", None)
+        if _hub is not None:
+            try:
+                _hub.stop()
+            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
+                pass
+        for _name in ("batch_executor", "history_executor", "executor"):
+            _ex = getattr(app.state, _name, None)
+            if _ex is not None:
+                _ex.shutdown(wait=False, cancel_futures=True)
         _stop_bound_session(getattr(app.state, "session", None))
+
+
+def _wire_compat(app: FastAPI, session: Any) -> None:
+    """Wire gateway-compat state from the core's already-booted broker (W3B T10/T4).
+
+    One broker session only: the compat hub reuses ``session.broker`` via
+    ``BrokerRuntime`` — never a second session/token mint. Failure here must
+    not take down the core app: log and leave compat routes unwired.
+    """
+    import logging
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+
+    try:
+        from tradex_interfaces.routes._compat_v1 import (
+            _Metrics,
+            _run,
+            _run_history,
+            wire_compat_state,
+        )
+        from tradex_market_data.config import GatewayConfig
+        from tradex_market_data.feed.broker_runtime import BrokerRuntime
+
+        cfg = GatewayConfig.from_env()
+        if cfg.api_key is None and not cfg.allow_anon:
+            # Core posture (D10): no gateway key configured in the core
+            # process — the core app is loopback-bound, so compat routes
+            # run anon rather than failing wiring entirely.
+            from dataclasses import replace as _dc_replace
+
+            cfg = _dc_replace(cfg, allow_anon=True)
+        cfg = cfg.validate()
+        broker_id = getattr(session, "broker_id", "paper")
+        name = str(getattr(broker_id, "value", broker_id)).lower()
+        app.state.config = cfg
+        app.state.runtimes = {
+            name: BrokerRuntime(name, session.broker, session=session)
+        }
+        app.state.metrics = _Metrics()
+        app.state.executor = ThreadPoolExecutor(
+            max_workers=cfg.broker_workers, thread_name_prefix="compat-broker"
+        )
+        app.state.batch_executor = ThreadPoolExecutor(
+            max_workers=cfg.broker_workers, thread_name_prefix="compat-batch"
+        )
+        app.state.history_executor = ThreadPoolExecutor(
+            max_workers=max(2, cfg.broker_workers // 2),
+            thread_name_prefix="compat-history",
+        )
+        app.state.run = partial(_run, app.state)
+        app.state.run_history = partial(_run_history, app.state)
+        wire_compat_state(app)
+    except Exception:  # noqa: BLE001 - compat is additive; core must still boot
+        logging.getLogger(__name__).warning(
+            "gateway compat wiring failed; /v1/* routes unavailable", exc_info=True
+        )
 
 
 def create_app(
@@ -338,6 +406,14 @@ def create_app(
     app.include_router(lake_query_router)
     app.include_router(lake_simulator_router)
     app.include_router(safety_router)
+    # Gateway compat surface (W3B T10, R6): /v1/* for the Node desk until
+    # 4c. Router always included; state wired only with a real broker
+    # session (session-less test apps stay cheap and boot-safe).
+    from tradex_interfaces.routes._compat_v1 import router as compat_v1_router
+
+    app.include_router(compat_v1_router)
+    if session is not None and getattr(session, "broker", None) is not None:
+        _wire_compat(app, session)
     app.state.session = session
     app.state.api_key = api_key
 
@@ -361,7 +437,7 @@ def create_app(
     # across every /ws/stream connection. None for paper/no-feed sessions.
     app.state.feed_registry = None
     if session is not None:
-        from tradex_runtime.market_feed import FeedRegistry, MarketFeed
+        from tradex_market_data.feed.service import FeedRegistry, MarketFeed
 
         feed = getattr(session, "market_feed", None)
         if isinstance(feed, MarketFeed):
@@ -375,7 +451,7 @@ def create_app(
     # C5: rate_limit_money is method-guarded (no-op on GET) so wiring it here
     # at include_router level applies to all order routes safely.
     from fastapi import Depends as _Depends
-    from tradex_runtime.market_feed import normalize_depth
+    from tradex_market_data.feed.service import normalize_depth
 
     from tradex_interfaces.auth.rate_limit import rate_limit_money as _rlm
     from tradex_interfaces.routes import (

@@ -10,7 +10,6 @@ v4 API differences:
 from __future__ import annotations
 
 import pytest
-from tradex_domain.errors import CapabilityNotSupportedError
 from tradex_runtime.session_impl import SessionState
 from tradex_runtime.startup import boot
 from tradex_runtime.streaming import StreamSubscription
@@ -49,12 +48,17 @@ class TestBusSubscriptionEdges:
         d.dispose()
         session.stop()
 
-    def test_start_market_feed_raises_in_paper_mode(self) -> None:
+    def test_start_market_feed_in_paper_raises_missing_backend(self) -> None:
+        # W3B: paper sessions now compose a FeedService (same readiness path
+        # as live), so market_feed is bound — but the PaperBroker has no
+        # socket backend, so subscribing fails loudly with
+        # StreamBackendMissing instead of silently never subscribing.
+        from tradex_brokers.common.streaming import StreamBackendMissing
         from tradex_domain.instruments import Equity
 
         session = boot(_CFG)
-        assert session.market_feed is None
-        with pytest.raises(CapabilityNotSupportedError, match="paper"):
+        assert session.market_feed is not None
+        with pytest.raises(StreamBackendMissing):
             session.start_market_feed([Equity.of("NSE", "RELIANCE")])
         session.stop()
 

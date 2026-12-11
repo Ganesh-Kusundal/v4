@@ -390,14 +390,13 @@ class TestRouteReportsRealState:
         assert report.boot_refused is False
 
     def test_the_feed_row_comes_from_the_sessions_monitor(self, live_session):
-        """Paper has no feed monitor; the row must be absent, not fabricated.
-
-        A fabricated ``ready: true`` here would be the worst possible lie, so
-        the assertion is on the *shape* of the absence.
+        """Paper now composes the same feed path as live (W3B T3): the row
+        comes from the session's own monitor — an empty in-process paper
+        tape recovers vacuously to READY (W3B ruling), never fabricated.
         """
         session, _, _ = live_session
         feed = build_safety_report(session).feed
-        assert feed["state"] is None and feed["ready"] is None
+        assert feed["state"] == "ready" and feed["ready"] is True
 
     def test_reconciliation_run_retains_its_drift(self, tmp_path):
         """The engine's own reconcile path is what retains, end to end.

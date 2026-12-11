@@ -1,6 +1,5 @@
-"""TradeX broker data gateway."""
+"""TradeX broker data gateway (shell only; modules moved in W3B, deleted at 4c)."""
 
-from tradex_gateway.app import create_app
 from tradex_gateway.config import GatewayConfig
 
-__all__ = ["GatewayConfig", "create_app"]
+__all__ = ["GatewayConfig"]

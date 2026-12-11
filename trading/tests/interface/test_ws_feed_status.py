@@ -20,6 +20,14 @@ from trading.tests.risk_support import app_config
 
 def _session_with_feed(state: str) -> TradingSession:
     session = TradingSession.paper(config=_CFG)
+    # W3B/W1D: PaperBroker subscribe raises StreamBackendMissing when no
+    # socket backend is bound; bind a stub so WS subscribe exercises the
+    # feed-gate ack path instead of the missing-backend error (INT fix).
+    from unittest.mock import MagicMock
+
+    _backend = MagicMock()
+    _backend.subscribe_quotes.return_value = MagicMock()
+    session.broker._ws_backend = _backend  # noqa: SLF001
     supervisor = FeedSupervisor()
     supervisor.connected()
     supervisor.recovery_started()
