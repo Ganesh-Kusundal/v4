@@ -66,6 +66,7 @@ from tradex_domain.instruments import (
     Instrument,
     InstrumentMeta,
     Option,
+    instrument_from_id,
 )
 from tradex_domain.market import OHLC, Candle, Depth, HistoricalSeries, Quote
 from tradex_domain.market_builder import build_depth, candles_from_dataframe, make_candle
@@ -154,6 +155,7 @@ __all__ = [
     "Future",
     "Index",
     "Instrument",
+    "instrument_from_id",
     "InstrumentMeta",
     "Option",
     # market

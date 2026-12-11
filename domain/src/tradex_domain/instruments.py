@@ -156,6 +156,25 @@ class Commodity(Instrument):
         )
 
 
+def instrument_from_id(instrument_id: InstrumentId) -> Instrument:
+    """Build a domain Instrument from an InstrumentId."""
+    if instrument_id.right in {"CE", "PE"} and instrument_id.expiry is not None:
+        if instrument_id.strike is None:
+            raise ValueError(f"option id has no strike: {instrument_id}")
+        return Option.of(
+            instrument_id.exchange,
+            instrument_id.underlying,
+            instrument_id.expiry,
+            instrument_id.strike,
+            instrument_id.right,
+        )
+    if instrument_id.right == "FUT" and instrument_id.expiry is not None:
+        return Future.of(instrument_id.exchange, instrument_id.underlying, instrument_id.expiry)
+    if instrument_id.exchange == "IDX":
+        return Index.of(instrument_id.exchange, instrument_id.underlying)
+    return Equity.of(instrument_id.exchange, instrument_id.underlying)
+
+
 __all__ = [
     "Commodity",
     "Currency",
@@ -165,4 +184,5 @@ __all__ = [
     "Instrument",
     "InstrumentMeta",
     "Option",
+    "instrument_from_id",
 ]
