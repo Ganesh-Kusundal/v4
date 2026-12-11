@@ -75,6 +75,7 @@ constant is wrong.
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -359,7 +360,8 @@ def _run_live(
     bus = ReactiveBus()
     session = TradingSession.paper(
         bus=bus,
-        config=AppConfig(risk=permissive_risk(), execution=ExecutionConfig(fees_enabled=True)),
+        config=AppConfig(risk=permissive_risk(), runtime_dir=tempfile.mkdtemp(prefix="tape-run"),
+            execution=ExecutionConfig(fees_enabled=True)),
     )
     strategy_engine = ReactiveStrategyEngine(
         session.bus, session.engine.submit,

@@ -28,6 +28,8 @@ Everything is driven and asserted through the documented public surface:
 
 from __future__ import annotations
 
+import tempfile
+
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -125,7 +127,7 @@ class TestPaperSessionLiveParity:
         # The exact order spine is asserted below.
         events: list[object] = []
         bus = ReactiveBus(message_log=events)
-        session = TradingSession.paper(config=_CFG, bus=bus)
+        session = TradingSession.paper(config=_cfg(), bus=bus)
         strategy_engine = ReactiveStrategyEngine(session.bus, session.engine.submit)
         # NOTE: this registers the module-level discovered singleton, whose
         # close history accumulates across on_bar calls. The 1-order/1-fill
@@ -184,7 +186,7 @@ class TestPaperSessionLiveParity:
         """
         events: list[object] = []
         bus = ReactiveBus(message_log=events)
-        session = TradingSession.paper(config=_CFG, bus=bus)
+        session = TradingSession.paper(config=_cfg(), bus=bus)
         strategy_engine = ReactiveStrategyEngine(session.bus, session.engine.submit)
         strategy = next(
             s for s in all_strategies if s.strategy_id == _MEAN_REVERSION_ID
@@ -245,7 +247,7 @@ class TestPaperSessionLiveParity:
         )
 
         bus = ReactiveBus()
-        session = TradingSession.paper(config=_CFG, bus=bus)
+        session = TradingSession.paper(config=_cfg(), bus=bus)
         strategy_engine = ReactiveStrategyEngine(session.bus, session.engine.submit)
         strategy = SmaCrossStrategy("stream_fill_test", Equity.of("NSE", "RELIANCE"))
         strategy_engine.register(strategy)
@@ -264,7 +266,7 @@ class TestPaperSessionLiveParity:
 
     def test_paper_session_is_ready_and_stoppable(self) -> None:
         """The factory returns a READY session; stop() tears everything down."""
-        session = TradingSession.paper(config=_CFG)
+        session = TradingSession.paper(config=_cfg())
         try:
             assert session.state.value == "READY"
             assert session.mode == "paper"
@@ -292,7 +294,10 @@ class TestPaperSessionLiveParity:
         """
         from dataclasses import replace
 
-        config = AppConfig(risk=permissive_risk(), mode="backtest")
+        config = AppConfig(
+            risk=permissive_risk(), mode="backtest",
+            runtime_dir=tempfile.mkdtemp(prefix="live-run"),
+        )
         # Examples are opt-in; this test drives a discovered one deliberately.
         config = replace(
             config,
@@ -385,4 +390,7 @@ class TestPaperSessionLiveParity:
 #: AC-10: the SDK session factories need a named risk policy like any
 #: other paper/live boot. Not a risk test: real, huge value caps and an
 #: explicit UNBOUNDED on the P&L guards.
-_CFG = app_config()
+def _cfg() -> AppConfig:
+    # A fresh runtime dir per session: a shared one would carry paper state
+    # from one test into the next.
+    return app_config(runtime_dir=tempfile.mkdtemp(prefix="live-run"))

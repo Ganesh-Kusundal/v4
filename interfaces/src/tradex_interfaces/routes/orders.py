@@ -198,11 +198,9 @@ def _request_replay_guard(request: Request | None) -> ReplayGuard | None:
 def _live_orders_enabled(request: Request | None, session: Any) -> bool:
     """Legacy live-orders flag AND the engine gate (W1E T11, fail closed).
 
-    The engine's ``orders_allowed()`` (W1A) is the one gate: when it exists
-    and denies — or raises — this returns ``False`` regardless of what the
-    legacy app/config/session flags say. When no engine gate is determinable
-    (an engine predating the W1A surface) the legacy flag decides, so this
-    route keeps working until W1A lands; the engine pipeline still enforces
+    The engine's ``orders_allowed()`` (W1A) is the one gate: when it denies,
+    raises, or is missing, this returns ``False`` regardless of what the
+    legacy app/config/session flags say. The engine pipeline still enforces
     its own gates on submit either way.
     """
     app = getattr(request, "app", None) if request is not None else None
@@ -220,7 +218,7 @@ def _live_orders_enabled(request: Request | None, session: Any) -> bool:
             getattr(session, "_live_orders_enabled", getattr(session, "live_orders_enabled", True))
         )
     gate = engine_order_gate(session)
-    if gate is not None and not gate[0]:
+    if gate is None or not gate[0]:
         return False
     return legacy
 

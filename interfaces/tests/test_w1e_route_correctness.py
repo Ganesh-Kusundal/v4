@@ -530,3 +530,67 @@ def test_order_status_is_one_vocabulary():
             "rejected",
             "unknown",
         }
+
+
+# --------------------------------------------------------------------------
+# W1 close: fail-closed missing gate, paper denial, real-engine safety flow
+# --------------------------------------------------------------------------
+
+
+def _real_engine(_tmp_path=None):
+    from tradex_execution.engine import ExecutionEngine
+    from tradex_execution.fill_sources import SimulatedFillSource
+    from tradex_execution.recovery import InMemoryEventStore
+    from tradex_reactive.bus import ReactiveBus
+
+    return ExecutionEngine(
+        ReactiveBus(), SimulatedFillSource(), event_store=InMemoryEventStore()
+    )
+
+
+def test_missing_engine_gate_denies_orders():
+    """A session whose engine has no orders_allowed() is a denial, not a pass."""
+    from tradex_interfaces._helpers import engine_order_gate
+
+    engine = _FakeEngine()
+    engine.orders_allowed = None  # type: ignore[assignment]
+    session = _FakeSession(engine)
+    assert engine_order_gate(session) == (False, "order_gate_unavailable")
+    resp = _orders_client(session).post(
+        "/orders",
+        json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
+        headers={"Idempotency-Key": "w1e-no-gate"},
+    )
+    assert resp.status_code == 503, resp.text
+    assert engine.submitted == []
+
+
+def test_paper_order_is_denied_when_real_engine_gate_denies(tmp_path):
+    """Paper mode has no route gate; the engine's own gate must still hold."""
+    engine = _real_engine(tmp_path)
+    engine.trip("test")
+    session = _FakeSession(engine, mode="paper")  # type: ignore[arg-type]
+    resp = _orders_client(session).post(
+        "/orders",
+        json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
+        headers={"Idempotency-Key": "w1e-paper-deny"},
+    )
+    assert resp.status_code in (422, 503), resp.text
+    assert not any(
+        str(o.status).upper().endswith(("FILLED", "SUBMITTED", "PENDING"))
+        for o in engine.all_orders()
+    )
+
+
+def test_safety_flow_against_real_engine(tmp_path):
+    """trip -> arm (409) -> reset -> arm (200) on a real ExecutionEngine."""
+    engine = _real_engine(tmp_path)
+    client = _safety_client(_FakeSession(engine))  # type: ignore[arg-type]
+
+    assert client.post("/safety/kill-switch", json={"action": "trip", "reason": "t"}).status_code == 200
+    assert engine.kill_switch is True
+    assert client.post("/safety/live-orders", json={"action": "arm"}).status_code == 409
+    assert client.post("/safety/kill-switch", json={"action": "reset"}).status_code == 200
+    resp = client.post("/safety/live-orders", json={"action": "arm"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["orders_allowed"] is True

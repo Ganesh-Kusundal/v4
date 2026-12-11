@@ -42,12 +42,10 @@ def serialize_position(pos: Any) -> PositionResponse:
 def engine_order_gate(session: Any | None) -> tuple[bool, str | None] | None:
     """Ask the session's engine whether orders are allowed right now (W1A T4).
 
-    Returns ``(allowed, reason)`` when the engine exposes the brief's
-    ``orders_allowed() -> OrderGate`` surface, and ``None`` when no gate is
-    determinable (no session, or an engine that predates the W1A surface) so
-    callers keep their legacy behaviour in that case. When the gate exists it
-    fails closed: a denial *or* an exception from the gate is reported as a
-    denial, never as a pass.
+    Returns ``(allowed, reason)``; ``None`` only when there is no session at
+    all (nothing to gate). A session whose engine has no ``orders_allowed()``
+    gate is a denial (``order_gate_unavailable``), as is a gate that raises:
+    a missing gate must never read as a pass.
     """
     if session is None:
         return None
@@ -56,7 +54,7 @@ def engine_order_gate(session: Any | None) -> tuple[bool, str | None] | None:
         engine = session
     method = getattr(engine, "orders_allowed", None) if engine is not None else None
     if not callable(method):
-        return None
+        return (False, "order_gate_unavailable")
     try:
         result = method()
     except Exception:  # noqa: BLE001 — a gate that cannot answer denies

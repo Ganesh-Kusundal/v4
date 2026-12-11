@@ -1072,6 +1072,23 @@ def create_chart_router(
             # a bad request, not a server fault, so it is 422 with the same
             # message the operator would see in the engine's log.
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # The fail-closed risk gate refuses an unaffordable BUY before the
+        # ledger floor can raise, so the run "completes" with every order
+        # rejected. A run that never traded because the cash gate denied it is
+        # the same unaffordable request: 422, not a flat curve.
+        # shortcut: reads the last deny reason off the engine's risk manager;
+        # upgrade to a per-reason count if a mixed-reason run must be told apart.
+        risk = getattr(engine, "_risk_manager", None)
+        if (
+            result.num_trades == 0
+            and result.num_rejected > 0
+            and getattr(risk, "_last_deny_reason", "") == "insufficient_cash"
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="insufficient buying power: the initial capital cannot "
+                "pay for the strategy's orders",
+            )
 
         # The engine's curve is the initial-capital seed followed by one
         # mark per candle; drop the seed so point i rides candle i's time.

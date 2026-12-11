@@ -48,6 +48,12 @@ class _FakeEngine:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
+    def orders_allowed(self) -> Any:
+        # A route with no engine gate now fails closed (W1E close-out).
+        from tradex_execution.engine import OrderGate
+
+        return OrderGate(True, None)
+
     def submit(self, request: object) -> Any:
         self.calls.append("submit")
         return _Receipt()

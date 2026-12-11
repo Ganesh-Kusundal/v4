@@ -2,8 +2,7 @@
 
 Thin HTTP shell over the engine commands W1A T8 owns
 (``trip``/``reset``/``arm_live``/``disarm_live``, each of which writes its
-journal event; until W1A lands, ``trip`` falls back to the pre-existing
-``trip_kill_switch`` and the other commands answer 503 rather than pretending
+journal event; a command the engine lacks answers 503 rather than pretending
 to have happened). INT registers this router in ``fastapi_app.py``.
 
 Reset and arm stay two separate explicit steps: resetting the kill switch
@@ -25,6 +24,9 @@ from tradex_interfaces.routes.deps import get_session
 
 log = logging.getLogger(__name__)
 
+#: Prefix of ``ExecutionEngine.arm_live``'s refusal while the switch is tripped.
+_ARM_WHILE_TRIPPED = "cannot arm live orders while the kill switch is tripped"
+
 router = APIRouter(prefix="/safety", tags=["safety"])
 
 
@@ -45,19 +47,8 @@ def _engine(session: Any) -> Any | None:
     return getattr(session, "engine", None)
 
 
-def _kill_switch_active(engine: Any) -> bool | None:
-    for attr in ("kill_switch", "kill_switch_active"):
-        value = getattr(engine, attr, None)
-        if value is not None:
-            return bool(value() if callable(value) else value)
-    switch = getattr(engine, "_kill_switch", None)
-    if switch is not None:
-        if callable(getattr(switch, "is_set", None)):
-            return bool(switch.is_set())
-        active = getattr(switch, "active", None)
-        if active is not None:
-            return bool(active)
-    return None
+def _kill_switch_active(engine: Any) -> bool:
+    return bool(engine.kill_switch)
 
 
 def _kill_switch_reason(engine: Any) -> str | None:
@@ -110,27 +101,25 @@ def _require_engine(session: Any | None) -> Any:
 def _run_command(engine: Any, names: tuple[str, ...], *args: Any) -> Any:
     """Call the first available engine command; 503 when none exists yet.
 
-    Error mapping: the engine's *refusals* are conflicts, not faults —
-    ``arm_live`` raises ``RuntimeError`` while the kill switch is tripped
-    (reset first, then arm), which is a 409. ``JournalUnavailable`` (the
-    command could not be durably recorded) stays a 500: the operator's
-    command was accepted in principle and the journal is the broken part.
+    Error mapping: the one documented refusal — ``arm_live`` raising
+    ``RuntimeError`` while the kill switch is tripped (reset first, then arm)
+    — is a 409. Everything else (``JournalUnavailable`` included) is a 500.
     """
     for name in names:
         method = getattr(engine, name, None)
         if callable(method):
             try:
                 return method(*args)
-            except Exception as exc:
-                if type(exc).__name__ == "JournalUnavailable":
-                    log.exception("safety command %s was not journaled", name)
-                    raise HTTPException(
-                        status_code=500, detail=f"safety_command_failed: {exc}"
-                    ) from exc
-                if isinstance(exc, RuntimeError):
+            except RuntimeError as exc:
+                if str(exc).startswith(_ARM_WHILE_TRIPPED):
                     raise HTTPException(
                         status_code=409, detail=f"safety_command_refused: {exc}"
                     ) from exc
+                log.exception("safety command %s failed", name)
+                raise HTTPException(
+                    status_code=500, detail=f"safety_command_failed: {exc}"
+                ) from exc
+            except Exception as exc:  # JournalUnavailable (SDKError) lands here
                 log.exception("safety command %s failed", name)
                 raise HTTPException(
                     status_code=500, detail=f"safety_command_failed: {exc}"
@@ -161,7 +150,7 @@ async def safety_kill_switch(
     engine = _require_engine(session)
     failures: Any = None
     if body.action == "trip":
-        failures = _run_command(engine, ("trip", "trip_kill_switch"), body.reason)
+        failures = _run_command(engine, ("trip",), body.reason)
     else:
         _run_command(engine, ("reset",))
     payload = _status_payload(session)

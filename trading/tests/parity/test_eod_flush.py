@@ -7,6 +7,8 @@ because the alternative is a test that sleeps until the cash close.
 
 from __future__ import annotations
 
+import tempfile
+
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -20,7 +22,8 @@ INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
 def test_eod_flush_reaches_strategy() -> None:
     config = AppConfig(
-        risk=permissive_risk(), mode="paper", feed_instruments=(INSTRUMENT,)
+        risk=permissive_risk(), mode="paper", feed_instruments=(INSTRUMENT,),
+        runtime_dir=tempfile.mkdtemp(prefix="eod-run"),
     )
     session = boot(config)
 

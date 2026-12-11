@@ -13,6 +13,8 @@ so event logs are reproducible across runs (parity review #5/#8).
 
 from __future__ import annotations
 
+import tempfile
+
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -200,7 +202,7 @@ class TestExecutionConfigWiring:
     def test_boot_wires_fees_and_slippage_from_config(self) -> None:
         """boot(execution=...) fills with slippage and deducts fees — end to
         end through the composition root, no strategy needed."""
-        session = boot(AppConfig(risk=permissive_risk(),
+        session = boot(AppConfig(risk=permissive_risk(), runtime_dir=tempfile.mkdtemp(prefix="cost-run"),
             mode="paper",
             execution=ExecutionConfig(fees_enabled=True, slippage_bps=10),
         ))
@@ -226,7 +228,7 @@ class TestExecutionConfigWiring:
         SDK factory and boot() book identical execution costs."""
         from tradex_runtime.session_impl import TradingSession
 
-        session = TradingSession.paper(config=AppConfig(risk=permissive_risk(),
+        session = TradingSession.paper(config=AppConfig(risk=permissive_risk(), runtime_dir=tempfile.mkdtemp(prefix="cost-run"),
             execution=ExecutionConfig(fees_enabled=True, slippage_bps=10),
         ))
         try:

@@ -103,10 +103,17 @@ def test_safety_arm_runtime_refusal_is_409():
     engine = _SafetyEngine(
         tripped=True,
         kill_known=False,
-        arm_error=RuntimeError("cannot arm live orders while tripped; reset first"),
+        arm_error=RuntimeError("cannot arm live orders while the kill switch is tripped; reset first, then arm"),
     )
     resp = _safety_client(engine).post("/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 409, resp.text
+
+
+def test_safety_arm_other_runtime_error_is_500():
+    """Only the documented arm-while-tripped refusal is a conflict."""
+    engine = _SafetyEngine(arm_error=RuntimeError("order_rejected_not_durable"))
+    resp = _safety_client(engine).post("/safety/live-orders", json={"action": "arm"})
+    assert resp.status_code == 500, resp.text
 
 
 def test_safety_arm_journal_unavailable_is_500():
