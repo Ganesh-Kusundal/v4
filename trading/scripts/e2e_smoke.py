@@ -20,12 +20,14 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 BASE = os.environ.get("BASE_URL", "http://127.0.0.1:8123")
 SYMBOL = os.environ.get("E2E_SYMBOL", "RELIANCE")
 EXCHANGE = "NSE"
+IST = timezone(timedelta(hours=5, minutes=30))
 
 _results: list[tuple[bool, str]] = []
 
@@ -164,9 +166,21 @@ def main() -> int:
         (s for s in scanners if s.startswith("momentum")),
         scanners[0] if scanners else "",
     )
+    # The scanner run is decided at an instant, and since T07 the route refuses
+    # to invent one: a request without `as_of` is a 422.  Take the instant from
+    # the last served bar rather than the wall clock, so the scan is decided at
+    # a moment the record actually covers instead of one it cannot answer.
+    scan_as_of = (
+        datetime.fromtimestamp(bars[-1]["time"], IST).isoformat() if bars else None
+    )
+    code, body = http("POST", "/api/charts/scanner/run",
+                      {"id": scan_id, "as_of": scan_as_of})
+    check(f"scanner.{scan_id}", code == 200 and isinstance(body.get("results"), list)
+          and isinstance(body.get("coverage"), dict),
+          f"{len(body.get('results', []))} results coverage={str(body.get('coverage'))[:100]}")
+
     code, body = http("POST", "/api/charts/scanner/run", {"id": scan_id})
-    check(f"scanner.{scan_id}", code == 200 and isinstance(body.get("results"), list),
-          f"{len(body.get('results', []))} results")
+    check("scanner.as_of_required", code == 422, str(body)[:120])
 
     asyncio.run(ws_checks())
 

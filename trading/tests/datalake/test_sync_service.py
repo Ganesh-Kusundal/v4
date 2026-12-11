@@ -61,7 +61,7 @@ class _Store:
     def __init__(self) -> None:
         self.rows = 0
 
-    def upsert(self, df: pd.DataFrame) -> int:
+    def upsert(self, df: pd.DataFrame, *, conflict: str = "replace") -> int:
         self.rows += len(df)
         return len(df)
 
@@ -83,7 +83,7 @@ class _MemStore:
     def __init__(self) -> None:
         self.frames: list[pd.DataFrame] = []
 
-    def upsert(self, df: pd.DataFrame) -> int:
+    def upsert(self, df: pd.DataFrame, *, conflict: str = "replace") -> int:
         self.frames.append(df)
         return len(df)
 
@@ -385,7 +385,7 @@ def test_sync_writes_only_the_requested_minutes() -> None:
             super().__init__()
             self.frames: list[pd.DataFrame] = []
 
-        def upsert(self, df: pd.DataFrame) -> int:
+        def upsert(self, df: pd.DataFrame, *, conflict: str = "replace") -> int:
             self.frames.append(df)
             return super().upsert(df)
 
@@ -492,3 +492,76 @@ def test_repair_order_is_partial_day_then_whole_session_then_open() -> None:
     opens = [(day.replace(hour=9, minute=15), day.replace(hour=9, minute=15))]
     ordered = sorted([opens, session, hole], key=_priority)
     assert ordered == [hole, session, opens]
+
+
+def _stored_row(timestamp: datetime, *, close: float, volume: int = 1000) -> dict:
+    """A hand-written validation case: one stored row, minimal."""
+    return {
+        "symbol": "X",
+        "exchange": "NSE",
+        "kind": "equity",
+        "timeframe": "1m",
+        "timestamp": timestamp,
+        "open": close,
+        "high": close + 1,
+        "low": close - 1,
+        "close": close,
+        "volume": volume,
+    }
+
+
+def test_a_conflicting_observation_fails_the_symbol_loudly_and_keeps_the_stored_one(
+    tmp_path,
+) -> None:
+    """T03: a same-key observation that disagrees with the stored one is
+    refused — it never silently replaces the stored observation, and the
+    symbol is reported as failed with the reason.
+
+    Hand-written validation case: the repository holds no recorded capture of
+    a vendor revision, so the *recorded* qualification of this branch is
+    BLOCKED. What is proved here is the rule.
+    """
+    import pandas as pd
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    inst = _eq("X")
+    store = ParquetStorage(tmp_path)
+    # The stored observation at 09:15 says 200; the broker will say 100.
+    store.upsert(pd.DataFrame([_stored_row(START, close=200.0)]))
+
+    svc = SyncService(
+        _FixedSeriesBroker(_full_series(inst, START, END)),
+        store,
+        SyncConfig(timeframe="1m", budget_seconds=30, initial_backoff_s=0),
+    )
+    report = svc.sync([inst], START, END)
+
+    assert report.failed.get("X") == "conflicting_observation"
+    assert report.conflicts == 1
+    stored = store.read(symbols=["X"])
+    kept = stored[stored["timestamp"] == pd.Timestamp(START)]
+    assert len(kept) == 1
+    assert float(kept.iloc[0]["close"]) == 200.0, (
+        "the stored observation must survive the refused vendor revision"
+    )
+    assert list((tmp_path / "ingest_quarantine").glob("*")) != []
+
+
+def test_a_store_without_a_conflict_policy_is_reported(tmp_path, caplog) -> None:
+    """A store that cannot refuse a conflict says so instead of pretending."""
+    import logging
+
+    class _LegacyStore(_Store):
+        def upsert(self, df):  # type: ignore[override] — no policy parameter
+            return len(df)
+
+    inst = _eq("X")
+    svc = SyncService(
+        _FixedSeriesBroker(_full_series(inst, START, END)),
+        _LegacyStore(),
+        SyncConfig(timeframe="1m", budget_seconds=30, initial_backoff_s=0),
+    )
+    with caplog.at_level(logging.WARNING):
+        report = svc.sync([inst], START, END)
+    assert any("does not accept a conflict policy" in r.message for r in caplog.records)
+    assert report.written > 0

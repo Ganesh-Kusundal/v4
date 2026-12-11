@@ -1,834 +1,1046 @@
 {
-  "sentinel": {
-    "best_trade": {
-      "date": "2026-12-01",
-      "entry_px": 114.12,
-      "exit_px": 115.27,
-      "exit_reason": "TIME",
-      "gap_pct": -3.53,
-      "pre_ret_pct": 3.0,
-      "rel_vol": 1.0,
-      "ret_pct": 0.91,
-      "side": "BUY",
-      "symbol": "S002"
+  "_provenance": {
+    "anchor_partitions": {
+      "symbol=RELIANCE/year=2026/month=09/data.parquet": 7785,
+      "symbol=TCS/year=2026/month=09/data.parquet": 7785
     },
-    "data_max_date": "<TODAY>",
-    "equity_curve": [
-      {
-        "drawdown": 0.0,
-        "equity": 100896.88,
-        "time": "2026-11-29"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 101804.04,
-        "time": "2026-11-30"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 102721.61,
-        "time": "2026-12-01"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 103643.69,
-        "time": "2026-12-02"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 104576.33,
-        "time": "2026-12-03"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 105516.61,
-        "time": "2026-12-04"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 106464.59,
-        "time": "2026-12-05"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 107423.42,
-        "time": "2026-12-06"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 108387.0,
-        "time": "2026-12-07"
-      },
-      {
-        "drawdown": 0.0,
-        "equity": 109364.68,
-        "time": "<TODAY>"
-      }
-    ],
-    "expected_last_closed_date": "<TODAY>",
-    "has_gap": false,
-    "metrics": {
-      "annual_return": 8.5434,
-      "avg_trade_ret_pct": 0.9,
-      "final_value": 109364.68,
-      "max_drawdown": 0.0,
-      "median_trade_ret_pct": 0.9,
-      "profit_factor": 99.0,
-      "sharpe": 30313.389,
-      "total_return": 0.0936,
-      "trade_count": 30,
-      "volatility": 0.0003,
-      "win_rate": 1.0
-    },
-    "ok": true,
-    "period": {
-      "days_with_signals": 10,
-      "end_date": "<TODAY>",
-      "start_date": "2026-11-29",
-      "trading_days_evaluated": 10
-    },
-    "rules": {
-      "direction": "long",
-      "entry_time": "09:50",
-      "exit_time": "15:15",
-      "scan_time": "09:45",
-      "slippage_bps": 10.0,
-      "stop_loss_pct": null,
-      "target_pct": null,
-      "top_k_per_day": 3,
-      "vol_lookback_days": 5
-    },
-    "sample_trades": [
-      {
-        "date": "2026-11-30",
-        "entry_px": 113.71,
-        "exit_px": 114.85,
-        "exit_reason": "TIME",
-        "gap_pct": -3.52,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 0.91,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-01",
-        "entry_px": 114.24,
-        "exit_px": 115.38,
-        "exit_reason": "TIME",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-01",
-        "entry_px": 114.19,
-        "exit_px": 115.33,
-        "exit_reason": "TIME",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-01",
-        "entry_px": 114.12,
-        "exit_px": 115.27,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.91,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-02",
-        "entry_px": 114.66,
-        "exit_px": 115.81,
-        "exit_reason": "TIME",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.1,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-02",
-        "entry_px": 114.61,
-        "exit_px": 115.75,
-        "exit_reason": "TIME",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.09,
-        "ret_pct": 0.89,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-02",
-        "entry_px": 114.54,
-        "exit_px": 115.68,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.09,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-03",
-        "entry_px": 115.08,
-        "exit_px": 116.23,
-        "exit_reason": "TIME",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.21,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-03",
-        "entry_px": 115.02,
-        "exit_px": 116.17,
-        "exit_reason": "TIME",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.19,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-03",
-        "entry_px": 114.95,
-        "exit_px": 116.1,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.17,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-04",
-        "entry_px": 115.5,
-        "exit_px": 116.66,
-        "exit_reason": "TIME",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 0.79,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-04",
-        "entry_px": 115.44,
-        "exit_px": 116.59,
-        "exit_reason": "TIME",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 0.81,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-04",
-        "entry_px": 115.36,
-        "exit_px": 116.51,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 0.83,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-05",
-        "entry_px": 115.92,
-        "exit_px": 117.08,
-        "exit_reason": "TIME",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 0.9,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-05",
-        "entry_px": 115.86,
-        "exit_px": 117.01,
-        "exit_reason": "TIME",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 0.91,
-        "ret_pct": 0.89,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-05",
-        "entry_px": 115.77,
-        "exit_px": 116.93,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 0.91,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-06",
-        "entry_px": 116.34,
-        "exit_px": 117.5,
-        "exit_reason": "TIME",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-06",
-        "entry_px": 116.27,
-        "exit_px": 117.43,
-        "exit_reason": "TIME",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-06",
-        "entry_px": 116.18,
-        "exit_px": 117.35,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.91,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-07",
-        "entry_px": 116.76,
-        "exit_px": 117.93,
-        "exit_reason": "TIME",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.1,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-07",
-        "entry_px": 116.69,
-        "exit_px": 117.85,
-        "exit_reason": "TIME",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.09,
-        "ret_pct": 0.89,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-07",
-        "entry_px": 116.6,
-        "exit_px": 117.76,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.09,
-        "ret_pct": 0.89,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "<TODAY>",
-        "entry_px": 117.18,
-        "exit_px": 118.35,
-        "exit_reason": "TIME",
-        "gap_pct": -5.37,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.21,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "<TODAY>",
-        "entry_px": 117.1,
-        "exit_px": 118.28,
-        "exit_reason": "TIME",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.19,
-        "ret_pct": 0.91,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "<TODAY>",
-        "entry_px": 117.01,
-        "exit_px": 118.18,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.17,
-        "ret_pct": 0.9,
-        "side": "BUY",
-        "symbol": "S002"
-      }
-    ],
-    "source": "datalake",
-    "universe_count": 32,
-    "worst_trade": {
-      "date": "2026-11-30",
-      "entry_px": 113.78,
-      "exit_px": 114.91,
-      "exit_reason": "TIME",
-      "gap_pct": -4.45,
-      "pre_ret_pct": 4.0,
-      "rel_vol": 0.91,
-      "ret_pct": 0.89,
-      "side": "BUY",
-      "symbol": "S001"
-    }
+    "capture_command": "python trading/tests/interface/capture_lake_goldens.py intraday",
+    "datalake_root": "/Users/apple/Downloads/v2-cleanup-remove-dead-temp-legacy-2026-07-31/v4/data",
+    "lake_query_sha256": "c3f4fca8878f74b48627d005c668472b95cb04628e1dcf7c15b25d6feda47ae9",
+    "pinned_as_of": "2026-09-30T20:00:00",
+    "recorded_session": "2026-09-30",
+    "synthetic_data": false
   },
   "sl_tp": {
     "best_trade": {
-      "date": "<TODAY>",
-      "entry_px": 117.1,
-      "exit_px": 120.62,
+      "date": "2026-08-20",
+      "entry_px": 65.59,
+      "exit_px": 66.25,
       "exit_reason": "TP",
-      "gap_pct": -4.46,
-      "pre_ret_pct": 4.0,
-      "rel_vol": 1.19,
-      "ret_pct": 2.91,
+      "gap_pct": 1.19,
+      "pre_ret_pct": 4.61,
+      "rel_vol": 11.66,
+      "ret_pct": 0.91,
       "side": "BUY",
-      "symbol": "S001"
+      "symbol": "MMTC"
     },
-    "data_max_date": "<TODAY>",
+    "data_max_date": "2026-09-30",
     "equity_curve": [
       {
-        "drawdown": 0.0,
-        "equity": 100564.96,
-        "time": "2026-11-29"
+        "drawdown": -0.00299,
+        "equity": 99700.96,
+        "time": "2026-08-19"
       },
       {
         "drawdown": 0.0,
-        "equity": 101133.62,
-        "time": "2026-11-30"
+        "equity": 100200.73,
+        "time": "2026-08-20"
       },
       {
         "drawdown": 0.0,
-        "equity": 101712.0,
-        "time": "2026-12-01"
+        "equity": 100301.78,
+        "time": "2026-08-21"
       },
       {
-        "drawdown": 0.0,
-        "equity": 102288.22,
-        "time": "2026-12-02"
+        "drawdown": -0.00702,
+        "equity": 99598.14,
+        "time": "2026-08-24"
       },
       {
-        "drawdown": 0.0,
-        "equity": 102868.29,
-        "time": "2026-12-03"
+        "drawdown": -0.00602,
+        "equity": 99697.74,
+        "time": "2026-08-25"
       },
       {
-        "drawdown": 0.0,
-        "equity": 103449.19,
-        "time": "2026-12-04"
+        "drawdown": -0.0116,
+        "equity": 99138.67,
+        "time": "2026-08-26"
       },
       {
-        "drawdown": 0.0,
-        "equity": 104033.89,
-        "time": "2026-12-05"
+        "drawdown": -0.01061,
+        "equity": 99237.42,
+        "time": "2026-08-27"
       },
       {
-        "drawdown": 0.0,
-        "equity": 104625.47,
-        "time": "2026-12-06"
+        "drawdown": -0.00565,
+        "equity": 99734.58,
+        "time": "2026-08-28"
       },
       {
-        "drawdown": 0.0,
-        "equity": 105214.92,
-        "time": "2026-12-07"
+        "drawdown": -0.00069,
+        "equity": 100232.93,
+        "time": "2026-08-31"
       },
       {
-        "drawdown": 0.0,
-        "equity": 105814.28,
-        "time": "<TODAY>"
+        "drawdown": -0.00368,
+        "equity": 99932.29,
+        "time": "2026-09-01"
+      },
+      {
+        "drawdown": -0.01065,
+        "equity": 99233.21,
+        "time": "2026-09-02"
+      },
+      {
+        "drawdown": -0.00966,
+        "equity": 99332.56,
+        "time": "2026-09-03"
+      },
+      {
+        "drawdown": -0.01264,
+        "equity": 99033.86,
+        "time": "2026-09-04"
+      },
+      {
+        "drawdown": -0.01165,
+        "equity": 99132.85,
+        "time": "2026-09-07"
+      },
+      {
+        "drawdown": -0.01422,
+        "equity": 98875.95,
+        "time": "2026-09-08"
+      },
+      {
+        "drawdown": -0.00535,
+        "equity": 99765.54,
+        "time": "2026-09-09"
+      },
+      {
+        "drawdown": -0.00833,
+        "equity": 99466.26,
+        "time": "2026-09-10"
+      },
+      {
+        "drawdown": -0.01321,
+        "equity": 98976.49,
+        "time": "2026-09-11"
+      },
+      {
+        "drawdown": -0.0142,
+        "equity": 98877.24,
+        "time": "2026-09-15"
+      },
+      {
+        "drawdown": -0.02111,
+        "equity": 98184.68,
+        "time": "2026-09-16"
+      },
+      {
+        "drawdown": -0.01953,
+        "equity": 98342.85,
+        "time": "2026-09-17"
+      },
+      {
+        "drawdown": -0.01855,
+        "equity": 98441.09,
+        "time": "2026-09-18"
+      },
+      {
+        "drawdown": -0.02149,
+        "equity": 98146.38,
+        "time": "2026-09-21"
+      },
+      {
+        "drawdown": -0.02762,
+        "equity": 97531.11,
+        "time": "2026-09-22"
+      },
+      {
+        "drawdown": -0.02276,
+        "equity": 98019.01,
+        "time": "2026-09-23"
+      },
+      {
+        "drawdown": -0.0296,
+        "equity": 97332.98,
+        "time": "2026-09-24"
+      },
+      {
+        "drawdown": -0.03251,
+        "equity": 97040.92,
+        "time": "2026-09-25"
+      },
+      {
+        "drawdown": -0.03403,
+        "equity": 96888.17,
+        "time": "2026-09-28"
+      },
+      {
+        "drawdown": -0.03693,
+        "equity": 96597.62,
+        "time": "2026-09-29"
+      },
+      {
+        "drawdown": -0.03782,
+        "equity": 96508.83,
+        "time": "2026-09-30"
       }
     ],
-    "expected_last_closed_date": "<TODAY>",
+    "expected_last_closed_date": "2026-09-30",
     "has_gap": false,
     "metrics": {
-      "annual_return": 3.1545,
-      "avg_trade_ret_pct": 0.57,
-      "final_value": 105814.28,
-      "max_drawdown": 0.0,
-      "median_trade_ret_pct": 0.9,
-      "profit_factor": 1.81,
-      "sharpe": 7508.045,
-      "total_return": 0.0581,
-      "trade_count": 30,
-      "volatility": 0.0004,
-      "win_rate": 0.6667
+      "annual_return": -0.2581,
+      "avg_trade_ret_pct": -0.12,
+      "final_value": 96508.83,
+      "max_drawdown": -0.0378,
+      "median_trade_ret_pct": -0.16,
+      "profit_factor": 0.78,
+      "sharpe": -4.462,
+      "total_return": -0.0349,
+      "trade_count": 150,
+      "volatility": 0.0668,
+      "win_rate": 0.48
     },
     "ok": true,
     "period": {
-      "days_with_signals": 10,
-      "end_date": "<TODAY>",
-      "start_date": "2026-11-29",
-      "trading_days_evaluated": 10
+      "days_with_signals": 30,
+      "end_date": "2026-09-30",
+      "start_date": "2026-08-19",
+      "trading_days_evaluated": 30
     },
     "rules": {
       "direction": "long",
-      "entry_time": "09:50",
+      "entry_time": "09:16",
       "exit_time": "15:15",
-      "scan_time": "09:45",
+      "scan_time": "09:15",
       "slippage_bps": 10.0,
-      "stop_loss_pct": 2.0,
-      "target_pct": 3.0,
-      "top_k_per_day": 3,
+      "stop_loss_pct": 1.0,
+      "target_pct": 1.0,
+      "top_k_per_day": 5,
       "vol_lookback_days": 5
     },
     "sample_trades": [
       {
-        "date": "2026-11-30",
-        "entry_px": 113.71,
-        "exit_px": 114.85,
-        "exit_reason": "TIME",
-        "gap_pct": -3.52,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 0.91,
+        "date": "2026-09-24",
+        "entry_px": 834.1,
+        "exit_px": 825.76,
+        "exit_reason": "SL",
+        "gap_pct": -6.39,
+        "pre_ret_pct": 3.12,
+        "rel_vol": 96.46,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "WHIRLPOOL"
+      },
+      {
+        "date": "2026-09-24",
+        "entry_px": 458.75,
+        "exit_px": 454.16,
+        "exit_reason": "SL",
+        "gap_pct": -0.71,
+        "pre_ret_pct": -1.04,
+        "rel_vol": 48.9,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "ELECON"
+      },
+      {
+        "date": "2026-09-24",
+        "entry_px": 136.78,
+        "exit_px": 138.15,
+        "exit_reason": "TP",
+        "gap_pct": -5.18,
+        "pre_ret_pct": -4.41,
+        "rel_vol": 47.94,
         "ret_pct": 0.9,
         "side": "BUY",
-        "symbol": "S002"
+        "symbol": "CANHLIFE"
       },
       {
-        "date": "2026-12-01",
-        "entry_px": 114.24,
-        "exit_px": 111.96,
+        "date": "2026-09-24",
+        "entry_px": 454.85,
+        "exit_px": 450.3,
         "exit_reason": "SL",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.0,
-        "ret_pct": -2.1,
+        "gap_pct": -6.49,
+        "pre_ret_pct": 0.52,
+        "rel_vol": 25.72,
+        "ret_pct": -1.1,
         "side": "BUY",
-        "symbol": "S000"
+        "symbol": "ICICILIFE"
       },
       {
-        "date": "2026-12-01",
-        "entry_px": 114.19,
-        "exit_px": 117.62,
-        "exit_reason": "TP",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.0,
-        "ret_pct": 2.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-01",
-        "entry_px": 114.12,
-        "exit_px": 115.27,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.91,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "2026-12-02",
-        "entry_px": 114.66,
-        "exit_px": 112.37,
+        "date": "2026-09-24",
+        "entry_px": 924.7,
+        "exit_px": 915.45,
         "exit_reason": "SL",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.1,
-        "ret_pct": -2.1,
+        "gap_pct": -4.38,
+        "pre_ret_pct": 0.71,
+        "rel_vol": 23.4,
+        "ret_pct": -1.1,
         "side": "BUY",
-        "symbol": "S000"
+        "symbol": "INDUSINDBK"
       },
       {
-        "date": "2026-12-02",
-        "entry_px": 114.61,
-        "exit_px": 118.05,
+        "date": "2026-09-25",
+        "entry_px": 1203.9,
+        "exit_px": 1215.94,
         "exit_reason": "TP",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.09,
-        "ret_pct": 2.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-02",
-        "entry_px": 114.54,
-        "exit_px": 115.68,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.09,
+        "gap_pct": -6.79,
+        "pre_ret_pct": 3.73,
+        "rel_vol": 105.13,
         "ret_pct": 0.9,
         "side": "BUY",
-        "symbol": "S002"
+        "symbol": "POLICYBZR"
       },
       {
-        "date": "2026-12-03",
-        "entry_px": 115.08,
-        "exit_px": 112.78,
-        "exit_reason": "SL",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.21,
-        "ret_pct": -2.1,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "2026-12-03",
-        "entry_px": 115.02,
-        "exit_px": 118.47,
+        "date": "2026-09-25",
+        "entry_px": 1102.0,
+        "exit_px": 1113.02,
         "exit_reason": "TP",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.19,
-        "ret_pct": 2.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-03",
-        "entry_px": 114.95,
-        "exit_px": 116.1,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.17,
+        "gap_pct": -2.19,
+        "pre_ret_pct": -2.68,
+        "rel_vol": 14.51,
         "ret_pct": 0.9,
         "side": "BUY",
-        "symbol": "S002"
+        "symbol": "HOMEFIRST"
       },
       {
-        "date": "2026-12-04",
-        "entry_px": 115.5,
-        "exit_px": 113.19,
+        "date": "2026-09-25",
+        "entry_px": 3071.9,
+        "exit_px": 3041.18,
         "exit_reason": "SL",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 0.79,
-        "ret_pct": -2.1,
+        "gap_pct": 1.82,
+        "pre_ret_pct": -0.01,
+        "rel_vol": 12.78,
+        "ret_pct": -1.1,
         "side": "BUY",
-        "symbol": "S000"
+        "symbol": "CARTRADE"
       },
       {
-        "date": "2026-12-04",
-        "entry_px": 115.44,
-        "exit_px": 118.9,
+        "date": "2026-09-25",
+        "entry_px": 727.75,
+        "exit_px": 720.47,
+        "exit_reason": "SL",
+        "gap_pct": 0.42,
+        "pre_ret_pct": 0.33,
+        "rel_vol": 8.53,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "ABDL"
+      },
+      {
+        "date": "2026-09-25",
+        "entry_px": 559.0,
+        "exit_px": 553.41,
+        "exit_reason": "SL",
+        "gap_pct": -0.99,
+        "pre_ret_pct": 1.23,
+        "rel_vol": 8.43,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "NAVA"
+      },
+      {
+        "date": "2026-09-28",
+        "entry_px": 810.35,
+        "exit_px": 818.45,
         "exit_reason": "TP",
-        "gap_pct": -4.45,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 0.81,
-        "ret_pct": 2.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-04",
-        "entry_px": 115.36,
-        "exit_px": 116.51,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 0.83,
+        "gap_pct": 2.55,
+        "pre_ret_pct": 0.48,
+        "rel_vol": 22.51,
         "ret_pct": 0.9,
         "side": "BUY",
-        "symbol": "S002"
+        "symbol": "SIGNATURE"
       },
       {
-        "date": "2026-12-05",
-        "entry_px": 115.92,
-        "exit_px": 113.6,
+        "date": "2026-09-28",
+        "entry_px": 1658.1,
+        "exit_px": 1641.52,
         "exit_reason": "SL",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 0.9,
-        "ret_pct": -2.1,
+        "gap_pct": -1.43,
+        "pre_ret_pct": 0.53,
+        "rel_vol": 13.99,
+        "ret_pct": -1.1,
         "side": "BUY",
-        "symbol": "S000"
+        "symbol": "NUVAMA"
       },
       {
-        "date": "2026-12-05",
-        "entry_px": 115.86,
-        "exit_px": 119.33,
+        "date": "2026-09-28",
+        "entry_px": 1213.1,
+        "exit_px": 1225.23,
         "exit_reason": "TP",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 0.91,
-        "ret_pct": 2.89,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-05",
-        "entry_px": 115.77,
-        "exit_px": 116.93,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 0.91,
+        "gap_pct": 0.65,
+        "pre_ret_pct": 0.2,
+        "rel_vol": 11.06,
         "ret_pct": 0.9,
         "side": "BUY",
-        "symbol": "S002"
+        "symbol": "ZYDUSLIFE"
       },
       {
-        "date": "2026-12-06",
-        "entry_px": 116.34,
-        "exit_px": 114.01,
+        "date": "2026-09-28",
+        "entry_px": 1021.1,
+        "exit_px": 1010.89,
         "exit_reason": "SL",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.0,
-        "ret_pct": -2.1,
+        "gap_pct": -0.3,
+        "pre_ret_pct": -0.76,
+        "rel_vol": 10.99,
+        "ret_pct": -1.1,
         "side": "BUY",
-        "symbol": "S000"
+        "symbol": "MOTILALOFS"
       },
       {
-        "date": "2026-12-06",
-        "entry_px": 116.27,
-        "exit_px": 119.76,
-        "exit_reason": "TP",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.0,
-        "ret_pct": 2.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-06",
-        "entry_px": 116.18,
-        "exit_px": 117.35,
+        "date": "2026-09-28",
+        "entry_px": 627.8,
+        "exit_px": 626.0,
         "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.0,
-        "ret_pct": 0.91,
+        "gap_pct": 0.02,
+        "pre_ret_pct": -0.59,
+        "rel_vol": 9.2,
+        "ret_pct": -0.39,
         "side": "BUY",
-        "symbol": "S002"
+        "symbol": "BATAINDIA"
       },
       {
-        "date": "2026-12-07",
-        "entry_px": 116.76,
-        "exit_px": 114.42,
+        "date": "2026-09-29",
+        "entry_px": 452.9,
+        "exit_px": 448.37,
         "exit_reason": "SL",
-        "gap_pct": -5.36,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.1,
-        "ret_pct": -2.1,
+        "gap_pct": -2.78,
+        "pre_ret_pct": -0.25,
+        "rel_vol": 48.97,
+        "ret_pct": -1.1,
         "side": "BUY",
-        "symbol": "S000"
+        "symbol": "HONASA"
       },
       {
-        "date": "2026-12-07",
-        "entry_px": 116.69,
-        "exit_px": 120.19,
+        "date": "2026-09-29",
+        "entry_px": 134.91,
+        "exit_px": 136.26,
         "exit_reason": "TP",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.09,
-        "ret_pct": 2.9,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "2026-12-07",
-        "entry_px": 116.6,
-        "exit_px": 117.76,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.09,
-        "ret_pct": 0.89,
-        "side": "BUY",
-        "symbol": "S002"
-      },
-      {
-        "date": "<TODAY>",
-        "entry_px": 117.18,
-        "exit_px": 114.84,
-        "exit_reason": "SL",
-        "gap_pct": -5.37,
-        "pre_ret_pct": 5.0,
-        "rel_vol": 1.21,
-        "ret_pct": -2.1,
-        "side": "BUY",
-        "symbol": "S000"
-      },
-      {
-        "date": "<TODAY>",
-        "entry_px": 117.1,
-        "exit_px": 120.62,
-        "exit_reason": "TP",
-        "gap_pct": -4.46,
-        "pre_ret_pct": 4.0,
-        "rel_vol": 1.19,
-        "ret_pct": 2.91,
-        "side": "BUY",
-        "symbol": "S001"
-      },
-      {
-        "date": "<TODAY>",
-        "entry_px": 117.01,
-        "exit_px": 118.18,
-        "exit_reason": "TIME",
-        "gap_pct": -3.53,
-        "pre_ret_pct": 3.0,
-        "rel_vol": 1.17,
+        "gap_pct": 2.78,
+        "pre_ret_pct": 0.81,
+        "rel_vol": 43.32,
         "ret_pct": 0.9,
         "side": "BUY",
-        "symbol": "S002"
+        "symbol": "NCC"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 4700.5,
+        "exit_px": 4653.5,
+        "exit_reason": "SL",
+        "gap_pct": -0.89,
+        "pre_ret_pct": -1.48,
+        "rel_vol": 38.38,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "BLUEDART"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 1645.8,
+        "exit_px": 1662.26,
+        "exit_reason": "TP",
+        "gap_pct": -0.63,
+        "pre_ret_pct": 0.56,
+        "rel_vol": 16.89,
+        "ret_pct": 0.9,
+        "side": "BUY",
+        "symbol": "POLYMED"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 1206.9,
+        "exit_px": 1194.83,
+        "exit_reason": "SL",
+        "gap_pct": -0.71,
+        "pre_ret_pct": 2.31,
+        "rel_vol": 14.02,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "KAJARIACER"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 2294.3,
+        "exit_px": 2271.36,
+        "exit_reason": "SL",
+        "gap_pct": -0.79,
+        "pre_ret_pct": -2.68,
+        "rel_vol": 39.72,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "KIRLOSENG"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 856.0,
+        "exit_px": 864.56,
+        "exit_reason": "TP",
+        "gap_pct": 0.58,
+        "pre_ret_pct": 0.81,
+        "rel_vol": 13.51,
+        "ret_pct": 0.9,
+        "side": "BUY",
+        "symbol": "RAMCOCEM"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 556.65,
+        "exit_px": 562.22,
+        "exit_reason": "TP",
+        "gap_pct": 0.44,
+        "pre_ret_pct": 0.41,
+        "rel_vol": 12.82,
+        "ret_pct": 0.9,
+        "side": "BUY",
+        "symbol": "SUNTV"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 1356.5,
+        "exit_px": 1342.94,
+        "exit_reason": "SL",
+        "gap_pct": -0.65,
+        "pre_ret_pct": -1.02,
+        "rel_vol": 12.47,
+        "ret_pct": -1.1,
+        "side": "BUY",
+        "symbol": "UNITDSPR"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 381.5,
+        "exit_px": 381.65,
+        "exit_reason": "TIME",
+        "gap_pct": -1.04,
+        "pre_ret_pct": 0.37,
+        "rel_vol": 8.34,
+        "ret_pct": -0.06,
+        "side": "BUY",
+        "symbol": "DABUR"
       }
     ],
     "source": "datalake",
-    "universe_count": 32,
+    "universe_count": 501,
     "worst_trade": {
-      "date": "2026-11-29",
-      "entry_px": 113.4,
-      "exit_px": 111.13,
+      "date": "2026-08-19",
+      "entry_px": 1167.2,
+      "exit_px": 1155.53,
       "exit_reason": "SL",
-      "gap_pct": -5.35,
-      "pre_ret_pct": 5.0,
-      "rel_vol": 0.79,
+      "gap_pct": 2.52,
+      "pre_ret_pct": 2.2,
+      "rel_vol": 43.71,
+      "ret_pct": -1.1,
+      "side": "BUY",
+      "symbol": "MGL"
+    }
+  },
+  "sl_tp_mixed": {
+    "best_trade": {
+      "date": "2026-08-19",
+      "entry_px": 768.0,
+      "exit_px": 791.04,
+      "exit_reason": "TP",
+      "gap_pct": -4.89,
+      "pre_ret_pct": -1.53,
+      "rel_vol": 181.73,
+      "ret_pct": 2.9,
+      "side": "BUY",
+      "symbol": "ASTERDM"
+    },
+    "data_max_date": "2026-09-30",
+    "equity_curve": [
+      {
+        "drawdown": -0.011,
+        "equity": 98900.17,
+        "time": "2026-08-19"
+      },
+      {
+        "drawdown": -0.00238,
+        "equity": 99762.15,
+        "time": "2026-08-20"
+      },
+      {
+        "drawdown": 0.0,
+        "equity": 100329.81,
+        "time": "2026-08-21"
+      },
+      {
+        "drawdown": -0.01423,
+        "equity": 98902.31,
+        "time": "2026-08-24"
+      },
+      {
+        "drawdown": -0.01834,
+        "equity": 98489.79,
+        "time": "2026-08-25"
+      },
+      {
+        "drawdown": -0.02487,
+        "equity": 97834.91,
+        "time": "2026-08-26"
+      },
+      {
+        "drawdown": -0.02673,
+        "equity": 97647.72,
+        "time": "2026-08-27"
+      },
+      {
+        "drawdown": -0.01228,
+        "equity": 99097.57,
+        "time": "2026-08-28"
+      },
+      {
+        "drawdown": -0.00894,
+        "equity": 99432.77,
+        "time": "2026-08-31"
+      },
+      {
+        "drawdown": -0.01992,
+        "equity": 98331.65,
+        "time": "2026-09-01"
+      },
+      {
+        "drawdown": -0.03019,
+        "equity": 97300.8,
+        "time": "2026-09-02"
+      },
+      {
+        "drawdown": -0.03148,
+        "equity": 97171.24,
+        "time": "2026-09-03"
+      },
+      {
+        "drawdown": -0.03245,
+        "equity": 97074.56,
+        "time": "2026-09-04"
+      },
+      {
+        "drawdown": -0.03247,
+        "equity": 97072.1,
+        "time": "2026-09-07"
+      },
+      {
+        "drawdown": -0.02758,
+        "equity": 97562.61,
+        "time": "2026-09-08"
+      },
+      {
+        "drawdown": -0.01141,
+        "equity": 99184.63,
+        "time": "2026-09-09"
+      },
+      {
+        "drawdown": -0.01857,
+        "equity": 98466.38,
+        "time": "2026-09-10"
+      },
+      {
+        "drawdown": -0.01952,
+        "equity": 98371.32,
+        "time": "2026-09-11"
+      },
+      {
+        "drawdown": -0.01658,
+        "equity": 98666.15,
+        "time": "2026-09-15"
+      },
+      {
+        "drawdown": -0.01827,
+        "equity": 98497.21,
+        "time": "2026-09-16"
+      },
+      {
+        "drawdown": -0.01302,
+        "equity": 99024.0,
+        "time": "2026-09-17"
+      },
+      {
+        "drawdown": -0.00081,
+        "equity": 100248.57,
+        "time": "2026-09-18"
+      },
+      {
+        "drawdown": -0.00805,
+        "equity": 99522.58,
+        "time": "2026-09-21"
+      },
+      {
+        "drawdown": -0.01805,
+        "equity": 98518.85,
+        "time": "2026-09-22"
+      },
+      {
+        "drawdown": -0.00651,
+        "equity": 99676.75,
+        "time": "2026-09-23"
+      },
+      {
+        "drawdown": -0.00037,
+        "equity": 100292.64,
+        "time": "2026-09-24"
+      },
+      {
+        "drawdown": 0.0,
+        "equity": 101150.47,
+        "time": "2026-09-25"
+      },
+      {
+        "drawdown": -0.0139,
+        "equity": 99744.15,
+        "time": "2026-09-28"
+      },
+      {
+        "drawdown": -0.03108,
+        "equity": 98006.9,
+        "time": "2026-09-29"
+      },
+      {
+        "drawdown": -0.03414,
+        "equity": 97697.13,
+        "time": "2026-09-30"
+      }
+    ],
+    "expected_last_closed_date": "2026-09-30",
+    "has_gap": false,
+    "metrics": {
+      "annual_return": -0.1777,
+      "avg_trade_ret_pct": -0.07,
+      "final_value": 97697.13,
+      "max_drawdown": -0.0341,
+      "median_trade_ret_pct": -0.36,
+      "profit_factor": 0.92,
+      "sharpe": -1.506,
+      "total_return": -0.023,
+      "trade_count": 150,
+      "volatility": 0.1446,
+      "win_rate": 0.42
+    },
+    "ok": true,
+    "period": {
+      "days_with_signals": 30,
+      "end_date": "2026-09-30",
+      "start_date": "2026-08-19",
+      "trading_days_evaluated": 30
+    },
+    "rules": {
+      "direction": "long",
+      "entry_time": "09:16",
+      "exit_time": "15:15",
+      "scan_time": "09:15",
+      "slippage_bps": 10.0,
+      "stop_loss_pct": 2.0,
+      "target_pct": 3.0,
+      "top_k_per_day": 5,
+      "vol_lookback_days": 5
+    },
+    "sample_trades": [
+      {
+        "date": "2026-09-24",
+        "entry_px": 834.1,
+        "exit_px": 817.42,
+        "exit_reason": "SL",
+        "gap_pct": -6.39,
+        "pre_ret_pct": 3.12,
+        "rel_vol": 96.46,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "WHIRLPOOL"
+      },
+      {
+        "date": "2026-09-24",
+        "entry_px": 458.75,
+        "exit_px": 459.7,
+        "exit_reason": "TIME",
+        "gap_pct": -0.71,
+        "pre_ret_pct": -1.04,
+        "rel_vol": 48.9,
+        "ret_pct": 0.11,
+        "side": "BUY",
+        "symbol": "ELECON"
+      },
+      {
+        "date": "2026-09-24",
+        "entry_px": 136.78,
+        "exit_px": 140.88,
+        "exit_reason": "TP",
+        "gap_pct": -5.18,
+        "pre_ret_pct": -4.41,
+        "rel_vol": 47.94,
+        "ret_pct": 2.9,
+        "side": "BUY",
+        "symbol": "CANHLIFE"
+      },
+      {
+        "date": "2026-09-24",
+        "entry_px": 454.85,
+        "exit_px": 468.5,
+        "exit_reason": "TP",
+        "gap_pct": -6.49,
+        "pre_ret_pct": 0.52,
+        "rel_vol": 25.72,
+        "ret_pct": 2.9,
+        "side": "BUY",
+        "symbol": "ICICILIFE"
+      },
+      {
+        "date": "2026-09-24",
+        "entry_px": 924.7,
+        "exit_px": 919.0,
+        "exit_reason": "TIME",
+        "gap_pct": -4.38,
+        "pre_ret_pct": 0.71,
+        "rel_vol": 23.4,
+        "ret_pct": -0.72,
+        "side": "BUY",
+        "symbol": "INDUSINDBK"
+      },
+      {
+        "date": "2026-09-25",
+        "entry_px": 1203.9,
+        "exit_px": 1240.02,
+        "exit_reason": "TP",
+        "gap_pct": -6.79,
+        "pre_ret_pct": 3.73,
+        "rel_vol": 105.13,
+        "ret_pct": 2.9,
+        "side": "BUY",
+        "symbol": "POLICYBZR"
+      },
+      {
+        "date": "2026-09-25",
+        "entry_px": 1102.0,
+        "exit_px": 1128.5,
+        "exit_reason": "TIME",
+        "gap_pct": -2.19,
+        "pre_ret_pct": -2.68,
+        "rel_vol": 14.51,
+        "ret_pct": 2.3,
+        "side": "BUY",
+        "symbol": "HOMEFIRST"
+      },
+      {
+        "date": "2026-09-25",
+        "entry_px": 3071.9,
+        "exit_px": 3010.46,
+        "exit_reason": "SL",
+        "gap_pct": 1.82,
+        "pre_ret_pct": -0.01,
+        "rel_vol": 12.78,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "CARTRADE"
+      },
+      {
+        "date": "2026-09-25",
+        "entry_px": 727.75,
+        "exit_px": 749.58,
+        "exit_reason": "TP",
+        "gap_pct": 0.42,
+        "pre_ret_pct": 0.33,
+        "rel_vol": 8.53,
+        "ret_pct": 2.9,
+        "side": "BUY",
+        "symbol": "ABDL"
+      },
+      {
+        "date": "2026-09-25",
+        "entry_px": 559.0,
+        "exit_px": 549.9,
+        "exit_reason": "TIME",
+        "gap_pct": -0.99,
+        "pre_ret_pct": 1.23,
+        "rel_vol": 8.43,
+        "ret_pct": -1.73,
+        "side": "BUY",
+        "symbol": "NAVA"
+      },
+      {
+        "date": "2026-09-28",
+        "entry_px": 810.35,
+        "exit_px": 794.14,
+        "exit_reason": "SL",
+        "gap_pct": 2.55,
+        "pre_ret_pct": 0.48,
+        "rel_vol": 22.51,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "SIGNATURE"
+      },
+      {
+        "date": "2026-09-28",
+        "entry_px": 1658.1,
+        "exit_px": 1624.94,
+        "exit_reason": "SL",
+        "gap_pct": -1.43,
+        "pre_ret_pct": 0.53,
+        "rel_vol": 13.99,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "NUVAMA"
+      },
+      {
+        "date": "2026-09-28",
+        "entry_px": 1213.1,
+        "exit_px": 1211.1,
+        "exit_reason": "TIME",
+        "gap_pct": 0.65,
+        "pre_ret_pct": 0.2,
+        "rel_vol": 11.06,
+        "ret_pct": -0.26,
+        "side": "BUY",
+        "symbol": "ZYDUSLIFE"
+      },
+      {
+        "date": "2026-09-28",
+        "entry_px": 1021.1,
+        "exit_px": 1000.68,
+        "exit_reason": "SL",
+        "gap_pct": -0.3,
+        "pre_ret_pct": -0.76,
+        "rel_vol": 10.99,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "MOTILALOFS"
+      },
+      {
+        "date": "2026-09-28",
+        "entry_px": 627.8,
+        "exit_px": 626.0,
+        "exit_reason": "TIME",
+        "gap_pct": 0.02,
+        "pre_ret_pct": -0.59,
+        "rel_vol": 9.2,
+        "ret_pct": -0.39,
+        "side": "BUY",
+        "symbol": "BATAINDIA"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 452.9,
+        "exit_px": 443.84,
+        "exit_reason": "SL",
+        "gap_pct": -2.78,
+        "pre_ret_pct": -0.25,
+        "rel_vol": 48.97,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "HONASA"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 134.91,
+        "exit_px": 132.21,
+        "exit_reason": "SL",
+        "gap_pct": 2.78,
+        "pre_ret_pct": 0.81,
+        "rel_vol": 43.32,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "NCC"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 4700.5,
+        "exit_px": 4606.49,
+        "exit_reason": "SL",
+        "gap_pct": -0.89,
+        "pre_ret_pct": -1.48,
+        "rel_vol": 38.38,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "BLUEDART"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 1645.8,
+        "exit_px": 1642.4,
+        "exit_reason": "TIME",
+        "gap_pct": -0.63,
+        "pre_ret_pct": 0.56,
+        "rel_vol": 16.89,
+        "ret_pct": -0.31,
+        "side": "BUY",
+        "symbol": "POLYMED"
+      },
+      {
+        "date": "2026-09-29",
+        "entry_px": 1206.9,
+        "exit_px": 1182.76,
+        "exit_reason": "SL",
+        "gap_pct": -0.71,
+        "pre_ret_pct": 2.31,
+        "rel_vol": 14.02,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "KAJARIACER"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 2294.3,
+        "exit_px": 2248.41,
+        "exit_reason": "SL",
+        "gap_pct": -0.79,
+        "pre_ret_pct": -2.68,
+        "rel_vol": 39.72,
+        "ret_pct": -2.1,
+        "side": "BUY",
+        "symbol": "KIRLOSENG"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 856.0,
+        "exit_px": 845.05,
+        "exit_reason": "TIME",
+        "gap_pct": 0.58,
+        "pre_ret_pct": 0.81,
+        "rel_vol": 13.51,
+        "ret_pct": -1.38,
+        "side": "BUY",
+        "symbol": "RAMCOCEM"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 556.65,
+        "exit_px": 573.35,
+        "exit_reason": "TP",
+        "gap_pct": 0.44,
+        "pre_ret_pct": 0.41,
+        "rel_vol": 12.82,
+        "ret_pct": 2.9,
+        "side": "BUY",
+        "symbol": "SUNTV"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 1356.5,
+        "exit_px": 1345.1,
+        "exit_reason": "TIME",
+        "gap_pct": -0.65,
+        "pre_ret_pct": -1.02,
+        "rel_vol": 12.47,
+        "ret_pct": -0.94,
+        "side": "BUY",
+        "symbol": "UNITDSPR"
+      },
+      {
+        "date": "2026-09-30",
+        "entry_px": 381.5,
+        "exit_px": 381.65,
+        "exit_reason": "TIME",
+        "gap_pct": -1.04,
+        "pre_ret_pct": 0.37,
+        "rel_vol": 8.34,
+        "ret_pct": -0.06,
+        "side": "BUY",
+        "symbol": "DABUR"
+      }
+    ],
+    "source": "datalake",
+    "universe_count": 501,
+    "worst_trade": {
+      "date": "2026-08-19",
+      "entry_px": 293.6,
+      "exit_px": 287.73,
+      "exit_reason": "SL",
+      "gap_pct": 2.02,
+      "pre_ret_pct": 3.66,
+      "rel_vol": 44.2,
       "ret_pct": -2.1,
       "side": "BUY",
-      "symbol": "S000"
+      "symbol": "RAILTEL"
     }
   }
 }

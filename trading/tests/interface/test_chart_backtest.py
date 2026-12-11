@@ -30,6 +30,14 @@ nothing, so its orders are ~Rs 99,000 whatever the capital, and a caller who
 opens the chart backtest with a starved ``initial_capital`` is asking the
 route to place an order the account cannot pay for. The route refuses it
 (422, typed envelope, no numbers) and the test below is that refusal.
+
+**The scanner route answers at a stated instant.** ``POST
+/api/charts/scanner/run`` takes the decision instant in the body
+(``as_of``) and the whole scan runs on it: the provider read window ends
+there and the engine anchors on it. A window the recorded lake cannot
+answer is an explicit error; a window it can answer but in which nothing
+matched is a 200 with an empty list. Those are different statements, and
+the route no longer reports the first as the second.
 """
 
 from __future__ import annotations
@@ -53,8 +61,9 @@ def _client() -> TestClient:
 @pytest.fixture(autouse=True)
 def datalake_or_skip():
     from tradex_market_data.parquet_storage import ParquetStorage
+    from tradex_market_data.paths import datalake_root
 
-    store = ParquetStorage("data/")
+    store = ParquetStorage(datalake_root())
     if not store.symbols():
         pytest.skip("empty datalake")
 
@@ -140,8 +149,11 @@ class TestBacktestEndpoint:
             "a run that charges no fees is not the run the route claims to make"
         )
         # And the whole curve, which is what the four metrics are computed from.
-        assert [p["value"] for p in resp.json()["equity_curve"]] == pytest.approx(
-            [float(v) for v in direct.equity_curve],
+        # The served curve drops the engine's initial-capital seed point so point i
+        # carries candle i's time (W2 fix); every other point is the engine's.
+        served_curve = [p["value"] for p in resp.json()["equity_curve"]]
+        assert served_curve == pytest.approx(
+            [float(v) for v in direct.equity_curve][-len(served_curve):],
         )
         assert [
             (t["side"], t["price"], t["qty"], t["rejected"])
@@ -339,25 +351,259 @@ class TestProtectiveLevelsOnFills:
 
 
 class TestScannerEndpoint:
+    """The scanner route answers **at a stated instant** (T07).
+
+    The route used to build a provider window from ``datetime.now(UTC)``
+    and then hand the engine no anchor at all, so the engine had nothing
+    to anchor its read to, read nothing, and reported a successful scan
+    with zero results — over a datalake holding 501 symbols.  "Nothing
+    matched" and "there was nothing to match" are different statements,
+    and the route now distinguishes them:
+
+    * ``as_of`` states the decision instant (the provider window ends
+      there and the engine anchors on it);
+    * a window the recorded lake cannot answer is an explicit 422, not a
+      200 with an empty list;
+    * a read that *failed* is a 502, not a 422 — the client's instant was
+      answerable in principle and the route's own dependency did not
+      deliver;
+    * a universe the route could not populate is a 502 as well: it is the
+      server's input that is missing, and a 200 with an empty list would
+      report a degraded screen as a market with no setups in it;
+    * a window the lake *can* answer but in which nothing matched is a
+      200 with ``"results": []`` — the honest answer, alongside a
+      ``coverage`` object saying how much of the universe was actually
+      read.
+
+    Every number asserted below was measured against the recorded lake.
+    Where a case needs a *failing* read it substitutes a provider that
+    raises or that withheld one symbol's partitions; it never substitutes
+    a bar.
+    """
+
+    #: The decision instant the positive case is pinned at: 2026-09-30
+    #: 15:30 IST, inside the recorded coverage.  Measured: RELIANCE's
+    #: daily close that day is 1186.0 and TCS's is 2055.7.
+    _AS_OF = "2026-09-30T15:30:00"
+
     def test_runs_momentum_scanner_ranked(self):
-        resp = _client().post("/api/charts/scanner/run", json={"id": "momentum_scanner"})
-        assert resp.status_code == 200
+        """The known positive case: exact membership, exact order.
+
+        Pinned rather than derived, because the old assertion
+        (``ranks == sorted(ranks) == list(range(1, len(ranks) + 1))``)
+        was true of an empty list and so could not witness anything.
+        """
+        resp = _client().post(
+            "/api/charts/scanner/run",
+            json={"id": "momentum_scanner", "as_of": self._AS_OF},
+        )
+        assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["scanner"] == "momentum_scanner"
-        ranks = [r["rank"] for r in body["results"]]
-        assert ranks == sorted(ranks) == list(range(1, len(ranks) + 1))
+        assert body["window_days"] == 30
+        results = body["results"]
+        assert [
+            (r["symbol"], r["rank"], r["score"], r["matched"]) for r in results
+        ] == [
+            ("RELIANCE", 1, 1.0, ["close"]),
+            ("TCS", 2, 1.0, ["close"]),
+        ]
+        # The values are the recorded closes of that session, which is
+        # what makes the decision instant observable rather than merely
+        # stated.
+        assert [r["values"]["close"] for r in results] == [1186.0, 2055.7]
 
     def test_nifty500_scanner_reports_matched_conditions(self):
+        """The 500-name screen answers with matched conditions, unskipped.
+
+        The skip this replaces ("no symbol matched (thin datalake)") was
+        a licence to assert nothing: the lake holds 501 symbols, and at a
+        decision instant inside the recorded coverage the screen matches
+        hundreds of them.
+        """
         resp = _client().post(
-            "/api/charts/scanner/run", json={"id": "nifty500_technical_scanner"}
+            "/api/charts/scanner/run",
+            json={"id": "nifty500_technical_scanner", "as_of": "2026-12-04T15:30:00"},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 200, resp.text
         results = resp.json()["results"]
-        if not results:
-            pytest.skip("no symbol matched (thin datalake)")
-        top = results[0]
-        assert set(top["matched"]) <= {"close", "roc"}
-        assert 0.0 <= top["score"] <= 1.0
+        assert results, "the 500-name screen matched nothing at a recorded instant"
+        for row in results:
+            assert set(row["matched"]) <= {"close", "roc"}
+            assert 0.0 <= row["score"] <= 1.0
+
+    def test_an_aware_request_and_its_naive_ist_equivalent_agree(self):
+        """One instant, three spellings, one answer.
+
+        ``2026-09-30T15:30:00`` (naive IST), ``...+05:30`` (aware IST) and
+        ``2026-09-30T10:00:00Z`` (the same instant in UTC) name the same
+        decision and must return the same results.
+        """
+        client = _client()
+        bodies = []
+        for as_of in (
+            "2026-09-30T15:30:00",
+            "2026-09-30T15:30:00+05:30",
+            "2026-09-30T10:00:00Z",
+        ):
+            resp = client.post(
+                "/api/charts/scanner/run",
+                json={"id": "momentum_scanner", "as_of": as_of},
+            )
+            assert resp.status_code == 200, resp.text
+            bodies.append(resp.json()["results"])
+        assert bodies[0] == bodies[1] == bodies[2]
+        assert [r["symbol"] for r in bodies[0]] == ["RELIANCE", "TCS"]
+
+    def test_a_decision_instant_outside_the_recorded_coverage_is_an_error(self):
+        """No data for the window is an explicit error, not an empty list.
+
+        2027-01-15 is past the last recorded session (2026-12-09), so
+        the window has nothing in it.  The old behaviour was a 200 with
+        ``"results": []`` — indistinguishable from a real no-match.
+        """
+        resp = _client().post(
+            "/api/charts/scanner/run",
+            json={"id": "momentum_scanner", "as_of": "2027-01-15T15:30:00"},
+        )
+        assert resp.status_code != 200
+        assert resp.status_code == 422, resp.text
+        body = resp.json()
+        assert "no market data" in body["error"]["message"]
+        assert "results" not in body
+
+    def test_a_failed_provider_read_is_a_502_not_a_422(self, monkeypatch):
+        """A read that raised is the route's own failure, not a bad request.
+
+        Red before the fix as a 422: the engine reported "no market data for
+        the requested window" for a window whose *read* failed, and the route
+        forwarded that as a client error, so a caller was told its instant was
+        unanswerable while the datalake was the thing that was down.
+
+        The substitute provider returns no bars and invents none: it raises.
+        """
+        import tradex_market_data.market_provider as mp
+        from tradex_domain.errors import SDKError
+
+        class BulkPrefetchMarketProvider:  # noqa: N801 — the name is the discriminator
+            """Every read fails.
+
+            Named for the real class so :func:`scanner_call_interval` treats it
+            as a local provider: it stands in for the local datalake here, and
+            a paced stub would add a 0.25 s sleep per symbol for no reason.
+            """
+
+            def __init__(self, symbols, start, end, *args, **kwargs) -> None:
+                self._symbols = list(symbols)
+
+            def history(self, instrument, timeframe, start, end):
+                raise SDKError("provider down")
+
+        monkeypatch.setattr(mp, "BulkPrefetchMarketProvider", BulkPrefetchMarketProvider)
+        resp = _client().post(
+            "/api/charts/scanner/run",
+            json={"id": "momentum_scanner", "as_of": self._AS_OF},
+        )
+        assert resp.status_code == 502, resp.text
+        body = resp.json()
+        assert "provider" in body["error"]["message"].lower()
+        assert "no market data" not in body["error"]["message"]
+        assert "results" not in body
+
+    def test_a_degraded_universe_is_a_502_not_a_200_with_an_empty_list(self, monkeypatch):
+        """An empty universe is a missing server-side input, not a market answer.
+
+        Red before the fix as HTTP 200 with ``"results": []``: a screen whose
+        universe came back empty was indistinguishable from a screen that ran
+        over 500 names and found nothing.
+        """
+        from tradex_domain.strategy import ScannerDefinition
+        from tradex_strategy.extensions import scanners as scanners_pkg
+
+        monkeypatch.setattr(
+            scanners_pkg,
+            "momentum_scanner",
+            ScannerDefinition(universe=[], conditions=[], rank_by="score", limit=20),
+        )
+        resp = _client().post(
+            "/api/charts/scanner/run",
+            json={"id": "momentum_scanner", "as_of": self._AS_OF},
+        )
+        assert resp.status_code == 502, resp.text
+        body = resp.json()
+        assert "universe" in body["error"]["message"]
+        assert "results" not in body
+
+    def test_a_partially_unreadable_universe_reports_its_coverage(self, monkeypatch):
+        """One live symbol must not certify the whole universe as read.
+
+        Red before the fix as a silent 200: the route returned the RELIANCE hit
+        and nothing about TCS, whose partitions the read never produced.  The
+        lake underneath is the recorded one; only the *prefetch list* is
+        narrowed, so no bar is fabricated and none is priced differently.
+        """
+        import tradex_market_data.market_provider as mp
+
+        recorded = mp.BulkPrefetchMarketProvider
+
+        class BulkPrefetchMarketProvider:  # noqa: N801 — the name is the discriminator
+            """The recorded lake as if TCS had no partitions at all."""
+
+            def __init__(self, symbols, start, end, *args, **kwargs) -> None:
+                self._inner = recorded(
+                    [s for s in symbols if s != "TCS"], start, end
+                )
+
+            def history(self, instrument, timeframe, start, end):
+                return self._inner.history(instrument, timeframe, start, end)
+
+        monkeypatch.setattr(mp, "BulkPrefetchMarketProvider", BulkPrefetchMarketProvider)
+        resp = _client().post(
+            "/api/charts/scanner/run",
+            json={"id": "momentum_scanner", "as_of": self._AS_OF},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert [r["symbol"] for r in body["results"]] == ["RELIANCE"]
+        assert body["coverage"]["instruments"] == 2
+        assert body["coverage"]["with_data"] == 1
+        assert body["coverage"]["without_data"] == 1
+        assert body["coverage"]["symbols_without_data"] == ["TCS"]
+        assert body["coverage"]["reads_failed"] == 0
+
+    def test_a_fully_readable_universe_reports_full_coverage(self):
+        """The healthy case states its coverage too, so coverage is not a
+        warning channel that goes quiet when there is nothing to warn about."""
+        resp = _client().post(
+            "/api/charts/scanner/run",
+            json={"id": "momentum_scanner", "as_of": self._AS_OF},
+        )
+        assert resp.status_code == 200, resp.text
+        coverage = resp.json()["coverage"]
+        assert coverage["instruments"] == 2
+        assert coverage["with_data"] == 2
+        assert coverage["without_data"] == 0
+        assert coverage["reads_failed"] == 0
+
+    def test_a_request_without_a_decision_instant_is_refused(self):
+        """A scan with no clock cannot say what its answer is as of."""
+        resp = _client().post(
+            "/api/charts/scanner/run", json={"id": "momentum_scanner"}
+        )
+        assert resp.status_code == 422, resp.text
+        assert "as_of" in resp.json()["error"]["message"]
+
+    def test_a_malformed_decision_instant_is_a_4xx_not_a_500(self):
+        resp = _client().post(
+            "/api/charts/scanner/run",
+            json={"id": "momentum_scanner", "as_of": "the day before yesterday"},
+        )
+        assert resp.status_code == 422, resp.text
+        message = resp.json()["error"]["message"]
+        assert "as_of" in message
+        # The message names what was expected, not merely that something
+        # about the field was wrong.
+        assert "ISO 8601" in message
 
     def test_unknown_scanner_is_404_with_choices(self):
         resp = _client().post("/api/charts/scanner/run", json={"id": "nope"})

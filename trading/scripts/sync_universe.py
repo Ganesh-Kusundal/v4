@@ -15,6 +15,7 @@ sys.path.insert(0, str(project_root / "brokers" / "src"))
 sys.path.insert(0, str(project_root / "domain" / "src"))
 
 from tradex_market_data.parquet_storage import ParquetStorage
+from tradex_market_data.paths import datalake_root
 from tradex_market_data.universe_sync import UniverseSyncManager
 
 
@@ -67,7 +68,6 @@ def main():
     args = parser.parse_args()
 
     # Determine broker provider from CLI arg or environment
-    import os
     broker_provider = args.broker or os.environ.get("TRADEX_BROKER", "dhan").strip().lower()
 
     print("Universe Sync Manager CLI")
@@ -85,19 +85,17 @@ def main():
         print(f"⚠ Broker connection failed ({exc}) — continuing without broker for dry-run")
         broker = None
 
-    store = ParquetStorage("data")
-    print("✓ Storage initialized at data/")
+    root = datalake_root()
+    store = ParquetStorage(root)
+    print(f"✓ Storage initialized at {root}")
 
     if args.dry_run:
         print("\nDry run mode — showing planned changes:")
-        if broker is None:
-            print("  ⚠ No broker available — skipping operations requiring broker")
-            return
-        manager = UniverseSyncManager(broker=broker, store=store)
-        delta = manager.refresh_universe(args.universe)
+        manager = UniverseSyncManager(broker=broker, store=store, datalake_root=Path(root))
+        delta = manager.diff_universe(args.universe)  # pure: never archives
         print(f"  Would add: {len(delta.added)} symbols")
         print(f"  Would remove: {len(delta.removed)} symbols")
-        if not args.skip_rename:
+        if not args.skip_rename and broker is not None:
             renames = manager.detect_renames()
             print(f"  Would rename: {len(renames)} symbols")
         return
@@ -107,7 +105,7 @@ def main():
         print("ERROR: Cannot execute sync without broker. Set TRADEDX_BROKER env var or use --broker flag.")
         sys.exit(1)
 
-    manager = UniverseSyncManager(broker=broker, store=store)
+    manager = UniverseSyncManager(broker=broker, store=store, datalake_root=Path(root))
 
     # Parse dates if provided
     start_date = pd.Timestamp(args.start_date) if args.start_date else None

@@ -1,12 +1,39 @@
-"""Tests for ParquetStorage — Hive-partitioned Parquet store."""
+"""Tests for ParquetStorage — Hive-partitioned Parquet store.
+
+Two groups live here:
+
+* the store's basic behaviour (read/write, pruning, session guard), and
+* the **ingestion contract** (T03, finding F17) proved at the storage level:
+  duplicates collapse, a conflicting observation is refused or announced,
+  and a row that fails validation is quarantined instead of being stored.
+
+Evidence policy for the ingestion-contract group below: every case in it is
+a *hand-written validation case* — a minimal frame written on purpose to
+trip one rule. None of those rows is market data and none is presented as
+such. This checkout holds no capture of a vendor revision and no capture of
+an invalid payload, so the *recorded* qualification of those branches is
+BLOCKED; what is proved here is the rule itself.
+"""
 
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import UTC, datetime, time
 
 import pandas as pd
-from tradex_market_data.parquet_storage import ParquetStorage
+import pytest
+from tradex_market_data.parquet_storage import (
+    CONFLICT_REJECT,
+    CONFLICT_REPLACE,
+    REASON_CONFLICT,
+    REASON_NON_FINITE,
+    REASON_OHLC_INVARIANT,
+    REASON_UNORDERED,
+    REASON_VOLUME_MISSING,
+    ConflictingObservationError,
+    ParquetStorage,
+)
 
 
 def _frame(rows: list[dict]) -> pd.DataFrame:
@@ -320,3 +347,357 @@ class TestParquetStorage:
             datetime(2026, 1, 5, 9, 30),
             datetime(2026, 1, 5, 10, 0),
         ]
+
+
+# ---------------------------------------------------------------------------
+# The ingestion contract at the storage level (T03, finding F17)
+#
+# Hand-written validation cases only. This checkout holds no capture of a
+# vendor revision and no capture of an invalid payload, so the *recorded*
+# qualification of the branches below is BLOCKED — what is proved here is the
+# rule the write path must honour. Every case stays inside ``tmp_path``.
+# ---------------------------------------------------------------------------
+
+
+def _ingest_row(
+    timestamp: str,
+    *,
+    symbol: str = "RELIANCE",
+    open: float = 100.0,
+    high: float = 101.0,
+    low: float = 99.0,
+    close: float = 100.0,
+    volume=1000,
+) -> dict:
+    """A hand-written validation case: one minimal row, made to trip one rule."""
+    return {
+        "symbol": symbol,
+        "exchange": "NSE",
+        "kind": "equity",
+        "timeframe": "1m",
+        "timestamp": timestamp,
+        "open": open,
+        "high": high,
+        "low": low,
+        "close": close,
+        "volume": volume,
+    }
+
+
+def _ingest_quarantine(base) -> list:
+    """The files under ``<base>/ingest_quarantine`` (the refused-row quarantine)."""
+    directory = base / "ingest_quarantine"
+    if not directory.exists():
+        return []
+    return sorted(directory.iterdir())
+
+
+def test_replaying_the_same_batch_stores_one_row_per_key_and_counts_duplicates(tmp_path):
+    """The same batch written twice must leave one row per key, not two.
+
+    The rule matters because the write path used to drop the stored rows and
+    concatenate the incoming batch, so every replay grew the partition. The
+    second write must report the rows as duplicates, not as new rows.
+
+    Hand-written validation case: the replay branch has no recorded vendor
+    revision in this checkout, so the *recorded* qualification of it is
+    BLOCKED; the rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    frame = pd.DataFrame([
+        _ingest_row("2026-07-01 09:15:00"),
+        _ingest_row("2026-07-01 09:16:00"),
+    ])
+
+    assert store.upsert(frame) == 2
+    assert store.upsert(frame) == 0, "a replayed batch must not write any row"
+
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 2, "one row per key, however often the batch is replayed"
+    assert stored["timestamp"].is_unique
+
+    report = store.last_ingest_report
+    assert report.rows_in == 2
+    assert report.rows_written == 0
+    assert report.duplicates == 2, "the replayed rows are duplicates, not new rows"
+    assert report.conflicts == 0
+
+
+def test_a_conflicting_same_key_observation_is_refused_and_the_stored_one_survives(tmp_path):
+    """Under the reject policy a same-key row that disagrees is refused.
+
+    The stored observation must survive unchanged, the refusal must be loud
+    (``ConflictingObservationError``), and the refused row must be kept under
+    ``<base>/ingest_quarantine`` as evidence of what the vendor sent.
+
+    Hand-written validation case: this checkout holds no capture of a vendor
+    revision, so the *recorded* qualification of this branch is BLOCKED; the
+    rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    store.upsert(pd.DataFrame([_ingest_row("2026-07-01 09:15:00", close=100.0)]))
+    revised = _ingest_row(
+        "2026-07-01 09:15:00", open=250.0, high=251.0, low=249.0, close=250.0,
+    )
+
+    with pytest.raises(ConflictingObservationError) as excinfo:
+        store.upsert(pd.DataFrame([revised]), conflict=CONFLICT_REJECT)
+
+    report = excinfo.value.report
+    assert report.conflicts == 1
+    assert report.reason_count(REASON_CONFLICT) == 1
+
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert float(stored.iloc[0]["close"]) == 100.0, "the stored observation must survive"
+
+    files = _ingest_quarantine(tmp_path)
+    assert len(files) == 1, "the refused observation must be quarantined, not dropped"
+    assert REASON_CONFLICT in files[0].name, "the file name carries the reason"
+    refused = pd.read_parquet(files[0])
+    assert refused["reject_reason"].tolist() == [REASON_CONFLICT]
+    assert float(refused.iloc[0]["close"]) == 250.0, (
+        "the quarantine keeps what the vendor sent, verbatim"
+    )
+
+
+def test_a_conflicting_same_key_observation_is_replaced_under_the_repair_policy(
+    tmp_path, caplog
+):
+    """Under the repair policy the incoming row wins — and says so.
+
+    ``CONFLICT_REPLACE`` is the documented repair authority of
+    ``trading/scripts/reconcile_bars.py``. A replacement under it must never
+    be silent: it is counted as a conflict and announced on an ERROR record.
+
+    Hand-written validation case: this checkout holds no capture of a vendor
+    revision, so the *recorded* qualification of this branch is BLOCKED; the
+    rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    store.upsert(pd.DataFrame([_ingest_row("2026-07-01 09:15:00", close=100.0)]))
+    revised = _ingest_row(
+        "2026-07-01 09:15:00", open=250.0, high=251.0, low=249.0, close=250.0,
+    )
+
+    with caplog.at_level(logging.ERROR):
+        store.upsert(pd.DataFrame([revised]), conflict=CONFLICT_REPLACE)
+
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert float(stored.iloc[0]["close"]) == 250.0, "the repair authority replaces"
+
+    report = store.last_ingest_report
+    assert report.conflicts == 1, "a replacement is a counted conflict"
+    assert report.reason_count(REASON_CONFLICT) == 1
+
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("replaced it" in r.getMessage() for r in errors), (
+        "a replacement must be announced, never silent"
+    )
+
+
+def test_a_missing_volume_is_refused_and_is_never_stored_as_zero(tmp_path):
+    """A volume nobody reported must not become a 0.
+
+    The write path used to coerce an absent volume with ``fillna(0)``, so a
+    bar the source said nothing about claimed a volume of zero — the same
+    value a genuinely reported zero has. The row must be refused with the
+    reason ``volume_missing`` and never reach the lake.
+
+    Hand-written validation case: this checkout holds no capture of an
+    invalid payload, so the *recorded* qualification of this branch is
+    BLOCKED; the rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    frame = pd.DataFrame([_ingest_row("2026-07-01 09:15:00", volume=None)])
+
+    written = store.upsert(frame)
+
+    assert written == 0
+    assert store.read(symbols=["RELIANCE"]).empty, (
+        "a row with no reported volume must not reach the lake"
+    )
+    report = store.last_ingest_report
+    assert report.rejected == 1
+    assert report.reason_count(REASON_VOLUME_MISSING) == 1
+
+
+def test_a_reported_zero_volume_is_stored_as_zero(tmp_path):
+    """A reported zero is a real observation, not an unknown.
+
+    It matters that the two are not the same thing: refusing every zero
+    would throw away real bars, and storing an absent volume as zero would
+    invent one. A zero the source did report is kept and survives the read.
+
+    Hand-written validation case: this checkout holds no capture of an
+    invalid payload, so the *recorded* qualification of this branch is
+    BLOCKED; the rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+
+    written = store.upsert(pd.DataFrame([_ingest_row("2026-07-01 09:15:00", volume=0)]))
+
+    assert written == 1
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert int(stored.iloc[0]["volume"]) == 0
+    report = store.last_ingest_report
+    assert report.rejected == 0
+    assert report.reason_count(REASON_VOLUME_MISSING) == 0
+
+
+def test_a_non_finite_price_is_refused(tmp_path):
+    """NaN and infinity are not prices.
+
+    A price the source never sent must be refused with the reason
+    ``non_finite_ohlcv`` rather than stored as a number the lake would then
+    trade against.
+
+    Hand-written validation case: this checkout holds no capture of an
+    invalid payload, so the *recorded* qualification of this branch is
+    BLOCKED; the rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    frame = pd.DataFrame([_ingest_row("2026-07-01 09:15:00", close=float("nan"))])
+
+    written = store.upsert(frame)
+
+    assert written == 0
+    assert store.read(symbols=["RELIANCE"]).empty
+    report = store.last_ingest_report
+    assert report.rejected == 1
+    assert report.reason_count(REASON_NON_FINITE) == 1
+
+
+def test_a_broken_ohlc_relationship_is_refused(tmp_path):
+    """A bar whose high is below its low, or whose close is outside the band,
+    is not a bar.
+
+    Both shapes are refused with the reason ``ohlc_invariant``: a stored row
+    whose close is above its high would corrupt every indicator computed
+    from it.
+
+    Hand-written validation case: this checkout holds no capture of an
+    invalid payload, so the *recorded* qualification of this branch is
+    BLOCKED; the rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    frame = pd.DataFrame([
+        _ingest_row("2026-07-01 09:15:00", open=100.0, high=99.0, low=101.0, close=100.0),
+        _ingest_row("2026-07-01 09:16:00", open=100.0, high=101.0, low=99.0, close=102.0),
+    ])
+
+    written = store.upsert(frame)
+
+    assert written == 0
+    assert store.read(symbols=["RELIANCE"]).empty
+    report = store.last_ingest_report
+    assert report.rejected == 2
+    assert report.reason_count(REASON_OHLC_INVARIANT) == 2
+
+
+def test_timestamps_that_go_backwards_inside_one_symbol_are_refused(tmp_path):
+    """A batch whose clock runs backwards is not a sequence of minutes.
+
+    The row that goes backwards is refused with the reason
+    ``unordered_timestamp``; the row before it is kept.
+
+    Hand-written validation case: this checkout holds no capture of an
+    invalid payload, so the *recorded* qualification of this branch is
+    BLOCKED; the rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    frame = pd.DataFrame([
+        _ingest_row("2026-07-01 09:16:00"),
+        _ingest_row("2026-07-01 09:15:00"),
+    ])
+
+    written = store.upsert(frame)
+
+    assert written == 1
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert pd.Timestamp(stored.iloc[0]["timestamp"]) == pd.Timestamp("2026-07-01 09:16:00")
+    report = store.last_ingest_report
+    assert report.reason_count(REASON_UNORDERED) == 1
+
+
+def test_an_unknown_conflict_policy_is_refused_and_names_the_value(tmp_path):
+    """A policy nobody wrote down must not be treated as replace.
+
+    Silently falling back to the repair policy would let a caller overwrite a
+    stored observation while believing it was being refused, so the unknown
+    value is named in the error.
+
+    Hand-written validation case: this checkout holds no capture of a vendor
+    revision, so the *recorded* qualification of this branch is BLOCKED; the
+    rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+
+    with pytest.raises(ValueError) as excinfo:
+        store.upsert(
+            pd.DataFrame([_ingest_row("2026-07-01 09:15:00")]), conflict="overwrite",
+        )
+
+    assert "overwrite" in str(excinfo.value), "the error must name the unknown value"
+
+
+def test_the_ingest_report_as_dict_carries_the_counts_and_the_reasons(tmp_path):
+    """The report must cross a process boundary intact.
+
+    The sync service publishes these counts to operators, so ``as_dict``
+    must carry the same numbers the report holds, and ``reason_count`` must
+    agree with the reasons mapping it exposes.
+
+    Hand-written validation case: this checkout holds no capture of an
+    invalid payload, so the *recorded* qualification of this branch is
+    BLOCKED; the rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    store.upsert(pd.DataFrame([
+        _ingest_row("2026-07-01 09:15:00"),
+        _ingest_row("2026-07-01 09:16:00", close=float("nan")),
+    ]))
+
+    report = store.last_ingest_report
+    payload = report.as_dict()
+
+    assert payload["rows_in"] == 2
+    assert payload["rows_written"] == 1
+    assert payload["rejected"] == 1
+    assert payload["conflicts"] == 0
+    assert payload["duplicates"] == 0
+    assert payload["symbols"] == ["RELIANCE"]
+    assert payload["reasons"] == {REASON_NON_FINITE: 1}
+    assert report.reason_count(REASON_NON_FINITE) == payload["reasons"][REASON_NON_FINITE]
+
+
+def test_rows_outside_the_nse_session_are_dropped_and_counted(tmp_path):
+    """A bar outside the 09:15-15:30 weekday session is a known phantom.
+
+    Vendors emit weekend and pre/post-market bars; those are dropped at the
+    write chokepoint and counted, so a phantom session cannot quietly pad
+    the lake, and they are not confused with a refused (invalid) row.
+
+    Hand-written validation case: this checkout holds no capture of a vendor
+    revision, so the *recorded* qualification of this branch is BLOCKED; the
+    rule is what is proved here.
+    """
+    store = ParquetStorage(tmp_path)
+    frame = pd.DataFrame([
+        _ingest_row("2026-07-04 10:00:00"),  # Saturday
+        _ingest_row("2026-07-01 16:30:00"),  # after the close
+        _ingest_row("2026-07-01 10:00:00"),  # a real session bar
+    ])
+
+    written = store.upsert(frame)
+
+    assert written == 1
+    report = store.last_ingest_report
+    assert report.dropped_non_session == 2, "the phantom bars are counted"
+    assert report.rejected == 0, "a phantom bar is dropped, not refused"
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert pd.Timestamp(stored.iloc[0]["timestamp"]) == pd.Timestamp("2026-07-01 10:00:00")

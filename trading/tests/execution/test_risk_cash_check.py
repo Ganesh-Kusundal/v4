@@ -80,16 +80,31 @@ def test_buy_rejected_when_cash_insufficient() -> None:
     )
 
 
-def test_sell_uses_proceeds_credit() -> None:
-    """A sell that brings cash positive is allowed even at zero cash.
+def test_selling_a_held_long_is_a_credit_even_at_zero_cash() -> None:
+    """Cash 0; sell 10 @ 100 out of a held long of 10: a pure reduction, no cash needed."""
+    from tradex_domain.execution import Position
+    from tradex_domain.value_objects import Money
 
-    Cash 0; sell 10 @ 100 = 1000 notional credit. The sell side is
-    a credit, not a debit, so it must pass.
-    """
+    rm, _ledger = _risk_with_cash(Decimal("0"))
+    held = Position(
+        instrument=Equity.of("NSE", "TEST"),
+        quantity=Quantity(value=Decimal("10")),
+        avg_price=Price(value=Decimal("100")),
+        realized_pnl=Money(amount=Decimal("0")),
+        unrealized_pnl=Money(amount=Decimal("0")),
+    )
+    rm.set_positions_provider(lambda: [held])
+    req = _sell_request(quantity="10", price="100")
+    assert rm.check(req) is True, "Selling out of a long must not need cash"
+
+
+def test_a_naked_short_is_not_a_credit_at_zero_cash() -> None:
+    """The old premise ("a SELL is a credit") let a zero-cash account open any short.
+    Proceeds stand against borrowed shares, so a short must be funded by free cash."""
     rm, _ledger = _risk_with_cash(Decimal("0"))
     req = _sell_request(quantity="10", price="100")
-    approved = rm.check(req)
-    assert approved is True, "Sell-side credit must be allowed at zero cash"
+    assert rm.check(req) is False
+    assert rm._last_deny_reason == "insufficient_cash"
 
 
 def test_buy_within_cash_passes() -> None:

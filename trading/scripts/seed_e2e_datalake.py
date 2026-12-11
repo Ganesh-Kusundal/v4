@@ -3,8 +3,8 @@
 
 Usage::
 
-    python trading/scripts/seed_e2e_datalake.py                 # default fixture
-    python trading/scripts/seed_e2e_datalake.py --days 8        # longer history
+    python trading/scripts/seed_e2e_datalake.py --root /tmp/lake            # default fixture
+    python trading/scripts/seed_e2e_datalake.py --root /tmp/lake --days 8  # longer history
     python trading/scripts/seed_e2e_datalake.py --root /tmp/lake --force
 
 Why this exists
@@ -62,10 +62,13 @@ from tradex_domain.market_calendar import (  # noqa: E402 — sys.path setup abo
     MARKET_OPEN,
     NSE_HOLIDAYS_2026,
 )
+from tradex_domain.paths import REPO_ROOT  # noqa: E402 — sys.path setup above
 from tradex_market_data.parquet_storage import (  # noqa: E402 — sys.path setup above
     ParquetStorage,
 )
-from tradex_market_data.paths import DATALAKE_ROOT  # noqa: E402 — sys.path setup above
+
+#: The production lake. Seeding synthetic bars here (``--force`` overwrites) corrupts real data.
+REAL_LAKE_ROOT = Path(REPO_ROOT) / "data"
 
 #: One bar per minute, 09:15 .. 15:29 IST — 375 bars, matching the real session
 #: (``market_session_mask`` also admits 15:30, but no NSE equity bar is stamped
@@ -136,8 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
         "--root",
-        default=DATALAKE_ROOT,
-        help="datalake root (default: the repo-anchored one the server reads)",
+        required=True,
+        help="scratch datalake root (the real <repo>/data is refused)",
     )
     parser.add_argument(
         "--end",
@@ -153,6 +156,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.days < 1:
         parser.error("--days must be >= 1")
+
+    if Path(args.root).resolve() == REAL_LAKE_ROOT.resolve():
+        parser.error(f"refusing to seed the real datalake {REAL_LAKE_ROOT}; use a scratch --root")
 
     store = ParquetStorage(args.root)
 

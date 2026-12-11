@@ -1,268 +1,408 @@
-"""Core route vs captured-golden parity for the intraday screener family (spec 0007 P1 slice 4).
+"""Recorded-lake parity for the intraday screener family (T41 re-anchor of slice 4).
 
-Payloads were captured from the bridge commands under this exact fixture
-(``golden/intraday.json`` / ``golden/intraday_sl_tp.json``, dates normalized
-to ``<TODAY>``) before the bridge was deleted. The suite shares one
-temporary hive lake with ``TRADEX_DATALAKE_ROOT`` aligned to the temp
-``data`` root, dates relative to today (90 sessions ending today, so the
-recent-month windows and 13-month 52-week pass see the fixture), one
-identical ``_gap_metadata`` patch, and a SHA256 fingerprint over the
-seeded parquet bytes. The fixture seeds 32 symbols (at least 25 for the
-backtest coverage gate) with distinct scores and multi-bar sessions so
-scan-window picks are deterministic. ``cmd_intraday_screener`` generation
-does not use the shared ``_build_intraday_screener_ctes`` builder;
-run/backtest do. Equality is exact dict equality per command with no
-excluded fields.
+The suite used to build its own market data. ``_seed_symbol`` wrote 32 invented
+symbols (``S000``–``S031``) with 90 sessions of two fabricated bars each,
+``_seed_sl_tp_lake`` wrote a second fabricated hive engineered so that ``S000``
+hits a stop, ``S001`` a target and ``S002`` the clock, and a monkeypatched
+``_gap_metadata`` replaced the calendar maths the route is supposed to run. The
+goldens were a capture of that fixture, denormalized back to ``date.today()``, so
+the whole thing drifted out of the route's recent-month windows and went red on
+2026-12-10 with the numbers themselves unchanged.
+
+Now: one anchor, the recorded lake, at a pinned instant.
+
+* :data:`PIN_AS_OF` (2026-09-30 20:00) is the wall clock the route sees.
+  ``_recent_parquet_files`` (``lake_query.py:422``) and ``_gap_metadata``
+  (``:446``) read ``datetime.now()``, so the pin is what makes the scanned month
+  window and ``expected_last_closed_date`` reproducible. It replaces the clock
+  only: the route still computes its own day gate, gap flag, ranking and exits,
+  and ``_gap_metadata`` is no longer patched.
+* :data:`RECORDED_SESSION` (2026-09-30) is a session the lake genuinely holds for
+  all 500 ``symbol=*`` partitions. The anchor tests re-measure that from the
+  filesystem on every run.
+* ``golden/intraday.json`` and ``golden/intraday_sl_tp.json`` are exact route
+  payloads captured by ``trading/tests/interface/capture_lake_goldens.py`` against
+  the recorded lake at that pin, and are compared by exact dict equality.
+* Independently of the goldens, the rows the route returns are re-derived from
+  the parquet files through :mod:`pandas` (:func:`recorded_features`,
+  :func:`replay_trades`). A SQL change that moves an answer has to move the
+  Python side too, and re-capturing the golden does not make the parity claim
+  true again.
+
+Deleted with the fabrication path, and why (no recorded data reaches them):
+
+* ``test_backtest_profit_factor_sentinel_matches_golden`` asserted
+  ``profit_factor == 99.0``, the ``gross_loss == 0`` sentinel. That required the
+  fixture where every symbol drifts up and every trade wins. On recorded bars
+  some trades lose, so the sentinel is unreachable without inventing data to
+  force it; the case is gone rather than skipped.
+* ``test_backtest_sl_tp_time_exits_match_golden``'s per-symbol ``S000``/``S001``/
+  ``S002`` expectations. The same behaviour is now asserted on real bars: the
+  recorded double breach below pins stop-loss precedence, and the trade mix pins
+  TP, SL and TIME exits all occurring.
+
+``create_app`` is never called here — it builds a ``WorkspaceStore`` against the
+live ``runtime/`` directory (ledger §23, held as T42). The lake router is mounted
+on a bare app instead, so request models and route-level validation still run.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
-from datetime import date, datetime, time, timedelta
+import math
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
-import duckdb
+import pandas as pd
 import pytest
 
+pytest.importorskip("pandas")
 fastapi = pytest.importorskip("fastapi")
 
+from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from tradex_interfaces.fastapi_app import create_app  # noqa: E402
-from tradex_interfaces.routes import lake_query as lake_route  # noqa: E402
+from tradex_interfaces.auth.deps import require_auth  # noqa: E402
+from tradex_interfaces.routes import lake_query as lake  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SESSIONS = 90
-SYMBOLS = 32
+DATA_ROOT = REPO_ROOT / "data"
+LAKE_ROOT = DATA_ROOT / "ohlcv"
+GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
+
+#: Observation instant the goldens were captured at.
+PIN_AS_OF = datetime(2026, 9, 30, 20, 0)
+#: A session every recorded symbol in the universe holds (see anchor test).
+RECORDED_SESSION = "2026-09-30"
+#: Counted by directory listing, the same thing ``_lake_universe_symbols`` counts.
+SYMBOL_DIRS = sorted(p.name.split("=", 1)[1] for p in LAKE_ROOT.glob("symbol=*") if p.is_dir())
+#: Anchor partition re-counted on every run (measured 2026-12-10).
+ANCHOR_ROWS: dict[str, int] = {
+    "symbol=RELIANCE/year=2026/month=09/data.parquet": 7785,
+    "symbol=TCS/year=2026/month=09/data.parquet": 7785,
+}
+#: ``_build_intraday_screener_ctes`` keeps bars whose time-of-day is in session.
+SESSION_FIRST = "09:15"
+SESSION_LAST = "15:30"
+#: The screener's fixed windows, restated: 20-day SMA, and ``above_sma_days or 20``.
+SMA_LEN = 20
+
+SCREENER_PAYLOAD = {"limit": 10, "min_price": 20, "min_avg_volume": 50_000}
+RUN_PAYLOAD = {"scan_time": "09:45", "max_picks": 5, "min_price": 50, "vol_lookback_days": 5}
+BACKTEST_PAYLOAD = {
+    "scan_time": "09:45",
+    "entry_time": "09:50",
+    "exit_time": "15:15",
+    "lookback_days": 10,
+    "top_k_per_day": 3,
+    "min_price": 50,
+    "vol_lookback_days": 5,
+}
+#: Recorded hive-backed SL/TP case. ``scan_time``/``entry_time`` at the session
+#: open (scan on 09:15, enter strictly after it on the recorded 09:16 minute, since
+#: an entry on the scan bar is refused as look-ahead). ``slippage_bps: 0`` is
+#: requested and, per ``lake_query.py:1272``, comes back as 10 (reported finding).
+#:
+#: Deliberately left on the default ``rank_by``: with ``rank_by="pre_ret"`` the
+#: builder emits ``ORDER BY pre_ret_pct DESC, pre_ret_pct DESC`` (``lake_query.py:591
+#: -597``), so the tie-break is the ordering column itself and ``row_number()``
+#: assigns day ranks arbitrarily among the many equal 2-dp values. Measured: three
+#: identical requests returned two different trade sets. A golden cannot pin that.
+SL_TP_PAYLOAD = {
+    "scan_time": "09:15",
+    "entry_time": "09:16",
+    "exit_time": "15:15",
+    "lookback_days": 30,
+    "top_k_per_day": 5,
+    "min_price": 50,
+    "vol_lookback_days": 5,
+    "stop_loss_pct": 1,
+    "target_pct": 1,
+    "slippage_bps": 0,
+}
+#: Wider windows, so the recorded bars also produce time exits (measured mix of
+#: the 25 sampled trades: 5 TP, 12 SL, 8 TIME).
+SL_TP_MIXED_PAYLOAD = {**SL_TP_PAYLOAD, "stop_loss_pct": 2, "target_pct": 3}
+LOOK_AHEAD_PAYLOAD = {"scan_time": "09:50", "entry_time": "09:45", "exit_time": "15:15"}
+INVALID_WINDOW_PAYLOAD = {"scan_time": "09:45", "entry_time": "15:15", "exit_time": "09:50"}
+#: Recorded same-bar double breach the precedence case is anchored on
+#: (``data/ohlcv/symbol=SIGNATURE/year=2026/month=09``: the 2026-09-28 09:16 bar
+#: is open 810.35, high 818.0, low 806.0, so a ±0.5% window around the 810.35
+#: entry is touched by the same bar on both sides). No 09:16 bar breaches ±1%
+#: among the recorded trades, so this case runs its own 0.5% payload.
+DOUBLE_BREACH = {"symbol": "SIGNATURE", "date": "2026-09-28", "entry_px": 810.35}
+DOUBLE_BREACH_PAYLOAD = {**SL_TP_PAYLOAD, "stop_loss_pct": 0.5, "target_pct": 0.5}
 
 
-def _load_golden(name: str) -> dict:
-    """Load a captured bridge payload, denormalizing the date placeholder."""
-    path = Path(__file__).resolve().parent / "golden" / f"{name}.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    today = date.today().isoformat()
+class PinnedClock(datetime):
+    """``datetime`` whose ``now()`` is :data:`PIN_AS_OF`; nothing else changes."""
 
-    def restore(value):
-        if isinstance(value, dict):
-            return {k: restore(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [restore(v) for v in value]
-        if isinstance(value, str):
-            return value.replace("<TODAY>", today)
-        return value
-
-    return restore(data)
+    @classmethod
+    def now(cls, tz: object = None) -> datetime:
+        return PIN_AS_OF
 
 
-def _seed_symbol(
-    ohlcv: Path,
-    symbol: str,
-    start: date,
-    sessions: int,
-    *,
-    base_price: float,
-    drift: float,
-    volume: int,
-    today_bump: float = 0.0,
-) -> None:
-    rows = []
-    for d in range(sessions):
-        session_date = start + timedelta(days=d)
-        close = base_price + d * drift
-        # Vary the second bar by day parity so scan-window volumes differ
-        # per session, and scale by symbol so rel_vol is distinct per
-        # symbol-day (exact 1.0 ties flip rank order across transports).
-        second_volume = volume + (d % 5) * 7919 + (int(symbol[1:]) % 7) * 104729
-        for minute in (0, 30):
-            ts = datetime.combine(session_date, time(9, 15 + minute))
-            bar_close = close if minute == 0 else close + (d + 1) * 0.01
-            if d == sessions - 1:
-                bar_close += today_bump
-            elif minute == 30:
-                # Distinct pre_ret per symbol-day so the secondary rank key
-                # separates symbols whose rounded rel_vol ties.
-                bar_close += ((int(symbol[1:]) * 37 + d * 11) % 13) * 0.11
-            rows.append(
-                (
-                    symbol,
-                    ts,
-                    close,
-                    bar_close + 0.5,
-                    bar_close - 0.5,
-                    bar_close,
-                    volume if minute == 0 else second_volume,
-                    session_date.year,
-                    session_date.month,
-                )
-            )
-    symbol_dir = ohlcv / f"symbol={symbol}"
-    by_month: dict[tuple[int, int], list[tuple]] = {}
-    for row in rows:
-        by_month.setdefault((row[7], row[8]), []).append(row)
-    for (year, month), month_rows in sorted(by_month.items()):
-        month_dir = symbol_dir / f"year={year}" / f"month={month:02d}"
-        month_dir.mkdir(parents=True, exist_ok=True)
-        con = duckdb.connect()
-        try:
-            con.execute(
-                "CREATE TABLE bars (symbol VARCHAR, timestamp TIMESTAMP, "
-                "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
-                "volume BIGINT, year INTEGER, month INTEGER)"
-            )
-            con.executemany("INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", month_rows)
-            con.execute(
-                "COPY bars TO ? (FORMAT PARQUET)",
-                [str(month_dir / "data.parquet")],
-            )
-        finally:
-            con.close()
+def months_back(count: int) -> tuple[tuple[int, int], ...]:
+    """The (year, month) partitions the route scans for ``count`` at the pin."""
+    out: list[tuple[int, int]] = []
+    year, month = PIN_AS_OF.year, PIN_AS_OF.month
+    for _ in range(max(1, count)):
+        out.append((year, month))
+        month -= 1
+        if month == 0:
+            month = 12
+            year -= 1
+    return tuple(out)
 
 
-def _lake_fingerprint(ohlcv: Path) -> str:
-    digest = hashlib.sha256()
-    for path in sorted(ohlcv.rglob("*.parquet")):
-        digest.update(path.relative_to(ohlcv).as_posix().encode())
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
+#: Windows at the pinned instant, from the route's own month-count formulas.
+SCREENER_MONTHS = months_back(3)
+RUN_MONTHS = months_back(4)
+BACKTEST_MONTHS = months_back(4)
+SL_TP_MONTHS = months_back(5)
 
 
-def _seed_sl_tp_lake(tmp_path: Path) -> tuple[Path, str, str]:
-    """Dedicated SL/TP lake: 32 symbols, 30 sessions, 4 bars per session.
+def load_golden(name: str) -> dict:
+    """A captured payload map. Dates in it are absolute; nothing is denormalized."""
+    return json.loads((GOLDEN_DIR / f"{name}.json").read_text())
 
-    Bars at 09:15 (open), 09:45 (scan close), entry_time 09:50 and 15:00.
-    Ranked by pre_ret, S000/S001/S002 print +5%/+4%/+3% open-to-scan every
-    session so top_k_per_day=3 trades exactly those three. Entry price is
-    the 09:50 bar open (= scan close). Exit fixtures (long, SL -2%, TP +3%):
-    S000 ranges +/-5% in the 09:50 bar so SL and TP both trigger in the
-    same bar and SL must win; S001 ranges +5%/-1% so only TP triggers;
-    S002 ranges +/-1% so neither triggers and it exits TIME at the 15:00
-    close (+1%, a win). Every other symbol stays near flat into the scan.
-    With no SL/TP windows all three exit TIME above entry, so the
-    profit_factor gross-loss sentinel path is exercised too.
+
+def golden_case(name: str, key: str) -> dict:
+    data = load_golden(name)
+    assert key in data, f"golden/{name}.json has no case {key!r}"
+    return data[key]
+
+
+#: Route bodies are expensive over a 500-symbol lake and several tests read the
+#: same payload, so each payload is posted once per session and cached.
+_BODIES: dict[tuple[str, str], dict] = {}
+
+
+@contextmanager
+def lake_client(lake_root: Path = DATA_ROOT) -> Iterator[TestClient]:
+    """The lake router over ``lake_root`` with the clock pinned to ``PIN_AS_OF``."""
+    mp = pytest.MonkeyPatch()
+    mp.setenv("TRADEX_DATALAKE_ROOT", str(lake_root))
+    mp.setattr(lake, "datetime", PinnedClock)
+    app = FastAPI()
+    app.dependency_overrides[require_auth] = lambda: None
+    app.include_router(lake.router)
+    try:
+        yield TestClient(app)
+    finally:
+        mp.undo()
+
+
+def post(path: str, payload: dict, lake_root: Path = DATA_ROOT) -> dict:
+    """Post once per (path, payload, root) and reuse the body for every assertion."""
+    key = (path, json.dumps(payload, sort_keys=True), str(lake_root))
+    if key not in _BODIES:
+        with lake_client(lake_root) as client:
+            resp = client.post(path, json=payload)
+        assert resp.status_code == 200, resp.text
+        _BODIES[key] = resp.json()
+    return _BODIES[key]
+
+
+# --------------------------------------------------------------------------
+# Independent Python read of the same recorded parquet files.
+# --------------------------------------------------------------------------
+
+
+def sql_round(value: float, digits: int) -> float:
+    """DuckDB ``round(double, n)``: half away from zero on ``value * 10**n``.
+
+    The scale-and-divide form, not ``Decimal(repr(value))`` half-up. Differential
+    test against live DuckDB (measured this task): over 6 866 doubles at 2 digits
+    and 6 000 each at 1/3/4/6 digits the scale form matched ``round(x, n)`` on
+    every value, the repr form disagreed on 8 (``round(625.185, 2)`` is 625.18 in
+    SQL because ``625.185 * 100 == 62518.499999999996``, while ``repr`` says
+    ``625.185`` and half-up answers 625.19). With this form the oracle rounds the
+    way the route does, so a one-cent diff means a real aggregation diff.
     """
-    ohlcv = tmp_path / "data" / "ohlcv"
-    end = date.today()
-    start = end - timedelta(days=29)
-    scan_bump = {"S000": 1.05, "S001": 1.04, "S002": 1.03}
-    for s in range(SYMBOLS):
-        symbol = f"S{s:03d}"
-        rows = []
-        for d in range(30):
-            day = start + timedelta(days=d)
-            base = 100.0 + s + d * 0.40
-            scan = base * scan_bump.get(symbol, 1.001)
-            entry = scan
-            if symbol == "S000":
-                exit_bars = [
-                    (time(9, 50), entry, entry * 1.05, entry * 0.95),
-                    (time(15, 0), entry * 1.01, entry * 1.015, entry * 1.005),
-                ]
-            elif symbol == "S001":
-                exit_bars = [
-                    (time(9, 50), entry, entry * 1.05, entry * 0.99),
-                    (time(15, 0), entry * 1.01, entry * 1.015, entry * 1.005),
-                ]
-            elif symbol == "S002":
-                exit_bars = [
-                    (time(9, 50), entry, entry * 1.01, entry * 0.99),
-                    (time(15, 0), entry * 1.01, entry * 1.015, entry * 1.005),
-                ]
-            else:
-                exit_bars = [
-                    (time(9, 50), entry, entry * 1.005, entry * 0.995),
-                    (time(15, 0), entry * 1.002, entry * 1.005, entry * 0.998),
-                ]
-            bars = [
-                (time(9, 15), base, base + 0.5, base - 0.5),
-                (time(9, 45), scan, scan + 0.5, scan - 0.5),
-                *exit_bars,
-            ]
-            for tm, o, h, low in bars:
-                ts = datetime.combine(day, tm)
-                vol = 60_000 + s * 7919 + (d % 5) * 7919
-                rows.append((symbol, ts, o, h, low, o, vol, day.year, day.month))
-        symbol_dir = ohlcv / f"symbol={symbol}"
-        by_month: dict[tuple[int, int], list[tuple]] = {}
-        for row in rows:
-            by_month.setdefault((row[7], row[8]), []).append(row)
-        for (year, month), month_rows in sorted(by_month.items()):
-            month_dir = symbol_dir / f"year={year}" / f"month={month:02d}"
-            month_dir.mkdir(parents=True, exist_ok=True)
-            con = duckdb.connect()
-            try:
-                con.execute(
-                    "CREATE TABLE bars (symbol VARCHAR, timestamp TIMESTAMP, "
-                    "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
-                    "volume BIGINT, year INTEGER, month INTEGER)"
-                )
-                con.executemany(
-                    "INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    month_rows,
-                )
-                con.execute(
-                    "COPY bars TO ? (FORMAT PARQUET)",
-                    [str(month_dir / "data.parquet")],
-                )
-            finally:
-                con.close()
-    return ohlcv, _lake_fingerprint(ohlcv), end.isoformat()
+    scale = 10.0**digits
+    scaled = float(value) * scale
+    rounded = math.floor(scaled + 0.5) if scaled >= 0 else math.ceil(scaled - 0.5)
+    return rounded / scale
 
 
-def _seed_lake(tmp_path: Path) -> tuple[Path, str, str]:
-    ohlcv = tmp_path / "data" / "ohlcv"
-    end = date.today()
-    start = end - timedelta(days=SESSIONS - 1)
-    for s in range(SYMBOLS):
-        # Distinct day changes keep rank_score ties from flipping LIMIT
-        # membership across transports; volumes also distinct per symbol.
-        _seed_symbol(
-            ohlcv,
-            f"S{s:03d}",
-            start,
-            SESSIONS,
-            base_price=100.0 + s,
-            drift=0.40 - s * 0.017,
-            volume=60_000 + s * 7919,
-            today_bump=(SYMBOLS - s) * 0.37 + s * s * 0.001,
-        )
-    return ohlcv, _lake_fingerprint(ohlcv), end.isoformat()
+def bars_frame(symbol: str, months: tuple[tuple[int, int], ...]) -> pd.DataFrame:
+    """Recorded session bars for one symbol, read straight off the partitions."""
+    files = [
+        LAKE_ROOT / f"symbol={symbol}" / f"year={year}" / f"month={month:02d}" / "data.parquet"
+        for year, month in months
+    ]
+    missing = [str(p) for p in files if not p.is_file()]
+    assert not missing, f"oracle window names partitions that are not recorded: {missing}"
+    frames = [
+        pd.read_parquet(f, columns=["timestamp", "open", "high", "low", "close", "volume"])
+        for f in files
+    ]
+    df = pd.concat(frames, ignore_index=True)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    hm = df["timestamp"].dt.strftime("%H:%M")
+    df = df[(hm >= SESSION_FIRST) & (hm <= SESSION_LAST)].copy()
+    df = df.sort_values("timestamp", kind="stable").reset_index(drop=True)
+    df["dt"] = df["timestamp"].dt.strftime("%Y-%m-%d")
+    return df
 
 
-@pytest.fixture()
-def _patched_lake(monkeypatch, tmp_path):
-    ohlcv, fingerprint, expected_last = _seed_lake(tmp_path)
-    assert len(fingerprint) == 64
-    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path / "data"))
+def recorded_features(
+    symbol: str, months: tuple[tuple[int, int], ...], scan_time: str, vol_lookback: int
+) -> dict[str, dict]:
+    """The screener's per-day features, recomputed in pandas from recorded bars."""
+    df = bars_frame(symbol, months)
+    if df.empty:
+        return {}
+    df["dt"] = df["timestamp"].dt.strftime("%Y-%m-%d")
+    scan = df[df["timestamp"].dt.strftime("%H:%M") <= scan_time]
+    daily = (
+        df.groupby("dt", sort=True)
+        .agg(day_close=("close", "last"), day_vol=("volume", "sum"))
+        .reset_index()
+    )
+    daily["prev_close"] = daily["day_close"].shift(1)
+    daily["prev_sma"] = (
+        daily["day_close"].rolling(SMA_LEN, min_periods=1).mean().shift(1)
+    )
+    agg = scan.groupby("dt", sort=True).agg(
+        open_px=("open", "first"),
+        hi_scan=("high", "max"),
+        lo_scan=("low", "min"),
+        scan_px=("close", "last"),
+        vol_scan=("volume", "sum"),
+    ).reset_index()
+    agg = agg.join(daily.set_index("dt"), on="dt")
+    agg["avg_vol_scan"] = (
+        agg["vol_scan"].rolling(vol_lookback, min_periods=1).mean().shift(1)
+    )
+    agg["hist_vol_count"] = (
+        agg["vol_scan"].rolling(vol_lookback, min_periods=1).count().shift(1)
+    )
+    out: dict[str, dict] = {}
+    for row in agg.itertuples():
+        if row.avg_vol_scan is None or pd.isna(row.avg_vol_scan) or row.avg_vol_scan <= 0:
+            continue
+        if int(row.hist_vol_count or 0) < max(3, min(vol_lookback, 5)):
+            continue
+        prev_close = row.prev_close
+        out[row.dt] = {
+            "open_px": sql_round(row.open_px, 2),
+            "scan_px": sql_round(row.scan_px, 2),
+            "prev_close": None if pd.isna(prev_close) else sql_round(prev_close, 2),
+            "prev_sma": None if pd.isna(row.prev_sma) else sql_round(row.prev_sma, 2),
+            "prev_sma_raw": None if pd.isna(row.prev_sma) else float(row.prev_sma),
+            "scan_volume": int(row.vol_scan),
+            "avg_scan_volume": int(sql_round(row.avg_vol_scan, 0)),
+            "gap_pct": None
+            if not prev_close or pd.isna(prev_close)
+            else sql_round((row.open_px / prev_close - 1.0) * 100.0, 2),
+            "pre_ret_pct": sql_round((row.scan_px / row.open_px - 1.0) * 100.0, 2)
+            if row.open_px
+            else None,
+            "rel_vol": sql_round(row.vol_scan / row.avg_vol_scan, 2),
+            "close_pos": sql_round(
+                (row.scan_px - row.lo_scan) / (row.hi_scan - row.lo_scan), 3
+            )
+            if row.hi_scan != row.lo_scan
+            else None,
+        }
+    return out
 
-    def fake_gap_metadata(max_date_str):
-        return expected_last, max_date_str is None or max_date_str < expected_last
 
-    monkeypatch.setattr(lake_route, "_gap_metadata", fake_gap_metadata, raising=False)
-    return ohlcv, fingerprint, expected_last
+def replay_trades(trades: list[dict], payload: dict, months: tuple[tuple[int, int], ...]) -> dict:
+    """Re-derive each sampled trade from the recorded minute bars, in Python."""
+    entry_time, exit_time = payload["entry_time"], payload["exit_time"]
+    sl = payload.get("stop_loss_pct") or 0.0
+    tp = payload.get("target_pct") or 0.0
+    replayed: dict[tuple[str, str], dict] = {}
+    cache: dict[str, pd.DataFrame] = {}
+    for trade in trades:
+        symbol, day = trade["symbol"], trade["date"]
+        if symbol not in cache:
+            cache[symbol] = bars_frame(symbol, months)
+        df = cache[symbol]
+        window = df[
+            (df["dt"] == day)
+            & (df["timestamp"].dt.strftime("%H:%M") >= entry_time)
+            & (df["timestamp"].dt.strftime("%H:%M") <= exit_time)
+        ]
+        if window.empty:
+            replayed[(symbol, day)] = {"exit_reason": "MISSING_BARS"}
+            continue
+        entry_px = float(window["open"].iloc[0])
+        default_exit = float(window["close"].iloc[-1])
+        hit_sl = window[window["low"] <= entry_px * (1.0 - sl / 100.0)] if sl else None
+        hit_tp = window[window["high"] >= entry_px * (1.0 + tp / 100.0)] if tp else None
+        sl_ts = None if hit_sl is None or hit_sl.empty else hit_sl["timestamp"].min()
+        tp_ts = None if hit_tp is None or hit_tp.empty else hit_tp["timestamp"].min()
+        if sl_ts is not None and (tp_ts is None or sl_ts <= tp_ts):
+            reason, px = "SL", entry_px * (1.0 - sl / 100.0)
+        elif tp_ts is not None:
+            reason, px = "TP", entry_px * (1.0 + tp / 100.0)
+        else:
+            reason, px = "TIME", default_exit
+        replayed[(symbol, day)] = {
+            "entry_px": sql_round(entry_px, 2),
+            "exit_px": sql_round(px, 2),
+            "exit_reason": reason,
+        }
+    return replayed
 
 
-def _route(client, path: str, payload: dict) -> dict:
-    resp = client.post(path, json=payload)
-    assert resp.status_code == 200
-    return resp.json()
+def partition_months(symbol: str) -> set[tuple[int, int]]:
+    """Which (year, month) partitions the lake holds for one symbol."""
+    return {
+        (int(p.parent.parent.name.split("=")[1]), int(p.parent.name.split("=")[1]))
+        for p in (LAKE_ROOT / f"symbol={symbol}").glob("year=*/month=*/data.parquet")
+    }
+
+
+# --------------------------------------------------------------------------
+# Anchors: measured off the filesystem, failing by name if they stop holding.
+# --------------------------------------------------------------------------
+
+
+def test_the_pinned_anchors_are_recorded() -> None:
+    """The lake really holds the partitions and the universe the goldens assume."""
+    assert SYMBOL_DIRS, f"no recorded symbol partitions under {LAKE_ROOT}"
+    assert "RELIANCE" in SYMBOL_DIRS and "TCS" in SYMBOL_DIRS
+    for rel, rows in ANCHOR_ROWS.items():
+        path = LAKE_ROOT / rel
+        assert path.is_file(), f"anchor partition is not on disk: {path}"
+        frame = pd.read_parquet(path, columns=["timestamp"])
+        assert len(frame) == rows, f"{path} holds {len(frame)} bars, golden expects {rows}"
+    September = (2026, 9)
+    holders = [s for s in SYMBOL_DIRS if September in partition_months(s)]
+    assert len(holders) == 500, (
+        f"{len(holders)} symbols hold year=2026/month=09, the goldens expect 500"
+    )
+
+
+def test_the_pinned_instant_lands_on_a_fully_recorded_session() -> None:
+    """Every universe symbol holds bars on :data:`RECORDED_SESSION` at the pin."""
+    with lake_client():
+        assert lake.datetime.now() == PIN_AS_OF, "the clock pin does not reach the route"
+        body = post("/api/lake/intraday-screener/run", RUN_PAYLOAD)
+    assert body["as_of_date"] == RECORDED_SESSION
+    assert body["data_max_date"] == RECORDED_SESSION
+    assert body["expected_last_closed_date"] == RECORDED_SESSION
+    assert body["has_gap"] is False
 
 
 class TestLakeIntradayScreenerParity:
-    def test_intraday_screener_matches_golden(self, _patched_lake):
-        _ohlcv, _fp, expected_last = _patched_lake
-        payload = {"limit": 10, "min_price": 20, "min_avg_volume": 50_000}
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener",
-            payload,
-        )
-        assert route_body == _load_golden("intraday")["screener"]
-        assert route_body["ok"] is True
-        assert route_body["universe_count"] == SYMBOLS
-        assert route_body["data_max_date"] == expected_last
-        assert route_body["expected_last_closed_date"] == expected_last
-        assert route_body["rows"]
-        row = route_body["rows"][0]
+    def test_screener_matches_golden_and_the_recorded_bars(self) -> None:
+        body = post("/api/lake/intraday-screener", SCREENER_PAYLOAD)
+        assert body == golden_case("intraday", "screener")
+        assert body["ok"] is True
+        assert body["source"] == "datalake"
+        assert body["universe_count"] == len(SYMBOL_DIRS)
+        assert body["data_max_date"] == RECORDED_SESSION
+        assert body["expected_last_closed_date"] == RECORDED_SESSION
+        assert body["has_gap"] is False
+        assert len(body["rows"]) == SCREENER_PAYLOAD["limit"]
+        row = body["rows"][0]
         for field in (
             "symbol",
             "last_date",
@@ -274,56 +414,140 @@ class TestLakeIntradayScreenerParity:
             "low_52w",
             "near_52w_extreme",
         ):
-            assert field in row
+            assert field in row, f"screener row lost {field}"
+        # ``rank_score`` and ``above_sma20`` are internal, never shipped.
+        assert "rank_score" not in row and "above_sma20" not in row
 
-    def test_intraday_screener_empty_matches_golden(self, _patched_lake, monkeypatch, tmp_path):
-        _ohlcv, _fp, expected_last = _patched_lake
+    def test_screener_rows_are_the_recorded_daily_numbers(self) -> None:
+        """Top rows re-derived from the parquets: closes, change, gap and volume."""
+        body = post("/api/lake/intraday-screener", SCREENER_PAYLOAD)
+        for row in body["rows"][:5]:
+            df = bars_frame(row["symbol"], SCREENER_MONTHS)
+            df = df.assign(dt=df["timestamp"].dt.strftime("%Y-%m-%d"))
+            by_day = df.groupby("dt", sort=True)
+            days = sorted(by_day.groups)
+            assert row["last_date"] == days[-1], (
+                f"{row['symbol']}: route's last day {row['last_date']} is not the recorded "
+                f"last day {days[-1]}"
+            )
+            grp = by_day.get_group(row["last_date"])
+            prior = [d for d in days if d < row["last_date"]]
+            prev = by_day.get_group(prior[-1])
+            last_close = float(grp["close"].iloc[-1])
+            prev_close = float(prev["close"].iloc[-1])
+            assert row["last_close"] == sql_round(last_close, 2)
+            assert row["prev_close"] == sql_round(prev_close, 2)
+            assert row["day_change_pct"] == sql_round(
+                (last_close - prev_close) / prev_close * 100.0, 2
+            )
+            assert row["gap_pct"] == sql_round(
+                (float(grp["open"].iloc[0]) - prev_close) / prev_close * 100.0, 2
+            )
+            window = prior[-20:]
+            assert len(window) == 20, f"{row['symbol']} has fewer than 20 recorded sessions"
+            assert row["avg_daily_volume"] == int(
+                sql_round(
+                    sum(float(by_day.get_group(d)["volume"].sum()) for d in window) / len(window),
+                    0,
+                )
+            )
+
+    def test_screener_emptiness_is_a_real_state_not_a_seed(self, tmp_path: Path) -> None:
         empty_root = tmp_path / "empty"
         (empty_root / "data" / "ohlcv").mkdir(parents=True)
-        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(empty_root / "data"))
-        payload = {"limit": 10, "min_price": 20, "min_avg_volume": 50_000}
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener",
-            payload,
-        )
-        assert route_body == _load_golden("intraday")["screener_empty"]
-        assert route_body["ok"] is False
-        assert route_body["error"] == "empty_datalake"
-        assert route_body["data_max_date"] is None
-        assert route_body["expected_last_closed_date"] == expected_last
-        assert route_body["has_gap"] is True
-        assert route_body["rows"] == []
+        body = post("/api/lake/intraday-screener", SCREENER_PAYLOAD, empty_root)
+        assert body == golden_case("intraday", "screener_empty")
+        assert body["ok"] is False
+        assert body["error"] == "empty_datalake"
+        assert body["universe_count"] == 0
+        assert body["data_max_date"] is None
+        # Pinned clock, real calendar maths: no ``_gap_metadata`` patch.
+        assert body["expected_last_closed_date"] == RECORDED_SESSION
+        assert body["has_gap"] is True
+        assert body["rows"] == []
+        assert not list((empty_root / "ohlcv").glob("**/*.parquet"))
 
 
 class TestLakeRunIntradayScreenerParity:
-    def test_run_matches_golden(self, _patched_lake):
-        _ohlcv, _fp, expected_last = _patched_lake
-        payload = {"scan_time": "09:45", "max_picks": 5, "min_price": 50}
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener/run",
-            payload,
-        )
-        assert route_body == _load_golden("intraday")["run"]
-        assert route_body["ok"] is True
-        assert route_body["as_of_date"] == expected_last
-        assert route_body["expected_last_closed_date"] == expected_last
-        assert route_body["rows"]
+    def test_run_matches_golden(self) -> None:
+        body = post("/api/lake/intraday-screener/run", RUN_PAYLOAD)
+        assert body == golden_case("intraday", "run")
+        assert body["ok"] is True
+        assert body["rows"]
+        assert [row["day_rank"] for row in body["rows"]] == list(range(1, len(body["rows"]) + 1))
+        assert all(row["date"] == RECORDED_SESSION for row in body["rows"])
 
-    def test_run_empty_shape_is_minimal_and_matches(self, _patched_lake, monkeypatch, tmp_path):
-        _ohlcv, _fp, _expected = _patched_lake
+    def test_run_rows_are_the_recorded_scan_window(self) -> None:
+        """Every picked row's numbers re-derived from recorded minute bars."""
+        body = post("/api/lake/intraday-screener/run", RUN_PAYLOAD)
+        assert body["rows"]
+        for row in body["rows"]:
+            features = recorded_features(row["symbol"], RUN_MONTHS, "09:45", 5)
+            expected = features[row["date"]]
+            for field in (
+                "open_px",
+                "scan_px",
+                "prev_close",
+                "scan_volume",
+                "avg_scan_volume",
+                "gap_pct",
+                "pre_ret_pct",
+                "rel_vol",
+                "close_pos",
+            ):
+                assert row[field] == expected[field], (
+                    f"{row['symbol']} {row['date']} {field}: route {row[field]!r} versus "
+                    f"recorded bars {expected[field]!r}"
+                )
+            # ``prev_sma`` is a 20-session ``avg`` inside a window function, so the
+            # last ulps depend on summation order: measured on KIRLOSENG 2026-09-30,
+            # pandas gives 2170.7950000000000728 and DuckDB 2170.7949999999991633,
+            # which straddle the half-cent so ``round(x, 2)`` answers 2170.80 versus
+            # 2170.79. Held to the cent against the unrounded recorded mean instead
+            # of to the oracle's own tie-break; a wrong window moves the mean by
+            # rupees (the same day's 19-session mean is 2172.35), so this still fails
+            # if either path changes what it averages.
+            assert abs(row["prev_sma"] - expected["prev_sma_raw"]) <= 0.0051, (
+                f"{row['symbol']} {row['date']} prev_sma: route {row['prev_sma']!r} is not the "
+                f"recorded 20-session mean {expected['prev_sma_raw']!r} to the cent"
+            )
+
+    def test_run_coverage_block_names_the_real_gap(self) -> None:
+        """The disclosure added in T08 slice 2, checked against the directory listing."""
+        body = post("/api/lake/intraday-screener/run", RUN_PAYLOAD)
+        coverage = body["coverage"]
+        assert coverage["selected_date"] == RECORDED_SESSION
+        assert coverage["date_source"] == "gate_selected"
+        assert coverage["instruments"] == len(SYMBOL_DIRS)
+        missing = [
+            s
+            for s in SYMBOL_DIRS
+            if SCREENER_MONTHS[0] not in partition_months(s)
+        ]
+        assert sorted(coverage["without_data"]) == sorted(missing), (
+            f"coverage names {coverage['without_data']} as holding nothing, the lake says "
+            f"{missing}"
+        )
+        assert coverage["with_data"] == coverage["instruments"] - len(missing)
+        gate = max(25, len(SYMBOL_DIRS) // 4)
+        assert coverage["with_data"] >= gate, "the day the gate admitted is below its own floor"
+        assert coverage["policy"] == "exploratory_named_subset"
+
+    def test_run_requested_date_is_labelled_as_requested(self) -> None:
+        body = post(
+            "/api/lake/intraday-screener/run", {**RUN_PAYLOAD, "as_of_date": RECORDED_SESSION}
+        )
+        assert body["coverage"]["date_source"] == "requested"
+        assert body["as_of_date"] == RECORDED_SESSION
+        # Same day either way, so the rows must be the gate-selected rows.
+        assert body["rows"] == post("/api/lake/intraday-screener/run", RUN_PAYLOAD)["rows"]
+
+    def test_run_empty_shape_is_minimal(self, tmp_path: Path) -> None:
         empty_root = tmp_path / "empty"
         (empty_root / "data" / "ohlcv").mkdir(parents=True)
-        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(empty_root / "data"))
-        payload = {"scan_time": "09:45", "max_picks": 5, "min_price": 50}
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener/run",
-            payload,
-        )
-        assert route_body == _load_golden("intraday")["run_empty"]
-        assert route_body == {
+        body = post("/api/lake/intraday-screener/run", RUN_PAYLOAD, empty_root)
+        assert body == golden_case("intraday", "run_empty")
+        assert body == {
             "ok": False,
             "error": "empty_datalake",
             "universe_count": 0,
@@ -332,129 +556,168 @@ class TestLakeRunIntradayScreenerParity:
 
 
 class TestLakeBacktestIntradayScreenerParity:
-    def test_backtest_matches_golden(self, _patched_lake):
-        _ohlcv, _fp, expected_last = _patched_lake
-        payload = {
+    def test_backtest_matches_golden(self) -> None:
+        body = post("/api/lake/intraday-screener/backtest", BACKTEST_PAYLOAD)
+        assert body == golden_case("intraday", "backtest")
+        assert body["ok"] is True
+        assert body["expected_last_closed_date"] == RECORDED_SESSION
+        assert body["period"]["trading_days_evaluated"] >= 1
+        assert body["metrics"]["trade_count"] >= 1
+        assert body["rules"] == {
             "scan_time": "09:45",
-            "entry_time": "09:45",
+            "entry_time": "09:50",
             "exit_time": "15:15",
-            "lookback_days": 10,
+            "direction": "long",
             "top_k_per_day": 3,
-            "min_price": 50,
             "vol_lookback_days": 5,
+            "stop_loss_pct": None,
+            "target_pct": None,
+            # Requested default, echoed back by the route.
+            "slippage_bps": 10.0,
         }
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener/backtest",
-            payload,
+
+    def test_backtest_sl_tp_matches_golden_on_recorded_bars(self) -> None:
+        body = post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
+        assert body == golden_case("intraday_sl_tp", "sl_tp")
+        reasons = [t["exit_reason"] for t in body["sample_trades"]]
+        assert set(reasons) <= {"SL", "TP", "TIME"}
+        assert "TP" in reasons and "SL" in reasons, (
+            f"recorded bars no longer produce both a stop and a target exit: {reasons}"
         )
-        assert route_body == _load_golden("intraday")["backtest"]
-        assert route_body["ok"] is True
-        assert route_body["expected_last_closed_date"] == expected_last
-        assert route_body["period"]["trading_days_evaluated"] >= 1
-        assert route_body["metrics"]["trade_count"] >= 1
+        assert body["metrics"]["trade_count"] >= 1
 
-    def _run_sl_tp_payload(self, _patched_lake, monkeypatch, tmp_path, extra, golden_key):
-        _ohlcv, _fp, _expected = _patched_lake
-        _ohlcv2, fingerprint, expected_last = _seed_sl_tp_lake(tmp_path)
-        assert len(fingerprint) == 64
-        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path / "data"))
+    def test_backtest_sl_tp_mixed_exits_match_golden(self) -> None:
+        """Wider levels: TP, SL and TIME all occur on recorded bars."""
+        body = post("/api/lake/intraday-screener/backtest", SL_TP_MIXED_PAYLOAD)
+        assert body == golden_case("intraday_sl_tp", "sl_tp_mixed")
+        reasons = {t["exit_reason"] for t in body["sample_trades"]}
+        assert reasons == {"TP", "SL", "TIME"}, f"recorded exits: {reasons}"
+        replay = replay_trades(body["sample_trades"], SL_TP_MIXED_PAYLOAD, SL_TP_MONTHS)
+        for trade in body["sample_trades"]:
+            expected = replay[(trade["symbol"], trade["date"])]
+            assert expected["exit_reason"] == trade["exit_reason"], (
+                f"{trade['symbol']} {trade['date']}: route exits {trade['exit_reason']}, the "
+                f"recorded bars say {expected['exit_reason']}"
+            )
+            assert expected["exit_px"] == trade["exit_px"]
 
-        def fake_gap_metadata(max_date_str):
-            return (
-                expected_last,
-                max_date_str is None or max_date_str < expected_last,
+    def test_backtest_sl_tp_trades_are_the_recorded_bars(self) -> None:
+        """The SQL exit machine replayed bar-by-bar in Python, trade for trade."""
+        body = post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
+        replay = replay_trades(body["sample_trades"], SL_TP_PAYLOAD, SL_TP_MONTHS)
+        assert replay, "no sampled trades to replay"
+        for trade in body["sample_trades"]:
+            expected = replay[(trade["symbol"], trade["date"])]
+            assert expected["exit_reason"] == trade["exit_reason"], (
+                f"{trade['symbol']} {trade['date']}: route exits {trade['exit_reason']}, "
+                f"the recorded bars say {expected['exit_reason']}"
+            )
+            assert expected["entry_px"] == trade["entry_px"], (
+                f"{trade['symbol']} {trade['date']}: route entry {trade['entry_px']!r} versus "
+                f"recorded bar open {expected['entry_px']!r}"
+            )
+            assert expected["exit_px"] == trade["exit_px"], (
+                f"{trade['symbol']} {trade['date']} {trade['exit_reason']}: route exit "
+                f"{trade['exit_px']!r} versus the level the recorded bars imply "
+                f"{expected['exit_px']!r}"
+            )
+            slip = body["rules"]["slippage_bps"] / 10_000.0
+            assert trade["ret_pct"] == sql_round(
+                ((trade["exit_px"] - trade["entry_px"]) / trade["entry_px"] - slip) * 100.0, 2
             )
 
-        monkeypatch.setattr(lake_route, "_gap_metadata", fake_gap_metadata, raising=False)
-        payload = {
-            "scan_time": "09:45",
-            "entry_time": "09:50",
-            "exit_time": "15:15",
-            "lookback_days": 10,
-            "top_k_per_day": 3,
-            "min_price": 50,
-            "vol_lookback_days": 5,
-            "rank_by": "pre_ret",
-            "slippage_bps": 0,
-            **extra,
+    def test_stop_loss_wins_a_recorded_same_bar_double_breach(self) -> None:
+        """Precedence proven on a bar that really breached both levels."""
+        body = post("/api/lake/intraday-screener/backtest", DOUBLE_BREACH_PAYLOAD)
+        trades = {
+            (t["symbol"], t["date"]): t
+            for t in body["sample_trades"]
+            if t["symbol"] == DOUBLE_BREACH["symbol"]
         }
-        route_body = _route(
-            TestClient(create_app(session=None)),
+        breach_key = (DOUBLE_BREACH["symbol"], DOUBLE_BREACH["date"])
+        assert breach_key in trades, (
+            f"{DOUBLE_BREACH['symbol']} {DOUBLE_BREACH['date']} is no longer in the sampled "
+            "trades, so the recorded double breach has to be re-anchored"
+        )
+        trade = trades[breach_key]
+        bars = bars_frame(DOUBLE_BREACH["symbol"], SL_TP_MONTHS)
+        bar = bars[
+            (bars["dt"] == DOUBLE_BREACH["date"])
+            & (bars["timestamp"].dt.strftime("%H:%M") == DOUBLE_BREACH_PAYLOAD["entry_time"])
+        ]
+        assert len(bar) == 1, "the recorded entry bar is not a single recorded minute"
+        assert float(bar["open"].iloc[0]) == DOUBLE_BREACH["entry_px"]
+        # Both levels sit inside this one bar's range: 806.3 and 814.4.
+        sl_level = DOUBLE_BREACH["entry_px"] * (1 - DOUBLE_BREACH_PAYLOAD["stop_loss_pct"] / 100.0)
+        tp_level = DOUBLE_BREACH["entry_px"] * (1 + DOUBLE_BREACH_PAYLOAD["target_pct"] / 100.0)
+        assert float(bar["low"].iloc[0]) <= sl_level < tp_level <= float(bar["high"].iloc[0])
+        assert trade["entry_px"] == DOUBLE_BREACH["entry_px"]
+        assert trade["exit_reason"] == "SL", (
+            f"a bar breaching both levels exited {trade['exit_reason']}; stop loss must win"
+        )
+        assert trade["exit_px"] == pytest.approx(sl_level, abs=0.01)
+
+    def test_look_ahead_bias_is_refused_before_any_sql_runs(self) -> None:
+        body = post("/api/lake/intraday-screener/backtest", LOOK_AHEAD_PAYLOAD)
+        assert body == golden_case("intraday", "look_ahead")
+        assert body["ok"] is False
+        assert body["error"] == "look_ahead_bias"
+        assert "entry_time" in body["detail"] and "scan_time" in body["detail"]
+
+    def test_entry_on_the_scan_bar_is_refused_as_look_ahead(self) -> None:
+        body = post(
             "/api/lake/intraday-screener/backtest",
-            payload,
+            {"scan_time": "09:15", "entry_time": "09:15", "exit_time": "15:15"},
         )
-        assert route_body == _load_golden("intraday_sl_tp")[golden_key]
-        return route_body
+        assert body["ok"] is False
+        assert body["error"] == "look_ahead_bias"
 
-    def test_backtest_sl_tp_time_exits_match_golden(self, _patched_lake, monkeypatch, tmp_path):
-        """Same-bar SL+TP resolves SL; TP-only and TIME exits round-trip."""
-        body = self._run_sl_tp_payload(
-            _patched_lake,
-            monkeypatch,
-            tmp_path,
-            {"stop_loss_pct": 2, "target_pct": 3},
-            "sl_tp",
-        )
-        assert body["ok"] is True
-        assert body["metrics"]["trade_count"] >= 1
-        by_symbol = {t["symbol"]: t for t in body["sample_trades"]}
-        assert by_symbol["S000"]["exit_reason"] == "SL"
-        assert by_symbol["S001"]["exit_reason"] == "TP"
-        assert by_symbol["S002"]["exit_reason"] == "TIME"
+    def test_invalid_window_is_refused(self) -> None:
+        body = post("/api/lake/intraday-screener/backtest", INVALID_WINDOW_PAYLOAD)
+        assert body == golden_case("intraday", "invalid_window")
+        assert body["ok"] is False
+        assert body["error"] == "invalid_window"
 
-    def test_backtest_profit_factor_sentinel_matches_golden(
-        self, _patched_lake, monkeypatch, tmp_path
-    ):
-        """No SL/TP windows: all-TIME wins hit the 99.0 profit sentinel."""
-        body = self._run_sl_tp_payload(_patched_lake, monkeypatch, tmp_path, {}, "sentinel")
-        assert body["ok"] is True
-        assert body["metrics"]["trade_count"] >= 1
-        assert body["metrics"]["profit_factor"] == 99.0
-
-    def test_look_ahead_bias_matches_golden(self, _patched_lake):
-        _ohlcv, _fp, _expected = _patched_lake
-        payload = {"scan_time": "09:50", "entry_time": "09:45", "exit_time": "15:15"}
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener/backtest",
-            payload,
-        )
-        assert route_body == _load_golden("intraday")["look_ahead"]
-        assert route_body["error"] == "look_ahead_bias"
-
-    def test_invalid_window_matches_golden(self, _patched_lake):
-        _ohlcv, _fp, _expected = _patched_lake
-        payload = {"scan_time": "09:45", "entry_time": "15:15", "exit_time": "09:50"}
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener/backtest",
-            payload,
-        )
-        assert route_body == _load_golden("intraday")["invalid_window"]
-        assert route_body["error"] == "invalid_window"
-
-    def test_backtest_empty_shape_matches_golden(self, _patched_lake, monkeypatch, tmp_path):
-        _ohlcv, _fp, _expected = _patched_lake
+    def test_backtest_empty_shape_matches_golden(self, tmp_path: Path) -> None:
         empty_root = tmp_path / "empty"
         (empty_root / "data" / "ohlcv").mkdir(parents=True)
-        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(empty_root / "data"))
-        payload = {
-            "scan_time": "09:45",
-            "entry_time": "09:50",
-            "exit_time": "15:15",
-            "lookback_days": 10,
-            "top_k_per_day": 3,
-            "min_price": 50,
-        }
-        route_body = _route(
-            TestClient(create_app(session=None)),
-            "/api/lake/intraday-screener/backtest",
-            payload,
-        )
-        assert route_body == _load_golden("intraday")["backtest_empty"]
-        assert route_body == {
+        body = post("/api/lake/intraday-screener/backtest", BACKTEST_PAYLOAD, empty_root)
+        assert body == golden_case("intraday", "backtest_empty")
+        assert body == {
             "ok": False,
             "error": "empty_datalake",
             "universe_count": 0,
         }
+
+    def test_backtest_metrics_are_internally_consistent(self) -> None:
+        """No fabricated trade list can satisfy all of these at once."""
+        body = post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
+        metrics = body["metrics"]
+        trades = body["sample_trades"]
+        assert metrics["final_value"] == body["equity_curve"][-1]["equity"]
+        # ``lake_query.py:1604`` publishes ``total_return`` as ``round(x, 4)``, so the
+        # identity holds only to half a unit of that quantum, not to the cent.
+        assert (
+            abs(metrics["final_value"] / 100_000.0 - 1.0 - metrics["total_return"]) <= 5e-5
+        )
+        assert 0.0 <= metrics["win_rate"] <= 1.0
+        assert metrics["max_drawdown"] <= 0.0
+        assert body["period"]["days_with_signals"] == len(body["equity_curve"])
+        assert body["period"]["end_date"] == RECORDED_SESSION
+        # best/worst span every trade; ``sample_trades`` is only a sample of them, so
+        # the extremes bound the sample rather than equal its max/min.
+        assert body["best_trade"]["ret_pct"] >= max(t["ret_pct"] for t in trades)
+        assert body["worst_trade"]["ret_pct"] <= min(t["ret_pct"] for t in trades)
+        assert body["data_max_date"] == RECORDED_SESSION
+
+
+def test_golden_provenance_names_the_capture() -> None:
+    """Both goldens are dated captures over named files, not unlabelled blobs."""
+    for name in ("intraday", "intraday_sl_tp"):
+        meta = golden_case(name, "_provenance")
+        assert meta["pinned_as_of"] == PIN_AS_OF.isoformat()
+        assert meta["capture_command"].endswith("capture_lake_goldens.py intraday")
+        assert meta["synthetic_data"] is False
+        for rel, rows in meta["anchor_partitions"].items():
+            assert ANCHOR_ROWS[rel] == rows, f"provenance disagrees with ANCHOR_ROWS: {rel}"
+            assert (LAKE_ROOT / rel).is_file(), f"golden cites a partition that is gone: {rel}"

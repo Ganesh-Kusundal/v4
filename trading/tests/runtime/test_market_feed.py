@@ -561,6 +561,30 @@ class TestFeedRegistry:
         reg.release()
         assert reg.connection_count == 0
 
+    def test_failed_feed_subscribe_rolls_back_refcounts(self, monkeypatch) -> None:
+        """A socket failure must not leave the instrument refcounted forever.
+
+        The counts are taken before the broker call; without a rollback one
+        failed subscribe pins the instrument (and its depth mode) for the life
+        of the process, so it is never dropped when clients leave and the depth
+        socket is never torn down.
+        """
+        reg, feed, fake, _ = self._make_registry()
+
+        def boom(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("socket open failed")
+
+        monkeypatch.setattr(feed, "subscribe", boom)
+        with pytest.raises(RuntimeError, match="socket open failed"):
+            reg.subscribe([_reliance()], depth="30")
+
+        assert reg._counts == {}
+        assert reg._depth_counts == {}
+        # The registry is usable again at the correct refcount.
+        monkeypatch.undo()
+        reg.subscribe([_reliance()])
+        assert reg._counts[_reliance().instrument_id] == 1
+
 
 class TestFeedSupervisorIntegration:
     def test_start_enters_recovery_and_quote_records_event(self) -> None:

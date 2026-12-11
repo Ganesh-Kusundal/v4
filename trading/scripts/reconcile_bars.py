@@ -107,6 +107,9 @@ class SymbolReport:
     rows_written: int = 0
     skipped: list[str] = field(default_factory=list)
     residual: int = 0
+    #: Rewritten days whose bars after the broker's last served minute still
+    #: hold the stored (old) level — the repair is partial, not confirmed.
+    partial: list[str] = field(default_factory=list)
 
     @property
     def compared(self) -> int:
@@ -247,6 +250,21 @@ def reconcile_symbol(store: ParquetStorage, broker: Any, symbol: str, *,
         daily_aggregate(after), daily_aggregate(source_frame),
         tol=tol, min_coverage=min_coverage, min_bars=min_bars,
     ) if d.status == "disagree"])
+
+    # The broker may stop before the lake does (Dhan: 15:14), and those later
+    # bars were not in the payload, so they still hold the old level.
+    after_ts = pd.to_datetime(after["timestamp"])
+    after_day = after_ts.dt.date.astype(str)
+    src_ts = pd.to_datetime(source_frame["timestamp"])
+    for day in sorted(targets):
+        src_day = source_frame[days.astype(str) == day]
+        last_ts = pd.to_datetime(src_day["timestamp"]).max()
+        tail = after[(after_day == day) & (after_ts > last_ts)]
+        if tail.empty:
+            continue
+        src_last = float(src_day.loc[src_ts[src_day.index].idxmax(), "close"])
+        if abs(float(tail.sort_values("timestamp")["close"].iloc[-1]) / src_last - 1.0) > tol:
+            report.partial.append(day)
     return report
 
 
@@ -288,6 +306,9 @@ def _render(report: SymbolReport, *, headline: bool = True) -> None:
         print(f"   rewrote {report.days_rewritten} days "
               f"({report.rows_written} rows) | residual disagreements: "
               f"{report.residual}")
+    if report.partial:
+        print(f"   PARTIAL ({len(report.partial)}): bars after the broker's last "
+              f"minute still at the old level: {', '.join(report.partial)}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -350,11 +371,13 @@ def main(argv: list[str] | None = None) -> int:
             _render(report)
 
     if args.apply:
-        unfixed = sum(r.residual for r in reports) + sum(len(r.skipped) for r in reports)
+        unfixed = (sum(r.residual for r in reports) + sum(len(r.skipped) for r in reports)
+                   + sum(len(r.partial) for r in reports))
         print(f"\n{'CONFIRMED' if not unfixed else 'INCOMPLETE'}: "
               f"{sum(r.rows_written for r in reports)} rows written, "
               f"{sum(r.residual for r in reports)} residual disagreements, "
-              f"{sum(len(r.skipped) for r in reports)} days not rewritten")
+              f"{sum(len(r.skipped) for r in reports)} days not rewritten, "
+              f"{sum(len(r.partial) for r in reports)} days partial")
     else:
         pending = sum(len([d for d in r.days if d.rewrite]) for r in reports)
         print(f"\ndry run: {pending} day(s) would be rewritten — pass --apply")
@@ -363,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
             {"symbol": r.symbol, "compared": r.compared,
              "disagreed": len(r.disagreed), "days_rewritten": r.days_rewritten,
              "rows_written": r.rows_written, "residual": r.residual,
+             "partial": r.partial,
              "skipped": r.skipped,
              "days": [d.__dict__ | {"ratio": d.ratio} for d in r.disagreed]}
             for r in reports

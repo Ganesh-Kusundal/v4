@@ -9,15 +9,23 @@ raises, and a resting order is still reported live. These tests pin the whole
 * a stream that goes quiet past the threshold must DEGRADE (missed DEGRADED =
   a resting order with no exit), and
 * a healthy stream, a not-yet-crossed threshold, a disabled watchdog and a
-  never-connected stream must all stay READY (false DEGRADED = a refusal to
-  trade).
+  stream nobody subscribed to must all stay READY (false DEGRADED = a refusal
+  to trade).
+
+F16 widened the second case: a stream that was subscribed to but never
+answered used to stay READY forever, because an unanswered stream has no frame
+age to measure. It is now judged by a bounded readiness deadline that starts
+at the subscription attempt, and a quiet but healthy account proves liveness
+with readiness evidence instead of with an order frame.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from tradex_runtime.feed_monitor import (
+    ORDER_FEED_READY_AFTER,
     ORDER_FEED_STALE_AFTER,
     OrderStreamWatchdog,
 )
@@ -138,12 +146,11 @@ def test_disabled_watchdog_never_degrades() -> None:
     assert supervisor.state is FeedState.READY
 
 
-def test_stream_that_never_delivered_a_frame_is_not_aged() -> None:
-    """A boot-time subscription may legitimately carry no updates.
+def test_stream_nobody_subscribed_to_is_not_aged() -> None:
+    """A watchdog with no subscription attempt has nothing to judge.
 
-    Ageing a stream that was never up would mark every quiet session
-    DEGRADED on open, which is the false-positive direction this lane has to
-    avoid. Only silence *after* a live stream is a fault.
+    The watchdog is built for a mode that may never subscribe; ageing that
+    would mark a session DEGRADED for a stream nobody asked for.
     """
     supervisor = _ready_supervisor()
     clock = _Clock()
@@ -152,8 +159,174 @@ def test_stream_that_never_delivered_a_frame_is_not_aged() -> None:
     clock.advance(10_000.0)
 
     assert watchdog.age_seconds() is None
+    assert watchdog.readiness_state() == "UNATTEMPTED"
     assert watchdog.check() is False
     assert supervisor.state is FeedState.READY
+
+
+# -- F16: a stream that never answered must still be bounded ---------------
+
+
+def test_never_ready_stream_degrades_after_the_readiness_window() -> None:
+    """The subscription attempt starts a bounded deadline.
+
+    This is the failure F16 names: the socket was subscribed to and never
+    answered. There is no frame to age, so the old rule left it READY for
+    ever, and every resting order on it was believed live.
+    """
+    supervisor = _ready_supervisor()
+    clock = _Clock()
+    watchdog = OrderStreamWatchdog(supervisor, clock=clock)
+
+    watchdog.mark_subscribed()
+    clock.advance(ORDER_FEED_READY_AFTER + 1.0)
+
+    assert watchdog.readiness_state() == "EXPIRED"
+    assert watchdog.stale_reason() == "NEVER_READY"
+    assert watchdog.check() is True
+    assert supervisor.state is FeedState.DEGRADED
+
+
+def test_never_ready_stream_stays_ready_inside_the_window() -> None:
+    """The deadline is bounded, not immediate: a slow connect is not a fault."""
+    supervisor = _ready_supervisor()
+    clock = _Clock()
+    watchdog = OrderStreamWatchdog(supervisor, clock=clock)
+
+    watchdog.mark_subscribed()
+    clock.advance(ORDER_FEED_READY_AFTER - 1.0)
+
+    assert watchdog.readiness_state() == "PENDING"
+    assert watchdog.check() is False
+    assert supervisor.state is FeedState.READY
+
+
+def test_readiness_evidence_keeps_a_quiet_account_qualified() -> None:
+    """A quiet but healthy account must not need a trade to prove liveness.
+
+    An order stream that has nothing to report is exactly what a healthy
+    account looks like. When readiness evidence arrives, the account stays
+    qualified with zero order frames.
+    """
+    supervisor = _ready_supervisor()
+    clock = _Clock()
+    watchdog = OrderStreamWatchdog(supervisor, clock=clock)
+
+    watchdog.mark_subscribed()
+    watchdog.record_readiness("HEARTBEAT")
+
+    clock.advance(ORDER_FEED_STALE_AFTER + 1.0)  # past the frame-age window
+
+    assert watchdog.last_frame_at is None
+    assert watchdog.readiness_state() == "PROVEN"
+    assert watchdog.check() is False
+    assert supervisor.state is FeedState.READY
+
+
+def test_readiness_evidence_expires_into_a_never_ready_verdict() -> None:
+    """Evidence is a point in time; an old proof does not stay a proof."""
+    supervisor = _ready_supervisor()
+    clock = _Clock()
+    watchdog = OrderStreamWatchdog(supervisor, clock=clock)
+
+    watchdog.mark_subscribed()
+    watchdog.record_readiness("REST_HEALTH")
+    clock.advance(ORDER_FEED_READY_AFTER + 1.0)
+
+    assert watchdog.readiness_state() == "EXPIRED"
+    assert watchdog.check() is True
+    assert supervisor.state is FeedState.DEGRADED
+
+
+def test_unknown_readiness_kind_is_rejected() -> None:
+    """A typo must not become a liveness proof."""
+    watchdog = OrderStreamWatchdog(_ready_supervisor(), clock=_Clock())
+
+    with pytest.raises(ValueError):
+        watchdog.record_readiness("HEARTBEAT_TYPO")
+
+
+def test_quote_recovery_cannot_clear_an_order_stream_failure() -> None:
+    """The shared supervisor must not be recovered behind the watchdog's back.
+
+    The quote tape and the order socket share one supervisor. A quote-side
+    recovery can move it to READY while the order socket is still silent, and
+    a latched watchdog would leave that dead socket behind a healthy-looking
+    feed for ever.
+    """
+    supervisor = _ready_supervisor()
+    clock = _Clock()
+    watchdog = OrderStreamWatchdog(supervisor, clock=clock)
+
+    watchdog.mark_subscribed()
+    clock.advance(ORDER_FEED_READY_AFTER + 1.0)
+    assert watchdog.check() is True
+    assert supervisor.state is FeedState.DEGRADED
+
+    # A quote-side recovery lands.
+    supervisor.recovery_started()
+    supervisor.recovery_succeeded(
+        last_event_at=clock.now, recovered_through=clock.now
+    )
+    assert supervisor.state is FeedState.READY
+
+    # The order socket is still silent, so the verdict is re-asserted.
+    watchdog.check()
+    assert supervisor.state is FeedState.DEGRADED
+
+
+def test_reset_restarts_the_readiness_deadline() -> None:
+    """A reconnect must not inherit an exemption, and must not inherit a fault.
+
+    The old frame must not age the new socket, and the new socket has to
+    prove liveness inside the same bounded window as the first one.
+    """
+    supervisor = _ready_supervisor()
+    clock = _Clock()
+    watchdog = OrderStreamWatchdog(supervisor, clock=clock)
+
+    watchdog.mark_subscribed()
+    watchdog.record_frame()
+    clock.advance(5.0)
+
+    watchdog.reset()
+
+    assert watchdog.last_frame_at is None
+    assert watchdog.readiness_state() == "PENDING"
+    clock.advance(ORDER_FEED_READY_AFTER - 1.0)
+    assert watchdog.check() is False
+    assert supervisor.state is FeedState.READY
+
+    clock.advance(2.0)
+    assert watchdog.check() is True
+    assert supervisor.state is FeedState.DEGRADED
+
+
+def test_subscription_attempt_starts_the_readiness_deadline() -> None:
+    """The deadline starts where the subscription happens, not where it is built.
+
+    The wiring lives in the composition root, so it is pinned here rather than
+    left to inspection.
+    """
+    from tradex_runtime.startup import _subscribe_orders_with_readiness
+
+    supervisor = _ready_supervisor()
+    clock = _Clock()
+    watchdog = OrderStreamWatchdog(supervisor, clock=clock)
+    seen: list[object] = []
+
+    def _subscribe(handler: object) -> str:
+        seen.append(handler)
+        return "sub-1"
+
+    subscribe = _subscribe_orders_with_readiness(watchdog, _subscribe)
+    subscribe(object())
+
+    assert len(seen) == 1
+    assert watchdog.readiness_state() == "PENDING"
+    clock.advance(ORDER_FEED_READY_AFTER + 1.0)
+    assert watchdog.check() is True
+    assert supervisor.state is FeedState.DEGRADED
 
 
 # -- reporting behaviour ----------------------------------------------------
@@ -196,16 +369,26 @@ def test_check_survives_a_supervisor_without_mark_stale() -> None:
 
 
 def test_reset_forgets_the_frame_clock() -> None:
-    """After a deliberate reconnect the old frame must not age the new socket."""
+    """After a deliberate reconnect the old frame must not age the new socket.
+
+    The deadline side of a reset is pinned by
+    ``test_reset_restarts_the_readiness_deadline``.
+    """
     supervisor = _ready_supervisor()
     clock = _Clock()
     watchdog = OrderStreamWatchdog(supervisor, clock=clock)
     watchdog.record_frame()
+    clock.advance(120.0)
+
+    # The premise of this test, asserted before the reset: the frame has
+    # actually aged the stream. Without it, a setup in which the advance did
+    # nothing would still pass the assertions below.
+    assert watchdog.stale_reason() == "SILENT_AFTER_LIVE"
 
     watchdog.reset()
 
     assert watchdog.last_frame_at is None
-    clock.advance(10_000.0)
+    assert watchdog.age_seconds() is None
     assert watchdog.check() is False
     assert supervisor.state is FeedState.READY
 

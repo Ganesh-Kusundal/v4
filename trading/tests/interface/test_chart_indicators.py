@@ -31,8 +31,9 @@ class TestComputeEndpoint:
     @pytest.fixture(autouse=True)
     def datalake_or_skip(self):
         from tradex_market_data.parquet_storage import ParquetStorage
+        from tradex_market_data.paths import datalake_root
 
-        store = ParquetStorage("data/")
+        store = ParquetStorage(datalake_root())
         if not store.symbols():
             pytest.skip("empty datalake")
 

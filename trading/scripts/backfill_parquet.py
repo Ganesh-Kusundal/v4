@@ -42,6 +42,7 @@ for sub in ("domain/src", "brokers/src", "trading/src"):
 
 from tradex_domain import Timeframe  # noqa: E402 — sys.path setup above
 from tradex_domain.market_calendar import (  # noqa: E402 — sys.path setup above
+    IST,
     NSE_HOLIDAYS_2026,
 )
 from tradex_domain.universe import load_universe  # noqa: E402 — sys.path setup above
@@ -50,9 +51,14 @@ from tradex_market_data.parallel_fetcher import (  # noqa: E402 — sys.path set
     ParallelHistoryFetcher,
 )
 from tradex_market_data.parquet_storage import (  # noqa: E402 — sys.path setup above
+    CONFLICT_REJECT,
+    ConflictingObservationError,
     ParquetStorage,
 )
 from tradex_market_data.paths import datalake_root  # noqa: E402 — sys.path setup above
+from tradex_market_data.sync_service import (  # noqa: E402 — sys.path setup above
+    _last_closed,
+)
 
 log = logging.getLogger("tradex.scripts.backfill")
 
@@ -100,6 +106,14 @@ def _series_to_frame(series, symbol: str) -> pd.DataFrame:
             "volume": float(c.volume.value),
         })
     return pd.DataFrame(rows) if rows else pd.DataFrame()
+
+
+def _clip_to_closed(frame: pd.DataFrame, now: datetime) -> pd.DataFrame:
+    """Drop bars past the last closed minute (SyncService's rule)."""
+    if frame.empty:
+        return frame
+    cutoff = _last_closed(now, set(NSE_HOLIDAYS_2026))
+    return frame[frame["timestamp"] <= cutoff]
 
 
 def _build_brokers(args):
@@ -318,8 +332,16 @@ def main(argv: list[str] | None = None) -> int:
         if not frames:
             continue
 
-        combined = pd.concat(frames, ignore_index=True)
-        written = store.upsert(combined)
+        combined = _clip_to_closed(pd.concat(frames, ignore_index=True), datetime.now(IST))
+        # REJECT like SyncService: backfill fills holes; overwriting a stored
+        # day that disagrees is reconcile_bars.py's job, not a side effect.
+        try:
+            written = store.upsert(combined, conflict=CONFLICT_REJECT)
+        except ConflictingObservationError as exc:
+            written = exc.report.rows_written
+            log.error("Batch %d: %d conflicting observation(s) refused for %s",
+                      batch_idx, exc.report.conflicts,
+                      ", ".join(exc.report.conflict_symbols))
         total_written += written
         elapsed = time.perf_counter() - t0
         log.info("Batch %d/%d: %d rows in %.1fs (%.0f rows/s)",

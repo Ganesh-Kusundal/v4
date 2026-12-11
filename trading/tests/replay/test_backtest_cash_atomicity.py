@@ -120,15 +120,48 @@ class _OneShareOnBarOne:
         """No-op fill hook."""
 
 
+class _FeeBlindRiskManager(RiskManager):
+    """A risk gate that compares notional only, as the gate did before R11.
+
+    The shipped ``RiskManager`` now counts the fee (``bind_fee_quoter``), so it
+    refuses the one-share order before any fill and the ledger floor is never
+    reached. The floor is still the last line of defence (a custom gate, a
+    path with no gate quote), so these tests keep reaching it with a gate that
+    cannot see the fee.
+    """
+
+    def bind_fee_quoter(self, quoter) -> None:
+        return None
+
+
 def _armed(**kwargs) -> BacktestEngine:
-    """A backtest with the gate armed: a risk manager, and therefore a cash
-    ledger whose debit floor is live (``allow_negative`` follows the manager)."""
+    """A backtest with the ledger floor live and a gate blind to the fee, so the
+    gap between notional and notional + fee is what reaches the floor."""
     return BacktestEngine(
         initial_capital=CAPITAL,
-        risk_manager=RiskManager(),
+        risk_manager=_FeeBlindRiskManager(),
         fee_calculator=FeeCalculator(),
         **kwargs,
     )
+
+
+class TestTheShippedGateRefusesWhatTheFeeMakesUnaffordable:
+    """R11: the risk cash gate counts the fee, so the unaffordable order is
+    refused before it fills. Nothing is booked, nothing is half applied, and the
+    refusal is a counted rejection rather than a silent success."""
+
+    def test_the_order_is_refused_before_any_fill(self) -> None:
+        source = SimulatedFillSource()
+        result = BacktestEngine(
+            initial_capital=CAPITAL,
+            risk_manager=RiskManager(),
+            fee_calculator=FeeCalculator(),
+            fill_source=source,
+        ).run(_OneShareOnBarOne(), _candles())
+
+        assert result.num_trades == 0
+        assert source.submit_calls == 0
+        assert result.num_rejected == 1
 
 
 class TestAnOverdraftStopsTheRun:

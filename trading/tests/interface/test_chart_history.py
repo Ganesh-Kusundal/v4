@@ -74,8 +74,9 @@ class TestHistoryContract:
         from tradex_domain.instruments import Equity
         from tradex_domain.market import HistoricalSeries
         from tradex_market_data.parquet_storage import ParquetStorage
+        from tradex_market_data.paths import datalake_root
 
-        store = ParquetStorage("data/")
+        store = ParquetStorage(datalake_root())
         symbols = store.symbols()
         if not symbols:
             pytest.skip("empty datalake")

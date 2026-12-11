@@ -1,0 +1,776 @@
+{
+  "schema_version": 1,
+  "manifest_id": "tradex-v4-recorded-evidence-2026-12-09",
+  "task_ref": "T02",
+  "contract_refs": ["C01", "C02", "C08", "C09"],
+  "findings_served": ["F1", "F3", "F4", "F9", "F10", "F11", "F17", "F18", "F19"],
+  "generated_utc": "2026-12-09T15:30:06Z",
+  "generated_by": "T02 evidence-qualification lane: read-only inventory of the real evidence present in this checkout, on this machine",
+  "repo_root": "/Users/apple/Downloads/v2-cleanup-remove-dead-temp-legacy-2026-07-31/v4",
+  "path_convention": "All paths are relative to the repository root unless a field name ends in _abs. Machine-local paths (gitignored) are marked scope=environment. tracked_in_git describes the index state at capture time; the copied fixture is a new file that this task does not commit, so it is repository-resident but untracked.",
+  "field_notes": "repository_resident=true means the artefact lives inside the repository working tree, as opposed to scope=environment artefacts that live only on this machine.",
+  "generator_sources": [
+    "brokers/src/tradex_brokers/paper",
+    "trading/tests/parity",
+    "trading/tests/execution",
+    "trading/tests/replay",
+    "synthetic",
+    "simulator"
+  ],
+  "generator_sources_note": "The generators in this repository: the paper broker, the hand-authored parity and execution fixtures, the replay fixtures, and any source that says it is synthetic or a simulator. Nothing listed here is a recorder, and nothing listed here may be presented as recorded evidence. The provenance suite enforces the same list, so the artefact and the check cannot drift apart.",
+  "integrity_rules": [
+    "Every sha256 in this manifest was computed from the actual bytes read from the referenced file and recomputed a second time for verification.",
+    "No market data byte was fabricated, simulated, interpolated, forward-filled or generated. Where a source does not exist, the entry is UNAVAILABLE and says why.",
+    "Every file copied into trading/tests/fixtures/recorded/ is a byte-for-byte copy of an original monthly partition of the real datalake, with its own recorded source path; each copy's hash equals the source hash, and the provenance suite recomputes both.",
+    "A recorded capture must have been produced by a recorder. A generator (simulator, synthesizer, hand-authored fixture) may never be presented as a capture; those are listed under generator_sources and never count as evidence."
+  ],
+  "capture_method_vocabulary": {
+    "recorder_methods": [
+      "vendor_api_capture",
+      "vendor_file_capture",
+      "operator_file_capture",
+      "broker_store_capture",
+      "byte_identical_copy_of_recorded_source"
+    ],
+    "non_recorder_methods": ["checked_in_constant_set", "none"],
+    "kinds_requiring_recorder_method": [
+      "market_data",
+      "fundamentals",
+      "universe_membership",
+      "broker_capture",
+      "recorded_edge_case"
+    ],
+    "kinds_allowing_code_embedded_source": ["calendar", "corporate_action", "fee_schedule"]
+  },
+
+  "entries": [
+    {
+      "id": "market_data.datalake_root",
+      "kind": "market_data",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": "data",
+      "source_ref": "tradex_market_data.paths.datalake_root() -> /Users/apple/Downloads/v2-cleanup-remove-dead-temp-legacy-2026-07-31/v4/data (DATALAKE_ROOT, overridable by TRADEX_DATALAKE_ROOT)",
+      "sha256": null,
+      "sha256_unavailable_reason": "Directory, not a file: a single content hash over 27129 partition files would change on every daily sync and would not be a stable identity. Per-file identity is recorded for the pinned partition below.",
+      "bytes": 4868803913,
+      "bytes_scope": "total size of the data/ohlcv partition tree; the data/ root also holds fundamentals/, logs/, .universe_metadata.json and .sync_blacklist.json",
+      "captured_or_modified_utc": "2026-12-09T08:57:28Z",
+      "provenance": "TradeX historical sync service (tradex_market_data.sync_service + parallel_fetcher) pulling 1-minute NSE equity bars from the Dhan vendor intraday endpoint https://api.dhan.co/v2/charts/intraday and writing a hive partition per symbol/year/month. Sync logs under data/logs/ show the capture path end to end (e.g. 'connected: dhan', 'upsert: symbol=360ONE 2024-01 - 7875 new rows', and the last observed run '2026-12-09T08:57:28Z sync: batch 3/25 fetched=60 written=449340 failed=60'). Missing sessions were re-fetched from the same vendor endpoint by the gap-repair runs (data/logs/repair_gaps_2026-09-16.log, fill_gaps_*.log); the capture path drops invalid and non-session bars rather than inventing them (log lines 'dropping N invalid OHLC bars', 'dropping N non-session bars'), and no interpolation step appears in the capture logs.",
+      "availability": "AVAILABLE",
+      "capture_method": "vendor_api_capture",
+      "evidence_class": "recorded",
+      "inventory": {
+        "symbol_partitions": 501,
+        "equity_symbol_partitions": 500,
+        "index_symbol_partitions": 1,
+        "index_partition_symbol": "NIFTY",
+        "parquet_files": 27129,
+        "ohlcv_bytes": 4868803913,
+        "parquet_files_by_year": {"2022": 4997, "2023": 5138, "2024": 5440, "2025": 5793, "2026": 5761},
+        "timeframe": "1m",
+        "exchange": "NSE",
+        "kind": "equity",
+        "columns": ["symbol", "exchange", "kind", "timeframe", "timestamp", "open", "high", "low", "close", "volume"],
+        "timestamp_convention": "naive IST bucket start (session 09:15-15:15, 360 one-minute bars per full session)",
+        "universe_metadata": {"path": "data/.universe_metadata.json", "universe_name": "nifty500", "total_symbols": 500, "last_refreshed": "2026-11-08T19:09:44.444570+00:00", "added": [], "removed": []}
+      },
+      "known_at": null,
+      "known_at_reason": "The lake carries no capture-time metadata per partition; only filesystem mtimes and the sync logs record when a partition was written.",
+      "qualification": "Real vendor-captured market data, present on this machine and gitignored, therefore not reproducible from a fresh clone. The pinned partition below is the repository-resident copy. Per C01 this lake still lacks any captured availability/latency metadata: available_at would have to come from a declared closure policy, not from a measured venue timestamp."
+    },
+
+    {
+      "id": "market_data.recorded_partition_itc_2026_12",
+      "kind": "market_data",
+      "scope": "repository",
+      "tracked_in_git": false,
+      "repository_resident": true,
+      "path": "trading/tests/fixtures/recorded/ohlcv_ITC_2026_12_1m.parquet",
+      "source_ref": "data/ohlcv/symbol=ITC/year=2026/month=12/data.parquet",
+      "source_path": "data/ohlcv/symbol=ITC/year=2026/month=12/data.parquet",
+      "sha256": "e3c43fddb37dc36d47eb1d7d3f7dfa339d7626763987bdd5ef8640fe571eeec3",
+      "source_sha256": "e3c43fddb37dc36d47eb1d7d3f7dfa339d7626763987bdd5ef8640fe571eeec3",
+      "bytes": 61197,
+      "captured_or_modified_utc": "2026-12-09T08:55:59Z",
+      "provenance": "Byte-for-byte copy (verified with cmp) of the unmodified monthly partition of the real Dhan-sourced datalake for NSE:ITC, December 2026. The copy is the original file: same sha256, same byte count, same row order and same values. It is the only market-data file copied into the repository, because it is the only recorded market observation small enough to keep repository-resident.",
+      "availability": "AVAILABLE",
+      "capture_method": "byte_identical_copy_of_recorded_source",
+      "evidence_class": "recorded",
+      "recorded_content": {
+        "rows": 2449,
+        "first_timestamp": "2026-12-01 09:15:00",
+        "last_timestamp": "2026-12-09 14:03:00",
+        "sessions": {"2026-12-01": 360, "2026-12-02": 360, "2026-12-03": 360, "2026-12-04": 360, "2026-12-07": 360, "2026-12-08": 360, "2026-12-09": 289},
+        "last_session_is_partial": "2026-12-09 stops at 14:03 IST because the capture was still running when the partition was written.",
+        "zero_volume_rows": 0,
+        "columns": ["symbol", "exchange", "kind", "timeframe", "timestamp", "open", "high", "low", "close", "volume"]
+      },
+      "known_at": "2026-12-09T08:55:59Z",
+      "qualification": "Usable as a genuine recorded market-data fixture for causal-window and coverage work. It carries no availability/latency metadata, so C01 available_at still needs a declared closure policy for it, and the 2026-12-09 session is incomplete by construction."
+    },
+
+    {
+      "id": "market_data.recorded_partition_itc_2026_03",
+      "kind": "market_data",
+      "scope": "repository",
+      "tracked_in_git": false,
+      "repository_resident": true,
+      "path": "trading/tests/fixtures/recorded/ohlcv_ITC_2026_03_1m.parquet",
+      "source_ref": "data/ohlcv/symbol=ITC/year=2026/month=03/data.parquet",
+      "source_path": "data/ohlcv/symbol=ITC/year=2026/month=03/data.parquet",
+      "sha256": "305c027fafa65efc33abec6fefa5542a7ef6c698f0152953e87c65433eabe8ad",
+      "source_sha256": "305c027fafa65efc33abec6fefa5542a7ef6c698f0152953e87c65433eabe8ad",
+      "bytes": 169664,
+      "captured_or_modified_utc": "2026-12-09T22:40:00Z",
+      "provenance": "Byte-for-byte copy (verified with cmp) of the unmodified monthly partition of the real Dhan-sourced datalake for NSE:ITC, March 2026. The copy is the original file: same sha256, same byte count, same row order and same values. It is copied because it is the one recorded partition whose sessions run the full 09:15 to 15:29 grid, and a causal-window rule cannot be proved against a fixture whose sessions stop at the intraday ceiling.",
+      "availability": "AVAILABLE",
+      "capture_method": "byte_identical_copy_of_recorded_source",
+      "evidence_class": "recorded",
+      "recorded_content": {
+        "rows": 7125,
+        "first_timestamp": "2026-03-02 09:15:00",
+        "last_timestamp": "2026-03-30 15:29:00",
+        "sessions": {"2026-03-02": 375, "2026-03-04": 375, "2026-03-05": 375, "2026-03-06": 375, "2026-03-09": 375, "2026-03-10": 375, "2026-03-11": 375, "2026-03-12": 375, "2026-03-13": 375, "2026-03-16": 375, "2026-03-17": 375, "2026-03-18": 375, "2026-03-19": 375, "2026-03-20": 375, "2026-03-23": 375, "2026-03-24": 375, "2026-03-25": 375, "2026-03-27": 375, "2026-03-30": 375},
+        "session_shape": "Every session holds 375 one-minute stamps, 09:15 to 15:29 IST. The intraday grid the broker serves stops at 15:14, so each of these sessions carries fifteen minutes past that ceiling, and no session is partial.",
+        "last_session_is_partial": null,
+        "zero_volume_rows": 0,
+        "columns": ["symbol", "exchange", "kind", "timeframe", "timestamp", "open", "high", "low", "close", "volume"]
+      },
+      "known_at": "2026-12-09T22:40:00Z",
+      "qualification": "Usable as a genuine recorded market-data fixture for causal-window and daily-aggregation work, and it is the fixture that carries the full session shape. It carries no availability/latency metadata, so C01 available_at still needs a declared closure policy for it."
+    },
+
+    {
+      "id": "fundamentals.nse_equity_2026_11_27",
+      "kind": "fundamentals",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": "data/fundamentals/fundamentals.parquet",
+      "source_ref": "data/fundamentals/fundamentals.parquet",
+      "sha256": "5bd2d31a95cbc244276fc967bff3fd722c06ca268543e0eba357ca17692eac87",
+      "bytes": 5476,
+      "captured_or_modified_utc": "2026-11-27T10:46:37Z",
+      "provenance": "Nine NSE equity fundamental rows captured from the Yahoo vendor endpoint, each row carrying source='yahoo' and effective_as_of=2026-11-27.",
+      "availability": "AVAILABLE",
+      "capture_method": "vendor_api_capture",
+      "evidence_class": "recorded",
+      "known_at": "2026-11-27",
+      "qualification": "Vendor-captured and dated, but only 9 instruments and every shares_outstanding / face_value / isin value is null, so it is far too thin to qualify coverage for any universe."
+    },
+
+    {
+      "id": "universe_membership.nifty50",
+      "kind": "universe_membership",
+      "scope": "repository",
+      "tracked_in_git": true,
+      "path": "Dependencies/nifty50_list.csv",
+      "source_ref": "NSE index constituent export (nifty50), checked in under Dependencies/",
+      "sha256": "8cc09c482c0a61a8f587f572cd02ae5f17b3797bc5258c45ef22c43cc620d91a",
+      "bytes": 3918,
+      "captured_or_modified_utc": "2026-10-04T17:20:27Z",
+      "provenance": "Operator-imported NSE nifty50 constituent export. The vendor shape (5 columns) was committed on 2026-08-12 (commit 84f70c2c); the sixth column membership_asof was added in the repository on 2026-09-27 by commit da7ae71e, so the as-of value is authored metadata, not a vendor-supplied field.",
+      "availability": "AVAILABLE",
+      "capture_method": "operator_file_capture",
+      "evidence_class": "recorded",
+      "source_version": "nse-index-constituents/nifty50",
+      "membership_hash": "8cc09c482c0a61a8f587f572cd02ae5f17b3797bc5258c45ef22c43cc620d91a",
+      "known_at": null,
+      "known_at_reason": "The file carries no known_at; membership_asof is an effective-as-of date authored in the repository, not a publication timestamp.",
+      "effective_as_of": "2026-08-12",
+      "row_count": 50,
+      "header": ["Company Name", "Industry", "Symbol", "Series", "ISIN Code", "membership_asof"],
+      "distinct_membership_asof_values": ["2026-08-12"],
+      "has_per_member_effective_dates": false,
+      "qualification": "Current-membership snapshot only. One as-of date for the whole file, no valid_from/valid_to per member, no effective_from history. tradex_domain.universe.load_universe ignores membership_asof entirely and returns only the members of this snapshot. It cannot answer a historical membership question."
+    },
+
+    {
+      "id": "universe_membership.nifty100",
+      "kind": "universe_membership",
+      "scope": "repository",
+      "tracked_in_git": true,
+      "path": "Dependencies/nifty100_list.csv",
+      "source_ref": "NSE index constituent export (nifty100), checked in under Dependencies/",
+      "sha256": "47c0b0345dccbe909a5a0009c6b3af8fb97ecd2402f7492da77add830f4d7abf",
+      "bytes": 7727,
+      "captured_or_modified_utc": "2026-10-04T17:20:27Z",
+      "provenance": "Operator-imported NSE nifty100 constituent export; same import and same authored membership_asof column as the nifty50 file.",
+      "availability": "AVAILABLE",
+      "capture_method": "operator_file_capture",
+      "evidence_class": "recorded",
+      "source_version": "nse-index-constituents/nifty100",
+      "membership_hash": "47c0b0345dccbe909a5a0009c6b3af8fb97ecd2402f7492da77add830f4d7abf",
+      "known_at": null,
+      "known_at_reason": "No known_at in the source; membership_asof is repository-authored.",
+      "effective_as_of": "2026-08-12",
+      "row_count": 100,
+      "header": ["Company Name", "Industry", "Symbol", "Series", "ISIN Code", "membership_asof"],
+      "distinct_membership_asof_values": ["2026-08-12"],
+      "has_per_member_effective_dates": false,
+      "qualification": "Current-membership snapshot only; not a dated membership history."
+    },
+
+    {
+      "id": "universe_membership.nifty200",
+      "kind": "universe_membership",
+      "scope": "repository",
+      "tracked_in_git": true,
+      "path": "Dependencies/nifty200_list.csv",
+      "source_ref": "NSE index constituent export (nifty200), checked in under Dependencies/",
+      "sha256": "1334dbf0e4abdbf5ecdf7cbb83a09229af32931d046df7d1f0652e6bddc98c40",
+      "bytes": 15297,
+      "captured_or_modified_utc": "2026-10-04T17:20:27Z",
+      "provenance": "Operator-imported NSE nifty200 constituent export; same import and same authored membership_asof column as the nifty50 file.",
+      "availability": "AVAILABLE",
+      "capture_method": "operator_file_capture",
+      "evidence_class": "recorded",
+      "source_version": "nse-index-constituents/nifty200",
+      "membership_hash": "1334dbf0e4abdbf5ecdf7cbb83a09229af32931d046df7d1f0652e6bddc98c40",
+      "known_at": null,
+      "known_at_reason": "No known_at in the source; membership_asof is repository-authored.",
+      "effective_as_of": "2026-08-12",
+      "row_count": 200,
+      "header": ["Company Name", "Industry", "Symbol", "Series", "ISIN Code", "membership_asof"],
+      "distinct_membership_asof_values": ["2026-08-12"],
+      "has_per_member_effective_dates": false,
+      "qualification": "Current-membership snapshot only; not a dated membership history."
+    },
+
+    {
+      "id": "universe_membership.nifty500",
+      "kind": "universe_membership",
+      "scope": "repository",
+      "tracked_in_git": true,
+      "path": "Dependencies/nifty500_list.csv",
+      "source_ref": "NSE index constituent export (nifty500), checked in under Dependencies/",
+      "sha256": "1cef1ce83f5a8441d6e048ffe90b516c1fee194cb1a921350821086b0801677e",
+      "bytes": 38283,
+      "captured_or_modified_utc": "2026-12-09T14:54:10Z",
+      "provenance": "Operator-imported NSE nifty500 constituent export, first committed 2026-08-12 (84f70c2c) with the membership_asof column added in the repository on 2026-09-27 (da7ae71e). The file content was edited after that as-of date: commit 8cbb99c1 (2026-11-17) renamed the symbol ICICIPRULI to ICICILIFE for one row while membership_asof stayed 2026-09-22.",
+      "availability": "AVAILABLE",
+      "capture_method": "operator_file_capture",
+      "evidence_class": "recorded",
+      "source_version": "nse-index-constituents/nifty500",
+      "membership_hash": "1cef1ce83f5a8441d6e048ffe90b516c1fee194cb1a921350821086b0801677e",
+      "known_at": null,
+      "known_at_reason": "No known_at in the source; membership_asof is repository-authored and, for this file, does not describe the current content.",
+      "effective_as_of": "2026-09-22",
+      "row_count": 500,
+      "header": ["Company Name", "Industry", "Symbol", "Series", "ISIN Code", "membership_asof"],
+      "distinct_membership_asof_values": ["2026-09-22"],
+      "has_per_member_effective_dates": false,
+      "content_mutated_after_effective_as_of": true,
+      "content_mutation_detail": "One row changed on 2026-11-17 (ICICIPRULI -> ICICILIFE, same ISIN INE726G01019) while membership_asof remained 2026-09-22. The pre-rename bytes are preserved as Dependencies/nifty500_list.csv.backup.",
+      "qualification": "Current-membership snapshot only, and its single as-of date is already stale with respect to its own content. It cannot answer a historical membership question, and the as-of date must not be presented as the membership's effective session for 2026-11-17 onward."
+    },
+
+    {
+      "id": "universe_membership.nifty500_pre_rename_backup",
+      "kind": "universe_membership",
+      "scope": "repository",
+      "tracked_in_git": false,
+      "path": "Dependencies/nifty500_list.csv.backup",
+      "source_ref": "pre-rename copy of the nifty500 constituent export (symbol ICICIPRULI, i.e. before commit 8cbb99c1 of 2026-11-17)",
+      "sha256": "9db586eed9f2d8aeef232abba5cbe2c2a6450391a85b75499f1ce5024b9a7d5c",
+      "bytes": 38284,
+      "captured_or_modified_utc": "2026-12-08T10:12:13Z",
+      "provenance": "Untracked local copy of the nifty500 export taken before the 2026-11-17 symbol rename was committed. It is the closest thing to a dated membership artefact that exists in this checkout: it differs from the live file by exactly one symbol (one byte longer).",
+      "availability": "AVAILABLE",
+      "capture_method": "operator_file_capture",
+      "evidence_class": "recorded",
+      "source_version": "nse-index-constituents/nifty500@pre-rename",
+      "membership_hash": "9db586eed9f2d8aeef232abba5cbe2c2a6450391a85b75499f1ce5024b9a7d5c",
+      "known_at": null,
+      "known_at_reason": "No known_at in the source.",
+      "effective_as_of": "2026-09-22",
+      "row_count": 500,
+      "header": ["Company Name", "Industry", "Symbol", "Series", "ISIN Code", "membership_asof"],
+      "distinct_membership_asof_values": ["2026-09-22"],
+      "has_per_member_effective_dates": false,
+      "qualification": "A second point on the same snapshot, not a membership series: both files carry the same as-of date and differ only by one symbol rename. It demonstrates the rename, but it does not supply dated membership for any earlier date."
+    },
+
+    {
+      "id": "calendar.nse_session_rules",
+      "kind": "calendar",
+      "scope": "repository",
+      "tracked_in_git": true,
+      "path": "domain/src/tradex_domain/market_calendar.py",
+      "source_ref": "tradex_domain.market_calendar (NSETradingCalendar, NSE_HOLIDAYS_2026, NSE_HOLIDAY_YEARS)",
+      "sha256": "ef83bc4f04c8bff50e16c40488c3b48cf2fc63ca65b008e3d7ceaa45e05e76c0",
+      "source_hash": "ef83bc4f04c8bff50e16c40488c3b48cf2fc63ca65b008e3d7ceaa45e05e76c0",
+      "bytes": 5275,
+      "captured_or_modified_utc": "2026-12-09T14:54:10Z",
+      "provenance": "Checked-in source, not a captured artefact. The module owns the single copy of the session bounds (MARKET_OPEN 09:15, MARKET_CLOSE 15:30, IST) and the holiday set NSE_HOLIDAYS_2026 = {2026-05-01, 2026-05-28, 2026-06-26, 2026-09-14, 2026-10-02, 2026-10-20}, with NSE_HOLIDAY_YEARS = {2026} so callers refuse to sync any other year.",
+      "availability": "AVAILABLE",
+      "capture_method": "checked_in_constant_set",
+      "evidence_class": "code_embedded",
+      "source_version": "NSE_HOLIDAYS_2026",
+      "known_at": null,
+      "known_at_reason": "The module records no publication date, no circular reference and no source URL for the holiday list; only a prose comment naming the official NSE 2026 circular plus empirical datalake confirmations.",
+      "calendar_properties": {
+        "session_open": "09:15:00 IST",
+        "session_close": "15:30:00 IST",
+        "weekend_rule": "weekday() < 5",
+        "holiday_rule": "date not in NSE_HOLIDAYS_2026",
+        "distinguishes_holidays_from_weekends": true,
+        "holidays_distinguished_from_weekends_how": "is_trading_day requires a weekday AND membership in the weekday-only holiday set; a holiday is a weekday with no trading, a weekend is a non-weekday.",
+        "holiday_count": 6,
+        "holiday_years_covered": [2026],
+        "other_years": "NSE_HOLIDAY_YEARS lets callers refuse a sync outside 2026 rather than misread every exchange holiday as a missing session."
+      },
+      "qualification": "Usable as the session rule set and it does separate holidays from weekends, but it is a code constant, not a versioned calendar artefact: no exchange circular, holiday CSV or vendor calendar response is stored anywhere in the repository, no calendar_version string exists, and coverage stops at 2026. T06 must qualify it before any coverage claim relies on it."
+    },
+
+    {
+      "id": "corporate_action.evidence",
+      "kind": "corporate_action",
+      "scope": "repository",
+      "tracked_in_git": true,
+      "path": null,
+      "source_ref": "market_data/src/tradex_market_data/corporate_actions.py (code only) and its consumers in replay/src/tradex_replay/backtest.py and execution/src/tradex_execution/position_accountant.py",
+      "sha256": null,
+      "sha256_unavailable_reason": "No corporate action DATA file exists to hash. The only hashable artefact is the processing code, recorded under source_code_references (corporate_actions.py).",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. There is no real, dated source of corporate action evidence available as data anywhere in the repository or on this machine: no action file, no vendor endpoint wired to one, and no database table. What exists is code that would process actions if they existed - a typed CorporateAction record (instrument, action_type, ex_date, amount, ratio), an in-memory CorporateActionStore that is never populated from any source, and engine wiring that reads store.get_typed(instrument) during a backtest.",
+      "availability": "UNAVAILABLE",
+      "reason": "Code without data. A CorporateActionStore constructed anywhere in this repository starts empty and stays empty, so every action-aware path is exercised only by values injected in tests. The typed ex_date field (finding F3) exists; the evidence to populate it does not.",
+      "unblocked_by": "A dated action feed: a corporate action file (CSV/JSON/parquet) with instrument, action_type, ex_date, known_at and original values, captured from a vendor (exchange RTA / broker corporate action API) and stored under a versioned, hashed path; plus a known_at per action so a decision can prove the action was knowable at that instant.",
+      "blocks": ["T05", "T13", "T26"],
+      "qualification": "This entry is the blocker for the C02 ActionEvidence contract. Until it is supplied, no historical coverage claim may price dividends or splits."
+    },
+
+    {
+      "id": "fee_schedule.evidence",
+      "kind": "fee_schedule",
+      "scope": "repository",
+      "tracked_in_git": true,
+      "path": null,
+      "source_ref": "execution/src/tradex_execution/fees.py and execution/src/tradex_execution/fee_processor.py (code only)",
+      "sha256": null,
+      "sha256_unavailable_reason": "No fee schedule DATA artefact exists to hash. The only hashable artefacts are the two modules, recorded under source_code_references (fees.py, fee_processor.py).",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None as data. The repository holds only hardcoded assumptions: _BROKERAGE_RATE 0.0003 with a Rs 20 per-order cap, _STT_INTRADAY_SELL 0.00025, _STT_DELIVERY 0.001, _EXCHANGE_RATE 0.0000345, _SEBI_RATE 0.000002, _STAMP_DUTY_RATE 0.00003, _GST_RATE 0.18, with a product-keyed FeeSchedule table in code and a FeeProcessor that books the result. There is no effective-date dimension, no rate-card file, no broker schedule and no vendor fee endpoint in the repository or in any local data directory.",
+      "availability": "UNAVAILABLE",
+      "reason": "Code with hardcoded assumptions and no dated authority. The delivery-STT 0.1% regime is documented in a prose comment as 'in force since 1 October 2024', but that date lives in a comment, not in a versioned schedule, so no schedule can be selected by effective date and no earlier fill can be repriced from evidence. The module also states that DP charges, IPF, the NSE research fund, NSE clearing charges and the whole BSE rate table are deliberately not modelled.",
+      "unblocked_by": "A dated rate card per component (brokerage, STT, exchange transaction charge, SEBI turnover, stamp duty, GST, DP, IPF, research fund, clearing) with effective_from/effective_to dates per exchange, segment and product, captured from the exchange circular and the broker's published schedule and stored under a versioned, hashed path; plus the broker's own schedule for the configured broker.",
+      "blocks": ["T13", "T14", "T21", "T26"],
+      "qualification": "This entry is the blocker for the C06 FeeSchedule / FeeComponent evidence_ref requirement. Charging is currently computed, not evidenced."
+    },
+
+    {
+      "id": "broker_capture.order_stream",
+      "kind": "broker_capture",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded order-stream capture exists on this machine or in this repository",
+      "sha256": null,
+      "sha256_unavailable_reason": "No such file exists; there is nothing to hash.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. Every candidate was inspected and none is a capture of a venue order stream: (a) the tick tape recorder exists as code (runtime/src/tradex_runtime/tape_recorder.py) but its output directory <runtime>/tapes does not exist and no tape file was ever written on this machine; (b) the live SQLite event journals hold only reconciliation and account-initialisation events (see machine_local_inventory) and no order, fill or rejection event at all; (c) the paper broker is an in-memory simulator, so its journals are generated, not recorded; (d) the 'recorded-shape' provider tapes in trading/tests/parity/test_live_tape_parity.py are hand-authored dictionaries inside the test file - real field names, invented values, which is exactly what finding F19 disqualifies.",
+      "availability": "UNAVAILABLE",
+      "reason": "No genuine broker capture of an order stream exists in this environment. The only venue-derived bytes available are the reconciliation events in the live journals, which carry no order lifecycle.",
+      "unblocked_by": "One authenticated live or paper session per broker with TRADEX_RECORD_TAPE=1 so that runtime/tapes/tape-<broker>-<date>.jsonl holds the real quote/order-update stream, exported together with the matching SQLiteEventStore journal (order reports, fills, rejections) and stored under a versioned, hashed path with the session clock and broker identity recorded.",
+      "blocks": ["T11", "T12", "T19", "T24", "T27"],
+      "qualification": "This entry is the blocker for the Gate 2 captured-session parity requirement."
+    },
+
+    {
+      "id": "recorded_edge_case.partial_fill",
+      "kind": "recorded_edge_case",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded capture of this case exists at any path in this environment",
+      "sha256": null,
+      "sha256_unavailable_reason": "No captured case file exists.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. The only partial-fill sequences in the repository are authored: the Dhan PART_TRADED / Upstox partially-filled dictionaries in trading/tests/parity/test_live_tape_parity.py are literals written by the test author, and the paper broker manufactures its own fills from a seeded tape.",
+      "availability": "UNAVAILABLE",
+      "reason": "No venue-reported partial fill was ever captured.",
+      "unblocked_by": "A live or paper session whose order-update stream contains a PART_TRADED / partially-filled report with a filled quantity below the order quantity, captured to a tape plus journal with hashes.",
+      "branch_exercised": "C06 partial execution: remaining quantity retained, attribution and protection identity preserved, brokerage cap accruing across partials. Also the C08 remainder-identity path for T11.",
+      "blocks": ["T11", "T24", "T27"]
+    },
+
+    {
+      "id": "recorded_edge_case.zero_fill",
+      "kind": "recorded_edge_case",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded capture of this case exists at any path in this environment",
+      "sha256": null,
+      "sha256_unavailable_reason": "No captured case file exists.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. The zero-fill acknowledgement is currently only ever produced by the simulator: the paper broker's own fill path acknowledges an order with zero filled quantity.",
+      "availability": "UNAVAILABLE",
+      "reason": "No venue zero-fill acknowledgement was captured.",
+      "unblocked_by": "A captured order-update stream containing an acknowledgement report with filled_quantity 0 for a resting order, with the venue status recorded.",
+      "branch_exercised": "C06 zero-fill acknowledgement leaves the order WORKING instead of terminal; T11/T12 lifecycle of a never-filled order.",
+      "blocks": ["T11", "T12", "T24"]
+    },
+
+    {
+      "id": "recorded_edge_case.rejected_order",
+      "kind": "recorded_edge_case",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded capture of this case exists at any path in this environment",
+      "sha256": null,
+      "sha256_unavailable_reason": "No captured case file exists.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. Rejections in this repository are produced by the paper broker's own guards (OrderRejectedError for an unaffordable buy) and by authored test rows, never captured from a venue.",
+      "availability": "UNAVAILABLE",
+      "reason": "No venue rejection report was captured.",
+      "unblocked_by": "A captured order-update stream containing a rejected order report with the venue's rejection reason, and the matching reservation release in the journal.",
+      "branch_exercised": "C06 rejection_reason, reservation release in C05, and the recovery path in C08 where an unresolved dispatch becomes UNKNOWN rather than an automatic resubmission.",
+      "blocks": ["T17", "T18", "T24"]
+    },
+
+    {
+      "id": "recorded_edge_case.restart_with_intervening_fill",
+      "kind": "recorded_edge_case",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded capture of this case exists at any path in this environment",
+      "sha256": null,
+      "sha256_unavailable_reason": "No captured case file exists.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. The live journals are the only persisted event stores on this machine and they contain no order events, so no restart scenario with an intervening fill can be reconstructed from them. The tape recorder is designed for exactly this (append, never truncate, survive a kill mid session) but no tape was ever written.",
+      "availability": "UNAVAILABLE",
+      "reason": "No interrupted session with an intervening fill was captured.",
+      "unblocked_by": "A captured session killed mid-flight (process kill with TRADEX_RECORD_TAPE=1 and a live journal), so that the journal plus tape contain a fill that arrived after the last durable checkpoint.",
+      "branch_exercised": "C08 recovery: rebuild reservations, OMS, cash, attributed lots and halt state; stale remote reads must not overwrite an intervening fill; unresolved dispatch becomes UNKNOWN with the commitment retained.",
+      "blocks": ["T18", "T24", "T27"]
+    },
+
+    {
+      "id": "recorded_edge_case.terminal_exit_at_session_close",
+      "kind": "recorded_edge_case",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded capture of this case exists at any path in this environment",
+      "sha256": null,
+      "sha256_unavailable_reason": "No captured case file exists.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. No captured session contains a terminal exit at the session close. The datalake does contain real bars up to 15:14 IST, so an executable close price exists as market data, but no capture pairs it with a broker exit event.",
+      "availability": "UNAVAILABLE",
+      "reason": "No captured exit-at-close order/fill pair exists; the 15:15 exit price required by the value-sourcing table has no recorded broker evidence.",
+      "unblocked_by": "A captured session containing the exit order and its fill near the session close, paired with the recorded bars of the same session.",
+      "branch_exercised": "C07 terminal exit and session-closing equity sampling; C06 fill price from an actual later observation rather than an invented terminal close.",
+      "blocks": ["T12", "T15", "T22"]
+    },
+
+    {
+      "id": "recorded_edge_case.quiet_but_healthy_order_stream",
+      "kind": "recorded_edge_case",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded capture of this case exists at any path in this environment",
+      "sha256": null,
+      "sha256_unavailable_reason": "No captured case file exists.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. A quiet-but-healthy stream proves that a session with no trades is not a dead feed, and the .run-logs/core.log session of 2026-12-09 shows a running service with a healthy feed, but it contains no order-stream capture (zero mentions of order or fill) and no tape file, so it is not evidence of a healthy order stream.",
+      "availability": "UNAVAILABLE",
+      "reason": "No captured quiet session exists.",
+      "unblocked_by": "A captured session with a live feed that delivers no order updates and no trades, with the recorder running and the feed's own readiness evidence preserved.",
+      "branch_exercised": "T19 / F16: a never-active order stream must not be declared stale; the health proof must not require an actual trade.",
+      "blocks": ["T19", "T27", "T28"]
+    },
+
+    {
+      "id": "recorded_edge_case.never_ready_order_stream",
+      "kind": "recorded_edge_case",
+      "scope": "environment",
+      "tracked_in_git": false,
+      "path": null,
+      "source_ref": "no recorded capture of this case exists at any path in this environment",
+      "sha256": null,
+      "sha256_unavailable_reason": "No captured case file exists.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "provenance": "None. No capture of a never-ready order stream exists; the recorder is gated behind TRADEX_RECORD_TAPE=1 and was never enabled in a failing session on this machine.",
+      "availability": "UNAVAILABLE",
+      "reason": "No captured never-ready stream exists.",
+      "unblocked_by": "A captured session in which the order stream never became ready (no subscription acknowledgement), with the recorder running so the absence of order updates is itself recorded rather than inferred.",
+      "branch_exercised": "T19 / F16: bounded initial silence and the stale-stream decision for a stream that never activated.",
+      "blocks": ["T19", "T27", "T28"]
+    }
+  ],
+
+  "verification_policy": {
+    "repository_scope": "Entries with scope=repository must exist on disk, and their recorded sha256 and byte count must equal the bytes on disk. A mismatch means the manifest is stale and must be re-frozen.",
+    "environment_scope": "Entries with scope=environment are machine-local and gitignored. They are verified when the file is present and its mtime is not newer than the recorded capture time; a file that changed after capture (a live sync, a broker run) is reported as changed rather than failed, and a file that has been removed from the machine is not a failure.",
+    "source_code_references": "Same rule as environment scope: a reference whose file was edited after the capture time is reported as changed rather than failed, because another writer may own that file.",
+    "unavailable_entries": "An UNAVAILABLE entry must not carry a sha256, a byte count or an existing path: an unavailable thing cannot have a hash. It must carry a reason and an unblock path."
+  },
+
+  "source_code_references": [
+    {
+      "id": "code.corporate_actions",
+      "path": "market_data/src/tradex_market_data/corporate_actions.py",
+      "sha256": "40a2263bcaaff12773a57d97a8c0b40cf6c0e2bed34a5ec407dded743eb472de",
+      "bytes": 3936,
+      "captured_or_modified_utc": "2026-12-09T14:54:10Z",
+      "volatile": false,
+      "role": "Typed corporate action record and in-memory store. The only corporate action artefact in the repository; it has an ex_date field but no data behind it.",
+      "captures_evidence": false
+    },
+    {
+      "id": "code.fees",
+      "path": "execution/src/tradex_execution/fees.py",
+      "sha256": "d35075b9e99ce6d61a479f747b55249186caffca5690f8f51c3f9ba7a88bc804",
+      "bytes": 16802,
+      "captured_or_modified_utc": "2026-10-23T05:16:07Z",
+      "volatile": false,
+      "role": "Hardcoded NSE equity cash rate constants and the product-keyed FeeSchedule table. Rates are computed, not evidenced; there is no effective-date dimension.",
+      "captures_evidence": false
+    },
+    {
+      "id": "code.fee_processor",
+      "path": "execution/src/tradex_execution/fee_processor.py",
+      "sha256": "fd470347f7854923135f27d7369e31a82bc1c1a45baa2354204ded4e6b241d4c",
+      "bytes": 4439,
+      "captured_or_modified_utc": "2026-12-09T14:54:10Z",
+      "volatile": false,
+      "role": "Books the computed fee components onto charged fills.",
+      "captures_evidence": false
+    },
+    {
+      "id": "code.paper_broker_generator",
+      "path": "brokers/src/tradex_brokers/paper/adapter.py",
+      "sha256": "12aa42d96cedfe87edb992f4ad9ec3ddf3fd83e5e7081d39c10fac2495bd8cd1",
+      "bytes": 51253,
+      "captured_or_modified_utc": "2026-12-09T14:54:10Z",
+      "volatile": true,
+      "volatile_reason": "Another writer owns brokers/ in this workspace, so this file may legitimately change; the reference records what was inspected at capture time and is not a frozen input.",
+      "role": "In-memory simulator broker. A generator: it manufactures acknowledgements, partial fills and rejections. It is listed so that its outputs are never mistaken for a capture.",
+      "captures_evidence": false
+    },
+    {
+      "id": "code.tape_recorder",
+      "path": "runtime/src/tradex_runtime/tape_recorder.py",
+      "sha256": "728928146dbf4294cc9c3e4e09c8b0e5b39ce7f734c2c05ec8967c334bda16de",
+      "bytes": 19681,
+      "captured_or_modified_utc": "2026-10-23T05:16:07Z",
+      "volatile": false,
+      "role": "The tick tape recorder: a real recorder, gated behind TRADEX_RECORD_TAPE=1, writing runtime/tapes/tape-<broker>-<date>.jsonl. No tape file exists on this machine, so it has produced no evidence yet.",
+      "captures_evidence": false
+    },
+    {
+      "id": "code.universe_loader",
+      "path": "domain/src/tradex_domain/universe.py",
+      "sha256": "993881f764e5d7f9a22b24f53e6866d9cd62532bb25a712218e29e23d1a90373",
+      "bytes": 5505,
+      "captured_or_modified_utc": "2026-12-09T14:54:10Z",
+      "volatile": false,
+      "role": "Loads the constituent CSVs into Equity instruments. It ignores the membership_asof column completely, so nothing downstream can recover a dated membership from these files.",
+      "captures_evidence": false
+    },
+    {
+      "id": "code.universe_sync",
+      "path": "market_data/src/tradex_market_data/universe_sync.py",
+      "sha256": "5e079cf91cffe508ecbcccb8db995b7e7603a178ff5bfb647717f09ec23eaa96",
+      "bytes": 26602,
+      "captured_or_modified_utc": "2026-12-09T14:54:10Z",
+      "volatile": false,
+      "role": "Aligns the current CSV against the datalake, detects renames by ISIN and archives delisted symbols. It consumes a current snapshot; it does not produce a dated membership history.",
+      "captures_evidence": false
+    }
+  ],
+
+  "machine_local_inventory": [
+    {
+      "id": "machine.dhan_event_journal",
+      "path": "runtime/live/dhan.sqlite",
+      "sha256": "e1622ccecb2463888974185292f2712ce386d0d457bfe21e85d579f5b0316d58",
+      "bytes": 221184,
+      "captured_or_modified_utc": "2026-12-02T12:24:40Z",
+      "availability": "AVAILABLE",
+      "provenance": "The live Dhan SQLite event store written by the TradeX runtime during real sessions on 2026-11-06 to 2026-12-03. Events are hash chained (prev_hash/event_hash, 305 rows, no null hashes).",
+      "observed_content": {
+        "events": 305,
+        "event_types": {"ReconciliationResult": 304, "CashAccountInitialized": 1},
+        "streams": {"system": 304, "orders": 1},
+        "order_or_fill_events": 0,
+        "companion_files": ["runtime/live/dhan.sqlite-wal", "runtime/live/dhan.sqlite-shm"]
+      },
+      "why_it_is_not_evidence": "It contains no order, fill or rejection event, so it cannot serve as a captured order stream. Gitignored and WAL-checkpointed, so its file bytes are machine state, not a frozen input.",
+      "verification": "recorded at capture; deliberately not re-hash-verified by the contract test because the path is gitignored and a WAL checkpoint rewrites the file bytes without changing the event content"
+    },
+    {
+      "id": "machine.upstox_event_journal",
+      "path": "runtime/live/upstox.sqlite",
+      "sha256": "4cfbd34667b7e44dfdbbe78f461af7e9c71a976228419fbff4dbb8ba480249a9",
+      "bytes": 53248,
+      "captured_or_modified_utc": "2026-11-17T08:24:56Z",
+      "availability": "AVAILABLE",
+      "provenance": "The live Upstox SQLite event store written by the TradeX runtime during real sessions on 2026-11-09 to 2026-12-03.",
+      "observed_content": {
+        "events": 180,
+        "event_types": {"ReconciliationResult": 179, "CashAccountInitialized": 1},
+        "streams": {"system": 179, "orders": 1},
+        "order_or_fill_events": 0,
+        "companion_files": ["runtime/live/upstox.sqlite-wal", "runtime/live/upstox.sqlite-shm"]
+      },
+      "why_it_is_not_evidence": "Same as the Dhan journal: reconciliation events only, no order lifecycle.",
+      "verification": "recorded at capture; not re-hash-verified by the contract test (gitignored, WAL checkpointable)"
+    },
+    {
+      "id": "machine.paper_session_orders",
+      "path": "runtime/live/session.db",
+      "sha256": "277c663bf2954ccc33c2496a0a31ba9d1060b15f09bb6cf2efa11612f9d88d4f",
+      "bytes": 20480,
+      "captured_or_modified_utc": "2026-09-18T15:46:24Z",
+      "availability": "AVAILABLE",
+      "provenance": "Paper session store.",
+      "observed_content": {"tables": {"idempotency": 0, "orders": 0}},
+      "why_it_is_not_evidence": "Empty: the paper session store holds no order rows at all.",
+      "verification": "recorded at capture; not re-hash-verified by the contract test (gitignored)"
+    },
+    {
+      "id": "machine.paper_idempotency_residue",
+      "path": "runtime/paper.idempotency.db",
+      "sha256": "4b80b77648268ad6394373552b2c8c28aed2ef2f5f3fdb562668d7334f4ef2b6",
+      "bytes": 823296,
+      "captured_or_modified_utc": "2026-12-09T15:21:27Z",
+      "availability": "AVAILABLE",
+      "provenance": "Residue of paper broker runs between 2026-10-08 and 2026-11-22.",
+      "observed_content": {
+        "rows": 1465,
+        "statuses": {"completed": 1465},
+        "correlation_id_prefixes": {"strat": 1459, "paper": 4, "http": 1, "modify": 1},
+        "created_at_range": ["2026-10-08 04:07:26", "2026-11-22 08:05:34"]
+      },
+      "why_it_is_not_evidence": "Generated by the paper simulator, and the correlation ids are test-authored labels (paper-unaffected, modify-e2e-1, http-retry-1). It records that the simulator ran, not what a venue reported.",
+      "verification": "recorded at capture; not re-hash-verified by the contract test (gitignored, appended to by paper runs)"
+    },
+    {
+      "id": "machine.tick_tape_directory",
+      "path": "runtime/tapes",
+      "sha256": null,
+      "sha256_unavailable_reason": "The directory does not exist on this machine; the recorder was never enabled.",
+      "bytes": null,
+      "captured_or_modified_utc": null,
+      "availability": "UNAVAILABLE",
+      "provenance": "None. This is where the tick tape recorder writes runtime/tapes/tape-<broker>-<date>.jsonl when TRADEX_RECORD_TAPE=1. The directory was never created, so no tape exists.",
+      "why_it_is_not_evidence": "It does not exist. A missing recorder output is the absence of evidence, not evidence.",
+      "verification": "existence only"
+    }
+  ],
+
+  "unavailable": [
+    {
+      "id": "corporate_action.evidence",
+      "reason": "No dated corporate action source exists as data. Only the processing code (CorporateActionStore with a typed ex_date) exists, and the store is never populated from any file, endpoint or table in this repository.",
+      "unblocked_by": "A dated corporate action dataset captured from a vendor or exchange RTA, with instrument, action_type, ex_date, known_at and original values, stored under a versioned, hashed path.",
+      "blocks": ["T05", "T13", "T26"]
+    },
+    {
+      "id": "fee_schedule.evidence",
+      "reason": "No dated fee schedule exists as data. The rates are hardcoded constants in execution/src/tradex_execution/fees.py with no effective-date dimension, no rate card file and no broker schedule; DP, IPF, research fund, clearing and the BSE table are explicitly not modelled.",
+      "unblocked_by": "Dated rate cards per component and per exchange/segment/product, captured from the exchange circular and the broker's published schedule, stored under a versioned, hashed path.",
+      "blocks": ["T13", "T14", "T21", "T26"]
+    },
+    {
+      "id": "broker_capture.order_stream",
+      "reason": "No recorded broker order-stream capture exists. The tape recorder has no output on disk, the live journals hold reconciliation events only, the paper broker is a generator, and the provider tapes used in the parity suite are hand-authored.",
+      "unblocked_by": "A live or paper session per broker with TRADEX_RECORD_TAPE=1, exporting the tape plus the matching SQLiteEventStore journal under a versioned, hashed path with the session clock and broker identity.",
+      "blocks": ["T11", "T12", "T19", "T24", "T27"]
+    },
+    {
+      "id": "recorded_edge_case.partial_fill",
+      "reason": "No venue-reported partial fill was ever captured; the only partial fills in the repository are authored test dictionaries or simulator output.",
+      "unblocked_by": "A captured order-update stream with a partially-filled report.",
+      "blocks": ["T11", "T24", "T27"]
+    },
+    {
+      "id": "recorded_edge_case.zero_fill",
+      "reason": "No venue zero-fill acknowledgement was captured; the only zero-fill path is the simulator's own.",
+      "unblocked_by": "A captured order-update stream with a zero-filled-quantity acknowledgement for a resting order.",
+      "blocks": ["T11", "T12", "T24"]
+    },
+    {
+      "id": "recorded_edge_case.rejected_order",
+      "reason": "No venue rejection report was captured; rejections are produced by simulator guards and authored rows.",
+      "unblocked_by": "A captured order-update stream with a rejection report and its venue reason.",
+      "blocks": ["T17", "T18", "T24"]
+    },
+    {
+      "id": "recorded_edge_case.restart_with_intervening_fill",
+      "reason": "No interrupted session was captured, and the live journals contain no order events, so no restart-with-intervening-fill scenario can be reconstructed.",
+      "unblocked_by": "A captured session killed mid-flight, so the journal and tape contain a fill after the last durable checkpoint.",
+      "blocks": ["T18", "T24", "T27"]
+    },
+    {
+      "id": "recorded_edge_case.terminal_exit_at_session_close",
+      "reason": "No captured session contains an exit order and fill at the session close; the 15:15 exit price has no recorded broker evidence.",
+      "unblocked_by": "A captured session with the exit order, its fill and the recorded bars of the same session.",
+      "blocks": ["T12", "T15", "T22"]
+    },
+    {
+      "id": "recorded_edge_case.quiet_but_healthy_order_stream",
+      "reason": "No captured quiet session exists; the service log of 2026-12-09 shows a healthy running service but contains no order-stream capture.",
+      "unblocked_by": "A captured session with a live feed that delivers no order updates, recorded with the recorder running.",
+      "blocks": ["T19", "T27", "T28"]
+    },
+    {
+      "id": "recorded_edge_case.never_ready_order_stream",
+      "reason": "No captured never-ready stream exists; the recorder was never enabled in a failing session on this machine.",
+      "unblocked_by": "A captured session in which the order stream never became ready, with the recorder running so the silence is recorded.",
+      "blocks": ["T19", "T27", "T28"]
+    },
+    {
+      "id": "calendar.versioned_artifact",
+      "reason": "The session rules and the 2026 holiday set exist only as code constants in domain/src/tradex_domain/market_calendar.py. No exchange circular, holiday CSV or vendor calendar response is stored, and no calendar_version string exists; coverage stops at 2026 while NSE_HOLIDAY_YEARS makes other years refused.",
+      "unblocked_by": "A versioned, hashed calendar artefact (exchange circular PDF or holiday CSV with an explicit version and an effective year range) stored alongside the code that reads it.",
+      "blocks": ["T06", "T26"]
+    },
+    {
+      "id": "universe_membership.historical_series",
+      "reason": "The constituent CSVs are current snapshots with a single repository-authored membership_asof date per file; no file carries per-member valid_from/valid_to or a history of membership changes, and load_universe ignores the date column. The nifty500 file was even edited after its own as-of date (rename on 2026-11-17).",
+      "unblocked_by": "Dated membership snapshots, one per rebalance date, each with a known_at, a membership_hash and per-member valid_from/valid_to, captured from the index provider and stored under a versioned, hashed path.",
+      "blocks": ["T05", "T06", "T21", "T26"]
+    }
+  ],
+
+  "conclusions": {
+    "historical_dated_membership": {
+      "answer": "NO. No historical dated membership exists anywhere in this checkout.",
+      "detail": "Every constituent file is a current snapshot. The membership_asof column exists (2026-08-12 for nifty50/100/200, 2026-09-22 for nifty500 and its backup) but it was authored in the repository on 2026-09-27 by commit da7ae71e; the original vendor export committed on 2026-08-12 had only 5 columns and no date at all. There is no per-member effective_from or valid_to, no known_at, and no second dated snapshot that could bracket a change: nifty500_list.csv.backup carries the same as-of date and differs from the live file by exactly one symbol rename. tradex_domain.universe.load_universe reads only Symbol/Series/ISIN and drops membership_asof, so no consumer can recover a dated membership from these files.",
+      "consequence": "C02 UniverseSnapshot (valid_from, valid_to, known_at) cannot be satisfied. Every historical coverage claim built on these CSVs is a current-membership backfill, which is exactly the survivorship bias finding F3 describes."
+    },
+    "dated_fee_schedule": {
+      "answer": "NO. No dated, evidence-backed fee schedule exists as data.",
+      "detail": "Fee rates live as hardcoded Decimal constants in execution/src/tradex_execution/fees.py (brokerage 0.03% capped Rs 20/order, STT 0.025% intraday sell and 0.1% delivery both sides, exchange transaction charge 0.00345%, SEBI turnover 0.0002%, stamp duty 0.003%, GST 18%) with a product-keyed FeeSchedule table in code. The only effective-date statement is prose in a docstring ('the regime in force since 1 October 2024'). No rate card, broker schedule file, vendor endpoint or database table holds a fee schedule. DP charges, IPF, the NSE research fund, NSE clearing charges and the BSE table are explicitly not modelled, and no schedule can be selected by effective date, so C06 fee_schedule_id and FeeComponent.evidence_ref have nothing to point at.",
+      "consequence": "Charged fees are computed, not evidenced. C06/C07 fee provenance and T13/T14 remain blocked until a dated rate card is captured."
+    },
+    "recorded_broker_capture": {
+      "answer": "NO. No recorded broker capture of an order stream exists.",
+      "detail": "The tick tape recorder (runtime/src/tradex_runtime/tape_recorder.py) is real but was never enabled here: its output directory runtime/tapes does not exist. The live SQLite event journals are real (dhan 305 events, upstox 180 events, hash chained, sessions 2026-11-06 to 2026-12-03) but contain only ReconciliationResult and CashAccountInitialized events - zero order, fill or rejection events. The paper broker is a generator, and its idempotency residue (1465 rows) carries test-authored correlation ids. The provider tapes in trading/tests/parity/test_live_tape_parity.py are hand-authored dictionaries with real field names and invented values, which finding F19 disqualifies.",
+      "consequence": "All seven required recorded edge cases are UNAVAILABLE, and Gate 2 captured-session parity (T24) has no input."
+    },
+    "what_is_genuinely_available": {
+      "market_data": "A real, vendor-captured 1-minute NSE equity lake (501 partitions, 27129 monthly parquet files, 4.87 GB, 2022-2026) captured from the Dhan intraday endpoint by the TradeX sync service, plus one byte-identical repository-resident copy (ITC 2026-12, 2449 rows, 61 KB) as the pinned recorded fixture.",
+      "universe": "Five current-membership constituent CSVs with real hashes, one of which is a pre-rename copy. Current snapshot only.",
+      "calendar": "One code-embedded session rule set with six 2026 NSE holidays, which does distinguish holidays from weekends, but which is not a versioned artefact.",
+      "fundamentals": "Nine Yahoo-sourced fundamental rows dated 2026-11-27 - real but far too thin to qualify coverage."
+    }
+  }
+}
