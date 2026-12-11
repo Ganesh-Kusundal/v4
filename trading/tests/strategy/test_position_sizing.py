@@ -45,7 +45,7 @@ from tradex_domain.instruments import (
 )
 from tradex_domain.value_objects import Price, Quantity
 from tradex_reactive.bus import ReactiveBus
-from tradex_strategy.core.brackets import declared_levels, protective_request
+from tradex_strategy.core.brackets import protective_request, signal_levels
 from tradex_strategy.core.engine import ReactiveStrategyEngine
 from tradex_strategy.core.sizing import (
     CASH_EQUITY_ASSET_CLASSES,
@@ -532,7 +532,7 @@ def test_the_stop_the_sizer_sizes_against_is_the_stop_the_order_carries() -> Non
         signal=signal, entry=Price(value=ENTRY), quantity=decision.quantity,
     )
 
-    assert declared_levels(signal.metadata)[0] == Price(value=STOP)
+    assert signal_levels(signal)[0] == Price(value=STOP)
     assert request.stop_loss_price == Price(value=STOP)
 
 
@@ -678,7 +678,7 @@ def test_a_shipped_strategy_that_declares_a_stop_is_sized_by_that_stop() -> None
         signal = strategy.on_bar(ctx, _candle(instrument, close, close, minutes=i))
     assert signal is not None, "the breakout should have entered"
 
-    stop = declared_levels(signal.metadata)[0]
+    stop = signal_levels(signal)[0]
     assert stop is not None, "the entry signal declares a stop"
     assert signal.quantity is None, "the strategy leaves sizing to the sizer"
 

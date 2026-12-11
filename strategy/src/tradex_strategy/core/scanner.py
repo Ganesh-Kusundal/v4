@@ -13,6 +13,7 @@ from tradex_domain.errors import SDKError
 from tradex_domain.execution import PortfolioSnapshot
 from tradex_domain.market import Candle, HistoricalSeries
 from tradex_domain.market_calendar import to_ist_naive
+from tradex_domain.research import PredicateOperator, RankDirection, ScreenExpression, ScreenSpec
 from tradex_domain.strategy import Condition
 
 from tradex_strategy.core.scanner_limits import (
@@ -884,6 +885,57 @@ class ScannerEngine:
         """
         return self._ranked(definition)[:limit]
 
+    def screen(
+        self,
+        spec: ScreenSpec,
+        universe: Iterable[Any],
+        timeframe: Timeframe = Timeframe.D1,
+    ) -> list[ScannerResult]:
+        """Evaluate a declarative ``ScreenSpec``: filter, rank, keep Top ``spec.top_n``.
+
+        Features are read as ``calculation_id`` (an indicator name, ``close``
+        included) with ``parameters``; an unwarmed feature is unknown and fails
+        any predicate that reads it. Order is the lexicographic ``rank_terms``
+        (unknown last), then the immutable instrument id, so Top N is by score
+        and never by name. ``ScannerResult.score`` is the first rank term's value.
+
+        shortcut: one *timeframe* for every feature (``FeatureDefinition.timeframe``
+        and ``input_field`` are not consulted); upgrade when a screen mixes timeframes.
+        """
+        feats = {f.feature_id: f for f in spec.feature_definitions}
+        needed = max(f.lookback for f in feats.values())
+        self._size_buffers(needed)
+        rows: list[tuple[Any, dict[str, float | None]]] = []
+        for instrument in universe:
+            series = self._history(instrument, timeframe, required_bars=needed)
+            values = {
+                fid: self._value(series, f.calculation_id, dict(f.parameters))
+                for fid, f in feats.items()
+            }
+            if _screen_passes(spec.expression, values):
+                rows.append((instrument, values))
+
+        def key(row: tuple[Any, dict[str, float | None]]) -> tuple[Any, ...]:
+            parts: list[Any] = []
+            for term in spec.rank_terms:
+                v = row[1].get(term.feature_id)
+                sign = -1.0 if term.direction is RankDirection.DESCENDING else 1.0
+                parts.append((v is None, 0.0 if v is None else sign * v))
+            return (*parts, str(row[0].instrument_id))
+
+        rows.sort(key=key)
+        first = spec.rank_terms[0].feature_id
+        return [
+            ScannerResult(
+                instrument=inst,
+                score=float(vals[first]) if vals.get(first) is not None else 0.0,  # type: ignore[arg-type]
+                matched_conditions=[spec.id],
+                indicator_values={k: float(v) for k, v in vals.items() if v is not None},
+                rank=i + 1,
+            )
+            for i, (inst, vals) in enumerate(rows[: spec.top_n])
+        ]
+
     # -- internals ---------------------------------------------------------------
 
     def _history(
@@ -1130,6 +1182,25 @@ class ScannerEngine:
         if op is None:
             return False
         return bool(op(value, cond.threshold))
+
+
+def _screen_passes(node: ScreenExpression, values: Mapping[str, float | None]) -> bool:
+    if node.kind == "all":
+        return all(_screen_passes(c, values) for c in node.children)
+    if node.kind == "any":
+        return any(_screen_passes(c, values) for c in node.children)
+    v = values.get(node.feature_id or "")
+    if v is None:
+        return False
+    lo = float(node.bounds[0])
+    op = node.operator
+    if op is PredicateOperator.BETWEEN:
+        return lo <= v <= float(node.bounds[1])
+    return {
+        PredicateOperator.GT: v > lo, PredicateOperator.GTE: v >= lo,
+        PredicateOperator.LT: v < lo, PredicateOperator.LTE: v <= lo,
+        PredicateOperator.EQ: v == lo,
+    }[op]  # type: ignore[index]
 
 
 def _series_as_of(series: HistoricalSeries) -> str | None:

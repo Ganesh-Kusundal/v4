@@ -14,6 +14,7 @@ from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
 from tradex_domain.strategy import StrategyContext, StrategySpec
 
+from tradex_strategy.core.definitions import StrategyDefinition
 from tradex_strategy.core.signal_builder import build_signal, register_strategy
 
 
@@ -177,3 +178,17 @@ mean_reversion_strategy = MeanReversionStrategy(
 )
 register_strategy("mean_reversion", mean_reversion_strategy)
 
+
+mean_reversion_definition = StrategyDefinition(
+    spec=StrategySpec(
+        id="mean_reversion",
+        version="1.0.0",
+        scope="INSTRUMENT",
+        timeframes=(Timeframe.M1,),
+        warmup_bars=15,
+        required_indicators=(),
+    ),
+    create=lambda instrument, strategy_id="mean_reversion", **config: MeanReversionStrategy(
+        strategy_id=strategy_id, instrument=instrument, **config
+    ),
+)

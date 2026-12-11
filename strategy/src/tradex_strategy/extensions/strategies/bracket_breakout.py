@@ -33,6 +33,7 @@ from tradex_domain.protective import target_hit as domain_target_hit
 from tradex_domain.strategy import StrategyContext, StrategySpec
 from tradex_domain.value_objects import Price
 
+from tradex_strategy.core.definitions import StrategyDefinition
 from tradex_strategy.core.signal_builder import build_signal, register_strategy
 
 
@@ -279,3 +280,17 @@ bracket_breakout_strategy = BracketBreakoutStrategy(
 )
 register_strategy("bracket_breakout", bracket_breakout_strategy)
 
+
+bracket_breakout_definition = StrategyDefinition(
+    spec=StrategySpec(
+        id="bracket_breakout",
+        version="1.0.0",
+        scope="INSTRUMENT",
+        timeframes=(Timeframe.M1,),
+        warmup_bars=21,
+        required_indicators=(),
+    ),
+    create=lambda instrument, strategy_id="bracket_breakout", **config: BracketBreakoutStrategy(
+        strategy_id=strategy_id, instrument=instrument, **config
+    ),
+)
