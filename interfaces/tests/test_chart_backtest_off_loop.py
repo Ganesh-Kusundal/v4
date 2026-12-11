@@ -208,6 +208,7 @@ def test_http_exception_from_the_engine_thread_keeps_its_status(monkeypatch):
     response = asyncio.run(_post_backtest())
 
     assert response.status_code == 409, response.text
-    assert response.json() == {
-        "error": {"code": "conflict", "message": "stale revision"}
-    }
+    body = response.json()
+    assert body["error"]["code"] == "conflict"
+    assert body["error"]["message"] == "stale revision"
+    assert body["error"]["correlation_id"]  # T4 shape: minted correlation id

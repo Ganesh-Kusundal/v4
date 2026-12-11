@@ -20,7 +20,11 @@ _ALLOWED = {
     "AdminMixin", "MarketDataMixin", "OrdersMixin", "PortfolioMixin",  # dhan/upstox parallel
     "main", "health",  # one per deployable ("create_app" resolved at W3B: gateway app deleted)
     "cancel_order", "modify_order",  # route handler vs application use case
-    "HistoryRequest", "StrategyRegistry", "as_decimal", "as_price",
+    "StrategyRegistry", "as_decimal", "as_price",
+    # W4B desk types collide with domain/strategy names (Quote, MarketView,
+    # TradingDay, EquityPoint) — rename pass owed (W5B). HistoryRequest:
+    # gateway models vs compat router copy (shell dies 4c).
+    "Quote", "MarketView", "TradingDay", "EquityPoint", "HistoryRequest",
     "get_session", "map_order_status", "parse_timestamp",
     # Pre-existing at refactor-base (verified at HEAD 6f889923): gateway vs
     # runtime feed classes. Removed by W3B wave 3a renames (C1: gateway

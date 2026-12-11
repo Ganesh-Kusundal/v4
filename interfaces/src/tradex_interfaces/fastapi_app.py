@@ -215,6 +215,24 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
         _stop_bound_session(getattr(app.state, "session", None))
 
 
+def _request_correlation_id(request: Request) -> str:
+    """Correlation id for the typed-error envelope (W4A T4 shape).
+
+    Client-supplied ``X-Correlation-Id`` wins; otherwise mint one per
+    request and stash it on request state so both error handlers (and the
+    response header) agree.
+    """
+    import uuid
+
+    cid = request.headers.get("x-correlation-id") or getattr(
+        request.state, "correlation_id", None
+    )
+    if not cid:
+        cid = uuid.uuid4().hex
+        request.state.correlation_id = cid
+    return cid
+
+
 def _wire_compat(app: FastAPI, session: Any) -> None:
     """Wire gateway-compat state from the core's already-booted broker (W3B T10/T4).
 
@@ -352,12 +370,14 @@ def create_app(
         # declared ``dict[str, str] | None``; the runtime only ever calls
         # ``.items()`` on it, so a plain dict copy is behaviour-identical and
         # satisfies the declared contract.
-        extra_headers: dict[str, str] | None = (
-            dict(exc.headers) if exc.headers else None
-        )
+        extra_headers: dict[str, str] = dict(exc.headers) if exc.headers else {}
+        _cid = _request_correlation_id(request)
+        extra_headers.setdefault("X-Correlation-Id", _cid)
         return JSONResponse(
             status_code=exc.status_code,
-            content={"error": {"code": code, "message": message}},
+            content={
+                "error": {"code": code, "message": message, "correlation_id": _cid}
+            },
             headers=extra_headers,
         )
 
@@ -365,9 +385,17 @@ def create_app(
     async def _validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        _cid = _request_correlation_id(request)
         return JSONResponse(
             status_code=422,
-            content={"error": {"code": "validation_error", "message": str(exc)}},
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": str(exc),
+                    "correlation_id": _cid,
+                }
+            },
+            headers={"X-Correlation-Id": _cid},
         )
 
     # CORS: lock to the served UI origin. When dist/ is mounted the UI and API
@@ -409,6 +437,52 @@ def create_app(
     app.include_router(lake_query_router)
     app.include_router(lake_simulator_router)
     app.include_router(safety_router)
+
+    # -- Wave 4a routes (W4A T5/T7/T8; INT registration at merge) --------------
+    from tradex_interfaces.routes.artifacts import router as artifacts_router
+    from tradex_interfaces.routes.market_overview import (
+        create_market_overview_router,
+    )
+    from tradex_interfaces.routes.options import router as options_router
+    from tradex_interfaces.routes.research import create_research_router
+
+    app.include_router(create_research_router(session))
+    app.include_router(options_router)
+    app.include_router(create_market_overview_router())
+    app.include_router(artifacts_router)
+    # Desk: construct from the already-booted session (one journal/engine/
+    # broker). Candidate source is not yet wired by runtime (W4B assembly
+    # inputs have no session-level supplier) — propose() therefore 404s
+    # per-candidate until that wiring lands; state/evaluate routes serve
+    # from the workspace state provider when bound. Drift bound 0.5% is the
+    # Node confirm bound adopted in W1C (W4B to revise with evidence).
+    _desk = None
+    if (
+        session is not None
+        and getattr(session, "broker", None) is not None
+        and getattr(session, "event_store", None) is not None
+    ):
+        try:
+            from tradex_application.desk.proposals import Desk
+            from tradex_domain.clocks import LiveClock
+
+            _desk = Desk(
+                journal=session.event_store,
+                clock=LiveClock(),
+                engine=session.engine,
+                broker=session.broker,
+                source=lambda _cid: None,
+                max_drift_pct=0.5,
+            )
+        except Exception:  # noqa: BLE001 - desk routes degrade to 503 (not bound)
+            import logging as _logging
+
+            _logging.getLogger(__name__).warning(
+                "desk construction failed; /desk routes unavailable", exc_info=True
+            )
+    from tradex_interfaces.routes.desk import create_desk_router
+
+    app.include_router(create_desk_router(_desk))
     app.state.session = session
     app.state.api_key = api_key
 
