@@ -12,8 +12,10 @@ Helpers are imported from ``indicators.py`` — never redefined here.
 from __future__ import annotations
 
 import math
+from datetime import datetime
 from typing import cast
 
+from ._math import session_start_flags
 from .indicators import IndicatorSpec, _rolling_sma, _sma_seeded_ema
 
 
@@ -39,53 +41,12 @@ def vwma(values: list[float], volumes: list[float], period: int) -> list[float |
     return out
 
 
-_HOUR_SECONDS = 3600
-_DAY_SECONDS = 86400
-
-
 def _session_start_flags(candles: list) -> list[bool]:
-    """First bar of each trading session, read back from bar gaps.
-
-    Port of openalgo-charts ``sessionStartIndices``/``sessionStartFlags``
-    (src/feed/time.ts): the overnight break is the widest recurring gap;
-    candidate starts sit behind gaps >= max(4 * medianGap, 4h), accepted only
-    at roughly daily cadence (median open-to-open span <= 36h). With no
-    readable break (daily bars / never-closing market) it falls back to the
-    IST calendar day — the zone default of the TS source. Bar timestamps here
-    are naive-IST wall clock, so ``date()`` is exactly the TS ``isNewIstDay``.
-    """
-    n = len(candles)
-    flags = [False] * n
-    times = [c.timestamp for c in candles]
-    gaps = sorted(
-        (b - a).total_seconds()
-        for a, b in zip(times, times[1:], strict=False)
-        if b > a
+    """First bar of each trading session (bar timestamps are naive IST wall clock)."""
+    epoch = datetime(1970, 1, 1)
+    return session_start_flags(
+        [(c.timestamp.replace(tzinfo=None) - epoch).total_seconds() for c in candles]
     )
-    start_indices: list[int] | None = None
-    if gaps:
-        gap = gaps[len(gaps) // 2]
-        if 0 < gap < _DAY_SECONDS:
-            threshold = max(4 * gap, 4 * _HOUR_SECONDS)
-            starts = [
-                i for i in range(1, n)
-                if (times[i] - times[i - 1]).total_seconds() >= threshold
-            ]
-            if starts:
-                opens = [times[0]] + [times[i] for i in starts]
-                spans = sorted(
-                    (opens[j] - opens[j - 1]).total_seconds()
-                    for j in range(1, len(opens))
-                )
-                if spans[len(spans) // 2] <= 36 * _HOUR_SECONDS:
-                    start_indices = starts
-    if start_indices is None:
-        for i in range(1, n):
-            flags[i] = times[i].date() != times[i - 1].date()
-        return flags
-    for i in start_indices:
-        flags[i] = True
-    return flags
 
 
 def twap(candles: list) -> list[float | None]:

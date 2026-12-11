@@ -480,3 +480,43 @@ def _vwma(
         if d is not None and d != 0 and num[i] is not None:
             out[i] = num[i] / d
     return out
+
+
+def session_start_indices(secs: Sequence[float]) -> list[int] | None:
+    """Bars opening a new trading session, read back from the gaps in ``secs``.
+
+    Port of openalgo-charts ``sessionStartIndices`` (src/feed/time.ts): the
+    overnight break is the widest recurring gap; candidate starts sit behind
+    gaps >= max(4 * medianGap, 4h), accepted only at roughly daily cadence
+    (median open-to-open span <= 36h). ``None`` when no break is readable.
+    ``secs`` are seconds on a common clock (IST wall seconds or epoch: only
+    differences matter).
+    """
+    gaps = sorted(b - a for a, b in zip(secs, secs[1:], strict=False) if b > a)
+    if not gaps:
+        return None
+    gap = gaps[len(gaps) // 2]
+    if not 0 < gap < 86400:
+        return None
+    threshold = max(4 * gap, 4 * 3600)
+    starts = [i for i in range(1, len(secs)) if secs[i] - secs[i - 1] >= threshold]
+    if not starts:
+        return None
+    opens = [secs[0]] + [secs[i] for i in starts]
+    spans = sorted(opens[i] - opens[i - 1] for i in range(1, len(opens)))
+    return starts if spans[len(spans) // 2] <= 36 * 3600 else None
+
+
+def session_start_flags(wall_secs: Sequence[float]) -> list[bool]:
+    """``sessionStartFlags``: True on each session's first bar. ``wall_secs`` are
+    seconds of IST wall clock, so the no-break fallback (new IST calendar day)
+    is a floor-divide by a day."""
+    out = [False] * len(wall_secs)
+    starts = session_start_indices(wall_secs)
+    if starts is None:
+        for i in range(1, len(wall_secs)):
+            out[i] = wall_secs[i - 1] // 86400 != wall_secs[i] // 86400
+        return out
+    for i in starts:
+        out[i] = True
+    return out

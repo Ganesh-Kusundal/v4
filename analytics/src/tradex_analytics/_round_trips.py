@@ -26,13 +26,14 @@ from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from tradex_domain.enums import OrderSide
 from tradex_domain.execution import Fill
 from tradex_domain.market import Candle
+from tradex_domain.trades import Trade as DomainTrade
 from tradex_domain.utils import q2
 
 #: Zero, quantized like every other money value in the codebase.
@@ -49,31 +50,15 @@ class ValidationReportError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class Trade:
-    """One closed round trip — the row of the results-UI trade list."""
+class RoundTrip(DomainTrade):
+    """A domain ``Trade`` plus the exit reason and MAE/MFE this module measures."""
 
-    symbol: str
-    side: str  # "LONG" | "SHORT"
-    quantity: Decimal
-    entry_time: datetime
-    entry_price: Decimal
-    exit_time: datetime
-    exit_price: Decimal
-    gross_pnl: Decimal
-    costs: Decimal
-    net_pnl: Decimal
-    holding_period: timedelta
     exit_reason: str = ""
     #: Maximum adverse / favourable excursion as a *price* distance from the
     #: entry, one-sided (both are >= 0). ``None`` when no bars were supplied
     #: to measure the path between entry and exit.
     mae: Decimal | None = None
     mfe: Decimal | None = None
-
-    @property
-    def is_win(self) -> bool:
-        """True when the round trip made money after costs."""
-        return self.net_pnl > 0
 
     def to_dict(self) -> dict[str, object]:
         """JSON-ready row for the API/chart (times as IST epoch seconds)."""
@@ -93,6 +78,11 @@ class Trade:
             "mae": None if self.mae is None else float(self.mae),
             "mfe": None if self.mfe is None else float(self.mfe),
         }
+
+
+# Shim: the analytics ``Trade`` was deleted; ``tradex_domain.trades.Trade`` is the base.
+# Foreign importers still read ``Trade`` from here until their owners repoint.
+Trade = RoundTrip
 
 
 @dataclass(slots=True)
@@ -218,7 +208,7 @@ def round_trip_trades(
                 times=times_by_symbol.get(symbol),
             )
             trades.append(
-                Trade(
+                RoundTrip(
                     symbol=symbol,
                     side="LONG" if is_long else "SHORT",
                     quantity=matched,
@@ -487,7 +477,7 @@ def _closed_trip(
     instrument: str, long_side: bool, lot: _OpenLot, exit_time: datetime
 ) -> Trade:
     """The ``Trade`` row for a position lifecycle that has just completed."""
-    return Trade(
+    return RoundTrip(
         symbol=instrument,
         side="LONG" if long_side else "SHORT",
         quantity=lot.closed_qty,

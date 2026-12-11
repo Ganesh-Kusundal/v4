@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import Any, cast
 
 from tradex_analytics._math import (
@@ -879,24 +878,15 @@ def vwap_session(candles: list) -> list[float | None]:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class IndicatorSpec:
-    """One registered indicator: metadata + callable + plot shape."""
-
-    id: str
-    name: str
-    category: str
-    placement: str  # 'overlay' | 'pane'
-    params: tuple[tuple[str, str, Any], ...]  # (name, type, default)
-    plots: tuple[tuple[str, str, str], ...]  # (plot key, kind, title)
-    levels: tuple[dict[str, Any], ...] = ()  # fixed reference lines
-    fn: Callable[..., Any] | None = None
-
-
+# IndicatorSpec lives in registry.py; re-exported here for the frozen import path
+# (shim until W2C/W3A repoint their importers).
 # Single dispatch seam: the first-class REGISTRY is the source of truth.
 # We store the full-fidelity catalog spec (trigrams/plots/levels/fn) so the
 # catalogue, compute and engine all read one place — no lossy mirror.
-from tradex_analytics.registry import REGISTRY  # noqa: E402
+from tradex_analytics.registry import (
+    REGISTRY,  # noqa: E402
+    IndicatorSpec,  # noqa: E402,F401
+)
 
 
 def register_indicator(spec: IndicatorSpec, registry: Any = None) -> None:

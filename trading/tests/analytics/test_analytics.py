@@ -16,13 +16,9 @@ from decimal import Decimal
 import pytest
 from tradex_analytics import (
     AnalyticsEngine,
-    advance_decline,
     ema,
-    imbalance,
     macd,
     max_drawdown,
-    poc,
-    realized_vol,
     roc,
     rsi,
     sharpe_ratio,
@@ -278,35 +274,10 @@ class TestReports:
 
 
 class TestOtherAnalytics:
-    """realized_vol, advance_decline, win_rate, imbalance, etc."""
-
-    def test_realized_vol_flat_is_zero(self) -> None:
-        assert realized_vol([100.0] * 10) == 0.0
-
-    def test_realized_vol_trend_is_positive(self) -> None:
-        prices = [100.0 * (1.01**i) for i in range(20)]
-        assert realized_vol(prices) > 0.0
-
-    def test_advance_decline(self) -> None:
-        advances, declines, ratio = advance_decline([1.0, -1.0, 0.5, 0.0])
-        assert advances == 2
-        assert declines == 1
-        assert ratio == pytest.approx(2.0)
+    """win_rate."""
 
     def test_win_rate(self) -> None:
         assert win_rate([1.0, -1.0, 2.0]) == pytest.approx(2 / 3)
 
     def test_win_rate_empty(self) -> None:
         assert win_rate([]) == 0.0
-
-    def test_imbalance(self) -> None:
-        assert imbalance(bid_size=30.0, ask_size=10.0) == pytest.approx(0.5)
-
-    def test_imbalance_zero(self) -> None:
-        assert imbalance(0.0, 0.0) == 0.0
-
-    def test_volume_profile_poc(self) -> None:
-        assert poc({100.0: 10, 101.0: 50, 102.0: 20}) == 101.0
-
-    def test_poc_empty(self) -> None:
-        assert poc({}) is None

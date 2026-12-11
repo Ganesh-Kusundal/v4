@@ -16,28 +16,17 @@ from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
-class ParamSpec:
-    """One named parameter — its type tag and default value."""
-
-    type: str  # 'int' | 'float' | 'str' | 'bool'
-    default: Any
-
-
-@dataclass(frozen=True, slots=True)
 class IndicatorSpec:
-    """One registered indicator: metadata + compute function.
+    """One registered indicator: metadata + callable + plot shape."""
 
-    The compute function takes the source series (a list of close values, or
-    any duck-typed list/series the function expects) plus resolved params
-    and returns a result in the same shape :class:`IndicatorResult` carries:
-    either a list (single-output) or a ``dict[str, list]`` (multi-output).
-    """
-
+    id: str
     name: str
-    inputs: tuple[str, ...]
-    params: dict[str, ParamSpec]
-    outputs: tuple[str, ...]
-    compute: Callable[..., Any]
+    category: str
+    placement: str  # 'overlay' | 'pane'
+    params: tuple[tuple[str, str, Any], ...]  # (name, type, default)
+    plots: tuple[tuple[str, str, str], ...]  # (plot key, kind, title)
+    levels: tuple[dict[str, Any], ...] = ()  # fixed reference lines
+    fn: Callable[..., Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,11 +54,8 @@ class IndicatorRegistry:
     :meth:`all` (preserves the order in which indicators were registered,
     which the catalogue/openapi endpoints depend on).
 
-    ponytail: the container value type is intentionally ``Any`` — production
-    stores the full-fidelity catalog ``IndicatorSpec`` (trigrams, plots,
-    levels, ``fn``) so the catalogue, ``compute`` and the engine all read one
-    place. The typed ``IndicatorSpec``/``ParamSpec`` classes below remain the
-    nominal shape for the decorator form and this module's unit tests.
+    The container value type is ``Any`` so tests can register stubs; production
+    stores :class:`IndicatorSpec`.
     """
 
     def __init__(self) -> None:
@@ -123,16 +109,9 @@ class IndicatorRegistry:
         otherwise it is normalised into one (a list becomes the ``'value'``
         output; a dict becomes a 1:1 mapping of output names to value-lists).
 
-        The registry holds two spec shapes on purpose. The decorator form
-        (this module's :class:`IndicatorSpec`) binds the function as
-        ``.compute``; the production catalog spec declared in
-        ``tradex_analytics.indicators`` binds it as ``.fn`` and carries the
-        plot/level metadata the chart needs. Both are registered here, so the
-        callable is resolved from whichever attribute is present rather than
-        assuming one shape.
         """
         spec = self.get(name)
-        fn = getattr(spec, "compute", None) or getattr(spec, "fn", None)
+        fn = spec.fn
         if fn is None:
             raise TypeError(
                 f"indicator {name!r} is registered without a compute function"
@@ -148,46 +127,3 @@ class IndicatorRegistry:
 # Module-level default registry — most callers want a single, process-wide
 # instance populated by decorator-based self-registration at import time.
 REGISTRY = IndicatorRegistry()
-
-
-def register_indicator(
-    name: str | None = None,
-    spec: IndicatorSpec | None = None,
-    *,
-    inputs: tuple[str, ...] = (),
-    params: dict[str, ParamSpec] | None = None,
-    outputs: tuple[str, ...] = ("value",),
-    registry: IndicatorRegistry | None = None,
-) -> Any:
-    """Decorator that registers a compute function under a name.
-
-    Two forms are supported, matching what existing modules need:
-
-    1. ``@register_indicator("rsi", inputs=("close",), params={...}, outputs=("value",))``
-       — the decorator builds the spec from the keyword arguments and binds
-       the function as its ``compute`` callable.
-    2. ``registry.register("rsi", spec)`` — direct registration, when the
-       module already has a fully-formed :class:`IndicatorSpec`.
-
-    The decorator is idempotent on re-import: re-registering the same name
-    replaces the previous binding, which keeps module reloads safe.
-
-    Pass ``registry=`` to bind to a specific instance; defaults to the
-    module-level ``REGISTRY``.
-    """
-    def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-        bound_name = name or fn.__name__
-        bound_spec = spec or IndicatorSpec(
-            name=bound_name,
-            inputs=tuple(inputs),
-            params=dict(params or {}),
-            outputs=tuple(outputs),
-            compute=fn,
-        )
-        target = registry if registry is not None else REGISTRY
-        target.register(bound_name, bound_spec)
-        return fn
-
-    return _decorator
-
-
