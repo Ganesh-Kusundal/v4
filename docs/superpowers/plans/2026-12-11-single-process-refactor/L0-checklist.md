@@ -15,7 +15,8 @@ tree (uncommitted).
 
 - [x] **L0.1 — Other session idle.** ✅ 2026-12-11: HEAD still `6f889923`,
   dirty-path count stable at 161 across checks this session.
-- [ ] **L0.2 — Owner test runs (out of sandbox, owner's hands).**
+- [x] **L0.2 — Owner test runs.** ✅ 2026-12-11 (run by INT in the main
+  session at owner's go-ahead; counts below).
   `.venv/bin/python -m pytest trading/tests -q` and
   `cd vibe-trading && npm run test:backend`. Record pass/fail counts verbatim.
   _This step cannot be done by the agent._
@@ -125,17 +126,25 @@ tree (uncommitted).
   **pre-existing at HEAD `6f889923`** (verified via `git show`), so they
   were added to that test's `_ALLOWED` with a comment binding their removal
   to W3B's C1 renames in wave 3a.
-- [ ] **L0.7 — Commit + tag:** commit per package; bring
-  `ruff check` to baseline (P2: ≤111 errors; measured 156 on 2026-12-11);
-  re-run `python docs/superpowers/plans/2026-12-11-single-process-refactor/manifest.py`
-  from repo root and confirm `--check` clean; tag **`refactor-base`**.
-  Record the tag's commit SHA in `.superpowers/sdd/progress.md` — it becomes
-  the BASE for all SDD review packages.
+- [x] **L0.7 — Commit + tag:** ✅ 2026-12-11: 13 commits on `main`
+  (446288d0 analytics → e6e61244 domain → 60093e9b brokers → 753bcb2d
+  market_data → d3565e11 strategy/execution → 99e4b73d replay → b04fe360
+  runtime → e49fd74b gateway → 5d8340d1 interfaces → 96e3b255 trading →
+  26bb02f8 bff → f7a5ba04 docs → abd9c1fe manifest regen). Ruff baseline
+  deliberately reset (P2 above; ratchet OK at 133). Manifest regenerated:
+  2,174 files, `--check` clean (0 conflicts/collisions/unassigned).
+  Tag **`refactor-base` = `abd9c1fe9e74e35ea4bb8961cdcab16a949b6e73`**
+  (recorded in ledger; BASE for all SDD review packages).
+  Known reds carried into the tag, all recorded above: L0.5 cash-gate test
+  (wave 1), 4 tape-parity tests (W3A lane).
 
 ## Preconditions after L0 (master §1, all must hold before wave 0 dispatch)
 
-- [ ] **P0** Stage L0 complete and tagged `refactor-base` (above).
-- [ ] **P1** Clean tree — L0.7's commit series leaves nothing uncommitted.
+- [x] **P0** ✅ Stage L0 complete and tagged `refactor-base` (above).
+- [x] **P1** ✅ Clean tree for tracked files. Remaining untracked are local
+  artifacts deliberately not committed: `.run-logs/`, `node_modules/`,
+  `recent-changes.diff`, `skills/`, `Dependencies/*.csv.backup`,
+  blueprint tarball + visual-check PNG/HTML under `docs/architecture-review/`.
 - [x] **P2** ✅ 2026-12-11: **baseline deliberately reset 111 → 133.**
   Measured: tree was 156; HEAD `6f889923` itself measures **136** (baseline
   111 was already stale at HEAD). Autofix on changed files (21 fixed) →
