@@ -67,7 +67,7 @@ from tradex_domain import (
 )
 from tradex_domain.value_objects import OrderId
 from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider, ParquetHistoryProvider
+from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider
 from tradex_runtime.feed_supervisor import FeedState
 from tradex_runtime.live_fill_bridge import AVG_PRICE_FALLBACK_METRIC
 from tradex_runtime.market_feed import FeedNotReadyError, MarketFeed

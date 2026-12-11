@@ -48,7 +48,7 @@ from tradex_domain import (
     Quantity,
 )
 from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider, ParquetHistoryProvider
+from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider
 from tradex_runtime.feed_supervisor import FeedState
 from tradex_runtime.market_feed import MarketFeed
 from tradex_runtime.startup import boot

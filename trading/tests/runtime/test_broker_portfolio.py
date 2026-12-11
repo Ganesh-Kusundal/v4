@@ -23,8 +23,9 @@ from tradex_domain.execution import Position
 from tradex_domain.instruments import Equity, Future, InstrumentMeta, Option
 from tradex_domain.value_objects import InstrumentId, Money, Price, Quantity
 from tradex_interfaces.routes._compat_v1 import create_compat_app as create_app
-from tradex_market_data.feed.broker_runtime import CAPABILITIES, BrokerRuntime
 from tradex_market_data.directory import InstrumentDirectory
+from tradex_market_data.feed.broker_runtime import CAPABILITIES, BrokerRuntime
+from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.quotes import QuoteService
 from tradex_runtime.broker_portfolio import (
     _UNBENCHABLE,
@@ -32,7 +33,6 @@ from tradex_runtime.broker_portfolio import (
     PORTFOLIO_TTL_SECONDS,
     PortfolioService,
 )
-from tradex_market_data.feed.router import MarketDataRouter
 
 RELIANCE = "NSE:RELIANCE"
 

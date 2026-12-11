@@ -17,12 +17,12 @@ from gateway_support import (
 )
 from tradex_domain import Timeframe
 from tradex_domain.market import HistoricalSeries
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.budget import REQUEST_BUDGET_SECONDS, request_budget
 from tradex_market_data.directory import InstrumentDirectory
 from tradex_market_data.errors import BudgetExhausted, GatewayError
-from tradex_market_data.history import MAX_BARS, HistoryService
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.router import MarketDataRouter
+from tradex_market_data.history import MAX_BARS, HistoryService
 
 
 def _service(

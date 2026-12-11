@@ -12,12 +12,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
-from gateway_support import FakeBroker, gateway_config, make_candle, equity, FakeWindowLoader
+from gateway_support import FakeBroker, FakeWindowLoader, equity, gateway_config, make_candle
+from tradex_interfaces.routes._compat_v1 import create_compat_app
 from tradex_market_data.directory import InstrumentDirectory
 from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.history import HistoryService
-from tradex_interfaces.routes._compat_v1 import create_compat_app
 
 RECORDED_QUOTE = {
     "instrument": "NSE:RELIANCE",

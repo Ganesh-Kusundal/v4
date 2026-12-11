@@ -23,7 +23,7 @@ import pytest
 from tradex_config.schema import FEED_INSTRUMENTS_ENV
 from tradex_domain import Equity
 from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider, ParquetHistoryProvider
+from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider
 
 
 def pytest_configure(config):

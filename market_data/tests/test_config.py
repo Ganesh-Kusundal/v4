@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from gateway_support import FakeClock
 from tradex_market_data.config import GatewayConfig
 
 

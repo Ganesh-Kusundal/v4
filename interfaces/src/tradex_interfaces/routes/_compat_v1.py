@@ -29,7 +29,6 @@ from fastapi import APIRouter, FastAPI, Query, Request, WebSocket, WebSocketDisc
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
-
 from tradex_http import keys_match
 from tradex_market_data.config import FundamentalsConfig, GatewayConfig
 from tradex_market_data.errors import (
@@ -114,13 +113,13 @@ def _query_moment(value: str) -> datetime:
 def wire_compat_state(app: FastAPI) -> None:
     """Populate ``app.state`` services from ``app.state.runtimes``/``config``."""
     from tradex_market_data.directory import InstrumentDirectory
+    from tradex_market_data.expired import ExpiredService
     from tradex_market_data.feed.hub import LiveHub
     from tradex_market_data.feed.router import MarketDataRouter
     from tradex_market_data.feed.snapshots import QuoteSnapshots
     from tradex_market_data.history import HistoryService
-    from tradex_market_data.quotes import ChainService, DepthService, QuoteService
     from tradex_market_data.news import NewsService
-    from tradex_market_data.expired import ExpiredService
+    from tradex_market_data.quotes import ChainService, DepthService, QuoteService
     from tradex_runtime.broker_portfolio import PortfolioService
 
     runtimes: dict[str, Any] = app.state.runtimes or {}

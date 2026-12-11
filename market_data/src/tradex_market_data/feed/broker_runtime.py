@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any
 
-from tradex_domain.instruments import instrument_from_id
-from tradex_domain.instruments import Instrument
+from tradex_domain.instruments import Instrument, instrument_from_id
 from tradex_domain.rate_limiting import registered_limiter
 from tradex_domain.value_objects import InstrumentId
 

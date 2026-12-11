@@ -23,10 +23,9 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.errors import InstrumentNotFoundError
 from tradex_domain.rate_limiting import clear_registered_limiters
 from tradex_domain.value_objects import InstrumentId
+from tradex_interfaces.routes._compat_v1 import create_compat_app as create_app
 from tradex_market_data import budget
 from tradex_market_data import yahoo as yahoo_module
-from tradex_interfaces.routes._compat_v1 import create_compat_app as create_app
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.cache import SingleFlight, TTLCache
 from tradex_market_data.directory import InstrumentDirectory, parse_canonical
 from tradex_market_data.errors import (
@@ -40,12 +39,13 @@ from tradex_market_data.errors import (
     InstrumentNotFound as NotFound,
 )
 from tradex_market_data.expired import ExpiredService
-from tradex_market_data.history import HistoryService
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.hub import LiveHub
-from tradex_market_data.quotes import ChainService, DepthService, QuoteService
-from tradex_market_data.news import MIXED_SOURCES, NewsService
 from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.feed.snapshots import QuoteSnapshots
+from tradex_market_data.history import HistoryService
+from tradex_market_data.news import MIXED_SOURCES, NewsService
+from tradex_market_data.quotes import ChainService, DepthService, QuoteService
 from tradex_market_data.yahoo import YahooBroker, YahooConfig, YahooRuntime
 
 _AAPL = "YH:AAPL"
