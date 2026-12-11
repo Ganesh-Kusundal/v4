@@ -34,6 +34,7 @@ from tradex_execution.projection import execution_projection
 from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     BacktestRequest,
+    BacktestResponse,
     BookResponse,
     ChartAccountResponse,
     HistoryResponse,
@@ -43,12 +44,16 @@ from tradex_interfaces.contracts import (
     ProfileResponse,
     SafetyWireResponse,
     ScannerRunRequest,
+    ScannerRunResponse,
     SeasonalityRequest,
     SeasonalityResponse,
     SeriesComputeRequest,
     SeriesTransformResponse,
     StrategiesResponse,
     SymbolsResponse,
+    WorkspaceDetail,
+    WorkspacePutResponse,
+    WorkspaceSummary,
 )
 from tradex_interfaces.safety import build_safety_report
 
@@ -1004,8 +1009,9 @@ def create_chart_router(
     @router.post(
         "/backtest",
         dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+        response_model=BacktestResponse,
     )
-    async def run_backtest(body: BacktestRequest) -> Any:
+    async def run_backtest(body: BacktestRequest) -> BacktestResponse:
         """Backtest one strategy over a datalake window via BacktestEngine.
 
         Body: {exchange, symbol, interval, from?, to?, strategy, params?,
@@ -1131,8 +1137,8 @@ def create_chart_router(
             }
             for f in result.fills
         ]
-        return {
-            "metrics": {
+        return BacktestResponse(
+            metrics={
                 "total_return": float(result.total_return),
                 "sharpe": float(result.sharpe),
                 "max_drawdown": float(result.max_drawdown),
@@ -1145,15 +1151,16 @@ def create_chart_router(
                 "num_unfilled": result.num_unfilled,
                 "total_fees": float(result.total_fees),
             },
-            "equity_curve": equity_points,
-            "trades": trades,
-        }
+            equity_curve=equity_points,
+            trades=trades,
+        )
 
     @router.post(
         "/scanner/run",
         dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+        response_model=ScannerRunResponse,
     )
-    async def run_scanner(body: ScannerRunRequest) -> Any:
+    async def run_scanner(body: ScannerRunRequest) -> ScannerRunResponse:
         """Run one discovered scanner across its universe via ScannerEngine.
 
         Body: {id, window_days?, as_of?}. The engine is the same one the strategy
@@ -1281,16 +1288,16 @@ def create_chart_router(
             # (W1E T7): a refusal the caller can act on, answered 422
             # instead of escaping as an unhandled 500.
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {
-            "scanner": scanner_id,
-            "window_days": window_days,
+        return ScannerRunResponse(
+            scanner=scanner_id,
+            window_days=window_days,
             # What the scan could actually read.  ``results`` alone cannot say
             # "these 12 names matched" from "12 of 500 names were readable and
             # those 12 matched": one live symbol hides every dead one in a
             # total bar count, so the per-instrument outcome travels with the
             # answer.  Counts are exact; the symbol lists are previews.
-            "coverage": engine.scan_coverage,
-            "results": [
+            coverage=engine.scan_coverage,
+            results=[
                 {
                     "symbol": r.instrument.symbol,
                     "exchange": str(r.instrument.exchange.value),
@@ -1301,7 +1308,7 @@ def create_chart_router(
                 }
                 for r in results
             ],
-        }
+        )
 
     # ------------------------------------------------------------------ helpers
 
@@ -1354,13 +1361,13 @@ def create_chart_router(
     # construction; the handlers below still run it off the event loop
     # (sqlite + JSON (de)serialisation of the blob is blocking work).
 
-    @router.get("/workspace")
-    async def list_workspaces() -> Any:
+    @router.get("/workspace", response_model=list[WorkspaceSummary])
+    async def list_workspaces() -> list[WorkspaceSummary]:
         """Workspace metadata (no blobs): layout ids with revision + updated_at."""
         return await asyncio.to_thread(workspace.list)
 
-    @router.get("/workspace/{layout_id}")
-    async def get_workspace(layout_id: str) -> Any:
+    @router.get("/workspace/{layout_id}", response_model=WorkspaceDetail)
+    async def get_workspace(layout_id: str) -> WorkspaceDetail:
         _validate_layout_id(layout_id)
         stored = await asyncio.to_thread(workspace.get, layout_id)
         if stored is None:
@@ -1370,8 +1377,9 @@ def create_chart_router(
     @router.put(
         "/workspace/{layout_id}",
         dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+        response_model=WorkspacePutResponse,
     )
-    async def put_workspace(layout_id: str, body: WorkspacePutBody) -> Any:
+    async def put_workspace(layout_id: str, body: WorkspacePutBody) -> WorkspacePutResponse:
         _validate_layout_id(layout_id)
 
         def _put_sync() -> tuple[int, bool, str | None]:

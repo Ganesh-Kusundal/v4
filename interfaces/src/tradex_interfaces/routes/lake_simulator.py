@@ -22,6 +22,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tradex_interfaces.auth.deps import require_auth
+from tradex_interfaces.contracts import (
+    LakeCorrelationResponse,
+    LakeSimulatePortfolioResponse,
+    LakeSimulateResponse,
+)
 from tradex_interfaces.routes.lake_query import (
     _cached_lake_call,
     _make_query_service,
@@ -233,7 +238,11 @@ def _simulate_response(result: dict[str, Any]) -> Any:
     return result
 
 
-@router.post("/simulate", dependencies=[Depends(require_auth)])
+@router.post(
+    "/simulate",
+    dependencies=[Depends(require_auth)],
+    response_model=LakeSimulateResponse,
+)
 async def lake_simulate(body: LakeSimulateRequest) -> Any:
     return _simulate_response(await asyncio.to_thread(_run_simulate, body))
 
@@ -279,7 +288,11 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
     }
 
 
-@router.post("/simulate-portfolio", dependencies=[Depends(require_auth)])
+@router.post(
+    "/simulate-portfolio",
+    dependencies=[Depends(require_auth)],
+    response_model=LakeSimulatePortfolioResponse,
+)
 async def lake_simulate_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
     return await asyncio.to_thread(_run_portfolio, body)
 
@@ -475,7 +488,11 @@ def _run_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
     return {**result, "via": "core"}
 
 
-@router.post("/correlation", dependencies=[Depends(require_auth)])
+@router.post(
+    "/correlation",
+    dependencies=[Depends(require_auth)],
+    response_model=LakeCorrelationResponse,
+)
 async def lake_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
     codes_key = tuple(str(c).strip().upper() for c in body.codes if str(c).strip())
     days = max(30, min(730, int(body.days or 180)))

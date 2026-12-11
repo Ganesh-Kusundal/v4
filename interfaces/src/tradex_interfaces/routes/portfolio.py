@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from tradex_execution.projection import execution_projection
 
 from tradex_interfaces._helpers import serialize_position
+from tradex_interfaces.contracts import HoldingRow
 from tradex_interfaces.models import PositionResponse
 from tradex_interfaces.routes.deps import (
     get_session,
@@ -57,8 +58,8 @@ async def get_positions(
     return result
 
 
-@router.get("/holdings", response_model=list)
-async def get_holdings(session: Any = Depends(require_session(400))) -> Any:
+@router.get("/holdings", response_model=list[HoldingRow])
+async def get_holdings(session: Any = Depends(require_session(400))) -> list[HoldingRow]:
     """Get holdings (long-term positions)."""
     # The same live book as ``/positions``. The broker's own holdings read is
     # deliberately NOT the source here: for paper the session's fill path
@@ -68,10 +69,10 @@ async def get_holdings(session: Any = Depends(require_session(400))) -> Any:
     # holding a filled position — the stub this replaces.
     portfolio = get_session_portfolio(session)
     return [
-        {
-            "instrument_id": str(position.instrument.instrument_id),
-            "quantity": float(position.quantity.value),
-        }
+        HoldingRow(
+            instrument_id=str(position.instrument.instrument_id),
+            quantity=float(position.quantity.value),
+        )
         for position in portfolio.positions
         if float(position.quantity.value) != 0.0
     ]

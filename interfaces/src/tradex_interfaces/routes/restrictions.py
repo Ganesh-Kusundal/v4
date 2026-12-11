@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends
 from tradex_market_data.corporate_actions import CorporateActionStore
 
 from tradex_interfaces.auth.deps import require_auth
+from tradex_interfaces.contracts import RestrictionsResponse
 from tradex_interfaces.routes.deps import require_session
 
 router = APIRouter(prefix="/api/intraday", tags=["intraday"])
@@ -73,12 +74,13 @@ def _t2t_state(series: str | None, instrument: Any) -> str:
 @router.get(
     "/restrictions/{exchange}:{symbol}",
     dependencies=[Depends(require_auth)],
+    response_model=RestrictionsResponse,
 )
 async def get_restrictions(
     exchange: str,
     symbol: str,
     session: Any = Depends(require_session(404)),
-) -> dict[str, Any]:
+) -> RestrictionsResponse:
     """Restriction facts for one instrument, or 404 when unknown."""
     from fastapi import HTTPException
 
@@ -100,15 +102,15 @@ async def get_restrictions(
             if action.ex_date:
                 ex_dates.add(str(action.ex_date))
 
-    return {
-        "symbol": wanted,
-        "exchange": exchange.strip().upper(),
-        "series": series,
-        "isT2T": _t2t_state(series, instrument),
-        "freeFloatPct": _as_float(_meta_value(instrument, "free_float_pct", "freeFloatPct")),
-        "circuitBandPct": _as_float(_meta_value(instrument, "circuit_band_pct", "circuitBandPct")),
-        "exDates": sorted(ex_dates),
-        "tickSize": _as_float(_meta_value(instrument, "tick_size", "tickSize")),
-        "lotSize": _as_float(_meta_value(instrument, "lot_size", "lotSize")),
-        "source": "core_directory+corporate_action_store",
-    }
+    return RestrictionsResponse(
+        symbol=wanted,
+        exchange=exchange.strip().upper(),
+        series=series,
+        isT2T=_t2t_state(series, instrument),
+        freeFloatPct=_as_float(_meta_value(instrument, "free_float_pct", "freeFloatPct")),
+        circuitBandPct=_as_float(_meta_value(instrument, "circuit_band_pct", "circuitBandPct")),
+        exDates=sorted(ex_dates),
+        tickSize=_as_float(_meta_value(instrument, "tick_size", "tickSize")),
+        lotSize=_as_float(_meta_value(instrument, "lot_size", "lotSize")),
+        source="core_directory+corporate_action_store",
+    )

@@ -108,12 +108,6 @@ class OrderUpdateRequest(_Strict):
     trailing_jump: _MoneyOpt = None
 
 
-class OrderMutationResponse(VersionedResponse):
-    order_id: str
-    status: str
-    message: str = ""
-
-
 class BacktestRequest(_Strict):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -362,7 +356,9 @@ class WorkspacePutResponse(VersionedResponse):
 
     layout_id: str
     revision: int
-    updated_at: str
+    #: ``None`` only if the row vanished between the put and its re-read; the
+    #: route has always been able to answer that, so the model admits it.
+    updated_at: str | None = None
 
 
 class HoldingRow(BaseModel):
@@ -378,6 +374,220 @@ class ExtensionsResponse(VersionedResponse):
     capabilities: dict[str, Any]
 
 
+class RestrictionsResponse(VersionedResponse):
+    """``GET /api/intraday/restrictions/{exchange}:{symbol}`` — restriction
+    facts for one instrument. Unknown fields are ``null``, never invented:
+    the BFF gate treats circuit/trade-to-trade unknowns as fail-closed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    exchange: str
+    series: str | None = None
+    isT2T: str
+    freeFloatPct: float | None = None
+    circuitBandPct: float | None = None
+    exDates: list[str] = Field(default_factory=list)
+    tickSize: float | None = None
+    lotSize: float | None = None
+    source: str
+
+
+# ---------------------------------------------------------------------------
+# Lake data-plane response envelopes (/api/lake/*)
+#
+# The envelope is the contract; the per-endpoint payload (``rows``, ``bars``,
+# ``metrics`` ...) is shaped by the SQL/services behind ``lake_query`` and
+# carried as ``Any``/``list[dict[str, Any]]``. ``extra="allow"`` because the
+# simulator spreads a large result dict over its envelope. Failure payloads
+# (``{"ok": false, ...}``) never validate through these models — the routes
+# answer them with a ``JSONResponse`` carrying the failure status — so every
+# field declared here is present on every success payload, which keeps the
+# golden-parity bodies byte-identical.
+# ---------------------------------------------------------------------------
+
+
+class _LakeEnvelope(BaseModel):
+    # ``error``/``detail`` are deliberately NOT declared: they appear only on
+    # failure payloads, which the routes answer with a JSONResponse that
+    # bypasses this model — declaring them would serialize ``null`` onto
+    # every success body and break the golden-parity payloads.
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool | None = None
+    source: str | None = None
+
+
+class LakeQueryResponse(_LakeEnvelope):
+    """``POST /api/lake/query`` success envelope."""
+
+    ok: bool
+    source: str
+    columns: list[str]
+    rows: Any
+    row_count: int
+    truncated: bool
+    point_in_time_safe: bool
+
+
+class LakeBreadthResponse(_LakeEnvelope):
+    """``POST /api/lake/breadth`` success envelope."""
+
+    ok: bool
+    source: str
+    dma: int
+    universe_count: int
+    data_max_date: Any
+    latest_breadth_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+    rows: list[dict[str, Any]]
+
+
+class LakeMomentumResponse(_LakeEnvelope):
+    """``POST /api/lake/momentum`` success envelope."""
+
+    ok: bool
+    source: str
+    direction: str
+    lookback_days: int
+    universe_count: int
+    evaluated_symbols: int
+    stale_symbols_count: int
+    min_symbol_last_date: str | None
+    data_max_date: str | None
+    expected_last_closed_date: str | None
+    has_gap: bool
+    rows: list[dict[str, Any]]
+
+
+class LakeIntradayScreenerResponse(_LakeEnvelope):
+    """``POST /api/lake/intraday-screener`` success envelope."""
+
+    ok: bool
+    source: str
+    universe_count: int
+    evaluated_symbols: int
+    advances: int
+    declines: int
+    above_sma20_count: int
+    pct_above_sma20: float
+    lagging_symbols_count: int
+    data_max_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+    rows: list[dict[str, Any]]
+
+
+class LakeRunIntradayScreenerResponse(_LakeEnvelope):
+    """``POST /api/lake/intraday-screener/run`` success envelope."""
+
+    ok: bool
+    source: str
+    as_of_date: str | None
+    scan_time: str
+    direction: str
+    universe_count: int
+    data_max_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+    coverage: dict[str, Any]
+    rows: list[dict[str, Any]]
+
+
+class LakeBacktestIntradayScreenerResponse(_LakeEnvelope):
+    """``POST /api/lake/intraday-screener/backtest`` success envelope."""
+
+    ok: bool
+    source: str
+    universe_count: int
+    period: dict[str, Any]
+    rules: dict[str, Any]
+    metrics: dict[str, Any]
+    best_trade: dict[str, Any] | None
+    worst_trade: dict[str, Any] | None
+    equity_curve: list[dict[str, Any]]
+    sample_trades: list[dict[str, Any]]
+    data_max_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+
+
+class LakeCandlesResponse(_LakeEnvelope):
+    """``POST /api/lake/candles`` success envelope."""
+
+    ok: bool
+    source: str
+    symbol: str
+    interval: str
+    bars: list[dict[str, Any]]
+
+
+class LakeGapSyncResponse(_LakeEnvelope):
+    """``POST /api/lake/gap-sync`` — two success shapes share one route: the
+    synchronous converge report (dry-run/wait) and the job-start receipt.
+    Both shapes' fields are optional here and the route answers with
+    ``response_model_exclude_none=True``, so absent fields stay absent."""
+
+    started: bool | None = None
+    already_running: bool | None = None
+    gap_sync_status: dict[str, Any] | None = None
+    dry_run: bool | None = None
+    broker: str | None = None
+    existing_symbols_checked: int | None = None
+    gapped_symbols_count: int | None = None
+    gapped_symbols_sample: list[str] | None = None
+    window_start: str | None = None
+    window_end: str | None = None
+    resolved_symbols: int | None = None
+    renamed_count: int | None = None
+    quarantined_count: int | None = None
+    requested: int | None = None
+    fetched: int | None = None
+    written: int | None = None
+    converged: bool | None = None
+    skipped_count: int | None = None
+    failed_count: int | None = None
+    elapsed_s: float | None = None
+    synced_symbols: int | None = None
+
+
+class LakeGapSyncStatusResponse(BaseModel):
+    """``GET /api/lake/gap-sync/status`` — the in-process job snapshot."""
+
+    gap_sync_status: dict[str, Any]
+
+
+class LakeSimulateResponse(_LakeEnvelope):
+    """``POST /api/lake/simulate`` success envelope; ``simulate()`` spreads
+    its metric/trade payload over these keys (``extra="allow"``)."""
+
+    params: dict[str, Any]
+    source: str
+    via: str
+
+
+class LakeSimulatePortfolioResponse(_LakeEnvelope):
+    """``POST /api/lake/simulate-portfolio`` success envelope."""
+
+    codes: list[str]
+    days: int
+    fast_ma: int
+    slow_ma: int
+    source_by_symbol: dict[str, Any]
+    via: str
+
+
+class LakeCorrelationResponse(_LakeEnvelope):
+    """``POST /api/lake/correlation`` success envelope."""
+
+    correlation: dict[str, Any]
+    regime: Any
+    errors: dict[str, Any]
+    coverage: dict[str, Any]
+    via: str
+
+
 # ---------------------------------------------------------------------------
 # Market data request/response DTOs
 #
@@ -385,13 +595,6 @@ class ExtensionsResponse(VersionedResponse):
 # /option-chain, and /future-chain endpoints. They follow the same pattern
 # as the rest of this module: strict validation with ``extra="forbid"``.
 # ---------------------------------------------------------------------------
-
-
-class QuoteRequest(_Strict):
-    """GET /quotes/{exchange}:{symbol} — path parameters only."""
-
-    exchange: str
-    symbol: str
 
 
 class QuoteResponse(VersionedResponse):
@@ -409,12 +612,6 @@ class QuoteResponse(VersionedResponse):
     timestamp: str | None = None
 
 
-class SearchRequest(_Strict):
-    """GET /search?q=..."""
-
-    q: str
-
-
 class SearchResultItem(BaseModel):
     """Single search result row."""
 
@@ -427,14 +624,6 @@ class SearchResultItem(BaseModel):
 
 
 SearchResponse = list[SearchResultItem]
-
-
-class HistoryRequest(_Strict):
-    """GET /history/{instrument_id}?timeframe=&limit="""
-
-    instrument_id: str
-    timeframe: str = "1d"
-    limit: int = 100
 
 
 class HistoryBar(BaseModel):
@@ -450,14 +639,6 @@ class HistoryBar(BaseModel):
     volume: float
 
 
-class OptionChainRequest(_Strict):
-    """GET /option-chain/{underlying}?expiry=&live="""
-
-    underlying: str
-    expiry: str | None = None
-    live: bool = False
-
-
 class OptionChainResponse(VersionedResponse):
     """Option chain envelope — payload shape varies by broker/exchange."""
 
@@ -469,12 +650,6 @@ class OptionChainResponse(VersionedResponse):
     expiries: list[dict[str, Any]] | None = None
     strikes: list[dict[str, Any]] | None = None
     enriched: bool = False
-
-
-class FutureChainRequest(_Strict):
-    """GET /future-chain/{underlying}"""
-
-    underlying: str
 
 
 class FutureContract(BaseModel):
@@ -597,28 +772,22 @@ __all__ = [
     "BracketOrderRequestDto",
     "ChartAccountResponse",
     "ExtensionsResponse",
-    "FutureChainRequest",
     "FutureChainResponse",
     "FutureContract",
     "HistoryBar",
-    "HistoryRequest",
     "HistoryResponse",
     "HoldingRow",
     "IndicatorCatalogueResponse",
     "IndicatorComputeRequest",
     "IndicatorComputeResponse",
-    "OptionChainRequest",
     "OptionChainResponse",
-    "OrderMutationResponse",
     "OrderUpdateRequest",
     "PlaceOrderRequest",
     "ProfileResponse",
-    "QuoteRequest",
     "QuoteResponse",
     "SafetyWireResponse",
     "ScannerRunRequest",
     "ScannerRunResponse",
-    "SearchRequest",
     "SearchResponse",
     "SearchResultItem",
     "SeasonalityRequest",
@@ -639,4 +808,17 @@ __all__ = [
     "WorkspaceDetail",
     "WorkspacePutResponse",
     "WorkspaceSummary",
+    "LakeBacktestIntradayScreenerResponse",
+    "LakeBreadthResponse",
+    "LakeCandlesResponse",
+    "LakeCorrelationResponse",
+    "LakeGapSyncResponse",
+    "LakeGapSyncStatusResponse",
+    "LakeIntradayScreenerResponse",
+    "LakeMomentumResponse",
+    "LakeQueryResponse",
+    "LakeRunIntradayScreenerResponse",
+    "LakeSimulatePortfolioResponse",
+    "LakeSimulateResponse",
+    "RestrictionsResponse",
 ]
