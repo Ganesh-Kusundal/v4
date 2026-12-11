@@ -170,6 +170,8 @@ class TradingDayMachine:
     def _refusal(self, src: DayState, to: DayState, session_date: date | None) -> str | None:
         if (src, to) not in LEGAL_EDGES:
             return f"illegal transition {src}->{to}"
+        if session_date is not None and to is not S.PRE_OPEN:
+            return "session_date applies only to the next-day PRE_OPEN advance"
         if to is S.PRE_OPEN and (session_date is None or session_date <= self._day.session_date):
             return "next day needs a later session_date"
         for check in self._pre.get(to, ()):

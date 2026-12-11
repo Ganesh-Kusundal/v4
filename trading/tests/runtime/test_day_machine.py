@@ -96,6 +96,27 @@ def test_next_day_needs_a_later_session_date() -> None:
     assert m.day.session_date == D2
 
 
+def test_session_date_on_non_pre_open_advance_is_refused_not_ignored() -> None:
+    m, j = _machine()
+    with pytest.raises(DayTransitionBlockedError) as ei:
+        m.advance(S.OPEN, session_date=D2)
+    assert "session_date" in ei.value.event.reason
+    assert m.state is S.PRE_OPEN
+    assert m.day.session_date == D1
+    assert [type(e) for e in j.events] == [DayTransitionBlocked]
+
+
+def test_failing_journal_append_holds_the_state() -> None:
+    class _ExplodingJournal(_Journal):
+        def append(self, event):
+            raise RuntimeError("journal disk full")
+
+    m = TradingDayMachine(D1, _Clock(), _ExplodingJournal())
+    with pytest.raises(RuntimeError, match="journal disk full"):
+        m.advance(S.OPEN)
+    assert m.state is S.PRE_OPEN
+
+
 @pytest.mark.parametrize("state", list(S))
 def test_exits_and_cancels_legal_in_every_state(state) -> None:
     assert order_allowed(state, risk_increasing=False)
