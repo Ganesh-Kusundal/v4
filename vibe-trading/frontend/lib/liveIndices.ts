@@ -43,14 +43,9 @@ export function overlayLiveIndex<T extends LiveIndexItem>(
   quote: LiveIndexQuote | undefined,
 ): T {
   if (!quote) return item;
-  const change =
-    quote.changePct ??
-    (quote.prevClose !== undefined && quote.prevClose > 0
-      ? ((quote.ltp - quote.prevClose) / quote.prevClose) * 100
-      : item.prev_close > 0
-        ? ((quote.ltp - item.prev_close) / item.prev_close) * 100
-        : item.change_1d_pct);
-  return { ...item, last: quote.ltp, change_1d_pct: change };
+  // Server values only: the quote's own change % when the stream sent one,
+  // otherwise the REST overview value. Never derived from ltp/prevClose.
+  return { ...item, last: quote.ltp, change_1d_pct: quote.changePct ?? item.change_1d_pct };
 }
 
 /** REST overview polling cadence while the live socket is not `live`. */

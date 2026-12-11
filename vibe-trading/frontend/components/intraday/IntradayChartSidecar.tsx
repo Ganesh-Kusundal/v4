@@ -3,29 +3,21 @@ import { CandlestickChart as CandlestickIcon, Database, RefreshCw, Wifi, X } fro
 import { CandlestickChart } from "@/components/charts/CandlestickChart";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useSmartPolling } from "@/hooks/useSmartPolling";
-import type { PriceBar } from "@/lib/api";
+import { api, type PriceBar } from "@/lib/api";
 import { formatInr } from "@/lib/intradayEdge";
+import { getStreamClient } from "@/lib/stream";
+import { barKey, reduceBars, type BarsState } from "@/lib/reducers";
 import { cn } from "@/lib/utils";
 
 type ChartInterval = "5m" | "15m" | "1d";
 type IntradayRange = "1D" | "3D" | "5D" | "1M";
 type DailyRange = "1M" | "3M" | "6M" | "1Y";
 
-interface CandlesResponse {
-  symbol: string;
-  range: string;
-  interval: string;
-  source: string;
-  bars: PriceBar[];
-}
-
 interface IntradayChartSidecarProps {
   symbol: string | null;
   onClose: () => void;
   liveEnabled?: boolean;
 }
-
-const IST_OFFSET_MS = 5.5 * 3600 * 1000;
 
 function normalizeCleanSymbol(raw: string): string {
   return raw
@@ -35,23 +27,16 @@ function normalizeCleanSymbol(raw: string): string {
     .replace(/\.(NS|BO)$/i, "");
 }
 
-function getIstBucketTime(tsRaw: number | undefined, interval: ChartInterval): string | null {
-  if (interval === "1d") return null;
-  const bucketMins = interval === "15m" ? 15 : 5;
-  const rawMs = tsRaw && Number.isFinite(tsRaw) ? (tsRaw < 10_000_000_000 ? tsRaw * 1000 : tsRaw) : Date.now();
-  const ist = new Date(rawMs + IST_OFFSET_MS);
-  const day = ist.getUTCDay();
-  if (day === 0 || day === 6) return null;
-  const hh = ist.getUTCHours();
-  const mm = ist.getUTCMinutes();
-  const mins = hh * 60 + mm;
-  if (mins < 9 * 60 + 15 || mins > 15 * 60 + 30) return null;
-
-  const flooredMm = Math.floor(mm / bucketMins) * bucketMins;
-  const y = ist.getUTCFullYear();
-  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(ist.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d} ${String(hh).padStart(2, "0")}:${String(flooredMm).padStart(2, "0")}`;
+function toPriceBar(row: Record<string, unknown>): PriceBar {
+  const timeRaw = row.time ?? row.timestamp ?? row.date;
+  return {
+    time: typeof timeRaw === "string" ? timeRaw : String(timeRaw ?? ""),
+    open: Number(row.open),
+    high: Number(row.high),
+    low: Number(row.low),
+    close: Number(row.close),
+    volume: Number(row.volume ?? 0),
+  };
 }
 
 function sourceLabel(source: string): { label: string; tone: string } {
@@ -91,16 +76,11 @@ export function IntradayChartSidecar({
     if (!opts.background) setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({
-        symbol: cleanSymbol,
-        interval,
-        range: activeRange,
-      });
-      const res = await fetch(`/api/market/candles?${qs.toString()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const payload = (await res.json()) as CandlesResponse;
+      void activeRange;
+      const payload = await api.getChartHistory(`NSE:${cleanSymbol}`, { interval });
       if (reqId !== reqIdRef.current) return;
-      setBars(Array.isArray(payload.bars) ? payload.bars : []);
+      const rows = (Array.isArray(payload.bars) ? payload.bars : []) as Array<Record<string, unknown>>;
+      setBars(rows.map(toPriceBar));
       setSource(payload.source || "unavailable");
       setLastFetchedAt(
         new Date().toLocaleTimeString("en-IN", {
@@ -157,39 +137,40 @@ export function IntradayChartSidecar({
 
   const liveQuote = cleanSymbol ? liveQuotes[`NSE:${cleanSymbol}`] : undefined;
 
-  // Merge live tick updates onto the forming 5m / 15m candle
+  // Forming candle from stream bar events (server-sent, verbatim).
+  const [streamBars, setStreamBars] = useState<BarsState>({});
+  useEffect(() => {
+    if (!cleanSymbol || !liveEnabled || interval === "1d") return;
+    const client = getStreamClient();
+    const instrument = `NSE:${cleanSymbol}`;
+    const off = client.on((envelope) => {
+      setStreamBars((prev) => reduceBars(prev, envelope));
+    });
+    client.subscribeBars([{ instrument, interval }]);
+    return () => {
+      off();
+    };
+  }, [cleanSymbol, interval, liveEnabled]);
+
   const mergedBars = useMemo<PriceBar[]>(() => {
-    if (!cleanSymbol || !liveQuote || liveQuote.ltp <= 0 || interval === "1d") {
-      return bars;
-    }
-    const bucket = getIstBucketTime(liveQuote.ts, interval);
-    if (!bucket) return bars;
-
-    const ltp = liveQuote.ltp;
-    if (bars.length === 0) {
-      return [{ time: bucket, open: ltp, high: ltp, low: ltp, close: ltp, volume: 0 }];
-    }
-
+    if (!cleanSymbol || interval === "1d") return bars;
+    const forming = streamBars[barKey(`NSE:${cleanSymbol}`, interval)];
+    if (!forming) return bars;
+    const formingBar: PriceBar = {
+      time: String(forming.time),
+      open: forming.open,
+      high: forming.high,
+      low: forming.low,
+      close: forming.close,
+      volume: forming.volume,
+    };
+    if (bars.length === 0) return [formingBar];
     const last = bars[bars.length - 1];
-    if (last.time === bucket) {
-      const nextLast: PriceBar = {
-        ...last,
-        high: Math.max(last.high, ltp),
-        low: Math.min(last.low, ltp),
-        close: ltp,
-      };
-      return [...bars.slice(0, -1), nextLast];
+    if (String(last.time) === formingBar.time) {
+      return [...bars.slice(0, -1), formingBar];
     }
-
-    if (bucket > last.time) {
-      return [
-        ...bars,
-        { time: bucket, open: ltp, high: ltp, low: ltp, close: ltp, volume: 0 },
-      ];
-    }
-
-    return bars;
-  }, [bars, cleanSymbol, interval, liveQuote]);
+    return [...bars, formingBar];
+  }, [bars, cleanSymbol, interval, streamBars]);
 
   if (!cleanSymbol) return null;
 

@@ -294,11 +294,11 @@ function compareRuns(left: RunListItem, right: RunListItem, mode: SortMode): num
   return dateMs(right.created_at) - dateMs(left.created_at);
 }
 
-function metric(value: number | undefined): number {
+function metric(value: number | null | undefined): number {
   return Number.isFinite(value) ? Number(value) : Number.NEGATIVE_INFINITY;
 }
 
-function formatOptionalMetric(key: string, value: number | undefined): string {
+function formatOptionalMetric(key: string, value: number | null | undefined): string {
   return Number.isFinite(value) ? formatMetricVal(key, value as number) : "-";
 }
 

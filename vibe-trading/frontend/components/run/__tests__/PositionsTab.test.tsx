@@ -202,7 +202,7 @@ describe("PositionsTab", () => {
     expect(names).not.toContain("Cash");
   });
 
-  it("keeps a gross-basis cash slice for a short-only book", () => {
+  it("does not fabricate a cash slice for a short-only book", () => {
     const shortOnlyRows = [
       { timestamp: "2024-06-01", "000858.SZ": "-0.4" },
       { timestamp: "2024-06-03", "000858.SZ": "-0.4" },
@@ -211,10 +211,10 @@ describe("PositionsTab", () => {
 
     const names = pieSliceNames();
     expect(names).toContain("000858.SZ Short");
-    expect(names).toContain("Cash");
+    expect(names).not.toContain("Cash");
   });
 
-  it("ranks persistent shorts into the evolution top set and splits the remainder", () => {
+  it("ranks by latest-date weight into the evolution top set without remainder aggregation", () => {
     const weights: Record<string, string> = { "000001.SZ": "-0.4" };
     for (let i = 0; i < 10; i += 1) weights[`L${i}.US`] = "0.02";
     weights["000002.SZ"] = "-0.01";
@@ -226,8 +226,8 @@ describe("PositionsTab", () => {
 
     const names = evolutionSeriesNames();
     expect(names).toContain("000001.SZ");
-    expect(names).toContain("Other (long)");
-    expect(names).toContain("Other (short)");
+    expect(names).not.toContain("Other (long)");
+    expect(names).not.toContain("Other (short)");
     expect(names).not.toContain("Other");
 
     const axes = valueYAxes();

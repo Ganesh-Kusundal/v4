@@ -13,6 +13,8 @@
 // API contract — POST /options/payoff
 // ---------------------------------------------------------------------------
 
+import { pctToFraction, fractionToPct } from "./pct.ts";
+
 export type OptionType = "call" | "put";
 
 /** One option leg. `qty` is a signed integer: positive = long, negative = short. */
@@ -401,14 +403,6 @@ export function volatilitySurfaceIssue(request: VolatilitySurfaceRequest): Volat
   return null;
 }
 
-export function pctToFraction(pct: number): number {
-  return pct / 100;
-}
-
-export function fractionToPct(fraction: number): number {
-  return fraction * 100;
-}
-
 /** Matches the options payoff API leg limit. */
 export const MAX_OPTION_LEGS = 20;
 
@@ -470,34 +464,11 @@ export interface StrategyPreset {
   buildLegs: (spot: number) => OptionLeg[];
 }
 
-/** Strike grid step by price level — keeps preset strikes on listed-like increments. */
-export function niceStrikeStep(price: number): number {
-  if (price >= 200) return 5;
-  if (price >= 50) return 2.5;
-  if (price >= 20) return 1;
-  if (price >= 5) return 0.5;
-  return 0.25;
-}
-
-/** Round a raw price to a "nice" listed-style strike. Returns 0 for non-positive input. */
-export function roundToNiceStrike(price: number): number {
-  if (!Number.isFinite(price) || price <= 0) return 0;
-  const step = niceStrikeStep(price);
-  const rounded = Math.max(step, Math.round(price / step) * step);
-  return Number(rounded.toFixed(4));
-}
-
 function k(spot: number, offset: -2 | -1 | 0 | 1 | 2): number {
-  // One grid for the whole strategy keeps distinct strikes and equal wings,
-  // including across niceStrikeStep boundaries. Sub-dollar spots need a finer
-  // grid so both lower wings remain positive without shifting the body up.
-  const listedStep = niceStrikeStep(spot);
-  const step = spot < 3 * listedStep
-    ? 10 ** Math.floor(Math.log10(spot)) / 10
-    : listedStep;
-  const centerTicks = Math.round(spot / step);
-  const wingTicks = Math.max(1, Math.round(spot * 0.05 / step));
-  return Number(((centerTicks + offset * wingTicks) * step).toPrecision(12));
+  // Preset strike levels are user-input construction (multiples of the
+  // entered spot), not a market value: centre = entered spot, wings at
+  // +/-5% steps. No rounding to a listed grid.
+  return Number((spot * (1 + offset * 0.05)).toPrecision(12));
 }
 
 /**
@@ -634,14 +605,6 @@ export function downsampleIndices(total: number, maxPoints: number): number[] {
   }
   indices[indices.length - 1] = total - 1;
   return indices;
-}
-
-/** Bid/ask spread width as a percent of mid. Null when uncomputable. */
-export function bidAskSpreadPct(bid: number | null, ask: number | null): number | null {
-  if (bid === null || ask === null || !Number.isFinite(bid) || !Number.isFinite(ask)) return null;
-  const mid = (bid + ask) / 2;
-  if (mid <= 0) return null;
-  return ((ask - bid) / mid) * 100;
 }
 
 /** Index of the row whose strike is nearest to the reference spot (-1 when empty). */

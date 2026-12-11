@@ -943,9 +943,6 @@ function TradesTab({ run }: { run: RunData }) {
   ));
   const buys = filtered.filter((tr) => normalizeSide(tr.side) === "BUY").length;
   const sells = filtered.filter((tr) => normalizeSide(tr.side) === "SELL").length;
-  const totalPnl = hasPnl
-    ? filtered.reduce((sum, tr) => sum + (parseTradeNumber(tr.pnl) ?? 0), 0)
-    : null;
   const visible = filtered.slice(0, visibleCount);
   const remaining = filtered.length - visible.length;
 
@@ -960,14 +957,6 @@ function TradesTab({ run }: { run: RunData }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">{i18n.t("runDetail.tradesCount", { count: filtered.length })}</span>
         <span>{i18n.t("runDetail.sideSummary", { buy: buys, sell: sells })}</span>
-        {totalPnl != null && (
-          <span className="inline-flex items-center gap-1">
-            {i18n.t("runDetail.totalPnl")}
-            <span className={cn("font-mono font-medium tabular-nums", signedNumberClass(totalPnl))}>
-              {formatSigned(totalPnl)}
-            </span>
-          </span>
-        )}
         <div className="ms-auto flex flex-wrap items-center gap-1.5">
           <div className="flex gap-1" role="group">
             {sideChips.map((chip) => (

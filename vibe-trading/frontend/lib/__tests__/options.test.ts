@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  bidAskSpreadPct,
   buildPayoffRequest,
   buildVolatilitySurfaceRequest,
   DEFAULT_SURFACE_EXPIRY_DAYS,
@@ -12,14 +11,10 @@ import {
   DEFAULT_PARAMS,
   downsampleIndices,
   expirationLabel,
-  fractionToPct,
   getPreset,
   ivLabel,
   nearestStrikeIndex,
-  niceStrikeStep,
-  pctToFraction,
   parsePositiveGrid,
-  roundToNiceStrike,
   volatilitySurfaceIssue,
   STRATEGY_PRESETS,
   type OptionLeg,
@@ -128,31 +123,6 @@ describe("strategy preset catalog", () => {
   });
 });
 
-describe("roundToNiceStrike", () => {
-  it("rounds to the price-level step grid", () => {
-    expect(roundToNiceStrike(100)).toBe(100);
-    expect(roundToNiceStrike(227.35)).toBe(225);
-    expect(roundToNiceStrike(52)).toBe(52.5);
-    expect(roundToNiceStrike(21.4)).toBe(21);
-    expect(roundToNiceStrike(3.1)).toBe(3);
-  });
-
-  it("never returns a non-positive strike", () => {
-    expect(roundToNiceStrike(0.4)).toBeGreaterThan(0);
-    expect(roundToNiceStrike(0)).toBe(0);
-    expect(roundToNiceStrike(-5)).toBe(0);
-    expect(roundToNiceStrike(NaN)).toBe(0);
-  });
-
-  it("uses coarser steps for higher prices", () => {
-    expect(niceStrikeStep(250)).toBe(5);
-    expect(niceStrikeStep(75)).toBe(2.5);
-    expect(niceStrikeStep(30)).toBe(1);
-    expect(niceStrikeStep(10)).toBe(0.5);
-    expect(niceStrikeStep(2)).toBe(0.25);
-  });
-});
-
 describe("buildPayoffRequest", () => {
   const validLegs: OptionLeg[] = [{ option_type: "call", strike: 100, qty: 1 }];
 
@@ -193,14 +163,6 @@ describe("buildPayoffRequest", () => {
   });
 });
 
-describe("percent conversion helpers", () => {
-  it("round-trips percents and fractions", () => {
-    expect(pctToFraction(30)).toBeCloseTo(0.3);
-    expect(pctToFraction(0.1)).toBeCloseTo(0.001);
-    expect(fractionToPct(0.05)).toBeCloseTo(5);
-  });
-});
-
 describe("downsampleIndices", () => {
   it("returns the identity when the grid is already small enough", () => {
     expect(downsampleIndices(10, 61)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -219,20 +181,6 @@ describe("downsampleIndices", () => {
   it("handles degenerate inputs", () => {
     expect(downsampleIndices(0, 61)).toEqual([]);
     expect(downsampleIndices(5, 1)).toEqual([0, 1, 2, 3, 4]);
-  });
-});
-
-describe("bidAskSpreadPct", () => {
-  it("computes spread percent of mid", () => {
-    expect(bidAskSpreadPct(1, 2)).toBeCloseTo(66.6667, 3);
-    expect(bidAskSpreadPct(99, 101)).toBeCloseTo(2, 5);
-  });
-
-  it("returns null for missing or non-positive mid", () => {
-    expect(bidAskSpreadPct(null, 2)).toBeNull();
-    expect(bidAskSpreadPct(1, null)).toBeNull();
-    expect(bidAskSpreadPct(-1, 1)).toBeNull();
-    expect(bidAskSpreadPct(NaN, 1)).toBeNull();
   });
 });
 

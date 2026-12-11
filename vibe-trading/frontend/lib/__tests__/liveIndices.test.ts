@@ -30,9 +30,10 @@ describe("overlayLiveIndex", () => {
     expect(out.change_1d_pct).toBe(2.5);
   });
 
-  it("computes change from prev_close when the quote lacks it", () => {
+  it("keeps the REST change when the quote lacks changePct (never derived)", () => {
     const out = overlayLiveIndex(item, { ltp: 102 });
-    expect(out.change_1d_pct).toBeCloseTo(2);
+    expect(out.change_1d_pct).toBe(0);
+    expect(out.last).toBe(102);
   });
 
   it("passes the item through untouched without a quote", () => {

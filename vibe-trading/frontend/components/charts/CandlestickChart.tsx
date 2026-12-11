@@ -3,7 +3,6 @@ import i18n from "@/i18n";
 import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
 import type { PriceBar, TradeMarker, IndicatorPoint } from "@/lib/api";
-import { calcMA, calcBOLL, calcMACD, calcRSI, calcKDJ, calcEMA } from "@/lib/indicators";
 import { getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
 import { echarts, CHART_GROUP, connectCharts } from "@/lib/echarts";
@@ -63,20 +62,6 @@ export function CandlestickChart({ data, markers, indicators, height = 500, hide
     return { dates, closes, highs, lows, opens, candle };
   }, [data]);
 
-  // Memoize indicator calculations — only recompute when data changes (not on overlay toggle)
-  const indicatorCache = useMemo(() => ({
-    ma5: calcMA(baseData.closes, 5),
-    ma10: calcMA(baseData.closes, 10),
-    ma20: calcMA(baseData.closes, 20),
-    ma60: calcMA(baseData.closes, 60),
-    ema12: calcEMA(baseData.closes, 12),
-    ema26: calcEMA(baseData.closes, 26),
-    boll: calcBOLL(baseData.closes, 20, 2),
-    macd: calcMACD(baseData.closes),
-    rsi: calcRSI(baseData.closes),
-    kdj: calcKDJ(baseData.highs, baseData.lows, baseData.closes),
-  }), [baseData]);
-
   // Memoize backend indicator series with Map lookup (O(1) instead of O(n) find)
   const extraIndicators = useMemo(() => {
     if (!indicators) return [];
@@ -125,13 +110,19 @@ export function CandlestickChart({ data, markers, indicators, height = 500, hide
     const legendNames: string[] = ["K"];
     let colorIdx = 0;
 
+    const serverValues = (name: string) => {
+      const points = indicators?.[name] ?? indicators?.[name.toUpperCase()];
+      if (!points) return null;
+      const lookup = new Map(points.map((pt) => [pt.time, pt.value]));
+      return baseData.dates.map((d) => lookup.get(d) ?? null);
+    };
     const overlayMap: Record<string, { name: string; data: (number | null)[] }> = {
-      ma5: { name: "MA5", data: indicatorCache.ma5 },
-      ma10: { name: "MA10", data: indicatorCache.ma10 },
-      ma20: { name: "MA20", data: indicatorCache.ma20 },
-      ma60: { name: "MA60", data: indicatorCache.ma60 },
-      ema12: { name: "EMA12", data: indicatorCache.ema12 },
-      ema26: { name: "EMA26", data: indicatorCache.ema26 },
+      ma5: { name: "MA5", data: serverValues("ma5") ?? [] },
+      ma10: { name: "MA10", data: serverValues("ma10") ?? [] },
+      ma20: { name: "MA20", data: serverValues("ma20") ?? [] },
+      ma60: { name: "MA60", data: serverValues("ma60") ?? [] },
+      ema12: { name: "EMA12", data: serverValues("ema12") ?? [] },
+      ema26: { name: "EMA26", data: serverValues("ema26") ?? [] },
     };
 
     for (const [key, { name, data: lineData }] of Object.entries(overlayMap)) {
@@ -143,13 +134,17 @@ export function CandlestickChart({ data, markers, indicators, height = 500, hide
     }
 
     if (overlays.has("boll")) {
-      const boll = indicatorCache.boll;
-      overlaySeries.push(
-        { name: "BOLL+", type: "line", data: boll.upper, xAxisIndex: 0, yAxisIndex: 0, symbol: "none", lineStyle: { color: t.bollColor, width: 0.8, type: "dashed" } },
-        { name: "BOLL", type: "line", data: boll.mid, xAxisIndex: 0, yAxisIndex: 0, symbol: "none", lineStyle: { color: t.bollColor, width: 1 } },
-        { name: "BOLL-", type: "line", data: boll.lower, xAxisIndex: 0, yAxisIndex: 0, symbol: "none", lineStyle: { color: t.bollColor, width: 0.8, type: "dashed" } },
-      );
-      legendNames.push("BOLL");
+      const upper = serverValues("boll_upper");
+      const mid = serverValues("boll_mid") ?? serverValues("boll");
+      const lower = serverValues("boll_lower");
+      if (upper && mid && lower) {
+        overlaySeries.push(
+          { name: "BOLL+", type: "line", data: upper, xAxisIndex: 0, yAxisIndex: 0, symbol: "none", lineStyle: { color: t.bollColor, width: 0.8, type: "dashed" } },
+          { name: "BOLL", type: "line", data: mid, xAxisIndex: 0, yAxisIndex: 0, symbol: "none", lineStyle: { color: t.bollColor, width: 1 } },
+          { name: "BOLL-", type: "line", data: lower, xAxisIndex: 0, yAxisIndex: 0, symbol: "none", lineStyle: { color: t.bollColor, width: 0.8, type: "dashed" } },
+        );
+        legendNames.push("BOLL");
+      }
     }
 
     // Trade markers (name renders as markPoint tooltip HTML, so every
@@ -183,25 +178,26 @@ export function CandlestickChart({ data, markers, indicators, height = 500, hide
       subYAxis = { ...subYAxis, axisLabel: { ...subYAxis.axisLabel, formatter: (v: number) => abbreviateNum(v) } };
       legendNames.push("Vol");
     } else if (sub === "macd") {
-      const m = indicatorCache.macd;
-      subSeries = [
-        { name: "DIF", type: "line", data: m.dif, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.infoColor } },
-        { name: "DEA", type: "line", data: m.signal, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.warningColor } },
-        { name: "MACD", type: "bar", data: m.histogram.map(v => ({ value: v ?? 0, itemStyle: { color: (v ?? 0) >= 0 ? t.upColor : t.downColor } })), xAxisIndex: 1, yAxisIndex: 1 },
-      ];
-      legendNames.push("DIF", "DEA", "MACD");
+      const dif = serverValues("macd_dif") ?? serverValues("macd");
+      const dea = serverValues("macd_signal");
+      const hist = serverValues("macd_histogram");
+      if (dif) subSeries.push({ name: "DIF", type: "line", data: dif, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.infoColor } });
+      if (dea) subSeries.push({ name: "DEA", type: "line", data: dea, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.warningColor } });
+      if (hist) subSeries.push({ name: "MACD", type: "bar", data: hist.map((v) => ({ value: v ?? 0, itemStyle: { color: (v ?? 0) >= 0 ? t.upColor : t.downColor } })), xAxisIndex: 1, yAxisIndex: 1 });
+      legendNames.push(...subSeries.map((s: { name: string }) => s.name));
     } else if (sub === "rsi") {
-      subSeries = [{ name: "RSI", type: "line", data: indicatorCache.rsi, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1.5, color: t.infoColor } }];
+      const rsi = serverValues("rsi");
+      if (rsi) subSeries = [{ name: "RSI", type: "line", data: rsi, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1.5, color: t.infoColor } }];
       subYAxis = { ...subYAxis, min: 0, max: 100 };
       legendNames.push("RSI");
     } else {
-      const kdj = indicatorCache.kdj;
-      subSeries = [
-        { name: "%K", type: "line", data: kdj.k, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.infoColor } },
-        { name: "%D", type: "line", data: kdj.d, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.warningColor } },
-        { name: "%J", type: "line", data: kdj.j, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: "#a855f7" } },
-      ];
-      legendNames.push("%K", "%D", "%J");
+      const k = serverValues("kdj_k") ?? serverValues("kdj");
+      const d = serverValues("kdj_d");
+      const jLine = serverValues("kdj_j");
+      if (k) subSeries.push({ name: "%K", type: "line", data: k, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.infoColor } });
+      if (d) subSeries.push({ name: "%D", type: "line", data: d, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: t.warningColor } });
+      if (jLine) subSeries.push({ name: "%J", type: "line", data: jLine, xAxisIndex: 1, yAxisIndex: 1, symbol: "none", lineStyle: { width: 1, color: "#a855f7" } });
+      legendNames.push(...subSeries.map((s: { name: string }) => s.name));
     }
 
     // Backend custom indicators (Map-based O(1) lookup)
@@ -226,11 +222,9 @@ export function CandlestickChart({ data, markers, indicators, height = 500, hide
           for (const p of params) {
             if (p.seriesName === "K" && Array.isArray(p.value)) {
               const [open, close, low, high] = p.value;
-              const chg = close - open;
-              const pct = open ? ((chg / open) * 100).toFixed(2) : "0.00";
-              const clr = chg >= 0 ? t.upColor : t.downColor;
+              const clr = close >= open ? t.upColor : t.downColor;
               html += `<br/>O: ${open.toFixed(2)}&nbsp; H: ${high.toFixed(2)}`;
-              html += `<br/>L: ${low.toFixed(2)}&nbsp; C: <span style="color:${clr}"><b>${close.toFixed(2)}</b> ${chg >= 0 ? "+" : ""}${chg.toFixed(2)} (${chg >= 0 ? "+" : ""}${pct}%)</span>`;
+              html += `<br/>L: ${low.toFixed(2)}&nbsp; C: <span style="color:${clr}"><b>${close.toFixed(2)}</b></span>`;
             } else if (p.seriesName === "Vol") {
               html += `<br/>Vol: ${abbreviateNum(Number(p.value))}`;
             } else if (p.value != null) {
@@ -272,7 +266,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500, hide
         ...subSeries,
       ],
     }, true);
-  }, [data, markers, baseData, indicatorCache, extraIndicators, sub, range, overlays, dark]);
+  }, [data, markers, baseData, extraIndicators, indicators, sub, range, overlays, dark]);
 
   if (data.length === 0) {
     return <div className="text-muted-foreground text-sm p-4">{i18n.t("charts.noPriceData")}</div>;

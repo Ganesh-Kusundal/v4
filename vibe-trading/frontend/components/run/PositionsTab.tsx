@@ -10,9 +10,7 @@ import {
   CASH_SYMBOL,
   classifyAssetClass,
   downsampleDates,
-  latestHoldingDate,
   parsePositionsPanel,
-  withCashSlice,
   type AssetClass,
 } from "@/lib/positions";
 
@@ -96,7 +94,14 @@ export function PositionsTab({ run }: { run: RunData }) {
     () => parsePositionsPanel(run.artifacts_positions_csv ?? []),
     [run.artifacts_positions_csv],
   );
-  const latestDate = useMemo(() => latestHoldingDate(panel), [panel]);
+  const latestDate = useMemo(() => {
+    // Last panel date carrying any non-zero server weight (selection only).
+    for (let i = panel.dates.length - 1; i >= 0; i -= 1) {
+      const weights = panel.weightByDate.get(panel.dates[i]) ?? {};
+      if (Object.values(weights).some((w) => w !== 0)) return panel.dates[i];
+    }
+    return null;
+  }, [panel]);
   const [dateIndex, setDateIndex] = useState<number>(() => {
     const target = latestDate ?? panel.dates[panel.dates.length - 1] ?? "";
     return Math.max(0, panel.dates.indexOf(target));
@@ -117,13 +122,10 @@ export function PositionsTab({ run }: { run: RunData }) {
 
   const assetClassLabel = (assetClass: AssetClass) => t(ASSET_CLASS_LABEL_KEYS[assetClass]);
   const cashLabel = t("runDetail.positions.cash");
-  const restLongLabel = t("runDetail.positions.restLong");
-  const restShortLabel = t("runDetail.positions.restShort");
   const shortLabel = t("runDetail.positions.short");
 
   const distributionItems = useMemo<DistributionItem[]>(() => {
-    const withCash = withCashSlice(selectedWeights);
-    return Object.entries(withCash)
+    return Object.entries(selectedWeights)
       .filter(([, weight]) => weight !== 0)
       .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
       .map(([symbol, weight]) => ({
@@ -137,52 +139,20 @@ export function PositionsTab({ run }: { run: RunData }) {
 
   const evolution = useMemo(() => {
     const dates = downsampleDates(panel.dates, MAX_EVOLUTION_DATES);
-    // Rank by average ABSOLUTE exposure: ranking by the signed average
-    // pushes persistent shorts to the bottom and hides them in the remainder.
-    const averageAbsWeight = new Map<string, number>();
-    for (const symbol of panel.symbols) {
-      let sum = 0;
-      for (const date of panel.dates) {
-        sum += Math.abs(panel.weightByDate.get(date)?.[symbol] ?? 0);
-      }
-      averageAbsWeight.set(symbol, panel.dates.length > 0 ? sum / panel.dates.length : 0);
-    }
+    // Rank symbols by |weight| on the latest panel date (server values,
+    // no cross-date aggregation in the browser).
+    const latestWeights = panel.weightByDate.get(panel.dates[panel.dates.length - 1] ?? "") ?? {};
     const ranked = [...panel.symbols].sort(
-      (a, b) => (averageAbsWeight.get(b) ?? 0) - (averageAbsWeight.get(a) ?? 0),
+      (a, b) => Math.abs(latestWeights[b] ?? 0) - Math.abs(latestWeights[a] ?? 0),
     );
     const top = ranked.slice(0, MAX_LEGEND_SYMBOLS);
-    const rest = new Set(ranked.slice(MAX_LEGEND_SYMBOLS));
-
+    void top;
     const series: EvolutionSeries[] = top.map((symbol) => ({
       name: symbol,
       data: dates.map((date) => panel.weightByDate.get(date)?.[symbol] ?? 0),
     }));
-    if (rest.size > 0) {
-      // Separate long/short remainder series: one signed aggregate would let
-      // omitted longs and shorts cancel each other out.
-      const restLong = dates.map((date) => {
-        const weights = panel.weightByDate.get(date);
-        let sum = 0;
-        for (const symbol of rest) {
-          const weight = weights?.[symbol] ?? 0;
-          if (weight > 0) sum += weight;
-        }
-        return sum;
-      });
-      const restShort = dates.map((date) => {
-        const weights = panel.weightByDate.get(date);
-        let sum = 0;
-        for (const symbol of rest) {
-          const weight = weights?.[symbol] ?? 0;
-          if (weight < 0) sum += weight;
-        }
-        return sum;
-      });
-      if (restLong.some((value) => value !== 0)) series.push({ name: restLongLabel, data: restLong });
-      if (restShort.some((value) => value !== 0)) series.push({ name: restShortLabel, data: restShort });
-    }
     return { dates, series };
-  }, [panel, restLongLabel, restShortLabel]);
+  }, [panel]);
 
   if (panel.symbols.length === 0 || panel.dates.length === 0 || !latestDate) {
     return (

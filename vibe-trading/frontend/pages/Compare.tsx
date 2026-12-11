@@ -48,12 +48,6 @@ function diffClass(a: unknown, b: unknown, higherIsBetter: boolean): DiffPresent
   return { className: "", verdict: null, glyph: null };
 }
 
-function diffStr(a: unknown, b: unknown, type: "pct" | "num" | "int" | "days"): string {
-  const na = Number(a), nb = Number(b);
-  if (!Number.isFinite(na) || !Number.isFinite(nb)) return "\u2014";
-  const d = nb - na;
-  return (d > 0 ? "+" : "") + fmt(d, type);
-}
 
 function truncatePrompt(prompt: string | undefined, maxLen = 40): string {
   if (!prompt) return "";
@@ -426,34 +420,15 @@ export function Compare() {
                 const diff = diffClass(lv, rv, higherIsBetter);
                 // Proportional in-cell bars (colored to match the chart legend)
                 // make the winner readable at a glance without parsing numbers.
-                const la = Number.isFinite(Number(lv)) ? Math.abs(Number(lv)) : null;
-                const ra = Number.isFinite(Number(rv)) ? Math.abs(Number(rv)) : null;
-                const maxAbs = Math.max(la ?? 0, ra ?? 0);
-                const shareL = la != null && maxAbs > 0 ? la / maxAbs : 0;
-                const shareR = ra != null && maxAbs > 0 ? ra / maxAbs : 0;
                 const leftWins = diff.verdict === "worse";
                 const rightWins = diff.verdict === "better";
                 return (
                   <tr key={key} className="border-b last:border-0 hover:bg-muted/40">
                     <td className="px-4 py-2.5 font-medium">{label}</td>
                     <td className="relative px-4 py-2.5 text-right font-mono tabular-nums">
-                      {shareL > 0 && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-y-1.5 end-2 rounded-sm"
-                          style={{ width: `${shareL * 55}%`, backgroundColor: "var(--chart-compare-a)", opacity: 0.14 }}
-                        />
-                      )}
                       <span className={cn("relative", leftWins && "font-semibold")}>{fmt(lv, type)}</span>
                     </td>
                     <td className="relative px-4 py-2.5 text-right font-mono tabular-nums">
-                      {shareR > 0 && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-y-1.5 end-2 rounded-sm"
-                          style={{ width: `${shareR * 55}%`, backgroundColor: "var(--chart-compare-b)", opacity: 0.14 }}
-                        />
-                      )}
                       <span className={cn("relative", rightWins && "font-semibold")}>{fmt(rv, type)}</span>
                     </td>
                     <td className={cn("px-4 py-2.5 text-right font-mono tabular-nums font-semibold", diff.className)}>
@@ -466,7 +441,6 @@ export function Compare() {
                           </span>
                         </>
                       )}
-                      {diffStr(lv, rv, type)}
                     </td>
                   </tr>
                 );

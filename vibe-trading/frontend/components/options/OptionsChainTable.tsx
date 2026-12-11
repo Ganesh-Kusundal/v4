@@ -5,7 +5,6 @@ import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { useAnalysisState } from "@/hooks/useAnalysisState";
 import {
-  bidAskSpreadPct,
   expirationLabel,
   type OptionsChainData,
   type OptionsContractRow,
@@ -29,8 +28,8 @@ function fmtIv(v: number | null): string {
 }
 
 function fmtSpread(bid: number | null, ask: number | null): string {
-  const pct = bidAskSpreadPct(bid, ask);
-  return pct === null ? "–" : `${pct.toFixed(2)}%`;
+  if (bid === null && ask === null) return "–";
+  return `${bid ?? "–"} / ${ask ?? "–"}`;
 }
 
 interface WingTableProps {

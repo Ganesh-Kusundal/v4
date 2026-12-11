@@ -3,7 +3,6 @@ import { defineComponent } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { api } from "@/lib/api";
 import {
-  bidAskSpreadPct,
   expirationLabel,
   type OptionsChainData,
   type OptionsContractRow,
@@ -216,8 +215,6 @@ export const OptionsChainWidget = defineComponent({
               <tbody>
                 {rows.map(({ strike, call, put }) => {
                   const isAtm = atmStrike !== null && strike === atmStrike;
-                  const callSpread = call ? bidAskSpreadPct(call.bid, call.ask) : null;
-                  const putSpread = put ? bidAskSpreadPct(put.bid, put.ask) : null;
 
                   return (
                     <tr
@@ -235,7 +232,7 @@ export const OptionsChainWidget = defineComponent({
                       </td>
                       <td
                         className="py-1.5 pe-2 text-end tabular-nums"
-                        title={callSpread !== null ? `Spread ${callSpread.toFixed(2)}%` : undefined}
+                        title={call ? `Bid ${call.bid ?? "–"} / Ask ${call.ask ?? "–"}` : undefined}
                       >
                         {fmtPrice(call?.last_price)}
                       </td>
@@ -249,7 +246,7 @@ export const OptionsChainWidget = defineComponent({
                       </td>
                       <td
                         className="py-1.5 ps-2 text-end tabular-nums"
-                        title={putSpread !== null ? `Spread ${putSpread.toFixed(2)}%` : undefined}
+                        title={put ? `Bid ${put.bid ?? "–"} / Ask ${put.ask ?? "–"}` : undefined}
                       >
                         {fmtPrice(put?.last_price)}
                       </td>
