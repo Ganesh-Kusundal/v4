@@ -31,12 +31,11 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
+from tradex_domain.clocks import SimClock
 from tradex_domain.constants import DEFAULT_TICK_SIZE
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import Candle, Depth, Quote
 from tradex_domain.value_objects import Price, Quantity
-
-from tradex_replay.backtest import FakeClock
 
 #: Half-spread as a fraction of price (with a floor) for bid/ask.
 _SPREAD_FRACTION = Decimal("0.0005")
@@ -69,7 +68,7 @@ class SyntheticTickGenerator:
         bus:
             ReactiveBus to publish ``Quote`` events on (``feed_bar`` only).
         clock:
-            Optional ``FakeClock``; advanced per tick so time stays
+            Optional ``SimClock``; advanced per tick so time stays
             deterministic. Seed it to the first bar's timestamp to keep
             ``clock.now()`` in step with the emitted timestamps.
         ticks_per_bar:
@@ -93,11 +92,20 @@ class SyntheticTickGenerator:
                 f"unknown method {method!r}, expected one of {self._METHODS}"
             )
         self._bus = bus
-        self._clock = clock or FakeClock()
+        self._clock = clock or SimClock()
         self._ticks_per_bar = ticks_per_bar
         self._method = method
         self._depth_levels = depth_levels
         self._rng = random.Random(seed)
+
+
+    def _advance_clock(self, delta: timedelta) -> None:
+        """Advance by *delta* on either clock flavour (SimClock/FakeClock-era)."""
+        advance_by = getattr(self._clock, "advance_by", None)
+        if callable(advance_by):
+            advance_by(delta)
+        else:
+            self._clock.advance(delta)  # type: ignore[arg-type]
 
     def iter_ticks(self, candle: Candle) -> list[Quote]:
         """Generate and return the Quote ticks for one 1-minute candle."""
@@ -113,7 +121,7 @@ class SyntheticTickGenerator:
         for i, (price, volume) in enumerate(zip(prices, volumes)):
             mid = Decimal(str(price))
             half = max(mid * _SPREAD_FRACTION, _SPREAD_FLOOR)
-            self._clock.advance(timedelta(seconds=1))
+            self._advance_clock(timedelta(seconds=1))
             quotes.append(
                 Quote(
                     instrument=candle.instrument,
@@ -150,7 +158,7 @@ class SyntheticTickGenerator:
         prev_offset = 0
         for price, volume, offset in zip(prices, volumes, _OHLC_OFFSETS):
             half = max(price * _SPREAD_FRACTION, _SPREAD_FLOOR)
-            self._clock.advance(timedelta(seconds=offset - prev_offset))
+            self._advance_clock(timedelta(seconds=offset - prev_offset))
             prev_offset = offset
             quotes.append(
                 Quote(

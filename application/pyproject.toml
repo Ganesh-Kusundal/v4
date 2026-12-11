@@ -11,6 +11,11 @@ requires-python = ">=3.12"
 dependencies = [
     "tradex-domain>=0.1.0,<0.2",
     "tradex-execution>=0.1.0,<0.2",
+    # R7 (wave 3b): application composes the engines in build_pipeline.
+    "tradex-strategy>=0.1.0,<0.2",
+    "tradex-analytics>=0.1.0,<0.2",
+    "tradex-reactive>=0.1.0,<0.2",
+    "tradex-observability>=0.1.0,<0.2",
 ]
 
 [tool.hatch.build.targets.wheel]
