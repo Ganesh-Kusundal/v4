@@ -311,10 +311,10 @@ def test_compose_failure_after_tape_open_closes_tape_once(
             raise RuntimeError("simulated compose failure after tape open")
 
     monkeypatch.setattr(
-        "tradex_runtime.tape_recorder.open_tape_recorder",
+        "tradex_market_data.feed.tape.open_tape_recorder",
         fake_open_tape_recorder,
     )
-    monkeypatch.setattr("tradex_runtime.market_feed.MarketFeed", _BoomFeed)
+    monkeypatch.setattr("tradex_market_data.feed.service.FeedService", _BoomFeed)
     broker = _live_broker_mock()
     monkeypatch.setattr(
         "tradex_runtime.live.build_broker_from_env",

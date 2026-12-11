@@ -22,10 +22,10 @@ These tests cover the composition root end of that decision:
    rather than coming up as a server that looks alive and refuses every order;
 4. an explicit empty tape is still expressible, and still refuses — the
    environment does not get to overrule a caller;
-5. **paper is unchanged**: with the variable unset an order still fills, and
-   with the variable *set* a paper session still constructs no feed, starts no
-   recovery and still fills. This is the control that matters most, because
-   paper is the mode the first phase of the programme exists to serve.
+5. **paper still fills**: with the variable unset or set an order still fills.
+   Since W3B T3 paper binds the feed readiness gate like live and reaches READY
+   through the same recovery verdict; the in-process PaperBroker has no socket,
+   so nothing is subscribed and the verdict is vacuous.
 """
 
 from __future__ import annotations
@@ -291,12 +291,12 @@ def test_a_refused_boot_for_want_of_a_tape_rolls_back(tmp_path, monkeypatch) -> 
 # ---------------------------------------------------------------------------
 
 
-def test_paper_with_no_variable_is_unchanged() -> None:
-    """The mode the first phase targets: no feed, no recovery, an order fills."""
+def test_paper_with_no_variable_still_fills_through_a_ready_gate() -> None:
+    """The mode the first phase targets: READY by a vacuous recovery, order fills."""
     session = boot(AppConfig(risk=permissive_risk(), broker_id=BrokerId.PAPER, mode="paper"))
     try:
-        assert session.market_feed is None
-        assert session.feed_recovery is None
+        assert session.market_feed is not None
+        assert session.feed_supervisor.ready
         assert session.state == "READY"
         receipt = session.engine.submit(
             _order(Equity.of("NSE", "RELIANCE"), "paper-unset")
@@ -306,29 +306,21 @@ def test_paper_with_no_variable_is_unchanged() -> None:
         session.stop()
 
 
-def test_paper_with_a_named_tape_is_still_unchanged(monkeypatch) -> None:
-    """A tape named for a live session must not change what paper does.
-
-    Paper constructs no ``MarketFeed``, so there is nothing for the tape to
-    stream and nothing to reconcile. The risk this pins is a paper session
-    reaching for the lake — or refusing to boot — because an operator left the
-    variable set in the environment the paper run inherited.
-    """
+def test_paper_with_a_named_tape_subscribes_nothing_and_still_fills(
+    monkeypatch,
+) -> None:
+    """A tape named for a live session must not make paper reach for a socket
+    or the lake: the PaperBroker has none, so the feed never starts."""
     monkeypatch.setenv(_VAR, "NSE:RELIANCE")
-    built: list[Any] = []
     started: list[Any] = []
-    monkeypatch.setattr(
-        MarketFeed, "__init__",
-        lambda self, *a, **kw: built.append(self) or MagicMock.__init__(self),
-    )
     monkeypatch.setattr(
         MarketFeed, "start", lambda self, *a, **kw: started.append(a) or None
     )
 
     session = boot(AppConfig(risk=permissive_risk(), broker_id=BrokerId.PAPER, mode="paper"))
     try:
-        assert session.market_feed is None
-        assert built == [] and started == []
+        assert started == []
+        assert session.feed_supervisor.ready
         assert session.state == "READY"
         receipt = session.engine.submit(
             _order(Equity.of("NSE", "RELIANCE"), "paper-named")

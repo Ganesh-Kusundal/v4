@@ -37,10 +37,10 @@ from tradex_strategy.core.spec_validator import validate_strategy_spec
 if TYPE_CHECKING:
     from tradex_runtime.session_impl import TradingSession
 if TYPE_CHECKING:
-    from tradex_runtime.feed_monitor import FeedStaleMonitor
-    from tradex_runtime.feed_recovery import FeedRecoveryCoordinator
-    from tradex_runtime.feed_supervisor import FeedSupervisor
-    from tradex_runtime.market_feed import MarketFeed
+    from tradex_market_data.feed.monitor import FeedStaleMonitor
+    from tradex_market_data.feed.recovery import FeedRecoveryCoordinator
+    from tradex_market_data.feed.readiness import FeedReadiness
+    from tradex_market_data.feed.service import FeedService
 
 from tradex_config.permissions import assert_runtime_secret_permissions, assert_secret_file_mode
 from tradex_config.schema import FEED_INSTRUMENTS_ENV, AppConfig
@@ -144,7 +144,7 @@ class _LiveFeedBundle:
     instead of at the first stale tick.
     """
 
-    market_feed: MarketFeed
+    market_feed: FeedService
     master_scheduler: Any
     feed_monitor: FeedStaleMonitor
     feed_recovery: FeedRecoveryCoordinator
@@ -156,28 +156,29 @@ def _compose_live_feed(
     cfg: AppConfig,
     broker: Any,
     bus: ReactiveBus | ThreadSafeReactiveBus,
-    feed_supervisor: FeedSupervisor | None,
+    feed_supervisor: FeedReadiness | None,
     metrics: MetricsRegistry,
     order_watchdog: Any,
     handles_sink: Any = None,
 ) -> _LiveFeedBundle:
-    """Wire live-only feed services. Paper/backtest/replay skip this path."""
-    from tradex_runtime.feed_integrity import FeedIntegrityTracker
-    from tradex_runtime.feed_monitor import FeedStaleMonitor, SymbolCadenceMonitor
-    from tradex_runtime.feed_recovery import (
+    """Wire the feed services. Live and paper share this one path (W3B T3);
+    backtest/replay skip it."""
+    from tradex_market_data.feed.integrity import FeedIntegrityTracker
+    from tradex_market_data.feed.monitor import FeedStaleMonitor, SymbolCadenceMonitor
+    from tradex_market_data.feed.recovery import (
         FeedRecoveryCoordinator,
         ParquetHistoryProvider,
     )
-    from tradex_runtime.market_feed import MarketFeed
+    from tradex_market_data.feed.service import FeedService
+    from tradex_market_data.feed.tape import open_tape_recorder
     from tradex_runtime.master_lifecycle import (
         InstrumentRefreshScheduler,
         MasterLoader,
     )
-    from tradex_runtime.tape_recorder import open_tape_recorder
 
     if feed_supervisor is None:
         raise RuntimeError(
-            "live boot missing FeedSupervisor before MarketFeed wiring",
+            "boot missing FeedReadiness before FeedService wiring",
         )
     integrity = FeedIntegrityTracker(metrics=metrics)
     tape_recorder = open_tape_recorder(broker=str(cfg.broker_id))
@@ -187,7 +188,7 @@ def _compose_live_feed(
     # function returns leaked the open FD on any such failure.
     if handles_sink is not None:
         handles_sink.append(tape_recorder)
-    market_feed = MarketFeed(
+    market_feed = FeedService(
         broker=broker,
         bus=bus,
         supervisor=feed_supervisor,
@@ -1165,7 +1166,7 @@ def _boot_tail(
     # Function-local: keeps this module importable on its own and defers the
     # session module until boot actually runs (it is same-package, so this is
     # not a cross-package layering edge).
-    from tradex_runtime.feed_supervisor import FeedSupervisor
+    from tradex_market_data.feed.readiness import FeedReadiness
     from tradex_runtime.reconciliation_monitor import build_reconciliation_monitor
     from tradex_runtime.session_impl import TradingSession
 
@@ -1176,7 +1177,9 @@ def _boot_tail(
         if _handles_sink is not None and handle is not None:
             _handles_sink.append(handle)
 
-    feed_supervisor = FeedSupervisor() if cfg.mode == Mode.LIVE else None
+    feed_supervisor = (
+        FeedReadiness() if cfg.mode in (Mode.PAPER, Mode.LIVE) else None
+    )
 
     # 5. Create risk manager
     # AC-9: the per-strategy budgets are resolved by the strategy identifier,
@@ -1255,7 +1258,7 @@ def _boot_tail(
         event_store=event_store,
         fill_dedup=_fill_dedup,
         require_risk=live_fail_closed,
-        require_feed=live_fail_closed,
+        require_feed=cfg.mode in (Mode.PAPER, Mode.LIVE),
         require_durable_events=durable_mode,
     )
     _register_handle(engine)
@@ -1489,7 +1492,7 @@ def _boot_tail(
     feed_monitor: FeedStaleMonitor | None = None
     feed_recovery: FeedRecoveryCoordinator | None = None
     tape_recorder: Any = None
-    if cfg.mode == Mode.LIVE:
+    if cfg.mode in (Mode.PAPER, Mode.LIVE):
         live = _compose_live_feed(
             cfg=cfg,
             broker=broker,
@@ -1744,7 +1747,8 @@ def _boot_tail(
             named_tape = (
                 cfg.feed_instruments if feed_instruments is None else feed_instruments
             )
-            _cold_start_feed(session, market_feed, named_tape)
+            _cold_start_feed(session, market_feed, named_tape, paper=cfg.mode == Mode.PAPER,
+                         no_stream=cfg.broker_id == BrokerId.PAPER)
 
         # 10. Start session, then the refresh daemon (started last so nothing
         # after it can strand it).
@@ -1813,6 +1817,9 @@ def _cold_start_feed(
     session: Any,
     market_feed: Any,
     requested: Sequence[Instrument] | None,
+    *,
+    paper: bool = False,
+    no_stream: bool = False,
 ) -> None:
     """Start the live market feed and let its recovery verdict gate the boot.
 
@@ -1836,6 +1843,16 @@ def _cold_start_feed(
     if market_feed is None:
         return
     instruments = _cold_start_instruments(market_feed, requested)
+    if paper and (no_stream or not instruments):
+        # Paper reaches READY through the same recovery verdict as live; with
+        # nothing named there is nothing to prove, so the verdict is vacuous
+        # (live refuses here, because live money rides on the tape); the
+        # in-process PaperBroker has no socket to subscribe at all.
+        sup = market_feed.supervisor
+        sup.connected()
+        epoch = sup.recovery_started()
+        sup.recovery_succeeded(last_event_at=None, recovered_through=None, epoch=epoch)
+        return
     if not instruments:
         # Nothing named this process to stream anything, so there is nothing to
         # reconcile and nothing to claim. Handing back a session would come up

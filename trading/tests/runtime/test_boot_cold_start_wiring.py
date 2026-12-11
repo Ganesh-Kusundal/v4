@@ -426,11 +426,11 @@ def test_live_boot_with_no_named_instruments_claims_no_ready_feed(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["paper", "backtest", "replay"])
+@pytest.mark.parametrize("mode", ["backtest", "replay"])
 def test_offline_modes_construct_no_feed_and_start_no_recovery(
     tmp_path, monkeypatch, mode: str
 ) -> None:
-    """Paper, backtest and replay build no MarketFeed and run no recovery."""
+    """Backtest and replay build no feed and run no recovery."""
     calls = _spy_on_feed(monkeypatch)
 
     session = boot(
@@ -447,8 +447,25 @@ def test_offline_modes_construct_no_feed_and_start_no_recovery(
         session.stop()
 
 
+def test_paper_builds_the_feed_and_reaches_ready_through_recovery() -> None:
+    """W3B T3: paper binds readiness like live; the in-process broker has no
+    socket, so the recovery verdict is vacuous and nothing is subscribed."""
+    session = boot(
+        AppConfig(risk=permissive_risk(), broker_id=BrokerId.PAPER, mode="paper"),
+        feed_instruments=[INSTRUMENT],
+    )
+    try:
+        assert session.market_feed is not None
+        assert session.feed_recovery is not None
+        assert session.feed_supervisor.ready
+        assert session.market_feed.snapshot_instruments() == ()
+        assert session.state == "READY"
+    finally:
+        session.stop()
+
+
 def test_paper_mode_still_trades() -> None:
-    """The paper path is byte for byte unchanged: an order still fills."""
+    """The paper path still fills an order, now through a READY feed gate."""
     session = boot(AppConfig(risk=permissive_risk(), broker_id=BrokerId.PAPER, mode="paper"))
     try:
         receipt = session.engine.submit(_order("paper-unaffected"))
