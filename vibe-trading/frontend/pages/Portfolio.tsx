@@ -1,5 +1,4 @@
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { RebalanceProposal } from "@/components/portfolio/RebalanceProposal";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -143,12 +142,6 @@ export function Portfolio() {
     } finally {
       setSavingSettings(false);
     }
-  }
-
-  async function reloadConnections() {
-    const configuration = await api.getPortfolioSettings();
-    setPortfolioSettings(configuration.settings);
-    setSourceCatalog(configuration.catalog);
   }
 
   async function download() {
@@ -299,12 +292,11 @@ export function Portfolio() {
               </div>
             </section>
 
-            <RebalanceProposal key={snapshot.snapshot_id} snapshot={snapshot} />
             <HistoryChart history={history} />
           </>
         ) : null}
       </div>
-      <PortfolioSourceEditor open={editorOpen} settings={portfolioSettings} catalog={sourceCatalog} saving={savingSettings} onClose={() => setEditorOpen(false)} onSave={savePortfolioSettings} onConnectionsChanged={reloadConnections} />
+      <PortfolioSourceEditor open={editorOpen} settings={portfolioSettings} catalog={sourceCatalog} saving={savingSettings} onClose={() => setEditorOpen(false)} onSave={savePortfolioSettings} />
     </div>
   );
 }

@@ -683,8 +683,6 @@ export const api = {
   },
   getResearchArtifact: (artifactId: string) =>
     request<{ artifact: ResearchArtifactRevision; revisions: ResearchArtifactRevision[] }>(`/api/research-artifacts/${encodeURIComponent(artifactId)}`),
-  getResearchRevision: (revisionId: string) =>
-    request<{ revision: ResearchArtifactRevision }>(`/api/research-artifacts/revision/${encodeURIComponent(revisionId)}`),
   exportResearchArtifact: (artifactId: string, format: "json" | "markdown" = "json") =>
     request<ResearchArtifactExport>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export?format=${format}`),
   exportResearchArtifactComparison: (artifactId: string, fromRevisionId: string, toRevisionId: string, format: "json" | "markdown" = "json") => {
@@ -695,14 +693,6 @@ export const api = {
     request<ResearchArtifactSaveResult>("/api/research-artifacts", { method: "POST", body: JSON.stringify(body) }),
   getCorrelationAnalysis: (codes: string, days: number, method: "pearson" | "spearman", includeRegime: boolean, signal?: AbortSignal) =>
     request<CorrelationAnalysisResponse>(`/correlation/analysis?${new URLSearchParams({ codes, days: String(days), method, include_regime: String(includeRegime) })}`, { signal }),
-  getCorrelation: (codes: string, days: number, method: "pearson" | "spearman") =>
-    request<CorrelationResponse>(
-      `/correlation?codes=${encodeURIComponent(codes)}&days=${encodeURIComponent(String(days))}&method=${encodeURIComponent(method)}`,
-    ),
-  getCorrelationRegime: (codes: string, days: number) =>
-    request<CorrelationRegimeResponse>(
-      `/correlation/regime?codes=${encodeURIComponent(codes)}&days=${encodeURIComponent(String(days))}`,
-    ),
   getPortfolio: () =>
     requestValidated<{ status: string; snapshot: PortfolioSnapshot | null }>(
       "/api/portfolio",
@@ -711,11 +701,6 @@ export const api = {
   getPortfolioAnalysisContext: (snapshotId: string) =>
     request<{ status: string; context: Record<string, unknown> }>(`/api/portfolio/analysis-context?snapshot_id=${encodeURIComponent(snapshotId)}`),
   refreshPortfolio: () => request<{ status: string; snapshot: PortfolioSnapshot }>("/api/portfolio/refresh", { method: "POST" }),
-  getPortfolioRefreshStatus: () => request<{ status: string; refresh: PortfolioRefreshState }>("/api/portfolio/refresh-status"),
-  reconnectPortfolioSource: (sourceId: string) =>
-    request<{ status: string; reconnect: PortfolioReconnectState }>(`/api/portfolio/sources/${encodeURIComponent(sourceId)}/reconnect`, { method: "POST" }),
-  getPortfolioReconnectStatus: () =>
-    request<{ status: string; reconnect: PortfolioReconnectState }>("/api/portfolio/reconnect-status"),
   getPortfolioSettings: () => request<PortfolioSettingsResponse>("/api/portfolio/settings"),
   updatePortfolioSettings: (settings: PortfolioSettings) =>
     request<PortfolioSettingsResponse>("/api/portfolio/settings", {
@@ -773,10 +758,6 @@ export const api = {
   },
   getRunPreview: (id: string) =>
     requestValidated<RunPreview>(`/runs/${id}/preview`, runPreviewSchema),
-  getRunCode: (id: string) => request<Record<string, string>>(`/runs/${id}/code`),
-  getRunFactor: (id: string) => request<FactorReportPayload>(`/runs/${id}/factor`),
-  getRunAttribution: (id: string) => request<AttributionResponse>(`/runs/${encodeURIComponent(id)}/attribution`),
-  getRunPine: (id: string) => request<PineScriptResult>(`/runs/${id}/pine`),
   listSessions: () => request<SessionItem[]>("/sessions", undefined, METADATA_TIMEOUT_MS),
   createSession: (title?: string) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "" }) }),
   deleteSession: (sid: string) => request<{ status: string }>(`/sessions/${sid}`, { method: "DELETE" }),
@@ -810,11 +791,6 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
-  addGoalEvidence: (sid: string, body: AddGoalEvidenceRequest) =>
-    request<AddGoalEvidenceResponse>(`/sessions/${sid}/goal/evidence`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   updateGoalStatus: (sid: string, body: UpdateGoalStatusRequest) =>
     request<UpdateGoalStatusResponse>(`/sessions/${sid}/goal/status`, {
       method: "PATCH",
@@ -830,15 +806,7 @@ export const api = {
   },
 
   // Swarm API
-  listSwarmPresets: () => request<SwarmPreset[]>("/swarm/presets"),
-  createSwarmRun: (preset_name: string, user_vars: Record<string, string>) =>
-    request<{ id: string; status: string }>("/swarm/runs", {
-      method: "POST",
-      body: JSON.stringify({ preset_name, user_vars }),
-    }),
-  listSwarmRuns: () => request<SwarmRunSummary[]>("/swarm/runs"),
   getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),
-  swarmSseUrl: (id: string) => withAuthTicket(`${BASE}/swarm/runs/${id}/events`),
   cancelSwarmRun: (id: string) =>
     request<{ status: string }>(`/swarm/runs/${id}/cancel`, { method: "POST" }),
   retrySwarmRun: (id: string, resume = false) =>
@@ -889,7 +857,6 @@ export const api = {
       body: JSON.stringify(body),
     }),
   // Alpha Zoo API
-  getAlphaReadiness: () => request<AlphaReadiness>("/alpha/readiness", {}, METADATA_TIMEOUT_MS),
   listAlphas: (params: AlphaListParams = {}) => {
     const q = new URLSearchParams();
     if (params.zoo) q.set("zoo", params.zoo);
@@ -926,43 +893,12 @@ export const api = {
       body: JSON.stringify(body),
       signal,
     }),
-  getHealth: () => request<AggregatedHealthResponse>("/api/health", undefined, METADATA_TIMEOUT_MS),
-  searchInstruments: (q: string, assetClass?: string, limit = 50) => {
-    const params = new URLSearchParams({ q, limit: String(limit) });
-    if (assetClass) params.set("asset_class", assetClass);
-    return request<InstrumentSearchResponse>(`/api/instruments/search?${params.toString()}`);
-  },
-  resolveInstrument: (q: string, assetClass?: string) => {
-    const params = new URLSearchParams({ q });
-    if (assetClass) params.set("asset_class", assetClass);
-    return request<InstrumentResolutionResponse>(`/api/instruments/resolve?${params.toString()}`);
-  },
   getOptionsChain: (ticker: string, expiration?: number, nearSpotCount?: number) => {
     const q = new URLSearchParams();
     q.set("ticker", ticker);
     if (expiration !== undefined) q.set("expiration", String(expiration));
     if (nearSpotCount !== undefined) q.set("near_spot_count", String(nearSpotCount));
     return request<OptionsChainResponse>(`/options/chain?${q.toString()}`);
-  },
-  getFuturesChain: (ticker: string, broker?: string) => {
-    const q = new URLSearchParams({ ticker });
-    if (broker) q.set("broker", broker);
-    return request<Record<string, unknown>>(`/options/futures?${q.toString()}`);
-  },
-  getExpiredOptions: (ticker: string, expiry: string, broker?: string) => {
-    const q = new URLSearchParams({ ticker, expiry });
-    if (broker) q.set("broker", broker);
-    return request<Record<string, unknown>>(`/options/expired/options?${q.toString()}`);
-  },
-  getExpiredFutures: (ticker: string, expiry: string, broker?: string) => {
-    const q = new URLSearchParams({ ticker, expiry });
-    if (broker) q.set("broker", broker);
-    return request<Record<string, unknown>>(`/options/expired/futures?${q.toString()}`);
-  },
-  getExpiredCandles: (key: string, from: string, to: string, interval = "day", broker?: string) => {
-    const q = new URLSearchParams({ key, interval, from, to });
-    if (broker) q.set("broker", broker);
-    return request<Record<string, unknown>>(`/options/expired/candles?${q.toString()}`);
   },
 
   // Read the broker runtime status (SPEC §7.5). Polled by the Runtime page;
@@ -1684,11 +1620,6 @@ export interface SectorMapResponse {
  * Uses the same auth-header + error-envelope conventions as every other
  * fetcher in this module (via the shared `request` helper).
  */
-export function fetchRunSectorMap(runId: string, refresh?: boolean): Promise<SectorMapResponse> {
-  const qs = refresh ? "?refresh=1" : "";
-  return request<SectorMapResponse>(`/runs/${encodeURIComponent(runId)}/positions/sectors${qs}`);
-}
-
 export interface RunCardToolTrace {
   tool: "backtest" | "load_data" | "generate_signals";
   started_at: string;

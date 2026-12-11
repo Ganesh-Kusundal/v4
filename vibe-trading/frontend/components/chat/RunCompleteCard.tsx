@@ -1,11 +1,10 @@
 import { useTranslation } from 'react-i18next';
-import { lazy, memo, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { LayoutDashboard, Code2, FileText, Loader2 } from "lucide-react";
+import { LayoutDashboard, FileText } from "lucide-react";
 import { api } from "@/lib/api";
 import { AgentAvatar } from "./AgentAvatar";
 import { MetricsCard } from "./MetricsCard";
-import { PineScriptViewer } from "./PineScriptViewer";
 import type { AgentMessage } from "@/types/agent";
 
 const MiniEquityChart = lazy(() =>
@@ -26,11 +25,6 @@ export const RunCompleteCard = memo(function RunCompleteCard({ msg }: Props) {
   const { t } = useTranslation();
   const [curve, setCurve] = useState(msg.equityCurve);
   const [curveLoading, setCurveLoading] = useState(!msg.equityCurve && Boolean(msg.runId));
-  const [pineCode, setPineCode] = useState<string | null>(null);
-  const [pineLoading, setPineLoading] = useState(false);
-  const [showPine, setShowPine] = useState(false);
-  const [pineChecked, setPineChecked] = useState(false);
-  const [pineExists, setPineExists] = useState(false);
 
   useEffect(() => {
     if (curve || !msg.runId) return;
@@ -49,41 +43,6 @@ export const RunCompleteCard = memo(function RunCompleteCard({ msg }: Props) {
       cancelled = true;
     };
   }, [msg.runId, curve]);
-
-  // Check if Pine Script exists for this run (skip for shadow-only cards with no runId)
-  useEffect(() => {
-    if (!msg.runId) {
-      setPineChecked(true);
-      return;
-    }
-    if (!pineChecked) {
-      api.getRunPine(msg.runId).then(r => {
-        setPineChecked(true);
-        if (r.exists && r.content) {
-          setPineExists(true);
-          setPineCode(r.content);
-        }
-      }).catch(() => { setPineChecked(true); });
-    }
-  }, [msg.runId, pineChecked]);
-
-  const handlePineClick = useCallback(async () => {
-    if (pineCode) {
-      setShowPine(true);
-      return;
-    }
-    if (!msg.runId) return;
-    setPineLoading(true);
-    try {
-      const r = await api.getRunPine(msg.runId);
-      if (r.exists && r.content) {
-        setPineCode(r.content);
-        setPineExists(true);
-        setShowPine(true);
-      }
-    } catch { /* ignore */ }
-    finally { setPineLoading(false); }
-  }, [pineCode, msg.runId]);
 
   return (
     <div className="flex gap-3">
@@ -109,16 +68,6 @@ export const RunCompleteCard = memo(function RunCompleteCard({ msg }: Props) {
               {t("runComplete.fullReport")}
             </Link>
           )}
-          {pineExists && (
-            <button
-              onClick={handlePineClick}
-              disabled={pineLoading}
-              className="text-sm text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1.5 font-medium disabled:opacity-50"
-            >
-              {pineLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Code2 className="h-3.5 w-3.5" />}
-              Pine Script
-            </button>
-          )}
           {msg.shadowId && (
             <a
               href={`/shadow-reports/${encodeURIComponent(msg.shadowId)}?format=html`}
@@ -131,9 +80,6 @@ export const RunCompleteCard = memo(function RunCompleteCard({ msg }: Props) {
             </a>
           )}
         </div>
-        {showPine && pineCode && (
-          <PineScriptViewer code={pineCode} onClose={() => setShowPine(false)} />
-        )}
       </div>
     </div>
   );

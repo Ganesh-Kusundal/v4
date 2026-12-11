@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   Bot,
   Globe,
-  Newspaper,
   RefreshCw,
   RotateCcw,
   Search,
@@ -34,8 +33,6 @@ import {
   type SectorMetricMode,
 } from "@/components/dashboard/SectorPerformanceChart";
 import { VolatilityRegimeChart } from "@/components/dashboard/VolatilityRegimeChart";
-import { VolatilityTrendChart } from "@/components/charts/VolatilityTrendChart";
-import { MarketSentimentSidebar } from "@/components/dashboard/MarketSentimentSidebar";
 import { GlobalMarketNewsSection } from "@/components/dashboard/GlobalMarketNewsSection";
 import { formatInr } from "@/lib/intradayEdge";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
@@ -65,7 +62,6 @@ const WORKSPACE_LINKS = [
   { label: "Backtesting Lab", to: "/backtesting-lab" },
   { label: "Portfolio", to: "/portfolio" },
   { label: "Options Lab", to: "/options" },
-  { label: "Alpha Zoo", to: "/alpha-zoo" },
   { label: "Correlation", to: "/correlation" },
 ] as const;
 
@@ -116,7 +112,6 @@ export function Dashboard() {
   const [sectorMetric, setSectorMetric] = useState<SectorMetricMode>("period");
   const [activeSymbols, setActiveSymbols] = useState<string[]>(IN_DEFAULT_ACTIVE_SYMBOLS);
   const [focusedSymbol, setFocusedSymbol] = useState<string | null>(null);
-  const [sentimentOpen, setSentimentOpen] = useState(true);
 
   const [market, setMarket] = useState<MarketOverviewResponse | null>(null);
   const [runs, setRuns] = useState<RunListItem[]>([]);
@@ -310,11 +305,6 @@ export function Dashboard() {
     return accounts.length > 0 && accounts.every((a) => a.status === "error");
   }, [portfolio]);
 
-  const benchmarkSymbols = useMemo(
-    () => (market ? market.indices.map((i) => i.symbol) : headlineSymbolsForScope),
-    [market, headlineSymbolsForScope],
-  );
-
   const isGlobalView = marketScope === "GLOBAL";
 
   return (
@@ -432,21 +422,6 @@ export function Dashboard() {
             <span className="hidden sm:inline">Refresh</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSentimentOpen((open) => !open)}
-            aria-pressed={sentimentOpen}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-              sentimentOpen
-                ? "border-primary/40 bg-primary/10 text-primary"
-                : "border-border/70 bg-card text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-            )}
-          >
-            <Newspaper className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Sentiment</span>
-          </button>
-
           <Link
             to="/agent"
             className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
@@ -457,13 +432,8 @@ export function Dashboard() {
         </div>
       </header>
 
-      {/* Main Content + Market Sentiment Sidebar */}
-      <div
-        className={cn(
-          "grid grid-cols-1 gap-5 items-start",
-          sentimentOpen && "xl:grid-cols-[minmax(0,1fr)_356px]",
-        )}
-      >
+      {/* Main Content */}
+      <div className="grid grid-cols-1 gap-5 items-start">
         <div className="min-w-0 space-y-5">
 
       {/* Error State */}
@@ -1077,8 +1047,6 @@ export function Dashboard() {
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
-
-        <VolatilityTrendChart days={30} />
       </section>
 
       {/* Row 3.75: Global Market News (Indian Outlets & Major Global Wires) */}
@@ -1274,16 +1242,6 @@ export function Dashboard() {
         </div>
       </section>
         </div>
-
-        {sentimentOpen && (
-          <MarketSentimentSidebar
-            focusedSymbol={focusedSymbol}
-            benchmarkSymbols={benchmarkSymbols}
-            onSelectBenchmark={handleFocusSymbol}
-            onClearFocusedSymbol={() => setFocusedSymbol(null)}
-            onClose={() => setSentimentOpen(false)}
-          />
-        )}
       </div>
     </div>
   );

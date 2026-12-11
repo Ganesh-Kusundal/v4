@@ -37,28 +37,20 @@
       "agent": "Plantea una pregunta de investigación o describe una estrategia con tus palabras.",
       "reports": "Consulta y compara backtests terminados.",
       "portfolio": "Consulta los saldos y posiciones de las cuentas conectadas.",
-      "alphaZoo": "Explora señales de selección de acciones y evalúa o compara su rendimiento histórico.",
       "optionsLab": "Construye estrategias de opciones, explora beneficios y riesgos y consulta cadenas de opciones de EE. UU.",
       "correlation": "Compara cómo se mueven los activos entre sí.",
-      "scheduled": "Repite una investigación según un horario.",
       "runtime": "Comprueba conexiones de brókeres y el estado de ejecución de operaciones.",
       "settings": "Configura modelos, fuentes de datos y conexiones de brókeres.",
-      "pixelOffice": "Planifica y asigna tareas de investigación. La asignación no inicia la ejecución; los rangos son etiquetas y no conceden permisos de negociación.",
-      "paperTrading": "Prueba operaciones diarias con fondos ficticios. No se envían órdenes al bróker. Los resultados excluyen dividendos en efectivo y no representan la rentabilidad total.",
       "researchArtifacts": "Guarda y reutiliza análisis respaldados por evidencia entre sesiones.",
       "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas."
     },
     "instructions": {
       "reports": "Primero pide al asistente un backtest de una estrategia y abre aquí sus resultados. Descarga los PDF y documentos generados en el chat desde la conversación original.",
       "portfolio": "Añade y activa una fuente de cuenta y actualiza las posiciones. Esta página resume los datos de las cuentas en modo de solo lectura.",
-      "alphaZoo": "Lee la definición del factor y elige mercado y fechas para evaluar o comparar señales. Valida las candidatas con un backtest.",
       "optionsLab": "Elige un preajuste o añade patas de opciones y ajusta precio, vencimiento y volatilidad; los resultados se actualizan automáticamente. El símbolo de la cadena real es independiente de la simulación.",
       "correlation": "Introduce al menos dos símbolos de activos, elige el período y pulsa Calcular.",
-      "scheduled": "Introduce la instrucción de investigación, elige la frecuencia y guarda. El programador local debe estar activado para ejecutar tareas; el envío requiere un canal configurado.",
       "runtime": "Primero configura una conexión de bróker en Ajustes o Cartera. Las operaciones disponibles dependen de sus capacidades y de tu autorización.",
       "settings": "Configura un modelo para empezar. Añade datos o conexiones de brókeres según lo necesites; investigar datos públicos de mercado no requiere una cuenta de bróker.",
-      "pixelOffice": "Planifica y asigna tareas de investigación. La asignación no inicia la ejecución; los rangos son etiquetas y no conceden permisos de negociación.",
-      "paperTrading": "Solo se liquidan velas diarias completas. Las estrategias leen días anteriores y ejecutan al cierre del día indicado. Espera 30 minutos tras el cierre habitual; no se programa ejecución automática.",
       "researchArtifacts": "Busca análisis anteriores, abre cualquier revisión o crea una revisión vinculada con nueva evidencia. Las conclusiones anteriores no cambian.",
       "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas."
     }
@@ -67,10 +59,8 @@
     "home": "Inicio",
     "agent": "Asistente de investigación",
     "runtime": "Estado de operaciones",
-    "scheduled": "Investigación programada",
     "reports": "Informes de backtest",
     "portfolio": "Posiciones de cuentas",
-    "alphaZoo": "Investigación de factores",
     "settings": "Configuración",
     "correlation": "Correlación de activos",
     "optionsLab": "Análisis de opciones",
@@ -91,8 +81,6 @@
     "mainNavigation": "Navegación principal",
     "about": "Acerca de",
     "sessionsLoadFailed": "No se pueden cargar las conversaciones.",
-    "pixelOffice": "Oficina de píxeles",
-    "paperTrading": "Trading simulado",
     "researchArtifacts": "Artefactos de investigación",
     "researchLab": "Laboratorio de investigación"
   },
@@ -241,116 +229,6 @@
     "diagnosticAuthenticationFailed": "Falló la autenticación. Revisa las credenciales configuradas.",
     "diagnosticNetworkUnreachable": "No se puede acceder al servicio del bróker o a la puerta de enlace local. Revisa la dirección de conexión y el acceso a la red y vuelve a intentarlo.",
     "diagnosticBrokerError": "El broker rechazó la solicitud de verificación de solo lectura. Reintenta o revisa los registros del backend."
-  },
-  "scheduled": {
-    "title": "Investigación programada",
-    "subtitle": "Ejecuciones de investigación recurrentes según tu reloj local — la periodicidad se mantiene incluso con cambios de horario de verano.",
-    "promptLabel": "Prompt de investigación",
-    "promptPlaceholder": "ej. Escaneo previo a la apertura: clasifica el volumen inusual de ayer y resume las noticias de la noche",
-    "modeLabel": "Periodicidad",
-    "modeTime": "A una hora del día",
-    "modeAdvanced": "Avanzado (cron o intervalo)",
-    "timeLabel": "Hora local",
-    "daysLabel": "Días",
-    "daysWeekdays": "Días de semana (lun–vie)",
-    "daysEveryDay": "Todos los días",
-    "scheduleLabel": "Expresión de programación",
-    "advancedHint": "Una expresión cron de 5 campos evaluada en la zona horaria seleccionada (minuto hora día mes día_de_semana; se permiten listas y rangos), o un intervalo simple en milisegundos.",
-    "timezoneLabel": "Zona horaria",
-    "create": "Programar ejecución",
-    "saveChanges": "Guardar cambios",
-    "cancelEdit": "Cancelar edición",
-    "editingHint": "Estás editando esta ejecución programada. Al guardar se conservan su identidad y su historial de ejecución.",
-    "promptRequired": "Ingresa un prompt de investigación antes de programar.",
-    "invalidTime": "Ingresa una hora válida en formato HH:MM.",
-    "executorHint": "Las ejecuciones solo funcionan cuando el servidor se inicia con VIBE_TRADING_ENABLE_SCHEDULER habilitado.",
-    "listTitle": "Ejecuciones programadas",
-    "loading": "Cargando ejecuciones programadas…",
-    "retry": "Reintentar",
-    "empty": "Aún no hay ejecuciones programadas — crea una arriba.",
-    "cadenceEvery": "Cada {{interval}}",
-    "cadenceDaily": "Diario a las {{time}}",
-    "cadenceWeekly": "{{days}} a las {{time}}",
-    "statusPending": "Pendiente",
-    "statusRunning": "En ejecución",
-    "statusCompleted": "Completado",
-    "statusFailed": "Fallido",
-    "statusCancelled": "Cancelado",
-    "statusExpired": "Caducado",
-    "noFurtherRuns": "No habrá más ejecuciones",
-    "endsAt": "Finaliza {{when}}",
-    "proposalCreateTitle": "Confirmación de investigación programada · Crear",
-    "proposalCancelTitle": "Confirmación de investigación programada · Cancelar",
-    "proposalConfirmed": "Confirmado",
-    "proposalDiscarded": "Descartado",
-    "proposalExpired": "Caducado",
-    "proposalCadence": "Frecuencia",
-    "proposalTimezone": "Zona horaria",
-    "proposalEndAt": "Hora de finalización",
-    "proposalNoEnd": "Ninguna",
-    "proposalDelivery": "Entrega del resultado",
-    "proposalInApp": "Solo en la aplicación",
-    "proposalDiscard": "Descartar",
-    "proposalConfirmCreate": "Confirmar creación",
-    "proposalConfirmCancel": "Confirmar cancelación",
-    "nextRun": "Próxima ejecución: {{when}}",
-    "lastError": "Último error: {{error}}",
-    "edit": "Editar",
-    "editAria": "Editar ejecución programada: {{prompt}}",
-    "editRunningDisabled": "Espera a que termine la ejecución o su entrega antes de editar.",
-    "delete": "Eliminar",
-    "deleteAria": "Eliminar ejecución programada: {{prompt}}",
-    "confirmDelete": "Confirmar eliminación",
-    "confirmDeleteAria": "Confirmar eliminación de ejecución programada: {{prompt}}",
-    "deliveryChannelLabel": "Canal de entrega",
-    "deliveryChannelPlaceholder": "Elige un canal configurado",
-    "deliveryInApp": "Solo en Vibe (no enviar)",
-    "deliveryNoChannels": "No hay canales de entrega habilitados configurados. Configura uno en Configuración → Canales.",
-    "deliveryChannelsLoadFailed": "No se pudieron cargar los canales de entrega configurados.",
-    "deliveryChannelUnavailable": "{{channel}} (no disponible actualmente)",
-    "deliveryTargetLabel": "Destino",
-    "deliveryTargetKind_destination": "Destino",
-    "deliveryTargetKind_email_address": "Dirección de email del destinatario",
-    "deliveryTargetKind_chat": "Chat",
-    "deliveryTargetKind_channel": "Canal",
-    "deliveryTargetPlaceholder": "chat, grupo, usuario, dirección o ID de canal",
-    "deliveryTargetDisabled": "Primero elige un canal de entrega.",
-    "deliveryHint": "El informe se envía cuando la ejecución termina, no cuando se programa.",
-    "deliveryTargetRequired": "Indica un destino para ese canal, o deja la entrega solo en Vibe.",
-    "deliverySummary": "{{channel}} → {{target}}",
-    "deliveryUnknownTarget": "Destino configurado",
-    "deliveryFormatLabel": "Formato del informe por email",
-    "deliveryFormatDefault": "Predeterminado del canal (texto plano)",
-    "deliveryFormatHtml": "Email HTML",
-    "deliveryFormatPdf": "PDF adjunto",
-    "proposalPdfProtection": "Protección del PDF con contraseña",
-    "proposalPdfProtectionOn": "Activada",
-    "proposalPdfProtectionOff": "Desactivada",
-    "deliveryFormatDefaultHint": "Mantiene el comportamiento de texto plano existente.",
-    "deliveryFormatHtmlHint": "Muestra el informe completo como HTML sanitizado en el cuerpo del email.",
-    "deliveryFormatPdfHint": "Adjunta el informe completo como PDF y deja solo un aviso breve en el cuerpo.",
-    "delivery_none": "Se enviará a {{channel}} tras la próxima ejecución",
-    "delivery_pending": "Informe pendiente de envío a {{channel}}",
-    "delivery_sending": "Enviando el informe a {{channel}}",
-    "delivery_accepted": "Informe aceptado por {{channel}} (sin confirmación del proveedor)",
-    "delivery_sent": "Informe enviado a {{channel}}",
-    "delivery_failed": "No se pudo enviar a {{channel}}",
-    "verdictEmpty": "Sin veredicto aún",
-    "verdictUnreadable": "No se pudo leer el último veredicto",
-    "verdictNoCalls": "Sin señales",
-    "verdictDelta": "{{was}} → {{now}}",
-    "verdictRecorded": "a fecha de {{when}}",
-    "deliveryKnownTargetLabel": "Destino conocido",
-    "deliveryKnownTargetPlaceholder": "Elegir un destino conocido…",
-    "deliverySuggestionKind_private_chat": "Mi chat privado",
-    "deliveryTargetPlaceholder_email_address": "name@example.com",
-    "deliveryTargetPlaceholder_chat": "ID de chat, grupo o usuario",
-    "deliveryTargetPlaceholder_channel": "ID del canal",
-    "deliveryTargetPlaceholder_destination": "chat, grupo, usuario, dirección o ID de canal",
-    "deliveryTargetPlaceholder_slack_destination": "#canal, @usuario o ID de conversación",
-    "deliveryTargetKind_slack_destination": "Destino",
-    "deliveryProtectPdf": "Proteger el PDF con contraseña",
-    "deliveryProtectPdfUnavailable": "No hay una contraseña de PDF configurada. Defínela en Ajustes > Canales > Correo electrónico para activar la protección."
   },
   "reports": {
     "badge": "Informes",
@@ -569,556 +447,6 @@
     "modelDiscoveryUnavailable": "El proveedor no devolvió una lista de modelos. Aún puedes escribir un ID de modelo exacto.",
     "modelPickerHint": "Carga las opciones del proveedor o escribe un ID de modelo personalizado exacto.",
     "clearApiKey": "Borrar clave de API guardada",
-    "channels": {
-      "title": "Canales de mensajería",
-      "description": "Conecta adaptadores de chat al mismo runtime de sesión de Vibe-Trading usado por la interfaz web y la CLI.",
-      "runtime": "Runtime",
-      "running": "En ejecución",
-      "stopped": "Detenido",
-      "enabled": "Habilitado",
-      "disabled": "Deshabilitado",
-      "loaded": "Cargado",
-      "notLoaded": "No cargado",
-      "unavailable": "No disponible",
-      "channel": "Canal",
-      "state": "Estado",
-      "recovery": "Recuperación",
-      "noRecovery": "Listo",
-      "refresh": "Actualizar",
-      "start": "Iniciar canales",
-      "stop": "Detener canales",
-      "started": "Canales de mensajería iniciados",
-      "stoppedToast": "Canales de mensajería detenidos",
-      "refreshFailed": "Error al actualizar los canales de mensajería",
-      "startFailed": "Error al iniciar los canales de mensajería",
-      "stopFailed": "Error al detener los canales de mensajería",
-      "config": {
-        "toggleConfig": "Configurar {{name}}",
-        "keepCurrent": "Mantener el valor actual ({{masked}})",
-        "secretNotSet": "Sin definir",
-        "clearSecret": "Borrar",
-        "required": "Obligatorio",
-        "listPlaceholder": "Escribe un valor y pulsa Intro para añadirlo",
-        "removeValue": "Quitar {{value}}",
-        "save": "Guardar configuración",
-        "hotApply": "Guardar se aplica al instante: no hace falta reiniciar.",
-        "saved": "Configuración del canal guardada",
-        "appliedInPlace": "Ajustes guardados sin reconectar el canal.",
-        "appliedReset": "Ajustes guardados. Se reiniciaron las conexiones de los canales.",
-        "appliedOnStart": "Ajustes guardados. Los cambios se aplicarán al iniciar los canales.",
-        "appliedReconnect": "Ajustes guardados. Se reconectó este canal.",
-        "appliedStored": "Configuración guardada. No hay ningún adaptador de entrega implementado, por lo que no se envía ni se recibe nada.",
-        "saveFailed": "No se pudo guardar la configuración del canal: {{message}}",
-        "test": "Probar conexión",
-        "testing": "Probando…",
-        "testOk": "Conexión verificada",
-        "testFailed": "La prueba de conexión falló: {{message}}",
-        "testCodeOk": "El proveedor aceptó estas credenciales.",
-        "testCodeInvalidCredentials": "El proveedor rechazó estas credenciales.",
-        "testCodeNetwork": "No se pudo contactar con el proveedor.",
-        "testCodeUnsupported": "Este canal no admite pruebas de conexión.",
-        "testedSavedConfig": "Se probó la configuración guardada.",
-        "testedDraftConfig": "Se probaron los valores actuales del formulario (aún sin guardar).",
-        "enable": "Activar canal",
-        "enableHint": "Desactivarlo conserva las credenciales guardadas: puedes volver a activarlo cuando quieras.",
-        "enabledToast": "Canal activado",
-        "disabledToast": "Canal desactivado",
-        "enableFailed": "No se pudo activar el canal: {{message}}",
-        "disableFailed": "No se pudo desactivar el canal: {{message}}",
-        "enableRejected": "El proveedor rechazó estas credenciales, así que el canal no se activó.",
-        "enableRejectedDetail": "Respuesta del proveedor: {{detail}}",
-        "enableAnyway": "Activar igualmente",
-        "enableAnywayHint": "Activar igualmente omite la verificación de credenciales; el canal podría no conectarse.",
-        "notWritable": "La configuración del canal se guarda en un archivo YAML ({{path}}), que la interfaz web no puede editar. Edita ese archivo directamente para cambiar las credenciales.",
-        "notWritableChip": "Solo lectura (YAML)",
-        "sdkMissing": "SDK de ejecución no instalado — {{hint}}",
-        "sdkMissingNoHint": "El SDK de ejecución no está instalado; el canal se puede configurar, pero podría no iniciarse.",
-        "noFields": "Este canal no tiene campos configurables.",
-        "loadFailed": "No se pudo cargar la configuración del canal."
-      },
-      "fields": {
-        "dingtalk": {
-          "client_id": {
-            "label": "Client ID (AppKey)",
-            "help": "El AppKey de la app, en la página de credenciales de la consola de desarrolladores de DingTalk."
-          },
-          "client_secret": {
-            "label": "Client Secret (AppSecret)",
-            "help": "El AppSecret de la app. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "allow_from": {
-            "label": "Remitentes permitidos",
-            "help": "Lista opcional de IDs de remitente de DingTalk autorizados a hablar con el agente (\"*\" permite a todos). Los remitentes no emparejados reciben un código de emparejamiento por mensaje directo."
-          },
-          "allow_remote_media_redirects": {
-            "label": "Permitir redirecciones de medios",
-            "help": "Seguir las redirecciones del proveedor al descargar medios de los mensajes. Desactivado por defecto."
-          },
-          "remote_media_redirect_allowed_hosts": {
-            "label": "Hosts de redirección permitidos",
-            "help": "Hosts permitidos cuando se activan las redirecciones de medios. Una lista vacía bloquea todas las redirecciones entre hosts."
-          },
-          "group_user_isolation": {
-            "label": "Sesiones por usuario en grupos",
-            "help": "Dar a cada miembro del grupo su propia sesión del agente en lugar de una compartida."
-          },
-          "force_ipv4": {
-            "label": "Forzar IPv4",
-            "help": "Vincula las llamadas a la API de DingTalk a IPv4. Útil cuando la lista blanca de IP de salida tiene una IPv4 estable pero el prefijo IPv6 cambia constantemente."
-          }
-        },
-        "qq": {
-          "app_id": {
-            "label": "AppID",
-            "help": "El AppID del bot, en la configuración de la app en la QQ Open Platform (q.qq.com)."
-          },
-          "secret": {
-            "label": "AppSecret",
-            "help": "El AppSecret del bot. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "allow_from": {
-            "label": "Remitentes permitidos",
-            "help": "Lista opcional de openids de remitentes de QQ autorizados a hablar con el agente (\"*\" permite a todos). Los remitentes no emparejados reciben un código de emparejamiento por mensaje directo."
-          },
-          "msg_format": {
-            "label": "Formato de mensaje",
-            "help": "Formato de respuesta: plain o markdown."
-          },
-          "ack_message": {
-            "label": "Mensaje de confirmación",
-            "help": "Confirmación inmediata que se envía al recibir un mensaje. Déjalo vacío para desactivarla."
-          },
-          "media_dir": {
-            "label": "Directorio de medios",
-            "help": "Dónde se guardan los archivos adjuntos entrantes. Si está vacío, se usa ~/.vibe-trading/media/qq."
-          },
-          "download_chunk_size": {
-            "label": "Tamaño de bloque de descarga",
-            "help": "Bytes por bloque al descargar archivos adjuntos (predeterminado 262144)."
-          },
-          "download_max_bytes": {
-            "label": "Tamaño máximo de descarga (bytes)",
-            "help": "Límite de seguridad para la descarga de un solo archivo adjunto (predeterminado 209715200 = 200 MB)."
-          }
-        },
-        "email": {
-          "consent_granted": {
-            "label": "Consentimiento otorgado",
-            "help": "Interruptor de permiso principal. El canal solo lee y envía correo después de que otorgues el consentimiento explícitamente."
-          },
-          "imap_host": {
-            "label": "Host IMAP",
-            "help": "Servidor de correo entrante, p. ej. imap.gmail.com. El correo entrante se sondea desde este servidor."
-          },
-          "imap_port": {
-            "label": "Puerto IMAP",
-            "help": "Puerto entrante (predeterminado 993 con SSL)."
-          },
-          "imap_username": {
-            "label": "Usuario IMAP",
-            "help": "Cuenta del buzón para iniciar sesión por IMAP; normalmente es la dirección de correo completa."
-          },
-          "imap_password": {
-            "label": "Contraseña IMAP",
-            "help": "Contraseña del buzón o contraseña de aplicación para IMAP. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "imap_mailbox": {
-            "label": "Buzón IMAP",
-            "help": "Carpeta que se sondea en busca de correo nuevo (predeterminada INBOX)."
-          },
-          "imap_use_ssl": {
-            "label": "SSL de IMAP",
-            "help": "Conectar a IMAP mediante SSL (activado de forma predeterminada; necesario para el puerto 993)."
-          },
-          "imap_use_tls": {
-            "label": "STARTTLS de IMAP",
-            "help": "Si SSL de IMAP está desactivado, cifrar la conexión con STARTTLS antes de iniciar sesión (activado de forma predeterminada; lo habitual en el puerto 143). Desactívalo solo para un servidor sin TLS en una red de confianza: la contraseña se enviaría en texto plano."
-          },
-          "smtp_host": {
-            "label": "Host SMTP",
-            "help": "Servidor de correo saliente, p. ej. smtp.gmail.com. Las respuestas se envían a través de este servidor."
-          },
-          "smtp_port": {
-            "label": "Puerto SMTP",
-            "help": "Puerto saliente (predeterminado 587 con STARTTLS; 465 para SSL implícito)."
-          },
-          "smtp_username": {
-            "label": "Usuario SMTP",
-            "help": "Cuenta para autenticarse con el servidor SMTP; normalmente es la dirección de correo completa."
-          },
-          "smtp_password": {
-            "label": "Contraseña SMTP",
-            "help": "Contraseña o contraseña de aplicación para SMTP. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "smtp_use_tls": {
-            "label": "STARTTLS de SMTP",
-            "help": "Cifrar la conexión SMTP con STARTTLS (activado de forma predeterminada; lo habitual en el puerto 587). En la práctica es excluyente con SSL de SMTP."
-          },
-          "smtp_use_ssl": {
-            "label": "SSL de SMTP",
-            "help": "Conectar a SMTP mediante TLS implícito, p. ej. el puerto 465 (desactivado de forma predeterminada). En la práctica es excluyente con STARTTLS."
-          },
-          "verify_tls": {
-            "label": "Verificar el certificado TLS",
-            "help": "Verificar el certificado TLS y el nombre de host del servidor de correo (recomendado). Desactivar solo para servidores con certificados autofirmados o de CA interna."
-          },
-          "from_address": {
-            "label": "Dirección de remitente",
-            "help": "Dirección desde la que se envían las respuestas. Si se deja vacía, se usa el usuario SMTP."
-          },
-          "auto_reply_enabled": {
-            "label": "Respuestas automáticas",
-            "help": "Responder automáticamente al correo entrante. Los envíos iniciados por el agente no se ven afectados."
-          },
-          "poll_interval_seconds": {
-            "label": "Intervalo de sondeo (s)",
-            "help": "Con qué frecuencia se comprueba el buzón IMAP en busca de correo nuevo (predeterminado 30, mínimo 5)."
-          },
-          "mark_seen": {
-            "label": "Marcar como leído",
-            "help": "Marcar como leídos los correos procesados en el buzón."
-          },
-          "post_action": {
-            "label": "Acción posterior",
-            "help": "Qué hacer con los correos procesados: delete (eliminar), move (mover a otro buzón) o vacío para conservarlos."
-          },
-          "post_action_move_mailbox": {
-            "label": "Mover a buzón",
-            "help": "Buzón de destino usado cuando la acción posterior es move."
-          },
-          "post_action_expunge": {
-            "label": "Expurgar tras eliminar",
-            "help": "Eliminar definitivamente los correos borrados (expunge) en lugar de dejarlos marcados."
-          },
-          "post_action_ignore_skipped": {
-            "label": "Omitir propios y filtrados",
-            "help": "No aplicar la acción posterior a los correos omitidos (los tuyos y los de remitentes filtrados por la lista) (activado de forma predeterminada)."
-          },
-          "max_body_chars": {
-            "label": "Máx. de caracteres del cuerpo",
-            "help": "Truncar el cuerpo de cada correo a este número de caracteres (predeterminado 12000)."
-          },
-          "subject_prefix": {
-            "label": "Prefijo del asunto",
-            "help": "Prefijo que se añade al asunto de las respuestas (predeterminado \"Re: \")."
-          },
-          "allow_from": {
-            "label": "Remitentes permitidos",
-            "help": "Lista de direcciones autorizadas que pueden hablar con el agente (\"*\" permite a todos). Los remitentes no emparejados reciben un código de emparejamiento en la respuesta."
-          },
-          "verify_dkim": {
-            "label": "Verificar DKIM",
-            "help": "Exigir una cabecera Authentication-Results con dkim=pass. Desactivar DKIM y SPF a la vez acepta cabeceras From falsificadas."
-          },
-          "verify_spf": {
-            "label": "Verificar SPF",
-            "help": "Exigir una cabecera Authentication-Results con spf=pass. Desactivar DKIM y SPF a la vez acepta cabeceras From falsificadas."
-          },
-          "allowed_attachment_types": {
-            "label": "Tipos de adjunto permitidos",
-            "help": "Lista MIME permitida para adjuntos entrantes, p. ej. application/pdf o image/*. Déjala vacía para desactivar los adjuntos."
-          },
-          "max_attachment_size": {
-            "label": "Tamaño máx. de adjunto (bytes)",
-            "help": "Tamaño máximo por adjunto, en bytes (predeterminado 2000000 = 2 MB)."
-          },
-          "max_attachments_per_email": {
-            "label": "Máx. adjuntos por correo",
-            "help": "Cuántos adjuntos se aceptan de un mismo correo (predeterminado 5)."
-          },
-          "trusted_authserv_id": {
-            "label": "Servidor de autenticación de confianza",
-            "help": "authserv-id del servidor receptor, p. ej. mx.google.com. Tu proveedor debe eliminar las cabeceras Authentication-Results falsificadas entrantes que usen este ID. Obligatorio al verificar SPF o DKIM; vacío rechaza el correo entrante."
-          },
-          "pdf_password": {
-            "label": "Contraseña del informe PDF",
-            "help": "Contraseña opcional para informes PDF programados que soliciten protección expresamente. Se guarda en el servidor y nunca se incluye en las tareas programadas ni se devuelve al navegador."
-          }
-        },
-        "websocket": {
-          "host": {
-            "label": "Host de escucha",
-            "help": "Dirección local a la que se enlaza el servidor WebSocket (predeterminada 127.0.0.1, solo local). Un host comodín como 0.0.0.0 o :: expone el servidor en todas las interfaces y se rechaza salvo que se configure un token o un secreto de emisión."
-          },
-          "port": {
-            "label": "Puerto de escucha",
-            "help": "Puerto local en el que escucha el servidor WebSocket (predeterminado 8765). Se ignora si se define una ruta de socket Unix."
-          },
-          "unix_socket_path": {
-            "label": "Ruta de socket Unix",
-            "help": "Ruta absoluta opcional. Si se define, el servidor escucha en este socket Unix en lugar del host y el puerto."
-          },
-          "path": {
-            "label": "Ruta de actualización",
-            "help": "Ruta de actualización WebSocket a la que se conectan los clientes (predeterminada /). Debe empezar por \"/\"."
-          },
-          "token": {
-            "label": "Token estático",
-            "help": "Secreto compartido que se valida con el parámetro token durante el handshake. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "token_issue_path": {
-            "label": "Ruta de emisión de tokens",
-            "help": "Ruta HTTP GET que entrega tokens de un solo uso y corta vida en JSON. Debe ser distinta de la ruta de actualización."
-          },
-          "token_issue_secret": {
-            "label": "Secreto de emisión",
-            "help": "Secreto Bearer que exige la ruta de emisión (Authorization: Bearer o X-Vibe-Trading-Auth). Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "token_ttl_s": {
-            "label": "TTL del token emitido (s)",
-            "help": "Vida útil del token emitido por la ruta de emisión, en segundos (30-86400, predeterminado 300)."
-          },
-          "websocket_requires_token": {
-            "label": "Exigir token",
-            "help": "Rechazar los handshakes que no presenten un token estático o emitido válido (activado de forma predeterminada)."
-          },
-          "allow_from": {
-            "label": "Clientes permitidos",
-            "help": "Lista de IDs de cliente autorizados a conectarse (\"*\" permite a todos, valor predeterminado)."
-          },
-          "streaming": {
-            "label": "Transmitir salida",
-            "help": "Enviar los deltas de salida del modelo a los clientes conectados mientras se generan."
-          },
-          "max_message_bytes": {
-            "label": "Máx. bytes por mensaje",
-            "help": "Tamaño máximo del frame entrante, en bytes (predeterminado 37748736; 1024-41943040)."
-          },
-          "ping_interval_s": {
-            "label": "Intervalo de ping (s)",
-            "help": "Segundos entre pings de keepalive (5-300, predeterminado 20)."
-          },
-          "ping_timeout_s": {
-            "label": "Timeout de ping (s)",
-            "help": "Segundos de espera de una respuesta de ping antes de cerrar la conexión (5-300, predeterminado 20)."
-          },
-          "ssl_certfile": {
-            "label": "Ruta del certificado TLS",
-            "help": "Ruta del certificado PEM en el servidor para WSS. Configura certificado y clave juntos o ninguno; son rutas de archivo del servidor, no material subido."
-          },
-          "ssl_keyfile": {
-            "label": "Ruta de la clave TLS",
-            "help": "Ruta de la clave privada PEM en el servidor para WSS. Configura certificado y clave juntos o ninguno; son rutas de archivo del servidor, no material subido."
-          }
-        },
-        "feishu": {
-          "app_id": {
-            "label": "App ID",
-            "help": "El App ID de la aplicación en la consola de desarrolladores de Feishu / Lark (empieza por cli_)."
-          },
-          "app_secret": {
-            "label": "App Secret",
-            "help": "El App Secret de la aplicación. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "encrypt_key": {
-            "label": "Encrypt Key",
-            "help": "La Encrypt Key de la configuración de suscripción a eventos; opcional en el modo de conexión persistente."
-          },
-          "verification_token": {
-            "label": "Verification Token",
-            "help": "El Verification Token de la configuración de suscripción a eventos; opcional en el modo de conexión persistente."
-          },
-          "allow_from": {
-            "label": "Remitentes permitidos",
-            "help": "Lista blanca opcional de IDs de remitentes de Feishu autorizados a hablar con el agente; vacía significa todos los que el bot puede ver."
-          },
-          "react_emoji": {
-            "label": "Emoji de procesamiento",
-            "help": "Emoji con el que el bot reacciona al mensaje entrante mientras el agente trabaja (por defecto THUMBSUP)."
-          },
-          "done_emoji": {
-            "label": "Emoji de finalización",
-            "help": "Emoji con el que reacciona al completarse la tarea; vacío para no reaccionar."
-          },
-          "tool_hint_prefix": {
-            "label": "Prefijo de pistas de herramientas",
-            "help": "Prefijo que se muestra antes de las pistas de herramientas en línea de la respuesta."
-          },
-          "group_policy": {
-            "label": "Política de grupos",
-            "help": "\"mention\": responde solo cuando se menciona al bot en grupos; \"open\": responde a todos los mensajes del grupo."
-          },
-          "reply_to_message": {
-            "label": "Citar el mensaje original",
-            "help": "Responder citando el mensaje original."
-          },
-          "streaming": {
-            "label": "Respuestas en streaming",
-            "help": "Emite la respuesta con ediciones en vivo de tarjetas mediante CardKit."
-          },
-          "domain": {
-            "label": "Dominio",
-            "help": "\"feishu\" para Feishu China (open.feishu.cn), \"lark\" para Lark internacional (open.larksuite.com)."
-          },
-          "topic_isolation": {
-            "label": "Sesiones por tema",
-            "help": "Asigna a cada tema del grupo su propia sesión del agente."
-          }
-        },
-        "slack": {
-          "bot_token": {
-            "label": "Token del bot (xoxb-)",
-            "help": "El token OAuth de usuario bot de Slack (empieza por xoxb-). Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "app_token": {
-            "label": "Token de la app (xapp-)",
-            "help": "El token de nivel de aplicación de Slack (empieza por xapp-) con el ámbito connections:write, necesario para Socket Mode. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "user_token_read_only": {
-            "label": "Token de usuario en solo lectura",
-            "help": "Indicador de comportamiento, no una credencial: mantiene el acceso con token de usuario en solo lectura."
-          },
-          "reply_in_thread": {
-            "label": "Responder en hilo",
-            "help": "Responder en un hilo bajo el mensaje original en lugar de publicar directamente en el canal."
-          },
-          "react_emoji": {
-            "label": "Emoji de procesamiento",
-            "help": "Emoji con el que se reacciona a un mensaje entrante mientras el agente trabaja (por defecto eyes)."
-          },
-          "done_emoji": {
-            "label": "Emoji de finalización",
-            "help": "Emoji con el que se reacciona cuando la tarea termina (por defecto white_check_mark). Déjalo vacío para no usar ninguno."
-          },
-          "include_thread_context": {
-            "label": "Incluir contexto del hilo",
-            "help": "Anteponer las respuestas anteriores del hilo como contexto la primera vez que el bot es incorporado a él."
-          },
-          "thread_context_limit": {
-            "label": "Límite de contexto del hilo",
-            "help": "Número máximo de mensajes del hilo incluidos como contexto (por defecto 20)."
-          },
-          "allow_from": {
-            "label": "Remitentes permitidos",
-            "help": "Lista blanca de IDs de usuario de Slack autorizados a hablar con el agente. El acceso a MD y canales también está controlado por la política de MD y la política de grupos."
-          },
-          "group_policy": {
-            "label": "Política de grupos",
-            "help": "\"mention\": responde solo cuando se menciona al bot en un canal; \"open\": responde a todos los mensajes del canal; \"allowlist\": responde solo en los canales enumerados abajo."
-          },
-          "group_allow_from": {
-            "label": "Canales permitidos",
-            "help": "IDs de canales en los que el bot responde cuando la política de grupos es \"allowlist\"."
-          },
-          "group_require_mention": {
-            "label": "Requerir mención en canales permitidos",
-            "help": "Con la política \"allowlist\", exigir además una @mención antes de responder en los canales aprobados. Sin efecto para \"mention\" u \"open\"."
-          }
-        },
-        "discord": {
-          "token": {
-            "label": "Token del bot",
-            "help": "El token del bot desde el portal de desarrolladores de Discord (no un token de usuario ni OAuth). Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "allow_from": {
-            "label": "Remitentes permitidos",
-            "help": "Lista blanca opcional de IDs de usuario de Discord que pueden hablar con el agente. Déjala vacía para permitir a todos."
-          },
-          "allow_channels": {
-            "label": "Canales permitidos",
-            "help": "Lista blanca opcional de IDs de canales de Discord en los que el bot responde. Déjala vacía para permitir todos los canales."
-          },
-          "intents": {
-            "label": "Intents del gateway",
-            "help": "Campo de bits de intents del gateway como entero (por defecto 37377 = GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT). MESSAGE CONTENT es un intent privilegiado que debe activarse en el portal de desarrolladores o el bot no podrá conectarse."
-          },
-          "group_policy": {
-            "label": "Política de grupos",
-            "help": "\"mention\": responde solo cuando se menciona al bot con @ en un canal del servidor; \"open\": responde a todos los mensajes del canal (sin salir de las listas blancas)."
-          },
-          "read_receipt_emoji": {
-            "label": "Emoji de lectura",
-            "help": "Emoji con el que se acusa recibo de un mensaje entrante de inmediato (por defecto 👀); se retira cuando llega la respuesta."
-          },
-          "working_emoji": {
-            "label": "Emoji de procesamiento",
-            "help": "Emoji con el que se reacciona mientras el agente sigue trabajando (por defecto 🔧); se añade tras el retardo del emoji de procesamiento."
-          },
-          "working_emoji_delay": {
-            "label": "Retardo del emoji de procesamiento (s)",
-            "help": "Segundos que se esperan antes de añadir el emoji de procesamiento, para que las respuestas rápidas nunca lo muestren (por defecto 2.0)."
-          },
-          "streaming": {
-            "label": "Respuestas en streaming",
-            "help": "Transmitir la respuesta editando progresivamente un único mensaje de Discord en lugar de enviar un solo mensaje final."
-          },
-          "proxy": {
-            "label": "URL del proxy",
-            "help": "Proxy HTTP opcional por el que pasan la conexión al gateway y las llamadas a la API, p. ej. http://host:port."
-          },
-          "proxy_username": {
-            "label": "Usuario del proxy",
-            "help": "Usuario del proxy; debe indicarse junto con la contraseña del proxy o no indicarse: un par a medias se ignora con un aviso. Se guarda en el servidor y nunca se devuelve al navegador."
-          },
-          "proxy_password": {
-            "label": "Contraseña del proxy",
-            "help": "Contraseña del proxy; debe indicarse junto con el usuario del proxy o no indicarse: un par a medias se ignora con un aviso. Se guarda en el servidor y nunca se devuelve al navegador."
-          }
-        }
-      },
-      "guides": {
-        "dingtalk": {
-          "title": "Guía de configuración de DingTalk",
-          "intro": "Los bots de DingTalk usan el modo Stream, así que no hace falta una URL de callback pública.",
-          "step1": "Crea una app en la consola de desarrolladores de DingTalk (open-dev.dingtalk.com).",
-          "step2": "Añade la capacidad de bot a la app y activa el modo Stream.",
-          "step3": "Copia el AppKey de la app en Client ID y su AppSecret en Client Secret.",
-          "step4": "Publica la app para que esté disponible en tu organización.",
-          "step5": "Vuelve aquí y activa el canal.",
-          "docsLabel": "Abrir la consola de desarrolladores de DingTalk"
-        },
-        "qq": {
-          "title": "Guía de configuración de QQ",
-          "intro": "Los bots de QQ se conectan por WebSocket mediante el SDK oficial botpy, así que no hace falta una URL de callback pública.",
-          "step1": "Regístrate en la QQ Open Platform (q.qq.com) y crea un bot.",
-          "step2": "Copia el AppID y el AppSecret desde la página de configuración de desarrollo del bot.",
-          "step3": "Pégalos en los campos AppID y AppSecret de arriba.",
-          "step4": "Añade el bot a un grupo de QQ o chatea con él en privado, siguiendo las reglas de sandbox/publicación de la plataforma.",
-          "step5": "Vuelve aquí y activa el canal.",
-          "docsLabel": "Abrir la QQ Open Platform"
-        },
-        "email": {
-          "title": "Guía de configuración de correo",
-          "intro": "El canal de correo sondea el buzón por IMAP y responde por SMTP, así que no necesita una URL de callback pública.",
-          "step1": "Obtén los hosts y puertos de IMAP y SMTP de tu proveedor (normalmente imap.<proveedor> en 993 y smtp.<proveedor> en 587).",
-          "step2": "Activa IMAP y SMTP en los ajustes de tu buzón y, si el proveedor lo exige (Gmail, QQ Mail y otros con verificación en dos pasos), crea una contraseña de aplicación.",
-          "step3": "Rellena las credenciales de IMAP y SMTP de arriba, define la dirección de remitente y añade tu propia dirección a «Remitentes permitidos».",
-          "step4": "Revisa arriba el acceso IMAP, la carpeta del buzón y el acceso SMTP antes de guardar.",
-          "step5": "Marca «Consentimiento otorgado» y activa el canal; las respuestas automáticas llegarán a los remitentes que superen las comprobaciones DKIM/SPF.",
-          "docsLabel": "Abrir la documentación de Vibe-Trading"
-        },
-        "websocket": {
-          "title": "Guía de configuración de WebSocket",
-          "intro": "El canal WebSocket ejecuta su propio servidor local al que los clientes se conectan por una URL WebSocket, así que no necesita una URL de callback pública.",
-          "step1": "Elige una dirección de escucha: mantén 127.0.0.1 para uso solo local, o define 0.0.0.0 / :: para exponer el servidor; un host comodín exige un token o un secreto de emisión.",
-          "step2": "Define un token estático, o una ruta de emisión con su secreto Bearer para que los clientes pidan tokens de corta vida.",
-          "step3": "Conecta los clientes con ws://host:port/path?client_id=...&token=...",
-          "step4": "Guardar con el canal en marcha cambia el servidor en caliente: los clientes conectados (incluido este chat de la interfaz web) se desconectan un momento y vuelven a conectarse.",
-          "step5": "Revisa arriba el certificado y la clave SSL y la disponibilidad de la dirección antes de guardar.",
-          "docsLabel": "Abrir la documentación de Vibe-Trading"
-        },
-        "feishu": {
-          "title": "Configuración del bot de Feishu / Lark",
-          "intro": "Los bots de Feishu usan una conexión persistente por WebSocket, así que no necesitas IP pública ni webhook.",
-          "step1": "Crea una aplicación personalizada en la plataforma para desarrolladores de Feishu (open.feishu.cn), o créala por escaneo QR desde la terminal con vibe-trading channels login feishu, que guarda el App ID y el App Secret automáticamente.",
-          "step2": "Añade la capacidad de bot a la aplicación.",
-          "step3": "En Suscripción a eventos, suscríbete a «Recibir mensajes im.message.receive_v1» y elige el modo de conexión persistente.",
-          "step4": "Copia el App ID y el App Secret desde Credenciales e información básica y pégalos en los campos de arriba.",
-          "step5": "Crea una versión y publica la aplicación (con aprobación del administrador si tu tenant lo exige); después guarda aquí el canal activado: no hay ningún adaptador de entrega implementado en esta compilación, por lo que activarlo solo almacena la configuración. En tenants internacionales de Lark, pon el dominio en lark.",
-          "docsLabel": "Abrir la plataforma para desarrolladores de Feishu"
-        },
-        "discord": {
-          "title": "Guía de configuración de Discord",
-          "intro": "Los bots de Discord se conectan al gateway con un token de bot, así que no necesitas IP pública ni webhook.",
-          "step1": "Crea una aplicación en el portal de desarrolladores de Discord (discord.com/developers).",
-          "step2": "Abre la página Bot, restablece el token y cópialo.",
-          "step3": "En Privileged Gateway Intents, activa MESSAGE CONTENT INTENT (los intents por defecto lo requieren).",
-          "step4": "Genera una URL de invitación OAuth2 con el ámbito bot (y applications.commands) y añade el bot a tu servidor.",
-          "step5": "Pega aquí el token y activa el canal.",
-          "docsLabel": "Abrir la documentación para desarrolladores de Discord"
-        }
-      }
-    },
     "generation": "Generación",
     "dataSourceSettings": "Configuración de fuentes de datos",
     "dataSourceSettingsDesc": "Configura las credenciales opcionales de datos de mercado usadas por los backtests y agentes de investigación.",
@@ -1207,65 +535,33 @@
     "reasoning": "Pensándolo…",
     "running": "en ejecución",
     "newMessages": "Mensajes nuevos",
-    "newResearchGoal": "Nuevo objetivo de investigación",
-    "goal": "Objetivo",
-    "criteria": "Criterios",
-    "evidence": "Evidencia",
-    "recentEvidence": "Evidencia reciente",
     "continue": "Continuar",
     "edit": "Editar",
     "cancel": "Cancelar",
     "save": "Guardar",
-    "cancelGoal": "Cancelar objetivo",
-    "describeGoal": "Describe el objetivo de investigación a asociar con esta sesión",
     "placeholder": "ej. Probar una estrategia simple de media móvil en RELIANCE durante 2024",
     "send": "Enviar mensaje",
     "messageInputLabel": "Mensaje para el agente",
     "inputHint": "Enter para enviar · Shift+Enter para nueva línea",
-    "editGoalObjectiveLabel": "Editar objetivo de la meta de investigación",
     "exportChat": "Exportar chat",
     "stopGeneration": "Detener generación",
-    "runSwarmTeam": "Ejecutar equipo swarm",
-    "uploadFile": "Subir archivo",
     "checkConnector": "Verificar conector",
     "analyzePortfolio": "Analizar portafolio del conector",
     "executionTimedOut": "Se agotó el tiempo de ejecución, detenido automáticamente",
-    "researchGoalAttached": "Objetivo de investigación asociado",
-    "failedToStartGoal": "Error al iniciar el objetivo.",
-    "researchGoalCancelled": "Objetivo de investigación cancelado",
-    "failedToCancelGoal": "Error al cancelar el objetivo.",
-    "researchGoalUpdated": "Objetivo de investigación actualizado",
-    "failedToUpdateGoal": "Error al actualizar el objetivo.",
-    "failedToLoadGoal": "Error al cargar el objetivo.",
     "cancelRequestSent": "Deteniendo…",
     "cancelFailed": "No se pudo detener — intenta de nuevo.",
     "connectorHalted": "Runtime del conector detenido",
     "failedToHaltConnector": "Error al detener el runtime del conector.",
     "cancelledFromUI": "Cancelado desde la interfaz web.",
-    "executablesNotAllowed": "No se permiten ejecutables ni archivos comprimidos",
-    "fileSizeExceeds": "El tamaño del archivo supera el límite de 50 MB",
-    "uploaded": "Subido: {{filename}}",
-    "attachmentLimit": "Puedes adjuntar hasta {{count}} archivos",
-    "dropFiles": "Suelta los archivos aquí",
-    "removeAttachment": "Eliminar {{filename}}",
-    "uploadFailed": "Error al subir: {{error}}",
     "messageTooLong": "El mensaje supera {{limit}} caracteres, incluidos los datos de los adjuntos y las instrucciones del equipo. Acórtalo antes de enviarlo.",
     "failedToSend": "Error al enviar el mensaje, intenta de nuevo.",
     "failedToContinue": "Error al continuar el objetivo, intenta de nuevo.",
     "runtimeBadge": "RUNTIME",
-    "activeResearchGoal": "Objetivo de investigación activo",
-    "evidenceCollectedTitle": "Evidencia recopilada hacia este objetivo de investigación",
-    "evidenceCount": "{{count}} evidencia(s)",
-    "uploading": "Subiendo...",
     "haltConnectorTitle": "Detener de inmediato la actividad del runtime del conector",
     "haltConnector": "Detener runtime del conector",
-    "moreOptions": "Más opciones",
-    "researchGoal": "Objetivo de investigación",
-    "agentSwarm": "Enjambre de agentes",
     "attachmentChip": "Adjunto",
     "swarmModeChip": "Modo equipo",
     "goalModeChip": "Objetivo de investigación",
-    "continueGoalMessage": "Continuar objetivo de investigación: {{goal}}",
     "loadEarlier": "Cargar mensajes anteriores",
     "authRequired": "El acceso remoto a la API requiere una clave de API. Agrégala en Configuración, o ejecuta el backend en localhost para uso solo local.",
     "followUpPlaceholder": "Pregunta sobre esta ejecución — ej. ¿por qué el drawdown es tan profundo?",
@@ -1305,7 +601,6 @@
     "showLessPrompt": "Ver menos",
     "chart": "Gráfico",
     "trades": "Operaciones",
-    "factor": "Investigación de factores",
     "studio": "Estudio de portafolio",
     "riskXray": "Radiografía de riesgo",
     "riskDrawdownTitle": "Periodos de drawdown",
@@ -1339,7 +634,6 @@
     "exits": "Salidas",
     "validation": "Validación",
     "runCard": "Ficha de ejecución",
-    "code": "Código",
     "downloadTradesCsv": "Descargar operaciones CSV",
     "downloadMetricsCsv": "Descargar métricas CSV",
     "noChartData": "No hay datos de gráfico disponibles",
@@ -1405,7 +699,6 @@
     "structuredMetrics": "Métricas estructuradas",
     "noValidationPayload": "No se registró ningún payload de validación.",
     "noArtifactChecksums": "No se registraron sumas de verificación de artefactos.",
-    "noCodeFiles": "No hay archivos de código.",
     "fullReport": "Informe completo →",
     "unknown": "desconocido",
     "noneRecorded": "Ninguno registrado",
@@ -1420,9 +713,6 @@
     "sideAll": "Todos",
     "sideBuy": "Compra",
     "sideSell": "Venta",
-    "copyCode": "Copiar",
-    "codeCopied": "Código copiado",
-    "codeLines": "{{count}} líneas",
     "tearsheet": "Informe de rendimiento",
     "monthlyReturns": "Rentabilidad mensual",
     "annualReturns": "Rentabilidad anual",
@@ -1493,7 +783,6 @@
         "other": "Otros"
       }
     },
-    "attribution": "Atribución",
     "attrBenchmark": "Índice de referencia",
     "attrPortfolio": "Cartera",
     "attrActive": "Activo",
@@ -2004,25 +1293,6 @@
     "stopRunnerTitle": "Detener el ejecutor persistente",
     "expiresAt": "Vence {{time}}"
   },
-  "swarmStatus": {
-    "agents": "{{done}}/{{total}} agentes",
-    "layer": "Ronda {{current}} de {{total}}",
-    "agent": "Agente",
-    "status": "Estado",
-    "tool": "Herramienta",
-    "time": "Tiempo",
-    "iters": "Pasadas",
-    "output": "Salida",
-    "waitingForEvents": "Esperando eventos del agente...",
-    "teamStarting": "El equipo se está preparando — primeras actualizaciones en unos segundos…",
-    "detailsUnavailable": "detalles no disponibles",
-    "tokens": "↑{{input}} ↓{{output}} tokens",
-    "estimated": "estimados",
-    "tokenSourceUnlabeled": "fuente sin etiqueta",
-    "partialResults": "Resultados parciales",
-    "report": "Informe",
-    "continueWork": "Continuar el trabajo pendiente"
-  },
   "mandate": {
     "runtimeMandate": "Mandato de runtime del conector",
     "reauthMandate": "Reautorizar mandato del conector",
@@ -2071,13 +1341,6 @@
     "apiFailedHint": "La solicitud a la API falló. Intenta de nuevo en breve.",
     "executionFailedHint": "La ejecución falló. Intenta de nuevo.",
     "retry": "Intentar de nuevo"
-  },
-  "pineViewer": {
-    "pineScript": "Pine Script v6",
-    "copied": "Copiado",
-    "copy": "Copiar",
-    "docs": "Documentación",
-    "footer": "Editor de Pine de TradingView → Nuevo indicador en blanco → Pegar código → Agregar al gráfico"
   },
   "runComplete": {
     "fullReport": "Informe completo →",
@@ -2289,28 +1552,6 @@
     "colQty": "Cantidad",
     "colPnl": "P&L",
     "colReason": "Motivo"
-  },
-  "factor": {
-    "title": "Investigación de factores",
-    "selectFactor": "Seleccionar factor",
-    "icSeries": "IC diario",
-    "icMa": "Media móvil de 20 períodos",
-    "icStats": "Estadísticas de IC",
-    "icMean": "Media de IC",
-    "icStd": "Desviación de IC",
-    "ir": "IR",
-    "icPositiveRatio": "Ratio IC>0",
-    "icCount": "Observaciones de IC",
-    "longShortSpread": "Diferencial largo-corto",
-    "nGroups": "Grupos de cuantiles",
-    "quantileEquity": "Capital de grupos de cuantiles",
-    "quantileEquityNote": "Group_1 contiene los valores más bajos del factor y Group_N los más altos; la brecha entre el cuantil superior y el inferior mide el poder de selección.",
-    "correlation": "Correlación de IC",
-    "correlationNote": "Correlación por pares de las series diarias de IC entre factores; los factores muy correlacionados aportan información superpuesta.",
-    "insufficientOverlap": "La correlación de IC no está disponible porque las series de IC no se solapan suficiente en fechas comunes.",
-    "loading": "Cargando resultados de factores…",
-    "error": "Error al cargar los resultados de factores",
-    "noFactorData": "No hay resultados de análisis de factores disponibles para esta ejecución."
   },
   "portfolio": {
     "page": {
@@ -2569,76 +1810,6 @@
     "fundamentalsRequirement": "Los factores fundamentales necesitan estados SEC seguros en el tiempo y un universo de acciones de EE. UU. (S&P 500).",
     "noEvaluableFactors": "No se pudo evaluar ningún factor. Amplía el historial y comprueba los campos requeridos y el universo de acciones."
   },
-  "customProviders": {
-    "loadFailed": "No se pudieron cargar los proveedores personalizados",
-    "testPassed": "Prueba del proveedor superada",
-    "testFailed": "La prueba del proveedor falló",
-    "saved": "Proveedor guardado en el almacén local de credenciales",
-    "saveFailed": "No se pudo guardar el proveedor",
-    "activationFailed": "No se pudo activar el proveedor",
-    "title": "Proveedores personalizados compatibles con OpenAI",
-    "description": "Añade un proveedor con una API de completado de chat compatible. La prueba envía una solicitud breve al modelo; tras superarla, la clave se guarda en el almacén de credenciales del sistema.",
-    "keyPrivate": "La clave nunca se muestra",
-    "active": "Activo",
-    "keyStored": "Clave guardada",
-    "activate": "Activar",
-    "empty": "Todavía no hay proveedores personalizados. Añade uno y pruébalo antes de guardarlo.",
-    "add": "Añadir proveedor",
-    "id": "ID del proveedor",
-    "idHint": "Letras minúsculas, números, puntos, guiones o guiones bajos.",
-    "label": "Nombre visible",
-    "labelPlaceholder": "Mi proveedor",
-    "baseUrl": "URL base de la API",
-    "urlHint": "Usa la raíz de la API. No incluyas una clave API en la URL.",
-    "model": "Modelo",
-    "key": "Clave API",
-    "keyPlaceholder": "Introduce la clave para esta prueba",
-    "testing": "Probando…",
-    "test": "Probar conexión",
-    "saving": "Guardando…",
-    "save": "Guardar proveedor probado",
-    "saveHint": "Solo se puede guardar tras una prueba correcta. La activación se confirma por separado.",
-    "confirm": "¿Activar {{label}} para las nuevas solicitudes del agente?",
-    "activated": "{{label}} está activo",
-    "preview": "Prueba superada: {{preview}}",
-    "error": "La prueba del proveedor falló: {{error}}",
-    "waiting": "El proveedor tarda más de lo habitual ({{seconds}} s). La solicitud continuará hasta que venza el tiempo de espera del servidor."
-  },
-  "pixelOffice": {
-    "title": "Oficina de píxeles",
-    "description": "Planifica y asigna tareas de investigación. La asignación no inicia la ejecución; los rangos son etiquetas y no conceden permisos de negociación.",
-    "refresh": "Actualizar",
-    "loading": "Cargando oficina…",
-    "unavailable": "Oficina no disponible. Intenta actualizar.",
-    "floor": "Área de oficinas",
-    "taskCount": "Tareas pendientes: {{count}}",
-    "board": "Tablero de tareas",
-    "empty": "Todavía no hay tareas.",
-    "assignee": "Responsable",
-    "unassigned": "Sin asignar",
-    "result": "Resultado de la tarea",
-    "complete": "Registrar finalización",
-    "create": "Crear tarea",
-    "taskTitle": "Título de la tarea",
-    "instructions": "Instrucciones",
-    "priority": "Prioridad",
-    "ranksTitle": "Rangos organizativos",
-    "priorities": {
-      "low": "Baja",
-      "normal": "Normal",
-      "high": "Alta"
-    },
-    "statuses": {
-      "queued": "En espera",
-      "assigned": "Asignada",
-      "completed": "Completada"
-    },
-    "ranks": {
-      "Operator": "Miembro",
-      "Senior": "Sénior",
-      "Lead": "Responsable"
-    }
-  },
   "runnerBudget": {
     "unavailable": "No se puede leer el gasto del modelo.",
     "warning": "Las llamadas al modelo cuestan dinero aunque no haya operaciones.",
@@ -2660,50 +1831,6 @@
     "limitsNote": "Cada decisión usa una conversación nueva. Los límites se comprueban tras la respuesta y pueden excederse en ese importe. El uso desconocido o un exceso activa el interruptor de parada existente.",
     "pricesNote": "Las tarifas son estimaciones del operador. Use la mayor tarifa de entrada/escritura en caché; se excluyen los descuentos de caché y las llamadas auxiliares.",
     "stopToEdit": "Detenga el ejecutor antes de cambiar estos ajustes."
-  },
-  "paper": {
-    "title": "Trading simulado",
-    "description": "Prueba operaciones diarias con fondos ficticios. No se envían órdenes al bróker. Los resultados excluyen dividendos en efectivo y no representan la rentabilidad total.",
-    "accounts": "Cuentas",
-    "newAccount": "Nueva cuenta simulada",
-    "eligible": "Disponible desde {{date}}; los festivos esperan a la siguiente sesión disponible.",
-    "cash": "Efectivo",
-    "pending": "Pendiente de la primera liquidación",
-    "label": "Nombre de la cuenta",
-    "market": "Mercado",
-    "start": "Inicio",
-    "today": "Hoy",
-    "nextSession": "Próxima sesión bursátil",
-    "initialPositions": "Posiciones iniciales (cantidad y coste medio)",
-    "symbol": "Símbolo (p. ej. AAPL.US)",
-    "quantity": "Cantidad",
-    "cost": "Coste medio",
-    "remove": "Eliminar",
-    "addPosition": "Añadir posición",
-    "create": "Crear cuenta",
-    "working": "Procesando…",
-    "advance": "Liquidar paso diario",
-    "executionNote": "Solo se liquidan velas diarias completas. Las estrategias leen días anteriores y ejecutan al cierre del día indicado. Espera 30 minutos tras el cierre habitual; no se programa ejecución automática.",
-    "date": "Fecha de ejecución",
-    "mode": "Modo de entrada",
-    "orders": "Órdenes explícitas",
-    "strategy": "Archivo de estrategia",
-    "strategyPath": "Ruta dentro de la carpeta strategies del entorno",
-    "side": "Lado",
-    "buy": "Comprar",
-    "sell": "Vender",
-    "addOrder": "Añadir orden",
-    "emptyOrders": "Sin órdenes, solo se valora la cuenta. Las órdenes de mercado se ejecutan al cierre diario; no se simula la ejecución intradía.",
-    "saved": "Libro guardado.",
-    "notSaved": "El libro no cambió. Revisa el resultado antes de reintentar.",
-    "result": "Resultado del paso",
-    "price": "Precio",
-    "fee": "Comisión",
-    "history": "Historial del valor de la cuenta",
-    "nav": "Valor liquidativo",
-    "us": "Acciones de EE. UU. · USD",
-    "hk": "Acciones de Hong Kong · HKD",
-    "cn_a": "Acciones A de China · CNY"
   },
   "shannon": {
     "regionLabel": "Diagnóstico de cartera Shannon",
@@ -2870,25 +1997,5 @@
     "credentialsRequired": "Requiere credenciales",
     "downloaded": "Descargado · cobertura sin verificar",
     "coverageHint": "Las filas disponibles se guardan sin muestreo. Solo se marcan completos los datos verificados por calendario o rejilla temporal; los huecos no se sustituyen por datos recientes."
-  },
-  "updates": {
-    "title": "Actualizaciones",
-    "preserve": "Se conservan la configuración, las credenciales y las conversaciones. Mantén la misma cuenta de instalación y los directorios de datos.",
-    "check": "Buscar actualizaciones",
-    "working": "Espera…",
-    "current": "Versión en ejecución: {{version}}",
-    "available": "Nueva versión disponible: {{version}}",
-    "currentLatest": "Última versión publicada: {{version}}. No hay una versión más reciente.",
-    "pip": "Ejecuta este comando en el entorno Python existente del servidor y reinicia el servicio.",
-    "container": "Actualiza la imagen o reconstruye el servicio en el host de despliegue con la configuración Compose original. Conserva todos los volúmenes de datos.",
-    "desktop": "Termina las tareas activas antes de actualizar. La aplicación se cerrará, instalará la actualización verificada y volverá a abrirse.",
-    "source": "Actualiza mediante el código fuente o el gestor de paquetes original, conservando cambios locales, extras y restricciones. Reinicia el mismo servicio.",
-    "manual": "Esta compilación no tiene un canal de actualización automática. Instala la siguiente versión de Desktop del distribuidor original sobre esta instalación y conserva los datos.",
-    "completed": "La versión de destino de Desktop y su backend han arrancado.",
-    "interrupted": "La actualización anterior no terminó correctamente. Revisa los registros antes de reintentar; no borres archivos de configuración ni recuperación.",
-    "install": "Actualizar y reiniciar",
-    "installing": "Descargando y verificando la actualización. La aplicación se reiniciará después de instalarla.",
-    "checkFailed": "No se pudieron buscar actualizaciones. Comprueba la conexión o el acceso al servidor e inténtalo de nuevo.",
-    "installFailed": "No se pudo iniciar la instalación. Tus datos se conservan. Revisa los registros y busca actualizaciones de nuevo."
   }
 }

@@ -38,28 +38,20 @@
       "reports": "Review and compare completed backtests.",
       "researchArtifacts": "Save and reuse evidence-backed analyses across sessions.",
       "portfolio": "See balances and holdings across connected accounts.",
-      "alphaZoo": "Explore stock-selection signals and evaluate their historical performance.",
       "optionsLab": "Build option strategies, explore payoff and risk, and browse US option chains.",
       "correlation": "Compare how assets move together.",
-      "scheduled": "Repeat a research task on a schedule.",
       "runtime": "Check broker connections and trading runtime status.",
       "settings": "Configure models, data sources, and broker connections.",
-      "pixelOffice": "Plan and assign research tasks. Assignment does not start execution; ranks are labels and grant no trading permissions.",
-      "paperTrading": "Test daily trades with simulated funds. No broker orders are sent. Results exclude cash dividends and are not a total-return record.",
       "researchLab": "Test trading costs, frozen out-of-sample parameters, factor definitions and saved research evidence."
     },
     "instructions": {
       "reports": "Ask the research assistant to backtest a strategy first, then open its results here. Download PDFs and other chat-generated documents from the original conversation.",
       "researchArtifacts": "Search previous analyses, open any revision, or create a linked revision with new evidence. Older conclusions stay unchanged.",
       "portfolio": "Add and enable an account source, then refresh its holdings. This page provides a read-only account overview.",
-      "alphaZoo": "Read a factor definition, then choose a market and date range to evaluate or compare signals. Validate candidates with a backtest.",
       "optionsLab": "Choose a preset or add option legs, then adjust price, expiry, and volatility; results update automatically. The stock symbol for the live chain is separate from the simulation inputs.",
       "correlation": "Enter at least two asset symbols, choose a lookback window, then select Compute.",
-      "scheduled": "Enter a research instruction, choose its cadence, and save. The local scheduler must be enabled for jobs to run; delivery also needs a configured channel.",
       "runtime": "Configure a broker connection in Settings or Portfolio first. Available trading actions depend on that broker's capabilities and your authorization.",
       "settings": "Configure a model to start. Add data sources or broker connections as your task needs them; public-market research does not require a broker account.",
-      "pixelOffice": "Plan and assign research tasks. Assignment does not start execution; ranks are labels and grant no trading permissions.",
-      "paperTrading": "Only completed daily bars can settle. Strategies see prior days only and fill at the execution day’s close. Wait until 30 minutes after the regular market close; no background execution is scheduled.",
       "researchLab": "Test trading costs, frozen out-of-sample parameters, factor definitions and saved research evidence."
     }
   },
@@ -67,11 +59,9 @@
     "home": "Home",
     "agent": "Research assistant",
     "runtime": "Trading status",
-    "scheduled": "Scheduled research",
     "reports": "Backtest reports",
     "researchArtifacts": "Research artifacts",
     "portfolio": "Account holdings",
-    "alphaZoo": "Factor research",
     "settings": "Settings",
     "correlation": "Asset correlation",
     "optionsLab": "Options analysis",
@@ -92,8 +82,6 @@
     "mainNavigation": "Main navigation",
     "about": "About",
     "sessionsLoadFailed": "Cannot load conversations.",
-    "pixelOffice": "Pixel Office",
-    "paperTrading": "Paper trading",
     "researchLab": "Research Lab"
   },
   "researchArtifacts": {
@@ -241,116 +229,6 @@
     "diagnosticAuthenticationFailed": "Authentication failed. Check the configured credentials.",
     "diagnosticNetworkUnreachable": "The broker service or local gateway is unreachable. Check the connection address and network access, then retry.",
     "diagnosticBrokerError": "The broker rejected the read-only verification request. Retry or check backend logs."
-  },
-  "scheduled": {
-    "title": "Scheduled Research",
-    "subtitle": "Recurring research runs on your local wall clock — cadences hold across DST changes.",
-    "promptLabel": "Research prompt",
-    "promptPlaceholder": "e.g. Pre-open scan: rank yesterday's unusual volume and summarize overnight news",
-    "modeLabel": "Cadence",
-    "modeTime": "At a time of day",
-    "modeAdvanced": "Advanced (cron or interval)",
-    "timeLabel": "Local time",
-    "daysLabel": "Days",
-    "daysWeekdays": "Weekdays (Mon–Fri)",
-    "daysEveryDay": "Every day",
-    "scheduleLabel": "Schedule expression",
-    "advancedHint": "A 5-field cron expression evaluated in the selected timezone (minute hour day month weekday; lists and ranges allowed), or a bare interval in milliseconds.",
-    "timezoneLabel": "Timezone",
-    "create": "Schedule run",
-    "saveChanges": "Save changes",
-    "cancelEdit": "Cancel editing",
-    "editingHint": "Editing this scheduled run. Saving keeps its identity and execution history.",
-    "promptRequired": "Enter a research prompt before scheduling.",
-    "invalidTime": "Enter a valid time as HH:MM.",
-    "executorHint": "Runs execute only when the server is started with VIBE_TRADING_ENABLE_SCHEDULER enabled.",
-    "listTitle": "Scheduled runs",
-    "loading": "Loading scheduled runs…",
-    "retry": "Retry",
-    "empty": "No scheduled runs yet — create one above.",
-    "cadenceEvery": "Every {{interval}}",
-    "cadenceDaily": "Daily at {{time}}",
-    "cadenceWeekly": "{{days}} at {{time}}",
-    "statusPending": "Pending",
-    "statusRunning": "Running",
-    "statusCompleted": "Completed",
-    "statusFailed": "Failed",
-    "statusCancelled": "Cancelled",
-    "statusExpired": "Expired",
-    "noFurtherRuns": "No further runs",
-    "endsAt": "Ends {{when}}",
-    "proposalCreateTitle": "Scheduled research confirmation · Create",
-    "proposalCancelTitle": "Scheduled research confirmation · Cancel",
-    "proposalConfirmed": "Confirmed",
-    "proposalDiscarded": "Discarded",
-    "proposalExpired": "Expired",
-    "proposalCadence": "Cadence",
-    "proposalTimezone": "Timezone",
-    "proposalEndAt": "End time",
-    "proposalNoEnd": "None",
-    "proposalDelivery": "Result delivery",
-    "proposalInApp": "In app only",
-    "proposalDiscard": "Discard",
-    "proposalConfirmCreate": "Confirm creation",
-    "proposalConfirmCancel": "Confirm cancellation",
-    "nextRun": "Next run: {{when}}",
-    "lastError": "Last error: {{error}}",
-    "edit": "Edit",
-    "editAria": "Edit scheduled run: {{prompt}}",
-    "editRunningDisabled": "Wait for this run or its delivery to finish before editing it.",
-    "delete": "Delete",
-    "deleteAria": "Delete scheduled run: {{prompt}}",
-    "confirmDelete": "Confirm delete",
-    "confirmDeleteAria": "Confirm deleting scheduled run: {{prompt}}",
-    "deliveryChannelLabel": "Delivery channel",
-    "deliveryChannelPlaceholder": "Choose a configured channel",
-    "deliveryInApp": "Keep in Vibe only (do not send)",
-    "deliveryNoChannels": "No enabled delivery channels are configured. Configure one in Settings → Channels.",
-    "deliveryChannelsLoadFailed": "Could not load configured delivery channels.",
-    "deliveryChannelUnavailable": "{{channel}} (currently unavailable)",
-    "deliveryTargetLabel": "Destination",
-    "deliveryTargetKind_destination": "Destination",
-    "deliveryTargetKind_email_address": "Recipient email address",
-    "deliveryTargetKind_chat": "Chat",
-    "deliveryTargetKind_channel": "Channel",
-    "deliveryTargetPlaceholder": "Chat, group, user, address, or channel ID",
-    "deliveryTargetDisabled": "Choose a delivery channel first.",
-    "deliveryHint": "A briefing is pushed once the run finishes, not when it is scheduled.",
-    "deliveryTargetRequired": "Choose a target for that channel, or keep delivery in Vibe only.",
-    "deliverySummary": "{{channel}} → {{target}}",
-    "deliveryUnknownTarget": "Configured destination",
-    "deliveryFormatLabel": "Email report format",
-    "deliveryFormatDefault": "Channel default (plain text)",
-    "deliveryFormatHtml": "HTML email",
-    "deliveryFormatPdf": "PDF attachment",
-    "proposalPdfProtection": "PDF password protection",
-    "proposalPdfProtectionOn": "On",
-    "proposalPdfProtectionOff": "Off",
-    "deliveryFormatDefaultHint": "Keeps the existing plain-text delivery behavior.",
-    "deliveryFormatHtmlHint": "Shows the full report as sanitized HTML in the email body.",
-    "deliveryFormatPdfHint": "Attaches the full report as PDF and keeps only a short notice in the body.",
-    "delivery_none": "Delivering to {{channel}} after the next run",
-    "delivery_pending": "Briefing owed to {{channel}}",
-    "delivery_sending": "Sending the briefing to {{channel}}",
-    "delivery_accepted": "Briefing accepted by {{channel}} (no provider receipt)",
-    "delivery_sent": "Briefing delivered to {{channel}}",
-    "delivery_failed": "Could not deliver to {{channel}}",
-    "verdictEmpty": "No verdict yet",
-    "verdictUnreadable": "Latest verdict unreadable",
-    "verdictNoCalls": "No calls",
-    "verdictDelta": "{{was}} → {{now}}",
-    "verdictRecorded": "as of {{when}}",
-    "deliveryKnownTargetLabel": "Known destination",
-    "deliveryKnownTargetPlaceholder": "Choose a known destination…",
-    "deliverySuggestionKind_private_chat": "Private chat",
-    "deliveryTargetPlaceholder_email_address": "name@example.com",
-    "deliveryTargetPlaceholder_chat": "Chat, group, or user ID",
-    "deliveryTargetPlaceholder_channel": "Channel ID",
-    "deliveryTargetPlaceholder_destination": "Chat, group, user, address, or channel ID",
-    "deliveryTargetPlaceholder_slack_destination": "#channel, @user, or conversation ID",
-    "deliveryTargetKind_slack_destination": "Destination",
-    "deliveryProtectPdf": "Protect PDF with password",
-    "deliveryProtectPdfUnavailable": "No PDF password is configured. Set one in Settings > Channels > Email to enable protection."
   },
   "reports": {
     "badge": "Reports",
@@ -569,556 +447,6 @@
     "modelDiscoveryUnavailable": "The provider did not return a model list. You can still type an exact model ID.",
     "modelPickerHint": "Load provider choices or type an exact custom model ID.",
     "clearApiKey": "Clear saved API key",
-    "channels": {
-      "title": "IM Channels",
-      "description": "Connect chat adapters to the same Vibe-Trading session runtime used by the Web UI and CLI.",
-      "runtime": "Runtime",
-      "running": "Running",
-      "stopped": "Stopped",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "loaded": "Loaded",
-      "notLoaded": "Not loaded",
-      "unavailable": "Unavailable",
-      "channel": "Channel",
-      "state": "State",
-      "recovery": "Recovery",
-      "noRecovery": "Ready",
-      "refresh": "Refresh",
-      "start": "Start channels",
-      "stop": "Stop channels",
-      "started": "IM channels started",
-      "stoppedToast": "IM channels stopped",
-      "refreshFailed": "Failed to refresh IM channels",
-      "startFailed": "Failed to start IM channels",
-      "stopFailed": "Failed to stop IM channels",
-      "config": {
-        "toggleConfig": "Configure {{name}}",
-        "keepCurrent": "Keep current ({{masked}})",
-        "secretNotSet": "Not set",
-        "clearSecret": "Clear",
-        "required": "Required",
-        "listPlaceholder": "Type a value and press Enter",
-        "removeValue": "Remove {{value}}",
-        "save": "Save configuration",
-        "hotApply": "Saving applies immediately — no restart needed.",
-        "saved": "Channel configuration saved",
-        "appliedInPlace": "Settings saved without reconnecting the channel.",
-        "appliedReset": "Settings saved. Channel connections were restarted.",
-        "appliedOnStart": "Settings saved. Changes will apply when channels start.",
-        "appliedReconnect": "Settings saved. This channel was reconnected.",
-        "appliedStored": "Configuration saved. No delivery adapter is implemented, so nothing is sent or received.",
-        "saveFailed": "Failed to save the channel configuration: {{message}}",
-        "test": "Test connection",
-        "testing": "Testing…",
-        "testOk": "Connection verified",
-        "testFailed": "Connection test failed: {{message}}",
-        "testCodeOk": "The provider accepted these credentials.",
-        "testCodeInvalidCredentials": "The provider rejected these credentials.",
-        "testCodeNetwork": "The provider could not be reached.",
-        "testCodeUnsupported": "This channel does not support connection tests.",
-        "testedSavedConfig": "Tested the saved configuration.",
-        "testedDraftConfig": "Tested the values currently in the form (not saved yet).",
-        "enable": "Enable channel",
-        "enableHint": "Disabling keeps the stored credentials — you can re-enable at any time.",
-        "enabledToast": "Channel enabled",
-        "disabledToast": "Channel disabled",
-        "enableFailed": "Failed to enable the channel: {{message}}",
-        "disableFailed": "Failed to disable the channel: {{message}}",
-        "enableRejected": "The provider rejected these credentials, so the channel was not enabled.",
-        "enableRejectedDetail": "Provider response: {{detail}}",
-        "enableAnyway": "Enable anyway",
-        "enableAnywayHint": "Enabling anyway skips the credential check — the channel may fail to connect.",
-        "notWritable": "Channel configuration is stored in a YAML file ({{path}}), which the web UI cannot edit. Edit that file directly to change credentials.",
-        "notWritableChip": "Read-only (YAML)",
-        "sdkMissing": "Runtime SDK not installed — {{hint}}",
-        "sdkMissingNoHint": "Runtime SDK not installed; the channel can be configured but may not start.",
-        "noFields": "This channel has no configurable fields.",
-        "loadFailed": "Could not load channel configuration."
-      },
-      "fields": {
-        "dingtalk": {
-          "client_id": {
-            "label": "Client ID (AppKey)",
-            "help": "The app's AppKey from the Credentials page of the DingTalk developer console."
-          },
-          "client_secret": {
-            "label": "Client Secret (AppSecret)",
-            "help": "The app's AppSecret. Stored server-side and never sent back to the browser."
-          },
-          "allow_from": {
-            "label": "Allowed senders",
-            "help": "Optional allowlist of DingTalk sender IDs that may talk to the agent (\"*\" allows everyone). Unpaired senders receive a pairing code in a direct message."
-          },
-          "allow_remote_media_redirects": {
-            "label": "Allow remote media redirects",
-            "help": "Follow provider redirects when downloading message media. Off by default."
-          },
-          "remote_media_redirect_allowed_hosts": {
-            "label": "Allowed redirect hosts",
-            "help": "Hosts allowed when remote media redirects are enabled. An empty list blocks every cross-host redirect."
-          },
-          "group_user_isolation": {
-            "label": "Per-user group sessions",
-            "help": "Give each member of a group chat their own agent session instead of sharing one."
-          },
-          "force_ipv4": {
-            "label": "Force IPv4",
-            "help": "Bind DingTalk API calls to IPv4. Useful when the app's egress-IP whitelist holds a stable IPv4 address while the IPv6 prefix keeps rotating."
-          }
-        },
-        "qq": {
-          "app_id": {
-            "label": "AppID",
-            "help": "The bot's AppID from the QQ Open Platform (q.qq.com) app settings."
-          },
-          "secret": {
-            "label": "AppSecret",
-            "help": "The bot's AppSecret. Stored server-side and never sent back to the browser."
-          },
-          "allow_from": {
-            "label": "Allowed senders",
-            "help": "Optional allowlist of QQ sender openids that may talk to the agent (\"*\" allows everyone). Unpaired senders receive a pairing code in a direct message."
-          },
-          "msg_format": {
-            "label": "Message format",
-            "help": "Reply format: plain or markdown."
-          },
-          "ack_message": {
-            "label": "Ack message",
-            "help": "Immediate acknowledgement sent when a message arrives. Leave empty to disable."
-          },
-          "media_dir": {
-            "label": "Media directory",
-            "help": "Where inbound attachments are saved. Empty uses ~/.vibe-trading/media/qq."
-          },
-          "download_chunk_size": {
-            "label": "Download chunk size",
-            "help": "Bytes per chunk when downloading attachments (default 262144)."
-          },
-          "download_max_bytes": {
-            "label": "Max download size (bytes)",
-            "help": "Safety cap for a single attachment download (default 209715200 = 200 MB)."
-          }
-        },
-        "email": {
-          "consent_granted": {
-            "label": "Consent granted",
-            "help": "Master permission switch. The channel reads and sends email only after you explicitly grant consent here."
-          },
-          "imap_host": {
-            "label": "IMAP host",
-            "help": "Inbound mail server host, e.g. imap.gmail.com. Incoming mail is polled from this server."
-          },
-          "imap_port": {
-            "label": "IMAP port",
-            "help": "Inbound port (default 993 with SSL)."
-          },
-          "imap_username": {
-            "label": "IMAP username",
-            "help": "Mailbox account used to sign in over IMAP, usually the full email address."
-          },
-          "imap_password": {
-            "label": "IMAP password",
-            "help": "Mailbox password or app password for IMAP. Stored server-side and never sent back to the browser."
-          },
-          "imap_mailbox": {
-            "label": "IMAP mailbox",
-            "help": "Mailbox folder polled for new mail (default INBOX)."
-          },
-          "imap_use_ssl": {
-            "label": "IMAP SSL",
-            "help": "Connect to IMAP over SSL (on by default; required for port 993)."
-          },
-          "imap_use_tls": {
-            "label": "IMAP STARTTLS",
-            "help": "When IMAP SSL is off, upgrade the connection with STARTTLS before logging in (on by default; typical for port 143). Turn it off only for a server that offers no TLS on a network you trust — the password is then sent in plain text."
-          },
-          "smtp_host": {
-            "label": "SMTP host",
-            "help": "Outbound mail server host, e.g. smtp.gmail.com. Replies are sent through this server."
-          },
-          "smtp_port": {
-            "label": "SMTP port",
-            "help": "Outbound port (default 587 with STARTTLS; use 465 for implicit SSL)."
-          },
-          "smtp_username": {
-            "label": "SMTP username",
-            "help": "Account used to authenticate with the SMTP server, usually the full email address."
-          },
-          "smtp_password": {
-            "label": "SMTP password",
-            "help": "Password or app password for SMTP. Stored server-side and never sent back to the browser."
-          },
-          "smtp_use_tls": {
-            "label": "SMTP STARTTLS",
-            "help": "Upgrade the SMTP connection with STARTTLS (on by default; typical for port 587). In practice this is mutually exclusive with SMTP SSL."
-          },
-          "smtp_use_ssl": {
-            "label": "SMTP SSL",
-            "help": "Connect to SMTP over implicit TLS, e.g. port 465 (off by default). In practice this is mutually exclusive with STARTTLS."
-          },
-          "verify_tls": {
-            "label": "Verify TLS certificate",
-            "help": "Verify the mail server's TLS certificate and hostname (recommended). Disable only for self-signed or internal-CA servers."
-          },
-          "from_address": {
-            "label": "From address",
-            "help": "Address replies are sent from. Empty reuses the SMTP username."
-          },
-          "auto_reply_enabled": {
-            "label": "Automatic replies",
-            "help": "Reply automatically to inbound email. Proactive sends started by the agent are unaffected."
-          },
-          "poll_interval_seconds": {
-            "label": "Poll interval (seconds)",
-            "help": "How often the IMAP mailbox is checked for new mail (default 30, floor 5)."
-          },
-          "mark_seen": {
-            "label": "Mark as seen",
-            "help": "Mark processed emails as read in the mailbox."
-          },
-          "post_action": {
-            "label": "After processing",
-            "help": "What happens to processed emails: delete, move them to another mailbox, or leave empty to keep them."
-          },
-          "post_action_move_mailbox": {
-            "label": "Move to mailbox",
-            "help": "Target mailbox used when After processing is set to move."
-          },
-          "post_action_expunge": {
-            "label": "Expunge after delete",
-            "help": "Permanently expunge deleted emails instead of leaving them flagged in the mailbox."
-          },
-          "post_action_ignore_skipped": {
-            "label": "Skip self and filtered mail",
-            "help": "Leave skipped emails (your own messages and senders filtered by the allowlist) untouched by the post-action (on by default)."
-          },
-          "max_body_chars": {
-            "label": "Max body chars",
-            "help": "Truncate each email body to this many characters (default 12000)."
-          },
-          "subject_prefix": {
-            "label": "Reply subject prefix",
-            "help": "Prefix added to reply subjects (default \"Re: \")."
-          },
-          "allow_from": {
-            "label": "Allowed senders",
-            "help": "Optional allowlist of email addresses that may talk to the agent (\"*\" allows everyone). Unpaired senders receive a pairing code in a reply."
-          },
-          "verify_dkim": {
-            "label": "Verify DKIM",
-            "help": "Require an Authentication-Results header with dkim=pass. Disabling both DKIM and SPF accepts spoofed From headers."
-          },
-          "verify_spf": {
-            "label": "Verify SPF",
-            "help": "Require an Authentication-Results header with spf=pass. Disabling both DKIM and SPF accepts spoofed From headers."
-          },
-          "allowed_attachment_types": {
-            "label": "Allowed attachment types",
-            "help": "MIME allowlist for inbound attachments, e.g. application/pdf or image/*. Leave empty to disable attachments."
-          },
-          "max_attachment_size": {
-            "label": "Max attachment size (bytes)",
-            "help": "Largest single attachment accepted, in bytes (default 2000000 = 2 MB)."
-          },
-          "max_attachments_per_email": {
-            "label": "Max attachments per email",
-            "help": "How many attachments are accepted from one email (default 5)."
-          },
-          "trusted_authserv_id": {
-            "label": "Trusted authentication server",
-            "help": "Receiver authserv-id, e.g. mx.google.com. Your mail provider must strip incoming forged Authentication-Results headers bearing this ID. Required when SPF or DKIM verification is enabled; blank rejects inbound mail."
-          },
-          "pdf_password": {
-            "label": "PDF report password",
-            "help": "Optional password for scheduled PDF reports that explicitly request protection. Stored server-side and never included in scheduled jobs or returned to the browser."
-          }
-        },
-        "websocket": {
-          "host": {
-            "label": "Bind host",
-            "help": "Local address the WebSocket server binds to (default 127.0.0.1, local-only). A wildcard host such as 0.0.0.0 or :: exposes the server on every interface and is rejected unless a token or token-issue secret is set."
-          },
-          "port": {
-            "label": "Bind port",
-            "help": "Local port the WebSocket server listens on (default 8765). Ignored when a Unix socket path is set."
-          },
-          "unix_socket_path": {
-            "label": "Unix socket path",
-            "help": "Optional absolute path. When set, the server listens on this Unix socket instead of the host and port."
-          },
-          "path": {
-            "label": "Upgrade path",
-            "help": "WebSocket upgrade path clients connect to (default /). Must start with \"/\"."
-          },
-          "token": {
-            "label": "Static token",
-            "help": "Shared secret checked as the token query parameter during the handshake. Stored server-side and never sent back to the browser."
-          },
-          "token_issue_path": {
-            "label": "Token issue path",
-            "help": "HTTP GET route that hands out short-lived one-time tokens as JSON. Must differ from the upgrade path."
-          },
-          "token_issue_secret": {
-            "label": "Token issue secret",
-            "help": "Bearer secret the token-issue route requires (Authorization: Bearer or X-Vibe-Trading-Auth). Stored server-side and never sent back to the browser."
-          },
-          "token_ttl_s": {
-            "label": "Issued token TTL (s)",
-            "help": "Lifetime of a token handed out by the token-issue route, in seconds (30-86400, default 300)."
-          },
-          "websocket_requires_token": {
-            "label": "Require token",
-            "help": "Reject handshakes that do not present a valid static or issued token (on by default)."
-          },
-          "allow_from": {
-            "label": "Allowed clients",
-            "help": "Optional allowlist of client IDs that may connect (\"*\" allows everyone, the default)."
-          },
-          "streaming": {
-            "label": "Stream output",
-            "help": "Stream model output deltas to connected clients as they are generated."
-          },
-          "max_message_bytes": {
-            "label": "Max message bytes",
-            "help": "Largest inbound frame accepted, in bytes (default 37748736; range 1024-41943040)."
-          },
-          "ping_interval_s": {
-            "label": "Ping interval (s)",
-            "help": "Seconds between keepalive pings (5-300, default 20)."
-          },
-          "ping_timeout_s": {
-            "label": "Ping timeout (s)",
-            "help": "Seconds to wait for a ping reply before dropping the connection (5-300, default 20)."
-          },
-          "ssl_certfile": {
-            "label": "TLS certificate path",
-            "help": "PEM certificate path on the server for WSS. Set both certificate and key, or neither; these are file paths on the server, not uploaded material."
-          },
-          "ssl_keyfile": {
-            "label": "TLS key path",
-            "help": "PEM private key path on the server for WSS. Set both certificate and key, or neither; these are file paths on the server, not uploaded material."
-          }
-        },
-        "feishu": {
-          "app_id": {
-            "label": "App ID",
-            "help": "The app's App ID from the Feishu / Lark developer console (starts with cli_)."
-          },
-          "app_secret": {
-            "label": "App Secret",
-            "help": "The app's App Secret. Stored server-side and never sent back to the browser."
-          },
-          "encrypt_key": {
-            "label": "Encrypt Key",
-            "help": "The Encrypt Key from the Event Subscription settings. Optional for long-connection mode."
-          },
-          "verification_token": {
-            "label": "Verification Token",
-            "help": "The Verification Token from the Event Subscription settings. Optional for long-connection mode."
-          },
-          "allow_from": {
-            "label": "Allowed senders",
-            "help": "Optional allowlist of Feishu sender IDs that may talk to the agent. Leave empty to allow everyone the bot can see."
-          },
-          "react_emoji": {
-            "label": "Working emoji",
-            "help": "Emoji reacted on an incoming message while the agent works (default THUMBSUP)."
-          },
-          "done_emoji": {
-            "label": "Done emoji",
-            "help": "Emoji reacted when the task completes. Leave empty for none."
-          },
-          "tool_hint_prefix": {
-            "label": "Tool hint prefix",
-            "help": "Prefix shown before inline tool hints in the reply."
-          },
-          "group_policy": {
-            "label": "Group policy",
-            "help": "\"mention\" replies only when the bot is @mentioned in groups, \"open\" replies to all group messages."
-          },
-          "reply_to_message": {
-            "label": "Quote the original message",
-            "help": "Quote-reply to the original message when answering."
-          },
-          "streaming": {
-            "label": "Streaming replies",
-            "help": "Stream the reply with CardKit live card edits."
-          },
-          "domain": {
-            "label": "Domain",
-            "help": "\"feishu\" for Feishu China (open.feishu.cn), \"lark\" for international Lark (open.larksuite.com)."
-          },
-          "topic_isolation": {
-            "label": "Per-topic sessions",
-            "help": "Give each group topic its own agent session instead of sharing one session per group."
-          }
-        },
-        "slack": {
-          "bot_token": {
-            "label": "Bot token (xoxb-)",
-            "help": "The Slack bot user OAuth token (starts with xoxb-). Stored server-side and never sent back to the browser."
-          },
-          "app_token": {
-            "label": "App token (xapp-)",
-            "help": "The Slack app-level token (starts with xapp-) with the connections:write scope, required for Socket Mode. Stored server-side and never sent back to the browser."
-          },
-          "user_token_read_only": {
-            "label": "User token read-only",
-            "help": "A behavior flag, not a credential: keeps user-token access read-only."
-          },
-          "reply_in_thread": {
-            "label": "Reply in thread",
-            "help": "Reply in a thread under the original message instead of posting directly to the channel."
-          },
-          "react_emoji": {
-            "label": "Working emoji",
-            "help": "Emoji reacted on an incoming message while the agent works (default eyes)."
-          },
-          "done_emoji": {
-            "label": "Done emoji",
-            "help": "Emoji reacted when the task completes (default white_check_mark). Leave empty for none."
-          },
-          "include_thread_context": {
-            "label": "Include thread context",
-            "help": "Prepend earlier replies from the thread as context the first time the bot is pulled into it."
-          },
-          "thread_context_limit": {
-            "label": "Thread context limit",
-            "help": "Maximum number of thread messages included as context (default 20)."
-          },
-          "allow_from": {
-            "label": "Allowed senders",
-            "help": "Allowlist of Slack user IDs permitted to talk to the agent. DM and channel access are further controlled by the DM policy and the group policy."
-          },
-          "group_policy": {
-            "label": "Group policy",
-            "help": "\"mention\" replies only when the bot is @mentioned in a channel, \"open\" replies to all channel messages, \"allowlist\" replies only in the channels listed below."
-          },
-          "group_allow_from": {
-            "label": "Allowed channels",
-            "help": "Channel IDs the bot responds in when the group policy is \"allowlist\"."
-          },
-          "group_require_mention": {
-            "label": "Require mention in allowed channels",
-            "help": "With the \"allowlist\" policy, also require an @mention before replying in approved channels. No effect for \"mention\" or \"open\"."
-          }
-        },
-        "discord": {
-          "token": {
-            "label": "Bot token",
-            "help": "The bot token from the Discord Developer Portal — not a user or OAuth token. Stored server-side and never sent back to the browser."
-          },
-          "allow_from": {
-            "label": "Allowed senders",
-            "help": "Optional allowlist of Discord user IDs that may talk to the agent. Leave empty to allow everyone."
-          },
-          "allow_channels": {
-            "label": "Allowed channels",
-            "help": "Optional allowlist of Discord channel IDs the bot responds in. Leave empty to allow every channel."
-          },
-          "intents": {
-            "label": "Gateway intents",
-            "help": "Gateway intent bitfield as an integer (default 37377 = GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT). MESSAGE CONTENT is a privileged intent that must be enabled in the Developer Portal or the bot fails to connect."
-          },
-          "group_policy": {
-            "label": "Group policy",
-            "help": "\"mention\" replies only when the bot is @mentioned in a server channel, \"open\" replies to all channel messages (still subject to the allowlists)."
-          },
-          "read_receipt_emoji": {
-            "label": "Read receipt emoji",
-            "help": "Emoji reacted on an incoming message right away to acknowledge it (default 👀); removed once the reply arrives."
-          },
-          "working_emoji": {
-            "label": "Working emoji",
-            "help": "Emoji reacted while the agent is still working (default 🔧), added after the working emoji delay."
-          },
-          "working_emoji_delay": {
-            "label": "Working emoji delay (s)",
-            "help": "Seconds to wait before adding the working emoji, so quick replies never show it (default 2.0)."
-          },
-          "streaming": {
-            "label": "Streaming replies",
-            "help": "Stream the reply by progressively editing one Discord message instead of sending a single final message."
-          },
-          "proxy": {
-            "label": "Proxy URL",
-            "help": "Optional HTTP proxy the gateway connection and API calls go through, e.g. http://host:port."
-          },
-          "proxy_username": {
-            "label": "Proxy username",
-            "help": "Username for the proxy; set it together with the proxy password or not at all — a half-specified pair is ignored with a warning. Stored server-side and never sent back to the browser."
-          },
-          "proxy_password": {
-            "label": "Proxy password",
-            "help": "Password for the proxy; set it together with the proxy username or not at all — a half-specified pair is ignored with a warning. Stored server-side and never sent back to the browser."
-          }
-        }
-      },
-      "guides": {
-        "dingtalk": {
-          "title": "DingTalk setup guide",
-          "intro": "DingTalk bots use Stream Mode, so no public callback URL is needed.",
-          "step1": "Create an app in the DingTalk developer console (open-dev.dingtalk.com).",
-          "step2": "Add the bot capability to the app and enable Stream Mode for it.",
-          "step3": "Copy the app's AppKey into Client ID and its AppSecret into Client Secret.",
-          "step4": "Publish the app so it is available to your organization.",
-          "step5": "Return here and enable the channel.",
-          "docsLabel": "Open the DingTalk developer console"
-        },
-        "qq": {
-          "title": "QQ setup guide",
-          "intro": "QQ bots connect over WebSocket via the official botpy SDK, so no public callback URL is needed.",
-          "step1": "Register on the QQ Open Platform (q.qq.com) and create a bot.",
-          "step2": "Copy the AppID and AppSecret from the bot's development settings page.",
-          "step3": "Paste them into the AppID and AppSecret fields above.",
-          "step4": "Add the bot to a QQ group or chat with it privately, following the platform's sandbox/publish rules.",
-          "step5": "Return here and enable the channel.",
-          "docsLabel": "Open the QQ Open Platform"
-        },
-        "email": {
-          "title": "Email setup guide",
-          "intro": "The email channel polls a mailbox over IMAP for incoming mail and replies over SMTP, so no public callback URL is needed.",
-          "step1": "Get the IMAP and SMTP host names and ports from your mail provider (usually imap.<provider> on 993 and smtp.<provider> on 587).",
-          "step2": "Enable IMAP and SMTP access in your mailbox settings and, if the provider requires one (Gmail, QQ Mail and other 2FA providers), create an app password.",
-          "step3": "Fill in the IMAP and SMTP credentials above, set From address, and add your own address to Allowed senders.",
-          "step4": "Double-check the IMAP and SMTP host, port and credentials above before saving.",
-          "step5": "Tick Consent granted, then enable the channel; automatic replies then reach senders whose mail passes the DKIM/SPF checks.",
-          "docsLabel": "Open the Vibe-Trading docs"
-        },
-        "websocket": {
-          "title": "WebSocket setup guide",
-          "intro": "The WebSocket channel runs its own local server that clients connect to directly over a WebSocket URL, so no public callback URL is needed.",
-          "step1": "Choose a bind address: keep 127.0.0.1 for local-only use, or set 0.0.0.0 / :: to expose the server — a wildcard host requires a token or a token-issue secret.",
-          "step2": "Set a static token, or a token-issue path plus its bearer secret so clients can request short-lived tokens.",
-          "step3": "Connect clients with ws://host:port/path?client_id=...&token=...",
-          "step4": "Saving while the channel is running hot-swaps the server: connected clients (including this Web UI chat) briefly disconnect and reconnect.",
-          "step5": "Double-check the SSL certificate/key paths and bind address above before saving.",
-          "docsLabel": "Open the Vibe-Trading docs"
-        },
-        "feishu": {
-          "title": "Feishu / Lark bot setup",
-          "intro": "Feishu bots connect over a WebSocket long connection, so no public IP or webhook URL is needed.",
-          "step1": "Create a Custom App on the Feishu Open Platform (open.feishu.cn), or scan-to-create it from the terminal with vibe-trading channels login feishu, which saves the App ID and App Secret automatically.",
-          "step2": "Add the Bot capability to the app.",
-          "step3": "Under Event Subscription, subscribe to receiving messages (im.message.receive_v1) and choose Long Connection mode.",
-          "step4": "Copy the App ID and App Secret from Credentials & Basic Info and paste them into the fields above.",
-          "step5": "Create a version and publish the app (admin approval if your tenant requires it), then save the enabled setting here — no delivery adapter is implemented in this build, so enabling stores configuration only. For international Lark tenants, set domain to \"lark\".",
-          "docsLabel": "Open the Feishu Open Platform"
-        },
-        "discord": {
-          "title": "Discord setup guide",
-          "intro": "Discord bots connect over the gateway with a bot token, so no public IP or webhook URL is needed.",
-          "step1": "Create an application in the Discord Developer Portal (discord.com/developers).",
-          "step2": "Open the Bot page, reset the token, and copy it.",
-          "step3": "Under Privileged Gateway Intents, enable MESSAGE CONTENT INTENT — the default intents require it.",
-          "step4": "Generate an OAuth2 invite URL with the bot (and applications.commands) scope and add the bot to your server.",
-          "step5": "Paste the token here, then enable the channel.",
-          "docsLabel": "Open the Discord developer documentation"
-        }
-      }
-    },
     "generation": "Generation",
     "dataSourceSettings": "Data Source Settings",
     "dataSourceSettingsDesc": "Configure optional market data credentials used by backtests and research agents.",
@@ -1207,65 +535,33 @@
     "reasoning": "Thinking it through…",
     "running": "running",
     "newMessages": "New messages",
-    "newResearchGoal": "New Research Goal",
-    "goal": "Goal",
-    "criteria": "Criteria",
-    "evidence": "Evidence",
-    "recentEvidence": "Recent Evidence",
     "continue": "Continue",
     "edit": "Edit",
     "cancel": "Cancel",
     "save": "Save",
-    "cancelGoal": "Cancel goal",
-    "describeGoal": "Describe the research goal to attach to this session",
     "placeholder": "e.g. Test a simple moving-average strategy on RELIANCE over the past year",
     "send": "Send message",
     "messageInputLabel": "Message to the agent",
     "inputHint": "Enter to send · Shift+Enter for a new line",
-    "editGoalObjectiveLabel": "Edit research goal objective",
     "exportChat": "Export chat",
     "stopGeneration": "Stop generation",
-    "runSwarmTeam": "Run swarm team",
-    "uploadFile": "Upload file",
     "checkConnector": "Check connector",
     "analyzePortfolio": "Analyze connector portfolio",
     "executionTimedOut": "Execution timed out, automatically stopped",
-    "researchGoalAttached": "Research goal attached",
-    "failedToStartGoal": "Failed to start goal.",
-    "researchGoalCancelled": "Research goal cancelled",
-    "failedToCancelGoal": "Failed to cancel goal.",
-    "researchGoalUpdated": "Research goal updated",
-    "failedToUpdateGoal": "Failed to update goal.",
-    "failedToLoadGoal": "Failed to load goal.",
     "cancelRequestSent": "Stopping…",
     "cancelFailed": "Couldn't stop it — try again.",
     "connectorHalted": "Connector runtime halted",
     "failedToHaltConnector": "Failed to halt connector runtime.",
     "cancelledFromUI": "Cancelled from Web UI.",
-    "executablesNotAllowed": "Executables and archives are not allowed",
-    "fileSizeExceeds": "File size exceeds 50 MB limit",
-    "uploaded": "Uploaded: {{filename}}",
-    "attachmentLimit": "You can attach up to {{count}} files",
-    "dropFiles": "Drop files here",
-    "removeAttachment": "Remove {{filename}}",
-    "uploadFailed": "Upload failed: {{error}}",
     "messageTooLong": "Message exceeds {{limit}} characters including attachments and team instructions. Shorten it before sending.",
     "failedToSend": "Failed to send message, please retry.",
     "failedToContinue": "Failed to continue goal, please retry.",
     "runtimeBadge": "RUNTIME",
-    "activeResearchGoal": "Active research goal",
-    "evidenceCollectedTitle": "Evidence collected toward this research goal",
-    "evidenceCount": "{{count}} evidence",
-    "uploading": "Uploading...",
     "haltConnectorTitle": "Instantly halt connector runtime activity",
     "haltConnector": "Halt connector runtime",
-    "moreOptions": "More options",
-    "researchGoal": "Research Goal",
-    "agentSwarm": "Agent Swarm",
     "attachmentChip": "Attachment",
     "swarmModeChip": "Team mode",
     "goalModeChip": "Research goal",
-    "continueGoalMessage": "Continue research goal: {{goal}}",
     "loadEarlier": "Load earlier messages",
     "authRequired": "Remote API access requires an API key. Add it in Settings, or run the backend on localhost for local-only use.",
     "followUpPlaceholder": "Ask about this run — e.g. why is the drawdown so deep?",
@@ -1305,7 +601,6 @@
     "showLessPrompt": "Show less",
     "chart": "Chart",
     "trades": "Trades",
-    "factor": "Factor Research",
     "studio": "Portfolio Studio",
     "riskXray": "Risk X-Ray",
     "riskDrawdownTitle": "Drawdown periods",
@@ -1339,7 +634,6 @@
     "exits": "Exits",
     "validation": "Validation",
     "runCard": "Run Card",
-    "code": "Code",
     "downloadTradesCsv": "Download Trades CSV",
     "downloadMetricsCsv": "Download Metrics CSV",
     "noChartData": "No chart data available",
@@ -1405,7 +699,6 @@
     "structuredMetrics": "Structured metrics",
     "noValidationPayload": "No validation payload recorded.",
     "noArtifactChecksums": "No artifact checksums recorded.",
-    "noCodeFiles": "No code files.",
     "fullReport": "Full Report →",
     "unknown": "unknown",
     "noneRecorded": "None recorded",
@@ -1420,9 +713,6 @@
     "sideAll": "All",
     "sideBuy": "Buy",
     "sideSell": "Sell",
-    "copyCode": "Copy",
-    "codeCopied": "Code copied",
-    "codeLines": "{{count}} lines",
     "tearsheet": "Tearsheet",
     "monthlyReturns": "Monthly Returns",
     "annualReturns": "Annual Returns",
@@ -1493,7 +783,6 @@
         "other": "Other"
       }
     },
-    "attribution": "Attribution",
     "attrBenchmark": "Benchmark",
     "attrPortfolio": "Portfolio",
     "attrActive": "Active",
@@ -2004,25 +1293,6 @@
     "stopRunnerTitle": "Stop the persistent runner",
     "expiresAt": "Expires {{time}}"
   },
-  "swarmStatus": {
-    "partialResults": "Partial results",
-    "report": "Report",
-    "continueWork": "Continue unfinished work",
-    "agents": "{{done}}/{{total}} agents",
-    "layer": "Round {{current}} of {{total}}",
-    "agent": "Agent",
-    "status": "Status",
-    "tool": "Tool",
-    "time": "Time",
-    "iters": "Passes",
-    "output": "Output",
-    "waitingForEvents": "Waiting for agent events...",
-    "teamStarting": "The team is spinning up — first updates in a few seconds…",
-    "detailsUnavailable": "details unavailable",
-    "tokens": "↑{{input}} ↓{{output}} tokens",
-    "estimated": "estimated",
-    "tokenSourceUnlabeled": "source unlabeled"
-  },
   "mandate": {
     "runtimeMandate": "Connector runtime mandate",
     "reauthMandate": "Re-authorize connector mandate",
@@ -2071,13 +1341,6 @@
     "apiFailedHint": "API request failed. Try again shortly.",
     "executionFailedHint": "Execution failed. Try again.",
     "retry": "Try again"
-  },
-  "pineViewer": {
-    "pineScript": "Pine Script v6",
-    "copied": "Copied",
-    "copy": "Copy",
-    "docs": "Docs",
-    "footer": "TradingView Pine Editor → New blank indicator → Paste code → Add to Chart"
   },
   "runComplete": {
     "fullReport": "Full Report →",
@@ -2289,28 +1552,6 @@
     "colQty": "Qty",
     "colPnl": "PnL",
     "colReason": "Reason"
-  },
-  "factor": {
-    "title": "Factor Research",
-    "selectFactor": "Select factor",
-    "icSeries": "Daily IC",
-    "icMa": "20-period MA",
-    "icStats": "IC Statistics",
-    "icMean": "IC Mean",
-    "icStd": "IC Std",
-    "ir": "IR",
-    "icPositiveRatio": "IC > 0 Ratio",
-    "icCount": "IC Observations",
-    "longShortSpread": "Long-Short Spread",
-    "nGroups": "Quantile Groups",
-    "quantileEquity": "Quantile Group Equity",
-    "quantileEquityNote": "Group_1 holds the lowest factor values and Group_N the highest; the gap between the top and bottom quantiles measures selection power.",
-    "correlation": "IC Correlation",
-    "correlationNote": "Pairwise correlation of the daily IC time series across factors; highly correlated factors carry overlapping information.",
-    "insufficientOverlap": "IC correlation is unavailable because the factor IC series do not overlap enough on common dates.",
-    "loading": "Loading factor results…",
-    "error": "Failed to load factor results",
-    "noFactorData": "No factor analysis results are available for this run."
   },
   "portfolio": {
     "page": {
@@ -2569,76 +1810,6 @@
     "fundamentalsRequirement": "Fundamental factors need PIT SEC financial statements and a US stock universe (S&P 500).",
     "noEvaluableFactors": "No factors could be evaluated. Try a longer history and check the factor’s required fields and stock universe."
   },
-  "customProviders": {
-    "loadFailed": "Failed to load custom providers",
-    "testPassed": "Provider test passed",
-    "testFailed": "Provider test failed",
-    "saved": "Provider saved in the local credential vault",
-    "saveFailed": "Provider save failed",
-    "activationFailed": "Provider activation failed",
-    "title": "Custom OpenAI-compatible providers",
-    "description": "Add a provider with a compatible chat-completions API. The test sends a short model request; after it succeeds, the key is saved in the OS credential vault.",
-    "keyPrivate": "Key never displayed",
-    "active": "Active",
-    "keyStored": "Key stored",
-    "activate": "Activate",
-    "empty": "No custom providers yet. Add one below and test it before saving.",
-    "add": "Add provider",
-    "id": "Provider ID",
-    "idHint": "Lowercase letters, numbers, dots, dashes, or underscores.",
-    "label": "Display name",
-    "labelPlaceholder": "My provider",
-    "baseUrl": "API Base URL",
-    "urlHint": "Use the API root. Do not include an API key in the URL.",
-    "model": "Model",
-    "key": "API key",
-    "keyPlaceholder": "Enter key for one-time test",
-    "testing": "Testing…",
-    "test": "Test connection",
-    "saving": "Saving…",
-    "save": "Save tested provider",
-    "saveHint": "Save unlocks only after a successful test. Activation is a separate confirmed action.",
-    "confirm": "Activate {{label}} for new agent requests?",
-    "activated": "{{label}} is now active",
-    "preview": "Test passed: {{preview}}",
-    "error": "Provider test failed: {{error}}",
-    "waiting": "The provider is taking longer than usual ({{seconds}}s). The request will continue until the server timeout."
-  },
-  "pixelOffice": {
-    "title": "Pixel Office",
-    "description": "Plan and assign research tasks. Assignment does not start execution; ranks are labels and grant no trading permissions.",
-    "refresh": "Refresh",
-    "loading": "Loading office…",
-    "unavailable": "Office unavailable. Try refreshing.",
-    "floor": "Office floor",
-    "taskCount": "Open tasks: {{count}}",
-    "board": "Task board",
-    "empty": "No tasks yet.",
-    "assignee": "Assignee",
-    "unassigned": "Unassigned",
-    "result": "Completion result",
-    "complete": "Record completion",
-    "create": "Create task",
-    "taskTitle": "Task title",
-    "instructions": "Instructions",
-    "priority": "Priority",
-    "ranksTitle": "Organizational ranks",
-    "priorities": {
-      "low": "Low",
-      "normal": "Normal",
-      "high": "High"
-    },
-    "statuses": {
-      "queued": "Queued",
-      "assigned": "Assigned",
-      "completed": "Completed"
-    },
-    "ranks": {
-      "Operator": "Operator",
-      "Senior": "Senior",
-      "Lead": "Lead"
-    }
-  },
   "runnerBudget": {
     "unavailable": "Model spending state is unavailable.",
     "warning": "Model calls cost money even when no trades are placed.",
@@ -2660,50 +1831,6 @@
     "limitsNote": "Each decision starts a fresh conversation. Usage limits stop after a response and may overshoot by that response. Missing usage or an exceeded budget trips the existing kill switch.",
     "pricesNote": "Prices are operator estimates. Use the highest applicable input/cache-write rate; cache discounts and auxiliary model calls are not included in the estimate.",
     "stopToEdit": "Stop the runner before editing these settings."
-  },
-  "paper": {
-    "title": "Paper trading",
-    "description": "Test daily trades with simulated funds. No broker orders are sent. Results exclude cash dividends and are not a total-return record.",
-    "accounts": "Accounts",
-    "newAccount": "New paper account",
-    "eligible": "Eligible from {{date}}; holidays wait for the next available session.",
-    "cash": "Cash",
-    "pending": "Awaiting first session",
-    "label": "Account name",
-    "market": "Market",
-    "start": "Start",
-    "today": "Today",
-    "nextSession": "Next trading session",
-    "initialPositions": "Initial positions (quantity and average cost)",
-    "symbol": "Symbol (e.g. AAPL.US)",
-    "quantity": "Quantity",
-    "cost": "Average cost",
-    "remove": "Remove",
-    "addPosition": "Add position",
-    "create": "Create account",
-    "working": "Working…",
-    "advance": "Settle daily step",
-    "executionNote": "Only completed daily bars can settle. Strategies see prior days only and fill at the execution day’s close. Wait until 30 minutes after the regular market close; no background execution is scheduled.",
-    "date": "Execution date",
-    "mode": "Input mode",
-    "orders": "Explicit orders",
-    "strategy": "Strategy file",
-    "strategyPath": "Path within your runtime strategies folder",
-    "side": "Side",
-    "buy": "Buy",
-    "sell": "Sell",
-    "addOrder": "Add order",
-    "emptyOrders": "No orders means valuation only. Market orders fill at the daily close; this is not an intraday execution simulator.",
-    "saved": "Ledger saved.",
-    "notSaved": "No ledger change. Review the result before retrying.",
-    "result": "Step result",
-    "price": "Price",
-    "fee": "Fee",
-    "history": "Account value history",
-    "nav": "Net asset value",
-    "us": "US equities · USD",
-    "hk": "Hong Kong equities · HKD",
-    "cn_a": "A-shares · CNY"
   },
   "shannon": {
     "regionLabel": "Shannon portfolio diagnosis",
@@ -2870,25 +1997,5 @@
     "credentialsRequired": "Credentials required",
     "downloaded": "Downloaded · coverage unverified",
     "coverageHint": "Available rows are saved without sampling. Only calendar/grid-verified datasets are marked complete; missing history is reported, never replaced with recent data."
-  },
-  "updates": {
-    "title": "Software updates",
-    "preserve": "Updates reuse your existing configuration, credentials and conversations. Keep the same installation account and data directories.",
-    "check": "Check for updates",
-    "working": "Please wait…",
-    "current": "Running version: {{version}}",
-    "available": "New version available: {{version}}",
-    "currentLatest": "Latest release: {{version}}. No newer version is available.",
-    "pip": "Run this command on the server with its existing Python environment, then restart the service.",
-    "container": "On the deployment host, update the image or rebuild the service using the original Compose setup. Keep all existing data volumes.",
-    "desktop": "Finish active work before updating. The app will close, install the verified update and reopen.",
-    "source": "Update through the original source checkout or package manager, preserving local changes, extras and constraints. Then restart the same service.",
-    "manual": "This build does not have an automatic update channel. Install the next Desktop release from the original distributor over this installation; retain its user data.",
-    "completed": "The target Desktop version has started with its backend.",
-    "interrupted": "The previous update did not complete cleanly. Check the desktop logs before retrying; do not delete configuration or recovery files.",
-    "install": "Update and restart",
-    "installing": "Downloading and verifying the update. The app will restart after installation.",
-    "checkFailed": "Could not check for updates. Check your connection or server access and try again.",
-    "installFailed": "Update could not be handed off. Your data has been retained. Check desktop logs, then check for updates again."
   }
 }

@@ -35,33 +35,9 @@ function seriesTypes(): string[] {
   );
 }
 
-function barCategoryAxes(): string[][] {
-  return charts.flatMap((chart) =>
-    chart.setOption.mock.calls
-      .map((call) => {
-        const option = call[0] as { yAxis?: { type?: string; data?: string[] } };
-        return option.yAxis && option.yAxis.type === "category" ? option.yAxis.data ?? [] : null;
-      })
-      .filter((names): names is string[] => names !== null),
-  );
-}
-
 interface AxisBounds {
   min?: number;
   max?: number;
-}
-
-function valueXAxes(): AxisBounds[] {
-  return charts.flatMap((chart) =>
-    chart.setOption.mock.calls
-      .map((call) => {
-        const option = call[0] as { xAxis?: { type?: string; min?: number; max?: number } };
-        return option.xAxis && option.xAxis.type === "value"
-          ? { min: option.xAxis.min, max: option.xAxis.max }
-          : null;
-      })
-      .filter((axis): axis is AxisBounds => axis !== null),
-  );
 }
 
 function valueYAxes(): AxisBounds[] {
@@ -103,13 +79,6 @@ function evolutionSeriesNames(): string[] {
   );
 }
 
-function sectorMapResponse(body: Record<string, unknown>): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
-}
-
 describe("PositionsTab", () => {
   beforeEach(() => {
     charts.length = 0;
@@ -123,7 +92,6 @@ describe("PositionsTab", () => {
   afterEach(async () => {
     cleanup();
     await i18n.changeLanguage("en");
-    vi.unstubAllGlobals();
   });
 
   it.each([
@@ -140,16 +108,16 @@ describe("PositionsTab", () => {
     ])} />);
 
     // Inspect the real component's chart output, not just its label dictionary.
-    await waitFor(() => expect(barCategoryAxes()).toContainEqual([label]));
-    const slices = charts.flatMap((chart) => chart.setOption.mock.calls.flatMap(([option]) =>
-      (option.series ?? []).filter((series: { type: string }) => series.type === "pie")
-        .flatMap((series: { data: Array<{ name: string; assetClassLabel: string }> }) => series.data),
-    ));
-    expect(slices).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "2330.TW", assetClassLabel: label }),
-      expect.objectContaining({ name: "6488.TWO", assetClassLabel: label }),
-    ]));
-    expect(screen.queryByRole("button", { name: i18n.t("runDetail.positions.resolveIndustries") })).not.toBeInTheDocument();
+    await waitFor(() => {
+      const slices = charts.flatMap((chart) => chart.setOption.mock.calls.flatMap(([option]) =>
+        (option.series ?? []).filter((series: { type: string }) => series.type === "pie")
+          .flatMap((series: { data: Array<{ name: string; assetClassLabel: string }> }) => series.data),
+      ));
+      expect(slices).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "2330.TW", assetClassLabel: label }),
+        expect.objectContaining({ name: "6488.TWO", assetClassLabel: label }),
+      ]));
+    });
   });
 
   const multiSymbolRows = [
@@ -199,29 +167,6 @@ describe("PositionsTab", () => {
     expect(seriesTypes()).toContain("treemap");
   });
 
-  it("hides the resolve button for a crypto-only payload", () => {
-    const cryptoRows = [
-      { timestamp: "2024-01-01", "BTC-USDT": "0.6", "ETH-USDT": "0.4" },
-      { timestamp: "2024-01-02", "BTC-USDT": "0.5", "ETH-USDT": "0.5" },
-    ];
-    render(<PositionsTab run={makeRun(cryptoRows)} />);
-
-    expect(screen.queryByText("Resolve industries")).not.toBeInTheDocument();
-  });
-
-  it("shows the resolve button for a symbol the frontend classifier cannot place", () => {
-    // "BTCUSDT" has no exchange suffix / quote pair the frontend recognises, so
-    // it classifies as "other"; the backend defaults unknowns to a_share, so the
-    // button must still be offered.
-    const unknownRows = [
-      { timestamp: "2024-01-01", BTCUSDT: "0.6" },
-      { timestamp: "2024-01-02", BTCUSDT: "0.5" },
-    ];
-    render(<PositionsTab run={makeRun(unknownRows)} />);
-
-    expect(screen.getByRole("button", { name: "Resolve industries" })).toBeInTheDocument();
-  });
-
   it("shows the empty-state note and no charts for an all-zero payload", () => {
     const zeroRows = [
       { timestamp: "2024-01-01", "159913.SZ": "0.0" },
@@ -231,58 +176,6 @@ describe("PositionsTab", () => {
 
     expect(screen.getByText("No position weights recorded for this run.")).toBeInTheDocument();
     expect(charts).toHaveLength(0);
-  });
-
-  it("resolves industries and re-renders the sector chart with resolved names", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      sectorMapResponse({
-        ok: true,
-        run_id: "run-test",
-        symbols: {
-          "600519.SH": { asset_class: "a_share", industry: "白酒Ⅱ", industry_source: "eastmoney" },
-        },
-        unresolved: [],
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    render(<PositionsTab run={makeRun([{ timestamp: "2024-01-01", "600519.SH": "0.7" }])} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Resolve industries" }));
-
-    // Wait on the re-render itself, not on the spinner going away: when the
-    // stubbed fetch settles before waitFor's first poll, "Resolving..." is never
-    // observed, the wait returns immediately and the sector chart has not been
-    // re-rendered yet.
-    await waitFor(() => {
-      expect(barCategoryAxes().some((names) => names.includes("白酒Ⅱ"))).toBe(true);
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/runs/run-test/positions/sectors",
-      expect.objectContaining({ headers: expect.anything() }),
-    );
-  });
-
-  it("shows an inline retryable error when sector resolution fails", async () => {
-    const fetchMock = vi.fn().mockRejectedValue(new Error("boom"));
-    vi.stubGlobal("fetch", fetchMock);
-
-    render(<PositionsTab run={makeRun([{ timestamp: "2024-01-01", "600519.SH": "0.7" }])} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Resolve industries" }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Failed to resolve industries/)).toBeInTheDocument();
-    });
-
-    fetchMock.mockResolvedValue(sectorMapResponse({ ok: true, symbols: {}, unresolved: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
-    expect(fetchMock.mock.calls[1][0]).toBe("/runs/run-test/positions/sectors?refresh=1");
   });
 
   const marketNeutralRows = [
@@ -319,33 +212,6 @@ describe("PositionsTab", () => {
     const names = pieSliceNames();
     expect(names).toContain("000858.SZ Short");
     expect(names).toContain("Cash");
-  });
-
-  it("uses a symmetric sector axis when the book is net short", () => {
-    const netShortRows = [
-      { timestamp: "2024-07-01", "600519.SH": "0.3", "000858.SZ": "-0.5" },
-      { timestamp: "2024-07-02", "600519.SH": "0.3", "000858.SZ": "-0.5" },
-    ];
-    render(<PositionsTab run={makeRun(netShortRows)} />);
-
-    const axes = valueXAxes();
-    expect(axes.length).toBeGreaterThan(0);
-    for (const axis of axes) {
-      expect(axis.min).toBeLessThan(0);
-      expect(axis.max).toBeGreaterThan(0);
-      expect(axis.min).toBe(-(axis.max as number));
-    }
-  });
-
-  it("keeps a zero-based sector axis for long-only books", () => {
-    render(<PositionsTab run={makeRun(multiSymbolRows)} />);
-
-    const axes = valueXAxes();
-    expect(axes.length).toBeGreaterThan(0);
-    for (const axis of axes) {
-      expect(axis.min).toBe(0);
-      expect(axis.max).toBeGreaterThan(0);
-    }
   });
 
   it("ranks persistent shorts into the evolution top set and splits the remainder", () => {

@@ -4,7 +4,6 @@ import { RunDetail } from "../RunDetail";
 
 const apiMock = vi.hoisted(() => ({
   getRun: vi.fn(),
-  getRunCode: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
@@ -65,8 +64,6 @@ async function openUsageTab(prompt = "Usage run") {
 describe("RunDetail token-usage tab", () => {
   beforeEach(() => {
     apiMock.getRun.mockReset();
-    apiMock.getRunCode.mockReset();
-    apiMock.getRunCode.mockResolvedValue({});
   });
 
   it("shows the reported totals without inventing cache rows", async () => {

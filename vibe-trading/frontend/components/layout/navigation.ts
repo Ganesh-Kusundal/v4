@@ -1,19 +1,15 @@
-import { FlaskConical, Building2, Activity, BarChart3, BookOpen, Bot, CalendarClock, CandlestickChart, FileText, Layers, LayoutDashboard, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, BookOpen, Bot, CandlestickChart, FileText, LayoutDashboard, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
 
 export type NavigationItemId =
   | "dashboard"
   | "agent"
   | "reports"
   | "researchArtifacts"
-  | "paperTrading"
   | "portfolio"
   | "intradayEdge"
   | "backtestingLab"
-  | "alphaZoo"
   | "optionsLab"
   | "correlation"
-  | "pixelOffice"
-  | "scheduled"
   | "runtime"
   | "settings";
 
@@ -37,7 +33,6 @@ export const NAVIGATION_GROUPS: readonly NavigationGroupDef[] = [
       { id: "agent", to: "/agent", icon: Bot },
       { id: "reports", to: "/reports", icon: FileText },
       { id: "researchArtifacts", to: "/research-artifacts", icon: BookOpen },
-      { id: "paperTrading", to: "/paper-trading", icon: FlaskConical },
       { id: "portfolio", to: "/portfolio", icon: WalletCards },
     ],
   },
@@ -46,7 +41,6 @@ export const NAVIGATION_GROUPS: readonly NavigationGroupDef[] = [
     items: [
       { id: "intradayEdge", to: "/intraday-edge", icon: Target },
       { id: "backtestingLab", to: "/backtesting-lab", icon: SlidersHorizontal },
-      { id: "alphaZoo", to: "/alpha-zoo", icon: Layers },
       { id: "optionsLab", to: "/options", icon: CandlestickChart },
       { id: "correlation", to: "/correlation", icon: BarChart3 },
     ],
@@ -54,8 +48,6 @@ export const NAVIGATION_GROUPS: readonly NavigationGroupDef[] = [
   {
     id: "automation",
     items: [
-      { id: "pixelOffice", to: "/pixel-office", icon: Building2, experimental: true },
-      { id: "scheduled", to: "/scheduled", icon: CalendarClock },
       { id: "runtime", to: "/runtime", icon: Activity },
       { id: "settings", to: "/settings", icon: Settings },
     ],

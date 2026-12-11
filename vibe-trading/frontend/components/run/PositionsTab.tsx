@@ -1,15 +1,13 @@
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
-import { fetchRunSectorMap, type RunData, type SectorMapResponse } from "@/lib/api";
+import type { RunData } from "@/lib/api";
 import { getChartTheme } from "@/lib/chart-theme";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { cn } from "@/lib/utils";
 import {
   CASH_SYMBOL,
-  aggregateWeights,
   classifyAssetClass,
   downsampleDates,
   latestHoldingDate,
@@ -86,12 +84,6 @@ interface DistributionItem {
   assetClassLabel: string;
 }
 
-interface GroupedItem {
-  group: string;
-  weight: number;
-  isCash?: boolean;
-}
-
 interface EvolutionSeries {
   name: string;
   data: number[];
@@ -105,25 +97,11 @@ export function PositionsTab({ run }: { run: RunData }) {
     [run.artifacts_positions_csv],
   );
   const latestDate = useMemo(() => latestHoldingDate(panel), [panel]);
-  const hasAShare = useMemo(
-    () => panel.symbols.some((symbol) => {
-      const assetClass = classifyAssetClass(symbol);
-      // The backend sector-map `_detect_market` defaults UNKNOWN symbols to
-      // a_share, so symbols the frontend classifier buckets as "other" are
-      // still resolvable — include them in the gate.
-      return assetClass === "a_share" || assetClass === "other";
-    }),
-    [panel.symbols],
-  );
-
   const [dateIndex, setDateIndex] = useState<number>(() => {
     const target = latestDate ?? panel.dates[panel.dates.length - 1] ?? "";
     return Math.max(0, panel.dates.indexOf(target));
   });
   const [mode, setMode] = useState<"pie" | "treemap">(() => (panel.symbols.length <= 8 ? "pie" : "treemap"));
-  const [sectorMap, setSectorMap] = useState<SectorMapResponse | null>(null);
-  const [resolving, setResolving] = useState(false);
-  const [resolveError, setResolveError] = useState("");
 
   const selectedDate = panel.dates[dateIndex] ?? "";
 
@@ -139,7 +117,6 @@ export function PositionsTab({ run }: { run: RunData }) {
 
   const assetClassLabel = (assetClass: AssetClass) => t(ASSET_CLASS_LABEL_KEYS[assetClass]);
   const cashLabel = t("runDetail.positions.cash");
-  const restLabel = t("runDetail.positions.rest");
   const restLongLabel = t("runDetail.positions.restLong");
   const restShortLabel = t("runDetail.positions.restShort");
   const shortLabel = t("runDetail.positions.short");
@@ -157,22 +134,6 @@ export function PositionsTab({ run }: { run: RunData }) {
       }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedWeights, cashLabel, t]);
-
-  const sectorItems = useMemo<GroupedItem[]>(() => {
-    const withCash = withCashSlice(selectedWeights);
-    const grouping = (symbol: string): string => {
-      if (symbol === CASH_SYMBOL) return cashLabel;
-      const info = sectorMap?.symbols?.[symbol];
-      if (info?.industry && info.industry_source === "eastmoney") return info.industry;
-      return assetClassLabel(classifyAssetClass(symbol));
-    };
-    return aggregateWeights(withCash, grouping).map((item) => ({
-      group: item.group === "other" ? restLabel : item.group,
-      weight: item.weight,
-      isCash: item.group === cashLabel,
-    }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedWeights, sectorMap, cashLabel, restLabel, t]);
 
   const evolution = useMemo(() => {
     const dates = downsampleDates(panel.dates, MAX_EVOLUTION_DATES);
@@ -223,20 +184,6 @@ export function PositionsTab({ run }: { run: RunData }) {
     return { dates, series };
   }, [panel, restLongLabel, restShortLabel]);
 
-  async function handleResolve(refresh: boolean) {
-    if (!run.run_id || resolving) return;
-    setResolving(true);
-    setResolveError("");
-    try {
-      const result = await fetchRunSectorMap(run.run_id, refresh);
-      setSectorMap(result);
-    } catch (error) {
-      setResolveError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setResolving(false);
-    }
-  }
-
   if (panel.symbols.length === 0 || panel.dates.length === 0 || !latestDate) {
     return (
       <div className="p-8 text-center text-sm text-muted-foreground">
@@ -274,17 +221,6 @@ export function PositionsTab({ run }: { run: RunData }) {
                 </button>
               ))}
             </div>
-            {hasAShare && (
-              <button
-                type="button"
-                onClick={() => void handleResolve(false)}
-                disabled={resolving}
-                className="flex items-center gap-1.5 rounded-md border border-border/60 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted/60 disabled:opacity-60"
-              >
-                {resolving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {resolving ? t("runDetail.positions.resolving") : t("runDetail.positions.resolveIndustries")}
-              </button>
-            )}
           </div>
         </div>
         <div className="mt-3 flex items-center gap-3">
@@ -299,35 +235,14 @@ export function PositionsTab({ run }: { run: RunData }) {
           />
           <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{selectedDate}</span>
         </div>
-        {resolveError && (
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-danger">
-            <span>{t("runDetail.positions.resolveFailed")}: {resolveError}</span>
-            <button
-              type="button"
-              onClick={() => void handleResolve(true)}
-              disabled={resolving}
-              className="rounded-md border border-danger/40 px-2 py-0.5 font-medium transition-colors hover:bg-danger/10 disabled:opacity-60"
-            >
-              {t("runDetail.positions.retry")}
-            </button>
-          </p>
-        )}
       </PositionsPanelCard>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <PositionsPanelCard
-          title={t("runDetail.positions.weightDistribution")}
-          subtitle={t("runDetail.positions.basisGross")}
-        >
-          <WeightDistributionChart items={distributionItems} mode={mode} cashLabel={cashLabel} shortLabel={shortLabel} />
-        </PositionsPanelCard>
-        <PositionsPanelCard
-          title={t("runDetail.positions.sectorDistribution")}
-          subtitle={t("runDetail.positions.basisNet")}
-        >
-          <SectorDistributionChart items={sectorItems} cashLabel={cashLabel} />
-        </PositionsPanelCard>
-      </div>
+      <PositionsPanelCard
+        title={t("runDetail.positions.weightDistribution")}
+        subtitle={t("runDetail.positions.basisGross")}
+      >
+        <WeightDistributionChart items={distributionItems} mode={mode} cashLabel={cashLabel} shortLabel={shortLabel} />
+      </PositionsPanelCard>
 
       <PositionsPanelCard
         title={t("runDetail.positions.weightEvolution")}
@@ -448,77 +363,6 @@ function WeightDistributionChart({
       ],
     };
   }, [items, mode]);
-
-  return <div ref={ref} style={{ height: 320 }} />;
-}
-
-function SectorDistributionChart({ items, cashLabel }: { items: GroupedItem[]; cashLabel: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useChartLifecycle(ref, () => {
-    const t = getChartTheme();
-    const palette = categoryColors(t);
-    const ordered = [...items];
-    const names = ordered.map((item) => item.group).reverse();
-    const data = ordered.map((item, index) => ({
-      value: item.weight,
-      itemStyle: {
-        color: item.isCash || item.group === cashLabel
-          ? CASH_COLOR
-          : palette[index % palette.length],
-      },
-    })).reverse();
-    const { min, max } = signedAxisBounds(ordered.map((item) => item.weight));
-
-    return {
-      backgroundColor: "transparent",
-      tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "shadow" },
-        backgroundColor: t.tooltipBg,
-        borderColor: t.tooltipBorder,
-        textStyle: { color: t.tooltipText, fontSize: 11 },
-        formatter: (params: unknown) => {
-          const list = params as Array<{ name: string; value: number }>;
-          if (!Array.isArray(list) || list.length === 0) return "";
-          const p = list[0];
-          return `<b>${escapeHtml(p.name)}</b>: <b>${formatPercent(p.value, 2)}</b>`;
-        },
-      },
-      grid: { left: 8, right: 40, top: 8, bottom: 8, containLabel: true },
-      xAxis: {
-        type: "value",
-        min,
-        max,
-        axisLabel: {
-          color: t.textColor,
-          fontSize: 10,
-          formatter: (value: number) => formatPercent(value, 0),
-        },
-        splitLine: { lineStyle: { color: t.gridColor } },
-      },
-      yAxis: {
-        type: "category",
-        data: names,
-        axisLabel: { color: t.textColor, fontSize: 10 },
-        axisLine: { lineStyle: { color: t.axisColor } },
-      },
-      series: [
-        {
-          type: "bar",
-          data,
-          barMaxWidth: 16,
-          label: {
-            show: true,
-            position: "right",
-            fontSize: 10,
-            color: t.textColor,
-            formatter: (params: unknown) => formatPercent((params as { value: number }).value, 1),
-          },
-        },
-      ],
-    };
-  }, [items, cashLabel]);
 
   return <div ref={ref} style={{ height: 320 }} />;
 }
