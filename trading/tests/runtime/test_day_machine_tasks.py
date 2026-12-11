@@ -17,7 +17,7 @@ from tradex_domain import OrderRequest, OrderSide, OrderType, Quantity
 from tradex_domain.enums import DayState
 from tradex_domain.events import DayAdvanced, DayTransitionBlocked
 from tradex_domain.instruments import Equity
-from tradex_domain.value_objects import Price
+from tradex_domain.value_objects import OrderId, Price
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.sqlite_event_store import SQLiteEventStore
@@ -170,7 +170,8 @@ def _buy() -> OrderRequest:
     )
 
 
-def _seed_filled_order(db: Path) -> str:
+def _seed_filled_order(db: Path) -> tuple[str, str]:
+    """One filled order (the open position) plus one still-working order."""
     store = SQLiteEventStore(db)
     cache = TradingCache()
     engine = ExecutionEngine(
@@ -182,16 +183,32 @@ def _seed_filled_order(db: Path) -> str:
     try:
         receipt = engine.submit(_buy())
         assert receipt is not None
-        return receipt.order_id.value
+        filled_id = receipt.order_id.value
     finally:
         engine.shutdown()
+
+    def no_volume(*_args) -> Decimal:
+        return Decimal("0")
+
+    resting_engine = ExecutionEngine(
+        ReactiveBus(),
+        SimulatedFillSource(volume_provider=no_volume),
+        cache=TradingCache(),
+        event_store=store,
+    )
+    try:
+        resting = resting_engine.submit(_buy())
+        assert resting is not None
+        return filled_id, resting.order_id.value
+    finally:
+        resting_engine.shutdown()
         store.close()
 
 
 def test_restart_mid_day_rebuilds_state(tmp_path: Path) -> None:
     """Open position survives restart; failed reconcile holds PRE_OPEN (R13)."""
     db = tmp_path / "oms-events.db"
-    order_id = _seed_filled_order(db)
+    order_id, resting_id = _seed_filled_order(db)
 
     # Restart: fresh cache, rebuilt from the durable log (the boot path).
     store = SQLiteEventStore(db)
@@ -203,6 +220,11 @@ def test_restart_mid_day_rebuilds_state(tmp_path: Path) -> None:
     assert pos is not None
     assert pos.quantity.value == Decimal("10")
     assert cache.get_order(order_id) is not None
+    # The working order survived the restart still working (not filled,
+    # cancelled, or dropped) — it can be cancelled while PRE_OPEN below.
+    resting = cache.get_order(resting_id)
+    assert resting is not None
+    assert resting.status not in ("FILLED", "CANCELLED", "REJECTED")
 
     # Reconcile failed this boot: the day cannot open, holds PRE_OPEN.
     m, j = _machine(preconditions={S.OPEN: [lambda: "reconcile failed"]})
@@ -217,6 +239,35 @@ def test_restart_mid_day_rebuilds_state(tmp_path: Path) -> None:
     assert not order_allowed(m.state, risk_increasing=True)
     assert order_allowed(m.state, risk_increasing=False)
     assert (task.starts, task.stops) == (0, 0)
+
+    # Against the *recovered* book, with the day held in PRE_OPEN: a
+    # risk-reducing trim fills, a fresh entry is refused, and the recovered
+    # working order cancels. Exits legal during PRE_OPEN recovery (R13).
+    engine = ExecutionEngine(
+        ReactiveBus(), SimulatedFillSource(), cache=cache
+    )
+    engine.bind_day_gate(lambda: m.state)
+    try:
+        entry = engine.submit(_buy())
+        assert entry.status.value == "REJECTED"
+        assert entry.message == "day_not_open"
+
+        trim = engine.submit(
+            OrderRequest(
+                instrument=Equity.of("NSE", "RELIANCE"),
+                side=OrderSide.SELL,
+                order_type=OrderType.MARKET,
+                quantity=Quantity(value=Decimal("4")),
+                price=Price(value=Decimal("2500")),
+                reference_timestamp=_TS,
+            )
+        )
+        assert trim.status.value == "FILLED"
+
+        cancelled = engine.cancel(OrderId(resting_id))
+        assert cancelled.status.value == "CANCELLED"
+    finally:
+        engine.shutdown()
 
     # Reconcile fixed on retry: the same machine opens the day normally.
     m2, j2 = _machine()
