@@ -16,6 +16,7 @@ from typing import Any, TextIO
 from tradex_interfaces.agent.schemas import (
     ALLOWED_TOOL_NAMES,
     is_order_capable_name,
+    parse_tool_args,
     tool_specs,
     validate_backtest_args,
     validate_data_coverage_args,
@@ -33,22 +34,22 @@ _SERVER_INFO = {"name": "tradex-agent", "version": "0.1.0"}
 
 
 def _call_backtest(arguments: dict[str, Any]) -> Any:
-    return backtest(**validate_backtest_args(arguments))
+    return backtest(**validate_backtest_args(parse_tool_args("backtest", arguments)))
 
 
 def _call_list_strategies(arguments: dict[str, Any]) -> Any:
-    if arguments:
-        # No arguments accepted; ignore empty dict, reject unexpected payloads.
-        raise ValueError("invalid arguments: list_strategies takes no arguments")
+    parse_tool_args("list_strategies", arguments)  # takes no arguments
     return list_strategies()
 
 
 def _call_market_history(arguments: dict[str, Any]) -> Any:
-    return market_history(**validate_market_history_args(arguments))
+    return market_history(
+        **validate_market_history_args(parse_tool_args("market_history", arguments))
+    )
 
 
 def _call_data_coverage(arguments: dict[str, Any]) -> Any:
-    return data_coverage(**validate_data_coverage_args(arguments))
+    return data_coverage(**validate_data_coverage_args(parse_tool_args("data_coverage", arguments)))
 
 
 # Explicit allowlist map: dispatch is only possible for these read-only tools.
