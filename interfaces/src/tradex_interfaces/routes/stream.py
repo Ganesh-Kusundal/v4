@@ -1290,8 +1290,6 @@ async def ws_stream(
                                     ),
                                     provider="paper",
                                 )
-                                if hasattr(session.broker, "set_quote"):
-                                    session.broker.set_quote(inst, ltp=p_ltp, bid=p_bid, ask=p_ask)
                     except Exception:
                         pass
                 if quote is not None and iid in wanted:
