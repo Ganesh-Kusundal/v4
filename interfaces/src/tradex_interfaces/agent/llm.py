@@ -72,14 +72,19 @@ def configured_provider() -> str:
     return os.getenv("TRADEX_AGENT_PROVIDER", "").strip().lower()
 
 
-def get_chat_model(provider: str | None = None, *, model: str | None = None) -> ChatModel:
+def get_chat_model(
+    provider: str | None = None, *, model: str | None = None, api_key: str | None = None
+) -> ChatModel:
     """Build the configured chat model.
 
     Raises :class:`AgentConfigError` for an unknown provider. A known provider
     whose key or SDK is missing is built here but **fails on first use** — the
     route constructs a model before it knows whether the turn will need it, and
     a missing key should be one clean error on the stream, not a 500 at
-    construction.
+    construction. ``api_key`` (from the provider key store) wins over the
+    environment variable; ``None`` falls back to it.
+
+    Gemini is deliberately not a provider: nothing in this repo selects it.
     """
     name = (provider if provider is not None else configured_provider()).strip().lower()
     if name in ("", "echo"):
@@ -87,15 +92,15 @@ def get_chat_model(provider: str | None = None, *, model: str | None = None) -> 
     if name in ("anthropic", "claude"):
         from tradex_interfaces.agent.llm_anthropic import AnthropicChatModel
 
-        return AnthropicChatModel(model=model)
+        return AnthropicChatModel(model=model, api_key=api_key)
     if name == "openai":
         from tradex_interfaces.agent.llm_openai import OpenAIChatModel
 
-        return OpenAIChatModel(model=model, provider="openai")
+        return OpenAIChatModel(model=model, provider="openai", api_key=api_key)
     if name == "openrouter":
         from tradex_interfaces.agent.llm_openai import OpenAIChatModel
 
-        return OpenAIChatModel(model=model, provider="openrouter")
+        return OpenAIChatModel(model=model, provider="openrouter", api_key=api_key)
     raise AgentConfigError(
         f"provider {name!r} is not configured (expected one of: {', '.join(PROVIDERS)})"
     )

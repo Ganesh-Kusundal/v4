@@ -28,6 +28,8 @@ from tradex_interfaces.agent.events import Event, TurnError
 from tradex_interfaces.agent.llm import (
     AgentConfigError,
     ChatModel,
+    PROVIDERS,
+    ChatMessage,
     configured_provider,
     get_chat_model,
 )
@@ -109,13 +111,30 @@ def get_agent_store(request: Request) -> AgentStore:
         return store
 
 
+def _llm_choice(store: AgentStore) -> dict[str, Any]:
+    """The persisted provider/model choice (``{}`` until a PUT), not a secret."""
+    stored = store.get_entity("settings", "llm")
+    return dict(stored["data"]) if stored is not None else {}
+
+
 def get_agent_model(request: Request, model_id: str | None = None) -> ChatModel:
-    """The injected model (tests) or the configured provider."""
+    """The injected model (tests) or the provider chosen in settings / env.
+
+    A stored key wins over the environment; an unusable provider is a 503, never
+    a different model than the one selected.
+    """
     injected = getattr(request.app.state, "agent_model", None)
     if injected is not None:
         return injected
+    store = get_agent_store(request)
+    choice = _llm_choice(store)
+    provider = choice.get("provider") or configured_provider()
     try:
-        return get_chat_model(model=model_id)
+        return get_chat_model(
+            provider,
+            model=model_id or choice.get("model"),
+            api_key=store.get_provider_key(_catalog_key(provider)),
+        )
     except AgentConfigError as exc:
         # A deployment problem, not a bad turn: say so before the stream opens.
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -149,15 +168,89 @@ def get_coverage(symbol: str | None = None, exchange: str = "NSE") -> dict[str, 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/models")
-def list_models() -> dict[str, Any]:
-    provider = configured_provider()
+def _catalog_key(provider: str) -> str:
+    provider = (provider or "").strip().lower()
     key = "anthropic" if provider in ("anthropic", "claude") else provider
-    if key not in _MODEL_CATALOG:
-        key = "echo"
+    return key if key in _MODEL_CATALOG else "echo"
+
+
+@router.get("/models")
+def list_models(store: AgentStore = Depends(get_agent_store)) -> dict[str, Any]:
+    choice = _llm_choice(store)
+    key = _catalog_key(choice.get("provider") or configured_provider())
     models = _MODEL_CATALOG[key]
-    default = os.getenv("TRADEX_AGENT_MODEL") or models[0]["id"]
+    default = choice.get("model") or os.getenv("TRADEX_AGENT_MODEL") or models[0]["id"]
     return {"models": models, "default": default, "provider": key}
+
+
+class LlmSettingsIn(BaseModel):
+    provider: str
+    model: str | None = None
+    #: Set to store/replace the provider's key; ``""`` clears it; ``None`` keeps it.
+    api_key: str | None = None
+
+
+def _llm_settings(store: AgentStore) -> dict[str, Any]:
+    choice = _llm_choice(store)
+    provider = _catalog_key(choice.get("provider") or configured_provider())
+    keys: dict[str, Any] = {}
+    for name in (p for p in PROVIDERS if p != "echo"):
+        key = store.get_provider_key(name)
+        keys[name] = {"configured": key is not None, "hint": key[-4:] if key else ""}
+    models = _MODEL_CATALOG[provider]
+    return {
+        "provider": provider,
+        "model": choice.get("model") or os.getenv("TRADEX_AGENT_MODEL") or models[0]["id"],
+        "providers": list(PROVIDERS),
+        "keys": keys,
+    }
+
+
+@router.get("/settings/llm")
+def get_llm_settings(store: AgentStore = Depends(get_agent_store)) -> dict[str, Any]:
+    """The chosen provider and model; keys are reported as set/not set plus a 4-char hint."""
+    return _llm_settings(store)
+
+
+@router.put("/settings/llm", dependencies=[Depends(require_csrf_if_session)])
+def put_llm_settings(
+    body: LlmSettingsIn, store: AgentStore = Depends(get_agent_store)
+) -> dict[str, Any]:
+    provider = body.provider.strip().lower()
+    if provider not in PROVIDERS:
+        raise HTTPException(status_code=422, detail=f"unknown provider {provider!r}")
+    if body.model is not None and body.model not in {m["id"] for m in _MODEL_CATALOG[provider]}:
+        raise HTTPException(
+            status_code=422, detail=f"model {body.model!r} is not offered by {provider!r}"
+        )
+    if body.api_key is not None:
+        store.set_provider_key(provider, body.api_key.strip())
+    current = store.get_entity("settings", "llm")
+    store.put_entity(
+        "settings",
+        "llm",
+        {"provider": provider, "model": body.model},
+        current["revision"] if current is not None else None,
+    )
+    return _llm_settings(store)
+
+
+@router.get("/settings/llm/models")
+def list_provider_models(provider: str | None = None) -> dict[str, Any]:
+    key = _catalog_key(provider or configured_provider())
+    return {"provider": key, "models": _MODEL_CATALOG[key]}
+
+
+@router.post("/settings/llm/test", dependencies=[Depends(require_csrf_if_session)])
+def test_llm(request: Request) -> dict[str, Any]:
+    """One tiny completion with the selected model; failure is a result, not a 5xx."""
+    try:
+        get_agent_model(request).complete([ChatMessage(role="user", content="ping")], [])
+    except HTTPException as exc:
+        return {"ok": False, "error": str(exc.detail)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc) or type(exc).__name__}
+    return {"ok": True}
 
 
 @router.post(
