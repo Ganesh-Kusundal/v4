@@ -23,7 +23,7 @@ import pytest
 from tradex_config.schema import FEED_INSTRUMENTS_ENV
 from tradex_domain import Equity
 from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import ParquetHistoryProvider
+from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider, ParquetHistoryProvider
 
 
 def pytest_configure(config):
@@ -94,7 +94,7 @@ def named_tape(monkeypatch: pytest.MonkeyPatch) -> tuple[Equity, ...]:
         FEED_INSTRUMENTS_ENV, ",".join(str(i.instrument_id) for i in TAPE)
     )
     monkeypatch.setattr(
-        ParquetHistoryProvider, "fetch_bars", _ReconcilableHistory()
+        HistoryServiceHistoryProvider, "fetch_bars", _ReconcilableHistory()
     )
     return TAPE
 

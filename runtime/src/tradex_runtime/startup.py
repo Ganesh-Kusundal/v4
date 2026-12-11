@@ -167,6 +167,7 @@ def _compose_live_feed(
     from tradex_market_data.feed.monitor import FeedStaleMonitor, SymbolCadenceMonitor
     from tradex_market_data.feed.recovery import (
         FeedRecoveryCoordinator,
+        HistoryServiceHistoryProvider,
         ParquetHistoryProvider,
     )
     from tradex_market_data.feed.service import FeedService
@@ -211,10 +212,35 @@ def _compose_live_feed(
         metrics=metrics,
     )
     try:
-        history_provider: Any = ParquetHistoryProvider()
+        # W3B T7: recovery reads through HistoryService (one history door).
+        # The runtime wraps the SAME broker adapter it already booted —
+        # BrokerRuntime is a no-boot wrapper, so no second session (T4).
+        from tradex_market_data.config import GatewayConfig
+        from tradex_market_data.directory import InstrumentDirectory
+        from tradex_market_data.feed.broker_runtime import BrokerRuntime
+        from tradex_market_data.feed.router import MarketDataRouter
+        from tradex_market_data.history import HistoryService
+
+        _broker_name = str(cfg.broker_id.value).lower()
+        _runtimes = {_broker_name: BrokerRuntime(_broker_name, broker)}
+        _gw_cfg = GatewayConfig(
+            brokers=(_broker_name,),
+            primary_history=_broker_name,
+            primary_live=_broker_name,
+            primary_quotes=_broker_name,
+            primary_depth=_broker_name,
+            primary_chain=_broker_name,
+        )
+        _history_service = HistoryService(
+            InstrumentDirectory(_runtimes), MarketDataRouter(_gw_cfg, _runtimes)
+        )
+        history_provider: Any = HistoryServiceHistoryProvider(_history_service)
     except Exception:
         log.warning("live history provider unavailable", exc_info=True)
-        history_provider = None
+        try:
+            history_provider = ParquetHistoryProvider()
+        except Exception:
+            history_provider = None
     # Task 10 (11) / fix round 1 (C1): no `on_history` here — the bar
     # aggregator does not exist yet at composition time. `boot()` binds the
     # hook to it after `wire_bar_aggregation`, but only in the shape that

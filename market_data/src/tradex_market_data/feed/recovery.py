@@ -652,19 +652,18 @@ class FeedRecoveryCoordinator:
             self._metrics.counter("feed_gaps_total").inc(missing)
 
 
-class ParquetHistoryProvider:
-    """``HistoryProvider`` backed by the local parquet datalake.
+class HistoryServiceHistoryProvider:
+    """``HistoryProvider`` backed by ``HistoryService`` (W3B T7/T11).
 
-    The datalake is the only history source the process already owns for live
-    mode (the REST history endpoints are rate limited and user driven), so a
-    reconnect replays from locally stored closed bars. Imported lazily so
-    importing this module never drags the datalake stack in.
+    With a service bound, bars come from ``HistoryService.history(...,
+    source="datalake")`` — the one history door (lake-first, TTL,
+    single-flight). Without one (tests seeding a temp lake), it falls
+    back to the lake loader over an explicit store.
     """
 
-    def __init__(self, store: Any | None = None) -> None:
+    def __init__(self, service: Any | None = None, *, store: Any | None = None) -> None:
+        self._service = service
         self._store = store
-        # Metrics sink for the store auto-built in fetch_bars; ``None`` is
-        # normal — ``ParquetStorage`` treats it as "no metrics".
         self._metrics: Any | None = None
 
     def fetch_bars(
@@ -674,6 +673,18 @@ class ParquetHistoryProvider:
         start: datetime,
         end: datetime,
     ) -> tuple[Any, ...]:
+        if self._service is not None:
+            result = self._service.history(
+                str(instrument.instrument_id),
+                str(timeframe),
+                start,
+                end,
+                source="datalake",
+            )
+            candles = getattr(result, "candles", None)
+            if candles is None and isinstance(result, dict):
+                return ()
+            return tuple(candles or ())
         from tradex_market_data.market_provider import ParquetMarketProvider
         from tradex_market_data.parquet_storage import ParquetStorage
         from tradex_market_data.paths import DATALAKE_ROOT
@@ -682,15 +693,26 @@ class ParquetHistoryProvider:
         store = self._store if self._store is not None else ParquetStorage(
             DATALAKE_ROOT, metrics=self._metrics
         )
-        # Use MarketWindowLoader as the canonical data loading entry point.
         loader = MarketWindowLoader(provider=ParquetMarketProvider(store=store))
         series = loader.history(instrument, Timeframe(str(timeframe)), start, end)
         return tuple(getattr(series, "candles", ()) or ())
 
 
+class ParquetHistoryProvider(HistoryServiceHistoryProvider):
+    """Deprecated alias (W3B T7): use ``HistoryServiceHistoryProvider``.
+
+    Kept importable for foreign tests/importers until INT repoints them;
+    production boot binds a ``HistoryService`` explicitly.
+    """
+
+    def __init__(self, store: Any | None = None) -> None:
+        super().__init__(None, store=store)
+
+
 __all__ = [
     "FeedRecoveryCoordinator",
     "HistoryProvider",
+    "HistoryServiceHistoryProvider",
     "ParquetHistoryProvider",
     "FeedRecoveryOutcome",
 ]

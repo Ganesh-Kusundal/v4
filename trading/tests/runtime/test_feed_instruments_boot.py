@@ -48,7 +48,7 @@ from tradex_domain import (
     Quantity,
 )
 from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import ParquetHistoryProvider
+from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider, ParquetHistoryProvider
 from tradex_runtime.feed_supervisor import FeedState
 from tradex_runtime.market_feed import MarketFeed
 from tradex_runtime.startup import boot
@@ -149,7 +149,7 @@ def test_a_tape_named_on_the_config_reaches_ready(tmp_path, monkeypatch) -> None
     socket opening and not by a caller.
     """
     history = _RecordingHistory()
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
 
     session, _broker = _boot_live(
         tmp_path,
@@ -179,7 +179,7 @@ def test_the_env_var_alone_names_the_tape_for_a_live_boot(tmp_path, monkeypatch)
     """
     monkeypatch.setenv(_VAR, "NSE:RELIANCE,NSE:TCS")
     history = _RecordingHistory()
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
 
     session, _broker = _boot_live(tmp_path, monkeypatch)
     try:
@@ -193,7 +193,7 @@ def test_an_explicit_argument_still_wins_over_the_environment(tmp_path, monkeypa
     """The kwarg is the override; the field is the default it falls back to."""
     monkeypatch.setenv(_VAR, "NSE:TCS")
     history = _RecordingHistory()
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
 
     session, _broker = _boot_live(
         tmp_path, monkeypatch, feed_instruments=[Equity.of("NSE", "RELIANCE")]
@@ -278,7 +278,7 @@ def test_a_refused_boot_for_want_of_a_tape_rolls_back(tmp_path, monkeypatch) -> 
     first.close.assert_called()
 
     monkeypatch.setenv(_VAR, "NSE:RELIANCE")
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", _RecordingHistory())
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", _RecordingHistory())
     session, _broker = _boot_live(tmp_path, monkeypatch)
     try:
         assert session.market_feed.supervisor.ready is True

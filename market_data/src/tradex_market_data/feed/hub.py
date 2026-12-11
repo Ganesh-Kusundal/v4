@@ -944,6 +944,21 @@ class LiveHub:
         instruments = {**wanted.quotes, **wanted.depths, **wanted.greeks}
         if instruments:
             self._probe_broker(primary.name, next(iter(instruments.values())))
+        # T37 remainder: HALF_OPEN probe every broker, not only the primary,
+        # so a cooled-down non-primary is readmission-proven too.
+        for runtime in order:
+            if (
+                runtime.name == self._active
+                or runtime.name == primary.name
+                or runtime.exclusive
+            ):
+                continue
+            if now - self._probe_at.get(runtime.name, 0.0) < max(
+                self._config.failback_dwell_seconds, 10.0
+            ):
+                continue
+            if instruments:
+                self._probe_broker(runtime.name, next(iter(instruments.values())))
 
     # -- anti-thrash / halt-grace helpers -----------------------------------
     # Switch backoff escalates per consecutive switch that produced no fresh
@@ -1093,6 +1108,10 @@ class LiveHub:
         reason: str,
         attempted: frozenset[str] = frozenset(),
     ) -> None:
+        # T7/G1: the supervisor actor is ensured before the first switch,
+        # so switch serialization never depends on a prior rebalance.
+        if not self._stop.is_set():
+            self._ensure_supervisor()
         if broker_name is None or broker_name in attempted:
             self._active = None
             self._enter_no_feed(reason)

@@ -43,7 +43,7 @@ from tradex_domain import (
 )
 from tradex_reactive.bus import ReactiveBus
 from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import FeedRecoveryCoordinator, ParquetHistoryProvider
+from tradex_runtime.feed_recovery import FeedRecoveryCoordinator, HistoryServiceHistoryProvider, ParquetHistoryProvider
 from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
 from tradex_runtime.market_feed import FeedNotReadyError, MarketFeed
 from trading.tests.risk_support import permissive_risk
@@ -180,7 +180,7 @@ def test_cold_boot_reaches_ready_because_history_reconciled(
     longer a live session to be had with a feed nobody started.
     """
     history = _RecordingHistory([_bar(), _bar(60)])
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
     session = _boot_live(tmp_path, monkeypatch)
     try:
         feed = session.market_feed
@@ -221,7 +221,7 @@ def test_cold_boot_recovery_failure_refuses_and_says_why(
     ``test_boot_cold_start_wiring``.
     """
     history = _RecordingHistory([_bar(), _bar(60)])
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
     session = _boot_live(tmp_path, monkeypatch)
     history.bars = RuntimeError("datalake read failed")
     try:
@@ -252,7 +252,7 @@ def test_cold_boot_refuses_when_history_returns_no_bars(
     """
 
     history = _RecordingHistory([_bar(), _bar(60)])
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
     session = _boot_live(tmp_path, monkeypatch)
     history.bars = []
     try:

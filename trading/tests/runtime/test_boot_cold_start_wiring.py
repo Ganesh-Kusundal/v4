@@ -67,7 +67,7 @@ from tradex_domain import (
 )
 from tradex_domain.value_objects import OrderId
 from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import ParquetHistoryProvider
+from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider, ParquetHistoryProvider
 from tradex_runtime.feed_supervisor import FeedState
 from tradex_runtime.live_fill_bridge import AVG_PRICE_FALLBACK_METRIC
 from tradex_runtime.market_feed import FeedNotReadyError, MarketFeed
@@ -217,7 +217,7 @@ def test_live_boot_reaches_ready_without_any_caller_starting_the_feed(
     the history fetch rather than by the socket opening.
     """
     history = _RecordingHistory([_bar(), _bar(60)])
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
 
     session, _broker = _boot_live(
         tmp_path, monkeypatch, feed_instruments=[INSTRUMENT]
@@ -243,7 +243,7 @@ def test_boot_starts_the_feed_exactly_once_and_only_in_live_mode(
 ) -> None:
     """One feed, one cold start, and the instruments boot was told about."""
     monkeypatch.setattr(
-        ParquetHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
+        HistoryServiceHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
     )
     calls = _spy_on_feed(monkeypatch)
 
@@ -269,7 +269,7 @@ def test_the_serve_shape_boot_cold_starts_too(tmp_path, monkeypatch) -> None:
     strategy wiring, or the only production entry point keeps the defect.
     """
     history = _RecordingHistory([_bar()])
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
 
     session, _broker = _boot_live(
         tmp_path, monkeypatch,
@@ -298,7 +298,7 @@ def test_live_boot_wires_recovered_bars_into_aggregation(tmp_path, monkeypatch) 
     cold start.
     """
     history = _RecordingHistory([_bar(), _bar(60)])
-    monkeypatch.setattr(ParquetHistoryProvider, "fetch_bars", history)
+    monkeypatch.setattr(HistoryServiceHistoryProvider, "fetch_bars", history)
 
     session, _broker = _boot_live(
         tmp_path, monkeypatch, feed_instruments=[INSTRUMENT]
@@ -325,7 +325,7 @@ def test_live_boot_wires_recovered_bars_into_aggregation(tmp_path, monkeypatch) 
 def test_live_boot_refuses_to_start_when_recovery_fails(tmp_path, monkeypatch) -> None:
     """A cold start that cannot prove continuity does not produce a session."""
     monkeypatch.setattr(
-        ParquetHistoryProvider,
+        HistoryServiceHistoryProvider,
         "fetch_bars",
         _RecordingHistory(RuntimeError("datalake read failed")),
     )
@@ -350,7 +350,7 @@ def test_a_refused_boot_rolls_the_venue_and_lock_back(tmp_path, monkeypatch) -> 
         live_mod, "build_broker_from_env", lambda _broker_id, **_kw: first
     )
     monkeypatch.setattr(
-        ParquetHistoryProvider,
+        HistoryServiceHistoryProvider,
         "fetch_bars",
         _RecordingHistory(RuntimeError("history replay returned no bars")),
     )
@@ -361,7 +361,7 @@ def test_a_refused_boot_rolls_the_venue_and_lock_back(tmp_path, monkeypatch) -> 
     # The lake answers this time: the same boot must now be able to take the
     # writer lock again, so the refused one really did release it.
     monkeypatch.setattr(
-        ParquetHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
+        HistoryServiceHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
     )
     session, _broker = _boot_live(
         tmp_path, monkeypatch, feed_instruments=[INSTRUMENT]
@@ -383,7 +383,7 @@ def test_a_cold_start_with_no_verdict_is_still_a_refusal(
     "start() and hope" edit from being read as success.
     """
     monkeypatch.setattr(
-        ParquetHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
+        HistoryServiceHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
     )
     monkeypatch.setattr(MarketFeed, "start", lambda self, *a, **kw: None)
 
@@ -566,7 +566,7 @@ def test_a_failed_session_start_stops_the_cold_started_feed(
     from tradex_runtime.session_impl import TradingSession
 
     monkeypatch.setattr(
-        ParquetHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
+        HistoryServiceHistoryProvider, "fetch_bars", _RecordingHistory([_bar()])
     )
 
     def _boom(self) -> None:
