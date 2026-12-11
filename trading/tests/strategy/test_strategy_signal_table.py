@@ -143,14 +143,23 @@ def test_strategy_signals_unchanged_and_bracket_only_where_declared(name: str) -
     assert has_bracket is (name == "bracket_breakout")
 
 
-@pytest.mark.parametrize("module", [
-    "bollinger_breakout", "macd_cross", "supertrend_flip", "rsi_reversal",
-    "regime_filtered_supertrend", "ema_ribbon_pullback",
-])
+@pytest.mark.parametrize(
+    "module",
+    [
+        "bollinger_breakout",
+        "macd_cross",
+        "supertrend_flip",
+        "rsi_reversal",
+        "regime_filtered_supertrend",
+        "ema_ribbon_pullback",
+    ],
+)
 def test_study_strategies_use_incremental_indicators_not_batch(module: str) -> None:
     """W2C T6: no batch-indicator import; the fingerprint table above is the equality gate."""
     import importlib
     import inspect
 
-    src = inspect.getsource(importlib.import_module(f"tradex_strategy.extensions.strategies.{module}"))
+    src = inspect.getsource(
+        importlib.import_module(f"tradex_strategy.extensions.strategies.{module}")
+    )
     assert "tradex_analytics.indicators import" not in src
