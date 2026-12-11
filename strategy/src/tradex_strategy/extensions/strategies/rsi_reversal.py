@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from tradex_analytics.indicators import rsi
 from tradex_domain import OrderSide, Timeframe
 from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
@@ -41,6 +40,7 @@ class RsiReversalStrategy(StudyStrategyBase):
         if not 0 < oversold < overbought < 100:
             raise ValueError("need 0 < oversold < overbought < 100")
         super().__init__(strategy_id, instrument, warmup=length + 1)
+        self._track("r", "rsi", period=length)
         self._length = length
         self._overbought = overbought
         self._oversold = oversold
@@ -51,8 +51,7 @@ class RsiReversalStrategy(StudyStrategyBase):
         if view is not None:
             values = view.indicator("rsi", period=self._length)["value"]
         else:
-            closes = [float(c.ohlc.close.value) for c in candles]
-            values = rsi(closes, self._length)
+            values = self._tail("r")["value"]
         # Task 20 item 7 consequence: RSI is None while undefined (warmup
         # or a perfectly flat window — avg_gain == avg_loss == 0). The old
         # flat=100.0 pin hid this; float(None) would crash the strategy on

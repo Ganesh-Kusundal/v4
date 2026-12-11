@@ -72,6 +72,8 @@ class StudyStrategyBase:
         self._warmup = warmup
         self._candles: list[Any] = []
         self._signals: list[Signal] = []
+        #: name -> (incremental indicator, last two outputs); fed every bar.
+        self._inds: dict[str, tuple[Any, list[Any]]] = {}
 
     @property
     def strategy_id(self) -> str:
@@ -120,7 +122,25 @@ class StudyStrategyBase:
         """Compute + emit; called once warmup is satisfied. Return Signal|None."""
         raise NotImplementedError
 
+    def _track(self, name: str, indicator_id: str, **params: Any) -> None:
+        """Register an incremental indicator, folded on every bar (warmup included)."""
+        from tradex_analytics.incremental import build_indicator
+        from tradex_analytics.indicators import get_indicator_spec
+
+        spec = get_indicator_spec(indicator_id)
+        assert spec is not None, indicator_id
+        self._inds[name] = (build_indicator(spec, params), [])
+
+    def _tail(self, name: str) -> dict[str, list[Any]]:
+        """``{plot: [prev, cur]}`` for a tracked indicator (None while warming up)."""
+        outs = self._inds[name][1]
+        keys = {k for o in outs if o for k in o}
+        return {k: [(o or {}).get(k) for o in outs] for k in keys}
+
     def on_bar(self, context, candle):
+        for ind, outs in self._inds.values():
+            outs.append(ind.update(candle))
+            del outs[:-2]
         self._candles.append(candle)
         if len(self._candles) <= self._warmup:
             return None
