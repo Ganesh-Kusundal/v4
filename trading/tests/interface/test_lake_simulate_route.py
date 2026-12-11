@@ -125,6 +125,62 @@ class TestLakeSimulateRoute:
         assert resp.status_code == 422, resp.text
         assert "insufficient buying power" in resp.json()["error"]["message"]
 
+    def test_applied_block_declares_driver_usage(self, _lake):
+        """params echo the request; ``applied`` states what the driver used.
+
+        stop/target/commission/slippage/position_size must be flagged NOT
+        applied (the engine's own fee schedule and the factory's sizing are
+        what ran), while fast/slow and capital are applied via sma_cross.
+        """
+        resp = _client().post(
+            "/api/lake/simulate",
+            json={
+                "symbol": "FIXTURE.NS",
+                "strategy": "sma_crossover",
+                "initial_capital": 1_000_000,
+                "fast_period": 5,
+                "slow_period": 20,
+                "stop_loss_pct": 3,
+                "take_profit_pct": 9,
+                "commission_bps": 50,
+                "slippage_bps": 25,
+                "position_size_pct": 50,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        # Request echo stays (sanitised), but is not mistaken for applied.
+        assert body["params"]["stop_loss_pct"] == 3.0
+        assert body["params"]["commission_bps"] == 50.0
+        applied = body["applied"]
+        assert applied["driver"] == "sma_cross"
+        assert applied["driver_params"] == {"fast": 5, "slow": 20}
+        assert applied["initial_capital"] is True
+        assert applied["stop_loss_pct"] is False
+        assert applied["take_profit_pct"] is False
+        assert applied["commission_bps"] is False
+        assert applied["slippage_bps"] is False
+        assert applied["position_size_pct"] is False
+        assert applied["fees"] == "engine_fee_schedule"
+
+    def test_unavailable_strategies_are_rejected(self, _lake):
+        """breakout_channel/bollinger_reversion have no driver factory."""
+        from tradex_interfaces.routes.lake_simulator import (
+            VALID_STRATEGIES,
+            SimulateValidationError,
+            sanitize_simulate_params,
+        )
+
+        assert VALID_STRATEGIES == {"sma_crossover", "rsi_mean_reversion"}
+        for name in ("breakout_channel", "bollinger_reversion"):
+            with pytest.raises(SimulateValidationError):
+                sanitize_simulate_params({"symbol": "FIXTURE.NS", "strategy": name})
+            resp = _client().post(
+                "/api/lake/simulate",
+                json={"symbol": "FIXTURE.NS", "strategy": name},
+            )
+            assert resp.status_code == 400, (name, resp.text)
+
     def test_unknown_symbol_is_unavailable(self, _lake):
         resp = _client().post("/api/lake/simulate", json={"symbol": "NOPE.NS"})
         assert resp.status_code == 404

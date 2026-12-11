@@ -132,6 +132,7 @@ _FAILURE_STATUS: dict[str, int] = {
     "invalid_rank_by": 422,
     "look_ahead_bias": 422,
     "invalid_window": 422,
+    "unsupported_direction": 400,
     "empty_datalake": 404,
     "no_matching_existing_symbols": 404,
     "broker_unavailable": 503,
@@ -1307,6 +1308,19 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     direction = (
         "short" if str(args.get("direction", "long")).lower() == "short" else "long"
     )
+    if direction == "short":
+        # The driver strategies behind this route are long-only; a short
+        # backtest must be refused explicitly, never silently inverted into
+        # long trades under a "short" label (W4A T6 fix round).
+        return {
+            "ok": False,
+            "error": "unsupported_direction",
+            "detail": (
+                "direction='short' is not supported by the driver-backed "
+                "backtest (driver strategies are long-only); "
+                "use direction='long'"
+            ),
+        }
     rank_by = str(args.get("rank_by", "rel_vol")).lower()
     if (bad := _invalid_rank_by(rank_by)) is not None:
         return bad
@@ -1344,9 +1358,8 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     # stop/target CASE expressions) are gone. Each picked symbol is replayed
     # through the W3A BacktestEngine (bracket_breakout via the chart
     # factories); fills become the sample trades the metrics block below
-    # aggregates. Driver strategies are long-only, so ``direction="short"``
-    # picks are evaluated by the same long bracket strategy (the requested
-    # direction is echoed in ``rules``).
+    # aggregates. ``direction="short"`` was refused above: the driver
+    # strategies are long-only and must not invert silently.
     ctes = _build_intraday_screener_ctes(
         scan_time=scan_time,
         vol_lookback_days=vol_lookback,
@@ -1624,8 +1637,16 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
                 "direction": direction,
                 "top_k_per_day": top_k,
                 "vol_lookback_days": vol_lookback,
-                "stop_loss_pct": stop_loss_pct,
-                "target_pct": target_pct,
+                # Requested levels are echoed ONLY under requested_* : the
+                # driver exits are bracket_breakout's own ATR levels
+                # (stop 1.5xATR14, target 2.0x risk), never the requested
+                # percentages. entry/exit clock times likewise shaped the
+                # deleted SQL exit machine, not the daily driver bars.
+                "requested_stop_loss_pct": stop_loss_pct,
+                "requested_target_pct": target_pct,
+                "driver_strategy": "bracket_breakout",
+                "driver_levels": "atr_bracket_default (stop 1.5xATR14, target 2.0x risk)",
+                "entry_exit_times_applied": False,
                 "slippage_bps": slippage_bps,
             },
             "metrics": {

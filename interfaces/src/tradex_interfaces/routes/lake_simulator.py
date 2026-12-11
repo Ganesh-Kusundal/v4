@@ -219,11 +219,15 @@ def _daily_candles(bars: list[dict[str, Any]], instrument: Any) -> list[Any]:
     return candles
 
 
-def _simulate_strategy(params: dict[str, Any], instrument: Any) -> Any:
+def _simulate_strategy(
+    params: dict[str, Any], instrument: Any
+) -> tuple[Any, dict[str, Any]]:
     """Lake strategy name -> W3A driver factory (chart ``_build_strategy``).
 
     Only strategies with a registered driver factory run; anything else is a
-    400, never a silent substitution (W1E T12 / W4A T6).
+    400, never a silent substitution (W1E T12 / W4A T6). Returns the strategy
+    plus the driver params actually handed to the factory, so the response's
+    ``applied`` block can state what the driver used.
     """
     from tradex_interfaces.routes.chart import _build_strategy
 
@@ -238,9 +242,10 @@ def _simulate_strategy(params: dict[str, Any], instrument: Any) -> Any:
     else:
         raise SimulateValidationError(f"Unknown strategy: {name!r}")
     try:
-        return _build_strategy(factory, instrument, driver_params)
+        strategy = _build_strategy(factory, instrument, driver_params)
     except HTTPException as exc:
         raise SimulateValidationError(str(exc.detail)) from exc
+    return strategy, {"driver": factory, "driver_params": driver_params}
 
 
 def _align_equity_curves(
@@ -309,7 +314,7 @@ def _run_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
     instrument = Equity.of("NSE", str(params["symbol"]).removesuffix(".NS"))
     candles = _daily_candles(bars, instrument)
     try:
-        strategy = _simulate_strategy(params, instrument)
+        strategy, driver_applied = _simulate_strategy(params, instrument)
     except SimulateValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     from tradex_interfaces.routes.chart import _backtest_driver_payload, _backtest_engine
@@ -325,6 +330,21 @@ def _run_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
         "params": params,
         "source": "datalake",
         "via": "core",
+        # Honest application record (W4A T6 fix round): the echoed ``params``
+        # above are the sanitised request; these flags state what the driver
+        # actually consumed. Fees are the engine schedule (always on) — the
+        # requested commission/slippage bps and position sizing are NOT
+        # applied, and neither driver factory declares requested stop/target.
+        "applied": {
+            **driver_applied,
+            "initial_capital": True,
+            "stop_loss_pct": False,
+            "take_profit_pct": False,
+            "commission_bps": False,
+            "slippage_bps": False,
+            "position_size_pct": False,
+            "fees": "engine_fee_schedule",
+        },
         **payload,
         "start_date": str(bars[0]["time"]),
         "end_date": str(bars[-1]["time"]),
@@ -413,6 +433,16 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
         "slow_ma": slow_ma,
         "source_by_symbol": sources,
         "via": "core",
+        # fee_rate is echoed by the request shape only: driver fees are the
+        # engine schedule, not the requested rate (W4A T6 fix round).
+        "applied": {
+            "driver": "sma_cross",
+            "fast_ma": True,
+            "slow_ma": True,
+            "initial_capital": True,
+            "fee_rate": False,
+            "fees": "engine_fee_schedule",
+        },
         "results": results,
         "equity_curve": combined,
         "final_equity": combined[-1]["equity"] if combined else capital,
@@ -634,11 +664,12 @@ async def lake_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
     return await asyncio.to_thread(_cached_lake_call, cache_key, lambda: _run_correlation(body))
 
 
+# Only strategies with a registered W3A driver factory (see
+# ``_simulate_strategy``) are valid; listing an unbacked name here would
+# promise a run the driver then refuses (W4A T6 fix round).
 VALID_STRATEGIES = {
     "sma_crossover",
     "rsi_mean_reversion",
-    "breakout_channel",
-    "bollinger_reversion",
 }
 
 _SAFE_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-^=/]{1,14}$")

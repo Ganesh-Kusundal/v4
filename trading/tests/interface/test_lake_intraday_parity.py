@@ -579,6 +579,9 @@ class TestLakeBacktestIntradayScreenerParity:
             "avg_trade_ret_pct",
             "median_trade_ret_pct",
         }
+        # Honest rules (W4A T6 fix): requested levels live only under
+        # requested_*; the driver levels actually used are stated, and the
+        # intraday entry/exit clock times are flagged not-applied (daily bars).
         assert body["rules"] == {
             "scan_time": "09:45",
             "entry_time": "09:50",
@@ -586,11 +589,28 @@ class TestLakeBacktestIntradayScreenerParity:
             "direction": "long",
             "top_k_per_day": 3,
             "vol_lookback_days": 5,
-            "stop_loss_pct": None,
-            "target_pct": None,
-            # Requested default, echoed back by the route.
+            "requested_stop_loss_pct": None,
+            "requested_target_pct": None,
+            "driver_strategy": "bracket_breakout",
+            "driver_levels": "atr_bracket_default (stop 1.5xATR14, target 2.0x risk)",
+            "entry_exit_times_applied": False,
+            # Requested default, applied in the aggregation.
             "slippage_bps": 10.0,
         }
+        assert "stop_loss_pct" not in body["rules"]
+
+    def test_backtest_short_direction_is_refused(self) -> None:
+        """direction='short' must be an explicit 400, never inverted longs."""
+        payload = {**BACKTEST_PAYLOAD, "direction": "short"}
+        body = post("/api/lake/intraday-screener/backtest", payload)
+        assert body["ok"] is False
+        assert body["error"] == "unsupported_direction"
+        assert "long" in body["detail"]
+        assert "sample_trades" not in body
+        assert "metrics" not in body
+        with lake_client() as client:
+            resp = client.post("/api/lake/intraday-screener/backtest", json=payload)
+        assert resp.status_code == 400, resp.text
 
     def test_backtest_sl_tp_serves_driver_results(self) -> None:
         body = post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
