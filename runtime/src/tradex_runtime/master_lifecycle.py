@@ -25,6 +25,8 @@ from typing import Any
 
 from tradex_domain.constants import MASTER_CLEANUP_DAYS, MASTER_TTL_HOURS, SCHEDULER_INTERVAL
 from tradex_domain.errors import SDKError
+from tradex_domain.market_calendar import IST
+from tradex_domain.ports import Clock
 
 DEFAULT_MASTER_TTL_HOURS = MASTER_TTL_HOURS
 DEFAULT_MASTER_CLEANUP_DAYS = MASTER_CLEANUP_DAYS
@@ -50,7 +52,7 @@ class MasterFileCache:
         suffix: str,
         ttl_hours: float = DEFAULT_MASTER_TTL_HOURS,
         cleanup_days: int = DEFAULT_MASTER_CLEANUP_DAYS,
-        clock: Callable[[], float] = time.time,
+        clock: Callable[[], float] | Clock = time.time,
     ) -> None:
         self._dir = Path(cache_dir)
         self._prefix = prefix
@@ -59,12 +61,25 @@ class MasterFileCache:
         # boundary now — ``ttl_hours`` no longer gates same-day redownloads.
         self._ttl_seconds = ttl_hours * 3600.0
         self._cleanup_seconds = cleanup_days * 24 * 3600.0
-        self._clock = clock
+        # W3C T5: a Clock port (now() -> datetime) wins over the legacy
+        # epoch callable; the filename date is the IST date of clock.now().
+        self._clock_port: Clock | None = (
+            clock if isinstance(clock, Clock) else None
+        )
+        self._clock = clock if self._clock_port is None else (lambda: 0.0)
+
+    def _now_epoch(self) -> float:
+        if self._clock_port is not None:
+            return self._clock_port.now().timestamp()
+        return float(self._clock())
 
     def cache_path(self) -> Path:
-        today = datetime.fromtimestamp(
-            self._clock(), tz=UTC,
-        ).date().isoformat()
+        if self._clock_port is not None:
+            today = self._clock_port.now().astimezone(IST).date().isoformat()
+        else:
+            today = datetime.fromtimestamp(
+                self._clock(), tz=UTC,
+            ).date().isoformat()
         return self._dir / f"{self._prefix}{today}{self._suffix}"
 
     def load(
@@ -94,7 +109,7 @@ class MasterFileCache:
         return content
 
     def _cleanup_old(self) -> None:
-        cutoff = self._clock() - self._cleanup_seconds
+        cutoff = self._now_epoch() - self._cleanup_seconds
         for candidate in self._dir.glob(f"{self._prefix}*{self._suffix}"):
             try:
                 if candidate.stat().st_mtime < cutoff:

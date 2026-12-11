@@ -21,6 +21,7 @@ from datetime import date, datetime, time
 from typing import Any
 
 from tradex_domain.market_calendar import IST, MARKET_CLOSE
+from tradex_domain.ports import Clock
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +38,10 @@ class SessionCloseFlush:
     Args:
         flush: the close action (``SessionBarAggregator.flush``).
         now: returns the current time; must be IST-aware or it will be
-            converted. ``datetime.now(IST)`` by default.
+            converted. ``datetime.now(IST)`` by default. Legacy zero-arg
+            callable; existing callers keep working.
+        clock: the injected ``Clock`` port (W3C T5) — wins over *now* when
+            given. ``now()`` returns an aware datetime; naive is read as UTC.
         close: the wall-clock close to fire at. ``MARKET_CLOSE`` by default.
         poll_seconds: how long to sleep between due-checks.
     """
@@ -47,11 +51,15 @@ class SessionCloseFlush:
         flush: Callable[[], Any],
         *,
         now: Callable[[], datetime] | None = None,
+        clock: Clock | None = None,
         close: time = MARKET_CLOSE,
         poll_seconds: float = 30.0,
     ) -> None:
         self._flush = flush
-        self._now = now or (lambda: datetime.now(IST))
+        if clock is not None:
+            self._now = clock.now
+        else:
+            self._now = now or (lambda: datetime.now(IST))
         self._close = close
         self._poll = float(poll_seconds)
         self._last_close: date | None = None

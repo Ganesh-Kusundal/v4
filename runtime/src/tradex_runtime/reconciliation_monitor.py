@@ -57,6 +57,7 @@ from decimal import Decimal
 from typing import Any
 
 from tradex_domain.constants import RECONCILIATION_INTERVAL
+from tradex_domain.ports import Clock
 from tradex_execution.reconciliation import (
     REFUSAL_UNSETTLED_GUARD_UNAVAILABLE,
     AdoptionOutcome,
@@ -129,7 +130,7 @@ class ReconciliationMonitor:
         adopt: Callable[[], Any] | None = None,
         metrics: Any | None = None,
         interval_seconds: float = RECONCILIATION_INTERVAL_SECONDS,
-        clock: Callable[[], datetime] | None = None,
+        clock: Callable[[], datetime] | Clock | None = None,
     ) -> None:
         if interval_seconds <= 0:
             raise ValueError("interval_seconds must be positive")
@@ -137,7 +138,12 @@ class ReconciliationMonitor:
         self._adopt_fn = adopt
         self._metrics = metrics
         self._interval = float(interval_seconds)
-        self._clock = clock or (lambda: datetime.now(UTC))
+        # W3C T5: a Clock port (now() -> datetime) is accepted alongside the
+        # legacy zero-arg callable; both normalise to a zero-arg now-fn.
+        if isinstance(clock, Clock):
+            self._clock: Callable[[], datetime] = clock.now
+        else:
+            self._clock = clock or (lambda: datetime.now(UTC))
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -146,6 +152,10 @@ class ReconciliationMonitor:
         self._last_drifts: tuple[Any, ...] = ()
         #: The last adoption outcome. ``None`` means no adopter was given.
         self._last_adoption: Any | None = None
+        #: When the most recent poll ran, per the injected clock (W3C T5).
+        #: ``None`` until the first poll. The safety surface's "last checked
+        #: at" reads this rather than a wall-clock stamp taken elsewhere.
+        self._last_checked_at: datetime | None = None
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -222,6 +232,12 @@ class ReconciliationMonitor:
             return self._last_adoption
 
     @property
+    def last_checked_at(self) -> datetime | None:
+        """When the most recent poll ran, per the injected clock (W3C T5)."""
+        with self._lock:
+            return self._last_checked_at
+
+    @property
     def adopted_count(self) -> int:
         """Instruments the last adoption actually wrote.
 
@@ -254,6 +270,8 @@ class ReconciliationMonitor:
         drifts = self._reconcile()
         adoption = self._adopt() if self._adopt_fn is not None else None
         self._publish_metrics(drifts, adoption)
+        with self._lock:
+            self._last_checked_at = self._clock()
         return drifts, adoption
 
     # -- internals -----------------------------------------------------------
