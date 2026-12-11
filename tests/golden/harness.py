@@ -225,6 +225,9 @@ def _run_segment(
     return list(inner.replay("*"))
 
 
+_ADDED_NULLABLE = frozenset({("Fill", "fees"), ("Fill", "fill_model")})
+
+
 def _canonical(value: Any, id_tokens: dict[tuple[str, str], str]) -> Any:
     # Generated identity wrappers (OrderId('uuid4'), CorrelationId, ...) are
     # either str subclasses or single-field dataclasses; both normalize to a
@@ -246,6 +249,12 @@ def _canonical(value: Any, id_tokens: dict[tuple[str, str], str]) -> Any:
             "fields": {
                 field.name: _canonical(getattr(value, field.name), id_tokens)
                 for field in dataclasses.fields(value)
+                # Fields added after the digests were pinned (W2A) hash only
+                # when set, so a day that never sets them keeps its pin.
+                if not (
+                    (type(value).__name__, field.name) in _ADDED_NULLABLE
+                    and getattr(value, field.name) is None
+                )
             },
         }
     if isinstance(value, Enum):
