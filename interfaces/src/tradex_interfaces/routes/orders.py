@@ -67,7 +67,6 @@ from tradex_interfaces.contracts import (
     PlaceOrderRequest,
 )
 from tradex_interfaces.models import OrderResponse
-from tradex_interfaces.replay_guard import ReplayGuard
 from tradex_interfaces.routes.chart import map_order_status
 from tradex_interfaces.routes.deps import get_session, require_session
 
@@ -171,28 +170,23 @@ def _require_idempotency_key(value: str | None) -> CorrelationId:
     return CorrelationId(value=value.strip())
 
 
-def _require_trading_mode(
-    session: Any,
-    replay_guard: ReplayGuard | None = None,
-) -> None:
-    """Reject order mutations while the session or replay guard is active."""
+def _require_trading_mode(session: Any) -> None:
+    """Reject order mutations on a replay *session*.
+
+    W3D T5: the process-wide replay guard is gone — a replay *run* lives in
+    its own run scope (``ReplayController``/``ReplayRun``) and never blocks
+    the bound live/paper session (gate:
+    ``test_replay_does_not_block_live_orders``). A session whose own mode is
+    replay still refuses mutations here; that check is retained despite the
+    brief's below-root-read removal note — see the W3D-T567 report (INT to
+    rule; ``test_replay_order_gate.py`` pins this contract).
+    """
     mode = str(getattr(session, "mode", "")).strip().lower()
     if mode == "replay":
         raise HTTPException(
             status_code=422,
             detail=ORDERS_DISABLED_DURING_REPLAY_MESSAGE,
         )
-    if replay_guard is not None and replay_guard.active:
-        raise HTTPException(
-            status_code=422,
-            detail=ORDERS_DISABLED_DURING_REPLAY_MESSAGE,
-        )
-
-
-def _request_replay_guard(request: Request | None) -> ReplayGuard | None:
-    if request is None:
-        return None
-    return getattr(request.state, "replay_guard", None)
 
 
 def _live_orders_enabled(request: Request | None, session: Any) -> bool:
@@ -267,7 +261,7 @@ async def place_order(
 ) -> OrderResponse:
     payload = body.model_dump()
     correlation_id = _require_idempotency_key(idempotency_key)
-    _require_trading_mode(session, _request_replay_guard(request))
+    _require_trading_mode(session)
     if session is None:
         raise HTTPException(status_code=503, detail=NO_SESSION_BOUND)
     is_live = str(getattr(session, "mode", "")).strip().lower() == "live"
@@ -311,7 +305,7 @@ async def place_bracket_order(
     before the engine is reached.
     """
     correlation_id = _require_idempotency_key(idempotency_key)
-    _require_trading_mode(session, _request_replay_guard(request))
+    _require_trading_mode(session)
     if session is None:
         raise HTTPException(status_code=503, detail=NO_SESSION_BOUND)
     is_live = str(getattr(session, "mode", "")).strip().lower() == "live"
@@ -348,7 +342,7 @@ async def modify_order(
 ) -> OrderResponse:
     payload = body.model_dump()
     correlation_id = _require_idempotency_key(idempotency_key)
-    _require_trading_mode(session, _request_replay_guard(request))
+    _require_trading_mode(session)
     if session is None:
         raise HTTPException(status_code=400, detail=NO_SESSION_BOUND)
     try:
@@ -396,8 +390,8 @@ async def cancel_order(
     # Idempotency-Key is mandatory for mutations; the cancel's own key is
     # reserved/replayed by the engine (N2), not just validated here.
     correlation_id = _require_idempotency_key(idempotency_key)
-    # Cancel only reduces risk, so an active replay run does not block it;
-    # a replay *session* still does.
+    # Cancel only reduces risk; a replay *run* never blocks it (T5), a
+    # replay *session* still does.
     _require_trading_mode(session)
     if session is None:
         raise HTTPException(status_code=400, detail=NO_SESSION_BOUND)
@@ -413,13 +407,6 @@ async def cancel_order(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-
-
-def _bind_replay_guard(replay_guard: ReplayGuard):
-    def bind(request: Request) -> None:
-        request.state.replay_guard = replay_guard
-
-    return bind
 
 
 def _make_audit_dep(action: str):
@@ -443,23 +430,28 @@ def _make_audit_dep(action: str):
 
 def create_orders_router(
     *,
-    replay_guard: ReplayGuard | None = None,
+    replay_guard: Any | None = None,
 ) -> APIRouter:
-    guard = replay_guard if replay_guard is not None else ReplayGuard()
+    # ``replay_guard`` is accepted-and-ignored for one release: fastapi_app
+    # (INT-owned) still passes it. INT removes the kwarg with its wiring.
+    _ = replay_guard
     app_router = APIRouter()
     app_router.include_router(_base_router)
+    # W3D T6 day-state/run-status queries ride this router until INT
+    # registers run_queries.router directly in fastapi_app (handoff list).
+    from tradex_interfaces.routes.run_queries import router as _run_queries_router
+
+    app_router.include_router(_run_queries_router)
 
     # Mutation dependencies for every state-changing order route:
     #   1. require_auth      — valid session/API key when one is configured
     #                          (fail-open only in no-key paper/dev mode)
     #   2. require_csrf_if_session — CSRF enforcement when authenticated via session
-    #   3. _bind_replay_guard  — inject guard into request.state for mode checks
-    #   4. _make_audit_dep     — structured audit log with caller identity
+    #   3. _make_audit_dep     — structured audit log with caller identity
     def _mut_deps(action: str) -> list:
         return [
             Depends(require_auth),
             Depends(require_csrf_if_session),
-            Depends(_bind_replay_guard(guard)),
             Depends(_make_audit_dep(action)),
         ]
 
@@ -497,4 +489,4 @@ def create_orders_router(
 router = create_orders_router()
 
 
-__all__ = ["ReplayGuard", "create_orders_router", "router"]
+__all__ = ["create_orders_router", "router"]

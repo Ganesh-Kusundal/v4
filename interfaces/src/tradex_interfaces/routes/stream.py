@@ -19,7 +19,6 @@ import json
 import logging
 import math
 import secrets
-import threading
 from datetime import UTC
 from typing import Any
 from urllib.parse import parse_qs
@@ -66,7 +65,7 @@ from tradex_interfaces.queueing import (
     _enqueue_drop_oldest,
     outbound_queue_stats,
 )
-from tradex_interfaces.replay_guard import ReplayGuard
+from tradex_interfaces.routes.run_queries import record_run_status
 from tradex_interfaces.routes.stream_connection import (
     parse_stream_params,
     resolve_stream_registry,
@@ -77,6 +76,7 @@ from tradex_interfaces.routes.stream_indicators import (
     IndicatorStream,
     IndicatorStreamRegistry,
 )
+from tradex_interfaces.routes.stream_registry import resolve_bar_aggregator_registry
 from tradex_interfaces.routes.stream_serializer import classify_drop
 
 log = logging.getLogger(__name__)
@@ -85,9 +85,6 @@ log = logging.getLogger(__name__)
 #: ``feed_status`` push. Cheap (a supervisor read) and only a *transition*
 #: emits a frame.
 FEED_STATUS_POLL_SECONDS = 2.0
-
-
-_REPLAY_GUARD_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -234,8 +231,10 @@ async def ws_stream(
     outbound_max: int,
     normalize_depth: Any,
     *,
-    replay_guard: ReplayGuard | None = None,
+    replay_guard: Any | None = None,
 ) -> None:
+    # ``replay_guard`` accepted-and-ignored (W3D T5): replay runs are
+    # run-scoped now; INT removes the kwarg with the fastapi_app wiring.
     """Bridge the ReactiveBus onto a single /ws/stream client.
 
     Args:
@@ -375,12 +374,6 @@ async def ws_stream(
         if n and oldest is not None and not classify_drop(oldest):
             stream.resync_pending_drops += 1
         return n
-    if replay_guard is None:
-        with _REPLAY_GUARD_LOCK:
-            replay_guard = getattr(app.state, "replay_guard", None)
-            if replay_guard is None:
-                replay_guard = ReplayGuard()
-                app.state.replay_guard = replay_guard
 
     # --- attach priming (OPEN-2 §3.3) -----------------------------------
     resume_prelude: list[dict[str, Any]] = []
@@ -845,14 +838,16 @@ async def ws_stream(
 
         # --- Bar streaming (chart forming bars + replay) ----------------
         #
-        # One BarAggregator per (instrument, interval) per connection.
-        # Quotes reach the aggregator through a bus subscription filtered
-        # by the bar wanted-set; frames ride the ticks queue so a slow
-        # chart client drops old forming bars rather than stalling. The
-        # same aggregation path serves live quotes and (Task: replay)
-        # synthetic ones — the source only changes what gets published.
+        # W3D T7: aggregators are FeedService-owned — one shared instance
+        # per (instrument, timeframe) live, per (instrument, timeframe,
+        # run_id) for replay — instead of one per connection. This stream
+        # holds handles; disposing a handle releases only this stream's
+        # subscription. Quotes reach the aggregator through a bus
+        # subscription filtered by the bar wanted-set; frames ride the
+        # ticks queue so a slow chart client drops old forming bars.
         bar_aggregators = stream.bar_aggregators
         bar_disposables = stream.bar_disposables
+        bar_agg_registry = resolve_bar_aggregator_registry(app, session)
 
         def _normalize_ws_interval(interval: str) -> str:
             """REST daily is ``D``; domain Timeframe / WS is ``1d``.
@@ -951,12 +946,9 @@ async def ws_stream(
             run_id: str | None = None,
             provisional: bool = False,
         ) -> Any:
-            from tradex_domain.enums import Timeframe
-            from tradex_runtime.bar_aggregator import BarAggregator
-
-            return BarAggregator(
-                inst_id,
-                Timeframe(_normalize_ws_interval(interval)),
+            return bar_agg_registry.get_or_create(
+                instrument_id=inst_id,
+                timeframe_value=_normalize_ws_interval(interval),
                 on_frame=_send_bar_frame,
                 run_id=run_id,
                 provisional=provisional,
@@ -1072,7 +1064,12 @@ async def ws_stream(
                 else:
                     iid, _, interval = str(item).partition("|")
                     key = (iid, _normalize_ws_interval(interval))
-                bar_aggregators.pop(key, None)
+                _handle = bar_aggregators.pop(key, None)
+                if _handle is not None:
+                    try:
+                        _handle.dispose(flush=False)
+                    except Exception:  # noqa: BLE001 — release is best-effort
+                        pass
                 stream.bar_keys.discard(key)
             stream.note_selection_change()
 
@@ -1150,16 +1147,13 @@ async def ws_stream(
         ) -> Any:
             """Replay bars are SIM-sourced, so they get their own aggregator.
 
-            Deliberately not the live ``_make_aggregator``: that one stamps
-            ``source="live"``, and the live missing-bar integrity tracker would
-            treat a synthetic tick path as real market data.
+            Deliberately not the live key: the registry keys replay entries
+            by ``run_id``, so a synthetic tick path can never touch the
+            live aggregator the missing-bar integrity tracker watches.
             """
-            from tradex_domain.enums import Timeframe
-            from tradex_runtime.bar_aggregator import BarAggregator
-
-            return BarAggregator(
-                instrument,
-                Timeframe(_normalize_ws_interval(interval)),
+            return bar_agg_registry.get_or_create(
+                instrument_id=instrument,
+                timeframe_value=_normalize_ws_interval(interval),
                 on_frame=on_frame,
                 run_id=run_id,
             )
@@ -1175,6 +1169,7 @@ async def ws_stream(
                 return
             try:
                 await replay_controller.start(params, dataset=dataset)
+                record_run_status(app, replay_controller.run_id, "running")
             except ValueError as exc:
                 # A client-caused refusal (no datalake history, empty or
                 # non-M1 dataset). The controller has already emitted the
@@ -1183,8 +1178,8 @@ async def ws_stream(
             except ReplayTransitionError as exc:
                 _replay_error(str(exc), replay_controller.run_id)
             except RuntimeError as exc:
-                # Guard contention: another connection holds the one replay
-                # slot process-wide. Also a client-visible condition.
+                # Client-visible run refusal (no process-wide guard anymore:
+                # runs are run-scoped, T5). Also a client-visible condition.
                 _replay_error(str(exc))
             except Exception:
                 # A defect in this process, not a client problem. Log it loudly
@@ -1226,7 +1221,12 @@ async def ws_stream(
                 await replay_controller.stop()
 
         async def _replay_stop(silent: bool = False) -> None:
+            # The ``replay-stop`` WS message is the stop command (INT ruling,
+            # T6): stopping releases the run — recorded for the job-status
+            # query — and never touches the bound live/paper session.
+            stopping_run_id = replay_controller.run_id
             await replay_controller.stop()
+            record_run_status(app, stopping_run_id, "stopped")
 
         async def _snapshot(instruments: list[Any]) -> None:
             """Push one-shot REST quotes (and depth when requested).
@@ -1352,6 +1352,11 @@ async def ws_stream(
                         _handle.cancel()
                     except Exception:  # noqa: BLE001 — best-effort teardown
                         pass
+                for _agg_handle in list(bar_aggregators.values()):
+                    try:
+                        _agg_handle.dispose(flush=False)
+                    except Exception:  # noqa: BLE001 — defensive teardown
+                        pass
                 bar_aggregators.clear()
                 for _d in list(bar_disposables):
                     try:
@@ -1384,7 +1389,6 @@ async def ws_stream(
                     params, metrics=getattr(session, "metrics", None)
                 ),
                 on_bar_frame=lambda frame: indicator_registry.handle_bar_frame(frame),
-                guard=replay_guard,
                 purge_run_frames=_drop_replay_frames,
             )
             stream.replay_controller = replay_controller
