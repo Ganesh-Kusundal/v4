@@ -65,7 +65,7 @@ def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
     """
     from types import SimpleNamespace
 
-    from tradex_gateway import brokers as gateway_brokers
+    from tradex_market_data.feed import broker_runtime as gateway_brokers
 
     seen = {}
 

@@ -8,7 +8,7 @@ from gateway_support import FakeBroker, FakeClock, gateway_config
 from tradex_domain.errors import InstrumentNotFoundError
 from tradex_domain.rate_limiting import clear_registered_limiters
 from tradex_domain.value_objects import InstrumentId
-from tradex_gateway import yahoo as yahoo_module
+from tradex_market_data import yahoo as yahoo_module
 from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.cache import SingleFlight, TTLCache
 from tradex_market_data.directory import InstrumentDirectory
