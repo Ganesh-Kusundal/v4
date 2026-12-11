@@ -28,7 +28,7 @@ def _cases(name: str, fn: str) -> list:
 
 
 @pytest.mark.parametrize("case", _cases("sizing", "calculatePositionPlan"))
-def test_plan_position_matches_fixture(case: dict) -> None:
+def test_plan_position_matches_fixture(case: dict, fx) -> None:
     i, o = case["input"], case["output"]
     opt = i["options"]
     plan = plan_position(
@@ -45,21 +45,7 @@ def test_plan_position_matches_fixture(case: dict) -> None:
         ),
         LIMITS,
     )
-    got = {
-        "maxRiskAmount": plan.max_risk_amount,
-        "riskPerShare": plan.risk_per_share,
-        "calculatedQuantity": plan.calculated_quantity,
-        "capitalDeployed": plan.capital_deployed,
-        "capitalAllocationPct": plan.capital_allocation_pct,
-        "marginRequired": plan.margin_required,
-        "marginMultiple": plan.margin_multiple,
-        "estimatedCharges": plan.estimated_charges,
-        "breakevenMovePct": plan.breakeven_move_pct,
-        "feesAtStop": plan.fees_at_stop,
-        "feesAtTarget": plan.fees_at_target,
-        "breakevenPrice": plan.breakeven_price,
-        "netRewardRatio": plan.net_reward_ratio,
-    }
+    got = fx.plan_fields(plan)
     for k, v in got.items():
         assert v == pytest.approx(o[k], abs=1e-9), k
     assert plan.fee_schedule == "unverified"

@@ -65,9 +65,7 @@ def parse_product(raw: Any) -> ProductType:
     try:
         return ProductType.from_wire(raw)
     except ValueError:
-        raise ValueError(
-            f"unknown product {raw!r}; expected one of MIS, CNC, NRML, MTF"
-        ) from None
+        raise ValueError(f"unknown product {raw!r}; expected one of MIS, CNC, NRML, MTF") from None
 
 
 def parse_quantity(value: Any) -> Quantity:
@@ -96,7 +94,8 @@ def _parse_instrument(body: dict) -> Equity:
 
 
 def build_order_request(
-    body: dict, correlation_id: CorrelationId | None = None,
+    body: dict,
+    correlation_id: CorrelationId | None = None,
 ) -> OrderRequest:
     """Parse a wire order body into a plain ``OrderRequest``.
 
@@ -111,13 +110,9 @@ def build_order_request(
         order_type=OrderType(body.get("order_type", "MARKET")),
         quantity=parse_quantity(body["quantity"]),
         price=parse_price(price, "price") if price is not None else None,
-        trigger_price=(
-            parse_price(trigger, "trigger_price") if trigger is not None else None
-        ),
+        trigger_price=(parse_price(trigger, "trigger_price") if trigger is not None else None),
         time_in_force=(
-            TimeInForce(body["time_in_force"])
-            if body.get("time_in_force")
-            else TimeInForce.DAY
+            TimeInForce(body["time_in_force"]) if body.get("time_in_force") else TimeInForce.DAY
         ),
         product_type=parse_product(body.get("product")),
         correlation_id=correlation_id,
@@ -125,7 +120,10 @@ def build_order_request(
 
 
 def build_modify_request(
-    existing: Any, body: dict, instrument: Any, correlation_id: CorrelationId,
+    existing: Any,
+    body: dict,
+    instrument: Any,
+    correlation_id: CorrelationId,
 ) -> OrderRequest | BracketOrderRequest:
     """Shape a PUT body into the request ``engine.modify`` expects.
 
@@ -134,6 +132,7 @@ def build_modify_request(
     a bracket cannot be modified into a bare entry). Otherwise a plain
     ``OrderRequest``. ``ValueError``/``KeyError`` are client errors.
     """
+
     def _opt(key: str, current: Any) -> Any:
         raw = body.get(key)
         return parse_price(raw, key) if raw is not None else current
@@ -156,9 +155,7 @@ def build_modify_request(
             trailing_jump=_opt("trailing_jump", existing.trailing_jump),
             time_in_force=TimeInForce(tif_raw) if tif_raw else existing.time_in_force,
             product_type=(
-                parse_product(product_raw)
-                if product_raw is not None
-                else existing.product_type
+                parse_product(product_raw) if product_raw is not None else existing.product_type
             ),
             correlation_id=correlation_id,
         )
@@ -180,9 +177,7 @@ def build_modify_request(
         trigger_price=_opt("trigger_price", existing.trigger_price),
         time_in_force=TimeInForce(tif_raw) if tif_raw else existing.time_in_force,
         product_type=(
-            parse_product(product_raw)
-            if product_raw is not None
-            else existing.product_type
+            parse_product(product_raw) if product_raw is not None else existing.product_type
         ),
         correlation_id=correlation_id,
     )
@@ -195,7 +190,8 @@ def lookup_order(engine: Any, broker: Any, order_id: OrderId) -> Any:
 
 
 def build_bracket_request(
-    body: dict, correlation_id: CorrelationId | None = None,
+    body: dict,
+    correlation_id: CorrelationId | None = None,
 ) -> BracketOrderRequest:
     """Parse a wire order body into a bracket (super) ``OrderRequest``.
 
@@ -215,9 +211,7 @@ def build_bracket_request(
     quantity = parse_quantity(body["quantity"])
     price = parse_price(body["price"], "price")
     time_in_force = (
-        TimeInForce(body["time_in_force"])
-        if body.get("time_in_force")
-        else TimeInForce.DAY
+        TimeInForce(body["time_in_force"]) if body.get("time_in_force") else TimeInForce.DAY
     )
     trailing_jump = body.get("trailing_jump")
     return BracketOrderRequest(

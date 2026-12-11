@@ -6,6 +6,7 @@ arguments (``Candidate`` + ``MarketView``); the desk reads no market data itself
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from tradex_application.desk._num import to_fixed
@@ -126,3 +127,46 @@ def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
         auto_reject_reasons=tuple(reasons),
         warnings=tuple(warnings),
     )
+
+
+def classify_macro_sentiment(
+    us_markets_change_pct: float,
+    gift_nifty_bias: str,
+    crude_oil_trend: str,
+    dollar_index_trend: str,
+) -> str:
+    """Port of ``classifyMacroSentiment`` (intradayEdge.ts:308)."""
+    us = us_markets_change_pct
+    score = (
+        2.0
+        if us >= 0.75
+        else 1.0
+        if us >= 0.25
+        else -2.0
+        if us <= -0.75
+        else -1.0
+        if us <= -0.25
+        else 0.0
+    )
+    score += {"Positive": 1.0, "Negative": -1.0}.get(gift_nifty_bias, 0.0)
+    # Lower crude and a flat/down USD support Indian equities.
+    score += {"Down": 0.5, "Up": -0.5}.get(crude_oil_trend, 0.0)
+    score += {"Down": 0.5, "Up": -0.5}.get(dollar_index_trend, 0.0)
+    if score >= 3:
+        return "Bullish"
+    if score >= 1:
+        return "Mildly Positive"
+    if score <= -1.5:
+        return "Bearish"
+    return "Flat"
+
+
+def compute_no_trade_day_verdict(
+    candidates: Sequence[tuple[Candidate, MarketView]], *, manual_no_trade_override: bool
+) -> bool:
+    """Port of ``computeNoTradeDayVerdict`` (:1116): no trade day when overridden, or
+    when there are candidates and none passes all five gates."""
+    if manual_no_trade_override:
+        return True
+    passing = sum(evaluate_gates(c, m).all_passed for c, m in candidates)
+    return passing == 0 and len(candidates) > 0
