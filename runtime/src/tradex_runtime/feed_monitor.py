@@ -260,7 +260,7 @@ class FeedStaleMonitor:
         watchdog = self._order_watchdog
         if watchdog is not None:
             try:
-                watchdog.check()
+                watchdog.check(quote_stale=bool(stale))
             except Exception:  # noqa: BLE001 - monitoring must not crash
                 log.warning("order stream watchdog check failed", exc_info=True)
         cadence = self._cadence_monitor
@@ -346,6 +346,31 @@ class FeedStaleMonitor:
 #: still be bounded — a socket that goes permanently quiet leaves a resting
 #: order believed live, which is the more expensive failure of the two.
 
+#: Bounded interval (seconds) within which the order stream must *prove* it is
+#: alive after a subscription attempt.
+#:
+#: The frame-age rule can only judge a stream that has already answered once:
+#: before the first frame there is no age, so ``age_seconds()`` is ``None`` and
+#: a socket that never connects looks exactly like a quiet session. That is the
+#: hole F16 names, and it is the expensive direction: an order socket that
+#: never came up leaves every resting order believed live, forever.
+#:
+#: The deadline starts at the subscription attempt and ends when the stream
+#: proves liveness, either by delivering a frame or by presenting readiness
+#: evidence (a subscription acknowledgement, a heartbeat, or a qualified REST
+#: health check). A quiet but healthy account proves liveness through the
+#: evidence, so it never needs a trade to stay qualified.
+ORDER_FEED_READY_AFTER = 90.0
+
+#: The kinds of evidence that prove the order socket is answering, for a
+#: stream that has not delivered an order frame.
+#:
+#: An unknown kind is rejected rather than counted, so a typo in a provider
+#: adapter cannot silently become a liveness proof.
+READINESS_EVIDENCE_KINDS = frozenset(
+    {"SUBSCRIPTION_ACK", "HEARTBEAT", "REST_HEALTH"}
+)
+
 
 class OrderStreamWatchdog:
     """Frame-age watchdog for the broker order/portfolio stream (AC-12).
@@ -372,11 +397,22 @@ class OrderStreamWatchdog:
         supervisor: Any,
         *,
         stale_after: float = ORDER_FEED_STALE_AFTER,
+        ready_after: float = ORDER_FEED_READY_AFTER,
         enabled: bool = True,
         clock: Callable[[], datetime] | None = None,
+        probe: Callable[[], bool] | None = None,
     ) -> None:
         self._supervisor = supervisor
+        #: Broker's existing REST health check (``verify_connection``). Its
+        #: success is ``REST_HEALTH`` readiness evidence, so a quiet healthy
+        #: account is not degraded for having no order to report. It proves
+        #: the account answers over REST, not that the order socket does.
+        self._probe = probe
+        self._last_probe_at: datetime | None = None
+        #: True only while the shared supervisor is DEGRADED because of *us*.
+        self._caused_degrade = False
         self._stale_after = float(stale_after)
+        self._ready_after = float(ready_after)
         self._enabled = bool(enabled)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._last_frame_at: datetime | None = None
@@ -384,6 +420,11 @@ class OrderStreamWatchdog:
         #: Set once the stream has gone quiet, cleared by the next frame, so a
         #: DEGRADED→READY transition is a real event rather than a poll artefact.
         self._reported = False
+        #: When the subscription was attempted. Starts the readiness deadline.
+        self._subscribed_at: datetime | None = None
+        #: Last proof of liveness that did not need an order frame.
+        self._last_readiness_at: datetime | None = None
+        self._readiness_kind: str | None = None
 
     @property
     def enabled(self) -> bool:
@@ -394,9 +435,47 @@ class OrderStreamWatchdog:
         return self._stale_after
 
     @property
+    def ready_after(self) -> float:
+        return self._ready_after
+
+    @property
     def last_frame_at(self) -> datetime | None:
         with self._lock:
             return self._last_frame_at
+
+    @property
+    def readiness_kind(self) -> str | None:
+        with self._lock:
+            return self._readiness_kind
+
+    def mark_subscribed(self, at: datetime | None = None) -> None:
+        """Record the subscription attempt that starts the readiness deadline.
+
+        Called when the order subscription is actually attempted, not when the
+        watchdog is constructed: a watchdog built for a mode that never
+        subscribes must not age a stream nobody asked for.
+        """
+        with self._lock:
+            self._subscribed_at = at or self._clock()
+
+    def record_readiness(
+        self, kind: str, at: datetime | None = None
+    ) -> None:
+        """Record proof that the order socket is answering.
+
+        ``kind`` must be one of :data:`READINESS_EVIDENCE_KINDS`. A frame is
+        the strongest proof and is recorded by :meth:`record_frame`; this is
+        for the case where the account is simply quiet, so liveness has to come
+        from somewhere other than an order update.
+        """
+        if kind not in READINESS_EVIDENCE_KINDS:
+            raise ValueError(
+                f"unknown order-stream readiness evidence {kind!r}; "
+                f"expected one of {sorted(READINESS_EVIDENCE_KINDS)}"
+            )
+        with self._lock:
+            self._last_readiness_at = at or self._clock()
+            self._readiness_kind = kind
 
     def record_frame(self, at: datetime | None = None) -> None:
         """Stamp liveness. Called for **every** order-stream frame.
@@ -410,10 +489,19 @@ class OrderStreamWatchdog:
             self._reported = False
 
     def reset(self) -> None:
-        """Forget the frame clock — e.g. after a deliberate reconnect."""
+        """Forget the frame clock and restart the readiness deadline.
+
+        A deliberate reconnect must not inherit the old socket's silence, and
+        it must not inherit an exemption either: the deadline restarts from
+        now, so the new socket has to prove liveness within the same bounded
+        window as the first one.
+        """
         with self._lock:
             self._last_frame_at = None
             self._reported = False
+            self._last_readiness_at = None
+            self._readiness_kind = None
+            self._subscribed_at = self._clock()
 
     def age_seconds(self) -> float | None:
         """Seconds since the last frame; ``None`` if no frame has arrived."""
@@ -423,42 +511,147 @@ class OrderStreamWatchdog:
             return None
         return max(0.0, (self._clock() - last).total_seconds())
 
+    def readiness_state(self) -> str:
+        """Where the stream stands on *readiness* (not on frame age).
+
+        ``UNATTEMPTED`` no subscription was attempted, ``PENDING`` the deadline
+        is running, ``PROVEN`` liveness was demonstrated, ``EXPIRED`` the
+        deadline ran out without proof.
+        """
+        with self._lock:
+            frame = self._last_frame_at
+            readiness = self._last_readiness_at
+            subscribed = self._subscribed_at
+        now = self._clock()
+        if frame is not None:
+            return "PROVEN"
+        if readiness is not None:
+            age = max(0.0, (now - readiness).total_seconds())
+            return "PROVEN" if age <= self._ready_after else "EXPIRED"
+        if subscribed is not None:
+            age = max(0.0, (now - subscribed).total_seconds())
+            return "PENDING" if age <= self._ready_after else "EXPIRED"
+        return "UNATTEMPTED"
+
+    def stale_reason(self) -> str | None:
+        """Why the stream cannot be trusted, or ``None`` when it can."""
+        if not self._enabled:
+            return None
+        age = self.age_seconds()
+        if age is not None:
+            if age <= self._stale_after:
+                return None
+            with self._lock:
+                proof = self._last_readiness_at
+            if proof is not None and (self._clock() - proof).total_seconds() <= self._ready_after:
+                return None  # quiet account, but REST/heartbeat proof is fresh
+            return "SILENT_AFTER_LIVE"
+        state = self.readiness_state()
+        if state == "EXPIRED":
+            return "NEVER_READY"
+        return None
+
     def is_stale(self) -> bool:
         """Whether the order stream is too quiet to be trusted right now.
 
         The single staleness predicate this watchdog and the recovery gate
-        share. ``False`` for a disabled watchdog and for a stream that has
-        **never** delivered a frame — it is started-at-boot and may
-        legitimately carry no updates; it is the *silence after* a live stream
-        that is the failure mode, and ageing a stream that was never up would
-        mark every quiet session DEGRADED.
+        share. A stream that has answered at least once is judged by frame age.
+        A stream that has **never** answered is judged by the readiness
+        deadline that starts at the subscription attempt: a socket that never
+        comes up is the failure this lane exists for, and it used to be
+        invisible because an unanswered stream had no age to measure.
         """
-        if not self._enabled:
-            return False
-        age = self.age_seconds()
-        return age is not None and age > self._stale_after
+        return self.stale_reason() is not None
 
-    def check(self) -> bool:
+    def _run_probe(self) -> None:
+        """Turn a passing REST health check into readiness evidence.
+
+        Throttled to a third of the readiness window so a poll every few
+        seconds does not spend provider quota; a raising or failing probe is
+        simply no evidence.
+        """
+        if self._probe is None:
+            return
+        now = self._clock()
+        last = self._last_probe_at
+        if last is not None and (now - last).total_seconds() < self._ready_after / 3:
+            return
+        self._last_probe_at = now
+        try:
+            ok = bool(self._probe())
+        except Exception:  # noqa: BLE001 - a broken probe is no evidence
+            log.warning("order stream REST health probe failed", exc_info=True)
+            return
+        if ok:
+            self.record_readiness("REST_HEALTH", now)
+
+    def _restore(self) -> bool:
+        """Undo a DEGRADED this watchdog caused once the stream is trusted again."""
+        sup = self._supervisor
+        if sup.state is FeedState.DEGRADED:
+            epoch = sup.recovery_started()
+            sup.recovery_succeeded(
+                last_event_at=sup.last_event_at,
+                recovered_through=sup.recovered_through,
+                epoch=epoch,
+            )
+            log.warning("order stream healthy again: feed restored to READY")
+        self._caused_degrade = False
+        return True
+
+    def check(self, *, quote_stale: bool = False) -> bool:
         """Mark the feed DEGRADED if the order stream is too quiet.
+
+        When the stream is trusted again, restores a DEGRADED that this
+        watchdog itself caused (not while the quote tape is also stale).
 
         Returns ``True`` when this call is the one that degraded. Never
         raises: a watchdog that dies is a watchdog that stopped watching.
+
+        The verdict is re-asserted, not merely latched. A quote-side recovery
+        can move the shared supervisor back to READY while the order socket is
+        still silent, and a latched watchdog would leave that dead socket
+        behind a healthy-looking feed forever.
         """
-        if not self.is_stale():
+        reason = self.stale_reason()
+        if reason is not None:
+            self._run_probe()
+            reason = self.stale_reason()
+        if reason is None:
+            if self._caused_degrade and not quote_stale:
+                self._restore()
             return False
         with self._lock:
-            if self._reported:
-                return False
+            already_reported = self._reported
             self._reported = True
+        state = getattr(self._supervisor, "state", None)
+        if already_reported and state is FeedState.DEGRADED:
+            return False
         mark = getattr(self._supervisor, "mark_stale", None)
         if not callable(mark):
             return False
         mark()
-        log.warning(
-            "order stream silent for %.1fs (> %.1fs): marking feed DEGRADED — "
-            "a resting order cannot be believed live on a dead socket",
-            self.age_seconds() or 0.0, self._stale_after,
-        )
+        # Only own the degrade if we were the ones to cause it: a supervisor
+        # already DEGRADED for another reason (failed recovery) is not ours to restore.
+        if state is not FeedState.DEGRADED:
+            self._caused_degrade = True
+        if already_reported:
+            # The supervisor had been recovered behind our back; the state is
+            # re-asserted but the outage was already logged once.
+            return False
+        if reason == "NEVER_READY":
+            log.warning(
+                "order stream never proved readiness within %.1fs of the "
+                "subscription attempt: marking feed DEGRADED — a resting order "
+                "cannot be believed live on a socket that never answered",
+                self._ready_after,
+            )
+        else:
+            log.warning(
+                "order stream silent for %.1fs (> %.1fs): marking feed DEGRADED — "
+                "a resting order cannot be believed live on a dead socket",
+                self.age_seconds() or 0.0, self._stale_after,
+            )
         return True
 
 

@@ -748,6 +748,14 @@ class FeedRegistry:
         self._depth_counts: dict[InstrumentId, int] = {}
         self._connections = 0
         self._lock = threading.Lock()
+        # The boot tape is subscribed on the feed directly, before any client
+        # exists. Each such instrument holds a permanent reference so a client
+        # releasing it can never drop the tape (which would degrade the feed).
+        self._permanent: frozenset[InstrumentId] = (
+            frozenset(feed.instruments) if feed is not None else frozenset()
+        )
+        for iid in self._permanent:
+            self._counts[iid] = 1
 
     @property
     def feed(self) -> MarketFeed | None:
@@ -815,10 +823,37 @@ class FeedRegistry:
         if self._feed is not None:
             # Quote-only instruments join without pulling depth into the feed;
             # depth-requested instruments always enable depth for themselves.
-            if quote_only:
-                self._feed.subscribe(quote_only)
-            if with_depth:
-                self._feed.subscribe(with_depth, depth="30")
+            # A failed feed subscribe (socket open, cap, stopped feed) must not
+            # leave the refcounts behind: one leaked ref means the instrument is
+            # never dropped when clients leave, and a leaked depth ref means the
+            # depth socket is never torn down.
+            try:
+                if quote_only:
+                    self._feed.subscribe(quote_only)
+                if with_depth:
+                    self._feed.subscribe(with_depth, depth="30")
+            except Exception:
+                self._rollback_subscribe(instruments, want_depth=want_depth)
+                raise
+
+    def _rollback_subscribe(
+        self, instruments: Sequence[Instrument], *, want_depth: bool
+    ) -> None:
+        """Undo the refcounts :meth:`subscribe` took for a failed feed call."""
+        with self._lock:
+            for inst in instruments:
+                iid = inst.instrument_id
+                remaining = self._counts.get(iid, 0) - 1
+                if remaining <= 0:
+                    self._counts.pop(iid, None)
+                else:
+                    self._counts[iid] = remaining
+                if want_depth:
+                    depth_remaining = self._depth_counts.get(iid, 0) - 1
+                    if depth_remaining <= 0:
+                        self._depth_counts.pop(iid, None)
+                    else:
+                        self._depth_counts[iid] = depth_remaining
 
     def unsubscribe(self, instruments: Sequence[Instrument]) -> None:
         """Drop refs for *instruments*; last holder removes them from the feed."""
@@ -826,8 +861,13 @@ class FeedRegistry:
             dropped: list[Instrument] = []
             for inst in instruments:
                 iid = inst.instrument_id
-                remaining = self._counts.get(iid, 0) - 1
-                if remaining <= 0:
+                held = self._counts.get(iid, 0)
+                if held == 0:
+                    continue  # not added by this registry: never ours to drop
+                remaining = held - 1
+                if iid in self._permanent:
+                    self._counts[iid] = max(remaining, 1)
+                elif remaining <= 0:
                     self._counts.pop(iid, None)
                     dropped.append(inst)
                 else:

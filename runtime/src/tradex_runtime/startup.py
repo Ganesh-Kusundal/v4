@@ -120,6 +120,21 @@ def _broker_matches_config(config: AppConfig, broker: Any) -> bool:
     return str(value).strip().lower() == name
 
 
+def _subscribe_orders_with_readiness(watchdog: Any, subscribe: Any) -> Any:
+    """Wrap an order subscription so the readiness deadline starts at the attempt.
+
+    The order-stream watchdog can only judge a stream that has answered at
+    least once; a socket that never comes up has no frame age to measure. The
+    subscription attempt is what starts the bounded deadline, so it is
+    recorded here, at the one place where the subscription really happens.
+    """
+    def _subscribe(handler: Any) -> Any:
+        watchdog.mark_subscribed()
+        return subscribe(handler)
+
+    return _subscribe
+
+
 @dataclass(frozen=True, slots=True)
 class _LiveFeedBundle:
     """Mode-composer output for live feed + recovery + tape services.
@@ -1354,7 +1369,9 @@ def _boot_tail(
         except Exception as exc:
             raise RuntimeError("live order-stream backend unavailable") from exc
         from tradex_runtime.feed_monitor import OrderStreamWatchdog
-        order_watchdog = OrderStreamWatchdog(feed_supervisor)
+        order_watchdog = OrderStreamWatchdog(
+            feed_supervisor, probe=getattr(broker, "verify_connection", None)
+        )
         # Live fill bridge: translate broker order-stream updates into bus
         # OrderFilled events so live fills reach the OMS (HIGH-4). Live boot
         # fails closed if this safety-critical bridge cannot be installed.
@@ -1422,8 +1439,11 @@ def _boot_tail(
                         "live broker does not expose an executed-trade identity seam; "
                         "live fills will use the engine's composite dedup fingerprint"
                     )
+                subscribe_orders = _subscribe_orders_with_readiness(
+                    order_watchdog, stream_backend.subscribe_orders
+                )
                 fill_bridge = LiveFillBridge(
-                    bus, engine, stream_backend.subscribe_orders,
+                    bus, engine, subscribe_orders,
                     trade_id_resolver=resolver,
                     unsubscribe=getattr(stream_backend, "unsubscribe", None),
                     # Same registry as /metrics. Without it the bridge counts
@@ -1655,7 +1675,9 @@ def _boot_tail(
         # same reconciliation path (never resume blind). Installed on the
         # order-stream backend, which mixes in AutoReconnectMixin and fires
         # set_reconnect_hook after each successful reopen.
-        _install_post_reconnect_reread(broker, engine, stream_backend, session)
+        _install_post_reconnect_reread(
+            broker, engine, stream_backend, session, order_watchdog
+        )
 
     # C4: attach strategy-registry / bar-aggregator / tape teardown via
     # explicit stop hooks (not ``session.stop`` monkey-patching). Registry
@@ -1926,7 +1948,11 @@ def _reconcile_cash(broker: Any, engine: Any) -> tuple[bool, list[Any]]:
 
 
 def _install_post_reconnect_reread(
-    broker: Any, engine: Any, stream_backend: Any, session: Any = None
+    broker: Any,
+    engine: Any,
+    stream_backend: Any,
+    session: Any = None,
+    order_watchdog: Any = None,
 ) -> None:
     """Re-read the venue book after every order/portfolio stream reconnect.
 
@@ -1959,6 +1985,8 @@ def _install_post_reconnect_reread(
 
     def _reread() -> None:
         log.info("order/portfolio stream reconnected; re-reading venue book")
+        if order_watchdog is not None:
+            order_watchdog.reset()  # new socket gets a fresh readiness deadline
         try:
             _run_startup_reconciliation(broker, engine, session)
         except Exception:  # noqa: BLE001 — hook must not abort the receive loop

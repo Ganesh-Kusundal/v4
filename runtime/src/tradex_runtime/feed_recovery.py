@@ -30,6 +30,13 @@ from typing import Any, Protocol, runtime_checkable
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.events import FeedRecovered
+from tradex_domain.market_calendar import (
+    IST,
+    MARKET_CLOSE,
+    MARKET_OPEN,
+    NSE_HOLIDAYS_2026,
+    NSETradingCalendar,
+)
 from tradex_domain.timeframe import bucket_seconds, candle_epoch, interval_seconds
 
 from tradex_runtime.feed_supervisor import FeedSupervisor
@@ -124,6 +131,37 @@ def _bar_timeframe(bar: Any, default: str) -> str:
     if tf is None:
         return default
     return str(getattr(tf, "value", tf))
+
+
+_CALENDAR = NSETradingCalendar(set(NSE_HOLIDAYS_2026))
+_SESSION_OPEN = MARKET_OPEN.hour * 3600 + MARKET_OPEN.minute * 60
+_SESSION_CLOSE = MARKET_CLOSE.hour * 3600 + MARKET_CLOSE.minute * 60
+
+
+def _grid_between(lo: int, hi: int, step: int) -> int:
+    """Bucket starts strictly between epochs ``lo`` and ``hi`` inside NSE sessions.
+
+    Overnight, weekend and holiday time holds no bars, so it is never missing.
+    Buckets sit on the session-open grid. Daily and wider timeframes have no
+    intraday session to clip to, so they keep plain wall-clock arithmetic.
+    """
+    if step >= 86400:
+        return max(0, (hi - lo) // step - 1)
+    total = 0
+    day = datetime.fromtimestamp(lo, IST).date()
+    last = datetime.fromtimestamp(max(lo, hi), IST).date()
+    while day <= last:
+        if _CALENDAR.is_trading_day(day):
+            base = int(datetime(day.year, day.month, day.day, tzinfo=IST).timestamp())
+            first = max(base + _SESSION_OPEN, lo + 1)
+            final = min(base + _SESSION_CLOSE - 1, hi - 1)
+            # ceil to the next grid start at or after ``first``
+            k = -(-(first - base - _SESSION_OPEN) // step)
+            top = base + _SESSION_OPEN + k * step
+            if top <= final:
+                total += (final - top) // step + 1
+        day += timedelta(days=1)
+    return total
 
 
 class FeedRecoveryCoordinator:
@@ -364,6 +402,8 @@ class FeedRecoveryCoordinator:
         recovered: list[Any] = []
         errors: list[str] = []
         missing = 0
+        worst = 0  # the allowance is per instrument, not shared by the universe
+        worst_name = ""
         for inst in instruments:
             start = self._start_for(inst, last_event_at, end)
             try:
@@ -373,7 +413,10 @@ class FeedRecoveryCoordinator:
                 continue
             deduped = self._dedupe(bars)
             recovered.extend(deduped)
-            missing += self._missing_between(inst, deduped, last_event_at, end)
+            count = self._missing_between(inst, deduped, last_event_at, end)
+            missing += count
+            if count > worst:
+                worst, worst_name = count, str(inst.instrument_id)
         if errors:
             return self._fail(supervisor, "; ".join(errors), started, epoch, generation)
         if not recovered and last_event_at is None:
@@ -387,10 +430,11 @@ class FeedRecoveryCoordinator:
         # F-43: the count is the gate, not a metric. A hole this wide means the
         # local view of the tape is discontinuous, and seeding the aggregator
         # from a discontinuous series would trade bars that never happened.
-        if missing > self._max_missing_bars:
+        if worst > self._max_missing_bars:
             return self._fail(
                 supervisor,
-                f"history replay proved {missing} missing bars, over the "
+                f"history replay proved {worst} missing bars for {worst_name} "
+                f"({missing} in total), over the "
                 f"allowance of {self._max_missing_bars}",
                 started,
                 epoch,
@@ -544,7 +588,7 @@ class FeedRecoveryCoordinator:
             # not missing -- only starts at or before ``end - step`` count.
             if end_epoch is None or last_epoch is None:
                 return 0
-            return max(0, (end_epoch - last_epoch) // step - 1)
+            return _grid_between(last_epoch, end_epoch - step + 1, step)
 
         anchor_epoch: int | None = None
         bar = self.last_closed_bar(getattr(inst, "instrument_id", inst))
@@ -567,9 +611,9 @@ class FeedRecoveryCoordinator:
             return _tail(anchor_epoch)
         missing = 0
         if anchor_epoch is not None:
-            missing += max(0, (epochs[0] - anchor_epoch) // step - 1)
+            missing += _grid_between(anchor_epoch, epochs[0], step)
         for previous, nxt in zip(epochs, epochs[1:]):
-            missing += max(0, (nxt - previous) // step - 1)
+            missing += _grid_between(previous, nxt, step)
         missing += _tail(epochs[-1])
         return missing
 
