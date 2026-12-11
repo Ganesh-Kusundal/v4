@@ -270,15 +270,15 @@ type = "forbidden"
 # REF-14 sync: the landed architecture sanctions replay -> strategy (the
 # backtest engine drives strategy code) and replay -> analytics (reports,
 # trade metrics, validation reports) — the same edges
-# tests/test_import_boundaries.py::_ALLOWED permits. Upward edges into
-# runtime / interfaces / application (and the standalone duckdb service)
-# remain forbidden.
+# tests/test_import_boundaries.py::_ALLOWED permits. R7 (wave 3b): replay
+# -> application is also sanctioned (the backtest/replay drivers call
+# build_pipeline in application). Upward edges into runtime / interfaces
+# (and the standalone duckdb service) remain forbidden.
 source_modules = ["tradex_replay"]
 forbidden_modules = [
     "tradex_runtime",
     "tradex_interfaces",
     "duck_analytics",
-    "tradex_application",
 ]
 
 [[tool.importlinter.contracts]]
@@ -405,6 +405,10 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "application layer"
 type = "forbidden"
+# R7 (wave 3b): application composes the engines (build_pipeline), so
+# application -> strategy and application -> analytics are sanctioned.
+# It still may not import market_data / brokers / config / runtime /
+# interfaces: those arrive as ports and plain values.
 source_modules = ["tradex_application"]
 forbidden_modules = [
     "tradex_brokers",
@@ -412,7 +416,6 @@ forbidden_modules = [
     "tradex_market_data",
     "tradex_runtime",
     "tradex_interfaces",
-    "tradex_analytics",
     "duck_analytics",
 ]
 
