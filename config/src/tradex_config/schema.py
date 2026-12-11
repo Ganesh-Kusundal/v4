@@ -28,6 +28,7 @@ from tradex_domain.risk_budget import (
     REQUIRED_RISK_LIMITS,
     UNBOUNDED,
     RiskBudget,
+    RiskLimits,
     is_unbounded,
 )
 
@@ -278,6 +279,21 @@ class RiskConfig:
             value = getattr(self, name)
             caps[name] = None if is_unbounded(value) else value
         return caps
+
+    def to_limits(self) -> RiskLimits:
+        """The limits as one frozen ``RiskLimits``; refuses if any is unset.
+
+        ``UNBOUNDED`` is carried through as-is: ``RiskManager(limits=...)``
+        maps it to "no cap" at its own boundary.
+        """
+        self.require_limits()
+        return RiskLimits(
+            **{n: getattr(self, n) for n in REQUIRED_RISK_LIMITS},
+            max_gross_exposure=self.max_gross_exposure,
+            max_net_exposure=self.max_net_exposure,
+            require_fresh_marks=self.require_fresh_marks,
+            max_mark_age_seconds=self.max_mark_age_seconds,
+        )
 
     def require_limits(self) -> None:
         """Raise unless every required limit is set (or explicitly UNBOUNDED).

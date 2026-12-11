@@ -4,7 +4,7 @@ Provides AppConfig schema and environment loading.
 """
 
 from tradex_config.broker_limits import BROKER_LIMITS, BrokerIntradayLimits
-from tradex_config.env import _parse_bool, from_env
+from tradex_config.env import _parse_bool, from_env, load_risk_limits
 from tradex_config.permissions import (
     InsecureSecretFileError,
     assert_runtime_secret_permissions,
@@ -31,4 +31,5 @@ __all__ = [
     "assert_secret_file_mode",
     "check_secret_files",
     "from_env",
+    "load_risk_limits",
 ]

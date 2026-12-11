@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections.abc import Mapping
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -16,12 +17,14 @@ from typing import Any
 from tradex_domain import BrokerId, Mode
 from tradex_domain.constants import PAPER_DEFAULT
 from tradex_domain.errors import SDKError
+from tradex_domain.risk_budget import REQUIRED_RISK_LIMITS, RiskLimits
 
 from tradex_config.schema import (
     AppConfig,
     BrokerConfig,
     ExecutionConfig,
     LoggingConfig,
+    MissingRiskLimitError,
     PersistenceConfig,
     RiskConfig,
     default_feed_instruments,
@@ -50,6 +53,38 @@ def _parse_bool(value: str) -> bool:
         f"unrecognised boolean value {value!r} "
         "(expected 1/0, true/false, yes/no or on/off)"
     )
+
+
+#: RiskLimits field -> env var. The one table both loaders read.
+_RISK_ENV: dict[str, str] = {
+    "max_order_value": "TRADEX_RISK_MAX_ORDER_VALUE",
+    "max_position_value": "TRADEX_RISK_MAX_POSITION_VALUE",
+    "max_orders_per_minute": "TRADEX_RISK_MAX_ORDERS_PER_MINUTE",
+    "max_daily_loss_amt": "TRADEX_RISK_MAX_DAILY_LOSS",
+    "max_drawdown_pct": "TRADEX_RISK_MAX_DRAWDOWN_PCT",
+}
+
+
+def _parse_risk_env(env: Mapping[str, str]) -> dict[str, Any]:
+    """The single risk-limit parser: only the limits present in *env*.
+
+    No defaults. ``RiskConfig`` (lenient, boot checks later) and
+    ``load_risk_limits`` (strict) both read through this.
+    """
+    return {
+        name: (int(v) if name == "max_orders_per_minute" else Decimal(v))
+        for name, var in _RISK_ENV.items()
+        if (v := env.get(var))
+    }
+
+
+def load_risk_limits(env: Mapping[str, str]) -> RiskLimits:
+    """Parse *env* into ``RiskLimits``; refuse if a required limit is absent (C5)."""
+    parsed = _parse_risk_env(env)
+    missing = [n for n in REQUIRED_RISK_LIMITS if n not in parsed]
+    if missing:
+        raise MissingRiskLimitError(missing)
+    return RiskLimits(**parsed)
 
 
 def from_env() -> AppConfig:
@@ -104,30 +139,10 @@ def from_env() -> AppConfig:
     kill_switch_str = os.environ.get("TRADEX_KILL_SWITCH", "false")
     kill_switch = _parse_bool(kill_switch_str)
 
-    # Risk config
-    max_order_value_str = os.environ.get("TRADEX_RISK_MAX_ORDER_VALUE")
-    max_order_value = Decimal(max_order_value_str) if max_order_value_str else None
-
-    max_position_value_str = os.environ.get("TRADEX_RISK_MAX_POSITION_VALUE")
-    max_position_value = Decimal(max_position_value_str) if max_position_value_str else None
-
-    max_orders_per_minute_str = os.environ.get("TRADEX_RISK_MAX_ORDERS_PER_MINUTE")
-    max_orders_per_minute = int(max_orders_per_minute_str) if max_orders_per_minute_str else None
-
-    reject_unknown_market_value = _parse_bool(
-        os.environ.get("TRADEX_RISK_REJECT_UNKNOWN_MARKET_VALUE", "false")
-    )
-
     risk = RiskConfig(
-        max_order_value=max_order_value,
-        max_position_value=max_position_value,
-        max_orders_per_minute=max_orders_per_minute,
-        reject_unknown_market_value=reject_unknown_market_value,
-        max_daily_loss_amt=(
-            Decimal(v) if (v := os.environ.get("TRADEX_RISK_MAX_DAILY_LOSS")) else None
-        ),
-        max_drawdown_pct=(
-            Decimal(v) if (v := os.environ.get("TRADEX_RISK_MAX_DRAWDOWN_PCT")) else None
+        **_parse_risk_env(os.environ),
+        reject_unknown_market_value=_parse_bool(
+            os.environ.get("TRADEX_RISK_REJECT_UNKNOWN_MARKET_VALUE", "false")
         ),
     )
 
