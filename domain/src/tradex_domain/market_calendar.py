@@ -64,6 +64,40 @@ NSE_HOLIDAYS_2026: frozenset = frozenset({
 #: would read every exchange holiday as a missing session, so callers refuse it.
 NSE_HOLIDAY_YEARS: frozenset = frozenset({2026})
 
+#: Holiday sets by calendar year, with how much each is trusted. A year marked
+#: ``unverified`` is declared (so a lookup does not KeyError) but its set is
+#: empty because no circular is on record in this repo: dates are never guessed.
+#: Add a year's dates and flip its status together, with the evidence.
+HOLIDAYS_BY_YEAR: dict[int, frozenset] = {
+    2026: NSE_HOLIDAYS_2026,
+    2027: frozenset(),
+}
+HOLIDAY_STATUS: dict[int, str] = {2026: "verified", 2027: "unverified"}
+
+#: Special (e.g. Muhurat) sessions by date -> (open, close) IST. They override the
+#: weekday/holiday rule for that date. None are verified yet, so none are listed.
+SPECIAL_SESSIONS: dict[date, tuple[time, time]] = {}
+
+
+def is_trading_day(d: date) -> bool:
+    """Weekday that is not a known holiday, or a listed special session."""
+    if d in SPECIAL_SESSIONS:
+        return True
+    return d.weekday() < 5 and d not in HOLIDAYS_BY_YEAR.get(d.year, frozenset())
+
+
+def is_session(ts: datetime) -> bool:
+    """The one session predicate: is *ts* inside a cash-market session?
+
+    Naive input is IST wall clock (the datalake contract); aware input is
+    converted. Bounds are inclusive, as in ``NSETradingCalendar.is_market_open``.
+    """
+    ist = to_ist_naive(ts)
+    if not is_trading_day(ist.date()):
+        return False
+    open_, close = SPECIAL_SESSIONS.get(ist.date(), (MARKET_OPEN, MARKET_CLOSE))
+    return open_ <= ist.time() <= close
+
 
 class NSETradingCalendar:
     """NSE/BSE trading calendar utilities.
@@ -136,7 +170,12 @@ __all__ = [
     "MARKET_OPEN",
     "MARKET_OPEN_STR",
     "NSETradingCalendar",
+    "HOLIDAYS_BY_YEAR",
+    "HOLIDAY_STATUS",
     "NSE_HOLIDAYS_2026",
     "NSE_HOLIDAY_YEARS",
+    "SPECIAL_SESSIONS",
+    "is_session",
+    "is_trading_day",
     "to_ist_naive",
 ]
