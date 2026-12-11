@@ -770,7 +770,7 @@ def test_batch_never_waits_on_the_pool_that_runs_it():
     0 inline does not break that cycle — it only delays the deadlock.
     """
     from fastapi.testclient import TestClient
-    from tradex_gateway.app import create_app
+    from tradex_interfaces.routes._compat_v1 import create_compat_app as create_app
 
     dhan, upstox = _bar_brokers()
     app = create_app(

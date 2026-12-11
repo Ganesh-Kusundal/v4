@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from gateway_support import FakeClock
-from tradex_gateway.auth import TokenBucket
 from tradex_market_data.config import GatewayConfig
 
 
@@ -58,39 +57,6 @@ def test_validate_requires_key_off_loopback():
 def test_validate_normalizes_disabled_primary():
     config = GatewayConfig(api_key="k", brokers=("upstox",), primary_history="dhan").validate()
     assert config.primary_history == "upstox"
-
-
-def test_token_bucket_refills():
-    clock = FakeClock(0.0)
-    bucket = TokenBucket(rate=1.0, burst=2, clock=clock)
-    assert bucket.consume("k")[0] is True
-    assert bucket.consume("k")[0] is True
-    allowed, retry_after = bucket.consume("k")
-    assert allowed is False
-    assert retry_after > 0
-    clock.advance(1.0)
-    assert bucket.consume("k")[0] is True
-
-
-def test_token_bucket_evicts_least_recently_used_key():
-    clock = FakeClock(0.0)
-    bucket = TokenBucket(rate=1.0, burst=1, max_keys=2, clock=clock)
-    bucket.consume("a")
-    bucket.consume("b")
-    bucket.consume("c")
-    assert len(bucket._buckets) == 2
-    assert "a" not in bucket._buckets
-
-
-def test_token_bucket_refreshes_recently_used_key():
-    clock = FakeClock(0.0)
-    bucket = TokenBucket(rate=1.0, burst=1, max_keys=2, clock=clock)
-    bucket.consume("a")
-    bucket.consume("b")
-    bucket.consume("a")
-    bucket.consume("c")
-    assert set(bucket._buckets) == {"a", "c"}
-    assert "b" not in bucket._buckets
 
 
 def test_request_timeout_default_and_validation():

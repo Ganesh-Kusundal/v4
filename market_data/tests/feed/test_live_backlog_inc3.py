@@ -28,8 +28,8 @@ from tradex_market_data.feed.hub import (
     LiveHub,
 )
 from tradex_market_data.feed.router import MarketDataRouter
-from tradex_gateway.routes.stream import _CONTROL_QUEUE_MAX as STREAM_CONTROL_MAX
-from tradex_gateway.routes.stream import _TICK_QUEUE_MAX as STREAM_TICK_MAX
+from tradex_market_data.feed.hub import _CONTROL_QUEUE_MAX as STREAM_CONTROL_MAX
+from tradex_market_data.feed.hub import _TICK_QUEUE_MAX as STREAM_TICK_MAX
 from tradex_reactive.bus import ReactiveBus
 
 # ---------------------------------------------------------------------------
