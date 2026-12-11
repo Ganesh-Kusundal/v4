@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
 
 #: Repo root, anchored from this file rather than the process cwd.
@@ -63,11 +64,22 @@ def default_runtime_dir(*, create: bool = True) -> Path:
     Path
         The resolved runtime directory.
     """
-    env_dir = os.environ.get(RUNTIME_DIR_ENV_VAR)
-    path = _resolve_env_value(env_dir) if env_dir else DEFAULT_RUNTIME_DIR
+    path = resolve_runtime_dir(os.environ)
     if create:
         path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def resolve_runtime_dir(env: Mapping[str, str]) -> Path:
+    """Pure resolution of the runtime root from *env* — no ``os.environ``, no mkdir.
+
+    :func:`default_runtime_dir` is the thin shell that feeds it the process
+    environment and creates the directory; that shell is the one sanctioned
+    impure seam here (``config`` may import only ``domain``, so the resolver
+    cannot live above it).
+    """
+    env_dir = env.get(RUNTIME_DIR_ENV_VAR)
+    return _resolve_env_value(env_dir) if env_dir else DEFAULT_RUNTIME_DIR
 
 
 def _resolve_env_value(env_dir: str) -> Path:
@@ -95,7 +107,7 @@ def _resolve_env_value(env_dir: str) -> Path:
         f"against the repository root to {resolved}. Set an absolute path so "
         f"the runtime root does not depend on the launch directory.",
         RuntimeWarning,
-        stacklevel=3,
+        stacklevel=4,
     )
     return resolved
 
@@ -130,6 +142,7 @@ __all__ = [
     "default_runtime_dir",
     "default_token_state_path",
     "default_totp_cooldown_path",
+    "resolve_runtime_dir",
 ]
 
 

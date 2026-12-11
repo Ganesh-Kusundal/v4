@@ -28,6 +28,7 @@ will fail. Import from ``tradex_domain.universe`` instead.
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 
 from tradex_domain.enums import ExchangeId
@@ -44,47 +45,34 @@ _DEFAULT_CSV_DIR = Path(__file__).resolve().parents[3] / "Dependencies"
 CASH_SERIES = frozenset({"EQ", "BE"})
 
 
-def _load_csv(path: Path) -> list[dict[str, str]]:
-    """Read a Nifty constituent CSV into a list of row dicts.
+def _parse_rows(text: str, source: str) -> list[dict[str, str]]:
+    """Parse Nifty constituent CSV text into row dicts.
 
     Task 20 item 6 (fail-loud loading):
-    - ``utf-8-sig`` so a BOM export with ``Symbol`` first does not turn
-      the header into ``\\ufeffSymbol`` and KeyError downstream.
     - ``Symbol``/``Series`` headers are required; a missing/renamed
       column raises listing what is missing instead of silently
       producing an empty (or all-skipped) universe.
     """
-    rows: list[dict[str, str]] = []
-    with open(path, newline="", encoding="utf-8-sig") as fh:
-        reader = csv.DictReader(fh)
-        fields = reader.fieldnames or []
-        missing = [h for h in ("Symbol", "Series") if h not in fields]
-        if missing:
-            raise ValueError(
-                f"Universe CSV {path} is missing required column(s): "
-                f"{', '.join(missing)} (found: {', '.join(fields)})"
-            )
-        for row in reader:
-            rows.append(row)
-    return rows
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    fields = reader.fieldnames or []
+    missing = [h for h in ("Symbol", "Series") if h not in fields]
+    if missing:
+        raise ValueError(
+            f"Universe CSV {source} is missing required column(s): "
+            f"{', '.join(missing)} (found: {', '.join(fields)})"
+        )
+    return list(reader)
 
 
-def load_universe(
-    name: str = "nifty50",
-    csv_dir: Path | str | None = None,
-) -> list[Equity]:
-    """Load a Nifty index constituents CSV and return Equity instruments.
+def parse_universe_csv(text: str, source: str) -> list[Equity]:
+    """Pure: CSV text -> cash-segment ``Equity`` instruments (no file access).
 
     ``meta.isin`` / ``meta.extra['series']`` come from the CSV when present.
+    *source* only labels error messages.
     """
-    csv_dir = Path(csv_dir) if csv_dir else _DEFAULT_CSV_DIR
-    csv_path = csv_dir / f"{name}_list.csv"
-    if not csv_path.exists():
-        raise FileNotFoundError(f"Universe CSV not found: {csv_path}")
-
     instruments: list[Equity] = []
     seen_isins: dict[str, str | None] = {}
-    for row in _load_csv(csv_path):
+    for row in _parse_rows(text, source):
         symbol = normalize_symbol(str(row.get("Symbol") or ""))
         series = str(row.get("Series") or "").strip().upper()
         if series not in CASH_SERIES:
@@ -96,7 +84,7 @@ def load_universe(
         # series filter above already discharged the non-cash rows.
         if not symbol:
             raise ValueError(
-                f"Universe CSV {csv_path} has a blank Symbol on a "
+                f"Universe CSV {source} has a blank Symbol on a "
                 f"cash-series row: {row!r}"
             )
         isin = (row.get("ISIN Code") or row.get("ISIN") or "").strip().upper() or None
@@ -106,7 +94,7 @@ def load_universe(
         if symbol in seen_isins:
             if seen_isins[symbol] != isin:
                 raise ValueError(
-                    f"Universe CSV {csv_path} lists symbol {symbol} with "
+                    f"Universe CSV {source} lists symbol {symbol} with "
                     f"conflicting ISINs ({seen_isins[symbol]!r} vs {isin!r})"
                 )
             continue
@@ -120,6 +108,22 @@ def load_universe(
     return instruments
 
 
+def load_universe(
+    name: str = "nifty50",
+    csv_dir: Path | str | None = None,
+) -> list[Equity]:
+    """Load a Nifty index constituents CSV and return Equity instruments.
+
+    The one file read in this module; parsing is :func:`parse_universe_csv`.
+    ``utf-8-sig`` so a BOM export does not turn the header into ``\\ufeffSymbol``.
+    """
+    csv_dir = Path(csv_dir) if csv_dir else _DEFAULT_CSV_DIR
+    csv_path = csv_dir / f"{name}_list.csv"
+    if not csv_path.exists():
+        raise FileNotFoundError(f"Universe CSV not found: {csv_path}")
+    return parse_universe_csv(csv_path.read_text(encoding="utf-8-sig"), str(csv_path))
+
+
 def available_universes(csv_dir: Path | str | None = None) -> list[str]:
     """Return the names of all universe CSVs available on disk."""
     csv_dir = Path(csv_dir) if csv_dir else _DEFAULT_CSV_DIR
@@ -129,4 +133,4 @@ def available_universes(csv_dir: Path | str | None = None) -> list[str]:
     )
 
 
-__all__ = ["CASH_SERIES", "load_universe", "available_universes"]
+__all__ = ["CASH_SERIES", "available_universes", "load_universe", "parse_universe_csv"]
