@@ -26,6 +26,12 @@ from tradex_domain.execution import (
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, HistoricalSeries, Quote
 from tradex_domain.options import OptionChain
+from tradex_domain.ports import (
+    BrokerOrdersPort,
+    Clock,
+    JournalPort,
+    MarketDataPort,
+)
 from tradex_domain.research import ArtifactBytes, RunSpec, RunStatus
 from tradex_domain.value_objects import InstrumentId, OrderId, Price
 
@@ -253,17 +259,6 @@ class SessionFacade(Protocol):
     def bus(self) -> object: ...
 
 
-@runtime_checkable
-class Clock(Protocol):
-    """Deterministic clock abstraction.
-
-    Allows backtest and live engines to share the same time API.
-    Satisfied structurally by any object with a ``now() -> datetime`` method.
-    """
-
-    def now(self) -> datetime: ...
-
-
 class SystemClock:
     """Wall-clock ``Clock`` for live/paper sessions.
 
@@ -384,12 +379,7 @@ class OrderCommandPort(Protocol):
     def cancel(self, order_id: OrderId) -> Order: ...
 
 
-@runtime_checkable
-class EventStore(Protocol):
-    """Append-only domain event stream."""
-
-    def append(self, event: DomainEvent) -> int: ...
-    def replay(self, stream: str = "orders") -> Iterator[DomainEvent]: ...
+EventStore = JournalPort  # alias; removed by the wave owning its callers
 
 
 @runtime_checkable
@@ -462,46 +452,5 @@ class TradingClock(Clock, Protocol):
     def is_live(self) -> bool: ...
 
 
-@runtime_checkable
-class MarketDataProvider(Protocol):
-    """Unified market data access across all environments.
-
-    Every environment returns identical Bar/Quote objects for the same
-    (instrument, timeframe, timestamp) tuple.
-    """
-
-    def get_bar(
-        self, instrument: Instrument, timeframe: Timeframe, ts: datetime
-    ) -> object | None: ...
-
-    def get_bars(
-        self,
-        instrument: Instrument,
-        timeframe: Timeframe,
-        start: datetime,
-        end: datetime,
-    ) -> list: ...
-
-    def get_quote(self, instrument: Instrument) -> object: ...
-
-    def get_ltp(self, instrument: Instrument) -> Price: ...
-
-
-@runtime_checkable
-class OrderGateway(Protocol):
-    """Unified order execution across all environments.
-
-    LiveGateway: routes to broker.
-    PaperGateway: simulates fills, tracks paper portfolio.
-    SimGateway: deterministic fill simulation for backtest/replay.
-    """
-
-    def submit_order(self, request: object) -> object: ...
-
-    def cancel_order(self, order_id: object) -> object: ...
-
-    def modify_order(self, order_id: object, request: object) -> object: ...
-
-    def get_order(self, order_id: object) -> object: ...
-
-    def get_fills(self, order_id: object) -> list: ...
+MarketDataProvider = MarketDataPort  # alias (W2A T1)
+OrderGateway = BrokerOrdersPort  # alias (W2A T1)

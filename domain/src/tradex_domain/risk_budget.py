@@ -74,6 +74,28 @@ class RiskBudget:
     max_drawdown_pct: Decimal | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RiskLimits:
+    """The limits one trading session runs under, as one frozen value.
+
+    The five ``REQUIRED_RISK_LIMITS`` have **no defaults**: a loader that cannot
+    produce one must refuse to build the value (fail closed), and an explicit
+    opt-out is ``UNBOUNDED``. Callables (``cash_provider``) and per-strategy
+    budgets are not limits and stay with the loader/``RiskManager``.
+    ``allow_short`` is deliberately absent until its default is ruled on.
+    """
+
+    max_order_value: Decimal
+    max_position_value: Decimal
+    max_orders_per_minute: int
+    max_daily_loss_amt: Decimal
+    max_drawdown_pct: Decimal
+    max_gross_exposure: Decimal | None = None
+    max_net_exposure: Decimal | None = None
+    require_fresh_marks: bool = False
+    max_mark_age_seconds: float = 5.0
+
+
 def resolve_strategy_id(request: object) -> str | None:
     """Return the strategy identifier that produced *request*, or ``None``.
 
@@ -107,6 +129,7 @@ __all__ = [
     "REQUIRED_RISK_LIMITS",
     "UNBOUNDED",
     "RiskBudget",
+    "RiskLimits",
     "is_unbounded",
     "resolve_strategy_id",
 ]

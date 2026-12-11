@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import cast
 
@@ -161,6 +161,14 @@ class Candle(Serializable):
     ohlc: OHLC
     volume: Quantity
     timestamp: datetime
+    #: ``False`` while the bar is still forming. A ``Candle`` has always meant a
+    #: finished bar, so ``True`` is the default that keeps every existing
+    #: construction meaning what it meant (recorded choice, W2A T1).
+    closed: bool = True
+    #: The exchange session this bar belongs to. ``None`` = not stated by the
+    #: producer; it is never guessed from ``timestamp`` (naive IST in the lake,
+    #: aware UTC on live paths), so nothing is defaulted into a wrong day.
+    session_date: date | None = None
 
     @property
     def is_bullish(self) -> bool:

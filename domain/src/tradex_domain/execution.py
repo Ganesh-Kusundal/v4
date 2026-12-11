@@ -309,6 +309,10 @@ class Fill(Serializable):
     strategy_id: str | None = None
     #: Correlation ID propagated from the originating command/order.
     correlation_id: CorrelationId | None = None
+    #: Fees charged on this fill. Nullable and additive for the same reason as
+    #: ``product_type``: event-log rows written before the field existed have no
+    #: key and must still load. ``None`` means "not recorded", never zero.
+    fees: Money | None = None
 
 
 @dataclass(frozen=True, slots=True)
