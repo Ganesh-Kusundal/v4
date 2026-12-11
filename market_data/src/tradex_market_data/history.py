@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Executor
 from concurrent.futures import TimeoutError as FuturesTimeout
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from tradex_config.broker_limits import BROKER_LIMITS
 from tradex_domain.enums import AssetClass, Timeframe
 from tradex_domain.instruments import Instrument
-from tradex_domain.market import Candle, HistoricalSeries
+from tradex_domain.market import Candle, HistoricalSeries, OHLC
+from tradex_domain.value_objects import Price, Quantity
 from tradex_domain.timeframe import TIMEFRAMES, interval_seconds
 from tradex_domain.timezones import IST_ZONE
 from tradex_market_data.window_loader import MarketSource, MarketWindowLoader
@@ -79,6 +82,67 @@ def _candle_utc(candle: Candle) -> datetime:
     return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
 
 
+@dataclass(frozen=True)
+class HistoryResult(HistoricalSeries):
+    """``HistoricalSeries`` at the service boundary (T11) carrying the wire dict.
+
+    HTTP consumers use :attr:`wire` (the exact pre-move dict shape);
+    mapping dunders delegate to it so existing dict-style callers keep
+    working during the transition. The series itself is the survivor
+    return type — no dicts cross the service boundary.
+    """
+
+    wire: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def __getitem__(self, key: str) -> Any:
+        return self.wire[key]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.wire.get(key, default)
+
+    def keys(self):  # type: ignore[override]
+        return self.wire.keys()
+
+    def items(self):  # type: ignore[override]
+        return self.wire.items()
+
+    def values(self):  # type: ignore[override]
+        return self.wire.values()
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.wire
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.wire)
+
+
+def _wire_to_series(
+    instrument: Instrument,
+    tf: Timeframe,
+    start: datetime,
+    end: datetime,
+    wire: dict[str, Any],
+) -> HistoryResult:
+    candles = [
+        Candle(
+            instrument=instrument,
+            timeframe=tf,
+            ohlc=OHLC(
+                open=Price(value=Decimal(str(bar["o"]))),
+                high=Price(value=Decimal(str(bar["h"]))),
+                low=Price(value=Decimal(str(bar["l"]))),
+                close=Price(value=Decimal(str(bar["c"]))),
+            ),
+            volume=Quantity(value=Decimal(str(bar["v"]))),
+            timestamp=datetime.fromtimestamp(bar["t"] / 1000, tz=UTC),
+        )
+        for bar in wire.get("bars", [])
+    ]
+    return HistoryResult(
+        instrument=instrument, timeframe=tf, candles=candles, start=start, end=end, wire=wire
+    )
+
+
 class HistoryService:
     def __init__(
         self,
@@ -109,7 +173,7 @@ class HistoryService:
         source: str = "auto",
         broker: str | None = None,
         fill_gaps: bool = False,
-    ) -> dict[str, Any]:
+    ) -> HistoryResult:
         if source not in {"auto", "datalake", "broker"}:
             raise BadRequest(f"invalid source: {source!r}")
         try:
@@ -138,11 +202,15 @@ class HistoryService:
         now = self._clock()
         cached = self._cache.get(key, now)
         if cached is not None:
-            return {**cached, "cached": True}
+            return _wire_to_series(
+                instrument, tf, start_utc, end_utc, {**cached, "cached": True}
+            )
         with self._flight.lock(key):
             cached = self._cache.get(key, now)
             if cached is not None:
-                return {**cached, "cached": True}
+                return _wire_to_series(
+                    instrument, tf, start_utc, end_utc, {**cached, "cached": True}
+                )
             with request_budget(REQUEST_BUDGET_SECONDS, self._clock):
                 # The window the transport loop honours, so a broker that answers a
                 # chunk in a second cannot hold this thread for the whole fan-out.
@@ -163,7 +231,15 @@ class HistoryService:
             else:
                 ttl = 3600.0 if end_utc < datetime.now(UTC) - timedelta(days=1) else 5.0
             self._cache.put(key, result, ttl, now)
-            return result
+            return _wire_to_series(instrument, tf, start_utc, end_utc, result)
+
+    def history_wire(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Dict wire shape for HTTP layers (compat router, core routes)."""
+        return self.history(*args, **kwargs).wire
+
+    def series(self, *args: Any, **kwargs: Any) -> HistoricalSeries:
+        """Service-boundary alias: always a ``HistoricalSeries``."""
+        return self.history(*args, **kwargs)
 
     def batch(
         self, requests: list[dict[str, Any]], *, fill_gaps: bool = False
@@ -187,7 +263,7 @@ class HistoryService:
                     broker=payload.get("broker"),
                     fill_gaps=payload.get("fill_gaps", fill_gaps),
                 )
-                results[index] = result
+                results[index] = result.wire if isinstance(result, HistoryResult) else result
             except GatewayError as exc:
                 results[index] = {
                     "instrument_id": payload.get("instrument_id"),
