@@ -20,10 +20,22 @@ drift by a floating-point rounding decision.
 
 from __future__ import annotations
 
+import pickle
 from collections import deque
-from typing import Protocol, runtime_checkable
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from tradex_domain.market import Candle
+from tradex_domain.ports import IndicatorValue
+
+if TYPE_CHECKING:
+    from tradex_analytics.indicators import IndicatorSpec
 
 __all__ = [
+    "Indicator",
+    "WindowAdapter",
+    "build_indicator",
+    "fold",
     "StatefulIndicator",
     "StreamingEMA",
     "StreamingRSI",
@@ -300,3 +312,217 @@ class StreamingMacd:
     @property
     def value(self) -> dict[str, float | None]:
         return self._value
+
+
+# ---------------------------------------------------------------------------
+# Candle-protocol indicators (W2B): ``update(Candle) -> IndicatorValue | None``
+# with snapshot/restore. The value-fed ``Streaming*`` classes above stay as the
+# arithmetic; the classes below adapt them (and add roc/atr/supertrend).
+# ---------------------------------------------------------------------------
+
+
+@runtime_checkable
+class Indicator(Protocol):
+    """One indicator folded candle by candle; plots are ``None`` during warmup."""
+
+    warmup: int
+
+    def update(self, c: Candle) -> IndicatorValue | None: ...
+
+    def snapshot(self) -> bytes: ...
+
+    def restore(self, state: bytes) -> None: ...
+
+
+class _Snapshotting:
+    """snapshot/restore over the instance state. The bytes are produced and
+    consumed by this process only (never untrusted input), so pickle is fine."""
+
+    def snapshot(self) -> bytes:
+        return pickle.dumps(self.__dict__)
+
+    def restore(self, state: bytes) -> None:
+        self.__dict__.clear()
+        self.__dict__.update(pickle.loads(state))  # noqa: S301
+
+
+def _f(x: Any) -> float:
+    return float(x)
+
+
+class CloseStream(_Snapshotting):
+    """Adapt a close-fed ``Streaming*`` object to the candle protocol."""
+
+    def __init__(self, inner: Any, warmup: int) -> None:
+        self.warmup = warmup
+        self._inner = inner
+
+    def update(self, c: Candle) -> IndicatorValue | None:
+        out = self._inner.update(_f(c.ohlc.close.value))
+        return dict(out) if isinstance(out, dict) else {"value": out}
+
+
+class RocIndicator(_Snapshotting):
+    """Rate of change: ``(v - v[-period]) / v[-period] * 100`` (0.0 for a zero base)."""
+
+    def __init__(self, period: int) -> None:
+        if period <= 0:
+            raise ValueError("period must be positive")
+        self.warmup = period + 1
+        self._period = period
+        self._window: deque[float] = deque(maxlen=period + 1)
+
+    def update(self, c: Candle) -> IndicatorValue | None:
+        v = _f(c.ohlc.close.value)
+        self._window.append(v)
+        if len(self._window) <= self._period:
+            return {"value": None}
+        base = self._window[0]
+        return {"value": 0.0 if base == 0 else ((v - base) / base) * 100.0}
+
+
+class _Atr(_Snapshotting):
+    """Wilder ATR: SMA seed of the first ``period`` true ranges, then recursive."""
+
+    def __init__(self, period: int) -> None:
+        if period <= 0:
+            raise ValueError("period must be positive")
+        self._period = period
+        self._seed: list[float] = []
+        self._prev_close: float | None = None
+        self._atr: float | None = None
+
+    def step(self, c: Candle) -> float | None:
+        h, low, cl = _f(c.ohlc.high.value), _f(c.ohlc.low.value), _f(c.ohlc.close.value)
+        pc = self._prev_close
+        tr = h - low if pc is None else max(h - low, abs(h - pc), abs(low - pc))
+        self._prev_close = cl
+        if self._atr is not None:
+            self._atr = (self._atr * (self._period - 1) + tr) / self._period
+        else:
+            self._seed.append(tr)
+            if len(self._seed) == self._period:
+                self._atr = sum(self._seed) / self._period
+                self._seed = []
+        return self._atr
+
+
+class AtrIndicator(_Snapshotting):
+    def __init__(self, period: int) -> None:
+        self.warmup = period
+        self._atr = _Atr(period)
+
+    def update(self, c: Candle) -> IndicatorValue | None:
+        return {"value": self._atr.step(c)}
+
+
+class SupertrendIndicator(_Snapshotting):
+    """Supertrend, same band/flip rules as :func:`indicators.supertrend`."""
+
+    def __init__(self, period: int, multiplier: float) -> None:
+        self.warmup = period
+        self._mult = multiplier
+        self._atr = _Atr(period)
+        self._prev_upper: float | None = None
+        self._prev_lower: float | None = None
+        self._prev_line: float | None = None
+        self._prev_close: float | None = None
+        self._started = False
+
+    def update(self, c: Candle) -> IndicatorValue | None:
+        a = self._atr.step(c)
+        h, low, cl = _f(c.ohlc.high.value), _f(c.ohlc.low.value), _f(c.ohlc.close.value)
+        pc, self._prev_close = self._prev_close, cl
+        if a is None:
+            return {"line": None, "direction": None, "up": None, "down": None}
+        mid = (h + low) / 2.0
+        bu, bl = mid + self._mult * a, mid - self._mult * a
+        if not self._started:
+            fu, fl = bu, bl
+        else:
+            fu = bu if (bu < self._prev_upper or pc > self._prev_upper) else self._prev_upper
+            fl = bl if (bl > self._prev_lower or pc < self._prev_lower) else self._prev_lower
+        if not self._started or self._prev_line == self._prev_upper:
+            ts_dir = 1 if cl <= fu else -1
+            st = fu if ts_dir == 1 else fl
+        else:
+            ts_dir = -1 if cl >= fl else 1
+            st = fl if ts_dir == -1 else fu
+        self._prev_upper, self._prev_lower, self._prev_line = fu, fl, st
+        self._started = True
+        d = float(-ts_dir)  # backend convention: +1 up / -1 down
+        return {
+            "line": st, "direction": d,
+            "up": st if d == 1 else None, "down": st if d == -1 else None,
+        }
+
+
+class WindowAdapter(_Snapshotting):
+    """Any registered indicator behind the protocol: bounded window + batch compute.
+
+    O(window) per bar. Equals the batch result whenever the series is no longer
+    than ``window``; past that, recursive indicators see a truncated history
+    (shortcut: bounded; give the indicator an incremental form if it must be
+    exact on long live runs). The hard four (williams-fractals, ichimoku,
+    seasonality, rsi-divergence) revise or lag past values, so the last element
+    of a window is only the provisional value for the newest bar.
+    """
+
+    def __init__(self, indicator_id: str, params: dict[str, Any], window: int = 1000) -> None:
+        self.warmup = 0
+        self._id = indicator_id
+        self._params = params
+        self._window: deque[Candle] = deque(maxlen=window)
+
+    def update(self, c: Candle) -> IndicatorValue | None:
+        from tradex_analytics.indicators import compute_indicator
+
+        self._window.append(c)
+        out = compute_indicator(self._id, list(self._window), self._params)
+        return {k: v[-1] for k, v in out.items()}
+
+
+def _fast(spec_id: str, p: dict[str, Any]) -> Indicator | None:
+    """Incremental form for the close-fed streaming ids, or None."""
+    if p.get("source", "close") != "close":
+        return None
+    if spec_id == "sma":
+        return CloseStream(StreamingSMA(p["length"]), p["length"])
+    if spec_id == "ema":
+        return CloseStream(StreamingSmaSeededEma(p["length"]), p["length"])
+    if spec_id == "rsi":
+        return CloseStream(StreamingRSI(p["length"]), p["length"] + 1)
+    if spec_id == "bollinger":
+        return CloseStream(StreamingBollinger(p["length"], float(p["stdDev"])), p["length"])
+    if spec_id == "macd":
+        f, s, g = p["fastPeriod"], p["slowPeriod"], p["signalPeriod"]
+        return CloseStream(StreamingMacd(f, s, g), s + g - 1)
+    return None
+
+
+def build_indicator(
+    spec: IndicatorSpec, params: dict[str, Any] | None = None, *, registry: Any = None
+) -> Indicator:
+    """Resolve ``params`` against ``spec`` and return a candle-fed indicator.
+
+    Required set (sma, ema, rsi, bollinger, macd, roc, atr, supertrend) is
+    incremental; everything else is a :class:`WindowAdapter`.
+    """
+    from tradex_analytics.indicators import _resolve_indicator_params
+
+    p = _resolve_indicator_params(spec.id, params, registry)
+    ind = _fast(spec.id, p)
+    if ind is not None:
+        return ind
+    if spec.id == "roc":
+        return RocIndicator(p["length"])
+    if spec.id == "atr":
+        return AtrIndicator(p["period"])
+    if spec.id == "supertrend":
+        return SupertrendIndicator(p["period"], float(p["multiplier"]))
+    return WindowAdapter(spec.id, p)
+
+
+def fold(indicator: Indicator, candles: Iterable[Candle]) -> list[IndicatorValue | None]:
+    """Feed ``candles`` in order; one output per candle."""
+    return [indicator.update(c) for c in candles]
