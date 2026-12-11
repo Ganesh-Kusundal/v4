@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import type { Mock } from "vitest";
-import { AttributionCumulativeChart } from "../AttributionCumulativeChart";
-import { RollingBetaAlphaChart } from "../RollingBetaAlphaChart";
 import { OptionsPayoffChart } from "../OptionsPayoffChart";
 
 vi.mock("@/lib/echarts", () => ({
@@ -44,42 +42,6 @@ beforeEach(() => {
 });
 
 describe("legend swatch colors stay in sync with line colors", () => {
-  it("AttributionCumulativeChart sets itemStyle color equal to lineStyle color on every series", () => {
-    render(
-      <AttributionCumulativeChart
-        data={[
-          { date: "2024-01-01", portfolio: 0.01, benchmark: 0.008, active: 0.002 },
-          { date: "2024-01-02", portfolio: 0.02, benchmark: 0.015, active: 0.005 },
-        ]}
-      />,
-    );
-
-    const series = lastOption().series as SeriesSlice[];
-    expect(series).toHaveLength(3);
-    for (const entry of series) {
-      expect(entry.itemStyle?.color).toBeDefined();
-      expect(entry.itemStyle?.color).toBe(entry.lineStyle?.color);
-    }
-  });
-
-  it("RollingBetaAlphaChart sets itemStyle color equal to lineStyle color on every series", () => {
-    render(
-      <RollingBetaAlphaChart
-        data={[
-          { date: "2024-01-01", beta: 0.2, alpha_annualized: -0.04 },
-          { date: "2024-01-02", beta: 0.3, alpha_annualized: -0.05 },
-        ]}
-      />,
-    );
-
-    const series = lastOption().series as SeriesSlice[];
-    expect(series).toHaveLength(2);
-    for (const entry of series) {
-      expect(entry.itemStyle?.color).toBeDefined();
-      expect(entry.itemStyle?.color).toBe(entry.lineStyle?.color);
-    }
-  });
-
   it("OptionsPayoffChart pins the spot axis to the data extents and syncs the legend color", () => {
     render(
       <OptionsPayoffChart

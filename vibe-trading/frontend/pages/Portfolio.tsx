@@ -6,24 +6,16 @@ import {
   Loader2,
   RefreshCw,
   Search,
-  Settings2,
   ShieldCheck,
   WalletCards,
   WifiOff,
 } from "lucide-react";
-import { PortfolioSourceEditor } from "@/components/portfolio/PortfolioSourceEditor";
 import {
   api,
   type PortfolioAccount,
-  type PortfolioHistoryPoint,
   type PortfolioPosition,
-  type PortfolioSettings,
   type PortfolioSnapshot,
-  type PortfolioSourceCatalogItem,
 } from "@/lib/api";
-import { echarts } from "@/lib/echarts";
-import { getChartTheme } from "@/lib/chart-theme";
-import { useThemeDark } from "@/lib/theme-store";
 import { formatInrCurrency } from "../../shared/format.ts";
 import i18n from "@/i18n";
 
@@ -85,13 +77,8 @@ function dateTime(value: string | null | undefined) {
  */
 export function Portfolio() {
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
-  const [history, setHistory] = useState<PortfolioHistoryPoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [portfolioSettings, setPortfolioSettings] = useState<PortfolioSettings | null>(null);
-  const [sourceCatalog, setSourceCatalog] = useState<PortfolioSourceCatalogItem[]>([]);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [savingSettings, setSavingSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -99,15 +86,8 @@ export function Portfolio() {
     setLoading(true);
     setError(null);
     try {
-      const [current, points, configuration] = await Promise.all([
-        api.getPortfolio(),
-        api.getPortfolioHistory(),
-        api.getPortfolioSettings(),
-      ]);
+      const current = await api.getPortfolio();
       setSnapshot(current.snapshot);
-      setHistory(points.history ?? []);
-      setPortfolioSettings(configuration.settings);
-      setSourceCatalog(configuration.catalog);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Portfolio unavailable");
     } finally {
@@ -120,27 +100,12 @@ export function Portfolio() {
     setRefreshing(true);
     setError(null);
     try {
-      const result = await api.refreshPortfolio();
+      const result = await api.getPortfolio();
       setSnapshot(result.snapshot);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refresh failed");
     } finally {
       setRefreshing(false);
-    }
-  }
-
-  async function savePortfolioSettings(settings: PortfolioSettings) {
-    setSavingSettings(true);
-    setError(null);
-    try {
-      const result = await api.updatePortfolioSettings(settings);
-      setPortfolioSettings(result.settings);
-      setSourceCatalog(result.catalog);
-      setEditorOpen(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save portfolio settings");
-    } finally {
-      setSavingSettings(false);
     }
   }
 
@@ -151,22 +116,6 @@ export function Portfolio() {
       const anchor = document.createElement("a");
       anchor.href = url;
       anchor.download = `portfolio-${new Date().toISOString().slice(0, 10)}.csv`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Export failed");
-    }
-  }
-
-  async function downloadResearchSnapshot() {
-    if (!snapshot) return;
-    try {
-      const result = await api.getPortfolioAnalysisContext(snapshot.snapshot_id);
-      const blob = new Blob([JSON.stringify(result.context, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `portfolio-research-${snapshot.snapshot_id}.json`;
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -200,14 +149,8 @@ export function Portfolio() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => setEditorOpen(true)} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm">
-              <Settings2 className="h-4 w-4" />Manage connections
-            </button>
             <button onClick={() => void download()} disabled={!snapshot} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm disabled:opacity-50">
               <Download className="h-4 w-4" />Export CSV
-            </button>
-            <button onClick={() => void downloadResearchSnapshot()} disabled={!snapshot} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm disabled:opacity-50" title="Export the totals and position count of this exact observation.">
-              <Download className="h-4 w-4" />Export research snapshot
             </button>
             <button onClick={() => void refresh()} disabled={refreshing} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
               {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -232,23 +175,13 @@ export function Portfolio() {
 
         {snapshot ? (
           <>
-            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <Metric
                 label="Total assets (INR)"
                 value={inr(snapshot.totals.inr, 0)}
                 note={`${holdingCount} holdings · ${fnoCount} F&O positions`}
-                warningNote={failedAccounts.length ? `${failedAccounts.map((account) => account.label ?? account.broker).join(", ")} could not be read and are excluded from this total` : undefined}
+                warningNote={failedAccounts.length ? `${failedAccounts.map((account) => account.broker).join(", ")} could not be read and are excluded from this total` : undefined}
                 icon={<WalletCards className="h-4 w-4" />}
-              />
-              <Metric
-                label="Unrealized P&L"
-                value={signedInr(unrealizedPnlTotal(snapshot))}
-                note="As reported by each broker"
-                icon={<AlertTriangle className="h-4 w-4" />}
-                tone={(() => {
-                  const pnl = unrealizedPnlTotal(snapshot);
-                  return pnl == null ? undefined : pnl >= 0 ? "positive" : "danger";
-                })()}
               />
               <Metric
                 label="Brokers"
@@ -275,9 +208,9 @@ export function Portfolio() {
               <div className="flex flex-col gap-4">
                 {snapshot.accounts.map((account) => (
                   <BrokerSection
-                    key={account.source_id ?? account.broker}
+                    key={account.broker}
                     account={account}
-                    positions={(snapshot.positions ?? []).filter((row) => (row.source_id ?? row.broker) === (account.source_id ?? account.broker) && matchesQuery(row))}
+                    positions={(snapshot.positions ?? []).filter((row) => row.broker === account.broker && matchesQuery(row))}
                     totalInr={snapshot.totals.inr}
                     filtering={Boolean(needle)}
                     onRetry={() => void refresh()}
@@ -292,20 +225,11 @@ export function Portfolio() {
               </div>
             </section>
 
-            <HistoryChart history={history} />
           </>
         ) : null}
       </div>
-      <PortfolioSourceEditor open={editorOpen} settings={portfolioSettings} catalog={sourceCatalog} saving={savingSettings} onClose={() => setEditorOpen(false)} onSave={savePortfolioSettings} />
     </div>
   );
-}
-
-/** Sum of the broker-reported INR P&L over priced rows; null when nothing is priced. */
-function unrealizedPnlTotal(snapshot: PortfolioSnapshot): number | null {
-  const priced = (snapshot.positions ?? []).filter((row) => typeof row.unrealized_pnl === "number");
-  if (!priced.length) return null;
-  return priced.reduce((sum, row) => sum + (row.unrealized_pnl ?? 0), 0);
 }
 
 /** Headline figure tile; `warningNote` is the amber caveat under the value. */
@@ -341,8 +265,8 @@ function BrokerSection({ account, positions, totalInr, filtering, onRetry, retry
         <div className="flex items-center gap-3">
           <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: BROKER_COLORS[account.broker.toUpperCase()] ?? "#7c8493" }} />
           <div>
-            <div className="font-semibold">{account.label ?? account.broker.toUpperCase()}</div>
-            <div className="text-xs text-muted-foreground">{account.currency ?? "INR"} · {failed ? "not read" : `${account.position_count ?? 0} rows`}</div>
+            <div className="font-semibold">{account.broker.toUpperCase()}</div>
+            <div className="text-xs text-muted-foreground">{account.currency ?? "INR"} · {failed ? "not read" : `${positions.length} rows`}</div>
           </div>
         </div>
         {failed ? (
@@ -361,7 +285,7 @@ function BrokerSection({ account, positions, totalInr, filtering, onRetry, retry
             <p className="text-sm font-medium text-danger">Portfolio unavailable for this broker</p>
             <p className="mt-1 text-xs text-muted-foreground">
               {account.error ?? "The gateway could not read this broker."}
-              {account.error_code ? <span className="ml-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{account.error_code}</span> : null}
+              
             </p>
           </div>
           <button onClick={onRetry} disabled={retryBusy} className="inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-50">
@@ -408,7 +332,7 @@ function PositionTable({ title, rows, totalInr, emptyText, filtering, signed = f
           <table className="w-full min-w-[820px] text-sm">
             <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
-                <Th>Symbol</Th><Th>Quantity</Th><Th>Avg cost</Th><Th>LTP</Th><Th>Value</Th><Th>Weight</Th><Th>Unrealized P&L</Th><Th>Data</Th>
+                <Th>Symbol</Th><Th>Quantity</Th><Th>Avg cost</Th><Th>LTP</Th><Th>Value</Th><Th>Unrealized P&L</Th><Th>Data</Th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -418,7 +342,7 @@ function PositionTable({ title, rows, totalInr, emptyText, filtering, signed = f
                 // and must render as "-10", not "10". `signed` only decides
                 // whether the LONG/SHORT badge is shown.
                 const negative = row.quantity < 0;
-                const weight = row.priced && totalInr != null && totalInr > 0 ? (row.market_value ?? 0) / totalInr * 100 : null;
+                void totalInr;
                 return (
                   <tr key={`${row.instrument ?? row.symbol}-${row.position_kind}-${index}`} className="hover:bg-muted/20">
                     <Td>
@@ -435,7 +359,6 @@ function PositionTable({ title, rows, totalInr, emptyText, filtering, signed = f
                     <Td>{price(row.cost_price)}</Td>
                     <Td>{row.priced ? price(row.market_price) : "—"}</Td>
                     <Td>{row.priced ? inr(row.market_value) : "—"}</Td>
-                    <Td>{weight == null ? "—" : `${weight.toFixed(1)}%`}</Td>
                     <Td>
                       <span className={`font-mono tabular-nums ${row.unrealized_pnl == null ? "text-muted-foreground" : row.unrealized_pnl >= 0 ? "text-positive" : "text-danger"}`}>
                         {signedInr(row.unrealized_pnl)}{row.pnl_pct != null ? ` · ${pct(row.pnl_pct)}` : ""}
@@ -451,50 +374,6 @@ function PositionTable({ title, rows, totalInr, emptyText, filtering, signed = f
       )}
     </div>
   );
-}
-
-/**
- * The fabricated daily history was removed with the sample portfolio; with the
- * (currently always empty) history array this shows a calm empty state — no
- * fake line, no placeholder series.
- */
-function HistoryChart({ history }: { history: PortfolioHistoryPoint[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const dark = useThemeDark();
-  useEffect(() => {
-    if (!history.length || !ref.current || ref.current.clientWidth === 0) return;
-    const theme = getChartTheme();
-    const chart = echarts.init(ref.current);
-    const rows = history.slice(-180);
-    chart.setOption({
-      backgroundColor: "transparent",
-      grid: { left: 18, right: 18, top: 25, bottom: 28, containLabel: true },
-      tooltip: {
-        trigger: "axis",
-        backgroundColor: theme.tooltipBg,
-        borderColor: theme.tooltipBorder,
-        textStyle: { color: theme.tooltipText },
-        formatter: (items: Array<{ dataIndex: number; value: number | null }>) => {
-          const item = items[0];
-          const row = rows[item.dataIndex];
-          return `${dateTime(row?.created_at)}<br/>${item.value == null ? "—" : formatInrCurrency(Number(item.value), 0)}`;
-        },
-      },
-      xAxis: { type: "category", boundaryGap: false, data: rows.map((row) => new Date(row.created_at).toLocaleString(uiLocale(), { month: "numeric", day: "numeric" })), axisLabel: { color: theme.textColor, hideOverlap: true }, axisLine: { lineStyle: { color: theme.gridColor } } },
-      yAxis: { type: "value", scale: true, axisLabel: { color: theme.textColor, formatter: (v: number) => new Intl.NumberFormat(uiLocale(), { notation: "compact", maximumFractionDigits: 1 }).format(v) }, splitLine: { lineStyle: { color: theme.gridColor, opacity: 0.45 } } },
-      series: [{ type: "line", data: rows.map((row) => (row.total_inr == null ? null : Number(row.total_inr))), smooth: true, symbol: rows.length < 30 ? "circle" : "none", lineStyle: { width: 2, color: "#4f6edb" }, itemStyle: { color: "#4f6edb" }, areaStyle: { color: "rgba(79,110,219,0.10)" } }],
-    });
-    const resize = () => chart.resize();
-    window.addEventListener("resize", resize);
-    return () => { window.removeEventListener("resize", resize); chart.dispose(); };
-  }, [history, dark]);
-  return <section className="rounded-xl border bg-card p-5">
-    <div className="flex items-start justify-between gap-3">
-      <div><h2 className="font-semibold">Asset history</h2><p className="mt-1 text-xs text-muted-foreground">Nothing is recorded yet.</p></div>
-      <span className="rounded-full bg-positive/10 px-2 py-1 text-xs text-positive">{history.length} points</span>
-    </div>
-    {history.length ? <div ref={ref} className="mt-4 h-64 w-full" /> : <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">Portfolio history is not recorded yet.</div>}
-  </section>;
 }
 
 function Th({ children }: { children: ReactNode }) { return <th className="whitespace-nowrap px-4 py-3 font-medium">{children}</th>; }
