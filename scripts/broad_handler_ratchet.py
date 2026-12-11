@@ -48,8 +48,8 @@ def _is_broad(h: ast.ExceptHandler) -> bool:
 
 def count(root: Path) -> dict[str, int]:
     out: dict[str, int] = {}
-    for pkg in sorted(root.glob("*/src/*")):
-        if not pkg.is_dir():
+    for pkg in sorted(root.glob("**/src/*")):
+        if not pkg.is_dir() or ".venv" in pkg.relative_to(root).parts:
             continue
         n = 0
         for f in sorted(pkg.rglob("*.py")):

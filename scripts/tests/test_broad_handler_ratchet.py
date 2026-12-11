@@ -38,6 +38,12 @@ def _tree(tmp: Path) -> Path:
     (tmp / "beta/src/pkg_b/x_pb2.py").write_text("try: pass\nexcept Exception: pass\n")  # generated
     (tmp / "beta/tests").mkdir()
     (tmp / "beta/tests/t.py").write_text("try: pass\nexcept Exception: pass\n")  # not under src
+    (tmp / "services/duckdb-analytics/src/duck_analytics").mkdir(parents=True)
+    (tmp / "services/duckdb-analytics/src/duck_analytics/m.py").write_text(
+        "try: pass\nexcept Exception: pass\n"
+    )  # nested src/** must be counted
+    (tmp / ".venv/lib/src/junk").mkdir(parents=True)
+    (tmp / ".venv/lib/src/junk/m.py").write_text(_A)  # venv must not be swept in by **
     return tmp
 
 
@@ -48,24 +54,24 @@ def _baseline(tmp: Path, data: dict) -> Path:
 
 
 def test_counts_synthetic_tree_exactly(tmp_path: Path) -> None:
-    assert r.count(_tree(tmp_path)) == {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1}
+    assert r.count(_tree(tmp_path)) == {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1, "services/duckdb-analytics/src/duck_analytics": 1}
 
 
 def test_passes_at_baseline(tmp_path: Path) -> None:
     root = _tree(tmp_path)
-    b = _baseline(tmp_path, {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1})
+    b = _baseline(tmp_path, {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1, "services/duckdb-analytics/src/duck_analytics": 1})
     assert r.main(["--root", str(root), "--check", str(b)]) == 0
 
 
 def test_passes_below_baseline(tmp_path: Path) -> None:
     root = _tree(tmp_path)
-    b = _baseline(tmp_path, {"alpha/src/pkg_a": 9, "beta/src/pkg_b": 1})
+    b = _baseline(tmp_path, {"alpha/src/pkg_a": 9, "beta/src/pkg_b": 1, "services/duckdb-analytics/src/duck_analytics": 1})
     assert r.main(["--root", str(root), "--check", str(b)]) == 0
 
 
 def test_fails_on_injected_handler(tmp_path: Path, capsys) -> None:
     root = _tree(tmp_path)
-    b = _baseline(tmp_path, {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1})
+    b = _baseline(tmp_path, {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1, "services/duckdb-analytics/src/duck_analytics": 1})
     (root / "beta/src/pkg_b/new.py").write_text("try: pass\nexcept Exception: pass\n")
     assert r.main(["--root", str(root), "--check", str(b)]) == 1
     assert "beta/src/pkg_b" in capsys.readouterr().err
@@ -87,4 +93,4 @@ def test_output_is_deterministic(tmp_path: Path, capsys) -> None:
     first = capsys.readouterr().out
     r.main(["--root", str(root)])
     assert capsys.readouterr().out == first
-    assert json.loads(first) == {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1}
+    assert json.loads(first) == {"alpha/src/pkg_a": 5, "beta/src/pkg_b": 1, "services/duckdb-analytics/src/duck_analytics": 1}
