@@ -106,7 +106,7 @@ def _load_daily_bars_batch(
         """
         cur = con.execute(sql, [files])
         by_lake: dict[str, list[dict[str, Any]]] = {s: [] for s in valid_lake_syms}
-        for sym, time_str, o, h, l, c, v in cur.fetchall():
+        for sym, time_str, o, h, low, c, v in cur.fetchall():
             if o is None or c is None:
                 continue
             by_lake.setdefault(str(sym), []).append(
@@ -114,7 +114,7 @@ def _load_daily_bars_batch(
                     "time": str(time_str),
                     "open": float(o),
                     "high": float(h),
-                    "low": float(l),
+                    "low": float(low),
                     "close": float(c),
                     "volume": float(v or 0),
                 }
@@ -484,8 +484,7 @@ def simulate_portfolio(
     Signals form at close i and execute at bar i+1's open. Buys spend an
     equal cash slice with integer shares, fees hit cash immediately, and
     anything open at the end force-closes at the final close so win rate
-    is realized. Alignment takes the trailing ``min_len`` bars of the
-    primary series dates.
+    is realized. Alignment is an inner join on the dates every symbol has.
     """
     sma_fast: dict[str, dict[str, float]] = {}
     sma_slow: dict[str, dict[str, float]] = {}
@@ -497,13 +496,16 @@ def simulate_portfolio(
         sma_fast[sym] = {bars[i]["time"]: v for i, v in enumerate(fast_vals) if v is not None}
         sma_slow[sym] = {bars[i]["time"]: v for i, v in enumerate(slow_vals) if v is not None}
 
-    primary_bars = price_series.get(codes[0]) if codes else []
-    primary_bars = primary_bars or []
-    min_len = min((len(price_series.get(c, [])) for c in codes), default=0)
-    aligned_dates = [b["time"] for b in primary_bars[-min_len:]] if min_len > 0 else []
+    # Inner join on dates: each symbol's bar for a shared date, never by position.
+    index = {c: {b["time"]: i for i, b in enumerate(price_series.get(c) or [])} for c in codes}
+    primary_bars = (price_series.get(codes[0]) or []) if codes else []
+    aligned_dates = [
+        b["time"] for b in primary_bars if all(b["time"] in index[c] for c in codes)
+    ]
+    min_len = len(aligned_dates)
 
     def offset(sym: str, i: int) -> int:
-        return len(price_series.get(sym) or []) - min_len + i
+        return index[sym][aligned_dates[i]]
 
     cash = float(initial_capital)
     peak = float(initial_capital)

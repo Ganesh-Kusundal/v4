@@ -332,7 +332,9 @@ async def cancel_order(
     # Idempotency-Key is mandatory for mutations; the cancel's own key is
     # reserved/replayed by the engine (N2), not just validated here.
     correlation_id = _require_idempotency_key(idempotency_key)
-    _require_trading_mode(session, _request_replay_guard(request))
+    # Cancel only reduces risk, so an active replay run does not block it;
+    # a replay *session* still does.
+    _require_trading_mode(session)
     if session is None:
         raise HTTPException(status_code=400, detail=NO_SESSION_BOUND)
     try:

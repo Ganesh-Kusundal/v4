@@ -16,7 +16,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -397,15 +397,28 @@ def _make_query_service():
     return cat, QueryService(cat, cfg)
 
 
+def _lake_universe_symbols() -> list[str]:
+    """Every ``symbol=*`` partition on disk, sorted.
+
+    One definition serves both the denominator the coverage floor divides by and
+    the member set the ``coverage`` statement enumerates, so the two cannot drift
+    into describing different universes. It is a directory listing, not a dated
+    membership source — which is exactly why the coverage policy shipped beside
+    it says ``exploratory_named_subset``.
+    """
+    ohlcv_dir = _ohlcv_base_path()
+    return sorted(
+        p.name.split("=", 1)[1]
+        for p in ohlcv_dir.glob("symbol=*")
+        if p.is_dir() and "=" in p.name
+    )
+
+
 def _recent_parquet_files(
     months_back: int = 3, symbols: list[str] | None = None
 ) -> tuple[list[str], int]:
     ohlcv_dir = _ohlcv_base_path()
-    existing_symbols = [
-        p.name.split("=", 1)[1]
-        for p in ohlcv_dir.glob("symbol=*")
-        if p.is_dir() and "=" in p.name
-    ]
+    existing_symbols = _lake_universe_symbols()
     now = datetime.now()
     ym_pairs: list[tuple[int, int]] = []
     cur_y, cur_m = now.year, now.month
@@ -534,6 +547,19 @@ def _parse_hhmm(raw: Any, default: str) -> str:
     return f"{hh:02d}:{mm:02d}"
 
 
+_RANK_COLUMNS = {"rel_vol": "rel_vol", "pre_ret": "pre_ret_pct", "gap_pct": "gap_pct"}
+
+
+def _invalid_rank_by(rank_by: str) -> dict[str, Any] | None:
+    if rank_by in _RANK_COLUMNS:
+        return None
+    return {
+        "ok": False,
+        "error": "invalid_rank_by",
+        "detail": f"rank_by {rank_by!r} must be one of {sorted(_RANK_COLUMNS)}.",
+    }
+
+
 def _build_intraday_screener_ctes(
     *,
     scan_time: str,
@@ -577,16 +603,12 @@ def _build_intraday_screener_ctes(
         else:
             filters.append("prev_sma IS NOT NULL AND scan_px > prev_sma")
 
-    rank_col = {
-        "rel_vol": "rel_vol",
-        "pre_ret": "pre_ret_pct",
-        "gap_pct": "gap_pct",
-    }.get(rank_by, "rel_vol")
+    rank_col = _RANK_COLUMNS[rank_by]
     if rank_col in ("pre_ret_pct", "gap_pct") and direction == "short":
-        order_expr = f"{rank_col} ASC, rel_vol DESC"
+        order_expr = f"{rank_col} ASC, rel_vol DESC, symbol ASC"
     else:
         ret_dir = "ASC" if direction == "short" else "DESC"
-        order_expr = f"{rank_col} DESC, pre_ret_pct {ret_dir}"
+        order_expr = f"{rank_col} DESC, pre_ret_pct {ret_dir}, symbol ASC"
 
     return f"""
         WITH raw_bars AS (
@@ -927,6 +949,105 @@ def _run_intraday_screener(
         con.close()
 
 
+#: What the intraday day floor is under C02 (blueprint:295). A day is admitted by
+#: ``max(25, universe_count // 4)``, so the screened list is a separately named
+#: unqualified subset rather than the counted universe. Removing the floor and
+#: deriving ``as_of_date`` from a dated membership source is the deferred half of
+#: this finding; until then the label ships with the numbers.
+_LAKE_COVERAGE_POLICY = "exploratory_named_subset"
+
+
+def _lake_day_coverage(
+    con: Any,
+    files: list[str],
+    members: list[str],
+    selected_date: str | None,
+    scan_time: str,
+    date_source: str,
+) -> dict[str, Any]:
+    """Say what ``selected_date`` actually holds over the counted partitions.
+
+    The presence test mirrors the gate's own aggregation (``raw_bars`` at
+    ``:604`` plus ``scan_agg`` at ``:639``): a member holds the day when it has a
+    recorded bar at or after 09:15 IST and at or before the scan minute. Nothing
+    is imputed — a member with no bar that day is named in ``without_data``.
+
+    ``CoverageReport`` (``research.py:628-666``) carries the counts so the same
+    T06 contract guards them: one disposition per member, ``evaluated_members``
+    never above ``expected_members``, ``UNQUALIFIED`` for a subset. Its interval
+    and exclusion fields stay empty because this route measures a day's presence,
+    not session intervals, and knows no documented suspension.
+    ``calendar_version`` names the holiday set this same response's
+    ``expected_last_closed_date`` is computed against (``_gap_metadata``); the
+    count itself consults no calendar.
+    """
+    from tradex_domain.market_calendar import IST, MARKET_OPEN_STR
+    from tradex_domain.research import CoverageReport, QualificationLevel
+
+    day: date | None = None
+    if selected_date:
+        try:
+            day = date.fromisoformat(selected_date)
+        except ValueError:
+            day = None  # a date string the contract cannot speak about
+
+    holding: set[str] = set()
+    if day is not None:
+        cur = con.execute(
+            """
+            SELECT DISTINCT symbol
+            FROM read_parquet(?, hive_partitioning=true)
+            WHERE timestamp::DATE = CAST(? AS DATE)
+              AND timestamp::TIME >= CAST(? AS TIME)
+              AND timestamp::TIME <= CAST(? AS TIME)
+            """,
+            [files, day.isoformat(), MARKET_OPEN_STR, f"{scan_time}:00"],
+        )
+        holding = {str(r[0]) for r in cur.fetchall()} & set(members)
+
+    without_data = [s for s in members if s not in holding]
+    if day is None:
+        # No dateable day: disclose the empty holding rather than invent a window
+        # for ``CoverageReport`` to certify.
+        return {
+            "instruments": len(members),
+            "with_data": 0,
+            "without_data": without_data,
+            "selected_date": selected_date,
+            "date_source": date_source,
+            "policy": _LAKE_COVERAGE_POLICY,
+        }
+
+    report = CoverageReport(
+        universe_snapshot_id=f"lake:ohlcv:{len(members)}",
+        required_window=(
+            datetime.strptime(
+                f"{day.isoformat()} {MARKET_OPEN_STR}", "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=IST),
+            datetime.strptime(
+                f"{day.isoformat()} {scan_time}:00", "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=IST),
+        ),
+        calendar_version="nse_holidays_2026",
+        expected_members=len(members),
+        evaluated_members=len(members) - len(without_data),
+        per_member_status={
+            s: "with_data" if s in holding else "without_data" for s in members
+        },
+        missing_intervals=(),
+        excluded_members_with_reason={},
+        qualification=QualificationLevel.UNQUALIFIED,
+    )
+    return {
+        "instruments": report.expected_members,
+        "with_data": report.evaluated_members,
+        "without_data": without_data,
+        "selected_date": day.isoformat(),
+        "date_source": date_source,
+        "policy": _LAKE_COVERAGE_POLICY,
+    }
+
+
 def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     scan_time = _parse_hhmm(args.get("scan_time"), "09:45")
     vol_lookback = max(3, min(60, int(args.get("vol_lookback_days", 14) or 14)))
@@ -939,6 +1060,8 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         "short" if str(args.get("direction", "long")).lower() == "short" else "long"
     )
     rank_by = str(args.get("rank_by", "rel_vol")).lower()
+    if (bad := _invalid_rank_by(rank_by)) is not None:
+        return bad
     max_picks = max(1, min(50, int(args.get("max_picks", 15) or 15)))
     min_price = max(1.0, float(args.get("min_price", 50) or 50))
     max_price = (
@@ -952,6 +1075,9 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     recent_files, universe_count = _recent_parquet_files(
         months_back=months_needed
     )
+    # The same listing ``universe_count`` was counted from, kept as names so the
+    # coverage statement can enumerate who is missing, not only how many.
+    universe_members = _lake_universe_symbols()
     expected_date_str, _ = _gap_metadata(None)
     if not recent_files:
         return {
@@ -1071,16 +1197,36 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
                 data_max_date = str(row0[0])
 
         _, has_gap = _gap_metadata(full_cov_date or data_max_date)
+        # ``as_of_date`` semantics are unchanged; ``coverage`` only states what
+        # that same date holds. Which of the three sources named it is disclosed
+        # so the desk can tell a requested day from one the floor admitted.
+        reported_as_of_date = as_of_date or full_cov_date or data_max_date
+        date_source = (
+            "requested"
+            if as_of_date
+            else "gate_selected"
+            if full_cov_date
+            else "lake_latest"
+        )
+        coverage = _lake_day_coverage(
+            con,
+            recent_files,
+            universe_members,
+            reported_as_of_date,
+            scan_time,
+            date_source,
+        )
         return {
             "ok": True,
             "source": "datalake",
-            "as_of_date": as_of_date or full_cov_date or data_max_date,
+            "as_of_date": reported_as_of_date,
             "scan_time": scan_time,
             "direction": direction,
             "universe_count": universe_count,
             "data_max_date": data_max_date,
             "expected_last_closed_date": expected_date_str,
             "has_gap": has_gap,
+            "coverage": coverage,
             "rows": rows,
         }
     finally:
@@ -1092,13 +1238,15 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     entry_time = _parse_hhmm(args.get("entry_time"), "09:50")
     exit_time = _parse_hhmm(args.get("exit_time"), "15:15")
 
-    if entry_time < scan_time:
+    # Strict: the scan reads bars through scan_time inclusive, so an entry on that
+    # bar would trade a price the scan had already seen.
+    if entry_time <= scan_time:
         return {
             "ok": False,
             "error": "look_ahead_bias",
             "detail": (
-                f"entry_time ({entry_time}) must be >= scan_time ({scan_time}) "
-                "to avoid look-ahead bias."
+                f"entry_time ({entry_time}) must be > scan_time ({scan_time}): the scan "
+                "reads bars through scan_time, so entry on that bar is look-ahead."
             ),
         }
     if exit_time <= entry_time:
@@ -1121,6 +1269,8 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         "short" if str(args.get("direction", "long")).lower() == "short" else "long"
     )
     rank_by = str(args.get("rank_by", "rel_vol")).lower()
+    if (bad := _invalid_rank_by(rank_by)) is not None:
+        return bad
     top_k = max(1, min(20, int(args.get("top_k_per_day", 5) or 5)))
     min_price = max(1.0, float(args.get("min_price", 50) or 50))
     max_price = (

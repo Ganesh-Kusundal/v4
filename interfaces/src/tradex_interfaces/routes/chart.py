@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 from tradex_domain.timezones import IST_ZONE
 from tradex_execution.projection import execution_projection
@@ -287,6 +288,41 @@ def _ist_to_utc_seconds(ts: datetime) -> int:
     if ts.tzinfo is None:
         return int(ts.replace(tzinfo=IST_ZONE).timestamp())
     return int(ts.astimezone(IST_ZONE).timestamp())
+
+
+def _scanner_decision_instant(raw: str | None) -> datetime:
+    """The instant a scanner run is decided at, as a naive IST wall clock.
+
+    The scan's clock is stated by the caller, not invented here: a naive
+    value is read as IST wall clock (the platform's own timestamp
+    convention, the one the datalake stores) and an aware value is
+    converted to IST, so ``2026-09-30T15:30:00+05:30`` and
+    ``2026-09-30T15:30:00`` are the same decision.
+
+    A missing or malformed value is refused rather than guessed.  A scan
+    with no clock cannot say what its answer is "as of", and a wall-clock
+    default would put the answer at an instant nobody asked about.
+    """
+    if raw is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "as_of is required: post the ISO 8601 instant the scan is "
+                "decided at, e.g. '2026-09-30T15:30:00' (IST) or "
+                "'2026-09-30T15:30:00+05:30'"
+            ),
+        )
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "as_of must be an ISO 8601 instant, e.g. "
+                f"'2026-09-30T15:30:00' or '2026-09-30T15:30:00+05:30'; got {raw!r}"
+            ),
+        ) from None
+    return to_ist_naive(parsed)
 
 
 @lru_cache(maxsize=4)
@@ -1046,13 +1082,16 @@ def create_chart_router(
             # message the operator would see in the engine's log.
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        # Equity curve points ride bar timestamps where available; the curve
-        # is per-event, so down-map by index onto the candle list.
-        curve_times = [c.timestamp for c in candles]
-        equity_points = []
-        for i, value in enumerate(result.equity_curve):
-            ts = curve_times[min(i, len(curve_times) - 1)]
-            equity_points.append({"time": _ist_to_utc_seconds(ts), "value": float(value)})
+        # The engine's curve is the initial-capital seed followed by one
+        # mark per candle; drop the seed so point i rides candle i's time.
+        # Any other length is not that shape, so tail-align rather than guess.
+        curve = result.equity_curve
+        if len(curve) == len(candles) + 1:
+            curve = curve[1:]
+        equity_points = [
+            {"time": _ist_to_utc_seconds(c.timestamp), "value": float(v)}
+            for c, v in zip(candles[len(candles) - len(curve):], curve, strict=False)
+        ]
         # Markers come from recorded FILLS (real prices/timestamps from the
         # execution pipeline), not strategy signals — an unfilled or rejected
         # signal has no price to draw. Rejections ride the same list flagged
@@ -1109,16 +1148,43 @@ def create_chart_router(
     async def run_scanner(body: ScannerRunRequest) -> Any:
         """Run one discovered scanner across its universe via ScannerEngine.
 
-        Body: {id, window_days?}. The engine is the same one the strategy
+        Body: {id, window_days?, as_of?}. The engine is the same one the strategy
         runtime uses; the market provider reads the datalake, so scanning is
         offline and deterministic (no broker calls). The scan is CPU/IO bound
         over every universe partition, so it runs in a worker thread — the
         event loop must stay free for bar streaming while it grinds.
+
+        ``as_of`` is the decision instant: the clock the scan is made at,
+        and the end of the provider read window.  It is required — a scan
+        with no clock has no "as of", and the old behaviour (a wall-clock
+        window that the engine never even received, so every scan read
+        nothing and reported a successful empty result) is the defect this
+        replaces.
+
+        Three answers, and the status says which one it is:
+
+        * 200 with ``results`` and a ``coverage`` object — the scan ran.
+          Coverage states how many instruments were readable, how many held
+          no bar, and how many of those held none because a read raised.  An
+          empty ``results`` here is the honest "nothing matched", and it is
+          only believed because the coverage beside it says the universe was
+          actually read.
+        * 422 — the named window is one the datalake has nothing in.  The
+          caller chose an instant the record cannot answer.
+        * 502 — the route's own input failed: a provider read raised, or the
+          scanner's universe was empty, so nothing could be read at all.  Not
+          the caller's request being wrong, and not this endpoint being
+          unavailable; the rationale is at the ``except`` below.
         """
         import asyncio
 
         from tradex_market_data.market_provider import BulkPrefetchMarketProvider
-        from tradex_strategy.core.scanner import ScannerEngine
+        from tradex_strategy.core.scanner import (
+            ScannerDataUnavailableError,
+            ScannerEngine,
+            ScannerProviderUnavailableError,
+            ScannerUniverseUnavailableError,
+        )
         from tradex_strategy.extensions import scanners as scanners_pkg
 
         scanner_id = body.id
@@ -1140,22 +1206,69 @@ def create_chart_router(
         window_days = body.window_days
         if not 5 <= window_days <= 120:
             raise HTTPException(status_code=422, detail="window_days must be 5..120")
+        # The decision instant, normalized to naive IST wall clock.  This is
+        # the one clock the whole scan runs on: the provider window ends
+        # here and the engine's anchor is this value, so the data read and
+        # the data decided on are the same data.
+        decision = _scanner_decision_instant(body.as_of)
         # One multi-symbol read covers every universe partition in a single
         # pass; per-instrument history() then slices memory instead of
         # re-walking Hive partitions 500 times (~100 s -> seconds).
-        now = datetime.now(UTC)
         symbols = list({getattr(i, "symbol") for i in definition.universe})
         market = await asyncio.to_thread(
             BulkPrefetchMarketProvider,
             symbols,
-            now - timedelta(days=window_days),
-            now,
+            decision - timedelta(days=window_days),
+            decision,
         )
-        engine = ScannerEngine(market, window_days=window_days)
-        results = await asyncio.to_thread(engine.run, definition)
+        engine = ScannerEngine(
+            market,
+            window_days=window_days,
+            as_of=decision,
+            require_decision_clock=True,
+        )
+        try:
+            results = await asyncio.to_thread(engine.run, definition)
+        except (
+            ScannerProviderUnavailableError,
+            ScannerUniverseUnavailableError,
+        ) as exc:
+            # 502 Bad Gateway, deliberately not 422 and not 503.
+            #
+            # Not 422: the client's request was processable.  It named a
+            # registered scanner and a well-formed instant, and the thing that
+            # was missing was on this side of the wire — a history read that
+            # raised, or a universe that came back empty.  422 is the honest
+            # answer only for the window itself being unanswerable (the
+            # ``ScannerDataUnavailableError`` arm below), where the instant the
+            # caller chose is outside everything recorded.
+            #
+            # Not 503: this application reserves that status for
+            # ``no_session`` / ``live_orders_disabled`` in its error envelope
+            # (see ``fastapi_app._STATUS_CODE_MAP``), and this route runs
+            # offline over the datalake with no session at all.  Saying
+            # "service unavailable" here would claim an outage of the endpoint
+            # rather than the failure of one dependency read, and existing
+            # clients key off the ``no_session`` code.
+            #
+            # 502 says what happened: the upstream this route reads from --
+            # the market provider, or the universe source — did not give an
+            # answer.  Retryable, and nothing about the caller's request needs
+            # to change for the retry to be worth making.
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except ScannerDataUnavailableError as exc:
+            # The window was named and the datalake has nothing in it:
+            # an explicit error, not "nothing matched".
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {
             "scanner": scanner_id,
             "window_days": window_days,
+            # What the scan could actually read.  ``results`` alone cannot say
+            # "these 12 names matched" from "12 of 500 names were readable and
+            # those 12 matched": one live symbol hides every dead one in a
+            # total bar count, so the per-instrument outcome travels with the
+            # answer.  Counts are exact; the symbol lists are previews.
+            "coverage": engine.scan_coverage,
             "results": [
                 {
                     "symbol": r.instrument.symbol,

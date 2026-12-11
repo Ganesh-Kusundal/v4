@@ -590,23 +590,34 @@ async def ws_stream(
             return instruments
 
         async def _subscribe(instruments: list[Any], depth: str) -> None:
-            """Subscribe a connection; roll back on cap errors."""
+            """Subscribe a connection; roll back on any subscribe failure."""
             for inst in instruments:
                 iid = inst.instrument_id
                 wanted[iid] = inst
                 depth_mode[iid] = depth
             try:
                 if registry is not None:
-                    registry.subscribe(instruments, depth=depth)
-            except (ValueError, CapabilityNotSupportedError) as exc:
-                # Cap exceeded, or depth requested on an exchange with no
-                # depth feed (NSE only): roll back the connection's local
-                # state and surface a loud error instead of silently
-                # dropping keys or killing the socket.
+                    # The broker call can open a WebSocket and, on Upstox, mint a
+                    # token over REST. Both block: run the subscribe off the
+                    # event loop, or one cold subscription freezes every other
+                    # client and every HTTP request on this worker.
+                    await asyncio.to_thread(
+                        registry.subscribe, instruments, depth=depth
+                    )
+            except Exception as exc:  # noqa: BLE001 — must not kill the socket
+                # Cap exceeded, depth requested on an exchange with no depth
+                # feed (NSE only), or a broker/socket failure: roll back the
+                # connection's local state and surface a loud error instead of
+                # silently dropping keys or tearing down the connection.
                 for inst in instruments:
                     wanted.pop(inst.instrument_id, None)
                     depth_mode.pop(inst.instrument_id, None)
-                _ack({"type": "error", "message": str(exc)})
+                if isinstance(exc, (ValueError, CapabilityNotSupportedError)):
+                    message = str(exc)
+                else:
+                    log.warning("stream subscribe failed", exc_info=True)
+                    message = f"subscribe failed: {exc}"
+                _ack({"type": "error", "message": message})
                 return
             feed_info: dict[str, Any] = {}
             if registry is not None and registry.feed is not None:
@@ -668,7 +679,7 @@ async def ws_stream(
                     wanted.pop(inst.instrument_id, None)
                     depth_mode.pop(inst.instrument_id, None)
                 if registry is not None:
-                    registry.unsubscribe(instruments)
+                    await asyncio.to_thread(registry.unsubscribe, instruments)
                 _ack({
                     "type": "unsubscribed",
                     "instruments": [str(i.instrument_id) for i in instruments],

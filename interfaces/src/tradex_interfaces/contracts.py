@@ -131,6 +131,14 @@ class BacktestRequest(_Strict):
 class ScannerRunRequest(_Strict):
     id: str
     window_days: int = 30
+    #: The instant the scan is made at — the decision clock (T07).  An
+    #: ISO 8601 string, aware (``2026-09-30T15:30:00+05:30``) or naive
+    #: (``2026-09-30T15:30:00``, read as IST wall clock, the platform's
+    #: own timestamp convention).  It is optional here so a malformed
+    #: value is a route-level 422 with a readable message rather than a
+    #: pydantic type error, and required in practice: a scan with no
+    #: clock has no "as of" to report.
+    as_of: str | None = None
 
 
 class BacktestResponse(VersionedResponse):
@@ -311,6 +319,13 @@ class ScannerRunResponse(VersionedResponse):
 
     scanner: str
     window_days: int
+    #: Per-instrument read outcome of the scan that produced ``results``:
+    #: ``instruments``/``with_data``/``without_data``/``reads_failed`` counts
+    #: plus ``symbols_without_data``/``symbols_read_failed`` previews.  It is
+    #: what separates "nothing matched" (an answer about the market) from
+    #: "most of the universe could not be read" (an answer about this
+    #: process's dependency); see ``ScannerEngine.scan_coverage``.
+    coverage: dict[str, Any] = Field(default_factory=dict)
     results: list[dict[str, Any]]
 
 
