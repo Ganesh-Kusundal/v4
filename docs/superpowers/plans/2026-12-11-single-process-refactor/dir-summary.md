@@ -22,8 +22,8 @@
 | `analytics/tests` | 11 | W2B W3E W4C | modify |
 | `analytics/tests/data` | 1 | W2B W3E W4C | modify |
 | `application` | 1 | W3A W4B | modify |
-| `application/src/tradex_application` | 3 | W3A W4B | modify |
-| `application/tests` | 2 | W3A W4B | modify |
+| `application/src/tradex_application` | 4 | W3A W4B | modify |
+| `application/tests` | 3 | W3A W4B | modify |
 | `benchmarks` | 4 | - | untouched |
 | `brokers` | 1 | W1D W5B | modify |
 | `brokers/src/tradex_brokers` | 67 | W1D W5B | modify |
@@ -90,15 +90,15 @@
 | `interfaces/src/tradex_interfaces` | 1 | INT W3D W4F | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W1B | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W1E W3B W4A | modify |
-| `interfaces/src/tradex_interfaces` | 3 | W1E W3D W4A | modify |
-| `interfaces/src/tradex_interfaces` | 20 | W1E W4A | modify |
+| `interfaces/src/tradex_interfaces` | 2 | W1E W3D W4A | modify |
+| `interfaces/src/tradex_interfaces` | 24 | W1E W4A | modify |
 | `interfaces/src/tradex_interfaces` | 3 | W1E W4D | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W3D | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W3D W4A | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W3D W4F | modify |
-| `interfaces/src/tradex_interfaces` | 12 | W4D | modify |
-| `interfaces/tests` | 15 | W1E W4A | modify |
-| `interfaces/tests/agent` | 8 | W1E W4A | modify |
+| `interfaces/src/tradex_interfaces` | 13 | W4D | modify |
+| `interfaces/tests` | 18 | W1E W4A | modify |
+| `interfaces/tests/agent` | 12 | W1E W4A | modify |
 | `interfaces/tests/agent_evals` | 2 | W1E W4A | modify |
 | `market_data` | 1 | W1B W3B W3F | modify |
 | `market_data/src/tradex_market_data` | 50 | W1B W3B W3F | modify |
@@ -115,22 +115,23 @@
 | `reactive/tests` | 4 | W5B | modify |
 | `replay` | 1 | W3A W3F | modify |
 | `replay/src/tradex_replay` | 1 | W3A | delete |
-| `replay/src/tradex_replay` | 7 | W3A W3F | modify |
+| `replay/src/tradex_replay` | 8 | W3A W3F | modify |
 | `replay/tests` | 1 | W3A | delete |
-| `replay/tests` | 12 | W3A W3F | modify |
+| `replay/tests` | 15 | W3A W3F | modify |
 | `runtime` | 1 | W3A W5B | modify |
 | `runtime/src/tradex_runtime` | 1 | W1A W3B W3A W3C | modify |
 | `runtime/src/tradex_runtime` | 3 | W3A | delete |
 | `runtime/src/tradex_runtime` | 1 | W3A W3C | modify |
 | `runtime/src/tradex_runtime` | 1 | W3A W3G | move |
-| `runtime/src/tradex_runtime` | 12 | W3A W5B | modify |
+| `runtime/src/tradex_runtime` | 13 | W3A W5B | modify |
 | `runtime/src/tradex_runtime` | 1 | W3B | delete |
 | `runtime/src/tradex_runtime` | 6 | W3B | move |
 | `runtime/src/tradex_runtime` | 3 | W3C | modify |
-| `runtime/tests` | 10 | W3A W5B | modify |
-| `scripts` | 12 | - | untouched |
+| `runtime/tests` | 11 | W3A W5B | modify |
+| `scripts` | 14 | - | untouched |
 | `scripts` | 3 | INT | modify |
 | `scripts` | 2 | W5B | modify |
+| `scripts/tests` | 1 | - | untouched |
 | `services/duckdb-analytics` | 2 | W4D | modify |
 | `services/duckdb-analytics/src` | 13 | W4D | modify |
 | `services/duckdb-analytics/tests` | 8 | W4D | modify |
@@ -156,11 +157,11 @@
 | `trading/tests/execution` | 112 | W1A W2D | modify |
 | `trading/tests/fixtures` | 3 | INT | modify |
 | `trading/tests/integration` | 4 | INT | modify |
-| `trading/tests/interface` | 85 | W1E W4A W4F | modify |
+| `trading/tests/interface` | 84 | W1E W4A W4F | modify |
 | `trading/tests/parity` | 27 | W3A | modify |
 | `trading/tests/reactive` | 8 | W5B | modify |
 | `trading/tests/replay` | 18 | W3A | modify |
-| `trading/tests/runtime` | 77 | W3B W3A W3C | modify |
+| `trading/tests/runtime` | 82 | W3B W3A W3C | modify |
 | `trading/tests/scripts` | 5 | W1B | modify |
 | `trading/tests/sdk` | 8 | W3A | modify |
 | `trading/tests/strategy` | 35 | W2C | modify |
@@ -174,15 +175,14 @@
 | `vibe-trading/backend/utils` | 1 | W1C W4F | delete |
 | `vibe-trading/frontend` | 6 | W4E | modify |
 | `vibe-trading/frontend/__tests__` | 1 | W4E | modify |
-| `vibe-trading/frontend/components` | 1 | W4E | delete |
-| `vibe-trading/frontend/components` | 127 | W4E | modify |
+| `vibe-trading/frontend/components` | 102 | W4E | modify |
 | `vibe-trading/frontend/hooks` | 11 | W4E | modify |
 | `vibe-trading/frontend/i18n` | 14 | W4E | modify |
 | `vibe-trading/frontend/lib` | 1 | W1C W4E | modify |
 | `vibe-trading/frontend/lib` | 2 | W4E | delete |
-| `vibe-trading/frontend/lib` | 61 | W4E | modify |
+| `vibe-trading/frontend/lib` | 57 | W4E | modify |
 | `vibe-trading/frontend/pages` | 1 | W1C W4E | modify |
-| `vibe-trading/frontend/pages` | 40 | W4E | modify |
+| `vibe-trading/frontend/pages` | 32 | W4E | modify |
 | `vibe-trading/frontend/stores` | 6 | W4E | modify |
 | `vibe-trading/frontend/tests` | 2 | W4E | modify |
 | `vibe-trading/frontend/types` | 1 | W4E | modify |
