@@ -22,50 +22,36 @@ from tradex_analytics.validation_report import round_trips_from_fills
 from tradex_domain import Candle, Clock, Fill, Quote, Signal
 from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
 from tradex_domain.correlation_id import mint_correlation_id
-from tradex_domain.enums import OrderSide, OrderStatus, OrderType, Timeframe
+from tradex_domain.enums import OrderStatus, Timeframe
 from tradex_domain.events import (
     ErrorOccurred,
     OrderFilled,
     OrderPlaced,
     OrderRejected,
 )
-from tradex_domain.execution import OrderRequest
-from tradex_domain.protective import stop_hit, target_hit
 from tradex_domain.utils import q2
-from tradex_domain.value_objects import CorrelationId, Money, OrderId, Price, Quantity
+from tradex_domain.value_objects import CorrelationId, Money, OrderId, Price
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fees import FeeCalculator
-from tradex_execution.fill_sources import FillSource, SimulatedFillSource
+from tradex_execution.fill_sources import (
+    DEFAULT_STOP_GAP_BPS,
+    EXECUTION_POLICIES,
+    FillSource,
+    ProtectiveExitModel,
+    SimulatedFillSource,
+)
 from tradex_execution.mark_to_market import MarkToMarketService
 from tradex_execution.position_accountant import PositionAccountant
 from tradex_execution.slippage import SlippageModel
 from tradex_execution.trading_cache import TradingCache
 from tradex_market_data.corporate_actions import CorporateActionStore
 from tradex_reactive.bus import ReactiveBus
-from tradex_strategy.core.brackets import is_valid_bracket, protective_request
+from tradex_strategy.core.brackets import protective_request
 from tradex_strategy.core.engine import ReactiveStrategyEngine
 from tradex_strategy.core.protocols import Strategy
 from tradex_strategy.core.sizing import DEFAULT_MAX_ORDER_VALUE, PositionSizer
 
 log = logging.getLogger(__name__)
-
-#: Adverse fill beyond a triggered stop, in basis points (AC-19). **This is a
-#: stated assumption, not a measurement.** 25 bps (0.25%) is the conservative
-#: end of what an intraday stop-market on a liquid NSE equity actually slips
-#: when a sharp move triggers it — several ticks, more on a thin name. It is
-#: deliberately not zero: a stop honoured at exactly its own price is an
-#: optimism no venue grants, and a strategy whose edge survives only because its
-#: stop is always filled precisely has been measured on a fiction.
-#:
-#: It is a *floor* on realism, not a replacement for the bar — see
-#: :func:`_stop_gap_price`, which bounds the gap by the bar's own adverse
-#: extreme so a modelled gap can never invent a loss the market did not print,
-#: and (just as important) can never beat a fill the market *did* print.
-DEFAULT_STOP_GAP_BPS: Final = Decimal("25")
-
-#: A fill price must stay positive: a zero- or negative-priced fill silently
-#: corrupts every downstream P&L number and is refused by the fill model.
-_MIN_FILL_PRICE: Final = Decimal("0.01")
 
 #: Fraction of the run's opening capital one trade may risk, used **only** when
 #: the caller wires no sizer of its own (AC-5). **A stated default, not a spec
@@ -75,114 +61,6 @@ _MIN_FILL_PRICE: Final = Decimal("0.01")
 #: lot size); everywhere else the sizer takes the configured notional and says
 #: so in the log. Pass ``sizer=`` for anything load bearing.
 DEFAULT_BACKTEST_RISK_FRACTION: Final = Decimal("0.01")
-
-
-@dataclass(slots=True)
-class _OpenBracket:
-    """Engine-managed protective exit for one open entry fill.
-
-    ``stop``/``target`` are the *current* protective levels (a trailing stop
-    mutates ``stop`` as the market moves). ``trailing_jump`` is the trail
-    distance when the strategy declared one; ``high_water``/``low_water`` track
-    the favourable extreme reached since entry so the stop can ratchet.
-    """
-
-    instrument: Any
-    side: OrderSide
-    quantity: Quantity
-    stop: float
-    target: float | None
-    trailing_jump: float | None = None
-    high_water: float = 0.0
-    low_water: float = 0.0
-
-
-def _stop_gap_price(
-    kind: str,
-    entry_side: OrderSide,
-    level: float,
-    bar_low: float,
-    bar_high: float,
-    gap_bps: Decimal = DEFAULT_STOP_GAP_BPS,
-) -> float:
-    """Price a triggered protective leg actually fills at (AC-19).
-
-    *gap_bps* is in the same unit as :data:`DEFAULT_STOP_GAP_BPS` — basis
-    points — so the public knob and the arithmetic cannot drift apart.
-
-    **The stop is a stop-*market***: the instant a print is through the level the
-    order is live, and the fill is the next price actually available — which is
-    worse than the level whenever the bar moved through it. The old model
-    returned the level itself, so a long stopped at 1,000.00 filled at 1,000.00
-    on a bar that printed 980.00: a loss the market would not have allowed, and
-    invisible because the number has the same shape as the right one.
-
-    Two terms, and the **worse** one wins:
-
-    * the bar's own adverse extreme — the best price the venue could possibly
-      have given, so a bar that genuinely gapped through reports what it
-      printed rather than a modelled approximation of it. This is arithmetic,
-      not a modelling choice, so it always applies;
-    * the adverse gap, ``level * (1 -/+ gap)`` — the slippage past the trigger,
-      which ``gap`` controls. A zero gap is still sound (the bar bound alone
-      cannot beat the stop) and is what the negative controls switch off; a
-      *negative* gap would be a request to fill better than the stop, and
-      ``BacktestEngine`` refuses it at construction.
-
-    The second term is what the first is for. A gap model with no bar bound
-    manufactures losses on bars that merely traded through the level; a bar
-    bound with no gap model is the defect AC-19 removes.
-
-    **A take-profit is a limit order and does not gap** — the venue fills it at
-    the limit or better whenever the bar reaches the level — so ``kind ==
-    "target"`` returns the level untouched. When both legs pierce one bar the
-    caller's stop-first convention still decides which leg this prices.
-    """
-    if kind != "stop":
-        return level
-    gap = Decimal(str(gap_bps)) / Decimal("10000")
-    level_d = Decimal(str(level))
-    if entry_side is OrderSide.BUY:
-        # Long: the exit sells, so the adverse direction is down.
-        adverse = min(level_d * (Decimal(1) - gap), Decimal(str(bar_low)))
-    else:
-        # Short: the exit buys back, so the adverse direction is up.
-        adverse = max(level_d * (Decimal(1) + gap), Decimal(str(bar_high)))
-    return float(max(adverse, _MIN_FILL_PRICE))
-
-
-#: ``stress``: a triggered stop fills at the worse of the modelled gap and the bar's
-#: worst print (adverse by design, not a claim about the venue). ``ohlc``: raw-price
-#: execution from the bar alone: a stop gapped through fills at the open, otherwise at
-#: its level less the named gap; a limit target fills at its level or the open if better.
-EXECUTION_POLICIES: Final = frozenset({"stress", "ohlc"})
-
-
-def _protective_fill_price(
-    policy: str,
-    kind: str,
-    entry_side: OrderSide,
-    level: float,
-    candle: Candle,
-    gap_bps: Decimal,
-) -> float:
-    """Price a triggered protective leg under the declared execution *policy*."""
-    low = float(candle.ohlc.low.value)
-    high = float(candle.ohlc.high.value)
-    if policy == "stress":
-        return _stop_gap_price(kind, entry_side, level, low, high, gap_bps)
-    open_ = float(candle.ohlc.open.value)
-    long = entry_side is OrderSide.BUY
-    if kind == "stop":
-        if (long and open_ <= level) or (not long and open_ >= level):
-            return open_  # gapped through: the first price available
-        gap = float(gap_bps) / 10_000.0
-        slipped = level * (1 - gap) if long else level * (1 + gap)
-        return max(slipped, low) if long else min(slipped, high)
-    # target: a limit, filled at its level or at the open when that is better
-    if (long and open_ >= level) or (not long and open_ <= level):
-        return open_
-    return level
 
 
 def _candles_timestamp_index(
@@ -338,35 +216,6 @@ def _bar_volume_provider(
         return Decimal(str(chosen.volume.value)) if chosen is not None else Decimal("0")
 
     return provider
-
-
-def _protective_trigger(
-    candle: Candle,
-    side: OrderSide,
-    stop: float,
-    target: float | None,
-) -> tuple[str | None, float | None]:
-    """Return ``(kind, level)`` when the candle pierces a declared leg.
-
-    ``level`` is the declared level the bar reached, **not** the price the leg
-    fills at — a triggered stop is a stop-market and fills past its own level
-    (AC-19). Price it with :func:`_stop_gap_price`.
-
-    Stop is tested before target when both pierce on one bar — the same
-    pessimistic convention as ``BracketBreakoutStrategy._exit_for_bar``.
-
-    *target* may be ``None`` (a trailing-only protection with no take-profit),
-    in which case only the stop is tested.
-    """
-    stop_hit_result = stop_hit(candle, Price(value=Decimal(str(stop))), side)
-    if target is None:
-        return ("stop", stop) if stop_hit_result else (None, None)
-    target_hit_result = target_hit(candle, Price(value=Decimal(str(target))), side)
-    if not stop_hit_result and not target_hit_result:
-        return (None, None)
-    if stop_hit_result:
-        return ("stop", stop)
-    return ("target", target)
 
 
 def _parse_ex_date(value: str) -> date:
@@ -846,223 +695,17 @@ class BacktestEngine:
             snapshot = engine.cash_snapshot()
             engine.restore_cash(snapshot.cash + Decimal(str(delta)), snapshot.total_fees)
 
-        # Protective levels are a property of the ORDER, and a fill only carries
-        # its order_id — so the legs are indexed as orders are placed and read
-        # back when their fills arrive. `OrderPlaced` is published before the
-        # `OrderFilled` of the same submit, so the entry is always there first.
-        order_legs: dict[str, tuple[float | None, float | None, float | None]] = {}
-        # FIFO lots per instrument (Task 20 item 1): keying by instrument
-        # alone meant a second bracketed entry overwrote the first lot's
-        # stop/target and qty, erasing its protection entirely.
-        active_brackets: dict[Any, list[_OpenBracket]] = {}
-        protective_seq = 0
-        #: Bar each instrument's current lot was opened on, so a corporate
-        #: action is applied only to the lots that existed at its ex-date.
-        lot_opened_at: dict[Any, datetime] = {}
-        #: P0.2 remainder chase: unfilled quantity left by a volume-capped
-        #: fill, re-submitted at each following bar's open until filled.
-        resting_orders: dict[str, dict[str, Any]] = {}
-        #: Protective exits awaiting their outcome, keyed by correlation id
-        #: (Finding 11).  A triggered lot is registered here *before*
-        #: submit and shrinks only when a fill confirms quantity; a
-        #: rejection or a zero-fill ACK restores it whole.  The correlation
-        #: id is the join key because it is minted per exit and stamped on
-        #: the order, the fill and the rejection alike.
-        pending_protective: dict[str, dict[str, Any]] = {}
-
-        def _legs_of(
-            order: Any,
-        ) -> tuple[float | None, float | None, float | None]:
-            stop = getattr(order, "stop_loss_price", None)
-            target = getattr(order, "target_price", None)
-            trailing = getattr(order, "trailing_jump", None)
-            return (
-                float(stop.value) if stop is not None else None,
-                float(target.value) if target is not None else None,
-                float(trailing.value) if trailing is not None else None,
-            )
-
-        def _on_placed(ev: OrderPlaced) -> None:
-            # Index the order's legs — except a protective exit's: those now
-            # describe the lot being exited, not a new position, and
-            # registering a bracket from the exit fill would resurrect the
-            # lot just settled (Finding 11).  The exit's levels ride the
-            # record through the pending registry instead.
-            if getattr(ev.order, "tag", None) == "backtest-protective-exit":
-                return
-            order_legs[ev.order.order_id.value] = _legs_of(ev.order)
-
-        bus.of_type(OrderPlaced).subscribe(_on_placed)
-
-        def _register_bracket(
-            f: Any,
-            stop: float | None,
-            target: float | None,
-            trailing: float | None,
-        ) -> None:
-            entry = float(f.price.value)
-            # A trailing-only protection carries no initial stop: seed one at
-            # entry ∓ jump so the ratchet has a level to move from.
-            if stop is None and trailing is not None:
-                stop = (
-                    entry - trailing
-                    if f.side is OrderSide.BUY
-                    else entry + trailing
-                )
-            if stop is None:
-                return
-            if target is not None:
-                stop_p = Price(value=Decimal(str(stop)))
-                target_p = Price(value=Decimal(str(target)))
-                if not is_valid_bracket(f.side, f.price, stop_p, target_p):
-                    return
-            active_brackets.setdefault(
-                f.instrument.instrument_id, []
-            ).append(_OpenBracket(
-                instrument=f.instrument,
-                side=f.side,
-                quantity=f.quantity,
-                stop=stop,
-                target=target,
-                trailing_jump=trailing,
-                high_water=entry,
-                low_water=entry,
-            ))
-
-        def _rebase_bracket(inst_id: Any, ratio: Decimal) -> None:
-            """Re-scale an open bracket's legs and size by a split/bonus ratio.
-
-            A split re-bases the *position* (qty x ratio, avg / ratio) and the
-            declared stop and target are prices in the same pre-split scale, so
-            they must be re-based with it. Leaving them alone is worse than not
-            applying the split at all: the position is 20 shares at 500.00 while
-            the bracket still says *stop 950.00, sell 10*, so the next bar — in
-            a market trading at 500.00 — "pierces" the stop and the run sells at
-            950.00, a fill 90% above the market, on half the position (AC-19).
-
-            The trailing distance and the high/low water marks are prices in the
-            same pre-split scale, so they re-base by the same ratio; leaving the
-            trail unscaled would make the stop jump on the next bar.
-            """
-            lots = active_brackets.get(inst_id)
-            if not lots or ratio <= 0:
-                return
-            r = float(ratio)
-            active_brackets[inst_id] = [
-                _OpenBracket(
-                    instrument=bracket.instrument,
-                    side=bracket.side,
-                    quantity=Quantity(
-                        value=bracket.quantity.value * ratio
-                    ),
-                    stop=bracket.stop / r,
-                    target=None if bracket.target is None else bracket.target / r,
-                    trailing_jump=(
-                        None if bracket.trailing_jump is None
-                        else bracket.trailing_jump / r
-                    ),
-                    high_water=bracket.high_water / r,
-                    low_water=bracket.low_water / r,
-                )
-                for bracket in lots
-            ]
-
-        def _pending_key(correlation_id: Any) -> str | None:
-            return (
-                str(correlation_id.value)
-                if correlation_id is not None
-                else None
-            )
-
-        def _protective_legs_for_fill(
-            order_id: str, correlation_id: Any = None
-        ) -> tuple[float | None, float | None, float | None] | None:
-            """Bracket levels still owed by this fill's pending exit, if any.
-
-            Joins on correlation id first — the fill settles synchronously
-            inside submit, before the receipt's order id is known to the
-            registry — then on order id for later subscribers.
-            """
-            key = _pending_key(correlation_id)
-            if key is not None and key in pending_protective:
-                rec = pending_protective[key]
-                return (rec["stop"], rec["target"], rec["trailing_jump"])
-            for rec in pending_protective.values():
-                if rec["order_id"] is not None and rec["order_id"] == order_id:
-                    return (rec["stop"], rec["target"], rec["trailing_jump"])
-            return None
-
-        def _pending_exit_field(f: Any, field: str, default: Any) -> Any:
-            key = _pending_key(getattr(f, "correlation_id", None))
-            rec = pending_protective.get(key) if key is not None else None
-            if rec is None:
-                for cand in pending_protective.values():
-                    if cand["order_id"] is not None and cand["order_id"] == f.order_id.value:
-                        rec = cand
-                        break
-            return rec[field] if rec is not None and field in rec else default
-
-        def _settle_protective_fill(f: Any) -> None:
-            """Shrink the pending lot by this fill's confirmed quantity.
-
-            Runs on every fill; only a fill whose correlation id matches a
-            pending protective exit settles, and only by ``f.quantity`` —
-            the executed amount, never the requested amount.  A partial
-            leaves the lot (levels intact) holding the unfilled remainder;
-            a full fill removes it.  The pending record outlives a partial
-            so the remainder chase settles against the same lot.
-            """
-            key = _pending_key(getattr(f, "correlation_id", None))
-            rec = pending_protective.get(key) if key is not None else None
-            if rec is None:
-                # A remainder-chase fill of a protective exit carries its
-                # own correlation id; join it to the pending lot by
-                # instrument + opposite side instead.
-                for cand_key, cand in pending_protective.items():
-                    lot_side = cand["lot"].side
-                    fill_side = getattr(f, "side", None)
-                    if (
-                        cand["inst_id"] == f.instrument.instrument_id
-                        and lot_side is not None
-                        and fill_side is not None
-                        and lot_side is not fill_side
-                    ):
-                        key, rec = cand_key, cand
-                        break
-            if rec is None:
-                return
-            lot = rec["lot"]
-            inst_id = rec["inst_id"]
-            filled = f.quantity.value
-            if filled <= 0:
-                return
-            remaining_lot = lot.quantity.value - filled
-            if remaining_lot > 0:
-                lot.quantity = Quantity(value=remaining_lot)
-            else:
-                lots = active_brackets.get(inst_id, [])
-                kept = [other for other in lots if other is not lot]
-                if kept:
-                    active_brackets[inst_id] = kept
-                else:
-                    active_brackets.pop(inst_id, None)
-                pending_protective.pop(key, None)
-
-        def _restore_protective(correlation_id: Any, order: Any) -> None:
-            """Undo a pending exit that will never fill (rejection/zero-fill).
-
-            The lot was never shrunk — shrinkage happens only in
-            ``_settle_protective_fill`` — so restoring is dropping the
-            pending record with the lot exactly as it stood: full size,
-            original stop/target, re-armed for the next pierce.  The
-            tag check keeps a plain order's rejection from touching the
-            registry.
-            """
-            if getattr(order, "tag", None) != "backtest-protective-exit":
-                return
-            key = _pending_key(correlation_id)
-            if key is not None:
-                pending_protective.pop(key, None)
+        # Stop/target/resting-order fill model: lives with the simulated venue
+        # (tradex_execution.fill_sources, W3A T12) so every driver shares it.
+        protection = ProtectiveExitModel(
+            engine=engine,
+            cache=cache,
+            clock=self._clock,
+            execution_policy=self._execution_policy,
+            stop_gap_bps=self._stop_gap_bps,
+            partial_fills=self._partial_fills,
+        )
+        bus.of_type(OrderPlaced).subscribe(protection.on_placed)
 
         def _on_fill(ev: OrderFilled) -> None:
             f = ev.fill
@@ -1072,19 +715,10 @@ class BacktestEngine:
             # that booked the position, after proving the debit was affordable;
             # a subscriber debit is what let an overdraft raise AFTER the
             # booking and be swallowed by the bus (AC-2). This handler records
-            # the fill and maintains the bracket bookkeeping.
-            stop, target, trailing = order_legs.get(
-                f.order_id.value, (None, None, None)
-            )
-            # A protective exit's legs are excluded from ``order_legs`` (they
-            # describe the lot being exited, not a new bracket); the pending
-            # registry carries them, so the record still shows the levels
-            # this fill executed against (Finding 11).
-            pending_legs = _protective_legs_for_fill(
-                f.order_id.value, getattr(f, "correlation_id", None)
-            )
-            if pending_legs is not None:
-                stop, target, trailing = pending_legs
+            # the fill; the bracket bookkeeping is the fill model's.
+            # A protective exit's legs ride the pending registry, so the record
+            # still shows the levels this fill executed against (Finding 11).
+            stop, target, trailing = protection.fill_legs(f)
             recorded_fills.append({
                 "time": f.timestamp,
                 # Which instrument this record is about, stated by the record
@@ -1103,68 +737,14 @@ class BacktestEngine:
                 "qty": float(f.quantity.value),
                 "rejected": False,
                 "reason": "",
-                "exit_kind": _pending_exit_field(f, "kind", None),
-                "dual_hit": _pending_exit_field(f, "dual_hit", False),
+                "exit_kind": protection.exit_field(f, "kind", None),
+                "dual_hit": protection.exit_field(f, "dual_hit", False),
                 # The levels the order carried, for a chart to draw.
                 "stop": stop,
                 "target": target,
                 "trailing_jump": trailing,
             })
-            inst_id = f.instrument.instrument_id
-            # Confirmed protective quantity shrinks its lot now — and only
-            # now (Finding 11).  The protective branch registers the
-            # pending exit before submit; this fill is the first proof any
-            # of it executed, so the lot loses exactly the filled amount
-            # with its stop/target intact for whatever remains.  A
-            # remainder-chase fill carries the same correlation family
-            # through its order legs instead (see ``_flush_remainder``),
-            # so settlement by correlation id covers it too.
-            _settle_protective_fill(f)
-            if (
-                (stop is not None or trailing is not None)
-                and pending_legs is None
-            ):
-                _register_bracket(f, stop, target, trailing)
-            else:
-                # A reducing fill with no legs shrinks the oldest opposite
-                # lots FIFO; it must not pop the whole book and leave the
-                # remainder unprotected. Protective-exit fills are tagged
-                # and settled against their pending lot by confirmed
-                # quantity above, so they never shrink a second lot here.
-                fill_order = cache.get_order(f.order_id.value)
-                is_protective_exit = (
-                    fill_order is not None
-                    and getattr(fill_order, "tag", None) == "backtest-protective-exit"
-                ) or pending_legs is not None
-                lots = active_brackets.get(inst_id)
-                if lots and not is_protective_exit:
-                    remaining = f.quantity.value
-                    kept: list[_OpenBracket] = []
-                    for lot in lots:
-                        if remaining > 0 and lot.side is not f.side:
-                            if lot.quantity.value <= remaining:
-                                remaining -= lot.quantity.value
-                                continue
-                            lot.quantity = Quantity(
-                                value=lot.quantity.value - remaining
-                            )
-                            remaining = Decimal("0")
-                        kept.append(lot)
-                    if kept:
-                        active_brackets[inst_id] = kept
-                    else:
-                        active_brackets.pop(inst_id, None)
-            pos = cache.get_position(f.instrument)
-            if pos is None or pos.quantity.value == Decimal("0"):
-                active_brackets.pop(inst_id, None)
-                lot_opened_at.pop(inst_id, None)
-            elif inst_id not in lot_opened_at:
-                # When the CURRENT lot opened. A corporate action is owed only
-                # by the lots that existed at its ex-date; a position opened
-                # afterwards never held a pre-split share, and re-basing it
-                # invented a gain (AC-19). Cleared above when the lot goes flat,
-                # so a later lot gets its own stamp.
-                lot_opened_at[inst_id] = f.timestamp
+            protection.on_fill(f)
 
         bus.of_type(OrderFilled).subscribe(_on_fill)
 
@@ -1173,12 +753,12 @@ class BacktestEngine:
         def _on_rejected(ev: OrderRejected) -> None:
             rejected_events[0] += 1
             ts = getattr(ev.order, "reference_timestamp", None)
-            stop, target, trailing = _legs_of(ev.order)
+            stop, target, trailing = protection.legs_of(ev.order)
             # A rejected protective exit never executed: its lot stays at
             # full size with its levels intact and re-arms on the next
             # pierce (Finding 11).  Dropping the pending record without
             # restoring was the naked-position defect.
-            _restore_protective(ev.correlation_id, ev.order)
+            protection.restore(ev.correlation_id, ev.order)
             recorded_fills.append({
                 "time": ts or self._clock.now(),
                 # The same key the filled record carries, and for the same
@@ -1269,7 +849,7 @@ class BacktestEngine:
             for pos in list(cache.all_positions()):
                 self._apply_actions_due(
                     pos.instrument, position_manager, _apply_cash_delta,
-                    ts, applied_actions, lot_opened_at, _rebase_bracket,
+                    ts, applied_actions, protection.lot_opened_at, protection.rebase_bracket,
                 )
 
 
@@ -1379,135 +959,6 @@ class BacktestEngine:
                     bar_count_by_instrument.get(inst_id, 0), signal,
                 ))
 
-        def _maybe_protective_exit(candle: Candle) -> None:
-            nonlocal protective_seq
-            inst_id = candle.instrument.instrument_id
-            lots = active_brackets.get(inst_id)
-            if not lots:
-                return
-            pos = cache.get_position(candle.instrument)
-            if pos is None or pos.quantity.value == Decimal("0"):
-                active_brackets.pop(inst_id, None)
-                return
-            high = float(candle.ohlc.high.value)
-            low = float(candle.ohlc.low.value)
-            # Test each lot FIFO against the stop as it stood at the bar's
-            # open (i.e. ratcheted by *prior* bars), THEN ratchet trailing
-            # stops using this bar's extreme for subsequent bars. Ratcheting
-            # first would stop a long out on the very bar that made the new
-            # high, because the same bar's low is compared against a stop
-            # derived from that same bar's high — an intrabar impossibility.
-            # One exit per bar (the pre-existing throttle): the first lot
-            # whose leg pierces exits; other lots stay protected.
-            bracket: _OpenBracket | None = None
-            kind: str | None = None
-            level: float | None = None
-            for lot in lots:
-                # A stop-out on an already-submitted exit waits: its outcome
-                # (fill/reject/zero-fill) is still being settled, and a second
-                # submit against the same lot would double-exit the remainder.
-                if any(rec["lot"] is lot for rec in pending_protective.values()):
-                    continue
-                lot_kind, lot_level = _protective_trigger(
-                    candle, lot.side, lot.stop, lot.target,
-                )
-                if lot_level is not None and lot_kind is not None:
-                    bracket, kind, level = lot, lot_kind, lot_level
-                    break
-            if bracket is None or level is None or kind is None:
-                # Not triggered: advance every lot's trailing stop.
-                for lot in lots:
-                    if lot.trailing_jump is not None:
-                        jump = lot.trailing_jump
-                        if lot.side is OrderSide.BUY:
-                            lot.high_water = max(lot.high_water, high)
-                            lot.stop = max(lot.stop, lot.high_water - jump)
-                        else:
-                            lot.low_water = min(lot.low_water, low)
-                            lot.stop = min(lot.stop, lot.low_water + jump)
-                return
-            # A triggered stop does not fill at its own level: it fills at the
-            # worse of the modelled slippage past the trigger and the worst
-            # price the bar actually printed (AC-19). A take-profit is a limit
-            # order and is left alone — see `_stop_gap_price`.
-            exit_price = _protective_fill_price(
-                self._execution_policy, kind, bracket.side, level, candle,
-                self._stop_gap_bps,
-            )
-            # Stop-first on a bar that pierces both legs is a convention, not an
-            # observation: record that the bar was ambiguous.
-            dual_hit = bracket.target is not None and stop_hit(
-                candle, Price(value=Decimal(str(bracket.stop))), bracket.side
-            ) and target_hit(
-                candle, Price(value=Decimal(str(bracket.target))), bracket.side
-            )
-            # Size from the lot's remaining qty, capped by the live position:
-            # the lot book alone can overstate the position (e.g. a bracketed
-            # reducing fill registered its own lot), and submitting the raw
-            # lot qty would oversell/flip the book.
-            exit_qty = min(bracket.quantity.value, abs(pos.quantity.value))
-            if exit_qty <= 0:
-                return
-            # Register the pending exit BEFORE submitting (Finding 11):
-            # the fill settles synchronously inside submit, so the record
-            # must exist first or there is nothing to settle against.
-            # The lot keeps its full size and levels until a fill confirms
-            # quantity, a rejection restores it whole, and a zero-fill ACK
-            # leaves it armed for the next pierce.  Nothing shrinks here.
-            protective_seq += 1
-            correlation_id = CorrelationId(
-                value=mint_correlation_id("backtest-protect", protective_seq),
-            )
-            pending_key = _pending_key(correlation_id) or ""
-            pending_protective[pending_key] = {
-                "lot": bracket,
-                "inst_id": inst_id,
-                "order_id": None,
-                "stop": bracket.stop,
-                "target": bracket.target,
-                "trailing_jump": bracket.trailing_jump,
-                "kind": kind,
-                "dual_hit": dual_hit,
-            }
-            exit_side = (
-                OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
-            )
-            request = OrderRequest(
-                instrument=bracket.instrument,
-                side=exit_side,
-                order_type=OrderType.MARKET,
-                quantity=Quantity(value=exit_qty),
-                price=Price(value=Decimal(str(exit_price))),
-                correlation_id=correlation_id,
-                tag="backtest-protective-exit",
-                reference_timestamp=candle.timestamp,
-                stop_loss_price=Price(value=Decimal(str(bracket.stop))),
-                target_price=(
-                    None if bracket.target is None
-                    else Price(value=Decimal(str(bracket.target)))
-                ),
-                trailing_jump=(
-                    None if bracket.trailing_jump is None
-                    else Price(value=Decimal(str(bracket.trailing_jump)))
-                ),
-            )
-            # Straight to the engine (AC-22) — the bus is not an order door.
-            # Fills settle synchronously inside this call (the pending record
-            # above is what they settle against); rejections restore via
-            # ``_on_rejected``.  What remains is the zero-fill ACK and the
-            # order-id join for remainder legs.
-            receipt = engine.submit(request)
-            rec = pending_protective.get(pending_key)
-            if rec is not None:
-                rec["order_id"] = str(receipt.order_id.value)
-            confirmed = cache.get_order(receipt.order_id.value)
-            if confirmed is not None and confirmed.filled_quantity.value <= 0:
-                # Zero-fill ACK (no liquidity this bar): nothing executed,
-                # so the lot stays whole and armed; the next pierce bar
-                # re-submits.  Dropping the pending record here is the
-                # restore — the lot was never shrunk.
-                pending_protective.pop(pending_key, None)
-
         def _bridge_signal(signal: Signal, candle: Candle) -> None:
             """Publish *signal*'s order against *candle* — the bar AFTER the one
             it was decided on, priced at that bar's open."""
@@ -1574,43 +1025,7 @@ class BacktestEngine:
             queued.pop(0)
             _bridge_signal(signal, candle)
 
-        def _track_resting(ev: OrderPlaced) -> None:
-            if self._partial_fills and ev.order.order_type is OrderType.MARKET:
-                resting_orders[ev.order.order_id.value] = {
-                    "instrument_id": ev.order.instrument.instrument_id,
-                    "since": self._clock.now(),
-                }
-
-        bus.of_type(OrderPlaced).subscribe(_track_resting)
-
-        def _flush_remainder(candle: Candle) -> None:
-            """Advance this instrument's resting orders on *candle*, as themselves.
-
-            P0.2/T11. A volume-capped order keeps its identity, attributes and
-            protection: the fill source simply gives it the next fill the bar's
-            liquidity allows (none on a zero-volume bar) until it is complete.
-            An order never trades on the bar that placed it or last advanced it,
-            so one bar's volume cap is spent at most once.
-            """
-            inst_id = candle.instrument.instrument_id
-            open_price = Price(value=Decimal(str(candle.ohlc.open.value)))
-            for oid, rec in list(resting_orders.items()):
-                if rec["instrument_id"] != inst_id or candle.timestamp <= rec["since"]:
-                    continue
-                order = engine.advance_resting(
-                    OrderId(value=oid),
-                    reference_timestamp=candle.timestamp,
-                    price=open_price,
-                )
-                rec["since"] = candle.timestamp
-                if (
-                    order is None
-                    or order.status in (
-                        OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
-                    )
-                    or order.filled_quantity.value >= order.quantity.value
-                ):
-                    del resting_orders[oid]
+        bus.of_type(OrderPlaced).subscribe(protection.track_resting)
 
         # Stream historical events through the unified pipeline.
         equity_curve_dec: list[Decimal] = [initial_capital]
@@ -1629,11 +1044,11 @@ class BacktestEngine:
                 )
                 _apply_ca_for(event.timestamp)
                 _flush_bridge_pending(event)
-                _flush_remainder(event)
+                protection.flush_remainder(event)
                 bus.publish(event)
                 _capture_claimed()
                 _capture_recorded(event.instrument.instrument_id)
-                _maybe_protective_exit(event)
+                protection.maybe_exit(event)
                 # Point-in-time MTM at this bar's close.
                 positions_now = {
                     p.instrument.instrument_id: p for p in cache.all_positions()
@@ -1668,7 +1083,7 @@ class BacktestEngine:
         )
         # T11: an order still resting when the data ends keeps what it filled;
         # only its unfilled remainder is released, and it is counted here.
-        for oid in resting_orders:
+        for oid in protection.resting_order_ids:
             if not pipeline_errors:
                 engine.cancel(OrderId(value=oid))
             unfilled += 1

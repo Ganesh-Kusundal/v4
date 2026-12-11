@@ -1,0 +1,98 @@
+"""The stop/target fill model lives with the simulated fill source (W3A T12)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+
+from tradex_domain import OHLC, Candle, OrderSide, Timeframe
+from tradex_domain.instruments import Equity
+from tradex_domain.value_objects import OrderId, Price, Quantity
+from tradex_execution.fill_sources import ProtectiveExitModel
+
+INST = Equity.of("NSE", "RELIANCE")
+TS = datetime(2026, 9, 1, tzinfo=UTC)
+
+
+def _p(v: float) -> Price:
+    return Price(value=Decimal(str(v)))
+
+
+def _bar(o: float, h: float, low: float, c: float) -> Candle:
+    return Candle(
+        instrument=INST, timeframe=Timeframe.D1,
+        ohlc=OHLC(open=_p(o), high=_p(h), low=_p(low), close=_p(c)),
+        volume=Quantity(value=Decimal("1000")), timestamp=TS,
+    )
+
+
+class _Engine:
+    def __init__(self) -> None:
+        self.requests: list = []
+
+    def submit(self, request):
+        self.requests.append(request)
+        return SimpleNamespace(order_id=OrderId(value=f"o{len(self.requests)}"))
+
+
+def _model(engine: _Engine) -> ProtectiveExitModel:
+    cache = SimpleNamespace(
+        get_position=lambda inst: SimpleNamespace(quantity=Quantity(value=Decimal("10"))),
+        get_order=lambda oid: None,
+    )
+    return ProtectiveExitModel(
+        engine=engine, cache=cache, clock=SimpleNamespace(now=lambda: TS),
+        execution_policy="stress", stop_gap_bps=Decimal("25"), partial_fills=False,
+    )
+
+
+def _entry_fill(side=OrderSide.BUY, price=1010.0):
+    return SimpleNamespace(
+        order_id=OrderId(value="entry"), instrument=INST, side=side, price=_p(price),
+        quantity=Quantity(value=Decimal("10")), timestamp=TS, correlation_id=None,
+    )
+
+
+def _armed(stop: float, target: float | None, trailing: float | None = None):
+    engine = _Engine()
+    model = _model(engine)
+    model.register_bracket(_entry_fill(), stop, target, trailing)
+    return engine, model
+
+
+def test_gap_through_stop_fills_at_the_bars_worst_print():
+    engine, model = _armed(1000.0, 1100.0)
+    model.maybe_exit(_bar(990.0, 995.0, 980.0, 985.0))
+    (req,) = engine.requests
+    assert req.tag == "backtest-protective-exit"
+    assert req.side is OrderSide.SELL and req.quantity.value == Decimal("10")
+    assert req.price.value == Decimal("980.0")
+
+
+def test_target_is_a_limit_and_fills_at_its_level():
+    engine, model = _armed(1000.0, 1100.0)
+    model.maybe_exit(_bar(1050.0, 1150.0, 1040.0, 1120.0))
+    (req,) = engine.requests
+    assert req.price.value == Decimal("1100.0")
+
+
+def test_both_legs_pierced_takes_the_stop_and_flags_the_bar_ambiguous():
+    engine, model = _armed(1000.0, 1100.0)
+    model.maybe_exit(_bar(1050.0, 1150.0, 990.0, 1000.0))
+    (req,) = engine.requests
+    assert req.stop_loss_price.value == Decimal("1000.0")
+    fill = SimpleNamespace(
+        order_id=OrderId(value="o1"), correlation_id=req.correlation_id,
+    )
+    assert model.exit_field(fill, "kind", None) == "stop"
+    assert model.exit_field(fill, "dual_hit", False) is True
+
+
+def test_untriggered_bar_ratchets_the_trailing_stop_without_exiting():
+    engine, model = _armed(1000.0, None, trailing=10.0)
+    model.maybe_exit(_bar(1010.0, 1050.0, 1005.0, 1040.0))
+    assert engine.requests == []
+    # stop is now high-water - jump = 1050 - 10; a dip to 1035 exits.
+    model.maybe_exit(_bar(1040.0, 1041.0, 1035.0, 1036.0))
+    assert len(engine.requests) == 1

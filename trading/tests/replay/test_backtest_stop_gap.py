@@ -42,15 +42,13 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-import tradex_replay.backtest as backtest_module
+import tradex_execution.fill_sources as fill_sources_module
 from tradex_domain import OHLC, Candle, OrderSide, Signal, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
-from tradex_replay.backtest import (
-    DEFAULT_STOP_GAP_BPS,
-    BacktestEngine,
-    _stop_gap_price,
-)
+from tradex_execution.fill_sources import DEFAULT_STOP_GAP_BPS
+from tradex_execution.fill_sources import stop_gap_price as _stop_gap_price
+from tradex_replay.backtest import BacktestEngine
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
@@ -253,7 +251,7 @@ class TestStopPiercedInsideTheBar:
     ) -> None:
         """The strongest form: the pre-AC-19 code path, exactly.
 
-        ``_stop_gap_price`` is the only place a triggered leg is priced, so
+        ``stop_gap_price`` is the only place a triggered leg is priced, so
         replacing it with the old behaviour — return the declared level — is the
         pre-fix engine. It must produce the number the run produced before this
         lane, which is the number the assertions above exist to change: the fill
@@ -261,8 +259,8 @@ class TestStopPiercedInsideTheBar:
         market's own print says 500.00 of it was real.
         """
         monkeypatch.setattr(
-            backtest_module,
-            "_stop_gap_price",
+            fill_sources_module,
+            "stop_gap_price",
             lambda kind, entry_side, level, bar_low, bar_high, gap_bps=0: level,
         )
         result = _run(self.BARS)
