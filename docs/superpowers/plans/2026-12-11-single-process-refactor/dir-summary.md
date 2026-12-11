@@ -79,9 +79,6 @@
 | `execution/src/tradex_execution` | 20 | W1A W5B | modify |
 | `execution/src/tradex_execution` | 1 | W3A | modify |
 | `execution/tests` | 21 | W1A W5B | modify |
-| `gateway` | 2 | W4F | delete |
-| `gateway/src/tradex_gateway` | 15 | W3B | move |
-| `gateway/src/tradex_gateway` | 19 | W4F | delete |
 | `httputil` | 1 | - | untouched |
 | `httputil/src/tradex_http` | 2 | - | untouched |
 | `httputil/tests` | 1 | - | untouched |
@@ -105,7 +102,7 @@
 | `market_data` | 1 | W1B W3B W3F | modify |
 | `market_data/src/tradex_market_data` | 50 | W1B W3B W3F | modify |
 | `market_data/tests` | 33 | W1B W3B W3F | modify |
-| `market_data/tests/feed` | 28 | W1B W3B W3F | modify |
+| `market_data/tests/feed` | 27 | W1B W3B W3F | modify |
 | `node_modules/.vite/vitest` | 2 | - | untouched |
 | `node_modules/.vitest-cache` | 7 | - | untouched |
 | `observability` | 1 | W5A | modify |
@@ -159,7 +156,7 @@
 | `trading/tests/execution` | 112 | W1A W2D | modify |
 | `trading/tests/fixtures` | 3 | INT | modify |
 | `trading/tests/integration` | 4 | INT | modify |
-| `trading/tests/interface` | 81 | W1E W4A W4F | modify |
+| `trading/tests/interface` | 79 | W1E W4A W4F | modify |
 | `trading/tests/parity` | 27 | W3A | modify |
 | `trading/tests/reactive` | 8 | W5B | modify |
 | `trading/tests/replay` | 18 | W3A | modify |
@@ -167,24 +164,19 @@
 | `trading/tests/scripts` | 5 | W1B | modify |
 | `trading/tests/sdk` | 8 | W3A | modify |
 | `trading/tests/strategy` | 35 | W2C | modify |
-| `vibe-trading` | 1 | W4F | delete |
 | `vibe-trading` | 13 | W4F | modify |
-| `vibe-trading/backend` | 1 | W1C W4F | delete |
-| `vibe-trading/backend/__tests__` | 1 | W0 | modify |
-| `vibe-trading/backend/__tests__` | 73 | W1C W4F | delete |
-| `vibe-trading/backend/routes` | 8 | W1C W4F | delete |
-| `vibe-trading/backend/services` | 29 | W1C W4F | delete |
-| `vibe-trading/backend/utils` | 1 | W1C W4F | delete |
-| `vibe-trading/frontend` | 6 | W4E | modify |
+| `vibe-trading/.data` | 2 | W4F | modify |
+| `vibe-trading/.uploads` | 52 | W4F | modify |
+| `vibe-trading/frontend` | 8 | W4E | modify |
 | `vibe-trading/frontend/__tests__` | 1 | W4E | modify |
-| `vibe-trading/frontend/components` | 102 | W4E | modify |
+| `vibe-trading/frontend/components` | 100 | W4E | modify |
 | `vibe-trading/frontend/hooks` | 11 | W4E | modify |
 | `vibe-trading/frontend/i18n` | 14 | W4E | modify |
 | `vibe-trading/frontend/lib` | 1 | W1C W4E | modify |
-| `vibe-trading/frontend/lib` | 2 | W4E | delete |
-| `vibe-trading/frontend/lib` | 57 | W4E | modify |
+| `vibe-trading/frontend/lib` | 1 | W4E | delete |
+| `vibe-trading/frontend/lib` | 60 | W4E | modify |
 | `vibe-trading/frontend/pages` | 1 | W1C W4E | modify |
-| `vibe-trading/frontend/pages` | 32 | W4E | modify |
+| `vibe-trading/frontend/pages` | 35 | W4E | modify |
 | `vibe-trading/frontend/stores` | 6 | W4E | modify |
 | `vibe-trading/frontend/tests` | 2 | W4E | modify |
 | `vibe-trading/frontend/types` | 1 | W4E | modify |
