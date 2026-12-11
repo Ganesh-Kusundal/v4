@@ -304,12 +304,9 @@ _UI_RESERVED_PREFIXES = ("/api/", "/ws/", "/v1/", "/health", "/metrics", "/desk/
 
 
 def default_ui_dist_dir() -> Any:
-    """Built-UI directory: ``TRADEX_UI_DIST_DIR`` or ``<repo>/vibe-trading/dist``."""
+    """Built-UI directory: ``<repo>/vibe-trading/dist``, anchored at this file."""
     from pathlib import Path
 
-    override = os.environ.get("TRADEX_UI_DIST_DIR")
-    if override:
-        return Path(override)
     return Path(__file__).resolve().parents[3] / "vibe-trading" / "dist"
 
 
