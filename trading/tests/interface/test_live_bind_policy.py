@@ -6,7 +6,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from tradex_domain import BrokerId
 from tradex_interfaces import fastapi_app
-from tradex_interfaces.fastapi_app import _require_live_bind_loopback
+from tradex_interfaces.fastapi_app import (
+    _require_live_bind_loopback,
+    _require_loopback_bind,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -47,8 +50,12 @@ def test_live_mode_with_paper_broker_rejects_non_loopback() -> None:
 
 
 @pytest.mark.parametrize("mode", ["paper", "backtest", "replay"])
-def test_non_live_dhan_bind_is_not_blocked(mode: str) -> None:
-    _require_live_bind_loopback("DHAN", mode, "0.0.0.0")
+def test_non_live_dhan_bind_is_blocked(mode: str) -> None:
+    # Wave-0 INT policy: the loopback assert holds in EVERY mode (corrections
+    # R8), not only live — auth may be stripped later (4a), and even today
+    # D10 leaves core auth unconfigured, so no mode may bind off-loopback.
+    with pytest.raises(ValueError, match="loopback"):
+        _require_loopback_bind("DHAN", mode, "0.0.0.0")
 
 
 def _session(*, broker: str, mode: str, state: str = "READY") -> MagicMock:
@@ -112,27 +119,29 @@ def test_live_mode_with_paper_broker_rejects_non_loopback_start() -> None:
     uvicorn_run.assert_not_called()
 
 
-@pytest.mark.parametrize("mode", ["backtest", "replay"])
-def test_backtest_or_replay_dhan_allows_non_loopback_without_key(
-    mode: str,
-) -> None:
+@pytest.mark.parametrize("mode", ["backtest", "replay", "paper"])
+def test_non_live_modes_reject_non_loopback_start(mode: str) -> None:
     with patch("uvicorn.run") as uvicorn_run:
-        fastapi_app.start_fastapi_server(
-            _session(broker="DHAN", mode=mode),
-            host="0.0.0.0",
-        )
+        with pytest.raises(ValueError, match="loopback"):
+            fastapi_app.start_fastapi_server(
+                _session(broker="DHAN", mode=mode),
+                host="0.0.0.0",
+            )
 
-    assert uvicorn_run.call_args.kwargs["host"] == "0.0.0.0"
+    uvicorn_run.assert_not_called()
 
 
-def test_paper_mode_allows_non_loopback_without_key() -> None:
-    with patch("uvicorn.run") as uvicorn_run:
-        fastapi_app.start_fastapi_server(
-            _session(broker="PAPER", mode="paper"),
-            host="0.0.0.0",
-        )
+@pytest.mark.parametrize("mode", ["live", "paper", "backtest", "replay"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
+def test_loopback_assert_in_every_mode(mode: str, host: str) -> None:
+    """Gate test (corrections R8): every mode allows loopback, rejects the rest."""
+    _require_loopback_bind("DHAN", mode, host)
 
-    assert uvicorn_run.call_args.kwargs["host"] == "0.0.0.0"
+
+@pytest.mark.parametrize("mode", ["live", "paper", "backtest", "replay"])
+def test_loopback_assert_in_every_mode_rejects_remote(mode: str) -> None:
+    with pytest.raises(ValueError, match="loopback"):
+        _require_loopback_bind("DHAN", mode, "0.0.0.0")
 
 
 def test_host_is_normalized_before_uvicorn() -> None:
@@ -181,7 +190,7 @@ def test_serve_app_builds_non_live_dhan_session(
 ) -> None:
     monkeypatch.setenv("TRADEX_SERVE_BROKER", "DHAN")
     monkeypatch.setenv("TRADEX_SERVE_MODE", mode)
-    monkeypatch.setenv("TRADEX_SERVE_HOST", "0.0.0.0")
+    monkeypatch.setenv("TRADEX_SERVE_HOST", "127.0.0.1")
     session = MagicMock()
     app = object()
 

@@ -600,22 +600,35 @@ def _require_api_key_for_live(mode: str | None, api_key: str | None) -> None:
         )
 
 
+def _require_loopback_bind(
+    broker: str | None,
+    mode: str | None,
+    host: str,
+) -> None:
+    """Refuse non-loopback binds in EVERY mode (wave-0 INT gate, corrections R8).
+
+    The assert used to hold only for live mode; auth dependencies may be
+    stripped in wave 4a and core auth is unconfigured by default (D10), so
+    no mode may rely on authentication to justify a remote bind.
+    """
+    broker_id = (broker or "PAPER").strip().upper()
+    normalized_mode = _normalize_session_mode(mode)
+    normalized_host = _normalize_bind_host(host)
+    if normalized_host not in {"127.0.0.1", "::1", "localhost"}:
+        raise ValueError(
+            f"{normalized_mode} broker {broker_id!r} cannot bind to "
+            f"non-loopback host {host!r}; use a loopback host such as "
+            "127.0.0.1, ::1, or localhost"
+        )
+
+
 def _require_live_bind_loopback(
     broker: str | None,
     mode: str | None,
     host: str,
 ) -> None:
-    if _normalize_session_mode(mode) != "live":
-        return
-
-    broker_id = (broker or "PAPER").strip().upper()
-    normalized_host = _normalize_bind_host(host)
-    if normalized_host not in {"127.0.0.1", "::1", "localhost"}:
-        raise ValueError(
-            f"live broker {broker_id!r} cannot bind to non-loopback host {host!r}; "
-            "use a loopback host such as 127.0.0.1, ::1, or localhost until a "
-            "trusted authentication layer is available"
-        )
+    """Back-compatible alias: the loopback assert now holds in every mode."""
+    _require_loopback_bind(broker, mode, host)
 
 
 def serve_app() -> FastAPI:
@@ -637,7 +650,7 @@ def serve_app() -> FastAPI:
     api_key = os.environ.get(_SERVE_ENV_API_KEY) or None
     host = _normalize_bind_host(os.environ.get(_SERVE_ENV_HOST, "127.0.0.1"))
     _require_api_key_for_live(mode, api_key)
-    _require_live_bind_loopback(broker, mode, host)
+    _require_loopback_bind(broker, mode, host)
 
     # Every mode builds its config from ``from_env`` rather than a literal
     # AppConfig or a bare session factory. AC-10 refuses to boot a session whose
@@ -696,7 +709,7 @@ def start_fastapi_server(
     mode = _normalize_session_mode(raw_mode if isinstance(raw_mode, str) else "live")
     normalized_host = _normalize_bind_host(host)
     _require_api_key_for_live(mode, api_key)
-    _require_live_bind_loopback(broker_id, mode, normalized_host)
+    _require_loopback_bind(broker_id, mode, normalized_host)
     if (workers > 1 or reload) and mode == "live":
         # Every spawned worker/reload process rebuilds its own session via
         # serve_app(), which for a live broker means a fresh token/auth flow

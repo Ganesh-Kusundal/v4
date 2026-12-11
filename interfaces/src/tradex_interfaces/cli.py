@@ -457,7 +457,7 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
 
     from tradex_interfaces.fastapi_app import (
         _require_api_key_for_live,
-        _require_live_bind_loopback,
+        _require_loopback_bind,
         start_fastapi_server,
     )
 
@@ -467,7 +467,7 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
     session: Any = None
     try:
         _require_api_key_for_live(mode, args.api_key)
-        _require_live_bind_loopback(broker_id, mode, args.host)
+        _require_loopback_bind(broker_id, mode, args.host)
         if reused:
             session = getattr(runtime, "session", None)
             if session is None:
