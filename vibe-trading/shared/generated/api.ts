@@ -1113,6 +1113,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/desk/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate */
+        post: operations["evaluate_desk_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desk/orders/{order_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Order */
+        post: operations["cancel_order_desk_orders__order_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desk/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proposal */
+        get: operations["get_proposal_desk_proposals__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desk/proposals/{proposal_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Proposal */
+        post: operations["confirm_proposal_desk_proposals__proposal_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desk/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose */
+        post: operations["propose_desk_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desk/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Desk State */
+        get: operations["desk_state_desk_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desk/workspace/heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Heatmap Route */
+        post: operations["sync_heatmap_route_desk_workspace_heatmap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions": {
         parameters: {
             query?: never;
@@ -1283,6 +1402,74 @@ export interface paths {
         get: operations["get_option_chain_option_chain__underlying__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/options/payoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Options Payoff */
+        post: operations["options_payoff_options_payoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/options/strategy-compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Options Compare */
+        post: operations["options_compare_options_strategy_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/options/volatility-surface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Volatility Surface */
+        post: operations["volatility_surface_options_volatility_surface_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/options/volatility-surface/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Volatility Surface Diagnostics */
+        post: operations["volatility_surface_diagnostics_options_volatility_surface_diagnostics_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1892,6 +2079,90 @@ export interface components {
             /** Cancelled */
             cancelled: boolean;
         };
+        /** CandidateBody */
+        CandidateBody: {
+            /**
+             * Catalyst Type
+             * @default None
+             */
+            catalyst_type: string;
+            /**
+             * Chasing Confirmed
+             * @default false
+             */
+            chasing_confirmed: boolean;
+            /**
+             * Corporate Action Verified
+             * @default false
+             */
+            corporate_action_verified: boolean;
+            /** Is Circuit Prone */
+            is_circuit_prone?: boolean | null;
+            /**
+             * Is Fresh News
+             * @default false
+             */
+            is_fresh_news: boolean;
+            /** Is Low Free Float */
+            is_low_free_float?: boolean | null;
+            /** Is T2T */
+            is_t2t?: boolean | null;
+            /**
+             * Key Levels Note
+             * @default
+             */
+            key_levels_note: string;
+            /**
+             * Max Risk Pct
+             * @default 1
+             */
+            max_risk_pct: number;
+            /**
+             * Orb Breakout With Volume
+             * @default false
+             */
+            orb_breakout_with_volume: boolean;
+            /** Planned Entry */
+            planned_entry: number;
+            /** Planned Quantity */
+            planned_quantity: number;
+            /** Planned Stop Loss */
+            planned_stop_loss: number;
+            /** Planned Target */
+            planned_target?: number | null;
+            /**
+             * Product Mode
+             * @default MIS
+             */
+            product_mode: string;
+            /**
+             * Relative Strength Vs Nifty
+             * @default
+             */
+            relative_strength_vs_nifty: string;
+            /**
+             * Side
+             * @default LONG
+             */
+            side: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Tick Size
+             * @default 0.05
+             */
+            tick_size: number;
+            /**
+             * Total Capital
+             * @default 0
+             */
+            total_capital: number;
+            /**
+             * Vwap Status
+             * @default
+             */
+            vwap_status: string;
+        };
         /** ChartAccountResponse */
         ChartAccountResponse: {
             /** Account Id */
@@ -1932,6 +2203,72 @@ export interface components {
             source: string;
             /** Symbol */
             symbol?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** DeskCancelRequest */
+        DeskCancelRequest: {
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
+        /** DeskCancelResponse */
+        DeskCancelResponse: {
+            /** Order Id */
+            order_id: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Status */
+            status: string;
+        };
+        /** DeskConfirmResponse */
+        DeskConfirmResponse: {
+            /** Order Id */
+            order_id: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Status */
+            status: string;
+        };
+        /** DeskEvaluateRequest */
+        DeskEvaluateRequest: {
+            candidate: components["schemas"]["CandidateBody"];
+            market: components["schemas"]["MarketViewBody"];
+        };
+        /** DeskProposeRequest */
+        DeskProposeRequest: {
+            /** Candidate Id */
+            candidate_id: string;
+        };
+        /**
+         * DeskWorkspaceResponse
+         * @description Hydrated desk workspace (state + re-evaluated candidates).
+         */
+        DeskWorkspaceResponse: {
+            /** Candidates */
+            candidates?: {
+                [key: string]: unknown;
+            }[];
+            /** Is No Trade Day */
+            is_no_trade_day?: boolean | null;
+            /** Passing Count */
+            passing_count?: number | null;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Sectors */
+            sectors?: {
+                [key: string]: unknown;
+            }[];
+            /** Watchlist Count */
+            watchlist_count?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -2012,6 +2349,43 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /** GateResultResponse */
+        GateResultResponse: {
+            /** All Passed */
+            all_passed: boolean;
+            /** Atr Pct Of Price */
+            atr_pct_of_price: number;
+            /** Auto Reject Reasons */
+            auto_reject_reasons: string[];
+            /** Auto Rejected */
+            auto_rejected: boolean;
+            /** Catalyst Passed */
+            catalyst_passed: boolean;
+            /**
+             * Fee Schedule
+             * @default unverified
+             */
+            fee_schedule: string;
+            /** Liquidity Passed */
+            liquidity_passed: boolean;
+            /** Passed Count */
+            passed_count: number;
+            /** Restrictions Passed */
+            restrictions_passed: boolean;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Spread */
+            spread: number;
+            /** Technical Passed */
+            technical_passed: boolean;
+            /** Volatility Passed */
+            volatility_passed: boolean;
+            /** Warnings */
+            warnings: string[];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -2029,6 +2403,29 @@ export interface components {
             session_state?: string | null;
             /** Status */
             status: string;
+        };
+        /** HeatmapSyncRequest */
+        HeatmapSyncRequest: {
+            /** As Of */
+            as_of?: string | null;
+            /** Sectors */
+            sectors?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** HeatmapSyncResponse */
+        HeatmapSyncResponse: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Sectors */
+            sectors?: {
+                [key: string]: unknown;
+            }[];
         };
         /**
          * HistoryBar
@@ -2962,6 +3359,32 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** MarketViewBody */
+        MarketViewBody: {
+            /** Ask Price */
+            ask_price: number;
+            /** Atr14 */
+            atr14: number;
+            /**
+             * Atr Timeframe
+             * @default Daily
+             */
+            atr_timeframe: string;
+            /** Avg Daily Volume */
+            avg_daily_volume: number;
+            /** Beta */
+            beta?: number | null;
+            /** Bid Depth Qty */
+            bid_depth_qty?: number | null;
+            /** Bid Price */
+            bid_price: number;
+            /** Book Observed */
+            book_observed?: boolean | null;
+            /** Day Change Pct */
+            day_change_pct: number;
+            /** Price */
+            price: number;
+        };
         /** MessageIn */
         MessageIn: {
             /** Model */
@@ -3030,6 +3453,167 @@ export interface components {
             }[] | null;
             /** Underlying */
             underlying?: string | null;
+        };
+        /** OptionsCompareRequest */
+        OptionsCompareRequest: {
+            /** Alternatives */
+            alternatives?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Baseline Index
+             * @default 0
+             */
+            baseline_index: number;
+            /** Commission Rate */
+            commission_rate: number;
+            /** Dividend Yield */
+            dividend_yield: number;
+            /** Entry Spot */
+            entry_spot: number;
+            /** Expiry Days */
+            expiry_days: number;
+            /** Expiry Spot Values */
+            expiry_spot_values?: number[] | null;
+            /** Multiplier */
+            multiplier: number;
+            /** Risk Free Rate */
+            risk_free_rate: number;
+            /** Scenario Iv Values */
+            scenario_iv_values?: number[] | null;
+            /** Spot Max */
+            spot_max?: number | null;
+            /** Spot Min */
+            spot_min?: number | null;
+            /**
+             * Spot Points
+             * @default 121
+             */
+            spot_points: number;
+            /** Strategies */
+            strategies: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Underlying Qty
+             * @default 0
+             */
+            underlying_qty: number;
+            /** Volatility */
+            volatility: number;
+        };
+        /** OptionsCompareResponse */
+        OptionsCompareResponse: {
+            /** Comparison */
+            comparison?: {
+                [key: string]: unknown;
+            } | null;
+            /** Expiry Curve */
+            expiry_curve?: {
+                [key: string]: unknown;
+            } | null;
+            /** Limitations */
+            limitations?: string[] | null;
+            /** Scenario Grid */
+            scenario_grid?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Status */
+            status?: string | null;
+            /** Strategies */
+            strategies?: {
+                [key: string]: unknown;
+            }[] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** OptionsPayoffRequest */
+        OptionsPayoffRequest: {
+            /** Alternatives */
+            alternatives?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Commission Rate */
+            commission_rate: number;
+            /** Dividend Yield */
+            dividend_yield: number;
+            /** Entry Spot */
+            entry_spot: number;
+            /** Expiry Days */
+            expiry_days: number;
+            /** Expiry Spot Values */
+            expiry_spot_values?: number[] | null;
+            /** Legs */
+            legs: {
+                [key: string]: unknown;
+            }[];
+            /** Multiplier */
+            multiplier: number;
+            /** Risk Free Rate */
+            risk_free_rate: number;
+            /** Scenario Iv Values */
+            scenario_iv_values?: number[] | null;
+            /** Spot Max */
+            spot_max?: number | null;
+            /** Spot Min */
+            spot_min?: number | null;
+            /**
+             * Spot Points
+             * @default 121
+             */
+            spot_points: number;
+            /**
+             * Underlying Qty
+             * @default 0
+             */
+            underlying_qty: number;
+            /** Volatility */
+            volatility: number;
+        };
+        /** OptionsPayoffResponse */
+        OptionsPayoffResponse: {
+            /** Alternatives */
+            alternatives?: unknown;
+            /** Comparisons */
+            comparisons?: unknown;
+            /** Expiry Curve */
+            expiry_curve?: {
+                [key: string]: unknown;
+            } | null;
+            /** Expiry Scenarios */
+            expiry_scenarios?: unknown;
+            /** Greeks */
+            greeks?: {
+                [key: string]: unknown;
+            } | null;
+            /** Inputs */
+            inputs?: {
+                [key: string]: unknown;
+            } | null;
+            /** Limitations */
+            limitations?: string[] | null;
+            /** Scenario Grid */
+            scenario_grid?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Status */
+            status?: string | null;
+            /** Summary */
+            summary?: {
+                [key: string]: unknown;
+            } | null;
+        } & {
+            [key: string]: unknown;
         };
         /** OrderResponse */
         OrderResponse: {
@@ -3151,6 +3735,29 @@ export interface components {
              * @default 1.0.0
              */
             schema_version: string;
+        };
+        /** ProposalResponse */
+        ProposalResponse: {
+            /** Candidate Id */
+            candidate_id?: string | null;
+            /** Expires At */
+            expires_at: string;
+            /**
+             * Fee Schedule
+             * @default unverified
+             */
+            fee_schedule: string;
+            /** Order Id */
+            order_id?: string | null;
+            /** Proposal Id */
+            proposal_id: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** State */
+            state: string;
         };
         /** ProviderModelsOut */
         ProviderModelsOut: {
@@ -3692,6 +4299,88 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** VolSurfaceDiagnosticsRequest */
+        VolSurfaceDiagnosticsRequest: {
+            /** Dividend Yield */
+            dividend_yield: number;
+            /** Observations */
+            observations: {
+                [key: string]: number;
+            }[];
+            /** Risk Free Rate */
+            risk_free_rate: number;
+            /** Spot */
+            spot: number;
+        };
+        /** VolSurfaceDiagnosticsResponse */
+        VolSurfaceDiagnosticsResponse: {
+            /** Basis */
+            basis?: string | null;
+            /** Checked */
+            checked?: {
+                [key: string]: unknown;
+            } | null;
+            /** Findings */
+            findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Limit */
+            limit?: number | null;
+            /** Parameters */
+            parameters?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Scope */
+            scope?: string | null;
+            /** Slices */
+            slices?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Total Findings */
+            total_findings?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** VolSurfaceRequest */
+        VolSurfaceRequest: {
+            /** Expiries */
+            expiries?: number[] | null;
+            /** Observations */
+            observations: {
+                [key: string]: number;
+            }[];
+            /** Spot */
+            spot: number;
+            /** Strikes */
+            strikes?: number[] | null;
+        };
+        /** VolSurfaceResponse */
+        VolSurfaceResponse: {
+            /** Expiries */
+            expiries?: number[] | null;
+            /** Interpolation */
+            interpolation?: {
+                [key: string]: unknown;
+            } | null;
+            /** Points */
+            points?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Strikes */
+            strikes?: number[] | null;
+        } & {
+            [key: string]: unknown;
         };
         /** WorkspaceDetail */
         WorkspaceDetail: {
@@ -5596,6 +6285,222 @@ export interface operations {
             };
         };
     };
+    evaluate_desk_evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskEvaluateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateResultResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_order_desk_orders__order_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskCancelResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proposal_desk_proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_proposal_desk_proposals__proposal_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskConfirmResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_desk_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskProposeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    desk_state_desk_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskWorkspaceResponse"];
+                };
+            };
+        };
+    };
+    sync_heatmap_route_desk_workspace_heatmap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeatmapSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeatmapSyncResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_extensions_extensions_get: {
         parameters: {
             query?: never;
@@ -5802,6 +6707,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OptionChainResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    options_payoff_options_payoff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionsPayoffRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionsPayoffResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    options_compare_options_strategy_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionsCompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionsCompareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    volatility_surface_options_volatility_surface_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolSurfaceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolSurfaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    volatility_surface_diagnostics_options_volatility_surface_diagnostics_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolSurfaceDiagnosticsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolSurfaceDiagnosticsResponse"];
                 };
             };
             /** @description Validation Error */

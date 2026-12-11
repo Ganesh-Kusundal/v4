@@ -355,6 +355,144 @@
         "title": "CancelOut",
         "type": "object"
       },
+      "CandidateBody": {
+        "additionalProperties": false,
+        "properties": {
+          "catalyst_type": {
+            "default": "None",
+            "title": "Catalyst Type",
+            "type": "string"
+          },
+          "chasing_confirmed": {
+            "default": false,
+            "title": "Chasing Confirmed",
+            "type": "boolean"
+          },
+          "corporate_action_verified": {
+            "default": false,
+            "title": "Corporate Action Verified",
+            "type": "boolean"
+          },
+          "is_circuit_prone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Circuit Prone"
+          },
+          "is_fresh_news": {
+            "default": false,
+            "title": "Is Fresh News",
+            "type": "boolean"
+          },
+          "is_low_free_float": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Low Free Float"
+          },
+          "is_t2t": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is T2T"
+          },
+          "key_levels_note": {
+            "default": "",
+            "title": "Key Levels Note",
+            "type": "string"
+          },
+          "max_risk_pct": {
+            "default": 1.0,
+            "title": "Max Risk Pct",
+            "type": "number"
+          },
+          "orb_breakout_with_volume": {
+            "default": false,
+            "title": "Orb Breakout With Volume",
+            "type": "boolean"
+          },
+          "planned_entry": {
+            "title": "Planned Entry",
+            "type": "number"
+          },
+          "planned_quantity": {
+            "title": "Planned Quantity",
+            "type": "integer"
+          },
+          "planned_stop_loss": {
+            "title": "Planned Stop Loss",
+            "type": "number"
+          },
+          "planned_target": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Target"
+          },
+          "product_mode": {
+            "default": "MIS",
+            "title": "Product Mode",
+            "type": "string"
+          },
+          "relative_strength_vs_nifty": {
+            "default": "",
+            "title": "Relative Strength Vs Nifty",
+            "type": "string"
+          },
+          "side": {
+            "default": "LONG",
+            "title": "Side",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "tick_size": {
+            "default": 0.05,
+            "title": "Tick Size",
+            "type": "number"
+          },
+          "total_capital": {
+            "default": 0.0,
+            "title": "Total Capital",
+            "type": "number"
+          },
+          "vwap_status": {
+            "default": "",
+            "title": "Vwap Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "planned_entry",
+          "planned_stop_loss",
+          "planned_quantity"
+        ],
+        "title": "CandidateBody",
+        "type": "object"
+      },
       "ChartAccountResponse": {
         "additionalProperties": false,
         "properties": {
@@ -454,6 +592,161 @@
           "source"
         ],
         "title": "CoverageOut",
+        "type": "object"
+      },
+      "DeskCancelRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "DeskCancelRequest",
+        "type": "object"
+      },
+      "DeskCancelResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "status"
+        ],
+        "title": "DeskCancelResponse",
+        "type": "object"
+      },
+      "DeskConfirmResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "status"
+        ],
+        "title": "DeskConfirmResponse",
+        "type": "object"
+      },
+      "DeskEvaluateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/CandidateBody"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketViewBody"
+          }
+        },
+        "required": [
+          "candidate",
+          "market"
+        ],
+        "title": "DeskEvaluateRequest",
+        "type": "object"
+      },
+      "DeskProposeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_id": {
+            "title": "Candidate Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "candidate_id"
+        ],
+        "title": "DeskProposeRequest",
+        "type": "object"
+      },
+      "DeskWorkspaceResponse": {
+        "additionalProperties": true,
+        "description": "Hydrated desk workspace (state + re-evaluated candidates).",
+        "properties": {
+          "candidates": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "is_no_trade_day": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is No Trade Day"
+          },
+          "passing_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passing Count"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sectors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sectors",
+            "type": "array"
+          },
+          "watchlist_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watchlist Count"
+          }
+        },
+        "title": "DeskWorkspaceResponse",
         "type": "object"
       },
       "EntityOut": {
@@ -632,6 +925,91 @@
         "title": "FutureContract",
         "type": "object"
       },
+      "GateResultResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "all_passed": {
+            "title": "All Passed",
+            "type": "boolean"
+          },
+          "atr_pct_of_price": {
+            "title": "Atr Pct Of Price",
+            "type": "number"
+          },
+          "auto_reject_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Auto Reject Reasons",
+            "type": "array"
+          },
+          "auto_rejected": {
+            "title": "Auto Rejected",
+            "type": "boolean"
+          },
+          "catalyst_passed": {
+            "title": "Catalyst Passed",
+            "type": "boolean"
+          },
+          "fee_schedule": {
+            "default": "unverified",
+            "title": "Fee Schedule",
+            "type": "string"
+          },
+          "liquidity_passed": {
+            "title": "Liquidity Passed",
+            "type": "boolean"
+          },
+          "passed_count": {
+            "title": "Passed Count",
+            "type": "integer"
+          },
+          "restrictions_passed": {
+            "title": "Restrictions Passed",
+            "type": "boolean"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "spread": {
+            "title": "Spread",
+            "type": "number"
+          },
+          "technical_passed": {
+            "title": "Technical Passed",
+            "type": "boolean"
+          },
+          "volatility_passed": {
+            "title": "Volatility Passed",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "liquidity_passed",
+          "volatility_passed",
+          "restrictions_passed",
+          "catalyst_passed",
+          "technical_passed",
+          "spread",
+          "atr_pct_of_price",
+          "passed_count",
+          "auto_rejected",
+          "auto_reject_reasons",
+          "warnings",
+          "all_passed"
+        ],
+        "title": "GateResultResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -701,6 +1079,63 @@
           "status"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "HeatmapSyncRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "sectors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sectors",
+            "type": "array"
+          }
+        },
+        "title": "HeatmapSyncRequest",
+        "type": "object"
+      },
+      "HeatmapSyncResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sectors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sectors",
+            "type": "array"
+          }
+        },
+        "title": "HeatmapSyncResponse",
         "type": "object"
       },
       "HistoryBar": {
@@ -2777,6 +3212,83 @@
         "title": "LlmTestOut",
         "type": "object"
       },
+      "MarketViewBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ask_price": {
+            "title": "Ask Price",
+            "type": "number"
+          },
+          "atr14": {
+            "title": "Atr14",
+            "type": "number"
+          },
+          "atr_timeframe": {
+            "default": "Daily",
+            "title": "Atr Timeframe",
+            "type": "string"
+          },
+          "avg_daily_volume": {
+            "title": "Avg Daily Volume",
+            "type": "number"
+          },
+          "beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta"
+          },
+          "bid_depth_qty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid Depth Qty"
+          },
+          "bid_price": {
+            "title": "Bid Price",
+            "type": "number"
+          },
+          "book_observed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Observed"
+          },
+          "day_change_pct": {
+            "title": "Day Change Pct",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          }
+        },
+        "required": [
+          "price",
+          "day_change_pct",
+          "avg_daily_volume",
+          "bid_price",
+          "ask_price",
+          "atr14"
+        ],
+        "title": "MarketViewBody",
+        "type": "object"
+      },
       "MessageIn": {
         "properties": {
           "model": {
@@ -2950,6 +3462,461 @@
           }
         },
         "title": "OptionChainResponse",
+        "type": "object"
+      },
+      "OptionsCompareRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "alternatives": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alternatives"
+          },
+          "baseline_index": {
+            "default": 0,
+            "title": "Baseline Index",
+            "type": "integer"
+          },
+          "commission_rate": {
+            "title": "Commission Rate",
+            "type": "number"
+          },
+          "dividend_yield": {
+            "title": "Dividend Yield",
+            "type": "number"
+          },
+          "entry_spot": {
+            "title": "Entry Spot",
+            "type": "number"
+          },
+          "expiry_days": {
+            "title": "Expiry Days",
+            "type": "number"
+          },
+          "expiry_spot_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Spot Values"
+          },
+          "multiplier": {
+            "title": "Multiplier",
+            "type": "number"
+          },
+          "risk_free_rate": {
+            "title": "Risk Free Rate",
+            "type": "number"
+          },
+          "scenario_iv_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Iv Values"
+          },
+          "spot_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot Max"
+          },
+          "spot_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot Min"
+          },
+          "spot_points": {
+            "default": 121,
+            "title": "Spot Points",
+            "type": "integer"
+          },
+          "strategies": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Strategies",
+            "type": "array"
+          },
+          "underlying_qty": {
+            "default": 0.0,
+            "title": "Underlying Qty",
+            "type": "number"
+          },
+          "volatility": {
+            "title": "Volatility",
+            "type": "number"
+          }
+        },
+        "required": [
+          "entry_spot",
+          "expiry_days",
+          "risk_free_rate",
+          "volatility",
+          "multiplier",
+          "commission_rate",
+          "dividend_yield",
+          "strategies"
+        ],
+        "title": "OptionsCompareRequest",
+        "type": "object"
+      },
+      "OptionsCompareResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "comparison": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison"
+          },
+          "expiry_curve": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Curve"
+          },
+          "limitations": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limitations"
+          },
+          "scenario_grid": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Grid"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "strategies": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategies"
+          }
+        },
+        "title": "OptionsCompareResponse",
+        "type": "object"
+      },
+      "OptionsPayoffRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "alternatives": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alternatives"
+          },
+          "commission_rate": {
+            "title": "Commission Rate",
+            "type": "number"
+          },
+          "dividend_yield": {
+            "title": "Dividend Yield",
+            "type": "number"
+          },
+          "entry_spot": {
+            "title": "Entry Spot",
+            "type": "number"
+          },
+          "expiry_days": {
+            "title": "Expiry Days",
+            "type": "number"
+          },
+          "expiry_spot_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Spot Values"
+          },
+          "legs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Legs",
+            "type": "array"
+          },
+          "multiplier": {
+            "title": "Multiplier",
+            "type": "number"
+          },
+          "risk_free_rate": {
+            "title": "Risk Free Rate",
+            "type": "number"
+          },
+          "scenario_iv_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Iv Values"
+          },
+          "spot_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot Max"
+          },
+          "spot_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spot Min"
+          },
+          "spot_points": {
+            "default": 121,
+            "title": "Spot Points",
+            "type": "integer"
+          },
+          "underlying_qty": {
+            "default": 0.0,
+            "title": "Underlying Qty",
+            "type": "number"
+          },
+          "volatility": {
+            "title": "Volatility",
+            "type": "number"
+          }
+        },
+        "required": [
+          "entry_spot",
+          "expiry_days",
+          "risk_free_rate",
+          "volatility",
+          "multiplier",
+          "commission_rate",
+          "dividend_yield",
+          "legs"
+        ],
+        "title": "OptionsPayoffRequest",
+        "type": "object"
+      },
+      "OptionsPayoffResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "alternatives": {
+            "title": "Alternatives"
+          },
+          "comparisons": {
+            "title": "Comparisons"
+          },
+          "expiry_curve": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Curve"
+          },
+          "expiry_scenarios": {
+            "title": "Expiry Scenarios"
+          },
+          "greeks": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeks"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "limitations": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limitations"
+          },
+          "scenario_grid": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Grid"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "OptionsPayoffResponse",
         "type": "object"
       },
       "OrderResponse": {
@@ -3393,6 +4360,62 @@
           "result"
         ],
         "title": "ProfileResponse",
+        "type": "object"
+      },
+      "ProposalResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Id"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fee_schedule": {
+            "default": "unverified",
+            "title": "Fee Schedule",
+            "type": "string"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "state",
+          "expires_at"
+        ],
+        "title": "ProposalResponse",
         "type": "object"
       },
       "ProviderModelsOut": {
@@ -4664,6 +5687,271 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VolSurfaceDiagnosticsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dividend_yield": {
+            "title": "Dividend Yield",
+            "type": "number"
+          },
+          "observations": {
+            "items": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "risk_free_rate": {
+            "title": "Risk Free Rate",
+            "type": "number"
+          },
+          "spot": {
+            "title": "Spot",
+            "type": "number"
+          }
+        },
+        "required": [
+          "observations",
+          "spot",
+          "risk_free_rate",
+          "dividend_yield"
+        ],
+        "title": "VolSurfaceDiagnosticsRequest",
+        "type": "object"
+      },
+      "VolSurfaceDiagnosticsResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "checked": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameters"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "slices": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slices"
+          },
+          "total_findings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Findings"
+          }
+        },
+        "title": "VolSurfaceDiagnosticsResponse",
+        "type": "object"
+      },
+      "VolSurfaceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expiries": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiries"
+          },
+          "observations": {
+            "items": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "spot": {
+            "title": "Spot",
+            "type": "number"
+          },
+          "strikes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strikes"
+          }
+        },
+        "required": [
+          "observations",
+          "spot"
+        ],
+        "title": "VolSurfaceRequest",
+        "type": "object"
+      },
+      "VolSurfaceResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "expiries": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiries"
+          },
+          "interpolation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interpolation"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "strikes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strikes"
+          }
+        },
+        "title": "VolSurfaceResponse",
         "type": "object"
       },
       "WorkspaceDetail": {
@@ -7466,6 +8754,286 @@
         "summary": "Day State"
       }
     },
+    "/desk/evaluate": {
+      "post": {
+        "operationId": "evaluate_desk_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateResultResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/desk/orders/{order_id}/cancel": {
+      "post": {
+        "operationId": "cancel_order_desk_orders__order_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskCancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Order",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/desk/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "get_proposal_desk_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Proposal",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/desk/proposals/{proposal_id}/confirm": {
+      "post": {
+        "operationId": "confirm_proposal_desk_proposals__proposal_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskConfirmResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Proposal",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/desk/propose": {
+      "post": {
+        "operationId": "propose_desk_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/desk/state": {
+      "get": {
+        "operationId": "desk_state_desk_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Desk State",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/desk/workspace/heatmap": {
+      "post": {
+        "operationId": "sync_heatmap_route_desk_workspace_heatmap_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeatmapSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeatmapSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Heatmap Route",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
     "/extensions": {
       "get": {
         "description": "List broker capability flags.",
@@ -7746,6 +9314,170 @@
           }
         },
         "summary": "Get Option Chain"
+      }
+    },
+    "/options/payoff": {
+      "post": {
+        "operationId": "options_payoff_options_payoff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionsPayoffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsPayoffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Options Payoff",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/options/strategy-compare": {
+      "post": {
+        "operationId": "options_compare_options_strategy_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionsCompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsCompareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Options Compare",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/options/volatility-surface": {
+      "post": {
+        "operationId": "volatility_surface_options_volatility_surface_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolSurfaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolSurfaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Volatility Surface",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/options/volatility-surface/diagnostics": {
+      "post": {
+        "operationId": "volatility_surface_diagnostics_options_volatility_surface_diagnostics_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolSurfaceDiagnosticsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolSurfaceDiagnosticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Volatility Surface Diagnostics",
+        "tags": [
+          "options"
+        ]
       }
     },
     "/orders": {

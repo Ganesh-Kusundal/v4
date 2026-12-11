@@ -694,6 +694,224 @@ class FutureChainResponse(VersionedResponse):
 
 
 # ---------------------------------------------------------------------------
+# Desk routes (W4A T7): thin delegations to tradex_application.desk (W4B).
+# Candidate/MarketView bodies mirror the desk() dataclasses field-for-field.
+# ---------------------------------------------------------------------------
+
+
+class DeskProposeRequest(_Strict):
+    candidate_id: str
+
+
+class DeskCancelRequest(_Strict):
+    idempotency_key: str
+
+
+class CandidateBody(_Strict):
+    symbol: str
+    planned_entry: float
+    planned_stop_loss: float
+    planned_quantity: int
+    total_capital: float = 0.0
+    max_risk_pct: float = 1.0
+    planned_target: float | None = None
+    side: str = "LONG"
+    product_mode: str = "MIS"
+    tick_size: float = 0.05
+    key_levels_note: str = ""
+    chasing_confirmed: bool = False
+    is_circuit_prone: bool | None = None
+    is_t2t: bool | None = None
+    is_low_free_float: bool | None = None
+    corporate_action_verified: bool = False
+    catalyst_type: str = "None"
+    is_fresh_news: bool = False
+    vwap_status: str = ""
+    orb_breakout_with_volume: bool = False
+    relative_strength_vs_nifty: str = ""
+
+
+class MarketViewBody(_Strict):
+    price: float
+    day_change_pct: float
+    avg_daily_volume: float
+    bid_price: float
+    ask_price: float
+    atr14: float
+    atr_timeframe: str = "Daily"
+    beta: float | None = None
+    book_observed: bool | None = None
+    bid_depth_qty: float | None = None
+
+
+class DeskEvaluateRequest(_Strict):
+    candidate: CandidateBody
+    market: MarketViewBody
+
+
+class GateResultResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    liquidity_passed: bool
+    volatility_passed: bool
+    restrictions_passed: bool
+    catalyst_passed: bool
+    technical_passed: bool
+    spread: float
+    atr_pct_of_price: float
+    passed_count: int
+    auto_rejected: bool
+    auto_reject_reasons: list[str]
+    warnings: list[str]
+    all_passed: bool
+    fee_schedule: str = "unverified"
+
+
+class ProposalResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    proposal_id: str
+    candidate_id: str | None = None
+    state: str
+    expires_at: str
+    order_id: str | None = None
+    fee_schedule: str = "unverified"
+
+
+class DeskConfirmResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    order_id: str
+    status: str
+
+
+class DeskCancelResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    order_id: str
+    status: str
+
+
+class DeskWorkspaceResponse(VersionedResponse):
+    """Hydrated desk workspace (state + re-evaluated candidates)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    passing_count: int | None = None
+    watchlist_count: int | None = None
+    is_no_trade_day: bool | None = None
+    sectors: list[dict[str, Any]] = Field(default_factory=list)
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class HeatmapSyncRequest(_Strict):
+    sectors: list[dict[str, Any]] = Field(default_factory=list)
+    as_of: str | None = None
+
+
+class HeatmapSyncResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    as_of: str | None = None
+    sectors: list[dict[str, Any]] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Options routes (W4A T7): thin delegations to tradex_analytics.options (W4C).
+# Response envelopes declare the maths functions' top-level keys and allow
+# extras so additive analytics fields never break the wire.
+# ---------------------------------------------------------------------------
+
+
+class _OptionsParams(_Strict):
+    entry_spot: float
+    expiry_days: float
+    risk_free_rate: float
+    volatility: float
+    multiplier: float
+    commission_rate: float
+    dividend_yield: float
+    underlying_qty: float = 0.0
+    spot_min: float | None = None
+    spot_max: float | None = None
+    spot_points: int = 121
+    scenario_iv_values: list[float] | None = None
+    expiry_spot_values: list[float] | None = None
+    alternatives: list[dict[str, Any]] | None = None
+
+
+class OptionsPayoffRequest(_OptionsParams):
+    legs: list[dict[str, Any]]
+
+
+class OptionsCompareRequest(_OptionsParams):
+    strategies: list[dict[str, Any]]
+    baseline_index: int = 0
+
+
+class OptionsPayoffResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    status: str | None = None
+    inputs: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+    greeks: dict[str, Any] | None = None
+    expiry_scenarios: Any = None
+    expiry_curve: dict[str, Any] | None = None
+    scenario_grid: dict[str, Any] | None = None
+    alternatives: Any = None
+    comparisons: Any = None
+    limitations: list[str] | None = None
+
+
+class OptionsCompareResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    status: str | None = None
+    comparison: dict[str, Any] | None = None
+    strategies: list[dict[str, Any]] | None = None
+    expiry_curve: dict[str, Any] | None = None
+    scenario_grid: dict[str, Any] | None = None
+    limitations: list[str] | None = None
+
+
+class VolSurfaceRequest(_Strict):
+    observations: list[dict[str, float]]
+    spot: float
+    strikes: list[float] | None = None
+    expiries: list[float] | None = None
+
+
+class VolSurfaceResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    strikes: list[float] | None = None
+    expiries: list[float] | None = None
+    interpolation: dict[str, Any] | None = None
+    points: list[dict[str, Any]] | None = None
+
+
+class VolSurfaceDiagnosticsRequest(_Strict):
+    observations: list[dict[str, float]]
+    spot: float
+    risk_free_rate: float
+    dividend_yield: float
+
+
+class VolSurfaceDiagnosticsResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    basis: str | None = None
+    scope: str | None = None
+    parameters: dict[str, Any] | None = None
+    checked: dict[str, Any] | None = None
+    slices: list[dict[str, Any]] | None = None
+    total_findings: int | None = None
+    limit: int | None = None
+    findings: list[dict[str, Any]] | None = None
+
+
+# ---------------------------------------------------------------------------
 # Research runs (W4A T5): POST /api/runs takes a PlanSpec-shaped body and
 # answers 202 + run id; results are read back by run. ``mode`` says which
 # driver path ran: "screened" (fast ScannerEngine screen/scan) or
@@ -926,6 +1144,26 @@ __all__ = [
     "WorkspaceDetail",
     "WorkspacePutResponse",
     "WorkspaceSummary",
+    "CandidateBody",
+    "DeskCancelRequest",
+    "DeskCancelResponse",
+    "DeskConfirmResponse",
+    "DeskEvaluateRequest",
+    "DeskProposeRequest",
+    "DeskWorkspaceResponse",
+    "GateResultResponse",
+    "HeatmapSyncRequest",
+    "HeatmapSyncResponse",
+    "MarketViewBody",
+    "OptionsCompareRequest",
+    "OptionsCompareResponse",
+    "OptionsPayoffRequest",
+    "OptionsPayoffResponse",
+    "ProposalResponse",
+    "VolSurfaceDiagnosticsRequest",
+    "VolSurfaceDiagnosticsResponse",
+    "VolSurfaceRequest",
+    "VolSurfaceResponse",
     "PlanStrategyBody",
     "ResearchPlanRequest",
     "ResearchRunListItem",
