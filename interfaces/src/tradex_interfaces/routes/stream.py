@@ -230,11 +230,7 @@ async def ws_stream(
     registry: Any,
     outbound_max: int,
     normalize_depth: Any,
-    *,
-    replay_guard: Any | None = None,
 ) -> None:
-    # ``replay_guard`` accepted-and-ignored (W3D T5): replay runs are
-    # run-scoped now; INT removes the kwarg with the fastapi_app wiring.
     """Bridge the ReactiveBus onto a single /ws/stream client.
 
     Args:

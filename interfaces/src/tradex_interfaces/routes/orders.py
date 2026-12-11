@@ -428,13 +428,7 @@ def _make_audit_dep(action: str):
     return _audit
 
 
-def create_orders_router(
-    *,
-    replay_guard: Any | None = None,
-) -> APIRouter:
-    # ``replay_guard`` is accepted-and-ignored for one release: fastapi_app
-    # (INT-owned) still passes it. INT removes the kwarg with its wiring.
-    _ = replay_guard
+def create_orders_router() -> APIRouter:
     app_router = APIRouter()
     app_router.include_router(_base_router)
     # W3D T6 day-state/run-status queries ride this router until INT

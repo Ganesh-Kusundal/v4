@@ -42,8 +42,6 @@ from tradex_interfaces.queueing import (  # noqa: F401  (re-exported)
     _enqueue_control,
     _enqueue_drop_oldest,
 )
-from tradex_interfaces.replay_guard import ReplayGuard
-
 log = logging.getLogger(__name__)
 
 #: Hard cap on HTTP request-body size, enforced before any body parse.
@@ -286,7 +284,6 @@ def create_app(
     session: Any | None = None,
     api_key: str | None = None,
     outbound_max: int = OUTBOUND_QUEUE_MAX,
-    replay_guard: ReplayGuard | None = None,
     max_body_bytes: int = MAX_REQUEST_BODY_BYTES,
 ) -> FastAPI:
     """Create a FastAPI application backed by an optional TradingSession.
@@ -301,9 +298,6 @@ def create_app(
         lifespan=_lifespan,
     )
     app.state.session = session
-    app.state.replay_guard = (
-        replay_guard if replay_guard is not None else ReplayGuard()
-    )
     app.state.live_orders_enabled = (
         getattr(session, "_live_orders_enabled", getattr(session, "live_orders_enabled", True))
         if session is not None
@@ -478,7 +472,7 @@ def create_app(
     )
 
     app.include_router(
-        _orders_route.create_orders_router(replay_guard=app.state.replay_guard),
+        _orders_route.create_orders_router(),
         dependencies=[_Depends(_rlm)],
     )
     for _r in (

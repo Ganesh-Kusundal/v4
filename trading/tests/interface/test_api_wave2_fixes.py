@@ -77,29 +77,199 @@ def test_equity_curve_rides_candle_times_without_duplicate_tail(monkeypatch):
     assert times == [chart._ist_to_utc_seconds(c.timestamp) for c in candles]
 
 
-# (3) cancel under replay ----------------------------------------------------
-def _app_with_active_replay():
-    session = MagicMock()
-    session.state = "READY"
-    session.mode = "paper"
-    session.engine = MagicMock()
-    app = create_app(session=session)
-    app.state.replay_guard.acquire("run-1")
-    return TestClient(app)
+# (3) orders under an active replay run -------------------------------------
+# W3D T5: the process-wide ReplayGuard is gone. A replay *run* is scoped to
+# its own WS connection and never blocks the bound paper/live session, so
+# submit/modify/cancel all pass while a run is active on another connection.
+# (A session whose own mode is "replay" is still blocked by the retained
+# mode check in orders.py — that contract lives in test_replay_order_gate.py.)
+class _OID:
+    def __init__(self, value):
+        self.value = value
+
+    def __str__(self):
+        return self.value
 
 
-def test_cancel_is_not_blocked_by_an_active_replay_run():
-    r = _app_with_active_replay().delete("/orders/abc", headers={"Idempotency-Key": "k1"})
-    assert r.status_code != 422, r.text
+class _Status:
+    value = "ACK"
 
 
-def test_submit_and_modify_stay_blocked_during_replay():
-    c = _app_with_active_replay()
-    r = c.post("/orders", json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
-               headers={"Idempotency-Key": "k2"})
-    assert r.status_code == 422
-    r = c.put("/orders/abc", json={"quantity": 2}, headers={"Idempotency-Key": "k3"})
-    assert r.status_code == 422
+class _Receipt:
+    message = "submitted"
+    status = _Status()
+    order_id = _OID("abc")
+
+
+class _Order:
+    order_id = _OID("abc")
+    status = _Status()
+    price = None
+    quantity = None
+    side = None
+    order_type = None
+    time_in_force = None
+    trigger_price = None
+    product_type = None
+    stop_loss_price = None
+    target_price = None
+
+    def __init__(self):
+        from tradex_domain.instruments import Equity
+
+        self.instrument = Equity.of("NSE", "RELIANCE")
+
+
+class _FakeEngine:
+    """Engine surface the order routes touch; records every call."""
+
+    def __init__(self):
+        self.calls = []
+
+    def orders_allowed(self):
+        from tradex_execution.engine import OrderGate
+
+        return OrderGate(True, None)
+
+    def submit(self, request):
+        self.calls.append("submit")
+        return _Receipt()
+
+    def modify(self, order_id, request):
+        self.calls.append("modify")
+        return _Order()
+
+    def cancel(self, order_id, correlation_id=None):
+        self.calls.append("cancel")
+        return _Order()
+
+    def get_order(self, order_id):
+        return _Order()
+
+
+def _patch_replay_lake(monkeypatch):
+    """Fake datalake with a few M1 candles so a WS replay run can start."""
+    from datetime import datetime, timedelta
+
+    import tradex_domain
+    import tradex_market_data.parquet_storage as parquet_storage
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import OHLC, Candle
+    from tradex_domain.value_objects import Price, Quantity
+
+    instrument = Equity.of("NSE", "TEST")
+    start = datetime(2026, 1, 5, 9, 15)
+    candles = [
+        Candle(
+            instrument=instrument,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(
+                open=Price(Decimal("100")),
+                high=Price(Decimal("101")),
+                low=Price(Decimal("99")),
+                close=Price(Decimal("100")),
+            ),
+            volume=Quantity(Decimal("10")),
+            timestamp=start + timedelta(minutes=i),
+        )
+        for i in range(5)
+    ]
+
+    class _Frame:
+        empty = False
+
+    class _Store:
+        def __init__(self, _base_path, **_kwargs):
+            pass
+
+        def read(self, *_args, **_kwargs):
+            return _Frame()
+
+        def date_range(self, _symbol):
+            return (candles[0].timestamp, candles[-1].timestamp)
+
+    monkeypatch.setattr(parquet_storage, "ParquetStorage", _Store)
+    monkeypatch.setattr(
+        tradex_domain, "candles_from_dataframe", lambda *_a, **_k: list(candles)
+    )
+
+
+class _active_replay:
+    """A paper-session app with a paused replay run live on a WS connection.
+
+    HTTP calls made through ``client`` while the context is open happen
+    *during* the active run — the premise the old guard-acquire built.
+    """
+
+    def __init__(self, monkeypatch):
+        self.monkeypatch = monkeypatch
+
+    def __enter__(self):
+        from tradex_reactive.bus import ReactiveBus
+
+        _patch_replay_lake(self.monkeypatch)
+        session = MagicMock()
+        session.state = "READY"
+        session.mode = "paper"
+        session.bus = ReactiveBus()
+        session.market_feed = None
+        session.engine = _FakeEngine()
+        self.session = session
+        self.client = TestClient(create_app(session=session))
+        self._ws_context = self.client.websocket_connect("/ws/stream")
+        self.ws = self._ws_context.__enter__()
+        self.ws._receive_timeout = 8
+        self.ws.send_json({
+            "type": "replay-start",
+            "instrument": "NSE:TEST",
+            "interval": "1m",
+            "ticks_per_bar": 2,
+            "paused": True,
+        })
+        import time
+
+        deadline = time.monotonic() + 5
+        started = None
+        while time.monotonic() < deadline:
+            msg = self.ws.receive_json()
+            if msg["type"] == "replay-started":
+                started = msg
+                break
+            if msg["type"] == "replay-error":
+                break
+        assert started is not None, "replay run did not start"
+        return self.client
+
+    def __exit__(self, *exc):
+        self.ws.send_json({"type": "replay-stop"})
+        import time
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                if self.ws.receive_json()["type"] == "replay-stopped":
+                    break
+            except Exception:
+                break
+        self._ws_context.__exit__(None, None, None)
+        self.client.close()
+        return False
+
+
+def test_cancel_is_not_blocked_by_an_active_replay_run(monkeypatch):
+    with _active_replay(monkeypatch) as c:
+        r = c.delete("/orders/abc", headers={"Idempotency-Key": "k1"})
+        assert r.status_code == 200, r.text
+
+
+def test_submit_and_modify_not_blocked_by_active_replay_run(monkeypatch):
+    with _active_replay(monkeypatch) as c:
+        r = c.post("/orders", json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
+                   headers={"Idempotency-Key": "k2"})
+        assert r.status_code == 200, r.text
+        r = c.put("/orders/abc", json={"quantity": 2}, headers={"Idempotency-Key": "k3"})
+        assert r.status_code == 200, r.text
 
 
 # (4) portfolio alignment ---------------------------------------------------

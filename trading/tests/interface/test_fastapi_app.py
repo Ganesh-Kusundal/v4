@@ -629,23 +629,68 @@ def test_post_order_with_instrument_id():
     assert r.json()["order_id"] == "ORD-001"
 
 
-def test_post_order_rejects_active_replay_guard_and_recovers():
-    from tradex_interfaces.replay_guard import ReplayGuard
-    from tradex_runtime.session_impl import TradingSession
+def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
+    """W3D T5: no process-wide guard — a WS replay run does not block orders.
 
-    guard = ReplayGuard()
-    guard.acquire("run-1")
-    session = TradingSession.paper(config=_CFG)
-    # W1A fail-closed cash/risk pricing needs a cache quote to price the
-    # MARKET order (INT wave-1 merge fix; mirrors test_portfolio_live_state).
-    from datetime import UTC, datetime
+    The old test acquired a ReplayGuard and expected POST /orders to be
+    refused with 422 until release. Runs are now scoped per connection, so
+    the live/paper session takes orders throughout an active run. (A
+    replay-*mode* session is still refused by orders.py's mode check —
+    test_replay_order_gate.py pins that.)
+    """
+    from datetime import UTC, datetime, timedelta
     from decimal import Decimal
 
+    import tradex_domain
+    import tradex_market_data.parquet_storage as parquet_storage
+    from tradex_domain.enums import Timeframe
+    from tradex_runtime.session_impl import TradingSession
+
+    # Fake lake so the WS replay run below can actually start.
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import OHLC, Candle
+    from tradex_domain.value_objects import Price, Quantity
+
+    _candles = [
+        Candle(
+            instrument=Equity.of("NSE", "TEST"),
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(
+                open=Price(Decimal("100")),
+                high=Price(Decimal("101")),
+                low=Price(Decimal("99")),
+                close=Price(Decimal("100")),
+            ),
+            volume=Quantity(Decimal("10")),
+            timestamp=datetime(2026, 1, 5, 9, 15) + timedelta(minutes=i),
+        )
+        for i in range(5)
+    ]
+
+    class _Frame:
+        empty = False
+
+    class _Store:
+        def __init__(self, _base_path, **_kwargs):
+            pass
+
+        def read(self, *_args, **_kwargs):
+            return _Frame()
+
+        def date_range(self, _symbol):
+            return (_candles[0].timestamp, _candles[-1].timestamp)
+
+    monkeypatch.setattr(parquet_storage, "ParquetStorage", _Store)
+    monkeypatch.setattr(
+        tradex_domain, "candles_from_dataframe", lambda *_a, **_k: list(_candles)
+    )
+
+    session = TradingSession.paper(config=_CFG)
+    # W1A fail-closed cash/risk pricing needs a cache quote (INT wave-1
+    # merge fix; mirrors test_portfolio_live_state).
     session.engine.restore_cash(Decimal("10000000"), re_anchor=True)
 
-    from tradex_domain.instruments import Equity
     from tradex_domain.market import Quote
-    from tradex_domain.value_objects import Price
 
     session.engine.cache.update_quote(
         Quote(
@@ -657,28 +702,55 @@ def test_post_order_rejects_active_replay_guard_and_recovers():
         )
     )
     try:
-        client = TestClient(
-            create_app(session=session, api_key="secret", replay_guard=guard)
-        )
-        body = {
-            "exchange": "NSE",
-            "symbol": "RELIANCE",
-            "side": "BUY",
-            "quantity": 1,
-            "order_type": "MARKET",
-        }
-        headers = {
-            "X-API-Key": "secret",
-            "Idempotency-Key": "replay-guard-order-1",
-        }
+        client = TestClient(create_app(session=session, api_key="secret"))
+        with client.websocket_connect("/ws/stream?api_key=secret") as ws:
+            ws._receive_timeout = 8
+            ws.send_json({
+                "type": "replay-start",
+                "instrument": "NSE:TEST",
+                "interval": "1m",
+                "ticks_per_bar": 2,
+                "paused": True,
+            })
+            import time
 
-        blocked = client.post("/orders", json=body, headers=headers)
-        assert blocked.status_code == 422
-        assert blocked.json()["error"]["message"] == "orders are disabled during replay"
+            deadline = time.monotonic() + 5
+            started = None
+            while time.monotonic() < deadline:
+                msg = ws.receive_json()
+                if msg["type"] == "replay-started":
+                    started = msg
+                    break
+                if msg["type"] == "replay-error":
+                    break
+            assert started is not None, "replay run did not start"
 
-        guard.release("run-1")
-        allowed = client.post("/orders", json=body, headers=headers)
-        assert allowed.status_code == 200, allowed.text
+            # During the active run the paper session still takes orders.
+            # LIMIT priced at the seeded quote: the composed paper fill
+            # source (SimulatedFillSource, W3A ruling) fills from the
+            # request price, not the cache quote.
+            allowed = client.post(
+                "/orders",
+                json={
+                    "exchange": "NSE",
+                    "symbol": "RELIANCE",
+                    "side": "BUY",
+                    "quantity": 1,
+                    "order_type": "LIMIT",
+                    "price": "100.25",
+                },
+                headers={
+                    "X-API-Key": "secret",
+                    "Idempotency-Key": "replay-run-order-1",
+                },
+            )
+            assert allowed.status_code == 200, allowed.text
+
+            ws.send_json({"type": "replay-stop"})
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if ws.receive_json()["type"] == "replay-stopped":
+                    break
     finally:
         session.stop()
 
@@ -1579,6 +1651,11 @@ class TestPaperSessionEndToEnd:
         assert r.json()["session_state"] == "READY"
 
     def test_place_order_then_list_and_fetch(self, client):
+        # LIMIT at the fixture's seeded quote price, not MARKET: since the
+        # W3A paper ruling (4e42bd39) the composed paper fill source is
+        # SimulatedFillSource, which fills from the request's own price and
+        # ignores the cache quote — a priceless MARKET order is rejected
+        # ("without a positive price") even alone, no pollution involved.
         r = client.post(
             "/orders",
             json={
@@ -1586,7 +1663,8 @@ class TestPaperSessionEndToEnd:
                 "symbol": "RELIANCE",
                 "side": "BUY",
                 "quantity": 10,
-                "order_type": "MARKET",
+                "order_type": "LIMIT",
+                "price": "100.25",
             },
             headers={"Idempotency-Key": "paper-e2e-place-1"},
         )

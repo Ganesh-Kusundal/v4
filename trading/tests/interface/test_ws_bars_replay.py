@@ -944,15 +944,14 @@ class TestWriterControlUnderFlood:
 
 class _ReplayFixture:
     def __init__(self, monkeypatch, candles, provider_error=None):
-        from tradex_interfaces.replay_guard import ReplayGuard
-
-        self.guard = ReplayGuard()
+        # W3D T5: the process-wide ReplayGuard is gone — replay runs are
+        # scoped per connection/run, so there is no shared guard to wire in.
         self.bus = ReactiveBus()
         self.session = MagicMock()
         self.session.state = "READY"
         self.session.mode = "paper"
         self.session.bus = self.bus
-        self.app = create_app(session=self.session, replay_guard=self.guard)
+        self.app = create_app(session=self.session)
         self.client = TestClient(self.app)
         self.ws_context = self.client.websocket_connect("/ws/stream")
         self.ws = self.ws_context.__enter__()
@@ -1123,30 +1122,32 @@ def replay_fixture(monkeypatch):
         fixture.close()
 
 
-def test_replay_done_releases_live_key_and_guard(replay_fixture):
+def test_replay_done_releases_run_and_live_bars_resume(replay_fixture):
     replay_fixture.start()
-    replay_fixture.receive_until("replay-started")
-    assert replay_fixture.guard.active is True
+    started = replay_fixture.receive_until("replay-started")
+    assert started["run_id"]
     replay_fixture.natural_finish()
-    assert replay_fixture.guard.active is False
+    # Run-scoped release: no run is active any more, so a control command
+    # is refused instead of acked — the observable successor of the old
+    # ``guard.active is False`` assertion.
+    replay_fixture.send({"type": "replay-pause"})
+    assert replay_fixture.receive_until("replay-error")["type"] == "replay-error"
     live = replay_fixture.publish_live()
     assert live.get("source") == "live"
 
 
-def test_replay_setup_error_releases_guard(replay_fixture, monkeypatch):
+def test_replay_setup_error_releases_run(replay_fixture, monkeypatch):
     replay_fixture.candles = []
     replay_fixture._patch_lake(monkeypatch)
     replay_fixture.start()
     assert replay_fixture.receive_until("replay-error")["type"] == "replay-error"
-    assert replay_fixture.guard.active is False
     assert replay_fixture.publish_live().get("source") == "live"
 
 
-def test_replay_task_exception_releases_guard(replay_fixture):
+def test_replay_task_exception_releases_run(replay_fixture):
     replay_fixture.break_replay_task()
     replay_fixture.start()
     assert replay_fixture.receive_until("replay-error")["type"] == "replay-error"
-    assert replay_fixture.guard.active is False
     assert replay_fixture.publish_live().get("source") == "live"
 
 
@@ -1171,7 +1172,6 @@ def test_replay_seek_never_reuses_partial_bucket(replay_fixture):
 def test_invalid_replay_parameters_return_error_without_closing_socket(replay_fixture):
     replay_fixture.send({"type": "replay-start", "speed": "not-a-number"})
     assert replay_fixture.receive_until("replay-error")["type"] == "replay-error"
-    assert replay_fixture.guard.active is False
     assert replay_fixture.publish_live().get("source") == "live"
 
 
@@ -1183,7 +1183,8 @@ def test_active_replay_errors_include_run_id_and_stop_run(replay_fixture):
     stopped = replay_fixture.receive_until("replay-stopped")
     assert error["run_id"] == started["run_id"]
     assert stopped["run_id"] == started["run_id"]
-    assert replay_fixture.guard.active is False
+    # The run is released: live bars flow again on this connection.
+    assert replay_fixture.publish_live().get("source") == "live"
 
 
 def test_invalid_new_start_does_not_scope_to_active_run(replay_fixture):
@@ -1384,14 +1385,16 @@ class TestOnBarFrameIntegrityHook:
 
 
 class TestTerminalPathIsolation:
-    """Each terminal path must stop task, flush aggregator, release guard, restore controls."""
+    """Each terminal path must stop the run, flush the aggregator, and restore controls.
+
+    Runs are scoped per connection (W3D T5), so "released" is observable as:
+    control commands on a finished run are refused (replay-error), live bars
+    flow again, and a fresh replay can start — no shared guard to inspect.
+    """
 
     @pytest.mark.timeout(15, func_only=True)
-    def test_ws_disconnect_during_paused_replay_releases_guard(self, monkeypatch):
-        """Abrupt WS disconnect (no replay_stop) must still release the guard."""
-        from tradex_interfaces.replay_guard import ReplayGuard
-
-        guard = ReplayGuard()
+    def test_ws_disconnect_during_paused_replay_releases_run(self, monkeypatch):
+        """Abrupt WS disconnect (no replay_stop) must still release the run."""
         candles = _lifecycle_candles(count=5)
         _patch_store(monkeypatch, candles)
 
@@ -1400,7 +1403,7 @@ class TestTerminalPathIsolation:
         session.state = "READY"
         session.bus = bus
         session.market_feed = None
-        app = create_app(session=session, replay_guard=guard)
+        app = create_app(session=session)
 
         import time
         with TestClient(app).websocket_connect("/ws/stream") as ws:
@@ -1417,17 +1420,38 @@ class TestTerminalPathIsolation:
             while time.monotonic() < deadline:
                 if ws.receive_json()["type"] == "replay-started":
                     break
-            assert guard.active, "guard must be active before disconnect"
             # Exit without replay_stop — simulates client crash / network drop.
 
-        assert not guard.active, "guard must be released after WS disconnect"
+        # The dead connection's run must not linger: a fresh connection can
+        # start a replay (and gets a replay-started, not an error/hang).
+        with TestClient(app).websocket_connect("/ws/stream") as ws2:
+            ws2._receive_timeout = 8
+            ws2.send_json({
+                "type": "replay-start",
+                "instrument": "NSE:TEST",
+                "interval": "1m",
+                "ticks_per_bar": 2,
+                "paused": True,
+            })
+            started = None
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                msg = ws2.receive_json()
+                if msg["type"] == "replay-started":
+                    started = msg
+                    break
+                if msg["type"] == "replay-error":
+                    break
+            assert started is not None, "replay after disconnect was refused"
+            ws2.send_json({"type": "replay-stop"})
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if ws2.receive_json()["type"] == "replay-stopped":
+                    break
 
     @pytest.mark.timeout(15, func_only=True)
-    def test_new_replay_while_active_replaces_previous_and_guard_clean(self, monkeypatch):
+    def test_new_replay_while_active_replaces_previous(self, monkeypatch):
         """Starting a second replay while one is active must stop the first cleanly."""
-        from tradex_interfaces.replay_guard import ReplayGuard
-
-        guard = ReplayGuard()
         candles = _lifecycle_candles(count=5)
         _patch_store(monkeypatch, candles)
 
@@ -1436,7 +1460,7 @@ class TestTerminalPathIsolation:
         session.state = "READY"
         session.bus = bus
         session.market_feed = None
-        app = create_app(session=session, replay_guard=guard)
+        app = create_app(session=session)
 
         import time
         with TestClient(app).websocket_connect("/ws/stream") as ws:
@@ -1458,7 +1482,6 @@ class TestTerminalPathIsolation:
                     first_run_id = msg["run_id"]
                     break
             assert first_run_id is not None
-            assert guard.active
 
             # --- Start second replay WITHOUT sending replay_stop ---
             ws.send_json({
@@ -1476,7 +1499,6 @@ class TestTerminalPathIsolation:
                     break
             assert second_run_id is not None
             assert second_run_id != first_run_id
-            assert guard.active, "guard must still be active (second replay running)"
 
             # Drain until second replay finishes (not paused) or stop it.
             ws.send_json({"type": "replay-stop"})
@@ -1485,29 +1507,44 @@ class TestTerminalPathIsolation:
                 if ws.receive_json()["type"] == "replay-stopped":
                     break
 
-        assert not guard.active, "guard must be fully released after second replay stops"
+            # Run fully released: a control command on the stopped run is
+            # refused, and a fresh replay can start on this connection.
+            ws.send_json({"type": "replay-pause"})
+            deadline = time.monotonic() + 5
+            refused = False
+            while time.monotonic() < deadline:
+                if ws.receive_json()["type"] == "replay-error":
+                    refused = True
+                    break
+            assert refused, "pause on a stopped run must be refused (run released)"
 
     @pytest.mark.timeout(10, func_only=True)
-    def test_repeated_stop_after_natural_finish_does_not_corrupt_guard(self, replay_fixture):
-        """Extra stop commands after natural replay_done must be no-ops (guard stays released)."""
+    def test_repeated_stop_after_natural_finish_does_not_corrupt_run_state(self, replay_fixture):
+        """Extra stops after natural replay_done are no-ops; the run stays released."""
         replay_fixture.start()
         replay_fixture.natural_finish()
-        assert not replay_fixture.guard.active
 
-        # Send two extra stop commands.
+        # Send two extra stop commands. The first-transition stop acks;
+        # a redundant stop on an already-stopped run is a silent no-op
+        # (no second ack) — either way the run stays released, which the
+        # pause-refusal and fresh-start checks below prove.
         replay_fixture.send({"type": "replay-stop"})
         replay_fixture.send({"type": "replay-stop"})
+        assert replay_fixture.receive_until("replay-stopped")["type"] == "replay-stopped"
         import time
         time.sleep(0.1)
 
-        assert not replay_fixture.guard.active, "repeated stop commands must not re-lock the guard"
+        # Still no run: pause is refused, and a fresh start works.
+        replay_fixture.send({"type": "replay-pause"})
+        assert replay_fixture.receive_until("replay-error")["type"] == "replay-error"
+        replay_fixture.start()
+        replay_fixture.receive_until("replay-started")
+        replay_fixture.send({"type": "replay-stop"})
+        replay_fixture.receive_until("replay-stopped")
 
     @pytest.mark.timeout(15, func_only=True)
     def test_repeated_pause_seek_stop_while_active_cleans_up(self, monkeypatch):
         """Rapid repeated control commands while active must all clean up correctly."""
-        from tradex_interfaces.replay_guard import ReplayGuard
-
-        guard = ReplayGuard()
         candles = _lifecycle_candles(count=5)
         _patch_store(monkeypatch, candles)
 
@@ -1516,7 +1553,7 @@ class TestTerminalPathIsolation:
         session.state = "READY"
         session.bus = bus
         session.market_feed = None
-        app = create_app(session=session, replay_guard=guard)
+        app = create_app(session=session)
 
         import time
         from zoneinfo import ZoneInfo
@@ -1554,15 +1591,23 @@ class TestTerminalPathIsolation:
                 if ws.receive_json()["type"] == "replay-stopped":
                     break
 
-        assert not guard.active
+            # Run released: pause on the stopped run is refused (drain any
+            # queued bar frames from the seek-restarted run first).
+            ws.send_json({"type": "replay-pause"})
+            deadline = time.monotonic() + 5
+            refused = False
+            while time.monotonic() < deadline:
+                if ws.receive_json()["type"] == "replay-error":
+                    refused = True
+                    break
+            assert refused, "pause after stop must be refused (run released)"
 
     @pytest.mark.timeout(15, func_only=True)
-    def test_task_exception_releases_guard_and_restores_live_bars(self, replay_fixture):
-        """Task crash path (replay_error) must release guard; live bars resume."""
+    def test_task_exception_releases_run_and_restores_live_bars(self, replay_fixture):
+        """Task crash path (replay_error) must release the run; live bars resume."""
         replay_fixture.break_replay_task()
         replay_fixture.start()
         assert replay_fixture.receive_until("replay-error")["type"] == "replay-error"
-        assert not replay_fixture.guard.active
         live = replay_fixture.publish_live()
         assert live.get("source") == "live", "live bars must flow after replay task crash"
 
@@ -1686,10 +1731,13 @@ class TestReplayContractFixes:
                     break
 
     @pytest.mark.timeout(15, func_only=True)
-    def test_second_connection_replay_rejected_while_first_holds_guard(self, monkeypatch):
-        from tradex_interfaces.replay_guard import ReplayGuard
+    def test_second_connection_replay_allowed_as_independent_run(self, monkeypatch):
+        """Run-scoped replay (W3D T5): a second connection gets its own run.
 
-        guard = ReplayGuard()
+        The process-wide guard used to reject this with "another replay";
+        runs are now independent per connection, so ws2 starts cleanly with
+        a distinct run_id while ws1's run stays active and controllable.
+        """
         candles = self._m1_candles(5)
         self._patch_lake(monkeypatch, candles)
         bus = ReactiveBus()
@@ -1697,7 +1745,7 @@ class TestReplayContractFixes:
         session.state = "READY"
         session.bus = bus
         session.market_feed = None
-        app = create_app(session=session, replay_guard=guard)
+        app = create_app(session=session)
 
         import time
         with TestClient(app).websocket_connect("/ws/stream") as ws1:
@@ -1717,7 +1765,6 @@ class TestReplayContractFixes:
                     first = msg
                     break
             assert first is not None
-            assert guard.active
 
             with TestClient(app).websocket_connect("/ws/stream") as ws2:
                 ws2._receive_timeout = 5
@@ -1726,23 +1773,43 @@ class TestReplayContractFixes:
                     "instrument": "NSE:TEST",
                     "interval": "1m",
                     "speed": 1000.0,
+                    "paused": True,
                 })
-                err = None
+                second = None
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     msg = ws2.receive_json()
-                    if msg["type"] == "replay-error":
-                        err = msg
+                    if msg["type"] == "replay-started":
+                        second = msg
                         break
-                assert err is not None
-                assert "another replay" in err["message"]
+                    if msg["type"] == "replay-error":
+                        break
+                assert second is not None, "second connection replay must be allowed"
+                assert second["run_id"] != first["run_id"], "runs must be independent"
+
+                ws2.send_json({"type": "replay-stop"})
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if ws2.receive_json()["type"] == "replay-stopped":
+                        break
+
+            # ws1's run is untouched by ws2's lifecycle: still controllable
+            # (it was started paused, so resume is the ack that proves it).
+            ws1.send_json({"type": "replay-resume"})
+            deadline = time.monotonic() + 5
+            resumed = None
+            while time.monotonic() < deadline:
+                msg = ws1.receive_json()
+                if msg["type"] == "replay-resumed":
+                    resumed = msg
+                    break
+            assert resumed is not None and resumed["run_id"] == first["run_id"]
 
             ws1.send_json({"type": "replay-stop"})
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 if ws1.receive_json()["type"] == "replay-stopped":
                     break
-        assert not guard.active
 
     @pytest.mark.timeout(15, func_only=True)
     def test_pause_honored_between_prints(self, monkeypatch):
