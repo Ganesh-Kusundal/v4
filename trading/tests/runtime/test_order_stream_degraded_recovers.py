@@ -7,12 +7,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from tradex_runtime.feed_monitor import (
-    ORDER_FEED_READY_AFTER,
-    FeedStaleMonitor,
-    OrderStreamWatchdog,
-)
-from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
+from tradex_market_data.feed.monitor import FeedStaleMonitor
+from tradex_market_data.feed.readiness import FeedState, FeedSupervisor
+from tradex_runtime.feed_monitor import ORDER_FEED_READY_AFTER, OrderStreamWatchdog
 
 
 class _Clock:

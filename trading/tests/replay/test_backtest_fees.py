@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from tradex_domain import (
     OHLC,
     Candle,
@@ -18,6 +19,9 @@ from tradex_domain import (
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.slippage import FixedSlippageModel, PercentageSlippageModel
 from tradex_replay.backtest import BacktestEngine
+
+# W3A: fees are mandatory and cash fails closed; runs carry fee headroom.
+_CAPITAL = Decimal("1000000")
 
 
 def _now() -> datetime:
@@ -78,7 +82,9 @@ class _ManualStrategy:
 class TestBacktestFees:
     """FeeCalculator integration into BacktestEngine."""
 
-    def test_no_fee_calculator_zero_total_fees(self) -> None:
+    def test_default_engine_charges_fees(self) -> None:
+        # W3A ruling: fees are mandatory — a default BacktestEngine charges
+        # the schedule; there is no fee-less run to compare against.
         now = _now()
         eq = _eq()
         signals = [
@@ -87,8 +93,9 @@ class TestBacktestFees:
         # Need 2 candles: signal on bar 1, fill at bar 2's open
         data = [_candle(100.0, now), _candle(100.0, datetime(2026, 8, 1, 10, 30, tzinfo=UTC))]
         strategy = _ManualStrategy(signals)
-        result = BacktestEngine().run(strategy, data)
-        assert result.total_fees == 0.0
+        result = BacktestEngine(initial_capital=_CAPITAL).run(strategy, data)
+        assert result.total_fees > 0.0
+        assert result.num_trades == 1
 
     def test_fee_calculator_deducts_from_cash(self) -> None:
         now = _now()
@@ -99,13 +106,18 @@ class TestBacktestFees:
         # Need 2 candles: signal on bar 1, fill at bar 2's open
         data = [_candle(100.0, now), _candle(100.0, datetime(2026, 8, 1, 10, 30, tzinfo=UTC))]
 
-        result_no_fee = BacktestEngine().run(_ManualStrategy(signals), data)
         result_with_fee = BacktestEngine(
-            fee_calculator=FeeCalculator()
+            fee_calculator=FeeCalculator(),
+            initial_capital=_CAPITAL,
         ).run(_ManualStrategy(signals), data)
 
+        # The deduction is real: equity ends at capital - fees + the gross
+        # mark gain (buy fills at bar-2 open 99, marked at its 100 close).
         assert result_with_fee.total_fees > 0.0
-        assert result_with_fee.total_return < result_no_fee.total_return
+        qty = float(result_with_fee.fill_records[0].quantity.value)
+        assert result_with_fee.equity_curve[-1] == pytest.approx(
+            float(_CAPITAL) - result_with_fee.total_fees + qty * 1.0
+        )
 
     def test_fees_applied_on_both_buy_and_sell(self) -> None:
         now = _now()
@@ -121,7 +133,9 @@ class TestBacktestFees:
             _candle(110.0, datetime(2026, 8, 2, 10, 30, tzinfo=UTC)),
         ]
         strategy = _ManualStrategy(signals)
-        result = BacktestEngine(fee_calculator=FeeCalculator()).run(strategy, data)
+        result = BacktestEngine(fee_calculator=FeeCalculator(), initial_capital=_CAPITAL).run(
+            strategy, data
+        )
         assert result.total_fees > 0.0
         assert result.num_trades == 2
 
@@ -138,9 +152,10 @@ class TestBacktestSlippageAndEquityCurve:
         # Need 2 candles: signal on bar 1, fill at bar 2's open
         data = [_candle(100.0, now), _candle(100.0, datetime(2026, 8, 1, 10, 30, tzinfo=UTC))]
 
-        result_plain = BacktestEngine().run(_ManualStrategy(signals), data)
+        result_plain = BacktestEngine(initial_capital=_CAPITAL).run(_ManualStrategy(signals), data)
         result_slipped = BacktestEngine(
-            slippage_model=FixedSlippageModel(constant=Decimal("1.0"))
+            slippage_model=FixedSlippageModel(constant=Decimal("1.0")),
+            initial_capital=_CAPITAL,
         ).run(_ManualStrategy(signals), data)
 
         # BUY at 101 instead of 100 → lower total return
@@ -155,9 +170,10 @@ class TestBacktestSlippageAndEquityCurve:
         ]
         data = [_candle(100.0, now), _candle(110.0, now)]
 
-        result_plain = BacktestEngine().run(_ManualStrategy(signals), data)
+        result_plain = BacktestEngine(initial_capital=_CAPITAL).run(_ManualStrategy(signals), data)
         result_slipped = BacktestEngine(
-            slippage_model=PercentageSlippageModel(pct=Decimal("0.01"))
+            slippage_model=PercentageSlippageModel(pct=Decimal("0.01")),
+            initial_capital=_CAPITAL,
         ).run(_ManualStrategy(signals), data)
 
         assert result_slipped.total_return < result_plain.total_return
@@ -170,16 +186,16 @@ class TestBacktestSlippageAndEquityCurve:
         ]
         data = [_candle(100.0, now)]
         strategy = _ManualStrategy(signals)
-        result = BacktestEngine().run(strategy, data)
+        result = BacktestEngine(initial_capital=_CAPITAL).run(strategy, data)
         # initial capital + one trade point
         assert len(result.equity_curve) >= 2
-        assert result.equity_curve[0] == 100000.0
+        assert result.equity_curve[0] == float(_CAPITAL)
 
     def test_equity_curve_empty_when_no_signals(self) -> None:
         now = _now()
         data = [_candle(100.0, now)]
         strategy = _ManualStrategy([])
-        result = BacktestEngine().run(strategy, data)
+        result = BacktestEngine(initial_capital=_CAPITAL).run(strategy, data)
         # Unified pipeline always produces initial + per-candle points
-        assert result.equity_curve == [100000.0, 100000.0]
+        assert result.equity_curve == [float(_CAPITAL), float(_CAPITAL)]
         assert result.num_trades == 0

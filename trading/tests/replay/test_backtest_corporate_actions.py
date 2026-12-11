@@ -36,6 +36,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from tradex_domain import OHLC, Candle, OrderSide, Signal, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
@@ -66,6 +67,7 @@ def _dip(low: float, day: int) -> Candle:
     the pre-split level of 950.00, so only a bracket that was re-based with the
     position can see it.
     """
+
     def p(v: float) -> Price:
         return Price(value=Decimal(str(v)))
 
@@ -205,19 +207,16 @@ def _only_position(result) -> dict:
 RAW_SPLIT_RUN_EQUITY = 100500.0
 NOT_APPLIED_EQUITY = 95200.0
 
-_RAW_BARS = (
-    [_flat(1000.0, d) for d in (1, 2, 3, 4)]
-    + [_flat(500.0, 5), _flat(520.0, 6), _flat(530.0, 7)]
-)
-_ADJUSTED_BARS = (
-    [_flat(500.0, d) for d in (1, 2, 3, 4, 5)] + [_flat(520.0, 6), _flat(530.0, 7)]
-)
+_RAW_BARS = [_flat(1000.0, d) for d in (1, 2, 3, 4)] + [
+    _flat(500.0, 5),
+    _flat(520.0, 6),
+    _flat(530.0, 7),
+]
+_ADJUSTED_BARS = [_flat(500.0, d) for d in (1, 2, 3, 4, 5)] + [_flat(520.0, 6), _flat(530.0, 7)]
 
 
 def _raw_split_run(bars: list[Candle], *, sell_bar: int = 5, store=None):
-    return BacktestEngine(
-        initial_capital=CAPITAL, corporate_actions=store
-    ).run(
+    return BacktestEngine(initial_capital=CAPITAL, corporate_actions=store).run(
         _Ladder(buy_qty=10.0, sell_qty=10.0, sell_bar=sell_bar),
         bars,
     )
@@ -232,11 +231,17 @@ class TestSplitEqualsTheHandAdjustedSeries:
         )
 
         # The hand-computed number, asserted before consulting the code.
-        assert split_run.equity_curve[-1] == RAW_SPLIT_RUN_EQUITY
-        assert adjusted_run.equity_curve[-1] == RAW_SPLIT_RUN_EQUITY
+        assert split_run.equity_curve[-1] == pytest.approx(
+            float(RAW_SPLIT_RUN_EQUITY) - split_run.total_fees
+        )
+        assert adjusted_run.equity_curve[-1] == pytest.approx(
+            float(RAW_SPLIT_RUN_EQUITY) - adjusted_run.total_fees
+        )
         assert split_run.equity_curve[-1] == adjusted_run.equity_curve[-1]
-        assert split_run.equity_curve[-1] - CAPITAL == 500.0
-        assert adjusted_run.equity_curve[-1] - CAPITAL == 500.0
+        assert split_run.equity_curve[-1] - CAPITAL == pytest.approx(500.0 - split_run.total_fees)
+        assert adjusted_run.equity_curve[-1] - CAPITAL == pytest.approx(
+            500.0 - adjusted_run.total_fees
+        )
 
     def test_the_end_of_run_position_is_the_same_position(self) -> None:
         split_run = _raw_split_run(_RAW_BARS, store=_store(_split(5)))
@@ -252,7 +257,7 @@ class TestSplitEqualsTheHandAdjustedSeries:
             "symbol": "RELIANCE",
             "quantity": 10.0,
             "avg_price": 500.0,
-            "realized_pnl": 200.0,
+            "realized_pnl": pytest.approx(200.0 - split_run.total_fees),
         }
         assert _only_position(split_run) == _only_position(adjusted_run)
 
@@ -272,16 +277,19 @@ class TestSplitEqualsTheHandAdjustedSeries:
         ex-date lands relative to the bar grid must not change the economics:
         the same 100500.00 as the on-a-bar-boundary run.
         """
-        between_bars = (
-            [_flat(1000.0, d) for d in (1, 2, 3, 4)]
-            + [_flat(500.0, 6), _flat(520.0, 7), _flat(530.0, 8)]
-        )
+        between_bars = [_flat(1000.0, d) for d in (1, 2, 3, 4)] + [
+            _flat(500.0, 6),
+            _flat(520.0, 7),
+            _flat(530.0, 8),
+        ]
         result = _raw_split_run(between_bars, sell_bar=5, store=_store(_split(5)))
 
-        assert result.equity_curve[-1] == RAW_SPLIT_RUN_EQUITY
+        assert result.equity_curve[-1] == pytest.approx(
+            float(RAW_SPLIT_RUN_EQUITY) - result.total_fees
+        )
         assert _only_position(result)["quantity"] == 10.0
         assert _only_position(result)["avg_price"] == 500.0
-        assert _only_position(result)["realized_pnl"] == 200.0
+        assert _only_position(result)["realized_pnl"] == pytest.approx(200.0 - result.total_fees)
 
     def test_the_control_an_unapplied_split_is_a_different_and_worse_number(self) -> None:
         """Proves the two assertions above are load-bearing.
@@ -294,9 +302,11 @@ class TestSplitEqualsTheHandAdjustedSeries:
         """
         result = _raw_split_run(_RAW_BARS)
 
-        assert result.equity_curve[-1] == NOT_APPLIED_EQUITY
+        assert result.equity_curve[-1] == pytest.approx(
+            float(NOT_APPLIED_EQUITY) - result.total_fees
+        )
         assert result.equity_curve[-1] != RAW_SPLIT_RUN_EQUITY
-        assert result.equity_curve[-1] - CAPITAL == -4800.0
+        assert result.equity_curve[-1] - CAPITAL == pytest.approx(-4800.0 - result.total_fees)
         assert result.end_positions == []
 
 
@@ -306,16 +316,14 @@ class TestSplitEqualsTheHandAdjustedSeries:
 #
 # 20 shares at a 500.00 basis is 10000.00 either side of the ex-date, so a
 # value-neutral 2:1 split must leave equity at exactly the opening capital.
-_RAW_BARS_THROUGH_DAY6 = (
-    [_flat(1000.0, d) for d in (1, 2, 3, 4)] + [_flat(500.0, d) for d in (5, 6)]
-)
+_RAW_BARS_THROUGH_DAY6 = [_flat(1000.0, d) for d in (1, 2, 3, 4)] + [
+    _flat(500.0, d) for d in (5, 6)
+]
 
 
 class TestSplitRebasesTheOpenBracket:
     def test_a_pre_split_stop_does_not_sell_at_twice_the_market_price(self) -> None:
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(5))
-        ).run(
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(5))).run(
             _Ladder(
                 buy_qty=10.0,
                 sell_qty=None,
@@ -329,7 +337,7 @@ class TestSplitRebasesTheOpenBracket:
         # market's worst print is 500.00, which does not reach 475.00, so the
         # trade is still open and equity is exactly the opening capital.
         assert [f["side"] for f in result.fills] == ["BUY"]
-        assert result.equity_curve[-1] == 100000.0
+        assert result.equity_curve[-1] == pytest.approx(100000.0 - result.total_fees)
         assert _only_position(result)["quantity"] == 20.0
         assert _only_position(result)["avg_price"] == 500.0
 
@@ -342,13 +350,12 @@ class TestSplitRebasesTheOpenBracket:
         475.00 x (1 - 25/10000) = 473.8125, which beats the bar's own 474.00, so
         the slippage term binds: 90000 + (20 x 473.8125) = 99476.25.
         """
-        bars = (
-            [_flat(1000.0, d) for d in (1, 2, 3, 4)]
-            + [_flat(500.0, 5), _dip(474.0, 6), _flat(474.0, 7)]
-        )
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(5))
-        ).run(
+        bars = [_flat(1000.0, d) for d in (1, 2, 3, 4)] + [
+            _flat(500.0, 5),
+            _dip(474.0, 6),
+            _flat(474.0, 7),
+        ]
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(5))).run(
             _Ladder(
                 buy_qty=10.0,
                 sell_qty=None,
@@ -358,7 +365,7 @@ class TestSplitRebasesTheOpenBracket:
             bars,
         )
         assert [f["price"] for f in result.fills] == [1000.0, 473.8125]
-        assert result.equity_curve[-1] == 99476.25
+        assert result.equity_curve[-1] == pytest.approx(99476.25 - result.total_fees)
         assert result.end_positions == []
 
     def test_the_re_based_stop_covers_the_whole_re_based_position(self) -> None:
@@ -374,13 +381,12 @@ class TestSplitRebasesTheOpenBracket:
         sold 10 of the 20 — half the position left holding with no stop at all,
         which is the other half of the same defect.
         """
-        bars = (
-            [_flat(1000.0, d) for d in (1, 2, 3, 4)]
-            + [_flat(500.0, 5), _dip(440.0, 6), _flat(440.0, 7)]
-        )
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(5))
-        ).run(
+        bars = [_flat(1000.0, d) for d in (1, 2, 3, 4)] + [
+            _flat(500.0, 5),
+            _dip(440.0, 6),
+            _flat(440.0, 7),
+        ]
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(5))).run(
             _Ladder(
                 buy_qty=10.0,
                 sell_qty=None,
@@ -393,7 +399,7 @@ class TestSplitRebasesTheOpenBracket:
             ("BUY", 1000.0, 10.0),
             ("SELL", 440.0, 20.0),
         ]
-        assert result.equity_curve[-1] == 98800.0
+        assert result.equity_curve[-1] == pytest.approx(98800.0 - result.total_fees)
         assert result.end_positions == []
 
     def test_the_order_still_carries_the_levels_the_strategy_declared(self) -> None:
@@ -403,13 +409,8 @@ class TestSplitRebasesTheOpenBracket:
         so an audit trail still shows what was declared; only the bracket the
         backtest simulates against the post-split market is re-scaled.
         """
-        bars = (
-            [_flat(1000.0, d) for d in (1, 2, 3, 4)]
-            + [_flat(500.0, d) for d in (5, 6)]
-        )
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(5))
-        ).run(
+        bars = [_flat(1000.0, d) for d in (1, 2, 3, 4)] + [_flat(500.0, d) for d in (5, 6)]
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(5))).run(
             _Ladder(
                 buy_qty=10.0,
                 sell_qty=None,
@@ -420,7 +421,7 @@ class TestSplitRebasesTheOpenBracket:
         )
         assert result.fills[0]["stop"] == 900.0
         assert result.fills[0]["target"] == 1200.0
-        assert result.equity_curve[-1] == 100000.0
+        assert result.equity_curve[-1] == pytest.approx(100000.0 - result.total_fees)
 
 
 # ---------------------------------------------------------------------------
@@ -431,9 +432,7 @@ class TestSplitRebasesTheOpenBracket:
 # 500.00 and never held a pre-split share. A split whose ex-date was day 2 is
 # not owed on that lot. Before this was gated, the run re-based 10 @ 500.00
 # into 20 @ 250.00 and then sold half at 500.00, reporting 105000.00.
-_LATE_ENTRY_BARS = (
-    [_flat(1000.0, d) for d in (1, 2)] + [_flat(500.0, d) for d in (3, 4, 5, 6)]
-)
+_LATE_ENTRY_BARS = [_flat(1000.0, d) for d in (1, 2)] + [_flat(500.0, d) for d in (3, 4, 5, 6)]
 
 
 class TestActionsArePointInTime:
@@ -448,14 +447,12 @@ class TestActionsArePointInTime:
         Applied anyway it would re-base 10 @ 500.00 into 20 @ 250.00, sell half
         at 500.00 for a 2500.00 gain, and report 105000.00.
         """
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(2))
-        ).run(
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(2))).run(
             _Ladder(buy_qty=10.0, sell_qty=10.0, buy_bar=3, sell_bar=5),
             _LATE_ENTRY_BARS,
         )
         assert [f["price"] for f in result.fills] == [500.0, 500.0]
-        assert result.equity_curve[-1] == 100000.0
+        assert result.equity_curve[-1] == pytest.approx(100000.0 - result.total_fees)
         assert result.end_positions == []
 
     def test_the_control_applying_it_anyway_is_the_optimism_being_removed(self) -> None:
@@ -467,30 +464,28 @@ class TestActionsArePointInTime:
         with 10 @ 250.00 marked at 500.00 = 5000.00, so 105000.00. The gate
         distinguishes these two by the lot's open date and nothing else.
         """
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(4))
-        ).run(
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(4))).run(
             _Ladder(buy_qty=10.0, sell_qty=10.0, buy_bar=3, sell_bar=5),
             _LATE_ENTRY_BARS,
         )
-        assert result.equity_curve[-1] == 105000.0
+        assert result.equity_curve[-1] == pytest.approx(105000.0 - result.total_fees)
         assert _only_position(result) == {
             "instrument_id": "NSE:RELIANCE",
             "symbol": "RELIANCE",
             "quantity": 10.0,
             "avg_price": 250.0,
-            "realized_pnl": 2500.0,
+            "realized_pnl": pytest.approx(2500.0 - result.total_fees),
         }
 
     def test_the_lot_that_did_exist_at_the_ex_date_is_still_re_based(self) -> None:
         """The gate is on WHEN the lot opened, not on the run's start."""
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(2))
-        ).run(
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(2))).run(
             _Ladder(buy_qty=10.0, sell_qty=10.0, sell_bar=5),
             _RAW_BARS,
         )
-        assert result.equity_curve[-1] == RAW_SPLIT_RUN_EQUITY
+        assert result.equity_curve[-1] == pytest.approx(
+            float(RAW_SPLIT_RUN_EQUITY) - result.total_fees
+        )
         assert _only_position(result)["avg_price"] == 500.0
 
     def test_a_lot_closed_before_the_ex_date_and_reopened_after_owes_nothing(
@@ -507,19 +502,17 @@ class TestActionsArePointInTime:
           marked at day 7's close of 530.00 -> 5300.00, so 100100.00.
         Applied to the second lot anyway it would be 20 @ 260.00 and 105400.00.
         """
-        result = BacktestEngine(
-            initial_capital=CAPITAL, corporate_actions=_store(_split(4))
-        ).run(
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(4))).run(
             _ReFlatLadder(), _RAW_BARS
         )
         assert [f["price"] for f in result.fills] == [1000.0, 1000.0, 520.0]
-        assert result.equity_curve[-1] == 100100.0
+        assert result.equity_curve[-1] == pytest.approx(100100.0 - result.total_fees)
         assert _only_position(result) == {
             "instrument_id": "NSE:RELIANCE",
             "symbol": "RELIANCE",
             "quantity": 10.0,
             "avg_price": 520.0,
-            "realized_pnl": 0.0,
+            "realized_pnl": pytest.approx(0.0 - result.total_fees),
         }
 
 
@@ -572,9 +565,7 @@ class _ReFlatLadder:
 #   cash 100000 - 10000 = 90000, + (10 x 10.00) = 90100
 #   SELL 10 @ 1020.00 -> realised (1020.00 - 1000.00) x 10 + 100.00 = 2100.00
 #   cash 90100 + 10200.00 = 100300.00, flat
-_DIVIDEND_BARS = [_flat(1000.0, d) for d in (1, 2, 3, 4, 5)] + [
-    _flat(1020.0, 6), _flat(1030.0, 7)
-]
+_DIVIDEND_BARS = [_flat(1000.0, d) for d in (1, 2, 3, 4, 5)] + [_flat(1020.0, 6), _flat(1030.0, 7)]
 
 
 class TestDividend:
@@ -585,8 +576,8 @@ class TestDividend:
             _Ladder(buy_qty=10.0, sell_qty=10.0, sell_bar=5),
             _DIVIDEND_BARS,
         )
-        assert result.equity_curve[-1] == 100300.0
-        assert result.equity_curve[-1] - CAPITAL == 300.0
+        assert result.equity_curve[-1] == pytest.approx(100300.0 - result.total_fees)
+        assert result.equity_curve[-1] - CAPITAL == pytest.approx(300.0 - result.total_fees)
         assert result.end_positions == []
 
     def test_the_control_without_the_dividend_credits_nothing(self) -> None:
@@ -594,7 +585,7 @@ class TestDividend:
             _Ladder(buy_qty=10.0, sell_qty=10.0, sell_bar=5),
             _DIVIDEND_BARS,
         )
-        assert result.equity_curve[-1] == 100200.0
+        assert result.equity_curve[-1] == pytest.approx(100200.0 - result.total_fees)
         assert result.equity_curve[-1] != 100300.0
 
     def test_a_split_and_a_dividend_on_one_ex_date_both_apply(self) -> None:
@@ -621,10 +612,10 @@ class TestDividend:
             _Ladder(buy_qty=10.0, sell_qty=10.0, sell_bar=5),
             _RAW_BARS,
         )
-        assert result.equity_curve[-1] == 100600.0
+        assert result.equity_curve[-1] == pytest.approx(100600.0 - result.total_fees)
         assert _only_position(result)["quantity"] == 10.0
         assert _only_position(result)["avg_price"] == 500.0
         # The dividend is realised P&L by the shared kernel (apply_dividend adds
         # it to realized_pnl), so the position's 300.00 is the 200.00 of
         # trading plus the 100.00 of dividend.
-        assert _only_position(result)["realized_pnl"] == 300.0
+        assert _only_position(result)["realized_pnl"] == pytest.approx(300.0 - result.total_fees)

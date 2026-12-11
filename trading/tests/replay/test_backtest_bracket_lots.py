@@ -117,8 +117,9 @@ def test_second_bracketed_lot_does_not_overwrite_first_lot_stop() -> None:
         ("BUY", 10.0, ENTRY),
         ("SELL", 10.0, 998.5),
     ]
-    # cash: 100000 -10100 -10100 +9985 = 89785; remaining 10 marked @1005 = 99835
-    assert result.equity_curve[-1] == 99835.0
+    # cash: 100000 -10100 -10100 +9985 - fees(15.38, W3A mandatory) = 89769.62;
+    # remaining 10 marked @1005 = 99819.62
+    assert result.equity_curve[-1] == 99819.62
 
 
 def test_partial_plain_opposite_fill_shrinks_lot_instead_of_popping_bracket() -> None:
@@ -139,8 +140,9 @@ def test_partial_plain_opposite_fill_shrinks_lot_instead_of_popping_bracket() ->
         ("SELL", 4.0, ENTRY),
         ("SELL", 6.0, 998.5),
     ]
-    # cash: 100000 -10100 +4040 +5991 = 99931; flat at end
-    assert result.equity_curve[-1] == 99931.0
+    # cash: 100000 -10100 +4040 +5991 - fees(11.10, W3A mandatory) = 99919.90;
+    # flat at end
+    assert result.equity_curve[-1] == 99919.9
 
 
 def test_protective_exit_is_capped_by_current_position() -> None:
@@ -160,5 +162,6 @@ def test_protective_exit_is_capped_by_current_position() -> None:
         ("SELL", 4.0, ENTRY),
         ("SELL", 6.0, 998.5),
     ]
-    # cash: 100000 -10100 +4040 +5991 = 99931; flat at end
-    assert result.equity_curve[-1] == 99931.0
+    # cash: 100000 -10100 +4040 +5991 - fees(11.10, W3A mandatory) = 99919.90;
+    # flat at end
+    assert result.equity_curve[-1] == 99919.9

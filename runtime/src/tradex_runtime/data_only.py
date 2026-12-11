@@ -205,3 +205,25 @@ def boot_data_only(
     except BaseException:
         _teardown(broker, bus)
         raise
+
+
+def _session_config(name: str):
+    """Serve config with order operations forced off (moved from gateway brokers)."""
+    from dataclasses import replace
+
+    from tradex_config.env import from_env, serve_config
+    from tradex_domain import BrokerId
+    config = serve_config(from_env(), broker_id=BrokerId(name.upper()), mode="live")
+    return replace(config, live_orders_enabled=False)
+
+
+def boot_gateway_session(name: str, *, bus=None, broker=None):
+    """Boot/refuse-grade one data-only session; injected broker = no second session (T4)."""
+    return boot_data_only(_session_config(name), bus=bus, broker=broker)
+
+
+def build_gateway_runtimes(config, *, brokers=None, sessions=None):
+    """Runtimes for compat/hub wiring reusing already-booted core sessions."""
+    from tradex_market_data.feed.broker_runtime import build_runtimes
+    return build_runtimes(config, brokers=brokers, sessions=sessions,
+                          session_factory=lambda n: boot_gateway_session(n))

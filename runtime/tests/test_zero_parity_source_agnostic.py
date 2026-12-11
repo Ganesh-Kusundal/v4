@@ -18,7 +18,7 @@ def test_strategy_on_bar_takes_candle_not_source():
 
 def test_bar_aggregator_is_single_entry_point():
     """Both live (MarketFeed) and replay (ReplayController) feed BarAggregator."""
-    from tradex_runtime.bar_aggregator import BarAggregator
+    from tradex_market_data.aggregator import BarAggregator
 
     # BarAggregator has on_bar method that emits frames consumed by strategies
     assert hasattr(BarAggregator, "on_quote")

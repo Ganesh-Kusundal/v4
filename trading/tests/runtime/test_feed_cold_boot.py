@@ -41,14 +41,14 @@ from tradex_domain import (
     Price,
     Quantity,
 )
-from tradex_reactive.bus import ReactiveBus
-from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import (
+from tradex_market_data.aggregator import BarFrame
+from tradex_market_data.feed.readiness import FeedState, FeedSupervisor
+from tradex_market_data.feed.recovery import (
     FeedRecoveryCoordinator,
     HistoryServiceHistoryProvider,
 )
-from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
-from tradex_runtime.market_feed import FeedNotReadyError, MarketFeed
+from tradex_market_data.feed.service import FeedNotReadyError, MarketFeed
+from tradex_reactive.bus import ReactiveBus
 from trading.tests.risk_support import permissive_risk
 
 # ---------------------------------------------------------------------------

@@ -28,7 +28,7 @@ import pytest
 from tradex_domain.instruments import Equity
 from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price, Quantity
-from tradex_runtime.tape_recorder import (
+from tradex_market_data.feed.tape import (
     TAPE_RECORD_ENV_VAR,
     TapeReadError,
     TapeRecorder,

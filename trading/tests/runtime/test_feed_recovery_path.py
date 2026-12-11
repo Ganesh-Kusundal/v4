@@ -34,12 +34,13 @@ from datetime import UTC, datetime, timedelta
 import pandas as pd
 from tradex_brokers.paper import PaperBroker
 from tradex_domain.instruments import Equity
+from tradex_market_data.feed.monitor import FeedStaleMonitor
+from tradex_market_data.feed.readiness import FeedState, FeedSupervisor
+from tradex_market_data.feed.recovery import FeedRecoveryCoordinator, ParquetHistoryProvider
+from tradex_market_data.feed.service import MarketFeed
 from tradex_market_data.parquet_storage import ParquetStorage
 from tradex_reactive.bus import ReactiveBus
-from tradex_runtime.feed_monitor import FeedStaleMonitor, OrderStreamWatchdog
-from tradex_runtime.feed_recovery import FeedRecoveryCoordinator, ParquetHistoryProvider
-from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
-from tradex_runtime.market_feed import MarketFeed
+from tradex_runtime.feed_monitor import OrderStreamWatchdog
 
 _RELIANCE = Equity.of("NSE", "RELIANCE")
 #: 2026-09-24T04:30Z == 10:00 IST — the instant of the naive-IST stamp the

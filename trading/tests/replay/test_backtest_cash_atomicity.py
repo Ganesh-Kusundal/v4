@@ -188,14 +188,15 @@ class TestAnOverdraftStopsTheRun:
 
         assert source.submit_calls == 1
 
-    def test_the_same_run_without_fees_is_affordable_and_completes(self) -> None:
-        """Isolates the cause. Capital is exactly the notional, so the order is
-        admitted by the risk gate and cleared by the ledger floor when there is
-        no fee to clear it — the run finishes, and it is the fee, not the gate,
-        that overdraws."""
+    def test_the_same_run_with_fee_headroom_is_affordable_and_completes(self) -> None:
+        """Isolates the cause (W3A: fees are mandatory, so the control is
+        headroom, not fee removal). Capital is the notional plus a few rupees,
+        so the ledger floor clears notional + fee — the run finishes, and it
+        is the fee, not the gate, that overdrew the exact-capital run above."""
         result = BacktestEngine(
-            initial_capital=CAPITAL,
-            risk_manager=RiskManager(),
+            initial_capital=CAPITAL + Decimal("5"),
+            risk_manager=_FeeBlindRiskManager(),
+            fee_calculator=FeeCalculator(),
         ).run(_OneShareOnBarOne(), _candles())
 
         assert result.num_trades == 1
@@ -227,14 +228,17 @@ class TestNegativeControlRemoveTheCashArgument:
 
     @staticmethod
     def _drop_the_cash_argument(monkeypatch) -> None:
-        real = backtest_module.ExecutionEngine
+        # W3A: the engine is constructed in tradex_application.pipeline now.
+        from tradex_application import pipeline as pipeline_module
+
+        real = pipeline_module.ExecutionEngine
 
         class _NoCashEngine(real):  # type: ignore[misc, valid-type]
             def __init__(self, *args, **kw):
                 kw.pop("cash", None)
                 super().__init__(*args, **kw)
 
-        monkeypatch.setattr(backtest_module, "ExecutionEngine", _NoCashEngine)
+        monkeypatch.setattr(pipeline_module, "ExecutionEngine", _NoCashEngine)
 
     def test_without_the_cash_argument_the_overdraft_is_swallowed(
         self, monkeypatch,

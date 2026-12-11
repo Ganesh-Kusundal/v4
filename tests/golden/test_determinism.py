@@ -61,20 +61,28 @@ def test_hash_survives_process_restart() -> None:
 # Pinned digests (INT, wave-0 review): the stop condition "a golden hash
 # changes without a listed reason" is only enforceable if the expected
 # hashes live in the suite. Update these ONLY with a written reason in the
-# same commit (expected one-time change: W3A pipeline unification, when the
-# protective-exit simulation starts firing in the supplied-engine journal).
+# same commit.
+#
+# W3A one-time move (wave 3b, 2026-12-12): digests re-pinned after the
+# pipeline rewire. Reasons, all recorded per brief §8.5: (1) journal on in
+# every mode — the run's own pipeline journals CashAccountInitialized and
+# reservation lifecycle the supplied-engine path never emitted; (2) fees
+# mandatory — fills now carry schedule fees; (3) mandatory limits +
+# fail-closed cash (C6) — the supplied engine ran allow_negative_cash=True
+# with no risk manager; (4) the protective-exit model now fires on the run
+# bus (gap-through-stop: 9 -> 16 events, the stop-market exit journalled).
 EXPECTED_DIGESTS = {
-    "trend": ("534ce11c3e42fbcd75585cf0d977156ea15338f3dd36c70033f8ada58368da70", 9),
+    "trend": ("8889162f41e86e0a612431a4c1605436b576fcb8f9bc263f91a66d33e2633832", 11),
     "gap-through-stop": (
-        "7b0ef143ced853fb840b22447c7a96275a00152fa587211b8c9a94e47de44f4e",
-        9,
+        "346468ec17def01b9858d7e0997528b6a30169ecfcb7a11459ff2e712696a925",
+        16,
     ),
-    "circuit": ("72fdb954910dd0f8624c419d9c5087de8735d0c2505a2251e273a7f2255ec7c5", 9),
-    "half-day": ("31b8485d9ff41f591503417377aa384030030a6202ecd4522fcfec7d15eada30", 9),
-    "feed-drop": ("034c37da7e5d914f1704f0a35bb6ef59a711329c4d0eb390b25e12db3d24a30c", 9),
+    "circuit": ("7b3b68eb6c6182b5b2802fac417cf0dfa63c5f61959758400ca3ad2b080cedde", 11),
+    "half-day": ("76007a2dee6421722679a90469806d223c5d54e310783d2ad1bc19ff46e226d7", 11),
+    "feed-drop": ("7b607de3bdf3084b53aef5f3e621940046c584bbe9dcdf0036ed234ded41ce8b", 11),
     "restart-mid-day": (
-        "27dffb0b30016ffc40b696862c5aceb31f368c86172a28029f614e9e7171f782",
-        10,
+        "97bd569e8e9dfc6524dd5d705f3bc0bacb28cec87419c5495bba9daa71af951d",
+        12,
     ),
 }
 

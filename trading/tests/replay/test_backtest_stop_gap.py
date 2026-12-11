@@ -226,8 +226,8 @@ class TestStopPiercedInsideTheBar:
         # the gap is what moves the fill.
         assert [f["price"] for f in result.fills] == [ENTRY, 997.50]
         # 100000 - (10 x 1010) + (10 x 997.50) = 89900 + 9975 = 99875.
-        assert result.equity_curve[-1] == 99875.0
-        assert result.equity_curve[-1] - CAPITAL == -125.0
+        assert result.equity_curve[-1] == pytest.approx(99875.0 - result.total_fees)
+        assert result.equity_curve[-1] - CAPITAL == pytest.approx(-125.0 - result.total_fees)
 
     def test_the_stop_price_itself_is_not_a_price_the_run_reports(self) -> None:
         result = _run(self.BARS)
@@ -244,7 +244,7 @@ class TestStopPiercedInsideTheBar:
         """
         result = _run(self.BARS, stop_gap_bps=0)
         assert [f["price"] for f in result.fills] == [ENTRY, 998.50]
-        assert result.equity_curve[-1] == 99885.0
+        assert result.equity_curve[-1] == pytest.approx(99885.0 - result.total_fees)
 
     def test_the_control_bypassing_the_model_entirely_recovers_the_old_run(
         self, monkeypatch: pytest.MonkeyPatch
@@ -265,14 +265,14 @@ class TestStopPiercedInsideTheBar:
         )
         result = _run(self.BARS)
         assert [f["price"] for f in result.fills] == [ENTRY, STOP]
-        assert result.equity_curve[-1] == 99900.0
+        assert result.equity_curve[-1] == pytest.approx(99900.0 - result.total_fees)
         assert result.equity_curve[-1] != 99875.0
 
     def test_a_forty_basis_point_gap_is_a_different_number_again(self) -> None:
         result = _run(self.BARS, stop_gap_bps=40)
         # 1000.00 x (1 - 40/10000) = 996.00, still better than the bar's 998.50.
         assert [f["price"] for f in result.fills] == [ENTRY, 996.00]
-        assert result.equity_curve[-1] == 99860.0
+        assert result.equity_curve[-1] == pytest.approx(99860.0 - result.total_fees)
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +292,7 @@ class TestStopGappedThrough:
         result = _run(self.BARS)
         assert [f["price"] for f in result.fills] == [ENTRY, 980.0]
         # 89900 + (10 x 980) = 99700.
-        assert result.equity_curve[-1] == 99700.0
+        assert result.equity_curve[-1] == pytest.approx(99700.0 - result.total_fees)
         assert 980.0 < STOP
 
     def test_the_model_is_a_floor_not_a_substitute_for_the_bar(self) -> None:
@@ -324,7 +324,7 @@ class TestShortSideAndTheTarget:
         # stop 1020.00 x (1 + 25/10000) = 1022.55; bar high 1021.50 is better.
         assert [f["price"] for f in result.fills] == [ENTRY, 1022.55]
         # 100000 + (10 x 1010) - (10 x 1022.55) = 110100 - 10225.50 = 99874.50.
-        assert result.equity_curve[-1] == 99874.5
+        assert result.equity_curve[-1] == pytest.approx(99874.5 - result.total_fees)
 
     def test_the_control_switching_the_model_off_recovers_the_old_short_fill(self) -> None:
         bars = [
@@ -338,7 +338,7 @@ class TestShortSideAndTheTarget:
             stop_gap_bps=0,
         )
         assert result.fills[-1]["price"] == 1021.50
-        assert result.equity_curve[-1] == 99885.0
+        assert result.equity_curve[-1] == pytest.approx(99885.0 - result.total_fees)
 
     def test_a_target_fills_at_the_target_because_a_limit_does_not_gap(self) -> None:
         bars = [
@@ -352,7 +352,7 @@ class TestShortSideAndTheTarget:
         # limit at 1100.00. Gapping this leg would be modelling a mechanism
         # that does not exist.
         assert [f["price"] for f in result.fills] == [ENTRY, 1100.0]
-        assert result.equity_curve[-1] == 100900.0
+        assert result.equity_curve[-1] == pytest.approx(100900.0 - result.total_fees)
 
     def test_the_stop_still_wins_when_both_legs_pierce_one_bar(self) -> None:
         bars = [
@@ -363,7 +363,7 @@ class TestShortSideAndTheTarget:
         ]
         result = _run(bars)
         assert [f["price"] for f in result.fills] == [ENTRY, 980.0]
-        assert result.equity_curve[-1] == 99700.0
+        assert result.equity_curve[-1] == pytest.approx(99700.0 - result.total_fees)
 
     def test_a_bar_that_touches_neither_leg_leaves_the_bracket_alone(self) -> None:
         bars = [
@@ -376,4 +376,4 @@ class TestShortSideAndTheTarget:
         assert [f["side"] for f in result.fills] == ["BUY"]
         # The trade is still open, marked at bar 4's close of 1005.00:
         # 89900 + (10 x 1005.00) = 99950.00.
-        assert result.equity_curve[-1] == 99950.0
+        assert result.equity_curve[-1] == pytest.approx(99950.0 - result.total_fees)

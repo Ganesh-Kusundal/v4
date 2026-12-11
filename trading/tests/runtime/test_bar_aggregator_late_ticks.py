@@ -26,8 +26,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from tradex_domain.enums import Timeframe
-from tradex_observability.metrics import MetricsRegistry
-from tradex_runtime.bar_aggregator import (
+from tradex_market_data.aggregator import (
     LATE_TICK_REVISION_SECONDS,
     LATE_TICKS_DROPPED_METRIC,
     REASON_BOOKED_FILL,
@@ -39,6 +38,7 @@ from tradex_runtime.bar_aggregator import (
     RevisedBar,
     bucket_start,
 )
+from tradex_observability.metrics import MetricsRegistry
 
 IST = ZoneInfo("Asia/Kolkata")
 INSTRUMENT = "NSE:TEST"
@@ -268,7 +268,7 @@ def test_a_late_tick_beyond_the_window_is_dropped_counted_and_logged(
     agg, out = _agg(metrics=registry, tick_clock=tick_clock)
     _open_and_close_first_bar(agg, out)
 
-    with caplog.at_level(logging.WARNING, logger="tradex_runtime.bar_aggregator"):
+    with caplog.at_level(logging.WARNING, logger="tradex_market_data.aggregator"):
         tick_clock.t = 1059.0
         agg.on_quote(_ist(10, 0, 30), Decimal("150"), Decimal("9"))
         assert len(out.revisions) == 1, "59s after the close is inside the window"
@@ -344,7 +344,7 @@ def test_a_late_tick_on_a_bar_with_a_booked_fill_is_refused_and_counted(
     # matters here is that the aggregator records it and honours it.
     agg.mark_filled(closed)
 
-    with caplog.at_level(logging.WARNING, logger="tradex_runtime.bar_aggregator"):
+    with caplog.at_level(logging.WARNING, logger="tradex_market_data.aggregator"):
         tick_clock.advance(5)
         agg.on_quote(_ist(10, 0, 30), Decimal("150"), Decimal("50"))
 
@@ -631,7 +631,7 @@ def test_a_print_behind_the_newest_revised_bar_is_refused_as_stale(
     agg.on_quote(_ist(10, 1, 0), Decimal("200"), Decimal("1"))
     out.revisions.clear()
 
-    with caplog.at_level(logging.WARNING, logger="tradex_runtime.bar_aggregator"):
+    with caplog.at_level(logging.WARNING, logger="tradex_market_data.aggregator"):
         tick_clock.advance(5)
         agg.on_quote(_ist(10, 0, 20), Decimal("105"), Decimal("1"))  # revises 10:00
         assert len(out.revisions) == 1

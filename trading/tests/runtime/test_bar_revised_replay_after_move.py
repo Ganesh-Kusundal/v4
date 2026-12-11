@@ -20,9 +20,9 @@ def _frame() -> BarFrame:
 
 def test_bar_revised_written_before_move_replays_after(monkeypatch) -> None:
     # Pickle while the class still claims its pre-move home, as an old journal row does.
-    monkeypatch.setattr(BarFrame, "__module__", "tradex_runtime.bar_aggregator")
+    monkeypatch.setattr(BarFrame, "__module__", "tradex_market_data.aggregator")
     raw = pickle.dumps(BarRevised(frame=_frame(), reason="late_tick"), protocol=4)
-    assert b"tradex_runtime.bar_aggregator" in raw
+    assert b"tradex_market_data.aggregator" in raw
     monkeypatch.undo()
     event = _restricted_unpickle(raw, ALLOWED_PICKLE_CLASSES)
     assert event.frame == _frame()

@@ -9,7 +9,7 @@ import pytest
 from tradex_domain.enums import Timeframe
 from tradex_domain.market_calendar import IST
 from tradex_domain.timeframe import interval_seconds
-from tradex_runtime.bar_aggregator import (
+from tradex_market_data.aggregator import (
     BarAggregator,
     BarFrame,
     bucket_start,

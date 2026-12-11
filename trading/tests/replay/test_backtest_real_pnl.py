@@ -114,8 +114,8 @@ class TestBacktestRealPnL:
         # Buy at the next bar's open (109.0), sell at the next bar's open (119.0)
         assert [f["price"] for f in result.fills] == [109.0, 119.0]
         assert [f["side"] for f in result.fills] == ["BUY", "SELL"]
-        # 1,000 on 100,000
-        assert result.total_return == pytest.approx(0.01)
+        # 1,000 gross on 100,000 less mandatory fees (W3A): 1,000 - 12.72
+        assert result.total_return == pytest.approx(0.0098728, abs=1e-9)
         # Equity curve: [initial, one point per bar marked]
         assert result.equity_curve[0] == 100_000.0
         assert result.equity_curve[-1] > result.equity_curve[0]

@@ -1,6 +1,6 @@
 """A quote that crosses the real feed must land on the tape.
 
-:class:`~tradex_runtime.tape_recorder.TapeRecorder` was an island: nothing in
+:class:`~tradex_market_data.feed.tape.TapeRecorder` was an island: nothing in
 production constructed one, so the two requirements that consume a recorded
 session (AC-14's two-paper-fill-path comparison, lane 1l's backtest/live parity
 suite) had no way to obtain one. The wiring is the claim under test here, and it
@@ -35,14 +35,14 @@ import pytest
 from tradex_domain.instruments import Equity, Instrument
 from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price, Quantity
-from tradex_reactive.bus import ReactiveBus
-from tradex_runtime.market_feed import MarketFeed
-from tradex_runtime.tape_recorder import (
+from tradex_market_data.feed.service import MarketFeed
+from tradex_market_data.feed.tape import (
     TAPE_RECORD_ENV_VAR,
     TapeRecorder,
     open_tape_recorder,
     read_tape,
 )
+from tradex_reactive.bus import ReactiveBus
 
 IST = ZoneInfo("Asia/Kolkata")
 RELIANCE = Equity.of("NSE", "RELIANCE")

@@ -17,8 +17,8 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle
 from tradex_domain.value_objects import Price, Quantity
-from tradex_runtime.feed_recovery import FeedRecoveryCoordinator
-from tradex_runtime.feed_supervisor import FeedSupervisor
+from tradex_market_data.feed.readiness import FeedSupervisor
+from tradex_market_data.feed.recovery import FeedRecoveryCoordinator
 
 
 def _candle(inst: Equity, wall: datetime) -> Candle:

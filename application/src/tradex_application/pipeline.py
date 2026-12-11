@@ -790,7 +790,7 @@ def build_pipeline(
                 Decimal(str(risk_fraction_raw)) if risk_fraction_raw is not None else None
             ),
             equity_source=cash_source if guards.fail_closed_cash else None,
-            label="pipeline",
+            label="account",
         )
 
     # 7. Indicator runtime (inside; kept import path per brief row 24).

@@ -5,9 +5,9 @@ it from the feed or the wire (and the supervisor must not go DEGRADED)."""
 from __future__ import annotations
 
 from tradex_domain.instruments import Equity
+from tradex_market_data.feed.readiness import FeedState
+from tradex_market_data.feed.service import FeedRegistry, MarketFeed
 from tradex_reactive.bus import ReactiveBus
-from tradex_runtime.feed_supervisor import FeedState
-from tradex_runtime.market_feed import FeedRegistry, MarketFeed
 
 from .test_market_feed import _FakeBroker
 

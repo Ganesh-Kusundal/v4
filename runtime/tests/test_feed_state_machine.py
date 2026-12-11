@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
+from tradex_market_data.feed.readiness import FeedState, FeedSupervisor
 
 
 class TestFeedStateTransitions:

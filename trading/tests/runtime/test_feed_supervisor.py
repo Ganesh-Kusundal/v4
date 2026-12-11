@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from tradex_runtime.feed_supervisor import (
+from tradex_market_data.feed.readiness import (
     FeedRecoveryResult,
     FeedState,
     FeedSupervisor,
@@ -61,7 +61,7 @@ def test_disconnect_degrades_a_ready_feed() -> None:
 
 
 def test_bar_frame_health_metadata_is_additive() -> None:
-    from tradex_runtime.bar_aggregator import BarFrame
+    from tradex_market_data.aggregator import BarFrame
 
     frame = BarFrame(
         instrument="NSE:TEST",

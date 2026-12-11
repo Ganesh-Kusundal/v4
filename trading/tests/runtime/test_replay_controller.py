@@ -24,7 +24,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle
 from tradex_domain.timeframe import candle_epoch, interval_seconds
 from tradex_domain.value_objects import Price, Quantity
-from tradex_runtime.bar_aggregator import BarAggregator
+from tradex_market_data.aggregator import BarAggregator
 from tradex_runtime.replay_controller import (
     ReplayController,
     ReplayStartParams,

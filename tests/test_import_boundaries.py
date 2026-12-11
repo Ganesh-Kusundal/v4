@@ -86,10 +86,18 @@ _ALLOWED: dict[str, set[str]] = {
         "tradex_execution",
         "tradex_strategy",
         "tradex_analytics",
-        "tradex_reactive",
         "tradex_market_data",
+        "tradex_application",  # R7: drivers call build_pipeline
     },
-    "application": {"tradex_domain", "tradex_execution"},
+    # R7 (wave 3b): application composes the engines (build_pipeline), so
+    # strategy/analytics edges are sanctioned; reactive/observability leaves.
+    "application": {
+        "tradex_domain",
+        "tradex_execution",
+        "tradex_strategy",
+        "tradex_analytics",
+        "tradex_reactive",
+    },
     "market_data": {
         "tradex_domain",
         "tradex_config",
@@ -127,6 +135,7 @@ _ALLOWED: dict[str, set[str]] = {
         # packages and the edge is acyclic. Revisit if it grows beyond that
         # one lazy import (dependency-injection would remove it entirely).
         "tradex_replay",
+        "tradex_application",  # W3A T15: root calls build_pipeline (R7)
     },
     # W3B: gateway modules are sys.modules shims (dynamic import_module);
     # only the auth shell still imports tradex_http. Shell deleted at 4c (W4F).
@@ -165,11 +174,7 @@ _SELF_MODULES: dict[str, str] = {
 # edge in ``_ALLOWED`` sanctions the type-only reference; the freshness test
 # below requires each entry to still exist in the TYPE_CHECKING-inclusive
 # scan, so the exception itself cannot go silently stale.
-_CONDITIONAL_ALLOWED_EDGES: dict[str, set[str]] = {
-    # orders.py: ``from tradex_execution.engine import ExecutionEngine``
-    # under ``if TYPE_CHECKING:`` (annotation only, never executed).
-    "application": {"tradex_execution"},
-}
+_CONDITIONAL_ALLOWED_EDGES: dict[str, set[str]] = {}
 # ``market_data`` never imported ``tradex_brokers`` (verified 2026-10-01: zero
 # matches under market_data/src), and the stale ``tradex-brokers`` dependency
 # was dropped from its pyproject (REF-16) — the allowlist entry went with it.

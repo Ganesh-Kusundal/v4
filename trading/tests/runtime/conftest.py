@@ -22,8 +22,8 @@ from typing import Any
 import pytest
 from tradex_config.schema import FEED_INSTRUMENTS_ENV
 from tradex_domain import Equity
-from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_recovery import HistoryServiceHistoryProvider
+from tradex_market_data.aggregator import BarFrame
+from tradex_market_data.feed.recovery import HistoryServiceHistoryProvider
 
 
 def pytest_configure(config):

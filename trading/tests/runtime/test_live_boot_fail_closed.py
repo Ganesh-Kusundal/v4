@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
 import tradex_runtime.startup as startup_mod
 from tradex_config.schema import AppConfig, ExecutionConfig, PersistenceConfig
 from tradex_domain import BrokerId
@@ -70,22 +71,21 @@ def test_live_boot_without_event_store_refuses_ready(monkeypatch, tmp_path) -> N
 
     monkeypatch.setattr(runtime_startup, "_boot_tail", _tail_without_event_store)
 
-    session = startup_mod.boot(_live_cfg(tmp_path))
-    try:
-        assert session.state != SessionState.READY
-        assert session.engine.kill_switch is True
-    finally:
-        session.stop()
+    # W3A: the journal is a mandatory pipeline input, so a missing event
+    # store refuses the boot outright — stronger than refusing READY.
+    with pytest.raises(ValueError, match="journal is mandatory"):
+        startup_mod.boot(_live_cfg(tmp_path))
 
 
 def test_paper_boot_requires_durable_events() -> None:
     """Journal always (W1A T1): paper boots durable too — durable-events is
     no longer a live-only gate, and neither is the feed gate (W3B T3: paper
-    reaches READY through the same recovery verdict). Risk stays live-only."""
+    reaches READY through the same recovery verdict). W3A: risk is mandatory
+    in every mode (``require_risk`` on — limits are a pipeline input, C6)."""
     session = startup_mod.boot(AppConfig(risk=permissive_risk(), mode="paper"))
     try:
         engine = session.engine
-        assert engine._require_risk is False  # noqa: SLF001
+        assert engine._require_risk is True  # noqa: SLF001
         assert engine._require_feed is True  # noqa: SLF001
         assert engine._require_durable_events is True  # noqa: SLF001
         assert session.state == SessionState.READY
