@@ -249,8 +249,8 @@ def _backtest_engine(initial_capital: Any = None) -> Any:
     # everywhere. This wrapper keeps this route's input shapes: a bare
     # capital, ``None``, or the pre-d9eeeecb dict body; falsy falls back to
     # the default, as ``body.get("initial_capital") or DEFAULT`` did.
-    # (RiskManager class default allow_short=True is the research-surface
-    # choice — see agent.tools.build_backtest_engine.)
+    # (The research surface passes allow_short=True explicitly — the class
+    # default is False since W2D; see agent.tools.build_backtest_engine.)
     from tradex_interfaces.agent.tools import build_backtest_engine
     from tradex_interfaces.contracts import BacktestConfig
 

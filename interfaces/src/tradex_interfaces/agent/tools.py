@@ -145,7 +145,8 @@ def build_backtest_engine(config: Any = None) -> Any:
         if isinstance(config, BacktestConfig)
         else BacktestConfig(**dict(config or {}))
     )
-    risk = RiskManager()
+    # Research surface keeps shorts on: RiskManager's own default is now False (W2D).
+    risk = RiskManager(allow_short=True)
     risk.fail_closed_cash = True
     return BacktestEngine(
         fee_calculator=FeeCalculator(),
