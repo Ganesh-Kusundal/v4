@@ -64,7 +64,7 @@
 | `docs/specs/0006-intraday-edge-rebuild` | 3 | W5D | modify |
 | `docs/specs/0007-vibe-trading-full-app-blueprint` | 4 | W5D | modify |
 | `docs/superpowers/briefs` | 1 | W5D | modify |
-| `docs/superpowers/plans` | 93 | W5D | modify |
+| `docs/superpowers/plans` | 94 | W5D | modify |
 | `docs/superpowers/specs` | 28 | W5D | modify |
 | `domain` | 1 | W2A | modify |
 | `domain/src/tradex_domain` | 1 | W1A W2A | modify |
@@ -143,6 +143,9 @@
 | `strategy/tests` | 9 | W2C W5B | modify |
 | `tests` | 14 | INT | modify |
 | `tests/domain` | 11 | W2A | modify |
+| `tests/golden` | 5 | W0 | modify |
+| `tests/golden/days` | 6 | W0 | modify |
+| `tests/golden/fixtures` | 2 | W0 | modify |
 | `tests/regression` | 3 | INT | modify |
 | `tests/runtime_audit` | 4 | INT | modify |
 | `trading` | 1 | - | untouched |
@@ -168,6 +171,7 @@
 | `vibe-trading` | 1 | W4F | delete |
 | `vibe-trading` | 13 | W4F | modify |
 | `vibe-trading/backend` | 1 | W1C W4F | delete |
+| `vibe-trading/backend/__tests__` | 1 | W0 | modify |
 | `vibe-trading/backend/__tests__` | 71 | W1C W4F | delete |
 | `vibe-trading/backend/routes` | 8 | W1C W4F | delete |
 | `vibe-trading/backend/services` | 29 | W1C W4F | delete |

@@ -32,6 +32,7 @@ RULES = [
     (".ruff_baseline", "INT", "modify"), (".mypy_baseline", "INT", "modify"),
     ("tests/golden/", "W0", "modify"), ("tests/domain/", "W2A", "modify"), ("tests/", "INT", "modify"),
     # --- node service and UI
+    (V + "backend/__tests__/captureParityFixtures.test.ts", "W0", "modify"),  # INT ruling 2026-12-11 (W0 brief OPEN-1)
     (V + "backend/", "W1C W4F", "delete"),
     (V + "frontend/lib/indicators.ts", "W4E", "delete"), (V + "frontend/lib/tearsheet.ts", "W4E", "delete"),
     (V + "frontend/pages/IntradayEdge.tsx", "W1C W4E", "modify"), (V + "frontend/lib/api.ts", "W1C W4E", "modify"),

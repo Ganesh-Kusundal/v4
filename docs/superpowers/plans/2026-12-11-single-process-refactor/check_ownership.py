@@ -19,7 +19,7 @@ with open(Path(__file__).parent / "file-manifest.csv") as fh:
 owned_dirs = {str(Path(p).parent) for p, o in owners.items() if ws in o}
 # directories a workstream creates (nothing in them exists yet, so the manifest cannot grant them)
 NEW_DIRS = {
-    "W0": ["tests/golden"], "W0V": ["docs/superpowers/plans/2026-12-11-single-process-refactor"],
+    "W0": ["tests/golden", "vibe-trading/backend/__tests__"], "W0V": ["docs/superpowers/plans/2026-12-11-single-process-refactor"],  # W0: captureParityFixtures.test.ts granted 2026-12-11 (brief OPEN-1)
     "W3B": ["market_data/src/tradex_market_data/feed", "market_data/tests/feed"],
     "W3E": ["analytics/src/tradex_analytics/research"], "W4B": ["application/src/tradex_application/desk"],
     "W4C": ["analytics/src/tradex_analytics/options"],

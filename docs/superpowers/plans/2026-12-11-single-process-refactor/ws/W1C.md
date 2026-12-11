@@ -13,8 +13,11 @@
   by INT at the end of wave 1 (C11) — W1C does not capture them.
 - **Gate to leave wave 1 (master §4, as rewritten by R9):** each §1 correctness
   item W1C owns has a named test that failed before and passes now; golden hashes
-  unchanged except listed reasons. Issue 6 (circuit mapping) is **not** counted:
-  W0V confirms or refutes it first, and D11 drops its Node fix regardless (below).
+  unchanged except listed reasons. Issue 6 (circuit mapping) is **CONFIRMED**
+  (W0V verdict, leads.md §9): the wave-1 gate **counts** it as a known defect
+  whose fix lands in W4B (D11 drops the Node fix). Remedy is narrowed there:
+  W4B must define the circuit-prone predicate against known symbols
+  (`circuitBandPct` is always null in-tree) — not merely flip the boolean.
 - **Merge order in wave 1:** W1D → W1A → W1B → W1E → **W1C last** (master §4).
   W1C merges last so INT's end-of-wave-1 fixture re-capture (C11) sees post-fix
   sizing/gates/fees values.
@@ -135,7 +138,7 @@ later owner; `OPEN` = resolution still needed.
 | §A issue 3 (no recheck at confirm) | Kept — W1C T1, test exists (ok in review) |
 | §A issue 4 (second confirm route; C9 file not W1C's) | Fixed R2–R4/C9 — W1C co-owns `api.ts` (manifest confirms); T3 + C9 above |
 | §A issue 5 (open trade demoted, no test) | **Dropped D11** → W4B with test `active trade survives hydration` (R10 names it there) |
-| §A issue 6 (circuit mapping, unnamed test, gate unmeetable) | **Dropped D11**; R9 — W0V verdict first, excluded from wave-1 gate |
+| §A issue 6 (circuit mapping, unnamed test, gate unmeetable) | **CONFIRMED defect (W0V leads §9); counted in wave-1 gate per R9; Node fix dropped by D11, fix in W4B** |
 | §A issue 11 Node half (invalid input replaced, no test) | **Deferred** to W4B (not in D11's retained set); see Tasks note — OPEN if INT expects it in wave 1 |
 | §A issue 12 (defaults shown as data, no test) | Fixed R10 — test `missing volatility and regime are null` |
 | §B node-backend: fixture timing (W0 capture then W1C T5 changes output) | Fixed C11/R9 — re-capture at end of wave 1 by INT, after W1C merges last |
@@ -145,7 +148,7 @@ later owner; `OPEN` = resolution still needed.
 | §B routes-node: second dead path `GET /api/reports/:id` (`api.ts:63`) | **OPEN** — only C9's path was assigned (W1C T3); INT/W4E must assign or drop the reports path; W1C does not fix it silently |
 | §B frontend "three delete files" (`tearsheet.ts` etc.), `ConfirmDialog`/`apiAuth` manifest mismatches | Not W1C — W4E owns frontend; untouched here except the two co-owned files |
 | §C3 (C8/C9 assigned to files W1C did not own; checker rejects) | Fixed R2–R4 — manifest now lists W1C before W4E on both files |
-| §C6 (wave-1 gate unmeetable on issue 6) | Fixed R9/D11 — issue 6 excluded from the gate |
+| §C6 (wave-1 gate unmeetable on issue 6) | Fixed R9 — confirmed defect counts in gate, carried to W4B (INT ruling 2026-12-11 correcting earlier brief wording) |
 | §C10 (§5 "Files" lines vs manifest) | Fixed by manifest authority — counts above are from `file-manifest.csv` |
 | §D2 (waves 3a–4c: live desk loses gateway data source; nobody owns backend 1→4c) | Fixed R6/D7 — Node desk paper-only 3a–4c; W3B T10 core compatibility router serves `/v1/*`; base URL repoint is INT |
 | §D8 (no halt control in UI after `global_halted` goes) | Deferred — W4E renders halt control from W1E `GET /safety` (R5); Node `global_halted` stays until W4F |
