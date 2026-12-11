@@ -7,6 +7,12 @@ import { z } from "zod";
  * fields flow, so additive core changes don't break the BFF — but a
  * wrong-typed load-bearing field fails closed (typed unavailable) instead
  * of leaking undefined/NaN into metrics.
+ *
+ * W4A T3 decision: the compile-time types are superseded by the generated
+ * client (`./generated/api.ts`, from `interfaces/contracts/schema.json`),
+ * but these runtime zod validators stay hand-written — openapi-typescript
+ * emits types only, and dropping runtime validation would leak malformed
+ * upstream fields into BFF arithmetic. W4E (4b) rewires consumption.
  */
 
 export const simulatePortfolioResultSchema = z

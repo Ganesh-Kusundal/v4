@@ -62,6 +62,28 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ApiErrorDetail(BaseModel):
+    """One error object inside the ``{error: {...}}`` envelope (W4A T4 prep).
+
+    Prepared here so the schema snapshot describes the target shape
+    ``{error: {code, message, correlation_id}}``; INT applies it in
+    ``fastapi_app``'s handlers at the 4a merge (W4A does not edit that file).
+    ``code`` stays free-form here — the closed machine-readable set is
+    ``tradex_interfaces.models.ErrorCode``. ``correlation_id`` is optional so
+    handlers predating its minting still validate.
+    """
+
+    code: str
+    message: str
+    correlation_id: str | None = None
+
+
+class ApiErrorResponse(BaseModel):
+    """The one error envelope every route answers with (INT T4 at merge)."""
+
+    error: ApiErrorDetail
+
+
 class VersionedResponse(BaseModel):
     """Base for every top-level response: carries the wire-contract version.
 
@@ -106,12 +128,6 @@ class OrderUpdateRequest(_Strict):
     stop_loss_price: _MoneyOpt = None
     target_price: _MoneyOpt = None
     trailing_jump: _MoneyOpt = None
-
-
-class OrderMutationResponse(VersionedResponse):
-    order_id: str
-    status: str
-    message: str = ""
 
 
 class BacktestRequest(_Strict):
@@ -362,7 +378,9 @@ class WorkspacePutResponse(VersionedResponse):
 
     layout_id: str
     revision: int
-    updated_at: str
+    #: ``None`` only if the row vanished between the put and its re-read; the
+    #: route has always been able to answer that, so the model admits it.
+    updated_at: str | None = None
 
 
 class HoldingRow(BaseModel):
@@ -378,6 +396,220 @@ class ExtensionsResponse(VersionedResponse):
     capabilities: dict[str, Any]
 
 
+class RestrictionsResponse(VersionedResponse):
+    """``GET /api/intraday/restrictions/{exchange}:{symbol}`` — restriction
+    facts for one instrument. Unknown fields are ``null``, never invented:
+    the BFF gate treats circuit/trade-to-trade unknowns as fail-closed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    exchange: str
+    series: str | None = None
+    isT2T: str
+    freeFloatPct: float | None = None
+    circuitBandPct: float | None = None
+    exDates: list[str] = Field(default_factory=list)
+    tickSize: float | None = None
+    lotSize: float | None = None
+    source: str
+
+
+# ---------------------------------------------------------------------------
+# Lake data-plane response envelopes (/api/lake/*)
+#
+# The envelope is the contract; the per-endpoint payload (``rows``, ``bars``,
+# ``metrics`` ...) is shaped by the SQL/services behind ``lake_query`` and
+# carried as ``Any``/``list[dict[str, Any]]``. ``extra="allow"`` because the
+# simulator spreads a large result dict over its envelope. Failure payloads
+# (``{"ok": false, ...}``) never validate through these models — the routes
+# answer them with a ``JSONResponse`` carrying the failure status — so every
+# field declared here is present on every success payload, which keeps the
+# golden-parity bodies byte-identical.
+# ---------------------------------------------------------------------------
+
+
+class _LakeEnvelope(BaseModel):
+    # ``error``/``detail`` are deliberately NOT declared: they appear only on
+    # failure payloads, which the routes answer with a JSONResponse that
+    # bypasses this model — declaring them would serialize ``null`` onto
+    # every success body and break the golden-parity payloads.
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool | None = None
+    source: str | None = None
+
+
+class LakeQueryResponse(_LakeEnvelope):
+    """``POST /api/lake/query`` success envelope."""
+
+    ok: bool
+    source: str
+    columns: list[str]
+    rows: Any
+    row_count: int
+    truncated: bool
+    point_in_time_safe: bool
+
+
+class LakeBreadthResponse(_LakeEnvelope):
+    """``POST /api/lake/breadth`` success envelope."""
+
+    ok: bool
+    source: str
+    dma: int
+    universe_count: int
+    data_max_date: Any
+    latest_breadth_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+    rows: list[dict[str, Any]]
+
+
+class LakeMomentumResponse(_LakeEnvelope):
+    """``POST /api/lake/momentum`` success envelope."""
+
+    ok: bool
+    source: str
+    direction: str
+    lookback_days: int
+    universe_count: int
+    evaluated_symbols: int
+    stale_symbols_count: int
+    min_symbol_last_date: str | None
+    data_max_date: str | None
+    expected_last_closed_date: str | None
+    has_gap: bool
+    rows: list[dict[str, Any]]
+
+
+class LakeIntradayScreenerResponse(_LakeEnvelope):
+    """``POST /api/lake/intraday-screener`` success envelope."""
+
+    ok: bool
+    source: str
+    universe_count: int
+    evaluated_symbols: int
+    advances: int
+    declines: int
+    above_sma20_count: int
+    pct_above_sma20: float
+    lagging_symbols_count: int
+    data_max_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+    rows: list[dict[str, Any]]
+
+
+class LakeRunIntradayScreenerResponse(_LakeEnvelope):
+    """``POST /api/lake/intraday-screener/run`` success envelope."""
+
+    ok: bool
+    source: str
+    as_of_date: str | None
+    scan_time: str
+    direction: str
+    universe_count: int
+    data_max_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+    coverage: dict[str, Any]
+    rows: list[dict[str, Any]]
+
+
+class LakeBacktestIntradayScreenerResponse(_LakeEnvelope):
+    """``POST /api/lake/intraday-screener/backtest`` success envelope."""
+
+    ok: bool
+    source: str
+    universe_count: int
+    period: dict[str, Any]
+    rules: dict[str, Any]
+    metrics: dict[str, Any]
+    best_trade: dict[str, Any] | None
+    worst_trade: dict[str, Any] | None
+    equity_curve: list[dict[str, Any]]
+    sample_trades: list[dict[str, Any]]
+    data_max_date: Any
+    expected_last_closed_date: str | None
+    has_gap: bool
+
+
+class LakeCandlesResponse(_LakeEnvelope):
+    """``POST /api/lake/candles`` success envelope."""
+
+    ok: bool
+    source: str
+    symbol: str
+    interval: str
+    bars: list[dict[str, Any]]
+
+
+class LakeGapSyncResponse(_LakeEnvelope):
+    """``POST /api/lake/gap-sync`` — two success shapes share one route: the
+    synchronous converge report (dry-run/wait) and the job-start receipt.
+    Both shapes' fields are optional here and the route answers with
+    ``response_model_exclude_none=True``, so absent fields stay absent."""
+
+    started: bool | None = None
+    already_running: bool | None = None
+    gap_sync_status: dict[str, Any] | None = None
+    dry_run: bool | None = None
+    broker: str | None = None
+    existing_symbols_checked: int | None = None
+    gapped_symbols_count: int | None = None
+    gapped_symbols_sample: list[str] | None = None
+    window_start: str | None = None
+    window_end: str | None = None
+    resolved_symbols: int | None = None
+    renamed_count: int | None = None
+    quarantined_count: int | None = None
+    requested: int | None = None
+    fetched: int | None = None
+    written: int | None = None
+    converged: bool | None = None
+    skipped_count: int | None = None
+    failed_count: int | None = None
+    elapsed_s: float | None = None
+    synced_symbols: int | None = None
+
+
+class LakeGapSyncStatusResponse(BaseModel):
+    """``GET /api/lake/gap-sync/status`` — the in-process job snapshot."""
+
+    gap_sync_status: dict[str, Any]
+
+
+class LakeSimulateResponse(_LakeEnvelope):
+    """``POST /api/lake/simulate`` success envelope; ``simulate()`` spreads
+    its metric/trade payload over these keys (``extra="allow"``)."""
+
+    params: dict[str, Any]
+    source: str
+    via: str
+
+
+class LakeSimulatePortfolioResponse(_LakeEnvelope):
+    """``POST /api/lake/simulate-portfolio`` success envelope."""
+
+    codes: list[str]
+    days: int
+    fast_ma: int
+    slow_ma: int
+    source_by_symbol: dict[str, Any]
+    via: str
+
+
+class LakeCorrelationResponse(_LakeEnvelope):
+    """``POST /api/lake/correlation`` success envelope."""
+
+    correlation: dict[str, Any]
+    regime: Any
+    errors: dict[str, Any]
+    coverage: dict[str, Any]
+    via: str
+
+
 # ---------------------------------------------------------------------------
 # Market data request/response DTOs
 #
@@ -385,13 +617,6 @@ class ExtensionsResponse(VersionedResponse):
 # /option-chain, and /future-chain endpoints. They follow the same pattern
 # as the rest of this module: strict validation with ``extra="forbid"``.
 # ---------------------------------------------------------------------------
-
-
-class QuoteRequest(_Strict):
-    """GET /quotes/{exchange}:{symbol} — path parameters only."""
-
-    exchange: str
-    symbol: str
 
 
 class QuoteResponse(VersionedResponse):
@@ -409,12 +634,6 @@ class QuoteResponse(VersionedResponse):
     timestamp: str | None = None
 
 
-class SearchRequest(_Strict):
-    """GET /search?q=..."""
-
-    q: str
-
-
 class SearchResultItem(BaseModel):
     """Single search result row."""
 
@@ -427,14 +646,6 @@ class SearchResultItem(BaseModel):
 
 
 SearchResponse = list[SearchResultItem]
-
-
-class HistoryRequest(_Strict):
-    """GET /history/{instrument_id}?timeframe=&limit="""
-
-    instrument_id: str
-    timeframe: str = "1d"
-    limit: int = 100
 
 
 class HistoryBar(BaseModel):
@@ -450,14 +661,6 @@ class HistoryBar(BaseModel):
     volume: float
 
 
-class OptionChainRequest(_Strict):
-    """GET /option-chain/{underlying}?expiry=&live="""
-
-    underlying: str
-    expiry: str | None = None
-    live: bool = False
-
-
 class OptionChainResponse(VersionedResponse):
     """Option chain envelope — payload shape varies by broker/exchange."""
 
@@ -469,12 +672,6 @@ class OptionChainResponse(VersionedResponse):
     expiries: list[dict[str, Any]] | None = None
     strikes: list[dict[str, Any]] | None = None
     enriched: bool = False
-
-
-class FutureChainRequest(_Strict):
-    """GET /future-chain/{underlying}"""
-
-    underlying: str
 
 
 class FutureContract(BaseModel):
@@ -494,6 +691,441 @@ class FutureChainResponse(VersionedResponse):
 
     underlying: str
     futures: list[FutureContract]
+
+
+# ---------------------------------------------------------------------------
+# Desk routes (W4A T7): thin delegations to tradex_application.desk (W4B).
+# Candidate/MarketView bodies mirror the desk() dataclasses field-for-field.
+# ---------------------------------------------------------------------------
+
+
+class DeskProposeRequest(_Strict):
+    candidate_id: str
+
+
+class DeskCancelRequest(_Strict):
+    idempotency_key: str
+
+
+class CandidateBody(_Strict):
+    symbol: str
+    planned_entry: float
+    planned_stop_loss: float
+    planned_quantity: int
+    total_capital: float = 0.0
+    max_risk_pct: float = 1.0
+    planned_target: float | None = None
+    side: str = "LONG"
+    product_mode: str = "MIS"
+    tick_size: float = 0.05
+    key_levels_note: str = ""
+    chasing_confirmed: bool = False
+    is_circuit_prone: bool | None = None
+    is_t2t: bool | None = None
+    is_low_free_float: bool | None = None
+    corporate_action_verified: bool = False
+    catalyst_type: str = "None"
+    is_fresh_news: bool = False
+    vwap_status: str = ""
+    orb_breakout_with_volume: bool = False
+    relative_strength_vs_nifty: str = ""
+
+
+class MarketViewBody(_Strict):
+    price: float
+    day_change_pct: float
+    avg_daily_volume: float
+    bid_price: float
+    ask_price: float
+    atr14: float
+    atr_timeframe: str = "Daily"
+    beta: float | None = None
+    book_observed: bool | None = None
+    bid_depth_qty: float | None = None
+
+
+class DeskEvaluateRequest(_Strict):
+    candidate: CandidateBody
+    market: MarketViewBody
+
+
+class GateResultResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    liquidity_passed: bool
+    volatility_passed: bool
+    restrictions_passed: bool
+    catalyst_passed: bool
+    technical_passed: bool
+    spread: float
+    atr_pct_of_price: float
+    passed_count: int
+    auto_rejected: bool
+    auto_reject_reasons: list[str]
+    warnings: list[str]
+    all_passed: bool
+    fee_schedule: str = "unverified"
+
+
+class ProposalResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    proposal_id: str
+    candidate_id: str | None = None
+    state: str
+    expires_at: str
+    order_id: str | None = None
+    fee_schedule: str = "unverified"
+
+
+class DeskConfirmResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    order_id: str
+    status: str
+
+
+class DeskCancelResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    order_id: str
+    status: str
+
+
+class DeskWorkspaceResponse(VersionedResponse):
+    """Hydrated desk workspace (state + re-evaluated candidates)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    passing_count: int | None = None
+    watchlist_count: int | None = None
+    is_no_trade_day: bool | None = None
+    sectors: list[dict[str, Any]] = Field(default_factory=list)
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class HeatmapSyncRequest(_Strict):
+    sectors: list[dict[str, Any]] = Field(default_factory=list)
+    as_of: str | None = None
+
+
+class HeatmapSyncResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    as_of: str | None = None
+    sectors: list[dict[str, Any]] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Options routes (W4A T7): thin delegations to tradex_analytics.options (W4C).
+# Response envelopes declare the maths functions' top-level keys and allow
+# extras so additive analytics fields never break the wire.
+# ---------------------------------------------------------------------------
+
+
+class _OptionsParams(_Strict):
+    entry_spot: float
+    expiry_days: float
+    risk_free_rate: float
+    volatility: float
+    multiplier: float
+    commission_rate: float
+    dividend_yield: float
+    underlying_qty: float = 0.0
+    spot_min: float | None = None
+    spot_max: float | None = None
+    spot_points: int = 121
+    scenario_iv_values: list[float] | None = None
+    expiry_spot_values: list[float] | None = None
+    alternatives: list[dict[str, Any]] | None = None
+
+
+class OptionsPayoffRequest(_OptionsParams):
+    legs: list[dict[str, Any]]
+
+
+class OptionsCompareRequest(_OptionsParams):
+    strategies: list[dict[str, Any]]
+    baseline_index: int = 0
+
+
+class OptionsPayoffResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    status: str | None = None
+    inputs: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+    greeks: dict[str, Any] | None = None
+    expiry_scenarios: Any = None
+    expiry_curve: dict[str, Any] | None = None
+    scenario_grid: dict[str, Any] | None = None
+    alternatives: Any = None
+    comparisons: Any = None
+    limitations: list[str] | None = None
+
+
+class OptionsCompareResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    status: str | None = None
+    comparison: dict[str, Any] | None = None
+    strategies: list[dict[str, Any]] | None = None
+    expiry_curve: dict[str, Any] | None = None
+    scenario_grid: dict[str, Any] | None = None
+    limitations: list[str] | None = None
+
+
+class VolSurfaceRequest(_Strict):
+    observations: list[dict[str, float]]
+    spot: float
+    strikes: list[float] | None = None
+    expiries: list[float] | None = None
+
+
+class VolSurfaceResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    strikes: list[float] | None = None
+    expiries: list[float] | None = None
+    interpolation: dict[str, Any] | None = None
+    points: list[dict[str, Any]] | None = None
+
+
+class VolSurfaceDiagnosticsRequest(_Strict):
+    observations: list[dict[str, float]]
+    spot: float
+    risk_free_rate: float
+    dividend_yield: float
+
+
+class VolSurfaceDiagnosticsResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    basis: str | None = None
+    scope: str | None = None
+    parameters: dict[str, Any] | None = None
+    checked: dict[str, Any] | None = None
+    slices: list[dict[str, Any]] | None = None
+    total_findings: int | None = None
+    limit: int | None = None
+    findings: list[dict[str, Any]] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Market overview / heatmap (W4A T8): service in tradex_application.
+# ---------------------------------------------------------------------------
+
+
+class MarketOverviewResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    as_of: str
+    range: str
+    market: str
+    currency: str
+    indices: list[dict[str, Any]]
+    performance_series: dict[str, Any]
+    sectors: list[dict[str, Any]]
+    volatility_series: dict[str, Any]
+    breadth: dict[str, Any]
+
+
+class IndianHeatmapResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    as_of: str
+    market: str
+    currency: str
+    benchmarks: dict[str, Any]
+    sectors: list[dict[str, Any]]
+
+
+# ---------------------------------------------------------------------------
+# Research artifacts (W4A T8): revisions over the agent entity store.
+# ---------------------------------------------------------------------------
+
+
+class ResearchArtifactCreate(_Strict):
+    artifact_id: str | None = None
+    content: str = ""
+    subject: str | None = None
+    universe: str | None = None
+    data_as_of: str | None = None
+    evidence: list[Any] = Field(default_factory=list)
+    verification_status: str | None = None
+    completeness: str | None = None
+    hypothesis_id: Any = None
+    goal_id: Any = None
+    session_id: Any = None
+    run_id: Any = None
+
+
+class ResearchArtifactRevision(VersionedResponse):
+    """One saved revision of a research artifact (Node shape, unchanged)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    revision_id: str
+    artifact_id: str
+    revision_number: int
+    previous_revision_id: str | None = None
+    subject: str
+    universe: str
+    content: str
+    content_hash: str
+    provenance_hash: str
+    identity_hash: str
+    data_as_of: str
+    created_at: str
+    evidence: list[Any] = Field(default_factory=list)
+    evidence_missing: bool = True
+    verification_status: str = "unverified"
+    completeness: str = "unknown"
+    hypothesis_id: Any = None
+    goal_id: Any = None
+    session_id: Any = None
+    run_id: Any = None
+
+
+class ResearchArtifactListResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int
+    artifacts: list[ResearchArtifactRevision]
+
+
+class ResearchArtifactCreateResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: ResearchArtifactRevision
+    created: bool = True
+
+
+class ResearchArtifactOneResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    artifact: ResearchArtifactRevision
+    revisions: list[ResearchArtifactRevision]
+
+
+class ArtifactComparisonResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    artifact_id: str
+    from_ref: dict[str, Any] = Field(alias="from")
+    to_ref: dict[str, Any] = Field(alias="to")
+    content: dict[str, Any]
+    evidence: dict[str, Any]
+    metadata: dict[str, Any]
+
+
+class ArtifactCompareEnvelope(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    comparison: ArtifactComparisonResponse
+
+
+class ArtifactExportResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str
+    media_type: str
+    content: str
+    sha256: str
+
+
+# ---------------------------------------------------------------------------
+# Research runs (W4A T5): POST /api/runs takes a PlanSpec-shaped body and
+# answers 202 + run id; results are read back by run. ``mode`` says which
+# driver path ran: "screened" (fast ScannerEngine screen/scan) or
+# "backtested" (exact BacktestEngine replay); ``fill_model`` echoes the
+# plan's fill model so a result never travels without its cost basis.
+# ---------------------------------------------------------------------------
+
+
+class PlanStrategyBody(_Strict):
+    """The strategy leg of a research plan: a registered strategy id + params."""
+
+    id: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ResearchPlanRequest(_Strict):
+    """POST /api/runs body — the wire shape of ``tradex_domain.PlanSpec``.
+
+    ``screen``/``scan`` are the domain objects' ``to_dict`` shapes (the route
+    rebuilds them with ``from_dict``); ``scan`` may instead be ``{"id": ...}``
+    naming a registered scanner definition. ``risk`` likewise is a
+    ``RiskLimits`` dict; absent means the explicit ``UNBOUNDED`` limits.
+    """
+
+    universe: list[str] = Field(default_factory=list)
+    screen: dict[str, Any] | None = None
+    scan: dict[str, Any] | None = None
+    strategy: PlanStrategyBody
+    risk: dict[str, Any] | None = None
+    sizing: dict[str, Any] = Field(default_factory=dict)
+    fill_model: str = "simulated"
+    initial_capital: float | None = None
+    window_days: int = 30
+    as_of: str | None = None
+    interval: str = "D"
+    from_utc: int | None = Field(default=None, alias="from")
+    to_utc: int | None = Field(default=None, alias="to")
+
+
+class ResearchRunSubmitResponse(VersionedResponse):
+    """202 receipt for POST /api/runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    mode: str
+    fill_model: str
+    spec_hash: str
+
+
+class ResearchRunResponse(VersionedResponse):
+    """One research run, read back by id (results-by-run)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    mode: str
+    fill_model: str
+    spec_hash: str
+    created_at: str
+    finished_at: str | None = None
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+    report_worthy: bool = False
+
+
+class ResearchRunPreviewResponse(VersionedResponse):
+    """Node ``/runs/:id/preview`` equivalent: metrics + curve + honest gating."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    mode: str
+    fill_model: str
+    metrics: dict[str, Any] | None = None
+    equity_curve: list[dict[str, Any]] = Field(default_factory=list)
+    report_worthy: bool = False
+
+
+class ResearchRunListItem(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    mode: str
+    fill_model: str
+    created_at: str
+    total_return: float | None = None
+    sharpe: float | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -588,6 +1220,8 @@ class WSReplaySpeedRequest(_Strict):
 
 
 __all__ = [
+    "ApiErrorDetail",
+    "ApiErrorResponse",
     "MAX_SERIES_BARS",
     "MAX_SUBSCRIBE_BARS",
     "MAX_SUBSCRIBE_INSTRUMENTS",
@@ -597,28 +1231,22 @@ __all__ = [
     "BracketOrderRequestDto",
     "ChartAccountResponse",
     "ExtensionsResponse",
-    "FutureChainRequest",
     "FutureChainResponse",
     "FutureContract",
     "HistoryBar",
-    "HistoryRequest",
     "HistoryResponse",
     "HoldingRow",
     "IndicatorCatalogueResponse",
     "IndicatorComputeRequest",
     "IndicatorComputeResponse",
-    "OptionChainRequest",
     "OptionChainResponse",
-    "OrderMutationResponse",
     "OrderUpdateRequest",
     "PlaceOrderRequest",
     "ProfileResponse",
-    "QuoteRequest",
     "QuoteResponse",
     "SafetyWireResponse",
     "ScannerRunRequest",
     "ScannerRunResponse",
-    "SearchRequest",
     "SearchResponse",
     "SearchResultItem",
     "SeasonalityRequest",
@@ -639,4 +1267,53 @@ __all__ = [
     "WorkspaceDetail",
     "WorkspacePutResponse",
     "WorkspaceSummary",
+    "MarketOverviewResponse",
+    "IndianHeatmapResponse",
+    "ResearchArtifactCreate",
+    "ResearchArtifactRevision",
+    "ResearchArtifactListResponse",
+    "ResearchArtifactCreateResponse",
+    "ResearchArtifactOneResponse",
+    "ArtifactComparisonResponse",
+    "ArtifactCompareEnvelope",
+    "ArtifactExportResponse",
+    "CandidateBody",
+    "DeskCancelRequest",
+    "DeskCancelResponse",
+    "DeskConfirmResponse",
+    "DeskEvaluateRequest",
+    "DeskProposeRequest",
+    "DeskWorkspaceResponse",
+    "GateResultResponse",
+    "HeatmapSyncRequest",
+    "HeatmapSyncResponse",
+    "MarketViewBody",
+    "OptionsCompareRequest",
+    "OptionsCompareResponse",
+    "OptionsPayoffRequest",
+    "OptionsPayoffResponse",
+    "ProposalResponse",
+    "VolSurfaceDiagnosticsRequest",
+    "VolSurfaceDiagnosticsResponse",
+    "VolSurfaceRequest",
+    "VolSurfaceResponse",
+    "PlanStrategyBody",
+    "ResearchPlanRequest",
+    "ResearchRunListItem",
+    "ResearchRunPreviewResponse",
+    "ResearchRunResponse",
+    "ResearchRunSubmitResponse",
+    "LakeBacktestIntradayScreenerResponse",
+    "LakeBreadthResponse",
+    "LakeCandlesResponse",
+    "LakeCorrelationResponse",
+    "LakeGapSyncResponse",
+    "LakeGapSyncStatusResponse",
+    "LakeIntradayScreenerResponse",
+    "LakeMomentumResponse",
+    "LakeQueryResponse",
+    "LakeRunIntradayScreenerResponse",
+    "LakeSimulatePortfolioResponse",
+    "LakeSimulateResponse",
+    "RestrictionsResponse",
 ]

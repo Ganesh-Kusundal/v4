@@ -1,8 +1,11 @@
-"""Core simulate route contract (spec 0007 P2 Task 2).
+"""Core simulate route contract (spec 0007 P2 Task 2; driver-backed since W4A T6).
 
 Seeds the shared simulator fixture into a temp hive lake, then asserts the
-route payload equals the TS-captured golden for the default case, plus
-the validation and short-window error surfaces the BFF maps to 400s.
+route serves W3A driver results (BacktestEngine via the chart factories):
+envelope, driver metrics shape, equity alignment with the window, plus
+the validation and short-window error surfaces the BFF maps to 400s. The
+TS-golden equality this file used to pin died with the deleted simulator
+economics (W4A T6); driver semantics are pinned in replay/application tests.
 """
 
 from __future__ import annotations
@@ -75,28 +78,108 @@ def _client() -> TestClient:
 
 
 class TestLakeSimulateRoute:
-    def test_default_case_matches_golden(self, _lake):
-        golden = json.loads((HERE / "golden" / "simulate.json").read_text())["sma_default"]
+    def test_default_case_serves_driver_results(self, _lake):
+        fixture = json.loads((HERE / "golden" / "simulate_fixture.json").read_text())
 
+        # sma_cross declares no stop, so the driver sizes to the 100k fallback
+        # notional; capital must cover it or the run is a trader-visible 422
+        # (same surface as the chart backtest route).
+        resp = _client().post(
+            "/api/lake/simulate",
+            json={
+                "symbol": "FIXTURE.NS",
+                "strategy": "sma_crossover",
+                "initial_capital": 1_000_000,
+            },
+        )
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["source"] == "datalake"
+        assert body["via"] == "core"
+        # Driver (BacktestEngine) payload shape, shared with the chart route.
+        assert set(body["metrics"]) == {
+            "total_return",
+            "sharpe",
+            "max_drawdown",
+            "num_trades",
+            "num_rejected",
+            "num_unfilled",
+            "total_fees",
+        }
+        assert isinstance(body["trades"], list)
+        assert body["params"]["strategy"] == "sma_crossover"
+        assert body["params"]["fast_period"] == 15
+        assert body["params"]["slow_period"] == 45
+        # Default window is the last 252 fixture bars; one equity point per day.
+        assert body["trading_days"] == min(252, len(fixture["bars"]))
+        assert len(body["equity_curve"]) == body["trading_days"]
+        assert body["start_date"] == fixture["bars"][-body["trading_days"]]["time"]
+        assert body["end_date"] == fixture["bars"][-1]["time"]
+
+    def test_unaffordable_default_capital_is_422(self, _lake):
         resp = _client().post(
             "/api/lake/simulate",
             json={"symbol": "FIXTURE.NS", "strategy": "sma_crossover"},
         )
+        assert resp.status_code == 422, resp.text
+        assert "insufficient buying power" in resp.json()["error"]["message"]
 
-        assert resp.status_code == 200
+    def test_applied_block_declares_driver_usage(self, _lake):
+        """params echo the request; ``applied`` states what the driver used.
+
+        stop/target/commission/slippage/position_size must be flagged NOT
+        applied (the engine's own fee schedule and the factory's sizing are
+        what ran), while fast/slow and capital are applied via sma_cross.
+        """
+        resp = _client().post(
+            "/api/lake/simulate",
+            json={
+                "symbol": "FIXTURE.NS",
+                "strategy": "sma_crossover",
+                "initial_capital": 1_000_000,
+                "fast_period": 5,
+                "slow_period": 20,
+                "stop_loss_pct": 3,
+                "take_profit_pct": 9,
+                "commission_bps": 50,
+                "slippage_bps": 25,
+                "position_size_pct": 50,
+            },
+        )
+        assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["source"] == "datalake"
-        assert body["via"] == "core"
-        assert body["metrics"] == golden["metrics"]
-        assert body["equity_curve"] == golden["equity_curve"]
-        assert body["trades"] == golden["trades"]
-        assert body["monthly_returns"] == golden["monthly_returns"]
-        assert body["start_date"] == golden["start_date"]
-        assert body["end_date"] == golden["end_date"]
-        assert body["trading_days"] == golden["trading_days"]
-        assert body["params"]["strategy"] == "sma_crossover"
-        assert body["params"]["fast_period"] == 15
-        assert body["params"]["slow_period"] == 45
+        # Request echo stays (sanitised), but is not mistaken for applied.
+        assert body["params"]["stop_loss_pct"] == 3.0
+        assert body["params"]["commission_bps"] == 50.0
+        applied = body["applied"]
+        assert applied["driver"] == "sma_cross"
+        assert applied["driver_params"] == {"fast": 5, "slow": 20}
+        assert applied["initial_capital"] is True
+        assert applied["stop_loss_pct"] is False
+        assert applied["take_profit_pct"] is False
+        assert applied["commission_bps"] is False
+        assert applied["slippage_bps"] is False
+        assert applied["position_size_pct"] is False
+        assert applied["fees"] == "engine_fee_schedule"
+
+    def test_unavailable_strategies_are_rejected(self, _lake):
+        """breakout_channel/bollinger_reversion have no driver factory."""
+        from tradex_interfaces.routes.lake_simulator import (
+            VALID_STRATEGIES,
+            SimulateValidationError,
+            sanitize_simulate_params,
+        )
+
+        assert VALID_STRATEGIES == {"sma_crossover", "rsi_mean_reversion"}
+        for name in ("breakout_channel", "bollinger_reversion"):
+            with pytest.raises(SimulateValidationError):
+                sanitize_simulate_params({"symbol": "FIXTURE.NS", "strategy": name})
+            resp = _client().post(
+                "/api/lake/simulate",
+                json={"symbol": "FIXTURE.NS", "strategy": name},
+            )
+            assert resp.status_code == 400, (name, resp.text)
 
     def test_unknown_symbol_is_unavailable(self, _lake):
         resp = _client().post("/api/lake/simulate", json={"symbol": "NOPE.NS"})
@@ -113,15 +196,11 @@ class TestLakeSimulateRoute:
         assert resp.status_code == 400
         assert resp.json()["error"]["message"] == "Start date must be earlier than end date."
 
-    def test_date_range_window_matches_pure_simulate(self, _lake):
-        from tradex_interfaces.routes.lake_simulator import simulate
-
+    def test_date_range_window_matches_fixture_window(self, _lake):
         fixture = json.loads((HERE / "golden" / "simulate_fixture.json").read_text())
-        bars = [dict(b, volume=1000) for b in fixture["bars"]]
-        in_window = [b for b in bars if "2026-03-02" <= b["time"] <= "2026-04-30"]
-        params = dict(fixture["cases"]["sma_default"])
-        params["symbol"] = "FIXTURE.NS"
-        expected = simulate(in_window, params)
+        in_window = [
+            b for b in fixture["bars"] if "2026-03-02" <= b["time"] <= "2026-04-30"
+        ]
 
         resp = _client().post(
             "/api/lake/simulate",
@@ -130,11 +209,12 @@ class TestLakeSimulateRoute:
                 "strategy": "sma_crossover",
                 "start_date": "2026-03-02",
                 "end_date": "2026-04-30",
+                "initial_capital": 1_000_000,
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["metrics"] == expected["metrics"]
-        assert body["trading_days"] == expected["trading_days"]
+        assert body["trading_days"] == len(in_window)
+        assert len(body["equity_curve"]) == len(in_window)
         assert body["start_date"] == "2026-03-02"
         assert body["end_date"] == "2026-04-30"

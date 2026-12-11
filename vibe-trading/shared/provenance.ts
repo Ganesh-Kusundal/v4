@@ -3,6 +3,10 @@
  * A value without provenance is a bug: the UI renders `unavailable`
  * (with `reason`) instead of a default, and demo/synthetic data is
  * labeled via `source` rather than presented as measured.
+ *
+ * W4A T3 note: endpoint DTOs in `./generated/api.ts` carry `source`/`as_of`
+ * inline per field; this module remains the shared vocabulary + label
+ * mapping helpers (hand-written, like `format.ts`), not an endpoint type.
  */
 export type ProvenanceSource =
   | "datalake"

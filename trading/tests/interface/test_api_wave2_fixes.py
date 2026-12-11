@@ -13,7 +13,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 from tradex_interfaces.routes import lake_query  # noqa: E402
-from tradex_interfaces.routes.lake_simulator import simulate_portfolio  # noqa: E402
+from tradex_interfaces.routes.lake_simulator import _align_equity_curves  # noqa: E402
 
 
 # (1) screener -------------------------------------------------------------
@@ -273,21 +273,20 @@ def test_submit_and_modify_not_blocked_by_active_replay_run(monkeypatch):
 
 
 # (4) portfolio alignment ---------------------------------------------------
-def _bars(days):
-    return [{"time": d, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0 + i, "volume": 1}
-            for i, d in enumerate(days)]
+def _curve(times):
+    return [{"time": t, "value": 100.0} for t in times]
 
 
 def test_portfolio_with_different_dates_is_aligned_by_date():
-    a = [f"2026-01-{d:02d}" for d in range(1, 21)]
+    a = list(range(1, 21))
     b = a[5:]  # B starts 5 sessions later; tail positions match, dates are shared
-    out = simulate_portfolio({"A": _bars(a), "B": _bars(b)}, ["A", "B"], 3, 5)
-    assert [p["time"] for p in out["equity_curve"]] == b
+    out = _align_equity_curves({"A": _curve(a), "B": _curve(b)})
+    assert [p["time"] for p in out] == b
 
 
 def test_portfolio_with_gapped_dates_uses_only_common_dates():
-    a = [f"2026-01-{d:02d}" for d in range(1, 21)]
-    b = [d for d in a if d != "2026-01-10"]
-    out = simulate_portfolio({"A": _bars(a), "B": _bars(b)}, ["A", "B"], 3, 5)
-    assert "2026-01-10" not in [p["time"] for p in out["equity_curve"]]
-    assert len(out["equity_curve"]) == 19
+    a = list(range(1, 21))
+    b = [d for d in a if d != 10]
+    out = _align_equity_curves({"A": _curve(a), "B": _curve(b)})
+    assert 10 not in [p["time"] for p in out]
+    assert len(out) == 19
