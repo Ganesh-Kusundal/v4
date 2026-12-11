@@ -817,32 +817,6 @@ export interface LiveStatus {
 
 /* --------------------------------------------------------------- backtest */
 
-export type BacktestStrategyId =
-  | "sma_crossover"
-  | "rsi_mean_reversion"
-  | "breakout_channel"
-  | "bollinger_reversion";
-
-export interface BacktestSimulationParams {
-  symbol: string;
-  strategy: BacktestStrategyId;
-  lookback_days: number;
-  start_date?: string | null;
-  end_date?: string | null;
-  initial_capital: number;
-  fast_period: number;
-  slow_period: number;
-  rsi_oversold: number;
-  rsi_overbought: number;
-  bollinger_std: number;
-  position_size_pct: number;
-  stop_loss_pct: number;
-  take_profit_pct: number;
-  commission_bps: number;
-  slippage_bps: number;
-  risk_free_rate_pct: number;
-}
-
 export interface BacktestCurvePoint {
   date: string;
   close: number;
@@ -860,34 +834,6 @@ export interface BacktestMonthlyReturn {
   month: string;
   strategy_return_pct: number;
   benchmark_return_pct: number;
-}
-
-export interface BacktestTradeRecord {
-  trade_no: number;
-  entry_date: string;
-  exit_date: string;
-  entry_price: number;
-  exit_price: number;
-  shares: number;
-  pnl_usd: number;
-  return_pct: number;
-  holding_days: number;
-  exit_reason: "signal" | "stop_loss" | "take_profit" | "end_of_window";
-}
-
-export interface BacktestSimulationResponse {
-  params: BacktestSimulationParams;
-  source: string;
-  start_date: string;
-  end_date: string;
-  trading_days: number;
-  metrics: Record<string, number | null>;
-  equity_curve: BacktestCurvePoint[];
-  monthly_returns: BacktestMonthlyReturn[];
-  trades: BacktestTradeRecord[];
-  run_id?: string;
-  mode?: string;
-  fill_model?: string;
 }
 
 /* ---------------------------------------------------------------- helpers */
@@ -983,45 +929,6 @@ function toRunData(wire: S["ResearchRunResponse"]): RunData {
   };
 }
 
-/** Build the staff-facing `PlanSpec` body for a backtest-lab submission. */
-export function backtestLabPlan(body: Partial<BacktestSimulationParams>): S["ResearchPlanRequest"] {
-  const strategyMap: Record<string, string> = {
-    sma_crossover: "sma_cross",
-    rsi_mean_reversion: "mean_reversion",
-    breakout_channel: "bracket_breakout",
-    bollinger_reversion: "mean_reversion",
-  };
-  const parseDay = (iso?: string | null) => {
-    if (!iso) return undefined;
-    const ms = Date.parse(iso);
-    return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
-  };
-  return {
-    universe: [body.symbol ? `${body.symbol}` : "RELIANCE"],
-    strategy: { id: strategyMap[body.strategy ?? "sma_crossover"] ?? "sma_cross" },
-    interval: "D",
-    window_days: body.lookback_days ?? 252,
-    from: parseDay(body.start_date),
-    to: parseDay(body.end_date),
-    initial_capital: body.initial_capital ?? 100_000,
-    fill_model: "simulated",
-    sizing: {
-      fast_period: body.fast_period,
-      slow_period: body.slow_period,
-      rsi_oversold: body.rsi_oversold,
-      rsi_overbought: body.rsi_overbought,
-      bollinger_std: body.bollinger_std,
-      position_size_pct: body.position_size_pct,
-      stop_loss_pct: body.stop_loss_pct,
-      take_profit_pct: body.take_profit_pct,
-      commission_bps: body.commission_bps,
-      slippage_bps: body.slippage_bps,
-      risk_free_rate_pct: body.risk_free_rate_pct,
-      lookback_days: body.lookback_days,
-    },
-  };
-}
-
 /* ------------------------------------------------------------------- api */
 
 export const api = {
@@ -1103,39 +1010,6 @@ export const api = {
 
   getRunStatus: (runId: string, signal?: AbortSignal) =>
     getJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/status`, { signal }),
-
-  /** BacktestingLab compatibility: submit (202) then poll the run to a
-   * terminal state and return its server result. No value is derived here;
-   * fields absent on the core payload stay absent/empty. */
-  runBacktestSimulation: async (
-    body: Partial<BacktestSimulationParams>,
-    signal?: AbortSignal,
-  ): Promise<BacktestSimulationResponse> => {
-    const submitted = await api.submitRun(backtestLabPlan(body), signal);
-    let wire = await getJson<S["ResearchRunResponse"]>(`/api/runs/${encodeURIComponent(submitted.run_id)}`, { signal });
-    for (let attempt = 0; attempt < 60 && (wire.status === "running" || wire.status === "pending"); attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      if (signal?.aborted) throw new ApiError("aborted", 0, "aborted");
-      wire = await getJson<S["ResearchRunResponse"]>(`/api/runs/${encodeURIComponent(submitted.run_id)}`, { signal });
-    }
-    const data = toRunData(wire);
-    const result = (wire.result ?? {}) as Record<string, unknown>;
-    return {
-      params: body as BacktestSimulationParams,
-      source: "datalake",
-      start_date: str(body.start_date),
-      end_date: str(body.end_date),
-      trading_days: 0,
-      metrics: (result.metrics as Record<string, number | null>) ?? {},
-      equity_curve: [],
-      monthly_returns: [],
-      trades: [],
-      run_id: submitted.run_id,
-      mode: submitted.mode,
-      fill_model: submitted.fill_model,
-    };
-    void data;
-  },
 
   /* research artifacts (W4A T8) */
   searchResearchArtifacts: async (params: { query?: string; subject?: string; universe?: string; hypothesis_id?: string; goal_id?: string; session_id?: string; run_id?: string; limit?: number } = {}) => {
