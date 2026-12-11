@@ -55,6 +55,8 @@ from tradex_analytics._math import (
     _seeded_ema,
     _to_float,
     _vwma,
+    session_start_flags,
+    session_start_indices,
     sma,
 )
 from tradex_analytics.indicators import (
@@ -248,34 +250,12 @@ def _auto_pivot_period(times: list[int]) -> str:
 
 
 def _session_start_indices(times: list[int]) -> list[int] | None:
-    """feed/time.ts ``sessionStartIndices``: bars that open a new trading session."""
-    gap = _median_spacing(times)
-    if gap <= 0 or gap >= DAY_SECONDS:
-        return None
-    threshold = max(4 * gap, 4 * HOUR_SECONDS)
-    starts = [
-        i for i in range(1, len(times)) if times[i] - times[i - 1] >= threshold
-    ]
-    if not starts:
-        return None
-    opens = [times[0]] + [times[i] for i in starts]
-    spans = sorted(opens[i] - opens[i - 1] for i in range(1, len(opens)))
-    if spans[len(spans) // 2] > 36 * HOUR_SECONDS:
-        return None
-    return starts
+    return session_start_indices(times)
 
 
 def _session_start_flags(times: list[int]) -> list[bool]:
     """feed/time.ts ``sessionStartFlags`` (IST default zone)."""
-    out = [False] * len(times)
-    starts = _session_start_indices(times)
-    if starts is None:
-        for i in range(1, len(times)):
-            out[i] = _ist_day(times[i - 1]) != _ist_day(times[i])
-        return out
-    for i in starts:
-        out[i] = True
-    return out
+    return session_start_flags([t + IST_OFFSET for t in times])
 
 
 def _calendar_period_flags(
