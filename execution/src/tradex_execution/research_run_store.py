@@ -666,6 +666,17 @@ class ResearchRunStore:
         matching.sort(key=lambda status: (status.submitted_at, status.run_id))
         return tuple(matching)
 
+    def reusable_result(self, manifest_hash: str) -> RunStatus | None:
+        """The latest COMPLETED attempt for *manifest_hash*, or ``None``.
+
+        The manifest hash already covers the spec hashes, the lake snapshot id
+        and the execution (fill) model version, so a match is the same
+        experiment on the same data: its recorded result is reused instead of
+        recomputed.  A lookup records nothing.
+        """
+        done = [s for s in self.attempts(manifest_hash) if s.state is RunState.COMPLETED]
+        return done[-1] if done else None
+
     def manifest_bytes(self, run_id: str) -> bytes:
         """The canonical manifest bytes persisted for *run_id*."""
         path = self._run_dir(run_id) / "manifest.json"
