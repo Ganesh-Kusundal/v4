@@ -1,0 +1,1117 @@
+{
+  "computeSessionVwapAndOrb": [
+    {
+      "label": "bullish-high-vol",
+      "bars": [
+        {
+          "time": "2026-12-04T09:15:00",
+          "open": 100,
+          "high": 101,
+          "low": 99,
+          "close": 100.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:20:00",
+          "open": 100.5,
+          "high": 101.5,
+          "low": 99.5,
+          "close": 101,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:25:00",
+          "open": 101,
+          "high": 102,
+          "low": 100,
+          "close": 101.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:30:00",
+          "open": 101.5,
+          "high": 102.5,
+          "low": 100.5,
+          "close": 102,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:35:00",
+          "open": 102,
+          "high": 103,
+          "low": 101,
+          "close": 102.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:40:00",
+          "open": 102.5,
+          "high": 103.5,
+          "low": 101.5,
+          "close": 103,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:45:00",
+          "open": 103,
+          "high": 104,
+          "low": 102,
+          "close": 103.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:50:00",
+          "open": 103.5,
+          "high": 104.5,
+          "low": 102.5,
+          "close": 104,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:55:00",
+          "open": 104,
+          "high": 105,
+          "low": 103,
+          "close": 104.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:00:00",
+          "open": 104.5,
+          "high": 105.5,
+          "low": 103.5,
+          "close": 105,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:05:00",
+          "open": 105,
+          "high": 106,
+          "low": 104,
+          "close": 105.5,
+          "volume": 5000
+        },
+        {
+          "time": "2026-12-04T10:10:00",
+          "open": 105.5,
+          "high": 106.5,
+          "low": 104.5,
+          "close": 106,
+          "volume": 5000
+        }
+      ],
+      "opts": {
+        "orbMinutes": 15,
+        "livePrice": 108,
+        "targetSessionDate": "2026-12-04"
+      },
+      "output": {
+        "sessionDate": "2026-12-04",
+        "barCount5m": 12,
+        "lastClose": 108,
+        "vwap": 103.92,
+        "vwapUpper1": 105.74,
+        "vwapLower1": 102.1,
+        "vwapStatus": "Above VWAP (Support Holding)",
+        "orb15High": 102,
+        "orb15Low": 99,
+        "orb30High": 103.5,
+        "orb30Low": 99,
+        "orbDirection": "BULLISH",
+        "orbBreakoutWithVolume": true,
+        "breakoutVolumeMultiple": 5,
+        "atr15m": 3,
+        "atr15mPct": 2.78
+      }
+    },
+    {
+      "label": "bearish-low-vol",
+      "bars": [
+        {
+          "time": "2026-12-04T09:15:00",
+          "open": 110,
+          "high": 111,
+          "low": 109,
+          "close": 109.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:20:00",
+          "open": 109.5,
+          "high": 110.5,
+          "low": 108.5,
+          "close": 109,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:25:00",
+          "open": 109,
+          "high": 110,
+          "low": 108,
+          "close": 108.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:30:00",
+          "open": 108.5,
+          "high": 109.5,
+          "low": 107.5,
+          "close": 108,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:35:00",
+          "open": 108,
+          "high": 109,
+          "low": 107,
+          "close": 107.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:40:00",
+          "open": 107.5,
+          "high": 108.5,
+          "low": 106.5,
+          "close": 107,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:45:00",
+          "open": 107,
+          "high": 108,
+          "low": 106,
+          "close": 106.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:50:00",
+          "open": 106.5,
+          "high": 107.5,
+          "low": 105.5,
+          "close": 106,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:55:00",
+          "open": 106,
+          "high": 107,
+          "low": 105,
+          "close": 105.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:00:00",
+          "open": 105.5,
+          "high": 106.5,
+          "low": 104.5,
+          "close": 105,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:05:00",
+          "open": 105,
+          "high": 106,
+          "low": 104,
+          "close": 104.5,
+          "volume": 500
+        },
+        {
+          "time": "2026-12-04T10:10:00",
+          "open": 104.5,
+          "high": 105.5,
+          "low": 103.5,
+          "close": 104,
+          "volume": 500
+        }
+      ],
+      "opts": {
+        "orbMinutes": 15,
+        "livePrice": 100,
+        "targetSessionDate": "2026-12-04"
+      },
+      "output": {
+        "sessionDate": "2026-12-04",
+        "barCount5m": 12,
+        "lastClose": 100,
+        "vwap": 107.31,
+        "vwapUpper1": 108.93,
+        "vwapLower1": 105.69,
+        "vwapStatus": "Below VWAP (Resistance Rejecting)",
+        "orb15High": 111,
+        "orb15Low": 108,
+        "orb30High": 111,
+        "orb30Low": 106.5,
+        "orbDirection": "BEARISH",
+        "orbBreakoutWithVolume": false,
+        "breakoutVolumeMultiple": 1,
+        "atr15m": 3,
+        "atr15mPct": 3
+      }
+    },
+    {
+      "label": "choppy-inside",
+      "bars": [
+        {
+          "time": "2026-12-04T09:15:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 99.95,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:20:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 100.05,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:25:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 99.95,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:30:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 100.05,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:35:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 99.95,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:40:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 100.05,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:45:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 99.95,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:50:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 100.05,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:55:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 99.95,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:00:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 100.05,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:05:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 99.95,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:10:00",
+          "open": 100,
+          "high": 100.2,
+          "low": 99.8,
+          "close": 100.05,
+          "volume": 1000
+        }
+      ],
+      "opts": {
+        "orbMinutes": 15,
+        "livePrice": 100,
+        "targetSessionDate": "2026-12-04"
+      },
+      "output": {
+        "sessionDate": "2026-12-04",
+        "barCount5m": 12,
+        "lastClose": 100,
+        "vwap": 100,
+        "vwapUpper1": 100.02,
+        "vwapLower1": 99.98,
+        "vwapStatus": "Choppy Around VWAP",
+        "orb15High": 100.2,
+        "orb15Low": 99.8,
+        "orb30High": 100.2,
+        "orb30Low": 99.8,
+        "orbDirection": "INSIDE",
+        "orbBreakoutWithVolume": false,
+        "breakoutVolumeMultiple": 1,
+        "atr15m": 0.4,
+        "atr15mPct": 0.4
+      }
+    },
+    {
+      "label": "orb30-path",
+      "bars": [
+        {
+          "time": "2026-12-04T09:15:00",
+          "open": 100,
+          "high": 101,
+          "low": 99,
+          "close": 100.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:20:00",
+          "open": 100.5,
+          "high": 101.5,
+          "low": 99.5,
+          "close": 101,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:25:00",
+          "open": 101,
+          "high": 102,
+          "low": 100,
+          "close": 101.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:30:00",
+          "open": 101.5,
+          "high": 102.5,
+          "low": 100.5,
+          "close": 102,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:35:00",
+          "open": 102,
+          "high": 103,
+          "low": 101,
+          "close": 102.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:40:00",
+          "open": 102.5,
+          "high": 103.5,
+          "low": 101.5,
+          "close": 103,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:45:00",
+          "open": 103,
+          "high": 104,
+          "low": 102,
+          "close": 103.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:50:00",
+          "open": 103.5,
+          "high": 104.5,
+          "low": 102.5,
+          "close": 104,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:55:00",
+          "open": 104,
+          "high": 105,
+          "low": 103,
+          "close": 104.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:00:00",
+          "open": 104.5,
+          "high": 105.5,
+          "low": 103.5,
+          "close": 105,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:05:00",
+          "open": 105,
+          "high": 106,
+          "low": 104,
+          "close": 105.5,
+          "volume": 5000
+        },
+        {
+          "time": "2026-12-04T10:10:00",
+          "open": 105.5,
+          "high": 106.5,
+          "low": 104.5,
+          "close": 106,
+          "volume": 5000
+        }
+      ],
+      "opts": {
+        "orbMinutes": 30,
+        "livePrice": 108,
+        "targetSessionDate": "2026-12-04"
+      },
+      "output": {
+        "sessionDate": "2026-12-04",
+        "barCount5m": 12,
+        "lastClose": 108,
+        "vwap": 103.92,
+        "vwapUpper1": 105.74,
+        "vwapLower1": 102.1,
+        "vwapStatus": "Above VWAP (Support Holding)",
+        "orb15High": 102,
+        "orb15Low": 99,
+        "orb30High": 103.5,
+        "orb30Low": 99,
+        "orbDirection": "BULLISH",
+        "orbBreakoutWithVolume": true,
+        "breakoutVolumeMultiple": 5,
+        "atr15m": 3,
+        "atr15mPct": 2.78
+      }
+    },
+    {
+      "label": "below-vwap-far",
+      "bars": [
+        {
+          "time": "2026-12-04T09:15:00",
+          "open": 110,
+          "high": 111,
+          "low": 109,
+          "close": 109.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:20:00",
+          "open": 109.5,
+          "high": 110.5,
+          "low": 108.5,
+          "close": 109,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:25:00",
+          "open": 109,
+          "high": 110,
+          "low": 108,
+          "close": 108.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:30:00",
+          "open": 108.5,
+          "high": 109.5,
+          "low": 107.5,
+          "close": 108,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:35:00",
+          "open": 108,
+          "high": 109,
+          "low": 107,
+          "close": 107.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:40:00",
+          "open": 107.5,
+          "high": 108.5,
+          "low": 106.5,
+          "close": 107,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:45:00",
+          "open": 107,
+          "high": 108,
+          "low": 106,
+          "close": 106.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:50:00",
+          "open": 106.5,
+          "high": 107.5,
+          "low": 105.5,
+          "close": 106,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:55:00",
+          "open": 106,
+          "high": 107,
+          "low": 105,
+          "close": 105.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:00:00",
+          "open": 105.5,
+          "high": 106.5,
+          "low": 104.5,
+          "close": 105,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T10:05:00",
+          "open": 105,
+          "high": 106,
+          "low": 104,
+          "close": 104.5,
+          "volume": 5000
+        },
+        {
+          "time": "2026-12-04T10:10:00",
+          "open": 104.5,
+          "high": 105.5,
+          "low": 103.5,
+          "close": 104,
+          "volume": 5000
+        }
+      ],
+      "opts": {
+        "orbMinutes": 15,
+        "livePrice": 90,
+        "targetSessionDate": "2026-12-04"
+      },
+      "output": {
+        "sessionDate": "2026-12-04",
+        "barCount5m": 12,
+        "lastClose": 90,
+        "vwap": 106.08,
+        "vwapUpper1": 107.9,
+        "vwapLower1": 104.26,
+        "vwapStatus": "Below VWAP (Resistance Rejecting)",
+        "orb15High": 111,
+        "orb15Low": 108,
+        "orb30High": 111,
+        "orb30Low": 106.5,
+        "orbDirection": "BEARISH",
+        "orbBreakoutWithVolume": true,
+        "breakoutVolumeMultiple": 5,
+        "atr15m": 3,
+        "atr15mPct": 3.33
+      }
+    },
+    {
+      "label": "two-bars-null",
+      "bars": [
+        {
+          "time": "2026-12-04T09:15:00",
+          "open": 100,
+          "high": 101,
+          "low": 99,
+          "close": 100.5,
+          "volume": 1000
+        },
+        {
+          "time": "2026-12-04T09:20:00",
+          "open": 100.5,
+          "high": 101.5,
+          "low": 99.5,
+          "close": 101,
+          "volume": 1000
+        }
+      ],
+      "opts": {
+        "orbMinutes": 15,
+        "livePrice": 108,
+        "targetSessionDate": "2026-12-04"
+      },
+      "output": null
+    }
+  ],
+  "guardrails": [
+    {
+      "label": "all-five-alerts",
+      "candidates": [
+        {
+          "status": "FINAL_WATCHLIST",
+          "sector": "Banking",
+          "symbol": "AAA",
+          "currentPrice": 40,
+          "dayChangePct": 12.34,
+          "positionPlan": {
+            "capitalAllocationPct": 99.5,
+            "capitalDeployed": 150000,
+            "totalCapital": 100000
+          }
+        },
+        {
+          "status": "ACTIVE_TRADE",
+          "sector": "Banking",
+          "symbol": "BBB",
+          "currentPrice": 200,
+          "dayChangePct": 1,
+          "positionPlan": {
+            "capitalAllocationPct": 10,
+            "capitalDeployed": 10000,
+            "totalCapital": 100000
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "sector-concentration",
+          "severity": "warning",
+          "rule": "Rule #8 · Sector Concentration",
+          "message": "100% of your watchlist (2 stocks) belongs to Banking. One negative sector headline can hit every trade at once — add a liquid peer from another strong sector."
+        },
+        {
+          "id": "low-price-illusion",
+          "severity": "warning",
+          "rule": "Rule #3 · Low-Price Illusion",
+          "message": "AAA trade under ₹50. Low share price does not mean low risk — risk is governed by volatility, stop-loss, and position size."
+        },
+        {
+          "id": "chasing-extended",
+          "severity": "danger",
+          "rule": "Rule #4 · Chasing Extended Move",
+          "message": "AAA (+12.3%) are already up >10%. Confirm liquidity and avoid chasing extended breakouts."
+        },
+        {
+          "id": "single-trade-capital",
+          "severity": "warning",
+          "rule": "Capital Allocation Guardrail",
+          "message": "AAA deploy ~100% of total capital on a single trade. Split capital sensibly across your 3–4 shortlisted setups."
+        },
+        {
+          "id": "combined-capital",
+          "severity": "warning",
+          "rule": "Combined Watchlist Capital",
+          "message": "Combined planned deployment (₹1,60,000) exceeds 1.5× base capital (₹1,00,000). Trigger only the highest-conviction setups concurrently."
+        }
+      ]
+    },
+    {
+      "label": "no-alerts-single",
+      "candidates": [
+        {
+          "status": "FINAL_WATCHLIST",
+          "sector": "Banking",
+          "symbol": "AAA",
+          "currentPrice": 200,
+          "dayChangePct": 1,
+          "positionPlan": {
+            "capitalAllocationPct": 10,
+            "capitalDeployed": 10000,
+            "totalCapital": 100000
+          }
+        }
+      ],
+      "output": []
+    },
+    {
+      "label": "boundaries-just-under",
+      "candidates": [
+        {
+          "status": "FINAL_WATCHLIST",
+          "sector": "Banking",
+          "symbol": "AAA",
+          "currentPrice": 50,
+          "dayChangePct": 9.99,
+          "positionPlan": {
+            "capitalAllocationPct": 99.49,
+            "capitalDeployed": 75000,
+            "totalCapital": 100000
+          }
+        },
+        {
+          "status": "FINAL_WATCHLIST",
+          "sector": "IT",
+          "symbol": "BBB",
+          "currentPrice": 200,
+          "dayChangePct": 1,
+          "positionPlan": {
+            "capitalAllocationPct": 0,
+            "capitalDeployed": 75000,
+            "totalCapital": 100000
+          }
+        }
+      ],
+      "output": []
+    },
+    {
+      "label": "combined-over-two-sectors",
+      "candidates": [
+        {
+          "status": "FINAL_WATCHLIST",
+          "sector": "Banking",
+          "symbol": "AAA",
+          "currentPrice": 200,
+          "dayChangePct": 1,
+          "positionPlan": {
+            "capitalAllocationPct": 0,
+            "capitalDeployed": 100000,
+            "totalCapital": 100000
+          }
+        },
+        {
+          "status": "FINAL_WATCHLIST",
+          "sector": "IT",
+          "symbol": "BBB",
+          "currentPrice": 200,
+          "dayChangePct": 1,
+          "positionPlan": {
+            "capitalAllocationPct": 0,
+            "capitalDeployed": 60000,
+            "totalCapital": 100000
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "combined-capital",
+          "severity": "warning",
+          "rule": "Combined Watchlist Capital",
+          "message": "Combined planned deployment (₹1,60,000) exceeds 1.5× base capital (₹1,00,000). Trigger only the highest-conviction setups concurrently."
+        }
+      ]
+    },
+    {
+      "label": "raw-not-watchlist",
+      "candidates": [
+        {
+          "status": "RAW",
+          "sector": "Banking",
+          "symbol": "AAA",
+          "currentPrice": 10,
+          "dayChangePct": 20,
+          "positionPlan": {
+            "capitalAllocationPct": 10,
+            "capitalDeployed": 10000,
+            "totalCapital": 100000
+          }
+        }
+      ],
+      "output": []
+    }
+  ],
+  "journalAnalytics": [
+    {
+      "label": "mixed",
+      "entries": [
+        {
+          "date": "2026-12-02",
+          "symbol": "AAA",
+          "sector": "Banking",
+          "catalystType": "Sector News",
+          "marketSentiment": "Bullish",
+          "result": "Profit",
+          "pnl": 100,
+          "processFollowed": true
+        },
+        {
+          "date": "2026-12-01",
+          "symbol": "AAA",
+          "sector": "Banking",
+          "catalystType": "Sector News",
+          "marketSentiment": "Bullish",
+          "result": "Loss",
+          "pnl": -50,
+          "processFollowed": false
+        },
+        {
+          "date": "2026-12-03",
+          "symbol": "AAA",
+          "sector": "Banking",
+          "catalystType": "Sector News",
+          "marketSentiment": "Bullish",
+          "result": "No-Trade",
+          "pnl": 999,
+          "processFollowed": true
+        }
+      ],
+      "output": {
+        "totalLogged": 3,
+        "tradeCount": 2,
+        "noTradeDays": 1,
+        "overallWinRatePct": 50,
+        "totalNetPnl": 50,
+        "avgWin": 100,
+        "avgLoss": -50,
+        "payoffRatio": 2,
+        "expectancyPerTrade": 25,
+        "equityCurve": [
+          {
+            "date": "2026-12-01",
+            "cumulativePnl": -50
+          },
+          {
+            "date": "2026-12-02",
+            "cumulativePnl": 50
+          }
+        ],
+        "processComparison": {
+          "followed": {
+            "label": "Process Followed",
+            "trades": 1,
+            "wins": 1,
+            "winRatePct": 100,
+            "netPnl": 100
+          },
+          "skipped": {
+            "label": "Process Skipped",
+            "trades": 1,
+            "wins": 0,
+            "winRatePct": 0,
+            "netPnl": -50
+          }
+        },
+        "byCatalyst": [
+          {
+            "label": "Sector News",
+            "trades": 2,
+            "wins": 1,
+            "winRatePct": 50,
+            "netPnl": 50
+          }
+        ],
+        "bySentiment": [
+          {
+            "label": "Bullish",
+            "trades": 2,
+            "wins": 1,
+            "winRatePct": 50,
+            "netPnl": 50
+          }
+        ]
+      }
+    },
+    {
+      "label": "empty",
+      "entries": [],
+      "output": {
+        "totalLogged": 0,
+        "tradeCount": 0,
+        "noTradeDays": 0,
+        "overallWinRatePct": 0,
+        "totalNetPnl": 0,
+        "avgWin": 0,
+        "avgLoss": 0,
+        "payoffRatio": null,
+        "expectancyPerTrade": 0,
+        "equityCurve": [],
+        "processComparison": {
+          "followed": {
+            "label": "Process Followed",
+            "trades": 0,
+            "wins": 0,
+            "winRatePct": 0,
+            "netPnl": 0
+          },
+          "skipped": {
+            "label": "Process Skipped",
+            "trades": 0,
+            "wins": 0,
+            "winRatePct": 0,
+            "netPnl": 0
+          }
+        },
+        "byCatalyst": [],
+        "bySentiment": []
+      }
+    },
+    {
+      "label": "wins-only-payoff-null",
+      "entries": [
+        {
+          "date": "2026-12-01",
+          "symbol": "AAA",
+          "sector": "Banking",
+          "catalystType": "Sector News",
+          "marketSentiment": "Bullish",
+          "result": "Profit",
+          "pnl": 30,
+          "processFollowed": true
+        },
+        {
+          "date": "2026-12-02",
+          "symbol": "AAA",
+          "sector": "Banking",
+          "catalystType": "None",
+          "marketSentiment": "Flat",
+          "result": "Profit",
+          "pnl": 60,
+          "processFollowed": false
+        }
+      ],
+      "output": {
+        "totalLogged": 2,
+        "tradeCount": 2,
+        "noTradeDays": 0,
+        "overallWinRatePct": 100,
+        "totalNetPnl": 90,
+        "avgWin": 45,
+        "avgLoss": 0,
+        "payoffRatio": null,
+        "expectancyPerTrade": 45,
+        "equityCurve": [
+          {
+            "date": "2026-12-01",
+            "cumulativePnl": 30
+          },
+          {
+            "date": "2026-12-02",
+            "cumulativePnl": 90
+          }
+        ],
+        "processComparison": {
+          "followed": {
+            "label": "Process Followed",
+            "trades": 1,
+            "wins": 1,
+            "winRatePct": 100,
+            "netPnl": 30
+          },
+          "skipped": {
+            "label": "Process Skipped",
+            "trades": 1,
+            "wins": 1,
+            "winRatePct": 100,
+            "netPnl": 60
+          }
+        },
+        "byCatalyst": [
+          {
+            "label": "Sector News",
+            "trades": 1,
+            "wins": 1,
+            "winRatePct": 100,
+            "netPnl": 30
+          },
+          {
+            "label": "None",
+            "trades": 1,
+            "wins": 1,
+            "winRatePct": 100,
+            "netPnl": 60
+          }
+        ],
+        "bySentiment": [
+          {
+            "label": "Bullish",
+            "trades": 1,
+            "wins": 1,
+            "winRatePct": 100,
+            "netPnl": 30
+          },
+          {
+            "label": "Flat",
+            "trades": 1,
+            "wins": 1,
+            "winRatePct": 100,
+            "netPnl": 60
+          }
+        ]
+      }
+    },
+    {
+      "label": "breakeven-counts-trade",
+      "entries": [
+        {
+          "date": "2026-12-01",
+          "symbol": "AAA",
+          "sector": "Banking",
+          "catalystType": "Sector News",
+          "marketSentiment": "Bullish",
+          "result": "Breakeven",
+          "pnl": 0,
+          "processFollowed": true
+        },
+        {
+          "date": "2026-12-02",
+          "symbol": "AAA",
+          "sector": "Banking",
+          "catalystType": "Sector News",
+          "marketSentiment": "Bullish",
+          "result": "Loss",
+          "pnl": -200,
+          "processFollowed": true
+        }
+      ],
+      "output": {
+        "totalLogged": 2,
+        "tradeCount": 2,
+        "noTradeDays": 0,
+        "overallWinRatePct": 0,
+        "totalNetPnl": -200,
+        "avgWin": 0,
+        "avgLoss": -200,
+        "payoffRatio": null,
+        "expectancyPerTrade": -100,
+        "equityCurve": [
+          {
+            "date": "2026-12-01",
+            "cumulativePnl": 0
+          },
+          {
+            "date": "2026-12-02",
+            "cumulativePnl": -200
+          }
+        ],
+        "processComparison": {
+          "followed": {
+            "label": "Process Followed",
+            "trades": 2,
+            "wins": 0,
+            "winRatePct": 0,
+            "netPnl": -200
+          },
+          "skipped": {
+            "label": "Process Skipped",
+            "trades": 0,
+            "wins": 0,
+            "winRatePct": 0,
+            "netPnl": 0
+          }
+        },
+        "byCatalyst": [
+          {
+            "label": "Sector News",
+            "trades": 2,
+            "wins": 0,
+            "winRatePct": 0,
+            "netPnl": -200
+          }
+        ],
+        "bySentiment": [
+          {
+            "label": "Bullish",
+            "trades": 2,
+            "wins": 0,
+            "winRatePct": 0,
+            "netPnl": -200
+          }
+        ]
+      }
+    }
+  ]
+}

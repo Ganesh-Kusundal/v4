@@ -1,0 +1,7576 @@
+{
+ "generated_by": "application/tests/data/capture_desk_ts.mjs (runs vibe-trading/backend/services/intradayEdge.ts)",
+ "gates": [
+  {
+   "label": "base-pass",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "drop--14.99",
+   "input": {
+    "price": 100,
+    "dayChangePct": -14.99,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "drop--15",
+   "input": {
+    "price": 100,
+    "dayChangePct": -15,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 3: Unverified ~20% drop — check split/bonus corporate action"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "drop--15.01",
+   "input": {
+    "price": 100,
+    "dayChangePct": -15.01,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 3: Unverified ~20% drop — check split/bonus corporate action"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "drop--15-verified",
+   "input": {
+    "price": 100,
+    "dayChangePct": -15,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": true,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "spread-0.25",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 100,
+    "ask": 100.25,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.25,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "spread-0.26",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 100,
+    "ask": 100.26,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 1: Wide bid-ask spread (₹0.26, slippage risk)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.26,
+    "atrPctOfPrice": 2,
+    "passed": [
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "spread-0.24",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 100,
+    "ask": 100.24,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.24,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "spread-wide-book-unobserved",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 100,
+    "ask": 101,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": false,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 1,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "spread-wide-book-null",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 100,
+    "ask": 101,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": null,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 1: Wide bid-ask spread (₹1.00, slippage risk)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 1,
+    "atrPctOfPrice": 2,
+    "passed": [
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atr15-0.35",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 0.35,
+    "atrTimeframe": "15m",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 0.35,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atr15-0.34",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 0.34,
+    "atrTimeframe": "15m",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Stagnant / dead stock (ATR 0.34%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 0.34,
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atr15-2.5",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2.5,
+    "atrTimeframe": "15m",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2.5,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atr15-2.51",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2.51,
+    "atrTimeframe": "15m",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Extreme volatility (ATR 2.51%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2.51,
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atr15-1.0",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 1,
+    "atrTimeframe": "15m",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 1,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atr15-5.5",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 5.5,
+    "atrTimeframe": "15m",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Extreme volatility (ATR 5.50%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 5.5,
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atrD-1.0",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 1,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 1,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atrD-0.99",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 0.99,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Stagnant / dead stock (ATR 0.99%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 0.99,
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atrD-5.5",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 5.5,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 5.5,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atrD-5.51",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 5.51,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Extreme volatility (ATR 5.51%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 5.51,
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atrD-0.35",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 0.35,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Stagnant / dead stock (ATR 0.35%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 0.35,
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "atrD-2.51",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2.51,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2.51,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "vol-100000",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 100000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "vol-99999",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 99999,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 1: Low avg daily volume (< 1,00,000 shares)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "book-300",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 300,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "book-299",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 299,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 1: Thin top of book (299 shares bid vs 100 planned, slippage risk)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "book-299.5",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 299.5,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 1: Thin top of book (300 shares bid vs 100 planned, slippage risk)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "book-0",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 0,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "book-null",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": null,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "book-qty0-thin",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1,
+    "plannedQty": 0,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "beta-1.0",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "beta-0.99",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 0.99,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [
+      "Beta below 1.0: historically moves less than Nifty."
+     ],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "beta-null",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": null,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [
+      "Beta unverified: insufficient aligned history vs Nifty 50."
+     ],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "price-50",
+   "input": {
+    "price": 50,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 49.99,
+    "ask": 50,
+    "atr14": 1,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.01,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "price-49.99",
+   "input": {
+    "price": 49.99,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 49.98,
+    "ask": 49.99,
+    "atr14": 1,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [
+      "Low-price illusion (< ₹50): risk depends on volatility, SL & sizing, not price."
+     ],
+     "allPassed": true
+    },
+    "spread": 0.01,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "ext-10",
+   "input": {
+    "price": 100,
+    "dayChangePct": 10,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [
+      "Extended move (+10%): confirm liquidity and technical setup before chasing."
+     ],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "ext-9.99",
+   "input": {
+    "price": 100,
+    "dayChangePct": 9.99,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "ext-10-chasing",
+   "input": {
+    "price": 100,
+    "dayChangePct": 10,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": true,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "t2t-null",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": null,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 3: T2T status unverified (core directory did not say)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "t2t-true",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": true,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 3: T2T (Trade-to-Trade) delivery-only segment"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "circuit-null",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": null,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 3: Circuit status unverified (core directory did not say)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "circuit-true",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": true,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 3: Circuit-prone stock (exit trap risk)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "float-true",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": true,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 3: Low public free-float stock"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "float-null",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": null,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [
+      "Free float unverified: core directory carries no free-float figure for this symbol."
+     ],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "catalyst-none",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "None",
+    "isFreshNews": false,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     false,
+     true
+    ]
+   }
+  },
+  {
+   "label": "catalyst-stale",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": false,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [
+      "Catalyst freshness check failed: move may already be priced in."
+     ],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     false,
+     true
+    ]
+   }
+  },
+  {
+   "label": "tech-choppy",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Choppy Around VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     false
+    ]
+   }
+  },
+  {
+   "label": "tech-no-orb",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": false,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     false
+    ]
+   }
+  },
+  {
+   "label": "tech-weak-rs",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "In-Line / Weak"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     false
+    ]
+   }
+  },
+  {
+   "label": "multi-fail",
+   "input": {
+    "price": 100,
+    "dayChangePct": -20,
+    "avgDailyVolume": 10,
+    "bid": 100,
+    "ask": 102,
+    "atr14": 0.1,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": true,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 2,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 1: Low avg daily volume (< 1,00,000 shares)",
+      "Gate 1: Wide bid-ask spread (₹2.00, slippage risk)",
+      "Gate 2: Stagnant / dead stock (ATR 0.10%)",
+      "Gate 3: T2T (Trade-to-Trade) delivery-only segment",
+      "Gate 3: Unverified ~20% drop — check split/bonus corporate action"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 2,
+    "atrPctOfPrice": 0.1,
+    "passed": [
+     false,
+     false,
+     false,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-atr-nan",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": "NaN",
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Extreme volatility (ATR NaN%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": "NaN",
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-atr-inf",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": "Infinity",
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Extreme volatility (ATR Infinity%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": "Infinity",
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-atr-neg-inf",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": "-Infinity",
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Stagnant / dead stock (ATR -Infinity%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": "-Infinity",
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-bid-nan",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": "NaN",
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": "NaN",
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-ask-inf",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": "Infinity",
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 1: Wide bid-ask spread (₹Infinity, slippage risk)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": "Infinity",
+    "atrPctOfPrice": 2,
+    "passed": [
+     false,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-price-nan",
+   "input": {
+    "price": "NaN",
+    "dayChangePct": 1,
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 4,
+     "autoRejected": true,
+     "autoRejectReasons": [
+      "Gate 2: Extreme volatility (ATR NaN%)"
+     ],
+     "warnings": [],
+     "allPassed": false
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": "NaN",
+    "passed": [
+     true,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-volume-nan",
+   "input": {
+    "price": 100,
+    "dayChangePct": 1,
+    "avgDailyVolume": "NaN",
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  {
+   "label": "nf-daychange-nan",
+   "input": {
+    "price": 100,
+    "dayChangePct": "NaN",
+    "avgDailyVolume": 1000000,
+    "bid": 99.95,
+    "ask": 100,
+    "atr14": 2,
+    "atrTimeframe": "Daily",
+    "beta": 1.2,
+    "bookObserved": true,
+    "bidDepthQty": 1000,
+    "plannedQty": 100,
+    "chasingConfirmed": false,
+    "isCircuitProne": false,
+    "isT2T": false,
+    "isLowFreeFloat": false,
+    "corporateActionVerified": false,
+    "catalystType": "Earnings",
+    "isFreshNews": true,
+    "vwapStatus": "Above VWAP",
+    "orbBreakoutWithVolume": true,
+    "relativeStrengthVsNifty": "Outperforming"
+   },
+   "output": {
+    "summary": {
+     "passedCount": 5,
+     "autoRejected": false,
+     "autoRejectReasons": [],
+     "warnings": [],
+     "allPassed": true
+    },
+    "spread": 0.05,
+    "atrPctOfPrice": 2,
+    "passed": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ]
+   }
+  }
+ ],
+ "macro": [
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -5,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -1,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": -0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bearish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.24,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.25,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.26,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.74,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.75,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 0.76,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Positive",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Flat",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Bullish"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Up",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Flat"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Flat",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Up"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Flat"
+   },
+   "output": "Mildly Positive"
+  },
+  {
+   "input": {
+    "usMarketsChangePct": 2,
+    "giftNiftyBias": "Negative",
+    "crudeOilTrend": "Down",
+    "dollarIndexTrend": "Down"
+   },
+   "output": "Mildly Positive"
+  }
+ ],
+ "verdicts": [
+  {
+   "label": "no-candidates",
+   "manual": false,
+   "candidates": [],
+   "output": false
+  },
+  {
+   "label": "no-candidates-manual",
+   "manual": true,
+   "candidates": [],
+   "output": true
+  },
+  {
+   "label": "all-failing",
+   "manual": false,
+   "candidates": [
+    {
+     "price": 100,
+     "dayChangePct": 1,
+     "avgDailyVolume": 1000000,
+     "bid": 99.95,
+     "ask": 100,
+     "atr14": 2,
+     "atrTimeframe": "Daily",
+     "beta": 1.2,
+     "bookObserved": true,
+     "bidDepthQty": 1000,
+     "plannedQty": 100,
+     "chasingConfirmed": false,
+     "isCircuitProne": false,
+     "isT2T": false,
+     "isLowFreeFloat": false,
+     "corporateActionVerified": false,
+     "catalystType": "None",
+     "isFreshNews": false,
+     "vwapStatus": "Above VWAP",
+     "orbBreakoutWithVolume": true,
+     "relativeStrengthVsNifty": "Outperforming"
+    },
+    {
+     "price": 100,
+     "dayChangePct": 1,
+     "avgDailyVolume": 1000000,
+     "bid": 99.95,
+     "ask": 100,
+     "atr14": 2,
+     "atrTimeframe": "Daily",
+     "beta": 1.2,
+     "bookObserved": true,
+     "bidDepthQty": 1000,
+     "plannedQty": 100,
+     "chasingConfirmed": false,
+     "isCircuitProne": false,
+     "isT2T": false,
+     "isLowFreeFloat": false,
+     "corporateActionVerified": false,
+     "catalystType": "None",
+     "isFreshNews": false,
+     "vwapStatus": "Above VWAP",
+     "orbBreakoutWithVolume": true,
+     "relativeStrengthVsNifty": "Outperforming"
+    }
+   ],
+   "output": true
+  },
+  {
+   "label": "one-passing",
+   "manual": false,
+   "candidates": [
+    {
+     "price": 100,
+     "dayChangePct": 1,
+     "avgDailyVolume": 1000000,
+     "bid": 99.95,
+     "ask": 100,
+     "atr14": 2,
+     "atrTimeframe": "Daily",
+     "beta": 1.2,
+     "bookObserved": true,
+     "bidDepthQty": 1000,
+     "plannedQty": 100,
+     "chasingConfirmed": false,
+     "isCircuitProne": false,
+     "isT2T": false,
+     "isLowFreeFloat": false,
+     "corporateActionVerified": false,
+     "catalystType": "None",
+     "isFreshNews": false,
+     "vwapStatus": "Above VWAP",
+     "orbBreakoutWithVolume": true,
+     "relativeStrengthVsNifty": "Outperforming"
+    },
+    {
+     "price": 100,
+     "dayChangePct": 1,
+     "avgDailyVolume": 1000000,
+     "bid": 99.95,
+     "ask": 100,
+     "atr14": 2,
+     "atrTimeframe": "Daily",
+     "beta": 1.2,
+     "bookObserved": true,
+     "bidDepthQty": 1000,
+     "plannedQty": 100,
+     "chasingConfirmed": false,
+     "isCircuitProne": false,
+     "isT2T": false,
+     "isLowFreeFloat": false,
+     "corporateActionVerified": false,
+     "catalystType": "Earnings",
+     "isFreshNews": true,
+     "vwapStatus": "Above VWAP",
+     "orbBreakoutWithVolume": true,
+     "relativeStrengthVsNifty": "Outperforming"
+    }
+   ],
+   "output": false
+  },
+  {
+   "label": "all-passing",
+   "manual": false,
+   "candidates": [
+    {
+     "price": 100,
+     "dayChangePct": 1,
+     "avgDailyVolume": 1000000,
+     "bid": 99.95,
+     "ask": 100,
+     "atr14": 2,
+     "atrTimeframe": "Daily",
+     "beta": 1.2,
+     "bookObserved": true,
+     "bidDepthQty": 1000,
+     "plannedQty": 100,
+     "chasingConfirmed": false,
+     "isCircuitProne": false,
+     "isT2T": false,
+     "isLowFreeFloat": false,
+     "corporateActionVerified": false,
+     "catalystType": "Earnings",
+     "isFreshNews": true,
+     "vwapStatus": "Above VWAP",
+     "orbBreakoutWithVolume": true,
+     "relativeStrengthVsNifty": "Outperforming"
+    }
+   ],
+   "output": false
+  },
+  {
+   "label": "manual-override-with-passing",
+   "manual": true,
+   "candidates": [
+    {
+     "price": 100,
+     "dayChangePct": 1,
+     "avgDailyVolume": 1000000,
+     "bid": 99.95,
+     "ask": 100,
+     "atr14": 2,
+     "atrTimeframe": "Daily",
+     "beta": 1.2,
+     "bookObserved": true,
+     "bidDepthQty": 1000,
+     "plannedQty": 100,
+     "chasingConfirmed": false,
+     "isCircuitProne": false,
+     "isT2T": false,
+     "isLowFreeFloat": false,
+     "corporateActionVerified": false,
+     "catalystType": "Earnings",
+     "isFreshNews": true,
+     "vwapStatus": "Above VWAP",
+     "orbBreakoutWithVolume": true,
+     "relativeStrengthVsNifty": "Outperforming"
+    }
+   ],
+   "output": true
+  },
+  {
+   "label": "unknown-t2t-only",
+   "manual": false,
+   "candidates": [
+    {
+     "price": 100,
+     "dayChangePct": 1,
+     "avgDailyVolume": 1000000,
+     "bid": 99.95,
+     "ask": 100,
+     "atr14": 2,
+     "atrTimeframe": "Daily",
+     "beta": 1.2,
+     "bookObserved": true,
+     "bidDepthQty": 1000,
+     "plannedQty": 100,
+     "chasingConfirmed": false,
+     "isCircuitProne": false,
+     "isT2T": null,
+     "isLowFreeFloat": false,
+     "corporateActionVerified": false,
+     "catalystType": "Earnings",
+     "isFreshNews": true,
+     "vwapStatus": "Above VWAP",
+     "orbBreakoutWithVolume": true,
+     "relativeStrengthVsNifty": "Outperforming"
+    }
+   ],
+   "output": true
+  }
+ ],
+ "sizing": [
+  {
+   "label": "cnc-short",
+   "input": {
+    "totalCapital": 200000,
+    "maxRiskPct": 0.5,
+    "plannedEntry": 2500,
+    "plannedStopLoss": 2550,
+    "options": {
+     "plannedTarget": 2400,
+     "tickSize": 0.05,
+     "side": "SHORT",
+     "productMode": "CNC"
+    }
+   },
+   "output": {
+    "totalCapital": 200000,
+    "maxRiskPct": 0.5,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 2500,
+    "plannedStopLoss": 2550,
+    "plannedTarget": 2400,
+    "side": "SHORT",
+    "productMode": "CNC",
+    "tickSize": 0.05,
+    "riskPerShare": 50,
+    "calculatedQuantity": 17,
+    "capitalDeployed": 42500,
+    "capitalAllocationPct": 21.3,
+    "marginRequired": 42500,
+    "marginMultiple": 1,
+    "estimatedCharges": 118.89,
+    "breakevenMovePct": 0.28,
+    "feesAtStop": 122.55,
+    "feesAtTarget": 118.89,
+    "breakevenPrice": 2493.01,
+    "netRewardRatio": 1.86,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "tick-0.1",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 123.46,
+    "plannedStopLoss": 120.07,
+    "options": {
+     "plannedTarget": 130.04,
+     "tickSize": 0.1,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 123.5,
+    "plannedStopLoss": 120.1,
+    "plannedTarget": 130,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.1,
+    "riskPerShare": 3.4,
+    "calculatedQuantity": 280,
+    "capitalDeployed": 34580,
+    "capitalAllocationPct": 6.9,
+    "marginRequired": 6916,
+    "marginMultiple": 5,
+    "estimatedCharges": 39.41,
+    "breakevenMovePct": 0.114,
+    "feesAtStop": 37.54,
+    "feesAtTarget": 39.41,
+    "breakevenPrice": 123.64,
+    "netRewardRatio": 1.87,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "tick-0.01",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 77.777,
+    "plannedStopLoss": 75.123,
+    "options": {
+     "plannedTarget": 80.555,
+     "tickSize": 0.01,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 77.78,
+    "plannedStopLoss": 75.12,
+    "plannedTarget": 80.56,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.01,
+    "riskPerShare": 2.66,
+    "calculatedQuantity": 357,
+    "capitalDeployed": 27767.46,
+    "capitalAllocationPct": 5.6,
+    "marginRequired": 5553.49,
+    "marginMultiple": 5,
+    "estimatedCharges": 31.33,
+    "breakevenMovePct": 0.113,
+    "feesAtStop": 30.02,
+    "feesAtTarget": 31.33,
+    "breakevenPrice": 77.87,
+    "netRewardRatio": 1.01,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "tick-0.5",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 1001.3,
+    "plannedStopLoss": 990.2,
+    "options": {
+     "plannedTarget": 1020.8,
+     "tickSize": 0.5,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 1001.5,
+    "plannedStopLoss": 990,
+    "plannedTarget": 1021,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.5,
+    "riskPerShare": 11.5,
+    "calculatedQuantity": 78,
+    "capitalDeployed": 78117,
+    "capitalAllocationPct": 15.6,
+    "marginRequired": 15623.4,
+    "marginMultiple": 5,
+    "estimatedCharges": 78.64,
+    "breakevenMovePct": 0.101,
+    "feesAtStop": 77.86,
+    "feesAtTarget": 78.64,
+    "breakevenPrice": 1002.51,
+    "netRewardRatio": 1.61,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "tick-bad-negative",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": -1,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 91,
+    "capitalDeployed": 45500,
+    "capitalAllocationPct": 9.1,
+    "marginRequired": 9100,
+    "marginMultiple": 5,
+    "estimatedCharges": 51.48,
+    "breakevenMovePct": 0.113,
+    "feesAtStop": 49.64,
+    "feesAtTarget": 51.48,
+    "breakevenPrice": 500.57,
+    "netRewardRatio": 1.94,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "tick-tie-0.025",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 100.025,
+    "plannedStopLoss": 99.025,
+    "options": {
+     "plannedTarget": 101.025,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 100.05,
+    "plannedStopLoss": 99.05,
+    "plannedTarget": 101.05,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 1,
+    "calculatedQuantity": 903,
+    "capitalDeployed": 90345.15,
+    "capitalAllocationPct": 18.1,
+    "marginRequired": 18069.03,
+    "marginMultiple": 5,
+    "estimatedCharges": 83.28,
+    "breakevenMovePct": 0.092,
+    "feesAtStop": 82.7,
+    "feesAtTarget": 83.28,
+    "breakevenPrice": 100.14,
+    "netRewardRatio": 0.91,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "shrink-step-large-qty",
+   "input": {
+    "totalCapital": 5000000,
+    "maxRiskPct": 2,
+    "plannedEntry": 20,
+    "plannedStopLoss": 19.9,
+    "options": {
+     "plannedTarget": 20.5,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 5000000,
+    "maxRiskPct": 2,
+    "maxRiskAmount": 100000,
+    "plannedEntry": 20,
+    "plannedStopLoss": 19.9,
+    "plannedTarget": 20.5,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 0.1,
+    "calculatedQuantity": 902500,
+    "capitalDeployed": 18050000,
+    "capitalAllocationPct": 72.2,
+    "marginRequired": 3610000,
+    "marginMultiple": 5,
+    "estimatedCharges": 7343.31,
+    "breakevenMovePct": 0.041,
+    "feesAtStop": 7168.38,
+    "feesAtTarget": 7343.31,
+    "breakevenPrice": 20.01,
+    "netRewardRatio": 4.92,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "shrink-tight-sl",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 499.5,
+    "options": {
+     "plannedTarget": 501,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 499.5,
+    "plannedTarget": 501,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 0.5,
+    "calculatedQuantity": 1330,
+    "capitalDeployed": 665000,
+    "capitalAllocationPct": 133,
+    "marginRequired": 133000,
+    "marginMultiple": 5,
+    "estimatedCharges": 311.06,
+    "breakevenMovePct": 0.047,
+    "feesAtStop": 310.42,
+    "feesAtTarget": 311.06,
+    "breakevenPrice": 500.23,
+    "netRewardRatio": 1.53,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "shrink-small-qty",
+   "input": {
+    "totalCapital": 3000,
+    "maxRiskPct": 1,
+    "plannedEntry": 100,
+    "plannedStopLoss": 90,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 3000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 30,
+    "plannedEntry": 100,
+    "plannedStopLoss": 90,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 2,
+    "capitalDeployed": 200,
+    "capitalAllocationPct": 1.3,
+    "marginRequired": 40,
+    "marginMultiple": 5,
+    "estimatedCharges": 0.79,
+    "breakevenMovePct": 0.395,
+    "feesAtStop": 0.22,
+    "feesAtTarget": 0.79,
+    "breakevenPrice": 100.39,
+    "netRewardRatio": 41.96,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "shrink-single-step",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 0.1,
+    "plannedEntry": 100,
+    "plannedStopLoss": 99.5,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 0.1,
+    "maxRiskAmount": 100,
+    "plannedEntry": 100,
+    "plannedStopLoss": 99.5,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 0.5,
+    "calculatedQuantity": 156,
+    "capitalDeployed": 15600,
+    "capitalAllocationPct": 3.1,
+    "marginRequired": 3120,
+    "marginMultiple": 5,
+    "estimatedCharges": 56.47,
+    "breakevenMovePct": 0.362,
+    "feesAtStop": 17.19,
+    "feesAtTarget": 56.47,
+    "breakevenPrice": 100.36,
+    "netRewardRatio": 839.28,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "qty-zero",
+   "input": {
+    "totalCapital": 100,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 0,
+    "capitalDeployed": 0,
+    "capitalAllocationPct": 0,
+    "marginRequired": 0,
+    "marginMultiple": 5,
+    "estimatedCharges": 0,
+    "breakevenMovePct": 0,
+    "feesAtStop": 0,
+    "feesAtTarget": null,
+    "breakevenPrice": null,
+    "netRewardRatio": null,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "zero-risk",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 500,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 500,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 0,
+    "calculatedQuantity": 0,
+    "capitalDeployed": 0,
+    "capitalAllocationPct": 0,
+    "marginRequired": 0,
+    "marginMultiple": 5,
+    "estimatedCharges": 0,
+    "breakevenMovePct": 0,
+    "feesAtStop": 0,
+    "feesAtTarget": null,
+    "breakevenPrice": null,
+    "netRewardRatio": null,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "sl-zero",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 0,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 0,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 500,
+    "calculatedQuantity": 2,
+    "capitalDeployed": 1000,
+    "capitalAllocationPct": 0.2,
+    "marginRequired": 200,
+    "marginMultiple": 5,
+    "estimatedCharges": 1.12,
+    "breakevenMovePct": 0.112,
+    "feesAtStop": 0,
+    "feesAtTarget": 1.12,
+    "breakevenPrice": 500.56,
+    "netRewardRatio": 0.04,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "no-target",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": null,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 91,
+    "capitalDeployed": 45500,
+    "capitalAllocationPct": 9.1,
+    "marginRequired": 9100,
+    "marginMultiple": 5,
+    "estimatedCharges": 50.26,
+    "breakevenMovePct": 0.11,
+    "feesAtStop": 49.64,
+    "feesAtTarget": null,
+    "breakevenPrice": 500.55,
+    "netRewardRatio": null,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "target-wrong-side",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": 480,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "plannedTarget": 480,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 91,
+    "capitalDeployed": 45500,
+    "capitalAllocationPct": 9.1,
+    "marginRequired": 9100,
+    "marginMultiple": 5,
+    "estimatedCharges": 49.02,
+    "breakevenMovePct": 0.108,
+    "feesAtStop": 49.64,
+    "feesAtTarget": 49.02,
+    "breakevenPrice": 500.54,
+    "netRewardRatio": 1.95,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "risk-pct-low-clamp",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 0,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 0.1,
+    "maxRiskAmount": 100,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 9,
+    "capitalDeployed": 4500,
+    "capitalAllocationPct": 0.9,
+    "marginRequired": 900,
+    "marginMultiple": 5,
+    "estimatedCharges": 5.09,
+    "breakevenMovePct": 0.113,
+    "feesAtStop": 4.91,
+    "feesAtTarget": 5.09,
+    "breakevenPrice": 500.57,
+    "netRewardRatio": 1.94,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "risk-pct-high-clamp",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 50,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 10,
+    "maxRiskAmount": 10000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 950,
+    "capitalDeployed": 475000,
+    "capitalAllocationPct": 95,
+    "marginRequired": 95000,
+    "marginMultiple": 5,
+    "estimatedCharges": 241.51,
+    "breakevenMovePct": 0.051,
+    "feesAtStop": 232.31,
+    "feesAtTarget": 241.51,
+    "breakevenPrice": 500.25,
+    "netRewardRatio": 1.97,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "nan-capital",
+   "input": {
+    "totalCapital": "NaN",
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 0,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 0,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 0,
+    "capitalDeployed": 0,
+    "capitalAllocationPct": 0,
+    "marginRequired": 0,
+    "marginMultiple": 5,
+    "estimatedCharges": 0,
+    "breakevenMovePct": 0,
+    "feesAtStop": 0,
+    "feesAtTarget": null,
+    "breakevenPrice": null,
+    "netRewardRatio": null,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "nan-entry",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": "NaN",
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 0.05,
+    "plannedStopLoss": 490,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 489.95,
+    "calculatedQuantity": 2,
+    "capitalDeployed": 0.1,
+    "capitalAllocationPct": 0,
+    "marginRequired": 0.02,
+    "marginMultiple": 5,
+    "estimatedCharges": 0.7,
+    "breakevenMovePct": 700,
+    "feesAtStop": 0.66,
+    "feesAtTarget": 0.7,
+    "breakevenPrice": 0.4,
+    "netRewardRatio": 1.06,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "nan-sl",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": "NaN",
+    "options": {
+     "plannedTarget": 520,
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 0,
+    "plannedTarget": 520,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 500,
+    "calculatedQuantity": 2,
+    "capitalDeployed": 1000,
+    "capitalAllocationPct": 0.2,
+    "marginRequired": 200,
+    "marginMultiple": 5,
+    "estimatedCharges": 1.12,
+    "breakevenMovePct": 0.112,
+    "feesAtStop": 0,
+    "feesAtTarget": 1.12,
+    "breakevenPrice": 500.56,
+    "netRewardRatio": 0.04,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "inf-target",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "options": {
+     "plannedTarget": "Infinity",
+     "tickSize": 0.05,
+     "side": "LONG",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 490,
+    "side": "LONG",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 91,
+    "capitalDeployed": 45500,
+    "capitalAllocationPct": 9.1,
+    "marginRequired": 9100,
+    "marginMultiple": 5,
+    "estimatedCharges": 50.26,
+    "breakevenMovePct": 0.11,
+    "feesAtStop": 49.64,
+    "feesAtTarget": null,
+    "breakevenPrice": 500.55,
+    "netRewardRatio": null,
+    "keyLevelsNote": ""
+   }
+  },
+  {
+   "label": "short-mis-no-target",
+   "input": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "plannedEntry": 500,
+    "plannedStopLoss": 510,
+    "options": {
+     "side": "SHORT",
+     "productMode": "MIS"
+    }
+   },
+   "output": {
+    "totalCapital": 100000,
+    "maxRiskPct": 1,
+    "maxRiskAmount": 1000,
+    "plannedEntry": 500,
+    "plannedStopLoss": 510,
+    "side": "SHORT",
+    "productMode": "MIS",
+    "tickSize": 0.05,
+    "riskPerShare": 10,
+    "calculatedQuantity": 91,
+    "capitalDeployed": 45500,
+    "capitalAllocationPct": 9.1,
+    "marginRequired": 9100,
+    "marginMultiple": 5,
+    "estimatedCharges": 50.26,
+    "breakevenMovePct": 0.11,
+    "feesAtStop": 50.63,
+    "feesAtTarget": null,
+    "breakevenPrice": 499.44,
+    "netRewardRatio": null,
+    "keyLevelsNote": ""
+   }
+  }
+ ]
+}

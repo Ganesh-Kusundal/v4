@@ -42,4 +42,3 @@ __all__ = [
     "submit_bracket_order",
     "submit_order",
 ]
-
