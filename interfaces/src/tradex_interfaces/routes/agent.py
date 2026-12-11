@@ -24,12 +24,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from tradex_interfaces.agent import responses as R
 from tradex_interfaces.agent.events import Event, TurnError
 from tradex_interfaces.agent.llm import (
-    AgentConfigError,
-    ChatModel,
     PROVIDERS,
+    AgentConfigError,
     ChatMessage,
+    ChatModel,
     configured_provider,
     get_chat_model,
 )
@@ -148,13 +149,13 @@ def _require_session(store: AgentStore, session_id: str) -> dict[str, Any]:
 
 
 @router.get("/tools")
-def list_tools() -> dict[str, Any]:
+def list_tools() -> R.ToolsOut:
     """The read-only tool schema — the UI's only source for it."""
     return {"tools": tool_specs()}
 
 
-@router.get("/coverage")
-def get_coverage(symbol: str | None = None, exchange: str = "NSE") -> dict[str, Any]:
+@router.get("/coverage", response_model=R.CoverageOut)
+def get_coverage(symbol: str | None = None, exchange: str = "NSE") -> Any:
     """Where the lake's coverage for a symbol begins and ends.
 
     The same function the agent's ``data_coverage`` tool calls, so a coverage
@@ -175,7 +176,7 @@ def _catalog_key(provider: str) -> str:
 
 
 @router.get("/models")
-def list_models(store: AgentStore = Depends(get_agent_store)) -> dict[str, Any]:
+def list_models(store: AgentStore = Depends(get_agent_store)) -> R.ModelsOut:
     choice = _llm_choice(store)
     key = _catalog_key(choice.get("provider") or configured_provider())
     models = _MODEL_CATALOG[key]
@@ -207,7 +208,7 @@ def _llm_settings(store: AgentStore) -> dict[str, Any]:
 
 
 @router.get("/settings/llm")
-def get_llm_settings(store: AgentStore = Depends(get_agent_store)) -> dict[str, Any]:
+def get_llm_settings(store: AgentStore = Depends(get_agent_store)) -> R.LlmSettingsOut:
     """The chosen provider and model; keys are reported as set/not set plus a 4-char hint."""
     return _llm_settings(store)
 
@@ -215,7 +216,7 @@ def get_llm_settings(store: AgentStore = Depends(get_agent_store)) -> dict[str, 
 @router.put("/settings/llm", dependencies=[Depends(require_csrf_if_session)])
 def put_llm_settings(
     body: LlmSettingsIn, store: AgentStore = Depends(get_agent_store)
-) -> dict[str, Any]:
+) -> R.LlmSettingsOut:
     provider = body.provider.strip().lower()
     if provider not in PROVIDERS:
         raise HTTPException(status_code=422, detail=f"unknown provider {provider!r}")
@@ -236,13 +237,13 @@ def put_llm_settings(
 
 
 @router.get("/settings/llm/models")
-def list_provider_models(provider: str | None = None) -> dict[str, Any]:
+def list_provider_models(provider: str | None = None) -> R.ProviderModelsOut:
     key = _catalog_key(provider or configured_provider())
     return {"provider": key, "models": _MODEL_CATALOG[key]}
 
 
 @router.post("/settings/llm/test", dependencies=[Depends(require_csrf_if_session)])
-def test_llm(request: Request) -> dict[str, Any]:
+def test_llm(request: Request) -> R.LlmTestOut:
     """One tiny completion with the selected model; failure is a result, not a 5xx."""
     try:
         get_agent_model(request).complete([ChatMessage(role="user", content="ping")], [])
@@ -253,19 +254,17 @@ def test_llm(request: Request) -> dict[str, Any]:
     return {"ok": True}
 
 
-@router.post(
-    "/sessions", status_code=201, dependencies=[Depends(require_csrf_if_session)]
-)
+@router.post("/sessions", status_code=201, dependencies=[Depends(require_csrf_if_session)])
 def create_session(
     payload: SessionCreate | None = Body(default=None),
     store: AgentStore = Depends(get_agent_store),
-) -> dict[str, Any]:
+) -> R.SessionCreatedOut:
     title = (payload.title if payload is not None else None) or ""
     return {"session_id": store.create_session(title)}
 
 
 @router.get("/sessions")
-def list_sessions(store: AgentStore = Depends(get_agent_store)) -> list[dict[str, Any]]:
+def list_sessions(store: AgentStore = Depends(get_agent_store)) -> list[R.SessionOut]:
     return store.list_sessions()
 
 
@@ -276,7 +275,7 @@ class SessionRename(BaseModel):
 @router.patch("/sessions/{session_id}", dependencies=[Depends(require_csrf_if_session)])
 def rename_session(
     session_id: str, body: SessionRename, store: AgentStore = Depends(get_agent_store)
-) -> dict[str, Any]:
+) -> R.SessionOut:
     _require_session(store, session_id)
     title = body.title.strip()
     if not title:
@@ -298,7 +297,7 @@ def delete_session(session_id: str, store: AgentStore = Depends(get_agent_store)
 @router.post("/sessions/{session_id}/cancel", dependencies=[Depends(require_csrf_if_session)])
 def cancel_run(
     session_id: str, request: Request, store: AgentStore = Depends(get_agent_store)
-) -> dict[str, Any]:
+) -> R.CancelOut:
     """Ask the session's running turn to stop at its next step boundary."""
     _require_session(store, session_id)
     flag = _cancel_flags(request).get(session_id)
@@ -318,7 +317,7 @@ def _cancel_flags(request: Request) -> dict[str, threading.Event]:
 @router.get("/sessions/{session_id}/messages")
 def list_messages(
     session_id: str, store: AgentStore = Depends(get_agent_store)
-) -> list[dict[str, Any]]:
+) -> list[R.MessageOut]:
     _require_session(store, session_id)
     return store.list_messages(session_id)
 
@@ -339,7 +338,7 @@ def _validate_entity_key(value: str) -> None:
 
 
 @router.get("/entities/{kind}")
-def list_entities(kind: str, store: AgentStore = Depends(get_agent_store)) -> list[dict[str, Any]]:
+def list_entities(kind: str, store: AgentStore = Depends(get_agent_store)) -> list[R.EntityOut]:
     _validate_entity_key(kind)
     return store.list_entities(kind)
 
@@ -347,7 +346,7 @@ def list_entities(kind: str, store: AgentStore = Depends(get_agent_store)) -> li
 @router.get("/entities/{kind}/{entity_id}")
 def get_entity(
     kind: str, entity_id: str, store: AgentStore = Depends(get_agent_store)
-) -> dict[str, Any]:
+) -> R.EntityOut:
     _validate_entity_key(kind)
     _validate_entity_key(entity_id)
     stored = store.get_entity(kind, entity_id)
@@ -365,7 +364,7 @@ def put_entity(
     entity_id: str,
     body: EntityPut,
     store: AgentStore = Depends(get_agent_store),
-) -> dict[str, Any]:
+) -> R.EntityPutOut:
     _validate_entity_key(kind)
     _validate_entity_key(entity_id)
     try:
@@ -389,9 +388,7 @@ def put_entity(
     status_code=204,
     dependencies=[Depends(require_csrf_if_session)],
 )
-def delete_entity(
-    kind: str, entity_id: str, store: AgentStore = Depends(get_agent_store)
-) -> None:
+def delete_entity(kind: str, entity_id: str, store: AgentStore = Depends(get_agent_store)) -> None:
     _validate_entity_key(kind)
     _validate_entity_key(entity_id)
     store.delete_entity(kind, entity_id)
@@ -427,6 +424,11 @@ async def post_message(
 
     def emit(event: Event) -> None:
         stored = store.append_event(session_id, event)
+        # One-stream contract: also hand the event to the app's stream hook, which
+        # W3D installs as ``app.state.stream_publish``. Absent until then.
+        publish = getattr(request.app.state, "stream_publish", None)
+        if publish is not None:
+            publish(stored.envelope(session_id))
         try:
             loop.call_soon_threadsafe(queue.put_nowait, stored)
         except RuntimeError:
@@ -498,7 +500,7 @@ def replay_events(
 @router.get("/sessions/{session_id}/runs")
 def list_runs(
     session_id: str, store: AgentStore = Depends(get_agent_store)
-) -> list[dict[str, Any]]:
+) -> list[R.RunSummaryOut]:
     """Run summaries. The result (equity curve included) is fetched by id."""
     _require_session(store, session_id)
     return [
@@ -513,7 +515,7 @@ def list_runs(
 
 
 @router.get("/runs/{run_id}")
-def get_run(run_id: str, store: AgentStore = Depends(get_agent_store)) -> dict[str, Any]:
+def get_run(run_id: str, store: AgentStore = Depends(get_agent_store)) -> R.RunOut:
     run = store.get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="unknown run")
@@ -529,7 +531,7 @@ class ReportIn(BaseModel):
 @router.post("/reports", dependencies=[Depends(require_csrf_if_session)])
 def create_report(
     body: ReportIn, store: AgentStore = Depends(get_agent_store)
-) -> dict[str, Any]:
+) -> R.ReportCreatedOut:
     """Render a report from the stored run rows and persist it.
 
     Deliberately no model call: the markdown is a transcription of rows this
@@ -554,7 +556,7 @@ def create_report(
 @router.get("/reports")
 def list_reports(
     session_id: str | None = None, store: AgentStore = Depends(get_agent_store)
-) -> list[dict[str, Any]]:
+) -> list[R.ReportOut]:
     """Stored reports, newest first; every session's when ``session_id`` is absent."""
     if session_id is not None:
         _require_session(store, session_id)

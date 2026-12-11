@@ -239,7 +239,9 @@ class AgentStore:
                     (provider, api_key, _now()),
                 )
             else:
-                self._conn.execute("DELETE FROM agent_provider_keys WHERE provider = ?", (provider,))
+                self._conn.execute(
+                    "DELETE FROM agent_provider_keys WHERE provider = ?", (provider,)
+                )
             self._conn.commit()
 
     def get_provider_key(self, provider: str) -> str | None:
