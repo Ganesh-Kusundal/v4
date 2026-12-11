@@ -4,14 +4,9 @@ import { RunDetail } from "../RunDetail";
 
 const apiMock = vi.hoisted(() => ({
   getRun: vi.fn(),
-  getRunCode: vi.fn(),
-  getRunFactor: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
-vi.mock("@/components/charts/FactorResearchPanel", () => ({
-  FactorResearchPanel: () => <div />,
-}));
 vi.mock("@/components/charts/CandlestickChart", () => ({
   CandlestickChart: () => <div />,
 }));
@@ -61,7 +56,6 @@ async function openStudio(episodes?: unknown, maxDrawdown = -0.5) {
       drawdown: { max_drawdown: maxDrawdown, ...(episodes ? { episodes } : {}) },
     },
   });
-  apiMock.getRunCode.mockResolvedValue({});
   const router = createMemoryRouter(
     [{ path: "/runs/:runId", element: <RunDetail /> }],
     { initialEntries: ["/runs/risk-run"] },
@@ -75,8 +69,6 @@ async function openStudio(episodes?: unknown, maxDrawdown = -0.5) {
 describe("Risk X-Ray drawdown periods in Portfolio Studio", () => {
   beforeEach(() => {
     apiMock.getRun.mockReset();
-    apiMock.getRunCode.mockReset();
-    apiMock.getRunFactor.mockReset();
   });
 
   it("renders observed recovery, depth and bar duration from the persisted report", async () => {

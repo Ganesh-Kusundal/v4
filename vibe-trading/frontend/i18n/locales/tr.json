@@ -27,10 +27,8 @@
     "home": "Ana Sayfa",
     "agent": "Ajan",
     "runtime": "Çalışma Zamanı",
-    "scheduled": "Zamanlanmış",
     "reports": "Raporlar",
     "portfolio": "Portföy",
-    "alphaZoo": "Alpha Zoo",
     "settings": "Ayarlar",
     "correlation": "Korelasyon Matrisi",
     "optionsLab": "Opsiyon Laboratuvarı",
@@ -51,8 +49,6 @@
     "mainNavigation": "Ana gezinme",
     "about": "Hakkında",
     "sessionsLoadFailed": "Konuşmalar yüklenemiyor.",
-    "pixelOffice": "Piksel Ofis",
-    "paperTrading": "Sanal işlem",
     "researchArtifacts": "Araştırma çıktıları",
     "researchLab": "Araştırma laboratuvarı"
   },
@@ -201,116 +197,6 @@
     "diagnosticAuthenticationFailed": "Kimlik doğrulaması başarısız. Yapılandırılmış kimlik bilgilerini kontrol edin.",
     "diagnosticNetworkUnreachable": "Aracı kurum hizmetine veya yerel ağ geçidine ulaşılamıyor. Bağlantı adresini ve ağ erişimini kontrol edip yeniden deneyin.",
     "diagnosticBrokerError": "Aracı kurum salt okunur doğrulama isteğini reddetti. Yeniden deneyin veya arka uç günlüklerini kontrol edin."
-  },
-  "scheduled": {
-    "title": "Zamanlanmış araştırma",
-    "subtitle": "Yerel saate göre yinelenen araştırmalar; yaz saati değişimlerinde de zamanlama korunur.",
-    "promptLabel": "Araştırma talimatı",
-    "promptPlaceholder": "Örn. açılış öncesi tarama: dünkü olağandışı hacimleri sıralayıp gece haberlerini özetle",
-    "modeLabel": "Sıklık",
-    "modeTime": "Günün belirli saatinde",
-    "modeAdvanced": "Gelişmiş (cron veya aralık)",
-    "timeLabel": "Yerel saat",
-    "daysLabel": "Günler",
-    "daysWeekdays": "Hafta içi (Pzt–Cum)",
-    "daysEveryDay": "Her gün",
-    "scheduleLabel": "Zamanlama ifadesi",
-    "advancedHint": "Seçilen saat diliminde değerlendirilen 5 alanlı cron ifadesi (dakika saat gün ay hafta günü; liste ve aralık kabul edilir) veya milisaniye cinsinden bir aralık.",
-    "timezoneLabel": "Saat dilimi",
-    "create": "Çalışma planla",
-    "promptRequired": "Zamanlamadan önce araştırma talimatı girin.",
-    "invalidTime": "SS:DD biçiminde geçerli bir saat girin.",
-    "executorHint": "İşler yalnızca sunucu VIBE_TRADING_ENABLE_SCHEDULER etkin olarak başlatıldığında yürütülür.",
-    "listTitle": "Zamanlanmış çalışmalar",
-    "loading": "Zamanlanmış çalışmalar yükleniyor…",
-    "retry": "Tekrar Dene",
-    "empty": "Henüz zamanlanmış çalışma yok; yukarıdan oluşturun.",
-    "cadenceEvery": "Her {{interval}}",
-    "cadenceDaily": "Her gün {{time}}",
-    "cadenceWeekly": "{{days}}, {{time}}",
-    "statusPending": "Bekliyor",
-    "statusRunning": "Çalışıyor",
-    "statusCompleted": "Tamamlandı",
-    "statusFailed": "Başarısız",
-    "statusCancelled": "İptal edildi",
-    "statusExpired": "Süresi doldu",
-    "noFurtherRuns": "Başka çalışma yok",
-    "endsAt": "Bitiş: {{when}}",
-    "proposalCreateTitle": "Zamanlanmış araştırma onayı · Oluştur",
-    "proposalCancelTitle": "Zamanlanmış araştırma onayı · İptal",
-    "proposalConfirmed": "Onaylandı",
-    "proposalDiscarded": "Vazgeçildi",
-    "proposalExpired": "Süresi doldu",
-    "proposalCadence": "Sıklık",
-    "proposalTimezone": "Saat dilimi",
-    "proposalEndAt": "Bitiş zamanı",
-    "proposalNoEnd": "Yok",
-    "proposalDelivery": "Sonuç teslimi",
-    "proposalInApp": "Yalnızca uygulama içinde",
-    "proposalDiscard": "Vazgeç",
-    "proposalConfirmCreate": "Oluşturmayı onayla",
-    "proposalConfirmCancel": "İptali onayla",
-    "nextRun": "Sonraki çalışma: {{when}}",
-    "lastError": "Son hata: {{error}}",
-    "delete": "Sil",
-    "deleteAria": "Zamanlanmış çalışmayı sil: {{prompt}}",
-    "confirmDelete": "Silmeyi onayla",
-    "confirmDeleteAria": "Zamanlanmış çalışmanın silinmesini onayla: {{prompt}}",
-    "deliveryChannelLabel": "Deliver to channel",
-    "deliveryChannelPlaceholder": "telegram, feishu, … (sonuçların uygulamada kalması için boş bırakın)",
-    "deliveryTargetLabel": "Channel target",
-    "deliveryTargetPlaceholder": "chat / group / user id",
-    "deliveryHint": "Off by default. A briefing is pushed once the run finishes, not when it is scheduled.",
-    "deliveryTargetRequired": "Choose a target for that channel, or clear the channel.",
-    "delivery_none": "Sonraki çalışmanın ardından {{channel}} kanalına gönderilecek",
-    "delivery_pending": "{{channel}} kanalına gönderilmeyi bekleyen özet",
-    "delivery_sending": "Özet {{channel}} kanalına gönderiliyor",
-    "delivery_accepted": "Özet {{channel}} tarafından kabul edildi (sağlayıcı teslim alındısı yok)",
-    "delivery_sent": "Özet {{channel}} kanalına teslim edildi",
-    "delivery_failed": "{{channel}} kanalına teslim edilemedi",
-    "verdictEmpty": "Henüz sonuç yok",
-    "verdictUnreadable": "Son sonuç okunamıyor",
-    "verdictNoCalls": "Çağrı yok",
-    "verdictDelta": "{{was}} â†’ {{now}}",
-    "verdictRecorded": "{{when}} itibarıyla",
-    "saveChanges": "Değişiklikleri kaydet",
-    "cancelEdit": "Düzenlemeyi iptal et",
-    "editingHint": "Bu zamanlanmış çalıştırma düzenleniyor. Kaydetmek kimliğini ve yürütme geçmişini korur.",
-    "edit": "Düzenle",
-    "editAria": "Zamanlanmış çalıştırmayı düzenle: {{prompt}}",
-    "editRunningDisabled": "Düzenlemeden önce çalıştırmanın veya gönderimin bitmesini bekleyin.",
-    "deliveryInApp": "Yalnızca Vibe’da tut (gönderme)",
-    "deliveryNoChannels": "Etkin gönderim kanalı yapılandırılmamış. Ayarlar → Kanallar’dan birini yapılandırın.",
-    "deliveryChannelsLoadFailed": "Yapılandırılmış gönderim kanalları yüklenemedi.",
-    "deliveryChannelUnavailable": "{{channel}} (şu anda kullanılamıyor)",
-    "deliveryTargetKind_destination": "Hedef",
-    "deliveryTargetKind_email_address": "Alıcının e-posta adresi",
-    "deliveryTargetKind_chat": "Sohbet",
-    "deliveryTargetKind_channel": "Kanal",
-    "deliveryTargetDisabled": "Önce gönderim kanalını seçin.",
-    "deliverySummary": "{{channel}} → {{target}}",
-    "deliveryUnknownTarget": "Yapılandırılmış hedef",
-    "deliveryFormatLabel": "E-posta rapor biçimi",
-    "deliveryFormatDefault": "Kanal varsayılanı (düz metin)",
-    "deliveryFormatHtml": "HTML e-posta",
-    "deliveryFormatPdf": "PDF eki",
-    "proposalPdfProtection": "PDF parola koruması",
-    "proposalPdfProtectionOn": "Açık",
-    "proposalPdfProtectionOff": "Kapalı",
-    "deliveryFormatDefaultHint": "Mevcut düz metin gönderim davranışını korur.",
-    "deliveryFormatHtmlHint": "Tam raporu e-posta gövdesinde temizlenmiş HTML olarak gösterir.",
-    "deliveryFormatPdfHint": "Tam raporu PDF olarak ekler ve gövdede yalnızca kısa bir bildirim bırakır.",
-    "deliveryKnownTargetLabel": "Bilinen hedef",
-    "deliveryKnownTargetPlaceholder": "Bilinen bir hedef seçin…",
-    "deliverySuggestionKind_private_chat": "Özel sohbet",
-    "deliveryTargetPlaceholder_email_address": "name@example.com",
-    "deliveryTargetPlaceholder_chat": "Sohbet, grup veya kullanıcı kimliği",
-    "deliveryTargetPlaceholder_channel": "Kanal kimliği",
-    "deliveryTargetPlaceholder_destination": "Sohbet, grup, kullanıcı, adres veya kanal kimliği",
-    "deliveryTargetPlaceholder_slack_destination": "#channel, @user veya konuşma kimliği",
-    "deliveryTargetKind_slack_destination": "Hedef",
-    "deliveryProtectPdf": "PDF’yi parolayla koru",
-    "deliveryProtectPdfUnavailable": "PDF parolası yapılandırılmamış. Korumayı etkinleştirmek için Ayarlar > Kanallar > E-posta’da bir parola belirleyin."
   },
   "reports": {
     "badge": "Raporlar",
@@ -527,556 +413,6 @@
     "modelDiscoveryUnavailable": "Sağlayıcı model listesi döndürmedi. Tam model kimliğini yine de yazabilirsiniz.",
     "modelPickerHint": "Sağlayıcının seçeneklerini yükleyin veya tam bir özel model kimliği yazın.",
     "clearApiKey": "Kaydedilmiş API anahtarını sil",
-    "channels": {
-      "title": "Mesajlaşma kanalları",
-      "description": "Sohbet bağdaştırıcılarını web arayüzü ve CLI ile aynı Vibe-Trading oturum çalışma ortamına bağlayın.",
-      "runtime": "Çalışma Zamanı",
-      "running": "Çalışıyor",
-      "stopped": "Durduruldu",
-      "enabled": "Etkin",
-      "disabled": "Devre dışı",
-      "loaded": "Yüklendi",
-      "notLoaded": "Yüklenmedi",
-      "unavailable": "Kullanılamıyor",
-      "channel": "Kanal",
-      "state": "Durum",
-      "recovery": "Kurtarma",
-      "noRecovery": "Hazır",
-      "refresh": "Yenile",
-      "start": "Kanalları başlat",
-      "stop": "Kanalları durdur",
-      "started": "Mesajlaşma kanalları başlatıldı",
-      "stoppedToast": "Mesajlaşma kanalları durduruldu",
-      "refreshFailed": "Mesajlaşma kanalları yenilenemedi",
-      "startFailed": "Mesajlaşma kanalları başlatılamadı",
-      "stopFailed": "Mesajlaşma kanalları durdurulamadı",
-      "config": {
-        "toggleConfig": "{{name}} yapılandırması",
-        "keepCurrent": "Mevcut değeri koru ({{masked}})",
-        "secretNotSet": "Ayarlanmadı",
-        "clearSecret": "Temizle",
-        "required": "Zorunlu",
-        "listPlaceholder": "Bir değer yazıp Enter’a basın",
-        "removeValue": "{{value}} değerini kaldır",
-        "save": "Yapılandırmayı kaydet",
-        "hotApply": "Kaydettiğinizde hemen uygulanır; yeniden başlatma gerekmez.",
-        "saved": "Kanal yapılandırması kaydedildi",
-        "saveFailed": "Kanal yapılandırması kaydedilemedi: {{message}}",
-        "test": "Bağlantıyı test et",
-        "testing": "Test ediliyor…",
-        "testOk": "Bağlantı doğrulandı",
-        "testFailed": "Bağlantı testi başarısız: {{message}}",
-        "testCodeOk": "Sağlayıcı bu kimlik bilgilerini kabul etti.",
-        "testCodeInvalidCredentials": "Sağlayıcı bu kimlik bilgilerini reddetti.",
-        "testCodeNetwork": "Sağlayıcıya ulaşılamadı.",
-        "testCodeUnsupported": "Bu kanal bağlantı testlerini desteklemiyor.",
-        "testedSavedConfig": "Kaydedilmiş yapılandırma test edildi.",
-        "testedDraftConfig": "Formdaki henüz kaydedilmemiş değerler test edildi.",
-        "enable": "Kanalı etkinleştir",
-        "enableHint": "Devre dışı bırakmak kayıtlı kimlik bilgilerini korur; istediğiniz zaman yeniden etkinleştirebilirsiniz.",
-        "enabledToast": "Kanal etkinleştirildi",
-        "disabledToast": "Kanal devre dışı bırakıldı",
-        "enableFailed": "Kanal etkinleştirilemedi: {{message}}",
-        "disableFailed": "Kanal devre dışı bırakılamadı: {{message}}",
-        "enableRejected": "Sağlayıcı bu kimlik bilgilerini reddettiği için kanal etkinleştirilmedi.",
-        "enableRejectedDetail": "Sağlayıcı yanıtı: {{detail}}",
-        "enableAnyway": "Yine de etkinleştir",
-        "enableAnywayHint": "Yine de etkinleştirmek kimlik bilgisi kontrolünü atlar; kanal bağlanamayabilir.",
-        "notWritable": "Kanal yapılandırması web arayüzünün düzenleyemediği bir YAML dosyasında ({{path}}) saklanıyor. Kimlik bilgilerini değiştirmek için dosyayı doğrudan düzenleyin.",
-        "notWritableChip": "Salt okunur (YAML)",
-        "sdkMissing": "Çalışma zamanı SDK’sı kurulu değil — {{hint}}",
-        "sdkMissingNoHint": "Çalışma zamanı SDK’sı kurulu değil; kanal yapılandırılabilir ancak başlatılamayabilir.",
-        "noFields": "Bu kanalın yapılandırılabilir alanı yok.",
-        "loadFailed": "Kanal yapılandırması yüklenemedi.",
-        "appliedInPlace": "Ayarlar kanala yeniden bağlanmadan kaydedildi.",
-        "appliedReset": "Ayarlar kaydedildi. Kanal bağlantıları yeniden başlatıldı.",
-        "appliedOnStart": "Ayarlar kaydedildi. Değişiklikler kanallar başladığında uygulanacak.",
-        "appliedReconnect": "Ayarlar kaydedildi. Bu kanala yeniden bağlanıldı.",
-        "appliedStored": "Yapılandırma kaydedildi. Teslimat bağdaştırıcısı uygulanmadı; bu nedenle hiçbir şey gönderilmez veya alınmaz."
-      },
-      "fields": {
-        "dingtalk": {
-          "client_id": {
-            "label": "İstemci kimliği (AppKey)",
-            "help": "DingTalk geliştirici konsolunun kimlik bilgileri sayfasındaki uygulama AppKey değeri."
-          },
-          "client_secret": {
-            "label": "İstemci gizli anahtarı (AppSecret)",
-            "help": "Uygulamanın AppSecret değeri. Sunucuda saklanır ve tarayıcıya geri gönderilmez."
-          },
-          "allow_from": {
-            "label": "İzin verilen gönderenler",
-            "help": "Aracıyla konuşabilecek DingTalk gönderen kimliklerinin isteğe bağlı izin listesi (“*” herkese izin verir). Eşleşmemiş gönderenlere özel mesajla eşleştirme kodu iletilir."
-          },
-          "allow_remote_media_redirects": {
-            "label": "Uzak medya yönlendirmelerine izin ver",
-            "help": "Mesaj medyası indirilirken sağlayıcının yönlendirmelerini izle. Varsayılan olarak kapalıdır."
-          },
-          "remote_media_redirect_allowed_hosts": {
-            "label": "İzin verilen yönlendirme sunucuları",
-            "help": "Uzak medya yönlendirmeleri açıkken izin verilen sunucular. Boş liste, farklı sunucular arasındaki tüm yönlendirmeleri engeller."
-          },
-          "group_user_isolation": {
-            "label": "Grupta kullanıcıya özel oturumlar",
-            "help": "Grup sohbetinin her üyesine ortak oturum yerine ayrı bir aracı oturumu ver."
-          },
-          "force_ipv4": {
-            "label": "IPv4 kullanımını zorunlu kıl",
-            "help": "DingTalk API çağrılarını IPv4 ile sınırla. Uygulamanın çıkış IP izin listesinde sabit IPv4 adresi varken IPv6 öneki sürekli değişiyorsa yararlıdır."
-          }
-        },
-        "qq": {
-          "app_id": {
-            "label": "AppID",
-            "help": "QQ Açık Platformu (q.qq.com) uygulama ayarlarındaki bot AppID değeri."
-          },
-          "secret": {
-            "label": "AppSecret",
-            "help": "Botun AppSecret değeri. Sunucuda saklanır ve tarayıcıya geri gönderilmez."
-          },
-          "allow_from": {
-            "label": "İzin verilen gönderenler",
-            "help": "Aracıyla konuşabilecek QQ gönderen openid değerlerinin isteğe bağlı izin listesi (“*” herkese izin verir). Eşleşmemiş gönderenlere özel mesajla eşleştirme kodu iletilir."
-          },
-          "msg_format": {
-            "label": "Mesaj biçimi",
-            "help": "Yanıt biçimi: düz metin veya Markdown."
-          },
-          "ack_message": {
-            "label": "Alındı mesajı",
-            "help": "Mesaj geldiğinde hemen gönderilen alındı bildirimi. Kapatmak için boş bırakın."
-          },
-          "media_dir": {
-            "label": "Medya dizini",
-            "help": "Gelen eklerin kaydedileceği konum. Boşsa ~/.vibe-trading/media/qq kullanılır."
-          },
-          "download_chunk_size": {
-            "label": "İndirme parçası boyutu",
-            "help": "Ek indirmede parça başına bayt sayısı (varsayılan 262144)."
-          },
-          "download_max_bytes": {
-            "label": "Azami indirme boyutu (bayt)",
-            "help": "Tek ek indirme için güvenlik sınırı (varsayılan 209715200 = 200 MB)."
-          }
-        },
-        "email": {
-          "consent_granted": {
-            "label": "İzin verildi",
-            "help": "Ana izin anahtarı. Kanal yalnızca burada açıkça izin verdikten sonra e-posta okur ve gönderir."
-          },
-          "imap_host": {
-            "label": "IMAP sunucusu",
-            "help": "Gelen posta sunucusu, ör. imap.gmail.com. Gelen postalar bu sunucudan kontrol edilir."
-          },
-          "imap_port": {
-            "label": "IMAP portu",
-            "help": "Gelen posta portu (SSL ile varsayılan 993)."
-          },
-          "imap_username": {
-            "label": "IMAP kullanıcı adı",
-            "help": "IMAP oturumu açmak için kullanılan posta hesabı; genellikle tam e-posta adresi."
-          },
-          "imap_password": {
-            "label": "IMAP parolası",
-            "help": "IMAP için posta kutusu veya uygulama parolası. Sunucuda saklanır ve tarayıcıya geri gönderilmez."
-          },
-          "imap_mailbox": {
-            "label": "IMAP posta kutusu",
-            "help": "Yeni posta için kontrol edilen klasör (varsayılan INBOX)."
-          },
-          "imap_use_ssl": {
-            "label": "IMAP SSL",
-            "help": "IMAP’a SSL ile bağlan (varsayılan açık; 993 portu için gerekli)."
-          },
-          "imap_use_tls": {
-            "label": "IMAP STARTTLS",
-            "help": "IMAP SSL kapalıyken oturum açmadan önce bağlantıyı STARTTLS ile yükselt (varsayılan açık; genellikle 143 portu). Yalnızca güvendiğiniz ağdaki TLS sunmayan bir sunucu için kapatın; bu durumda parola düz metin olarak gönderilir."
-          },
-          "smtp_host": {
-            "label": "SMTP sunucusu",
-            "help": "Giden posta sunucusu, ör. smtp.gmail.com. Yanıtlar bu sunucudan gönderilir."
-          },
-          "smtp_port": {
-            "label": "SMTP portu",
-            "help": "Giden posta portu (STARTTLS ile varsayılan 587; doğrudan SSL için 465 kullanın)."
-          },
-          "smtp_username": {
-            "label": "SMTP kullanıcı adı",
-            "help": "SMTP sunucusunda kimlik doğrulamak için kullanılan hesap; genellikle tam e-posta adresi."
-          },
-          "smtp_password": {
-            "label": "SMTP parolası",
-            "help": "SMTP için parola veya uygulama parolası. Sunucuda saklanır ve tarayıcıya geri gönderilmez."
-          },
-          "smtp_use_tls": {
-            "label": "SMTP STARTTLS",
-            "help": "SMTP bağlantısını STARTTLS ile yükselt (varsayılan açık; genellikle 587 portu). SMTP SSL ile birlikte kullanılmaz."
-          },
-          "smtp_use_ssl": {
-            "label": "SMTP SSL",
-            "help": "SMTP’ye doğrudan TLS ile bağlan, ör. 465 portu (varsayılan kapalı). STARTTLS ile birlikte kullanılmaz."
-          },
-          "verify_tls": {
-            "label": "TLS sertifikasını doğrula",
-            "help": "Posta sunucusunun TLS sertifikasını ve sunucu adını doğrula (önerilir). Yalnızca kendinden imzalı veya kurum içi sertifika yetkilisi kullanan sunucularda kapatın."
-          },
-          "from_address": {
-            "label": "Gönderen adresi",
-            "help": "Yanıtların gönderildiği adres. Boşsa SMTP kullanıcı adı kullanılır."
-          },
-          "auto_reply_enabled": {
-            "label": "Otomatik yanıtlar",
-            "help": "Gelen e-postaları otomatik yanıtla. Aracının başlattığı gönderimler etkilenmez."
-          },
-          "poll_interval_seconds": {
-            "label": "Kontrol aralığı (saniye)",
-            "help": "IMAP posta kutusunun yeni posta için kontrol sıklığı (varsayılan 30, en az 5)."
-          },
-          "mark_seen": {
-            "label": "Okundu olarak işaretle",
-            "help": "İşlenen e-postaları posta kutusunda okundu olarak işaretle."
-          },
-          "post_action": {
-            "label": "İşlemden sonra",
-            "help": "İşlenen e-postalara yapılacak işlem: sil, başka posta kutusuna taşı veya korumak için boş bırak."
-          },
-          "post_action_move_mailbox": {
-            "label": "Taşınacak posta kutusu",
-            "help": "İşlem sonrası eylem taşıma olduğunda kullanılacak hedef posta kutusu."
-          },
-          "post_action_expunge": {
-            "label": "Silmeden sonra kalıcı olarak temizle",
-            "help": "Silinen e-postaları posta kutusunda işaretli bırakmak yerine kalıcı olarak temizle."
-          },
-          "post_action_ignore_skipped": {
-            "label": "Kendi iletilerini ve filtrelenen postaları atla",
-            "help": "Atlanan e-postalara (kendi iletileriniz ve izin listesiyle filtrelenen gönderenler) işlem sonrası eylemi uygulama (varsayılan açık)."
-          },
-          "max_body_chars": {
-            "label": "En fazla gövde karakteri",
-            "help": "Her e-posta gövdesini bu karakter sayısıyla sınırla (varsayılan 12000)."
-          },
-          "subject_prefix": {
-            "label": "Yanıt konusu öneki",
-            "help": "Yanıt konularına eklenecek önek (varsayılan «Re: »)."
-          },
-          "allow_from": {
-            "label": "İzin verilen gönderenler",
-            "help": "Aracıyla konuşabilecek e-posta adreslerinin isteğe bağlı listesi («*» herkese izin verir). Eşleştirilmemiş gönderenler yanıtta eşleştirme kodu alır."
-          },
-          "verify_dkim": {
-            "label": "DKIM doğrula",
-            "help": "dkim=pass içeren Authentication-Results başlığını zorunlu kıl. DKIM ve SPF birlikte kapatılırsa sahte From başlıkları kabul edilir."
-          },
-          "verify_spf": {
-            "label": "SPF doğrula",
-            "help": "spf=pass içeren Authentication-Results başlığını zorunlu kıl. DKIM ve SPF birlikte kapatılırsa sahte From başlıkları kabul edilir."
-          },
-          "allowed_attachment_types": {
-            "label": "İzin verilen ek türleri",
-            "help": "Gelen ekler için MIME izin listesi, ör. application/pdf veya image/*. Ekleri kapatmak için boş bırakın."
-          },
-          "max_attachment_size": {
-            "label": "En fazla ek boyutu (bayt)",
-            "help": "Kabul edilen en büyük tek ek, bayt olarak (varsayılan 2000000 = 2 MB)."
-          },
-          "max_attachments_per_email": {
-            "label": "E-posta başına en fazla ek",
-            "help": "Bir e-postadan kabul edilen ek sayısı (varsayılan 5)."
-          },
-          "trusted_authserv_id": {
-            "label": "Güvenilen kimlik doğrulama sunucusu",
-            "help": "Alıcının authserv-id değeri, ör. mx.google.com. Posta sağlayıcınız bu kimliği taşıyan sahte gelen Authentication-Results başlıklarını kaldırmalıdır. SPF veya DKIM doğrulaması açıkken zorunludur; boş değer gelen postayı reddeder."
-          },
-          "pdf_password": {
-            "label": "PDF raporu parolası",
-            "help": "Açıkça koruma isteyen zamanlanmış PDF raporları için isteğe bağlı parola. Sunucuda saklanır; zamanlanmış işlere eklenmez ve tarayıcıya gönderilmez."
-          }
-        },
-        "websocket": {
-          "host": {
-            "label": "Dinleme adresi",
-            "help": "WebSocket sunucusunun bağlandığı yerel adres (varsayılan 127.0.0.1, yalnızca yerel). 0.0.0.0 veya :: gibi tüm arayüzleri açan adresler, token veya token verme sırrı ayarlanmadıkça reddedilir."
-          },
-          "port": {
-            "label": "Dinleme portu",
-            "help": "WebSocket sunucusunun dinlediği yerel port (varsayılan 8765). Unix soketi yolu ayarlanırsa kullanılmaz."
-          },
-          "unix_socket_path": {
-            "label": "Unix soketi yolu",
-            "help": "İsteğe bağlı mutlak yol. Ayarlandığında sunucu, adres ve port yerine bu Unix soketinde dinler."
-          },
-          "path": {
-            "label": "Bağlantı yükseltme yolu",
-            "help": "İstemcilerin bağlandığı WebSocket yükseltme yolu (varsayılan /). «/» ile başlamalıdır."
-          },
-          "token": {
-            "label": "Sabit token",
-            "help": "Bağlantı kurulurken token sorgu parametresi olarak denetlenen ortak sır. Sunucuda saklanır ve tarayıcıya gönderilmez."
-          },
-          "token_issue_path": {
-            "label": "Token verme yolu",
-            "help": "Kısa ömürlü, tek kullanımlık tokenları JSON olarak veren HTTP GET yolu. Bağlantı yükseltme yolundan farklı olmalıdır."
-          },
-          "token_issue_secret": {
-            "label": "Token verme sırrı",
-            "help": "Token verme yolunun gerektirdiği Bearer sırrı (Authorization: Bearer veya X-Vibe-Trading-Auth). Sunucuda saklanır ve tarayıcıya gönderilmez."
-          },
-          "token_ttl_s": {
-            "label": "Verilen tokenın ömrü (sn)",
-            "help": "Token verme yolundan alınan tokenın ömrü, saniye olarak (30–86400, varsayılan 300)."
-          },
-          "websocket_requires_token": {
-            "label": "Token zorunlu olsun",
-            "help": "Geçerli sabit veya verilmiş token sunmayan bağlantıları reddet (varsayılan açık)."
-          },
-          "allow_from": {
-            "label": "İzin verilen istemciler",
-            "help": "Bağlanabilecek istemci kimliklerinin isteğe bağlı listesi («*» herkese izin verir ve varsayılandır)."
-          },
-          "streaming": {
-            "label": "Akışlı çıktı",
-            "help": "Model çıktısının parçalarını üretildikçe bağlı istemcilere gönder."
-          },
-          "max_message_bytes": {
-            "label": "En fazla mesaj boyutu (bayt)",
-            "help": "Kabul edilen en büyük gelen çerçeve, bayt olarak (varsayılan 37748736; aralık 1024–41943040)."
-          },
-          "ping_interval_s": {
-            "label": "Ping aralığı (sn)",
-            "help": "Bağlantıyı açık tutan pingler arasındaki saniye sayısı (5–300, varsayılan 20)."
-          },
-          "ping_timeout_s": {
-            "label": "Ping zaman aşımı (sn)",
-            "help": "Bağlantıyı kesmeden önce ping yanıtını bekleme süresi, saniye olarak (5–300, varsayılan 20)."
-          },
-          "ssl_certfile": {
-            "label": "TLS sertifikası yolu",
-            "help": "WSS için sunucudaki PEM sertifikası yolu. Sertifika ve anahtarı birlikte ayarlayın veya ikisini de boş bırakın; bunlar yüklenen dosyalar değil, sunucudaki dosya yollarıdır."
-          },
-          "ssl_keyfile": {
-            "label": "TLS anahtarı yolu",
-            "help": "WSS için sunucudaki PEM özel anahtar yolu. Sertifika ve anahtarı birlikte ayarlayın veya ikisini de boş bırakın; bunlar yüklenen dosyalar değil, sunucudaki dosya yollarıdır."
-          }
-        },
-        "feishu": {
-          "app_id": {
-            "label": "Uygulama kimliği",
-            "help": "Feishu / Lark geliştirici konsolundaki App ID (cli_ ile başlar)."
-          },
-          "app_secret": {
-            "label": "Uygulama sırrı",
-            "help": "Uygulamanın App Secret değeri. Sunucuda saklanır ve tarayıcıya gönderilmez."
-          },
-          "encrypt_key": {
-            "label": "Şifreleme anahtarı",
-            "help": "Olay aboneliği ayarlarındaki Encrypt Key. Kalıcı bağlantı modunda isteğe bağlıdır."
-          },
-          "verification_token": {
-            "label": "Doğrulama tokenı",
-            "help": "Olay aboneliği ayarlarındaki Verification Token. Kalıcı bağlantı modunda isteğe bağlıdır."
-          },
-          "allow_from": {
-            "label": "İzin verilen gönderenler",
-            "help": "Aracıyla konuşabilecek Feishu gönderen kimliklerinin isteğe bağlı listesi. Botun görebildiği herkese izin vermek için boş bırakın."
-          },
-          "react_emoji": {
-            "label": "Çalışma emojisi",
-            "help": "Aracı çalışırken gelen mesaja verilen emoji tepkisi (varsayılan THUMBSUP)."
-          },
-          "done_emoji": {
-            "label": "Tamamlandı emojisi",
-            "help": "Görev tamamlandığında verilen emoji tepkisi. Kullanılmaması için boş bırakın."
-          },
-          "tool_hint_prefix": {
-            "label": "Araç ipucu öneki",
-            "help": "Yanıttaki satır içi araç ipuçlarının önünde gösterilen önek."
-          },
-          "group_policy": {
-            "label": "Grup politikası",
-            "help": "«mention» yalnızca grupta bota @ ile seslenildiğinde, «open» tüm grup mesajlarına yanıt verir."
-          },
-          "reply_to_message": {
-            "label": "Asıl mesajı alıntıla",
-            "help": "Yanıt verirken asıl mesajı alıntıla."
-          },
-          "streaming": {
-            "label": "Akışlı yanıtlar",
-            "help": "Yanıtı CardKit kartını canlı güncelleyerek akış halinde gönder."
-          },
-          "domain": {
-            "label": "Alan adı",
-            "help": "Çin’deki Feishu için «feishu» (open.feishu.cn), uluslararası Lark için «lark» (open.larksuite.com)."
-          },
-          "topic_isolation": {
-            "label": "Konu başına oturum",
-            "help": "Grubun ortak oturumu yerine her grup konusuna ayrı bir aracı oturumu ver."
-          }
-        },
-        "slack": {
-          "bot_token": {
-            "label": "Bot tokenı (xoxb-)",
-            "help": "Slack bot kullanıcısının OAuth tokenı (xoxb- ile başlar). Sunucuda saklanır ve tarayıcıya gönderilmez."
-          },
-          "app_token": {
-            "label": "Uygulama tokenı (xapp-)",
-            "help": "Socket Mode için gereken, connections:write yetkisine sahip Slack uygulama tokenı (xapp- ile başlar). Sunucuda saklanır ve tarayıcıya gönderilmez."
-          },
-          "user_token_read_only": {
-            "label": "Kullanıcı tokenı salt okunur olsun",
-            "help": "Kimlik bilgisi değil, davranış ayarıdır; kullanıcı tokenıyla erişimi salt okunur tutar."
-          },
-          "reply_in_thread": {
-            "label": "Mesaj dizisinde yanıtla",
-            "help": "Doğrudan kanala göndermek yerine asıl mesajın dizisinde yanıtla."
-          },
-          "react_emoji": {
-            "label": "Çalışma emojisi",
-            "help": "Aracı çalışırken gelen mesaja verilen emoji tepkisi (varsayılan eyes)."
-          },
-          "done_emoji": {
-            "label": "Tamamlandı emojisi",
-            "help": "Görev tamamlandığında verilen emoji tepkisi (varsayılan white_check_mark). Kullanılmaması için boş bırakın."
-          },
-          "include_thread_context": {
-            "label": "Mesaj dizisi bağlamını ekle",
-            "help": "Bot bir mesaj dizisine ilk kez katıldığında önceki yanıtları bağlam olarak ekle."
-          },
-          "thread_context_limit": {
-            "label": "Mesaj dizisi bağlam sınırı",
-            "help": "Bağlama eklenecek en fazla dizi mesajı sayısı (varsayılan 20)."
-          },
-          "allow_from": {
-            "label": "İzin verilen gönderenler",
-            "help": "Aracıyla konuşabilecek Slack kullanıcı kimliklerinin izin listesi. Özel mesaj ve kanal erişimi ayrıca özel mesaj ve grup politikalarıyla denetlenir."
-          },
-          "group_policy": {
-            "label": "Grup politikası",
-            "help": "«mention» yalnızca kanalda bota @ ile seslenildiğinde, «open» tüm kanal mesajlarına, «allowlist» yalnızca aşağıdaki kanallarda yanıt verir."
-          },
-          "group_allow_from": {
-            "label": "İzin verilen kanallar",
-            "help": "Grup politikası «allowlist» iken botun yanıt vereceği kanal kimlikleri."
-          },
-          "group_require_mention": {
-            "label": "İzin verilen kanallarda etiketleme zorunlu olsun",
-            "help": "«allowlist» politikasında onaylı kanallarda yanıt için ayrıca @ ile etiketleme iste. «mention» veya «open» için etkisi yoktur."
-          }
-        },
-        "discord": {
-          "token": {
-            "label": "Bot tokenı",
-            "help": "Discord Developer Portal’daki bot tokenı; kullanıcı veya OAuth tokenı değildir. Sunucuda saklanır ve tarayıcıya gönderilmez."
-          },
-          "allow_from": {
-            "label": "İzin verilen gönderenler",
-            "help": "Aracıyla konuşabilecek Discord kullanıcı kimliklerinin isteğe bağlı listesi. Herkese izin vermek için boş bırakın."
-          },
-          "allow_channels": {
-            "label": "İzin verilen kanallar",
-            "help": "Botun yanıt vereceği Discord kanal kimliklerinin isteğe bağlı listesi. Tüm kanallara izin vermek için boş bırakın."
-          },
-          "intents": {
-            "label": "Gateway yetkileri",
-            "help": "Gateway intent bit alanı, tam sayı olarak (varsayılan 37377: GUILDS, GUILD_MESSAGES, DIRECT_MESSAGES ve MESSAGE_CONTENT). Ayrıcalıklı MESSAGE CONTENT yetkisi Developer Portal’da etkinleştirilmelidir; aksi halde bot bağlanamaz."
-          },
-          "group_policy": {
-            "label": "Grup politikası",
-            "help": "«mention» yalnızca sunucu kanalında bota @ ile seslenildiğinde, «open» tüm kanal mesajlarına yanıt verir (izin listeleri yine geçerlidir)."
-          },
-          "read_receipt_emoji": {
-            "label": "Alındı emojisi",
-            "help": "Gelen mesajı hemen onaylayan emoji tepkisi (varsayılan 👀); yanıt gönderilince kaldırılır."
-          },
-          "working_emoji": {
-            "label": "Çalışma emojisi",
-            "help": "Aracı hâlâ çalışırken verilen emoji tepkisi (varsayılan 🔧); çalışma emojisi gecikmesinden sonra eklenir."
-          },
-          "working_emoji_delay": {
-            "label": "Çalışma emojisi gecikmesi (sn)",
-            "help": "Çalışma emojisini eklemeden önce beklenecek saniye; hızlı yanıtlarda hiç gösterilmez (varsayılan 2.0)."
-          },
-          "streaming": {
-            "label": "Akışlı yanıtlar",
-            "help": "Tek bir son mesaj göndermek yerine bir Discord mesajını aşamalı düzenleyerek yanıtı akış halinde gönder."
-          },
-          "proxy": {
-            "label": "Vekil sunucu URL’si",
-            "help": "Gateway bağlantısı ve API çağrıları için isteğe bağlı HTTP vekil sunucusu, ör. http://host:port."
-          },
-          "proxy_username": {
-            "label": "Vekil sunucu kullanıcı adı",
-            "help": "Vekil sunucu kullanıcı adı; parolayla birlikte ayarlayın veya ikisini de boş bırakın. Eksik çift uyarıyla yok sayılır. Sunucuda saklanır ve tarayıcıya gönderilmez."
-          },
-          "proxy_password": {
-            "label": "Vekil sunucu parolası",
-            "help": "Vekil sunucu parolası; kullanıcı adıyla birlikte ayarlayın veya ikisini de boş bırakın. Eksik çift uyarıyla yok sayılır. Sunucuda saklanır ve tarayıcıya gönderilmez."
-          }
-        }
-      },
-      "guides": {
-        "dingtalk": {
-          "title": "DingTalk kurulum kılavuzu",
-          "intro": "DingTalk botları akış modunu kullanır; herkese açık bir geri çağrı URL’si gerekmez.",
-          "step1": "DingTalk geliştirici konsolunda (open-dev.dingtalk.com) bir uygulama oluşturun.",
-          "step2": "Uygulamaya bot özelliği ekleyip akış modunu etkinleştirin.",
-          "step3": "Uygulamanın AppKey değerini istemci kimliğine, AppSecret değerini istemci gizli anahtarına kopyalayın.",
-          "step4": "Kuruluşunuzun erişebilmesi için uygulamayı yayımlayın.",
-          "step5": "Buraya dönüp kanalı etkinleştirin.",
-          "docsLabel": "DingTalk geliştirici konsolunu aç"
-        },
-        "qq": {
-          "title": "QQ kurulum kılavuzu",
-          "intro": "QQ botları resmi botpy SDK’sıyla WebSocket üzerinden bağlanır; herkese açık bir geri çağrı URL’si gerekmez.",
-          "step1": "QQ Açık Platformu’na (q.qq.com) kaydolup bir bot oluşturun.",
-          "step2": "Botun geliştirme ayarlarından AppID ve AppSecret değerlerini kopyalayın.",
-          "step3": "Yukarıdaki AppID ve AppSecret alanlarına yapıştırın.",
-          "step4": "Platformun deneme ortamı ve yayımlama kurallarına uyarak botu bir QQ grubuna ekleyin veya özel mesajla konuşun.",
-          "step5": "Buraya dönüp kanalı etkinleştirin.",
-          "docsLabel": "QQ Açık Platformu’nu aç"
-        },
-        "email": {
-          "title": "E-posta kurulum rehberi",
-          "intro": "E-posta kanalı gelen postaları IMAP ile kontrol eder ve SMTP ile yanıtlar; herkese açık geri çağrı URL’si gerekmez.",
-          "step1": "E-posta sağlayıcınızdan IMAP ve SMTP sunucu adlarını ve portlarını alın (genellikle 993’te imap.<provider>, 587’de smtp.<provider>).",
-          "step2": "Posta kutusu ayarlarında IMAP ve SMTP erişimini etkinleştirin; sağlayıcı gerektiriyorsa (Gmail, QQ Mail ve diğer 2FA sağlayıcıları) uygulama parolası oluşturun.",
-          "step3": "Yukarıdaki IMAP ve SMTP kimlik bilgilerini doldurun, gönderen adresini ayarlayın ve kendi adresinizi izin verilen gönderenlere ekleyin.",
-          "step4": "Kaydetmeden önce yukarıdaki IMAP girişini, posta klasörünü ve SMTP girişini kontrol edin.",
-          "step5": "Onay verildi kutusunu işaretleyip kanalı etkinleştirin; otomatik yanıtlar DKIM/SPF kontrollerini geçen iletilerin gönderenlerine ulaşır.",
-          "docsLabel": "Vibe-Trading belgelerini aç"
-        },
-        "websocket": {
-          "title": "WebSocket kurulum rehberi",
-          "intro": "WebSocket kanalı, istemcilerin doğrudan WebSocket URL’siyle bağlandığı yerel sunucusunu çalıştırır; herkese açık geri çağrı URL’si gerekmez.",
-          "step1": "Bağlanma adresini seçin: Yalnızca yerel kullanım için 127.0.0.1’i koruyun; dış erişim için 0.0.0.0 veya :: kullanın. Genel dinleme adresi bir belirteç veya belirteç üretim sırrı gerektirir.",
-          "step2": "İstemcilerin kısa ömürlü belirteç isteyebilmesi için statik belirteç veya belirteç üretim yolu ile bearer sırrını ayarlayın.",
-          "step3": "İstemcileri ws://host:port/path?client_id=...&token=... ile bağlayın.",
-          "step4": "Kanal çalışırken kaydetmek sunucuyu anında değiştirir; bağlı istemciler (bu web sohbeti dahil) kısa süreliğine kopup yeniden bağlanır.",
-          "step5": "Kaydetmeden önce yukarıdaki SSL sertifika/anahtar verilerini ve adres kullanılabilirliğini kontrol edin.",
-          "docsLabel": "Vibe-Trading belgelerini aç"
-        },
-        "feishu": {
-          "title": "Feishu / Lark bot kurulumu",
-          "intro": "Feishu botları kalıcı WebSocket bağlantısı kullanır; genel IP veya webhook URL’si gerekmez.",
-          "step1": "Feishu Open Platform’da (open.feishu.cn) bir Custom App oluşturun veya terminalde vibe-trading channels login feishu ile tarayarak oluşturun; App ID ve App Secret otomatik kaydedilir.",
-          "step2": "Uygulamaya Bot özelliğini ekleyin.",
-          "step3": "Event Subscription’da mesaj alma olayına (im.message.receive_v1) abone olun ve Long Connection modunu seçin.",
-          "step4": "Credentials & Basic Info’dan App ID ve App Secret değerlerini kopyalayıp yukarıdaki alanlara yapıştırın.",
-          "step5": "Bir sürüm oluşturup uygulamayı yayımlayın (kurumunuz gerektiriyorsa yönetici onayıyla), ardından etkinleştirme ayarını burada kaydedin — bu derlemede hiçbir teslim bağdaştırıcısı uygulanmadı, dolayısıyla etkinleştirmek yalnızca yapılandırmayı depolar. Uluslararası Lark kurumları için domain değerini \"lark\" yapın.",
-          "docsLabel": "Feishu Open Platform’u aç"
-        },
-        "discord": {
-          "title": "Discord kurulum rehberi",
-          "intro": "Discord botları bot belirteciyle ağ geçidine bağlanır; genel IP veya webhook URL’si gerekmez.",
-          "step1": "Discord Developer Portal’da (discord.com/developers) bir uygulama oluşturun.",
-          "step2": "Bot sayfasını açın, belirteci sıfırlayıp kopyalayın.",
-          "step3": "Privileged Gateway Intents altında MESSAGE CONTENT INTENT’i etkinleştirin; varsayılan intent’ler bunu gerektirir.",
-          "step4": "bot (ve applications.commands) kapsamıyla OAuth2 davet URL’si üretip botu sunucunuza ekleyin.",
-          "step5": "Belirteci buraya yapıştırın ve kanalı etkinleştirin.",
-          "docsLabel": "Discord geliştirici belgelerini aç"
-        }
-      }
-    },
     "generation": "Üretim",
     "dataSourceSettings": "Veri kaynağı ayarları",
     "dataSourceSettingsDesc": "Geriye dönük testler ve araştırma aracıları için isteğe bağlı piyasa verisi kimlik bilgilerini yapılandırın.",
@@ -1167,64 +503,32 @@
     "reasoning": "Düşünüyorum…",
     "running": "Çalışıyor",
     "newMessages": "Yeni mesajlar",
-    "newResearchGoal": "Yeni araştırma hedefi",
-    "goal": "Hedef",
-    "criteria": "Ölçütler",
-    "evidence": "Kanıtlar",
-    "recentEvidence": "Son kanıtlar",
     "continue": "Devam et",
     "edit": "Düzenle",
     "cancel": "İptal",
     "save": "Kaydet",
-    "cancelGoal": "Hedefi iptal et",
-    "describeGoal": "Bu oturuma eklenecek araştırma hedefini açıklayın",
     "placeholder": "Örn. RELIANCE üzerinde 2024 yılı için basit hareketli ortalama stratejisini test et",
     "send": "Mesaj gönder",
     "messageInputLabel": "Aracıya mesaj",
     "inputHint": "Göndermek için Enter · Yeni satır için Shift+Enter",
-    "editGoalObjectiveLabel": "Araştırma hedefini düzenle",
     "exportChat": "Sohbeti dışa aktar",
     "stopGeneration": "Üretimi durdur",
-    "runSwarmTeam": "Aracı ekibini çalıştır",
-    "uploadFile": "Dosya yükle",
     "checkConnector": "Bağlantıyı kontrol et",
     "analyzePortfolio": "Bağlantı portföyünü analiz et",
     "executionTimedOut": "Çalışma zaman aşımına uğradı ve otomatik durduruldu",
-    "researchGoalAttached": "Araştırma hedefi eklendi",
-    "failedToStartGoal": "Hedef başlatılamadı.",
-    "researchGoalCancelled": "Araştırma hedefi iptal edildi",
-    "failedToCancelGoal": "Hedef iptal edilemedi.",
-    "researchGoalUpdated": "Araştırma hedefi güncellendi",
-    "failedToUpdateGoal": "Hedef güncellenemedi.",
-    "failedToLoadGoal": "Hedef yüklenemedi.",
     "cancelRequestSent": "Durduruluyor…",
     "cancelFailed": "Durdurulamadı; yeniden deneyin.",
     "connectorHalted": "Bağlantının çalışması durduruldu",
     "failedToHaltConnector": "Bağlantının çalışması durdurulamadı.",
     "cancelledFromUI": "Web arayüzünden iptal edildi.",
-    "executablesNotAllowed": "Çalıştırılabilir dosyalara ve arşivlere izin verilmez",
-    "fileSizeExceeds": "Dosya 50 MB sınırını aşıyor",
-    "uploaded": "Yüklendi: {{filename}}",
-    "attachmentLimit": "En fazla {{count}} dosya ekleyebilirsiniz",
-    "dropFiles": "Dosyaları buraya bırakın",
-    "removeAttachment": "{{filename}} dosyasını kaldır",
-    "uploadFailed": "Yükleme başarısız: {{error}}",
     "failedToSend": "Mesaj gönderilemedi, yeniden deneyin.",
     "failedToContinue": "Hedefe devam edilemedi, yeniden deneyin.",
     "runtimeBadge": "ÇALIŞMA ORTAMI",
-    "activeResearchGoal": "Etkin araştırma hedefi",
-    "evidenceCollectedTitle": "Bu araştırma hedefi için toplanan kanıtlar",
-    "evidenceCount": "{{count}} kanıt",
-    "uploading": "Yükleniyor…",
     "haltConnectorTitle": "Bağlantının tüm faaliyetlerini anında durdur",
     "haltConnector": "Bağlantının çalışmasını durdur",
-    "moreOptions": "Diğer seçenekler",
-    "researchGoal": "Araştırma hedefi",
-    "agentSwarm": "Aracı ekibi",
     "attachmentChip": "Ek",
     "swarmModeChip": "Ekip modu",
     "goalModeChip": "Araştırma hedefi",
-    "continueGoalMessage": "Araştırma hedefine devam et: {{goal}}",
     "loadEarlier": "Önceki mesajları yükle",
     "authRequired": "Uzak API erişimi için API anahtarı gerekir. Ayarlardan ekleyin veya yalnızca yerel kullanım için arka ucu localhost üzerinde çalıştırın.",
     "followUpPlaceholder": "Bu çalışma hakkında sorun; örneğin düşüş neden bu kadar büyük?",
@@ -1265,7 +569,6 @@
     "showLessPrompt": "Daha az göster",
     "chart": "Grafik",
     "trades": "İşlemler",
-    "factor": "Faktör araştırması",
     "studio": "Portföy stüdyosu",
     "riskXray": "Risk röntgeni",
     "riskDrawdownTitle": "Düşüş dönemleri",
@@ -1299,7 +602,6 @@
     "exits": "Çıkışlar",
     "validation": "Doğrulama",
     "runCard": "Çalışma kartı",
-    "code": "Kod",
     "downloadTradesCsv": "İşlem CSV’sini indir",
     "downloadMetricsCsv": "Ölçüm CSV’sini indir",
     "noChartData": "Grafik verisi yok",
@@ -1338,7 +640,6 @@
     "structuredMetrics": "Yapılandırılmış ölçümler",
     "noValidationPayload": "Kayıtlı doğrulama verisi yok.",
     "noArtifactChecksums": "Kayıtlı çıktı sağlama toplamı yok.",
-    "noCodeFiles": "Kod dosyası yok.",
     "fullReport": "Full Report â†’",
     "unknown": "Bilinmiyor",
     "noneRecorded": "Kayıt yok",
@@ -1353,9 +654,6 @@
     "sideAll": "Tümü",
     "sideBuy": "Alış",
     "sideSell": "Satış",
-    "copyCode": "Kopyala",
-    "codeCopied": "Kod kopyalandı",
-    "codeLines": "{{count}} satır",
     "tearsheet": "Performans özeti",
     "monthlyReturns": "Aylık getiriler",
     "annualReturns": "Yıllık getiriler",
@@ -1426,7 +724,6 @@
         "europe_equity": "Avrupa hisseleri"
       }
     },
-    "attribution": "Getiri ayrıştırması",
     "attrBenchmark": "Referans",
     "attrPortfolio": "Portföy",
     "attrActive": "Aktif getiri",
@@ -1964,25 +1261,6 @@
     "stopRunnerTitle": "Kalıcı çalıştırıcıyı durdur",
     "expiresAt": "Bitiş: {{time}}"
   },
-  "swarmStatus": {
-    "partialResults": "Kısmi sonuçlar",
-    "report": "Rapor",
-    "continueWork": "Tamamlanmamış işe devam et",
-    "agents": "{{done}}/{{total}} aracı",
-    "layer": "Tur {{current}} / {{total}}",
-    "agent": "Ajan",
-    "status": "Durum",
-    "tool": "Araç",
-    "time": "Zaman",
-    "iters": "Turlar",
-    "output": "Çıktı",
-    "waitingForEvents": "Aracı olayları bekleniyor…",
-    "teamStarting": "Ekip hazırlanıyor; ilk güncellemeler birkaç saniye içinde…",
-    "detailsUnavailable": "ayrıntılar alınamıyor",
-    "tokens": "↑{{input}} ↓{{output}} belirteç",
-    "estimated": "tahmini",
-    "tokenSourceUnlabeled": "kaynak etiketsiz"
-  },
   "mandate": {
     "runtimeMandate": "Bağlantı işlem yetkisi",
     "reauthMandate": "Bağlantı işlem yetkisini yeniden onayla",
@@ -2031,13 +1309,6 @@
     "apiFailedHint": "API isteği başarısız. Kısa süre sonra yeniden deneyin.",
     "executionFailedHint": "Çalıştırma başarısız. Yeniden deneyin.",
     "retry": "Yeniden dene"
-  },
-  "pineViewer": {
-    "pineScript": "Pine Script v6",
-    "copied": "Kopyalandı",
-    "copy": "Kopyala",
-    "docs": "Belgeler",
-    "footer": "TradingView Pine Editor â†’ New blank indicator â†’ Paste code â†’ Add to Chart"
   },
   "runComplete": {
     "fullReport": "Full Report â†’",
@@ -2249,28 +1520,6 @@
     "colQty": "Miktar",
     "colPnl": "Kâr/zarar",
     "colReason": "Neden"
-  },
-  "factor": {
-    "title": "Faktör araştırması",
-    "selectFactor": "Faktör seç",
-    "icSeries": "Günlük IC",
-    "icMa": "20 dönemlik hareketli ortalama",
-    "icStats": "IC istatistikleri",
-    "icMean": "IC ortalaması",
-    "icStd": "IC standart sapması",
-    "ir": "IR",
-    "icPositiveRatio": "IC > 0 oranı",
-    "icCount": "IC gözlemleri",
-    "longShortSpread": "Uzun-kısa farkı",
-    "nGroups": "Dilim grupları",
-    "quantileEquity": "Dilim gruplarının hesap değeri",
-    "quantileEquityNote": "Group_1 en düşük, Group_N en yüksek faktör değerlerini tutar; üst ve alt dilimler arasındaki fark seçim gücünü ölçer.",
-    "correlation": "IC korelasyonu",
-    "correlationNote": "Faktörlerin günlük IC serileri arasındaki ikili korelasyon; yüksek korelasyonlu faktörler örtüşen bilgi taşır.",
-    "insufficientOverlap": "Faktörlerin IC serileri ortak tarihlerde yeterince örtüşmediğinden IC korelasyonu hesaplanamıyor.",
-    "loading": "Faktör sonuçları yükleniyor…",
-    "error": "Faktör sonuçları yüklenemedi",
-    "noFactorData": "Bu çalışma için faktör analizi sonucu yok."
   },
   "portfolio": {
     "page": {
@@ -2495,28 +1744,20 @@
       "agent": "Araştırma sorunuzu sorun veya stratejinizi kendi sözcüklerinizle anlatın.",
       "reports": "Tamamlanan geriye dönük testleri inceleyin ve karşılaştırın.",
       "portfolio": "Bağlı hesapların bakiyelerini ve varlıklarını görün.",
-      "alphaZoo": "Hisse seçim sinyallerini inceleyin ve geçmiş performanslarını değerlendirin.",
       "optionsLab": "Opsiyon stratejileri oluşturun, getiri ve riski inceleyin ve ABD opsiyon zincirlerine göz atın.",
       "correlation": "Varlıkların birlikte nasıl hareket ettiğini karşılaştırın.",
-      "scheduled": "Bir araştırma görevini zamanlayarak tekrarlayın.",
       "runtime": "Aracı kurum bağlantılarını ve işlem çalışma durumunu kontrol edin.",
       "settings": "Modelleri, veri kaynaklarını ve aracı kurum bağlantılarını yapılandırın.",
-      "pixelOffice": "Araştırma görevlerini planlayın ve atayın. Atama yürütmeyi başlatmaz; rütbeler yalnızca etikettir ve işlem yetkisi vermez.",
-      "paperTrading": "Günlük işlemleri sanal fonlarla deneyin. Aracı kuruma emir gönderilmez. Sonuçlar nakit temettüleri içermez ve toplam getiriyi göstermez.",
       "researchArtifacts": "Kanıta dayalı analizleri oturumlar arasında kaydedin ve yeniden kullanın.",
       "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
     },
     "instructions": {
       "reports": "Önce araştırma asistanından bir stratejiyi geriye dönük test etmesini isteyin, ardından sonuçları burada açın. PDF ve diğer sohbet belgelerini özgün konuşmadan indirin.",
       "portfolio": "Bir hesap kaynağı ekleyip etkinleştirin, ardından varlıklarını yenileyin. Bu sayfa salt okunur bir hesap özeti sunar.",
-      "alphaZoo": "Faktör tanımını okuyun, ardından sinyalleri değerlendirmek veya karşılaştırmak için piyasa ve tarih aralığı seçin. Adayları geriye dönük testle doğrulayın.",
       "optionsLab": "Bir hazır strateji seçin veya opsiyon bacakları ekleyin; fiyatı, vadeyi ve oynaklığı ayarladığınızda sonuçlar güncellenir. Canlı zincirin hisse sembolü, simülasyon girdilerinden ayrıdır.",
       "correlation": "En az iki varlık sembolü girin, geçmiş pencereyi seçin ve Hesapla’ya basın.",
-      "scheduled": "Araştırma talimatını girin, sıklığını seçip kaydedin. Çalıştırma için yerel zamanlayıcı etkin olmalıdır; gönderim için de yapılandırılmış bir kanal gerekir.",
       "runtime": "Önce Ayarlar veya Portföy’de bir aracı kurum bağlantısı kurun. Kullanılabilir işlemler, kurumun yeteneklerine ve verdiğiniz yetkiye bağlıdır.",
       "settings": "Başlamak için bir model yapılandırın. Gerektikçe veri kaynakları veya aracı kurum bağlantıları ekleyin; kamuya açık piyasa araştırması için aracı kurum hesabı gerekmez.",
-      "pixelOffice": "Araştırma görevlerini planlayın ve atayın. Atama yürütmeyi başlatmaz; rütbeler yalnızca etikettir ve işlem yetkisi vermez.",
-      "paperTrading": "Yalnızca tamamlanmış günlük mumlar işlenir. Stratejiler önceki günleri okur ve işlem gününün kapanışında gerçekleşir. Normal kapanıştan 30 dakika sonrasını bekleyin; otomatik çalıştırma planlanmaz.",
       "researchArtifacts": "Önceki analizleri arayın, herhangi bir revizyonu açın veya yeni kanıtla bağlantılı revizyon oluşturun. Eski sonuçlar değişmez.",
       "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
     }
@@ -2569,76 +1810,6 @@
     "fundamentalsRequirement": "Temel faktörler, o tarihte erişilebilir SEC finansal tablolarını ve bir ABD hisse evrenini (S&P 500) gerektirir.",
     "noEvaluableFactors": "Hiçbir faktör değerlendirilemedi. Daha uzun geçmiş deneyin; faktörün gerekli alanlarını ve hisse evrenini kontrol edin."
   },
-  "customProviders": {
-    "loadFailed": "Özel sağlayıcılar yüklenemedi",
-    "testPassed": "Sağlayıcı testi başarılı",
-    "testFailed": "Sağlayıcı testi başarısız",
-    "saved": "Sağlayıcı yerel kimlik bilgisi kasasına kaydedildi",
-    "saveFailed": "Sağlayıcı kaydedilemedi",
-    "activationFailed": "Sağlayıcı etkinleştirilemedi",
-    "title": "OpenAI uyumlu özel sağlayıcılar",
-    "description": "Uyumlu sohbet tamamlama API’si sunan bir sağlayıcı ekleyin. Test modele kısa bir istek gönderir; başarılı olursa anahtar işletim sisteminin kimlik bilgisi kasasında saklanır.",
-    "keyPrivate": "Anahtar hiçbir zaman gösterilmez",
-    "active": "Etkin",
-    "keyStored": "Anahtar kayıtlı",
-    "activate": "Etkinleştir",
-    "empty": "Henüz özel sağlayıcı yok. Aşağıdan ekleyin ve kaydetmeden önce test edin.",
-    "add": "Sağlayıcı ekle",
-    "id": "Sağlayıcı kimliği",
-    "idHint": "Küçük harf, rakam, nokta, tire veya alt çizgi kullanın.",
-    "label": "Görünen ad",
-    "labelPlaceholder": "Sağlayıcım",
-    "baseUrl": "API temel URL’si",
-    "urlHint": "API kök adresini kullanın. URL’ye API anahtarı eklemeyin.",
-    "model": "Model",
-    "key": "API anahtarı",
-    "keyPlaceholder": "Bu test için anahtarı girin",
-    "testing": "Test ediliyor…",
-    "test": "Bağlantıyı test et",
-    "saving": "Kaydediliyor…",
-    "save": "Test edilen sağlayıcıyı kaydet",
-    "saveHint": "Yalnızca başarılı testten sonra kaydedilebilir. Etkinleştirme ayrıca onaylanır.",
-    "confirm": "Yeni ajan istekleri için {{label}} etkinleştirilsin mi?",
-    "activated": "{{label}} artık etkin",
-    "preview": "Test başarılı: {{preview}}",
-    "error": "Sağlayıcı testi başarısız: {{error}}",
-    "waiting": "Sağlayıcı normalden uzun sürüyor ({{seconds}} sn). İstek sunucu zaman aşımına kadar devam edecek."
-  },
-  "pixelOffice": {
-    "title": "Piksel Ofis",
-    "description": "Araştırma görevlerini planlayın ve atayın. Atama yürütmeyi başlatmaz; rütbeler yalnızca etikettir ve işlem yetkisi vermez.",
-    "refresh": "Yenile",
-    "loading": "Ofis yükleniyor…",
-    "unavailable": "Ofis kullanılamıyor. Yenilemeyi deneyin.",
-    "floor": "Ofis alanı",
-    "taskCount": "Açık görevler: {{count}}",
-    "board": "Görev panosu",
-    "empty": "Henüz görev yok.",
-    "assignee": "Sorumlu",
-    "unassigned": "Atanmamış",
-    "result": "Tamamlama sonucu",
-    "complete": "Tamamlanmayı kaydet",
-    "create": "Görev oluştur",
-    "taskTitle": "Görev başlığı",
-    "instructions": "Talimatlar",
-    "priority": "Öncelik",
-    "ranksTitle": "Organizasyon rütbeleri",
-    "priorities": {
-      "low": "Düşük",
-      "normal": "Normal",
-      "high": "Yüksek"
-    },
-    "statuses": {
-      "queued": "Sırada",
-      "assigned": "Atanmış",
-      "completed": "Tamamlanmış"
-    },
-    "ranks": {
-      "Operator": "Üye",
-      "Senior": "Kıdemli",
-      "Lead": "Lider"
-    }
-  },
   "runnerBudget": {
     "unavailable": "Model harcama durumu okunamıyor.",
     "warning": "İşlem yapılmasa da model çağrıları ücretlidir.",
@@ -2660,50 +1831,6 @@
     "limitsNote": "Her karar yeni bir konuşma başlatır. Sınırlar yanıttan sonra kontrol edilir ve o yanıt kadar aşılabilir. Eksik kullanım veya aşım mevcut durdurma anahtarını tetikler.",
     "pricesNote": "Fiyatlar operatör tahminidir. En yüksek girdi/önbellek yazma ücretini kullanın; önbellek indirimleri ve yardımcı çağrılar dahil değildir.",
     "stopToEdit": "Ayarları değiştirmeden önce çalıştırıcıyı durdurun."
-  },
-  "paper": {
-    "title": "Sanal işlem",
-    "description": "Günlük işlemleri sanal fonlarla deneyin. Aracı kuruma emir gönderilmez. Sonuçlar nakit temettüleri içermez ve toplam getiriyi göstermez.",
-    "accounts": "Hesaplar",
-    "newAccount": "Yeni sanal hesap",
-    "eligible": "{{date}} tarihinden itibaren; tatillerde sonraki uygun seans beklenir.",
-    "cash": "Nakit",
-    "pending": "İlk hesaplama bekleniyor",
-    "label": "Hesap adı",
-    "market": "Piyasa",
-    "start": "Başlangıç",
-    "today": "Bugün",
-    "nextSession": "Sonraki işlem seansı",
-    "initialPositions": "Başlangıç pozisyonları (miktar ve ortalama maliyet)",
-    "symbol": "Sembol (ör. AAPL.US)",
-    "quantity": "Miktar",
-    "cost": "Ortalama maliyet",
-    "remove": "Kaldır",
-    "addPosition": "Pozisyon ekle",
-    "create": "Hesap oluştur",
-    "working": "İşleniyor…",
-    "advance": "Günlük adımı hesapla",
-    "executionNote": "Yalnızca tamamlanmış günlük mumlar işlenir. Stratejiler önceki günleri okur ve işlem gününün kapanışında gerçekleşir. Normal kapanıştan 30 dakika sonrasını bekleyin; otomatik çalıştırma planlanmaz.",
-    "date": "İşlem tarihi",
-    "mode": "Giriş modu",
-    "orders": "Doğrudan emirler",
-    "strategy": "Strateji dosyası",
-    "strategyPath": "Çalışma ortamının strategies klasöründeki yol",
-    "side": "Yön",
-    "buy": "Al",
-    "sell": "Sat",
-    "addOrder": "Emir ekle",
-    "emptyOrders": "Emir yoksa yalnızca değerleme yapılır. Piyasa emirleri günlük kapanışta gerçekleşir; gün içi işlem simülasyonu değildir.",
-    "saved": "Hesap kaydedildi.",
-    "notSaved": "Hesap değişmedi. Yeniden denemeden önce sonucu inceleyin.",
-    "result": "Adım sonucu",
-    "price": "Fiyat",
-    "fee": "Ücret",
-    "history": "Hesap değeri geçmişi",
-    "nav": "Net varlık değeri",
-    "us": "ABD hisseleri · USD",
-    "hk": "Hong Kong hisseleri · HKD",
-    "cn_a": "Çin A hisseleri · CNY"
   },
   "shannon": {
     "regionLabel": "Shannon portföy analizi",
@@ -2870,25 +1997,5 @@
     "credentialsRequired": "Kimlik bilgileri gerekli",
     "downloaded": "İndirildi · kapsam doğrulanmadı",
     "coverageHint": "Mevcut satırlar örnekleme yapılmadan kaydedilir. Yalnızca takvim veya zaman ızgarasıyla doğrulanan veriler tam olarak işaretlenir; eksik geçmiş yakın tarihli verilerle değiştirilmez."
-  },
-  "updates": {
-    "title": "Yazılım güncellemeleri",
-    "preserve": "Mevcut yapılandırma, kimlik bilgileri ve konuşmalar korunur. Aynı kurulum hesabını ve veri dizinlerini kullanın.",
-    "check": "Güncellemeleri denetle",
-    "working": "Lütfen bekleyin…",
-    "current": "Çalışan sürüm: {{version}}",
-    "available": "Yeni sürüm mevcut: {{version}}",
-    "currentLatest": "En son yayımlanan sürüm: {{version}}. Daha yeni bir sürüm yok.",
-    "pip": "Bu komutu sunucunun mevcut Python ortamında çalıştırın ve hizmeti yeniden başlatın.",
-    "container": "Dağıtım sunucusunda özgün Compose ayarlarıyla imajı güncelleyin veya hizmeti yeniden oluşturun. Tüm veri birimlerini koruyun.",
-    "desktop": "Güncellemeden önce etkin işleri bitirin. Uygulama kapanacak, doğrulanmış güncellemeyi kuracak ve yeniden açılacak.",
-    "source": "Özgün kaynak veya paket yöneticisiyle güncelleyin; yerel değişiklikleri, ek bağımlılıkları ve sürüm kısıtlarını koruyun. Aynı hizmeti yeniden başlatın.",
-    "manual": "Bu derlemede otomatik güncelleme kanalı yok. Özgün dağıtıcıdan sonraki Desktop sürümünü mevcut kurulumun üzerine kurun ve kullanıcı verilerini koruyun.",
-    "completed": "Hedef Desktop sürümü ve arka uç başlatıldı.",
-    "interrupted": "Önceki güncelleme düzgün tamamlanmadı. Yeniden denemeden önce günlükleri kontrol edin; yapılandırma veya kurtarma dosyalarını silmeyin.",
-    "install": "Güncelle ve yeniden başlat",
-    "installing": "Güncelleme indiriliyor ve doğrulanıyor. Kurulumdan sonra uygulama yeniden başlayacak.",
-    "checkFailed": "Güncellemeler denetlenemedi. Bağlantıyı veya sunucu erişimini kontrol edip yeniden deneyin.",
-    "installFailed": "Kurulum programına aktarım başarısız oldu. Verileriniz korundu. Günlükleri kontrol edip güncellemeleri yeniden denetleyin."
   }
 }

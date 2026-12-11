@@ -5,14 +5,9 @@ import type { RunData } from "@/lib/api";
 
 const apiMock = vi.hoisted(() => ({
   getRun: vi.fn(),
-  getRunCode: vi.fn(),
-  getRunFactor: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
-vi.mock("@/components/charts/FactorResearchPanel", () => ({
-  FactorResearchPanel: () => <div data-testid="factor-panel" />,
-}));
 vi.mock("@/components/charts/CandlestickChart", () => ({
   CandlestickChart: () => <div data-testid="candlestick-chart" />,
 }));
@@ -47,8 +42,6 @@ function renderRunDetail(path = "/runs/old") {
 describe("RunDetail page", () => {
   beforeEach(() => {
     apiMock.getRun.mockReset();
-    apiMock.getRunCode.mockReset();
-    apiMock.getRunFactor.mockReset();
   });
 
   it("presents a readable strategy title instead of promoting the run id", async () => {
@@ -62,7 +55,6 @@ describe("RunDetail page", () => {
         data_sources: ["tencent"],
       },
     });
-    apiMock.getRunCode.mockResolvedValueOnce({});
 
     renderRunDetail("/runs/20260811_110751_32_d951c8?view=dashboard");
 
@@ -83,7 +75,6 @@ describe("RunDetail page", () => {
       prompt: "回测 000001.SZ 在 2024 年的 20/50 日均线交叉策略。",
       chart_symbols: ["000001.SZ"],
     });
-    apiMock.getRunCode.mockResolvedValueOnce({});
     const previous = i18n.language;
     await act(async () => {
       await i18n.changeLanguage("zh-CN");
@@ -102,7 +93,6 @@ describe("RunDetail page", () => {
 
   it("opens the research dashboard when requested by the terminal report URL", async () => {
     apiMock.getRun.mockResolvedValue({ status: "success", run_id: "terminal-run", prompt: "MA strategy" });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/terminal-run?view=dashboard");
 
@@ -110,36 +100,28 @@ describe("RunDetail page", () => {
     expect(screen.getByRole("tab", { name: /dashboard/i })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("does not let an older route load replace the current run or code", async () => {
+  it("does not let an older route load replace the current run", async () => {
     const oldRun = deferred<RunData>();
-    const oldCode = deferred<Record<string, string>>();
     const newRun = deferred<RunData>();
-    const newCode = deferred<Record<string, string>>();
 
     apiMock.getRun.mockImplementation((runId: string) => runId === "old" ? oldRun.promise : newRun.promise);
-    apiMock.getRunCode.mockImplementation((runId: string) => runId === "old" ? oldCode.promise : newCode.promise);
 
     const router = renderRunDetail();
     await act(async () => { await router.navigate("/runs/new"); });
 
     await act(async () => {
       newRun.resolve({ status: "success", run_id: "new", prompt: "New run" });
-      newCode.resolve({ "new.py": "NEW_CODE" });
-      await Promise.all([newRun.promise, newCode.promise]);
+      await newRun.promise;
     });
     expect(await screen.findByText("New run")).toBeInTheDocument();
 
     await act(async () => {
       oldRun.resolve({ status: "success", run_id: "old", prompt: "Old run" });
-      oldCode.resolve({ "old.py": "OLD_CODE" });
-      await Promise.all([oldRun.promise, oldCode.promise]);
+      await oldRun.promise;
     });
 
     expect(screen.getByText("New run")).toBeInTheDocument();
     expect(screen.queryByText("Old run")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Code" }));
-    expect(await screen.findByText("NEW_CODE")).toBeInTheDocument();
-    expect(screen.queryByText("OLD_CODE")).not.toBeInTheDocument();
   });
 
   it("collapses an expanded prompt when navigating to another run", async () => {
@@ -150,7 +132,6 @@ describe("RunDetail page", () => {
       run_id: runId,
       prompt: runId === "first" ? firstPrompt : secondPrompt,
     }));
-    apiMock.getRunCode.mockResolvedValue({});
 
     const router = renderRunDetail("/runs/first");
     const expandButton = await screen.findByRole("button", { name: "Show full prompt" });
@@ -186,7 +167,6 @@ describe("RunDetail page", () => {
       if (runId === "old" && params.chart_symbol === "OLD") return oldChart.promise;
       return Promise.resolve({ status: "success", run_id: "new", prompt: "New run" });
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     const router = renderRunDetail();
     expect(await screen.findByText("Old run")).toBeInTheDocument();
@@ -227,7 +207,6 @@ describe("RunDetail page", () => {
         reason: "signal",
       }],
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/accessible");
 
@@ -266,7 +245,6 @@ describe("RunDetail page", () => {
       trade_log: shuffled.slice(0, 500),
       artifacts_trades_csv: shuffled,
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/long-run");
     await screen.findByText("Long run");
@@ -296,7 +274,6 @@ describe("RunDetail page", () => {
         { timestamp: "2024-01-04", code: "00700.HK", side: "SELL" },
       ],
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/multi");
     await screen.findByText("Multi symbol run");
@@ -324,7 +301,6 @@ describe("RunDetail page", () => {
         artifacts: [{ path: "artifacts/result.json", size_bytes: 42, sha256: "abc123" }],
       } as NonNullable<RunData["run_card"]>,
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/card");
 
@@ -355,7 +331,6 @@ describe("RunDetail page", () => {
         },
       } as NonNullable<RunData["run_card"]>,
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/structured");
 
@@ -379,7 +354,6 @@ describe("RunDetail page", () => {
       prompt: "Scalar only",
       run_card: { metrics: { sharpe: 1.42 } } as NonNullable<RunData["run_card"]>,
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/scalar-only");
 
@@ -403,7 +377,6 @@ describe("RunDetail page", () => {
       citations: [{ metric: "sharpe", artifact_id: "artifacts/metrics.csv", column: "sharpe", row: 1, sha256: artifactHash }],
     };
     apiMock.getRun.mockResolvedValue({ status: "success", run_id: "trust", prompt: "Evidence run", run_card: runCard });
-    apiMock.getRunCode.mockResolvedValue({});
     renderRunDetail("/runs/trust");
     fireEvent.click(await screen.findByRole("tab", { name: "Run Card" }));
 
@@ -434,7 +407,6 @@ describe("RunDetail page", () => {
     { schema_version: "v1", tool_traces: [], citations: [] },
   ])("explicitly reports absent evidence for $schema_version cards", async (runCard) => {
     apiMock.getRun.mockResolvedValue({ status: "success", run_id: "no-evidence", prompt: "No evidence", run_card: runCard });
-    apiMock.getRunCode.mockResolvedValue({});
     renderRunDetail("/runs/no-evidence");
     fireEvent.click(await screen.findByRole("tab", { name: "Run Card" }));
     expect(screen.getByText("Execution records were not recorded for this run.")).toBeInTheDocument();
@@ -448,7 +420,6 @@ describe("RunDetail page", () => {
       status: "success", run_id: "inert", prompt: "Inert references",
       run_card: { citations: [{ metric: "return", artifact_id: unsafeReference, column: "return", row: 1, sha256: "a".repeat(64) }] },
     });
-    apiMock.getRunCode.mockResolvedValue({});
     renderRunDetail("/runs/inert");
     fireEvent.click(await screen.findByRole("tab", { name: "Run Card" }));
     const evidence = screen.getByText("Metric evidence").closest("section")!;
@@ -456,55 +427,20 @@ describe("RunDetail page", () => {
     expect(evidence.querySelector("a, img")).toBeNull();
   });
 
-  it("renders the Factor Research tab from has_factor_artifacts and lazy-loads the report", async () => {
-    apiMock.getRun.mockResolvedValue({
-      status: "success",
-      run_id: "factor-run",
-      prompt: "Factor run",
-      has_factor_artifacts: true,
-    });
-    apiMock.getRunCode.mockResolvedValue({});
-    apiMock.getRunFactor.mockResolvedValue({
-      exists: true,
-      factors: [{
-        name: "momentum_20d",
-        path: "artifacts/factor_momentum_20d",
-        ic_series: [{ date: "2024-01-02", ic: 0.03 }],
-        ic_stats: { ic_mean: 0.03, ic_std: 0.02, ir: 1.5, ic_positive_ratio: 0.6, ic_count: 1 },
-        group_equity: [{ date: "2024-01-02", Group_1: 1, Group_2: 1.01 }],
-        n_groups: 2,
-        long_short_spread: 0.01,
-        group_final_equity: { Group_1: 1, Group_2: 1.01 },
-      }],
-      ic_correlation: null,
-    });
-
-    renderRunDetail("/runs/factor-run");
-
-    await screen.findByText("Factor run");
-    // The factor report is fetched lazily on tab open, never with the main run payload.
-    expect(apiMock.getRunFactor).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Factor Research" }));
-
-    expect(await screen.findByTestId("factor-panel")).toBeInTheDocument();
-    expect(apiMock.getRunFactor).toHaveBeenCalledWith("factor-run");
-  });
-
-  it("hides the Factor Research tab when the run has no factor artifacts", async () => {
+  it("has no Factor Research, Attribution or Code tab", async () => {
     apiMock.getRun.mockResolvedValue({
       status: "success",
       run_id: "no-factor-run",
       prompt: "No factor run",
       trade_log: [],
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/no-factor-run");
 
     await screen.findByText("No factor run");
-    expect(screen.queryByRole("tab", { name: "Factor Research" })).not.toBeInTheDocument();
-    expect(apiMock.getRunFactor).not.toHaveBeenCalled();
+    for (const name of ["Factor Research", "Attribution", "Code"]) {
+      expect(screen.queryByRole("tab", { name })).not.toBeInTheDocument();
+    }
   });
 });
 
@@ -526,7 +462,6 @@ describe("RunDetail page", () => {
         summary: { target_change_count: 1, turnover_total: 0.35, turnover_mean: 0.35, turnover_max: 0.35, largest_rebalance_date: "2026-02-02", rebalance_executed_fills: 4, rebalance_realized_turnover: 0.2 },
       },
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/studio-run");
 
@@ -558,7 +493,6 @@ describe("RunDetail page", () => {
         summary: { rebalance_count: 7, turnover_total: 0.1, turnover_mean: 0.1, turnover_max: 0.1, largest_rebalance_date: "2026-02-02" },
       },
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/legacy-run");
 
@@ -577,7 +511,6 @@ describe("RunDetail page", () => {
       prompt: "Plain run",
       trade_log: [],
     });
-    apiMock.getRunCode.mockResolvedValue({});
 
     renderRunDetail("/runs/plain-run");
 

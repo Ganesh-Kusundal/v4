@@ -6,15 +6,12 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowLeft,
-  ArrowLeftRight,
   ArrowUp,
   BarChart3,
   Braces,
   CalendarRange,
   CheckCircle2,
-  Code2,
   Coins,
-  Copy,
   Database,
   Download,
   FileCheck2,
@@ -25,13 +22,11 @@ import {
   Loader2,
   PieChart,
   ShieldCheck,
-  Sigma,
   XCircle,
   CircleSlash,
 } from "lucide-react";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { api, type BacktestMetrics, type EquityPoint, type FactorReportPayload, type RebalanceNotesPayload, type RiskXRayPayload, type RunCard, type RunData, type ValidationData } from "@/lib/api";
+import { api, type BacktestMetrics, type EquityPoint, type RebalanceNotesPayload, type RiskXRayPayload, type RunCard, type RunData, type ValidationData } from "@/lib/api";
 import {
   computeAnnualReturns,
   computeMonthlyReturns,
@@ -39,8 +34,6 @@ import {
   normalizeEquitySeries,
   toDrawdownZones,
 } from "@/lib/tearsheet";
-import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
 import { AnnualReturnsChart } from "@/components/charts/AnnualReturnsChart";
 import { CandlestickChart } from "@/components/charts/CandlestickChart";
 import { EquityChart } from "@/components/charts/EquityChart";
@@ -52,17 +45,13 @@ import { ValidationPanel } from "@/components/charts/ValidationPanel";
 import { Skeleton, SkeletonMetrics, SkeletonChart } from "@/components/common/Skeleton";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { getStrategyReportIdentity, StrategyResearchDashboard } from "@/components/charts/StrategyResearchDashboard";
-import { FactorResearchPanel } from "@/components/charts/FactorResearchPanel";
-import { AttributionTab } from "@/components/charts/AttributionTab";
 import { LlmUsagePanel } from "@/components/run/LlmUsagePanel";
 import { PositionsTab } from "@/components/run/PositionsTab";
 import { KeyValueTable, RunCardPanel, RunCardStat, formatRunCardValue } from "@/components/run/RunCard";
 import { isDateColumn } from "@/lib/positions";
 import { runTrades } from "@/lib/runReports";
 
-const rehypePlugins = [rehypeHighlight];
-
-type Tab = "dashboard" | "chart" | "tearsheet" | "trades" | "positions" | "attribution" | "runCard" | "llmUsage" | "code" | "validation" | "studio" | "factor";
+type Tab = "dashboard" | "chart" | "tearsheet" | "trades" | "positions" | "runCard" | "llmUsage" | "validation" | "studio";
 type ChartPayload = Pick<RunData, "price_series" | "indicator_series" | "trade_markers">;
 type ChartCache = Record<string, ChartPayload>;
 type ChartLoadProgress = { done: number; total: number };
@@ -129,7 +118,6 @@ export function RunDetail() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [run, setRun] = useState<RunData | null>(null);
-  const [code, setCode] = useState<Record<string, string>>({});
   // The prompt header sits above the scrollable body (flex-1 min-h-0
   // overflow-auto), so an unclamped multi-paragraph prompt eats most of the
   // viewport and leaves almost no room for the tabs/dashboard below it.
@@ -151,8 +139,6 @@ export function RunDetail() {
   const hasRunCard = !!run?.run_card;
   const hasStudio = !!run?.risk_xray || !!run?.rebalance_notes;
   const hasTearsheet = (run?.artifacts_equity_csv?.length ?? 0) > 0 || (run?.equity_curve?.length ?? 0) > 0;
-  const hasFactor = !!run?.has_factor_artifacts;
-  const hasAttribution = (run?.artifacts_equity_csv?.length ?? 0) > 0;
   const hasPositions = !!run?.artifacts_positions_csv?.some(
     (row) => Object.keys(row).some((key) => !isDateColumn(key)),
   );
@@ -163,20 +149,16 @@ export function RunDetail() {
     { id: "tearsheet", label: i18n.t("runDetail.tearsheet"), icon: CalendarRange, hidden: !hasTearsheet },
     { id: "trades", label: i18n.t("runDetail.trades"), icon: List },
     { id: "positions", label: i18n.t("runDetail.positions.tab"), icon: PieChart, hidden: !hasPositions },
-    { id: "attribution", label: i18n.t("runDetail.attribution"), icon: ArrowLeftRight, hidden: !hasAttribution },
-    { id: "factor", label: i18n.t("runDetail.factor"), icon: Sigma, hidden: !hasFactor },
     { id: "studio", label: i18n.t("runDetail.studio"), icon: Gauge, hidden: !hasStudio },
     { id: "validation", label: i18n.t("runDetail.validation"), icon: ShieldCheck, hidden: !hasValidation },
     { id: "runCard", label: i18n.t("runDetail.runCard"), icon: FileCheck2, hidden: !hasRunCard },
     { id: "llmUsage", label: i18n.t("runDetail.llmUsage.tab"), icon: Coins, hidden: !hasLlmUsage },
-    { id: "code", label: i18n.t("runDetail.code"), icon: Code2 },
   ];
 
   useEffect(() => {
     const generation = ++runGenerationRef.current;
     cancelBulkChartLoadRef.current = true;
     setRun(null);
-    setCode({});
     setPromptExpanded(false);
     setTab(requestedInitialTab);
     setLoading(true);
@@ -195,13 +177,9 @@ export function RunDetail() {
     }
 
     const requestedRunId = runId;
-    Promise.all([
-      api.getRun(requestedRunId, { chart_payload: "summary" }).catch(() => null),
-      api.getRunCode(requestedRunId).catch(() => ({})),
-    ]).then(([r, c]) => {
+    api.getRun(requestedRunId, { chart_payload: "summary" }).catch(() => null).then((r) => {
       if (runGenerationRef.current !== generation) return;
       setRun(r);
-      setCode(c || {});
       const firstSymbol = r?.chart_symbols?.[0] || Object.keys(r?.price_series || {})[0] || "";
       setSelectedSymbol(firstSymbol);
       setChartPickerSymbol(firstSymbol);
@@ -460,15 +438,12 @@ export function RunDetail() {
           {tab === "tearsheet" && hasTearsheet && <TearsheetTab run={run} />}
           {tab === "trades" && <TradesTab run={run} />}
           {tab === "positions" && hasPositions && <PositionsTab run={run} />}
-          {tab === "attribution" && hasAttribution && runId && <AttributionTab runId={runId} run={run} />}
-          {tab === "factor" && run.has_factor_artifacts && runId && <FactorTab runId={runId} />}
           {tab === "validation" && run.validation && <ValidationPanel data={run.validation} />}
           {tab === "studio" && hasStudio && (
             <StudioTab xray={run.risk_xray} notes={run.rebalance_notes} />
           )}
           {tab === "runCard" && run.run_card && <RunCardTab card={run.run_card} />}
           {tab === "llmUsage" && run.llm_usage && <LlmUsagePanel usage={run.llm_usage} />}
-          {tab === "code" && <CodeTab code={code} />}
         </ErrorBoundary>
       </div>
     </div>
@@ -746,63 +721,6 @@ function TearsheetTab({ run }: { run: RunData }) {
           <TopDrawdownsPanel episodes={drawdowns} />
         </RunCardPanel>
       </div>
-    </div>
-  );
-}
-
-function FactorTab({ runId }: { runId: string }) {
-  const [data, setData] = useState<FactorReportPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const generationRef = useRef(0);
-
-  useEffect(() => {
-    const generation = ++generationRef.current;
-    setLoading(true);
-    setError("");
-    setData(null);
-    api.getRunFactor(runId)
-      .then((payload) => {
-        if (generationRef.current !== generation) return;
-        setData(payload);
-      })
-      .catch((err: unknown) => {
-        if (generationRef.current !== generation) return;
-        setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (generationRef.current === generation) setLoading(false);
-      });
-    return () => {
-      if (generationRef.current === generation) generationRef.current += 1;
-    };
-  }, [runId]);
-
-  if (loading) {
-    return (
-      <div className="p-4 space-y-4">
-        <Skeleton className="h-6 w-48" />
-        <p className="text-xs text-muted-foreground">{i18n.t("factor.loading")}</p>
-        <SkeletonMetrics />
-        <SkeletonChart height={320} />
-        <SkeletonChart height={320} />
-      </div>
-    );
-  }
-  if (error) {
-    return (
-      <div className="p-8 space-y-1">
-        <p className="text-sm font-medium text-danger">{i18n.t("factor.error")}</p>
-        <p className="text-xs text-muted-foreground">{error}</p>
-      </div>
-    );
-  }
-  if (!data || !data.exists || data.factors.length === 0) {
-    return <div className="p-8 text-muted-foreground text-sm">{i18n.t("factor.noFactorData")}</div>;
-  }
-  return (
-    <div className="p-4">
-      <FactorResearchPanel report={data} />
     </div>
   );
 }
@@ -1167,46 +1085,3 @@ function TradesTab({ run }: { run: RunData }) {
   );
 }
 
-function CodeTab({ code }: { code: Record<string, string> }) {
-  const files = Object.entries(code);
-  const [active, setActive] = useState(files[0]?.[0] || "");
-  if (files.length === 0) return <div className="p-8 text-muted-foreground text-sm">{i18n.t("runDetail.noCodeFiles")}</div>;
-
-  const activeCode = code[active] || "";
-  const lineCount = activeCode ? activeCode.split("\n").length : 0;
-  const copyActive = () => {
-    navigator.clipboard.writeText(activeCode).then(
-      () => toast.success(i18n.t("runDetail.codeCopied")),
-      () => {},
-    );
-  };
-
-  return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center gap-2 p-2 border-b border-border/60">
-        <div className="flex min-w-0 flex-wrap gap-1">
-          {files.map(([name]) => (
-            <button key={name} onClick={() => setActive(name)} className={cn("px-3 py-1 rounded text-xs font-mono", active === name ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted/60")}>{name}</button>
-          ))}
-        </div>
-        <div className="ms-auto flex shrink-0 items-center gap-2">
-          <span className="text-[10px] tabular-nums text-muted-foreground">
-            {i18n.t("runDetail.codeLines", { count: lineCount })}
-          </span>
-          <button
-            type="button"
-            onClick={copyActive}
-            className="flex items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <Copy className="h-3 w-3" /> {i18n.t("runDetail.copyCode")}
-          </button>
-        </div>
-      </div>
-      <div className="flex-1 overflow-auto p-3 text-xs leading-relaxed bg-muted/20 [&_pre]:m-0 [&_pre]:bg-transparent [&_code]:text-xs">
-        <ReactMarkdown rehypePlugins={rehypePlugins}>
-          {`\`\`\`python\n${activeCode}\n\`\`\``}
-        </ReactMarkdown>
-      </div>
-    </div>
-  );
-}

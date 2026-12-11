@@ -37,28 +37,20 @@
       "agent": "Ajukan pertanyaan riset atau jelaskan strategi dengan kata-kata sendiri.",
       "reports": "Lihat dan bandingkan backtest yang telah selesai.",
       "portfolio": "Lihat saldo dan posisi dari akun yang terhubung.",
-      "alphaZoo": "Jelajahi sinyal pemilihan saham dan evaluasi atau bandingkan kinerja historisnya.",
       "optionsLab": "Susun strategi opsi, pelajari laba dan risiko, serta lihat rantai opsi AS.",
       "correlation": "Bandingkan hubungan pergerakan aset.",
-      "scheduled": "Ulangi tugas riset sesuai jadwal.",
       "runtime": "Periksa koneksi broker dan status pelaksanaan perdagangan.",
       "settings": "Atur model, sumber data, dan koneksi broker.",
-      "pixelOffice": "Rencanakan dan tugaskan riset. Penugasan tidak memulai eksekusi; pangkat hanya label dan tidak memberikan izin transaksi.",
-      "paperTrading": "Uji transaksi harian dengan dana virtual. Tidak ada pesanan yang dikirim ke broker. Hasil tidak mencakup dividen tunai dan bukan imbal hasil total.",
       "researchArtifacts": "Simpan dan gunakan kembali analisis berbasis bukti antarsesi.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
     },
     "instructions": {
       "reports": "Minta asisten melakukan backtest strategi terlebih dahulu, lalu buka hasilnya di sini. Unduh PDF dan dokumen yang dibuat di chat dari percakapan asal.",
       "portfolio": "Tambahkan dan aktifkan sumber akun, lalu perbarui posisi. Halaman ini merangkum data akun dalam mode baca saja.",
-      "alphaZoo": "Baca definisi faktor, lalu pilih pasar dan rentang tanggal untuk mengevaluasi atau membandingkan sinyal. Validasi kandidat dengan backtest.",
       "optionsLab": "Pilih preset atau tambahkan kaki opsi, lalu sesuaikan harga, jatuh tempo, dan volatilitas; hasil diperbarui otomatis. Simbol rantai opsi aktual terpisah dari masukan simulasi.",
       "correlation": "Masukkan setidaknya dua simbol aset, pilih periode, lalu klik Hitung.",
-      "scheduled": "Isi instruksi riset, pilih frekuensi, dan simpan. Penjadwal lokal harus diaktifkan agar tugas berjalan; pengiriman juga memerlukan kanal yang telah diatur.",
       "runtime": "Atur koneksi broker di Pengaturan atau Portofolio terlebih dahulu. Tindakan perdagangan yang tersedia bergantung pada kemampuan broker dan otorisasi Anda.",
       "settings": "Atur model untuk memulai. Tambahkan data atau koneksi broker sesuai kebutuhan; riset data pasar publik tidak memerlukan akun broker.",
-      "pixelOffice": "Rencanakan dan tugaskan riset. Penugasan tidak memulai eksekusi; pangkat hanya label dan tidak memberikan izin transaksi.",
-      "paperTrading": "Hanya candle harian yang selesai dapat diproses. Strategi membaca hari sebelumnya dan dieksekusi pada penutupan hari eksekusi. Tunggu 30 menit setelah penutupan reguler; tidak ada eksekusi otomatis yang dijadwalkan.",
       "researchArtifacts": "Cari analisis sebelumnya, buka revisi apa pun, atau buat revisi tertaut dengan bukti baru. Kesimpulan lama tetap tidak berubah.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
     }
@@ -67,10 +59,8 @@
     "home": "Beranda",
     "agent": "Asisten riset",
     "runtime": "Status perdagangan",
-    "scheduled": "Riset terjadwal",
     "reports": "Laporan backtest",
     "portfolio": "Posisi akun",
-    "alphaZoo": "Riset faktor",
     "settings": "Pengaturan",
     "correlation": "Korelasi aset",
     "optionsLab": "Analisis opsi",
@@ -91,8 +81,6 @@
     "mainNavigation": "Navigasi utama",
     "about": "Tentang",
     "sessionsLoadFailed": "Percakapan tidak dapat dimuat.",
-    "pixelOffice": "Kantor piksel",
-    "paperTrading": "Trading simulasi",
     "researchArtifacts": "Artefak riset",
     "researchLab": "Laboratorium riset"
   },
@@ -241,116 +229,6 @@
     "diagnosticAuthenticationFailed": "Autentikasi gagal. Periksa kredensial yang dikonfigurasi.",
     "diagnosticNetworkUnreachable": "Layanan broker atau gateway lokal tidak dapat dijangkau. Periksa alamat koneksi dan akses jaringan, lalu coba lagi.",
     "diagnosticBrokerError": "Broker menolak permintaan verifikasi read-only. Coba lagi atau periksa log backend."
-  },
-  "scheduled": {
-    "title": "Riset Terjadwal",
-    "subtitle": "Jalankan riset berulang mengikuti waktu lokal Anda — pola jadwal tetap konsisten saat perubahan DST.",
-    "promptLabel": "Prompt riset",
-    "promptPlaceholder": "Contoh: Pemindaian pra-pembukaan: urutkan volume tidak biasa kemarin dan rangkum berita semalam",
-    "modeLabel": "Pola jadwal",
-    "modeTime": "Pada waktu tertentu",
-    "modeAdvanced": "Lanjutan (cron atau interval)",
-    "timeLabel": "Waktu lokal",
-    "daysLabel": "Hari",
-    "daysWeekdays": "Hari kerja (Senin-Jumat)",
-    "daysEveryDay": "Setiap hari",
-    "scheduleLabel": "Ekspresi jadwal",
-    "advancedHint": "Ekspresi cron 5 kolom yang dievaluasi dalam zona waktu yang dipilih (menit jam hari bulan hari-dalam-minggu; daftar dan rentang diperbolehkan), atau interval langsung dalam milidetik.",
-    "timezoneLabel": "Zona waktu",
-    "create": "Jadwalkan run",
-    "saveChanges": "Simpan perubahan",
-    "cancelEdit": "Batalkan pengeditan",
-    "editingHint": "Anda sedang mengedit proses terjadwal ini. Penyimpanan mempertahankan identitas dan riwayat eksekusinya.",
-    "edit": "Edit",
-    "editAria": "Edit proses terjadwal: {{prompt}}",
-    "editRunningDisabled": "Tunggu proses atau pengirimannya selesai sebelum mengedit.",
-    "deliveryInApp": "Simpan hanya di Vibe (jangan kirim)",
-    "deliveryNoChannels": "Tidak ada saluran pengiriman aktif yang dikonfigurasi. Konfigurasikan satu di Pengaturan → Saluran.",
-    "deliveryChannelsLoadFailed": "Tidak dapat memuat saluran pengiriman yang dikonfigurasi.",
-    "deliveryChannelUnavailable": "{{channel}} (saat ini tidak tersedia)",
-    "deliveryTargetKind_destination": "Tujuan",
-    "deliveryTargetKind_email_address": "Alamat email penerima",
-    "deliveryTargetKind_chat": "Chat",
-    "deliveryTargetKind_channel": "Saluran",
-    "deliveryTargetDisabled": "Pilih saluran pengiriman terlebih dahulu.",
-    "deliverySummary": "{{channel}} → {{target}}",
-    "deliveryUnknownTarget": "Tujuan yang dikonfigurasi",
-    "promptRequired": "Masukkan prompt riset sebelum menjadwalkan.",
-    "invalidTime": "Masukkan waktu yang valid dalam format HH:MM.",
-    "executorHint": "Run hanya dieksekusi jika server dijalankan dengan VIBE_TRADING_ENABLE_SCHEDULER diaktifkan.",
-    "listTitle": "Run terjadwal",
-    "loading": "Memuat run terjadwal…",
-    "retry": "Coba Lagi",
-    "empty": "Belum ada run terjadwal — buat satu di atas.",
-    "cadenceEvery": "Setiap {{interval}}",
-    "cadenceDaily": "Setiap hari pukul {{time}}",
-    "cadenceWeekly": "{{days}} pukul {{time}}",
-    "statusPending": "Menunggu",
-    "statusRunning": "Berjalan",
-    "statusCompleted": "Selesai",
-    "statusFailed": "Gagal",
-    "statusCancelled": "Dibatalkan",
-    "statusExpired": "Kedaluwarsa",
-    "noFurtherRuns": "Tidak ada run berikutnya",
-    "endsAt": "Berakhir {{when}}",
-    "proposalCreateTitle": "Konfirmasi riset terjadwal · Buat",
-    "proposalCancelTitle": "Konfirmasi riset terjadwal · Batalkan",
-    "proposalConfirmed": "Dikonfirmasi",
-    "proposalDiscarded": "Diabaikan",
-    "proposalExpired": "Kedaluwarsa",
-    "proposalCadence": "Pola jadwal",
-    "proposalTimezone": "Zona waktu",
-    "proposalEndAt": "Waktu berakhir",
-    "proposalNoEnd": "Tidak ada",
-    "proposalDelivery": "Pengiriman hasil",
-    "proposalInApp": "Hanya di aplikasi",
-    "proposalDiscard": "Abaikan",
-    "proposalConfirmCreate": "Konfirmasi pembuatan",
-    "proposalConfirmCancel": "Konfirmasi pembatalan",
-    "nextRun": "Run berikutnya: {{when}}",
-    "lastError": "Error terakhir: {{error}}",
-    "delete": "Hapus",
-    "deleteAria": "Hapus run terjadwal: {{prompt}}",
-    "confirmDelete": "Konfirmasi penghapusan",
-    "confirmDeleteAria": "Konfirmasi penghapusan run terjadwal: {{prompt}}",
-    "deliveryChannelLabel": "Kirim ke channel",
-    "deliveryChannelPlaceholder": "telegram, feishu, … (kosongkan agar hasil tetap di aplikasi)",
-    "deliveryTargetLabel": "Target channel",
-    "deliveryTargetPlaceholder": "ID chat / grup / pengguna",
-    "deliveryFormatLabel": "Format laporan email",
-    "deliveryFormatDefault": "Bawaan saluran (teks biasa)",
-    "deliveryFormatHtml": "Email HTML",
-    "deliveryFormatPdf": "Lampiran PDF",
-    "proposalPdfProtection": "Perlindungan PDF dengan kata sandi",
-    "proposalPdfProtectionOn": "Aktif",
-    "proposalPdfProtectionOff": "Nonaktif",
-    "deliveryFormatDefaultHint": "Mempertahankan perilaku pengiriman teks biasa yang ada.",
-    "deliveryFormatHtmlHint": "Menampilkan laporan lengkap sebagai HTML yang sudah disanitasi di isi email.",
-    "deliveryFormatPdfHint": "Melampirkan laporan lengkap sebagai PDF dan hanya menyisakan pemberitahuan singkat di isi email.",
-    "deliveryHint": "Nonaktif secara default. Ringkasan dikirim setelah run selesai, bukan saat dijadwalkan.",
-    "deliveryTargetRequired": "Pilih target untuk channel tersebut, atau kosongkan channel.",
-    "delivery_none": "Akan dikirim ke {{channel}} setelah run berikutnya",
-    "delivery_pending": "Ringkasan menunggu dikirim ke {{channel}}",
-    "delivery_sending": "Mengirim ringkasan ke {{channel}}",
-    "delivery_accepted": "Ringkasan diterima oleh {{channel}} (tanpa tanda terima dari provider)",
-    "delivery_sent": "Ringkasan terkirim ke {{channel}}",
-    "delivery_failed": "Tidak dapat mengirim ringkasan ke {{channel}}",
-    "verdictEmpty": "Belum ada kesimpulan",
-    "verdictUnreadable": "Kesimpulan terbaru tidak dapat dibaca",
-    "verdictNoCalls": "Tidak ada sinyal",
-    "verdictDelta": "{{was}} → {{now}}",
-    "verdictRecorded": "per {{when}}",
-    "deliveryKnownTargetLabel": "Tujuan dikenal",
-    "deliveryKnownTargetPlaceholder": "Pilih tujuan yang dikenal…",
-    "deliverySuggestionKind_private_chat": "Chat pribadi saya",
-    "deliveryTargetPlaceholder_email_address": "name@example.com",
-    "deliveryTargetPlaceholder_chat": "ID obrolan, grup, atau pengguna",
-    "deliveryTargetPlaceholder_channel": "ID kanal",
-    "deliveryTargetPlaceholder_destination": "ID chat / grup / pengguna",
-    "deliveryTargetPlaceholder_slack_destination": "#kanal, @pengguna, atau ID percakapan",
-    "deliveryTargetKind_slack_destination": "Tujuan",
-    "deliveryProtectPdf": "Lindungi PDF dengan kata sandi",
-    "deliveryProtectPdfUnavailable": "Kata sandi PDF belum diatur. Atur di Pengaturan > Kanal > Email untuk mengaktifkan perlindungan."
   },
   "reports": {
     "badge": "Laporan",
@@ -569,556 +447,6 @@
     "modelDiscoveryUnavailable": "Provider tidak mengembalikan daftar model. Anda tetap dapat mengetik ID model yang tepat.",
     "modelPickerHint": "Muat pilihan dari provider atau ketik ID model kustom yang tepat.",
     "clearApiKey": "Hapus API key tersimpan",
-    "channels": {
-      "title": "Channel IM",
-      "description": "Hubungkan adapter chat ke runtime sesi Vibe-Trading yang sama dengan yang digunakan oleh Web UI dan CLI.",
-      "runtime": "Runtime",
-      "running": "Berjalan",
-      "stopped": "Berhenti",
-      "enabled": "Aktif",
-      "disabled": "Nonaktif",
-      "loaded": "Termuat",
-      "notLoaded": "Belum termuat",
-      "unavailable": "Tidak tersedia",
-      "channel": "Channel",
-      "state": "Status",
-      "recovery": "Pemulihan",
-      "noRecovery": "Siap",
-      "refresh": "Segarkan",
-      "start": "Jalankan channel",
-      "stop": "Hentikan channel",
-      "started": "Channel IM telah dijalankan",
-      "stoppedToast": "Channel IM telah dihentikan",
-      "refreshFailed": "Gagal menyegarkan channel IM",
-      "startFailed": "Gagal menjalankan channel IM",
-      "stopFailed": "Gagal menghentikan channel IM",
-      "config": {
-        "toggleConfig": "Konfigurasi {{name}}",
-        "keepCurrent": "Pertahankan nilai saat ini ({{masked}})",
-        "secretNotSet": "Belum diatur",
-        "clearSecret": "Hapus",
-        "required": "Wajib",
-        "listPlaceholder": "Ketik nilai lalu tekan Enter",
-        "removeValue": "Hapus {{value}}",
-        "save": "Simpan konfigurasi",
-        "hotApply": "Penyimpanan langsung berlaku — tidak perlu restart.",
-        "saved": "Konfigurasi channel tersimpan",
-        "appliedInPlace": "Pengaturan disimpan tanpa menyambungkan ulang kanal.",
-        "appliedReset": "Pengaturan disimpan. Koneksi kanal telah dimulai ulang.",
-        "appliedOnStart": "Pengaturan disimpan. Perubahan akan diterapkan saat kanal dimulai.",
-        "appliedReconnect": "Pengaturan disimpan. Kanal ini telah tersambung kembali.",
-        "appliedStored": "Konfigurasi disimpan. Tidak ada adaptor pengiriman yang diimplementasikan, jadi tidak ada yang dikirim atau diterima.",
-        "saveFailed": "Gagal menyimpan konfigurasi channel: {{message}}",
-        "test": "Uji koneksi",
-        "testing": "Menguji…",
-        "testOk": "Koneksi terverifikasi",
-        "testFailed": "Uji koneksi gagal: {{message}}",
-        "testCodeOk": "Provider menerima kredensial ini.",
-        "testCodeInvalidCredentials": "Provider menolak kredensial ini.",
-        "testCodeNetwork": "Provider tidak dapat dijangkau.",
-        "testCodeUnsupported": "Channel ini tidak mendukung uji koneksi.",
-        "testedSavedConfig": "Yang diuji adalah konfigurasi yang tersimpan.",
-        "testedDraftConfig": "Yang diuji adalah nilai yang saat ini ada di formulir (belum disimpan).",
-        "enable": "Aktifkan channel",
-        "enableHint": "Menonaktifkan tetap menyimpan kredensial — Anda dapat mengaktifkannya kembali kapan saja.",
-        "enabledToast": "Channel diaktifkan",
-        "disabledToast": "Channel dinonaktifkan",
-        "enableFailed": "Gagal mengaktifkan channel: {{message}}",
-        "disableFailed": "Gagal menonaktifkan channel: {{message}}",
-        "enableRejected": "Provider menolak kredensial ini, sehingga channel tidak diaktifkan.",
-        "enableRejectedDetail": "Respons provider: {{detail}}",
-        "enableAnyway": "Tetap aktifkan",
-        "enableAnywayHint": "Tetap mengaktifkan akan melewati pemeriksaan kredensial — channel mungkin gagal terhubung.",
-        "notWritable": "Konfigurasi channel disimpan dalam file YAML ({{path}}) yang tidak dapat diedit dari Web UI. Edit file tersebut secara langsung untuk mengubah kredensial.",
-        "notWritableChip": "Hanya baca (YAML)",
-        "sdkMissing": "SDK runtime belum terpasang — {{hint}}",
-        "sdkMissingNoHint": "SDK runtime belum terpasang; channel dapat dikonfigurasi tetapi mungkin tidak dapat dijalankan.",
-        "noFields": "Channel ini tidak memiliki field yang dapat dikonfigurasi.",
-        "loadFailed": "Tidak dapat memuat konfigurasi channel."
-      },
-      "fields": {
-        "dingtalk": {
-          "client_id": {
-            "label": "Client ID (AppKey)",
-            "help": "AppKey aplikasi dari halaman Credentials di konsol developer DingTalk."
-          },
-          "client_secret": {
-            "label": "Client Secret (AppSecret)",
-            "help": "AppSecret aplikasi. Disimpan di sisi server dan tidak pernah dikirim kembali ke browser."
-          },
-          "allow_from": {
-            "label": "Pengirim yang diizinkan",
-            "help": "Allowlist opsional berisi ID pengirim DingTalk yang boleh berbicara dengan agent (\"*\" mengizinkan semua orang). Pengirim yang belum dipasangkan menerima kode pairing melalui pesan langsung."
-          },
-          "allow_remote_media_redirects": {
-            "label": "Izinkan redirect media jarak jauh",
-            "help": "Ikuti redirect dari provider saat mengunduh media pesan. Nonaktif secara default."
-          },
-          "remote_media_redirect_allowed_hosts": {
-            "label": "Host redirect yang diizinkan",
-            "help": "Host yang diizinkan saat redirect media jarak jauh diaktifkan. Daftar kosong memblokir setiap redirect lintas host."
-          },
-          "group_user_isolation": {
-            "label": "Sesi grup per pengguna",
-            "help": "Beri setiap anggota grup chat sesi agent sendiri alih-alih berbagi satu sesi."
-          },
-          "force_ipv4": {
-            "label": "Paksa IPv4",
-            "help": "Paksa panggilan API DingTalk menggunakan IPv4. Berguna jika whitelist IP egress aplikasi berisi alamat IPv4 yang tetap sementara prefix IPv6 terus berganti."
-          }
-        },
-        "qq": {
-          "app_id": {
-            "label": "AppID",
-            "help": "AppID bot dari pengaturan aplikasi di QQ Open Platform (q.qq.com)."
-          },
-          "secret": {
-            "label": "AppSecret",
-            "help": "AppSecret bot. Disimpan di sisi server dan tidak pernah dikirim kembali ke browser."
-          },
-          "allow_from": {
-            "label": "Pengirim yang diizinkan",
-            "help": "Allowlist opsional berisi openid pengirim QQ yang boleh berbicara dengan agent (\"*\" mengizinkan semua orang). Pengirim yang belum dipasangkan menerima kode pairing melalui pesan langsung."
-          },
-          "msg_format": {
-            "label": "Format pesan",
-            "help": "Format balasan: plain atau markdown."
-          },
-          "ack_message": {
-            "label": "Pesan konfirmasi",
-            "help": "Pesan konfirmasi yang langsung dikirim saat pesan masuk. Kosongkan untuk menonaktifkan."
-          },
-          "media_dir": {
-            "label": "Direktori media",
-            "help": "Lokasi penyimpanan lampiran masuk. Kosong berarti ~/.vibe-trading/media/qq."
-          },
-          "download_chunk_size": {
-            "label": "Ukuran chunk unduhan",
-            "help": "Byte per chunk saat mengunduh lampiran (default 262144)."
-          },
-          "download_max_bytes": {
-            "label": "Ukuran unduhan maksimum (byte)",
-            "help": "Batas pengaman untuk satu unduhan lampiran (default 209715200 = 200 MB)."
-          }
-        },
-        "email": {
-          "consent_granted": {
-            "label": "Persetujuan diberikan",
-            "help": "Sakelar izin utama. Kanal hanya membaca dan mengirim email setelah Anda memberikan persetujuan secara eksplisit."
-          },
-          "imap_host": {
-            "label": "Host IMAP",
-            "help": "Host server email masuk, misalnya imap.gmail.com. Email masuk diambil dari server ini melalui IMAP."
-          },
-          "imap_port": {
-            "label": "Port IMAP",
-            "help": "Port masuk (default 993 dengan SSL)."
-          },
-          "imap_username": {
-            "label": "Nama pengguna IMAP",
-            "help": "Akun kotak surat untuk masuk melalui IMAP, biasanya alamat email lengkap."
-          },
-          "imap_password": {
-            "label": "Kata sandi IMAP",
-            "help": "Kata sandi kotak surat atau kata sandi aplikasi untuk IMAP. Disimpan di sisi server dan tidak pernah dikirim kembali ke browser."
-          },
-          "imap_mailbox": {
-            "label": "Kotak surat IMAP",
-            "help": "Folder yang dipantau untuk email baru (default INBOX)."
-          },
-          "imap_use_ssl": {
-            "label": "SSL IMAP",
-            "help": "Hubungkan ke IMAP melalui SSL (aktif secara default; diperlukan untuk port 993)."
-          },
-          "imap_use_tls": {
-            "label": "STARTTLS IMAP",
-            "help": "Saat SSL IMAP nonaktif, enkripsi koneksi dengan STARTTLS sebelum login (aktif secara default; lazim untuk port 143). Matikan hanya untuk server tanpa TLS di jaringan tepercaya — kata sandi akan dikirim sebagai teks biasa."
-          },
-          "smtp_host": {
-            "label": "Host SMTP",
-            "help": "Host server email keluar, misalnya smtp.gmail.com. Balasan dikirim melalui server ini."
-          },
-          "smtp_port": {
-            "label": "Port SMTP",
-            "help": "Port keluar (default 587 dengan STARTTLS; 465 untuk SSL implisit)."
-          },
-          "smtp_username": {
-            "label": "Nama pengguna SMTP",
-            "help": "Akun untuk autentikasi ke server SMTP, biasanya alamat email lengkap."
-          },
-          "smtp_password": {
-            "label": "Kata sandi SMTP",
-            "help": "Kata sandi atau kata sandi aplikasi untuk SMTP. Disimpan di sisi server dan tidak pernah dikirim kembali ke browser."
-          },
-          "smtp_use_tls": {
-            "label": "STARTTLS SMTP",
-            "help": "Enkripsi koneksi SMTP dengan STARTTLS (aktif secara default; lazim untuk port 587). Dalam praktik tidak dipakai bersama SSL SMTP."
-          },
-          "smtp_use_ssl": {
-            "label": "SSL SMTP",
-            "help": "Hubungkan ke SMTP melalui TLS implisit, misalnya port 465 (nonaktif secara default). Dalam praktik tidak dipakai bersama STARTTLS."
-          },
-          "verify_tls": {
-            "label": "Verifikasi sertifikat TLS",
-            "help": "Verifikasi sertifikat TLS dan nama host server email (disarankan). Nonaktifkan hanya untuk server dengan sertifikat self-signed atau CA internal."
-          },
-          "from_address": {
-            "label": "Alamat pengirim",
-            "help": "Alamat asal balasan dikirim. Jika kosong, memakai nama pengguna SMTP."
-          },
-          "auto_reply_enabled": {
-            "label": "Balasan otomatis",
-            "help": "Membalas email masuk secara otomatis. Pengiriman yang dimulai agen tidak terpengaruh."
-          },
-          "poll_interval_seconds": {
-            "label": "Interval pemantauan (dtk)",
-            "help": "Seberapa sering kotak IMAP diperiksa untuk email baru (default 30, minimum 5)."
-          },
-          "mark_seen": {
-            "label": "Tandai sudah dibaca",
-            "help": "Tandai email yang sudah diproses sebagai sudah dibaca di kotak surat."
-          },
-          "post_action": {
-            "label": "Tindakan setelah proses",
-            "help": "Perlakuan email yang sudah diproses: delete (hapus), move (pindahkan ke folder lain), atau kosongkan untuk menyimpannya."
-          },
-          "post_action_move_mailbox": {
-            "label": "Pindahkan ke folder",
-            "help": "Folder tujuan saat tindakan setelah proses adalah move."
-          },
-          "post_action_expunge": {
-            "label": "Hapus permanen setelah delete",
-            "help": "Hapus permanen email yang sudah dihapus (expunge), bukan sekadar menandainya."
-          },
-          "post_action_ignore_skipped": {
-            "label": "Lewati email sendiri dan tersaring",
-            "help": "Email yang dilewati (milik Anda sendiri dan pengirim yang tersaring daftar) tidak dikenai tindakan setelah proses (aktif secara default)."
-          },
-          "max_body_chars": {
-            "label": "Maks. karakter isi",
-            "help": "Potong isi setiap email pada jumlah karakter ini (default 12000)."
-          },
-          "subject_prefix": {
-            "label": "Prefiks subjek balasan",
-            "help": "Prefiks yang ditambahkan ke subjek balasan (default \"Re: \")."
-          },
-          "allow_from": {
-            "label": "Pengirim yang diizinkan",
-            "help": "Daftar alamat email yang boleh berbicara dengan agen (opsional, \"*\" mengizinkan semua). Pengirim yang belum dipasangkan menerima kode pemasangan melalui balasan."
-          },
-          "verify_dkim": {
-            "label": "Verifikasi DKIM",
-            "help": "Wajibkan header Authentication-Results dengan dkim=pass. Menonaktifkan DKIM dan SPF sekaligus akan menerima header From palsu."
-          },
-          "verify_spf": {
-            "label": "Verifikasi SPF",
-            "help": "Wajibkan header Authentication-Results dengan spf=pass. Menonaktifkan DKIM dan SPF sekaligus akan menerima header From palsu."
-          },
-          "allowed_attachment_types": {
-            "label": "Jenis lampiran yang diizinkan",
-            "help": "Daftar MIME untuk lampiran masuk, misalnya application/pdf atau image/*. Kosongkan untuk menonaktifkan lampiran."
-          },
-          "max_attachment_size": {
-            "label": "Ukuran maks. lampiran (byte)",
-            "help": "Ukuran byte terbesar untuk satu lampiran (default 2000000 = 2 MB)."
-          },
-          "max_attachments_per_email": {
-            "label": "Maks. lampiran per email",
-            "help": "Berapa banyak lampiran yang diterima dari satu email (default 5)."
-          },
-          "trusted_authserv_id": {
-            "label": "Server autentikasi tepercaya",
-            "help": "authserv-id server penerima, misalnya mx.google.com. Penyedia email harus menghapus header Authentication-Results masuk palsu yang memakai ID ini. Wajib saat verifikasi SPF atau DKIM aktif; kosong menolak email masuk."
-          },
-          "pdf_password": {
-            "label": "Kata sandi laporan PDF",
-            "help": "Kata sandi opsional untuk laporan PDF terjadwal yang secara khusus meminta perlindungan. Disimpan di server dan tidak dimasukkan ke tugas terjadwal atau dikirim kembali ke browser."
-          }
-        },
-        "websocket": {
-          "host": {
-            "label": "Host bind",
-            "help": "Alamat lokal tempat server WebSocket terikat (default 127.0.0.1, hanya lokal). Host wildcard seperti 0.0.0.0 atau :: mengekspos server di semua antarmuka dan ditolak kecuali token atau rahasia penerbitan token diatur."
-          },
-          "port": {
-            "label": "Port bind",
-            "help": "Port lokal yang didengarkan server WebSocket (default 8765). Diabaikan bila path socket Unix diatur."
-          },
-          "unix_socket_path": {
-            "label": "Path socket Unix",
-            "help": "Path absolut opsional. Bila diatur, server mendengarkan socket Unix ini alih-alih host dan port."
-          },
-          "path": {
-            "label": "Path upgrade",
-            "help": "Path upgrade WebSocket yang dihubungi klien (default /). Harus diawali \"/\"."
-          },
-          "token": {
-            "label": "Token statis",
-            "help": "Rahasia bersama yang diperiksa melalui parameter token saat handshake. Disimpan di sisi server dan tidak pernah dikirim kembali ke browser."
-          },
-          "token_issue_path": {
-            "label": "Path penerbitan token",
-            "help": "Rute HTTP GET yang menerbitkan token sekali pakai berumur pendek dalam JSON. Harus berbeda dari path upgrade."
-          },
-          "token_issue_secret": {
-            "label": "Rahasia penerbitan token",
-            "help": "Rahasia Bearer yang diminta rute penerbitan (Authorization: Bearer atau X-Vibe-Trading-Auth). Disimpan di sisi server dan tidak pernah dikirim kembali ke browser."
-          },
-          "token_ttl_s": {
-            "label": "TTL token terbitan (dtk)",
-            "help": "Masa berlaku token yang diterbitkan rute penerbitan, dalam detik (30-86400, default 300)."
-          },
-          "websocket_requires_token": {
-            "label": "Wajibkan token",
-            "help": "Tolak handshake tanpa token statis atau token terbitan yang valid (aktif secara default)."
-          },
-          "allow_from": {
-            "label": "Klien yang diizinkan",
-            "help": "Daftar ID klien yang boleh terhubung (opsional, \"*\" mengizinkan semua, default)."
-          },
-          "streaming": {
-            "label": "Streaming keluaran",
-            "help": "Kirim delta keluaran model ke klien yang terhubung saat dihasilkan."
-          },
-          "max_message_bytes": {
-            "label": "Maks. byte pesan",
-            "help": "Frame masuk terbesar yang diterima, dalam byte (default 37748736; 1024-41943040)."
-          },
-          "ping_interval_s": {
-            "label": "Interval ping (dtk)",
-            "help": "Detik antar ping keepalive (5-300, default 20)."
-          },
-          "ping_timeout_s": {
-            "label": "Timeout ping (dtk)",
-            "help": "Detik menunggu balasan ping sebelum koneksi diputus (5-300, default 20)."
-          },
-          "ssl_certfile": {
-            "label": "Path sertifikat TLS",
-            "help": "Path sertifikat PEM di server untuk WSS. Atur sertifikat dan kunci bersamaan, atau kosongkan keduanya; ini path berkas di server, bukan materi yang diunggah."
-          },
-          "ssl_keyfile": {
-            "label": "Path kunci TLS",
-            "help": "Path kunci privat PEM di server untuk WSS. Atur sertifikat dan kunci bersamaan, atau kosongkan keduanya; ini path berkas di server, bukan materi yang diunggah."
-          }
-        },
-        "feishu": {
-          "app_id": {
-            "label": "App ID",
-            "help": "App ID aplikasi dari konsol pengembang Feishu / Lark (diawali cli_)."
-          },
-          "app_secret": {
-            "label": "App Secret",
-            "help": "App Secret aplikasi. Disimpan di sisi server dan tidak pernah dikirim kembali ke peramban."
-          },
-          "encrypt_key": {
-            "label": "Encrypt Key",
-            "help": "Encrypt Key dari pengaturan langganan event; opsional untuk mode long connection."
-          },
-          "verification_token": {
-            "label": "Verification Token",
-            "help": "Verification Token dari pengaturan langganan event; opsional untuk mode long connection."
-          },
-          "allow_from": {
-            "label": "Pengirim yang diizinkan",
-            "help": "Daftar putih opsional ID pengirim Feishu yang boleh berbicara dengan agen; kosong berarti semua yang terlihat oleh bot."
-          },
-          "react_emoji": {
-            "label": "Emoji saat bekerja",
-            "help": "Emoji yang direaksikan ke pesan masuk sementara agen bekerja (bawaan THUMBSUP)."
-          },
-          "done_emoji": {
-            "label": "Emoji saat selesai",
-            "help": "Emoji yang direaksikan saat tugas selesai; kosongkan jika tidak ada."
-          },
-          "tool_hint_prefix": {
-            "label": "Prefiks petunjuk tool",
-            "help": "Prefiks yang tampil di depan petunjuk tool inline pada balasan."
-          },
-          "group_policy": {
-            "label": "Kebijakan grup",
-            "help": "\"mention\" hanya membalas saat bot disebut (@mention) di grup, \"open\" membalas semua pesan grup."
-          },
-          "reply_to_message": {
-            "label": "Kutip pesan asli",
-            "help": "Balas dengan mengutip pesan asli."
-          },
-          "streaming": {
-            "label": "Balasan streaming",
-            "help": "Mengalirkan balasan dengan penyuntingan kartu langsung melalui CardKit."
-          },
-          "domain": {
-            "label": "Domain",
-            "help": "\"feishu\" untuk Feishu China (open.feishu.cn) atau \"lark\" untuk Lark internasional (open.larksuite.com)."
-          },
-          "topic_isolation": {
-            "label": "Sesi per topik",
-            "help": "Beri setiap topik grup sesi agennya sendiri, bukan satu sesi untuk seluruh grup."
-          }
-        },
-        "slack": {
-          "bot_token": {
-            "label": "Token bot (xoxb-)",
-            "help": "Token OAuth pengguna bot Slack (diawali dengan xoxb-). Disimpan di sisi server dan tidak pernah dikirim kembali ke peramban."
-          },
-          "app_token": {
-            "label": "Token aplikasi (xapp-)",
-            "help": "Token tingkat aplikasi Slack (diawali dengan xapp-) dengan cakupan connections:write, diperlukan untuk Socket Mode. Disimpan di sisi server dan tidak pernah dikirim kembali ke peramban."
-          },
-          "user_token_read_only": {
-            "label": "Token pengguna hanya-baca",
-            "help": "Tanda perilaku, bukan kredensial: menjaga akses token pengguna tetap hanya-baca."
-          },
-          "reply_in_thread": {
-            "label": "Balas di utas",
-            "help": "Membalas di utas (thread) di bawah pesan asli alih-alih mengirim langsung ke kanal."
-          },
-          "react_emoji": {
-            "label": "Emoji saat bekerja",
-            "help": "Emoji yang direaksikan pada pesan masuk saat agen bekerja (default eyes)."
-          },
-          "done_emoji": {
-            "label": "Emoji selesai",
-            "help": "Emoji yang direaksikan saat tugas selesai (default white_check_mark). Biarkan kosong untuk tidak memakai apa pun."
-          },
-          "include_thread_context": {
-            "label": "Sertakan konteks utas",
-            "help": "Menyertakan balasan sebelumnya dari utas sebagai konteks saat bot pertama kali ditarik ke dalamnya."
-          },
-          "thread_context_limit": {
-            "label": "Batas konteks utas",
-            "help": "Jumlah maksimum pesan utas yang disertakan sebagai konteks (default 20)."
-          },
-          "allow_from": {
-            "label": "Pengirim yang diizinkan",
-            "help": "Daftar putih ID pengguna Slack yang boleh berbicara dengan agen. Akses DM dan kanal juga dikendalikan oleh kebijakan DM dan kebijakan grup."
-          },
-          "group_policy": {
-            "label": "Kebijakan grup",
-            "help": "\"mention\" hanya membalas saat bot disebut (@mention) di kanal, \"open\" membalas semua pesan kanal, \"allowlist\" hanya membalas di kanal yang tercantum di bawah."
-          },
-          "group_allow_from": {
-            "label": "Kanal yang diizinkan",
-            "help": "ID kanal tempat bot merespons saat kebijakan grup adalah \"allowlist\"."
-          },
-          "group_require_mention": {
-            "label": "Wajib sebut di kanal yang diizinkan",
-            "help": "Dengan kebijakan \"allowlist\", juga mewajibkan @mention sebelum membalas di kanal yang disetujui. Tidak berpengaruh pada \"mention\" atau \"open\"."
-          }
-        },
-        "discord": {
-          "token": {
-            "label": "Token bot",
-            "help": "Token bot dari Discord Developer Portal — bukan token pengguna atau OAuth. Disimpan di sisi server dan tidak pernah dikirim kembali ke peramban."
-          },
-          "allow_from": {
-            "label": "Pengirim yang diizinkan",
-            "help": "Daftar putih opsional ID pengguna Discord yang boleh berbicara dengan agen. Biarkan kosong untuk mengizinkan semua orang."
-          },
-          "allow_channels": {
-            "label": "Kanal yang diizinkan",
-            "help": "Daftar putih opsional ID kanal Discord tempat bot merespons. Biarkan kosong untuk mengizinkan semua kanal."
-          },
-          "intents": {
-            "label": "Gateway intent",
-            "help": "Bitfield gateway intent berupa bilangan bulat (default 37377 = GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT). MESSAGE CONTENT adalah intent istimewa yang harus diaktifkan di Developer Portal, jika tidak bot gagal terhubung."
-          },
-          "group_policy": {
-            "label": "Kebijakan grup",
-            "help": "\"mention\" hanya membalas saat bot disebut (@mention) di kanal server, \"open\" membalas semua pesan kanal (tetap tunduk pada daftar putih)."
-          },
-          "read_receipt_emoji": {
-            "label": "Emoji tanda dibaca",
-            "help": "Emoji yang direaksikan pada pesan masuk sebagai tanda terima (default 👀); dihapus setelah balasan tiba."
-          },
-          "working_emoji": {
-            "label": "Emoji saat bekerja",
-            "help": "Emoji yang direaksikan saat agen masih bekerja (default 🔧), ditambahkan setelah penundaan emoji saat bekerja."
-          },
-          "working_emoji_delay": {
-            "label": "Penundaan emoji saat bekerja (dtk)",
-            "help": "Detik sebelum emoji saat bekerja ditambahkan, sehingga balasan cepat tidak pernah menampilkannya (default 2.0)."
-          },
-          "streaming": {
-            "label": "Balasan streaming",
-            "help": "Mengalirkan balasan dengan menyunting satu pesan Discord secara bertahap, alih-alih mengirim satu pesan final."
-          },
-          "proxy": {
-            "label": "URL proksi",
-            "help": "Proksi HTTP opsional yang dilalui koneksi gateway dan panggilan API, misalnya http://host:port."
-          },
-          "proxy_username": {
-            "label": "Nama pengguna proksi",
-            "help": "Nama pengguna proksi; isi berpasangan dengan kata sandi proksi atau tidak sama sekali — pasangan yang setengah diisi diabaikan dengan peringatan. Disimpan di sisi server dan tidak pernah dikirim kembali ke peramban."
-          },
-          "proxy_password": {
-            "label": "Kata sandi proksi",
-            "help": "Kata sandi proksi; isi berpasangan dengan nama pengguna proksi atau tidak sama sekali — pasangan yang setengah diisi diabaikan dengan peringatan. Disimpan di sisi server dan tidak pernah dikirim kembali ke peramban."
-          }
-        }
-      },
-      "guides": {
-        "dingtalk": {
-          "title": "Panduan setup DingTalk",
-          "intro": "Bot DingTalk menggunakan Stream Mode, sehingga tidak memerlukan URL callback publik.",
-          "step1": "Buat aplikasi di konsol developer DingTalk (open-dev.dingtalk.com).",
-          "step2": "Tambahkan kemampuan bot ke aplikasi dan aktifkan Stream Mode untuknya.",
-          "step3": "Salin AppKey aplikasi ke Client ID dan AppSecret-nya ke Client Secret.",
-          "step4": "Publikasikan aplikasi agar tersedia untuk organisasi Anda.",
-          "step5": "Kembali ke sini lalu aktifkan kanal.",
-          "docsLabel": "Buka konsol developer DingTalk"
-        },
-        "qq": {
-          "title": "Panduan setup QQ",
-          "intro": "Bot QQ terhubung melalui WebSocket menggunakan SDK resmi botpy, sehingga tidak memerlukan URL callback publik.",
-          "step1": "Daftar di QQ Open Platform (q.qq.com) dan buat bot.",
-          "step2": "Salin AppID dan AppSecret dari halaman pengaturan pengembangan bot.",
-          "step3": "Tempelkan keduanya ke field AppID dan AppSecret di atas.",
-          "step4": "Tambahkan bot ke grup QQ atau chat dengannya secara pribadi, sesuai aturan sandbox/publikasi platform.",
-          "step5": "Kembali ke sini lalu aktifkan kanal.",
-          "docsLabel": "Buka QQ Open Platform"
-        },
-        "email": {
-          "title": "Panduan penyiapan email",
-          "intro": "Kanal email mengambil email masuk melalui IMAP dan membalas melalui SMTP, jadi tidak perlu URL callback publik.",
-          "step1": "Dapatkan host dan port IMAP serta SMTP dari penyedia email Anda (biasanya imap.<penyedia> port 993 dan smtp.<penyedia> port 587).",
-          "step2": "Aktifkan IMAP dan SMTP di pengaturan kotak surat, lalu buat kata sandi aplikasi jika penyedia mensyaratkannya (Gmail, QQ Mail, dan lain-lain dengan verifikasi dua langkah).",
-          "step3": "Isi kredensial IMAP dan SMTP di atas, atur alamat pengirim, dan tambahkan alamat Anda ke «Pengirim yang diizinkan».",
-          "step4": "Periksa login IMAP, folder kotak surat, dan login SMTP di atas sebelum menyimpan.",
-          "step5": "Centang «Persetujuan diberikan» lalu aktifkan kanal; balasan otomatis akan sampai ke pengirim yang lolos pemeriksaan DKIM/SPF.",
-          "docsLabel": "Buka dokumentasi Vibe-Trading"
-        },
-        "websocket": {
-          "title": "Panduan penyiapan WebSocket",
-          "intro": "Kanal WebSocket menjalankan server lokalnya sendiri yang dihubungi klien melalui URL WebSocket, jadi tidak perlu URL callback publik.",
-          "step1": "Pilih alamat bind: biarkan 127.0.0.1 untuk penggunaan lokal saja, atau atur 0.0.0.0 / :: untuk mengekspos server — host wildcard mewajibkan token atau rahasia penerbitan token.",
-          "step2": "Atur token statis, atau path penerbitan token beserta rahasia Bearer-nya agar klien bisa meminta token berumur pendek.",
-          "step3": "Hubungkan klien dengan ws://host:port/path?client_id=...&token=...",
-          "step4": "Menyimpan saat kanal berjalan akan menukar server secara panas: klien yang terhubung (termasuk obrolan Web UI ini) sempat terputus lalu tersambung kembali.",
-          "step5": "Periksa materi sertifikat/kunci SSL dan ketersediaan alamat di atas sebelum menyimpan.",
-          "docsLabel": "Buka dokumentasi Vibe-Trading"
-        },
-        "feishu": {
-          "title": "Penyiapan bot Feishu / Lark",
-          "intro": "Bot Feishu memakai long connection WebSocket, jadi tidak perlu IP publik maupun webhook.",
-          "step1": "Buat Custom App di Feishu Open Platform (open.feishu.cn), atau buat lewat pindaian QR dari terminal dengan vibe-trading channels login feishu — App ID dan App Secret tersimpan otomatis.",
-          "step2": "Tambahkan kemampuan Bot ke aplikasi.",
-          "step3": "Di Langganan Event, berlangganan «Menerima pesan im.message.receive_v1» dan pilih mode Long Connection.",
-          "step4": "Salin App ID dan App Secret dari halaman Kredensial & Info Dasar, lalu tempel di kolom di atas.",
-          "step5": "Buat versi dan publikasikan aplikasi (perlu persetujuan admin jika tenant Anda mensyaratkannya), lalu simpan pengaturan aktif di sini — tidak ada adaptor pengiriman yang diimplementasikan dalam build ini, jadi mengaktifkan hanya menyimpan konfigurasi. Untuk tenant Lark internasional, set domain ke lark.",
-          "docsLabel": "Buka Feishu Open Platform"
-        },
-        "discord": {
-          "title": "Panduan setup Discord",
-          "intro": "Bot Discord terhubung ke gateway dengan token bot, jadi tidak perlu IP publik maupun webhook.",
-          "step1": "Buat aplikasi di Discord Developer Portal (discord.com/developers).",
-          "step2": "Buka halaman Bot, atur ulang token, lalu salin.",
-          "step3": "Di Privileged Gateway Intents, aktifkan MESSAGE CONTENT INTENT — intent default membutuhkannya.",
-          "step4": "Buat URL undangan OAuth2 dengan cakupan bot (dan applications.commands), lalu tambahkan bot ke server Anda.",
-          "step5": "Tempel token di sini lalu aktifkan kanal.",
-          "docsLabel": "Buka dokumentasi pengembang Discord"
-        }
-      }
-    },
     "generation": "Generasi",
     "dataSourceSettings": "Pengaturan Sumber Data",
     "dataSourceSettingsDesc": "Konfigurasikan kredensial data pasar opsional yang digunakan oleh backtest dan Agent riset.",
@@ -1207,65 +535,33 @@
     "reasoning": "Sedang melakukan reasoning…",
     "running": "berjalan",
     "newMessages": "Pesan baru",
-    "newResearchGoal": "Tujuan Riset Baru",
-    "goal": "Tujuan",
-    "criteria": "Kriteria",
-    "evidence": "Bukti",
-    "recentEvidence": "Bukti Terbaru",
     "continue": "Lanjutkan",
     "edit": "Edit",
     "cancel": "Batal",
     "save": "Simpan",
-    "cancelGoal": "Batalkan tujuan",
-    "describeGoal": "Jelaskan tujuan riset yang ingin dikaitkan dengan sesi ini",
     "placeholder": "mis. Uji strategi moving average sederhana pada RELIANCE selama 2024",
     "send": "Kirim pesan",
     "messageInputLabel": "Pesan untuk Agent",
     "inputHint": "Enter untuk mengirim · Shift+Enter untuk baris baru",
-    "editGoalObjectiveLabel": "Edit objektif tujuan riset",
     "exportChat": "Ekspor chat",
     "stopGeneration": "Hentikan respons",
-    "runSwarmTeam": "Jalankan swarm team",
-    "uploadFile": "Unggah file",
     "checkConnector": "Periksa connector",
     "analyzePortfolio": "Analisis portofolio connector",
     "executionTimedOut": "Eksekusi mengalami timeout dan dihentikan otomatis",
-    "researchGoalAttached": "Tujuan riset ditambahkan",
-    "failedToStartGoal": "Gagal memulai tujuan.",
-    "researchGoalCancelled": "Tujuan riset dibatalkan",
-    "failedToCancelGoal": "Gagal membatalkan tujuan.",
-    "researchGoalUpdated": "Tujuan riset diperbarui",
-    "failedToUpdateGoal": "Gagal memperbarui tujuan.",
-    "failedToLoadGoal": "Gagal memuat tujuan.",
     "cancelRequestSent": "Menghentikan…",
     "cancelFailed": "Tidak dapat menghentikannya — coba lagi.",
     "connectorHalted": "Runtime connector dihentikan",
     "failedToHaltConnector": "Gagal menghentikan runtime connector.",
     "cancelledFromUI": "Dibatalkan dari Web UI.",
-    "executablesNotAllowed": "File executable dan arsip tidak diizinkan",
-    "fileSizeExceeds": "Ukuran file melebihi batas 50 MB",
-    "uploaded": "Terunggah: {{filename}}",
-    "attachmentLimit": "Anda dapat melampirkan hingga {{count}} file",
-    "dropFiles": "Letakkan file di sini",
-    "removeAttachment": "Hapus {{filename}}",
-    "uploadFailed": "Gagal mengunggah: {{error}}",
     "messageTooLong": "Pesan melebihi {{limit}} karakter, termasuk informasi lampiran dan instruksi tim. Persingkat sebelum mengirim.",
     "failedToSend": "Gagal mengirim pesan, silakan coba lagi.",
     "failedToContinue": "Gagal melanjutkan tujuan, silakan coba lagi.",
     "runtimeBadge": "RUNTIME",
-    "activeResearchGoal": "Tujuan riset aktif",
-    "evidenceCollectedTitle": "Bukti yang dikumpulkan untuk tujuan riset ini",
-    "evidenceCount": "{{count}} bukti",
-    "uploading": "Mengunggah...",
     "haltConnectorTitle": "Hentikan aktivitas runtime connector secara langsung",
     "haltConnector": "Hentikan runtime connector",
-    "moreOptions": "Opsi lainnya",
-    "researchGoal": "Tujuan Riset",
-    "agentSwarm": "Agent Swarm",
     "attachmentChip": "Lampiran",
     "swarmModeChip": "Mode tim",
     "goalModeChip": "Tujuan riset",
-    "continueGoalMessage": "Lanjutkan tujuan riset: {{goal}}",
     "loadEarlier": "Muat pesan sebelumnya",
     "authRequired": "Akses API remote memerlukan API key. Tambahkan di Pengaturan, atau jalankan backend di localhost untuk penggunaan lokal saja.",
     "followUpPlaceholder": "Tanyakan tentang run ini — mis. mengapa drawdown begitu dalam?",
@@ -1305,7 +601,6 @@
     "showLessPrompt": "Tampilkan lebih sedikit",
     "chart": "Bagan (Chart)",
     "trades": "Trade",
-    "factor": "Riset Faktor",
     "studio": "Studio Portofolio",
     "riskXray": "X-Ray Risiko",
     "riskDrawdownTitle": "Periode drawdown",
@@ -1339,7 +634,6 @@
     "exits": "Exit",
     "validation": "Validasi",
     "runCard": "Kartu Run",
-    "code": "Kode",
     "downloadTradesCsv": "Unduh CSV Trade",
     "downloadMetricsCsv": "Unduh CSV Metrik",
     "noChartData": "Tidak ada data chart yang tersedia",
@@ -1405,7 +699,6 @@
     "structuredMetrics": "Metrik terstruktur",
     "noValidationPayload": "Tidak ada payload validasi yang tercatat.",
     "noArtifactChecksums": "Tidak ada checksum artefak yang tercatat.",
-    "noCodeFiles": "Tidak ada file kode.",
     "fullReport": "Laporan Lengkap →",
     "unknown": "tidak diketahui",
     "noneRecorded": "Tidak ada yang tercatat",
@@ -1420,9 +713,6 @@
     "sideAll": "Semua",
     "sideBuy": "Beli",
     "sideSell": "Jual",
-    "copyCode": "Salin",
-    "codeCopied": "Kode disalin",
-    "codeLines": "{{count}} baris",
     "tearsheet": "Tearsheet",
     "monthlyReturns": "Return Bulanan",
     "annualReturns": "Return Tahunan",
@@ -1493,7 +783,6 @@
         "other": "Lainnya"
       }
     },
-    "attribution": "Atribusi",
     "attrBenchmark": "Benchmark",
     "attrPortfolio": "Portofolio",
     "attrActive": "Aktif",
@@ -2004,25 +1293,6 @@
     "stopRunnerTitle": "Hentikan Runner persisten",
     "expiresAt": "Kedaluwarsa {{time}}"
   },
-  "swarmStatus": {
-    "agents": "{{done}}/{{total}} Agent",
-    "layer": "Putaran {{current}} dari {{total}}",
-    "agent": "Agent",
-    "status": "Status",
-    "tool": "Tool",
-    "time": "Waktu",
-    "iters": "Iterasi",
-    "output": "Output",
-    "waitingForEvents": "Menunggu event dari Agent...",
-    "teamStarting": "Tim sedang dimulai — update pertama akan muncul dalam beberapa detik…",
-    "detailsUnavailable": "detail tidak tersedia",
-    "tokens": "↑{{input}} ↓{{output}} token",
-    "estimated": "estimasi",
-    "tokenSourceUnlabeled": "sumber tanpa label",
-    "partialResults": "Hasil sebagian",
-    "report": "Laporan",
-    "continueWork": "Lanjutkan pekerjaan yang belum selesai"
-  },
   "mandate": {
     "runtimeMandate": "Mandat runtime connector",
     "reauthMandate": "Otorisasi ulang mandat connector",
@@ -2071,13 +1341,6 @@
     "apiFailedHint": "Permintaan API gagal. Coba lagi beberapa saat lagi.",
     "executionFailedHint": "Eksekusi gagal. Coba lagi.",
     "retry": "Coba lagi"
-  },
-  "pineViewer": {
-    "pineScript": "Pine Script v6",
-    "copied": "Disalin",
-    "copy": "Salin",
-    "docs": "Dokumentasi",
-    "footer": "TradingView Pine Editor → New blank indicator → Paste code → Add to Chart"
   },
   "runComplete": {
     "fullReport": "Laporan Lengkap →",
@@ -2289,28 +1552,6 @@
     "colQty": "Qty",
     "colPnl": "PnL",
     "colReason": "Alasan"
-  },
-  "factor": {
-    "title": "Riset Faktor",
-    "selectFactor": "Pilih faktor",
-    "icSeries": "IC Harian",
-    "icMa": "MA 20 Periode",
-    "icStats": "Statistik IC",
-    "icMean": "Rata-rata IC",
-    "icStd": "Std. Dev. IC",
-    "ir": "IR",
-    "icPositiveRatio": "Rasio IC > 0",
-    "icCount": "Observasi IC",
-    "longShortSpread": "Spread Long-Short",
-    "nGroups": "Kelompok Kuantil",
-    "quantileEquity": "Ekuitas Kelompok Kuantil",
-    "quantileEquityNote": "Group_1 berisi nilai faktor terendah dan Group_N nilai tertinggi; selisih antara kuantil teratas dan terbawah mengukur kemampuan seleksi.",
-    "correlation": "Korelasi IC",
-    "correlationNote": "Korelasi berpasangan dari time series IC harian antar faktor; faktor yang sangat berkorelasi membawa informasi yang saling tumpang tindih.",
-    "insufficientOverlap": "Korelasi IC tidak tersedia karena series IC faktor tidak memiliki cukup overlap pada tanggal yang sama.",
-    "loading": "Memuat hasil faktor…",
-    "error": "Gagal memuat hasil faktor",
-    "noFactorData": "Tidak ada hasil analisis faktor yang tersedia untuk run ini."
   },
   "portfolio": {
     "page": {
@@ -2569,76 +1810,6 @@
     "fundamentalsRequirement": "Faktor fundamental memerlukan laporan SEC yang aman secara PIT dan semesta saham AS (S&P 500).",
     "noEvaluableFactors": "Tidak ada faktor yang dapat dievaluasi. Perpanjang riwayat dan periksa bidang data yang diperlukan serta semesta saham."
   },
-  "customProviders": {
-    "loadFailed": "Gagal memuat penyedia khusus",
-    "testPassed": "Pengujian penyedia berhasil",
-    "testFailed": "Pengujian penyedia gagal",
-    "saved": "Penyedia disimpan di penyimpanan kredensial lokal",
-    "saveFailed": "Gagal menyimpan penyedia",
-    "activationFailed": "Gagal mengaktifkan penyedia",
-    "title": "Penyedia khusus yang kompatibel dengan OpenAI",
-    "description": "Tambahkan penyedia dengan API penyelesaian chat yang kompatibel. Pengujian mengirim permintaan singkat ke model; setelah berhasil, kunci disimpan di penyimpanan kredensial sistem operasi.",
-    "keyPrivate": "Kunci tidak pernah ditampilkan",
-    "active": "Aktif",
-    "keyStored": "Kunci tersimpan",
-    "activate": "Aktifkan",
-    "empty": "Belum ada penyedia khusus. Tambahkan di bawah dan uji sebelum menyimpan.",
-    "add": "Tambah penyedia",
-    "id": "ID penyedia",
-    "idHint": "Huruf kecil, angka, titik, tanda hubung, atau garis bawah.",
-    "label": "Nama tampilan",
-    "labelPlaceholder": "Penyedia saya",
-    "baseUrl": "URL dasar API",
-    "urlHint": "Gunakan alamat akar API. Jangan sertakan kunci API dalam URL.",
-    "model": "Model",
-    "key": "Kunci API",
-    "keyPlaceholder": "Masukkan kunci untuk pengujian ini",
-    "testing": "Menguji…",
-    "test": "Uji koneksi",
-    "saving": "Menyimpan…",
-    "save": "Simpan penyedia yang diuji",
-    "saveHint": "Penyimpanan hanya tersedia setelah pengujian berhasil. Aktivasi dikonfirmasi secara terpisah.",
-    "confirm": "Aktifkan {{label}} untuk permintaan agen berikutnya?",
-    "activated": "{{label}} kini aktif",
-    "preview": "Pengujian berhasil: {{preview}}",
-    "error": "Pengujian penyedia gagal: {{error}}",
-    "waiting": "Penyedia membutuhkan waktu lebih lama dari biasanya ({{seconds}} dtk). Permintaan berlanjut hingga batas waktu server."
-  },
-  "pixelOffice": {
-    "title": "Kantor piksel",
-    "description": "Rencanakan dan tugaskan riset. Penugasan tidak memulai eksekusi; pangkat hanya label dan tidak memberikan izin transaksi.",
-    "refresh": "Muat ulang",
-    "loading": "Memuat kantor…",
-    "unavailable": "Kantor tidak tersedia. Coba muat ulang.",
-    "floor": "Area kantor",
-    "taskCount": "Tugas terbuka: {{count}}",
-    "board": "Papan tugas",
-    "empty": "Belum ada tugas.",
-    "assignee": "Penanggung jawab",
-    "unassigned": "Belum ditugaskan",
-    "result": "Hasil penyelesaian",
-    "complete": "Catat penyelesaian",
-    "create": "Buat tugas",
-    "taskTitle": "Judul tugas",
-    "instructions": "Instruksi",
-    "priority": "Prioritas",
-    "ranksTitle": "Pangkat organisasi",
-    "priorities": {
-      "low": "Rendah",
-      "normal": "Normal",
-      "high": "Tinggi"
-    },
-    "statuses": {
-      "queued": "Mengantre",
-      "assigned": "Ditugaskan",
-      "completed": "Selesai"
-    },
-    "ranks": {
-      "Operator": "Anggota",
-      "Senior": "Senior",
-      "Lead": "Pemimpin"
-    }
-  },
   "runnerBudget": {
     "unavailable": "Status biaya model tidak tersedia.",
     "warning": "Panggilan model tetap berbiaya meski tidak ada transaksi.",
@@ -2660,50 +1831,6 @@
     "limitsNote": "Setiap keputusan memakai percakapan baru. Batas diperiksa setelah respons dan dapat terlampaui sebesar respons itu. Penggunaan yang hilang atau anggaran terlampaui memicu sakelar penghentian yang ada.",
     "pricesNote": "Harga adalah perkiraan operator. Gunakan tarif masukan/penulisan cache tertinggi; diskon cache dan panggilan tambahan tidak termasuk.",
     "stopToEdit": "Hentikan runner sebelum mengubah pengaturan."
-  },
-  "paper": {
-    "title": "Trading simulasi",
-    "description": "Uji transaksi harian dengan dana virtual. Tidak ada pesanan yang dikirim ke broker. Hasil tidak mencakup dividen tunai dan bukan imbal hasil total.",
-    "accounts": "Akun",
-    "newAccount": "Akun simulasi baru",
-    "eligible": "Mulai paling awal {{date}}; hari libur menunggu sesi berikutnya yang tersedia.",
-    "cash": "Kas",
-    "pending": "Menunggu penyelesaian pertama",
-    "label": "Nama akun",
-    "market": "Pasar",
-    "start": "Mulai",
-    "today": "Hari ini",
-    "nextSession": "Sesi perdagangan berikutnya",
-    "initialPositions": "Posisi awal (jumlah dan biaya rata-rata)",
-    "symbol": "Simbol (mis. AAPL.US)",
-    "quantity": "Jumlah",
-    "cost": "Biaya rata-rata",
-    "remove": "Hapus",
-    "addPosition": "Tambah posisi",
-    "create": "Buat akun",
-    "working": "Memproses…",
-    "advance": "Selesaikan langkah harian",
-    "executionNote": "Hanya candle harian yang selesai dapat diproses. Strategi membaca hari sebelumnya dan dieksekusi pada penutupan hari eksekusi. Tunggu 30 menit setelah penutupan reguler; tidak ada eksekusi otomatis yang dijadwalkan.",
-    "date": "Tanggal eksekusi",
-    "mode": "Mode masukan",
-    "orders": "Pesanan langsung",
-    "strategy": "Berkas strategi",
-    "strategyPath": "Jalur dalam folder strategies lingkungan runtime",
-    "side": "Sisi",
-    "buy": "Beli",
-    "sell": "Jual",
-    "addOrder": "Tambah pesanan",
-    "emptyOrders": "Tanpa pesanan, hanya valuasi. Pesanan pasar dieksekusi pada penutupan harian; bukan simulasi intrahari.",
-    "saved": "Buku akun tersimpan.",
-    "notSaved": "Buku akun tidak berubah. Tinjau hasil sebelum mencoba lagi.",
-    "result": "Hasil langkah",
-    "price": "Harga",
-    "fee": "Biaya",
-    "history": "Riwayat nilai akun",
-    "nav": "Nilai aset bersih",
-    "us": "Saham AS · USD",
-    "hk": "Saham Hong Kong · HKD",
-    "cn_a": "Saham A Tiongkok · CNY"
   },
   "shannon": {
     "regionLabel": "Diagnosis portofolio Shannon",
@@ -2870,25 +1997,5 @@
     "credentialsRequired": "Memerlukan kredensial",
     "downloaded": "Diunduh · cakupan belum diverifikasi",
     "coverageHint": "Baris yang tersedia disimpan tanpa sampling. Hanya data yang diverifikasi dengan kalender atau kisi waktu ditandai lengkap; riwayat yang hilang tidak diganti data terbaru."
-  },
-  "updates": {
-    "title": "Pembaruan perangkat lunak",
-    "preserve": "Konfigurasi, kredensial, dan percakapan yang ada tetap digunakan. Pertahankan akun instalasi dan direktori data yang sama.",
-    "check": "Periksa pembaruan",
-    "working": "Mohon tunggu…",
-    "current": "Versi berjalan: {{version}}",
-    "available": "Versi baru tersedia: {{version}}",
-    "currentLatest": "Rilis terbaru: {{version}}. Tidak ada versi lebih baru.",
-    "pip": "Jalankan perintah ini pada lingkungan Python server yang ada, lalu mulai ulang layanan.",
-    "container": "Di host penerapan, perbarui image atau bangun ulang layanan dengan konfigurasi Compose asli. Pertahankan semua volume data.",
-    "desktop": "Selesaikan pekerjaan aktif sebelum memperbarui. Aplikasi akan ditutup, memasang pembaruan terverifikasi, lalu dibuka kembali.",
-    "source": "Perbarui melalui sumber atau pengelola paket asli, pertahankan perubahan lokal, dependensi tambahan, dan batasan versi. Mulai ulang layanan yang sama.",
-    "manual": "Build ini belum memiliki saluran pembaruan otomatis. Pasang rilis Desktop berikutnya dari distributor asli di atas instalasi ini dan pertahankan data pengguna.",
-    "completed": "Versi Desktop tujuan dan backend telah dimulai.",
-    "interrupted": "Pembaruan sebelumnya tidak selesai dengan benar. Periksa log desktop sebelum mencoba lagi; jangan hapus berkas konfigurasi atau pemulihan.",
-    "install": "Perbarui dan mulai ulang",
-    "installing": "Mengunduh dan memverifikasi pembaruan. Aplikasi akan dimulai ulang setelah pemasangan.",
-    "checkFailed": "Pembaruan tidak dapat diperiksa. Periksa koneksi atau akses server dan coba lagi.",
-    "installFailed": "Pemasang tidak dapat dijalankan. Data Anda tetap tersimpan. Periksa log desktop, lalu periksa pembaruan lagi."
   }
 }

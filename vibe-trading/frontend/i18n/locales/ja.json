@@ -31,28 +31,20 @@
       "agent": "調べたいことや検証したい戦略を自分の言葉で伝えます。",
       "reports": "完了したバックテストを確認・比較します。",
       "portfolio": "接続した口座の残高と保有資産をまとめて確認します。",
-      "alphaZoo": "銘柄選択のシグナルを調べ、過去の成績を評価・比較します。",
       "optionsLab": "オプション戦略を組み立て、損益とリスクや米国のオプションチェーンを確認します。",
       "correlation": "複数の資産の値動きの関係を比較します。",
-      "scheduled": "リサーチを指定した周期で繰り返します。",
       "runtime": "ブローカーの接続と取引の稼働状況を確認します。",
       "settings": "モデル、データソース、ブローカー接続を設定します。",
-      "pixelOffice": "調査タスクを計画・割り当てます。割り当てでは実行は始まりません。役職はラベルであり、取引権限を付与しません。",
-      "paperTrading": "仮想資金で日次取引を検証します。証券会社へ注文は送りません。現金配当を含まず、総収益ではありません。",
       "researchArtifacts": "証拠に基づく分析をセッション間で保存して再利用します。",
       "researchLab": "取引コスト、固定パラメータによるサンプル外成績、ファクター定義と保存済み証拠を検証します。"
     },
     "instructions": {
       "reports": "まずアシスタントに戦略のバックテストを依頼し、ここで結果を開きます。会話で作成した PDF などは元の会話からダウンロードします。",
       "portfolio": "口座ソースを追加して有効にし、保有資産を更新します。このページは口座情報の読み取り専用の概要です。",
-      "alphaZoo": "因子の定義を読み、市場と期間を選んで評価・比較します。候補のシグナルはバックテストで検証してください。",
       "optionsLab": "プリセットを選ぶかレッグを追加し、価格、満期、変動率を調整すると結果が自動更新されます。実際のチェーンの銘柄とシミュレーションの入力は別々に設定します。",
       "correlation": "資産コードを2つ以上入力し、対象期間を選んで計算します。",
-      "scheduled": "リサーチ指示と周期を入力して保存します。実行にはローカルのスケジューラーを有効にする必要があり、配信にはチャネル設定も必要です。",
       "runtime": "先に設定または保有資産ページでブローカーを接続します。利用できる取引操作はブローカーの機能とあなたの許可に依存します。",
       "settings": "まずモデルを設定します。必要に応じてデータソースやブローカー接続を追加します。公開市場のリサーチにはブローカー口座は不要です。",
-      "pixelOffice": "調査タスクを計画・割り当てます。割り当てでは実行は始まりません。役職はラベルであり、取引権限を付与しません。",
-      "paperTrading": "確定した日足のみを使用します。戦略は前日までのデータを読み、執行日の終値で約定します。通常の取引終了から30分お待ちください。自動実行は設定されません。",
       "researchArtifacts": "過去の分析を検索し、任意のリビジョンを開くか、新しい証拠で関連リビジョンを作成します。古い結論は変更されません。",
       "researchLab": "取引コスト、固定パラメータによるサンプル外成績、ファクター定義と保存済み証拠を検証します。"
     }
@@ -61,10 +53,8 @@
     "home": "ホーム",
     "agent": "リサーチアシスタント",
     "runtime": "取引の状態",
-    "scheduled": "定期リサーチ",
     "reports": "バックテスト結果",
     "portfolio": "口座の保有資産",
-    "alphaZoo": "因子リサーチ",
     "settings": "設定",
     "correlation": "資産の相関",
     "optionsLab": "オプション分析",
@@ -85,8 +75,6 @@
     "mainNavigation": "メインナビゲーション",
     "about": "概要",
     "sessionsLoadFailed": "会話を読み込めません。",
-    "pixelOffice": "ピクセルオフィス",
-    "paperTrading": "模擬取引",
     "researchArtifacts": "リサーチ成果物",
     "researchLab": "リサーチラボ"
   },
@@ -235,116 +223,6 @@
     "diagnosticAuthenticationFailed": "認証に失敗しました。設定した認証情報を確認してください。",
     "diagnosticNetworkUnreachable": "ブローカーのサービスまたはローカルゲートウェイに接続できません。接続先アドレスとネットワーク接続を確認して再試行してください。",
     "diagnosticBrokerError": "ブローカーが読み取り専用の検証リクエストを拒否しました。再試行するか、バックエンドのログを確認してください。"
-  },
-  "scheduled": {
-    "title": "スケジュールリサーチ",
-    "subtitle": "ローカルの壁時計どおりに定期実行——夏時間の切り替え後もリズムは変わりません。",
-    "promptLabel": "リサーチプロンプト",
-    "promptPlaceholder": "例：寄り付き前スキャン：昨日の出来高異常をランク付けし、夜間ニュースを要約",
-    "modeLabel": "実行サイクル",
-    "modeTime": "毎日決まった時刻",
-    "modeAdvanced": "詳細設定（cron または間隔）",
-    "timeLabel": "ローカル時刻",
-    "daysLabel": "曜日",
-    "daysWeekdays": "平日（月〜金）",
-    "daysEveryDay": "毎日",
-    "scheduleLabel": "スケジュール式",
-    "advancedHint": "選択したタイムゾーンで評価される 5 フィールドの cron 式（分 時 日 月 曜日；リストと範囲に対応）、またはミリ秒単位の間隔。",
-    "timezoneLabel": "タイムゾーン",
-    "create": "スケジュールを作成",
-    "saveChanges": "変更を保存",
-    "cancelEdit": "編集をキャンセル",
-    "editingHint": "このスケジュール実行を編集中です。保存しても識別子と実行履歴は保持されます。",
-    "edit": "編集",
-    "editAria": "スケジュール実行を編集: {{prompt}}",
-    "editRunningDisabled": "実行または配信が完了してから編集してください。",
-    "deliveryInApp": "Vibe内のみに保持（送信しない）",
-    "deliveryNoChannels": "有効な配信チャネルが設定されていません。設定 → チャネルで設定してください。",
-    "deliveryChannelsLoadFailed": "設定済みの配信チャネルを読み込めませんでした。",
-    "deliveryChannelUnavailable": "{{channel}}（現在利用できません）",
-    "deliveryTargetKind_destination": "送信先",
-    "deliveryTargetKind_email_address": "受信者のメールアドレス",
-    "deliveryTargetKind_chat": "チャット",
-    "deliveryTargetKind_channel": "チャネル",
-    "deliveryTargetDisabled": "先に配信チャネルを選択してください。",
-    "deliverySummary": "{{channel}} → {{target}}",
-    "deliveryUnknownTarget": "設定済みの送信先",
-    "promptRequired": "スケジュール作成の前にリサーチプロンプトを入力してください。",
-    "invalidTime": "有効な時刻を HH:MM 形式で入力してください。",
-    "executorHint": "サーバーで VIBE_TRADING_ENABLE_SCHEDULER が有効な場合のみ実行されます。",
-    "listTitle": "スケジュール一覧",
-    "loading": "スケジュールを読み込み中…",
-    "retry": "再試行",
-    "empty": "スケジュールはまだありません——上のフォームから作成してください。",
-    "cadenceEvery": "{{interval}} ごと",
-    "cadenceDaily": "毎日 {{time}}",
-    "cadenceWeekly": "{{days}} {{time}}",
-    "statusPending": "待機中",
-    "statusRunning": "実行中",
-    "statusCompleted": "完了",
-    "statusFailed": "失敗",
-    "statusCancelled": "キャンセル済み",
-    "statusExpired": "期限切れ",
-    "noFurtherRuns": "以後の実行はありません",
-    "endsAt": "終了: {{when}}",
-    "proposalCreateTitle": "定期リサーチの確認 · 作成",
-    "proposalCancelTitle": "定期リサーチの確認 · キャンセル",
-    "proposalConfirmed": "確認済み",
-    "proposalDiscarded": "破棄済み",
-    "proposalExpired": "期限切れ",
-    "proposalCadence": "実行間隔",
-    "proposalTimezone": "タイムゾーン",
-    "proposalEndAt": "終了時刻",
-    "proposalNoEnd": "なし",
-    "proposalDelivery": "結果の配信",
-    "proposalInApp": "アプリ内のみ",
-    "proposalDiscard": "破棄",
-    "proposalConfirmCreate": "作成を確認",
-    "proposalConfirmCancel": "キャンセルを確認",
-    "nextRun": "次回実行：{{when}}",
-    "lastError": "直近のエラー：{{error}}",
-    "delete": "削除",
-    "deleteAria": "スケジュールを削除：{{prompt}}",
-    "confirmDelete": "削除を確認",
-    "confirmDeleteAria": "スケジュールの削除を確認：{{prompt}}",
-    "deliveryChannelLabel": "配信先チャンネル",
-    "deliveryChannelPlaceholder": "telegram、feishu など（空欄ならアプリ内のみ）",
-    "deliveryTargetLabel": "チャンネル送信先",
-    "deliveryTargetPlaceholder": "チャット / グループ / ユーザー ID",
-    "deliveryFormatLabel": "メールレポートの形式",
-    "deliveryFormatDefault": "チャネルの既定（プレーンテキスト）",
-    "deliveryFormatHtml": "HTMLメール",
-    "deliveryFormatPdf": "PDF添付",
-    "proposalPdfProtection": "PDFのパスワード保護",
-    "proposalPdfProtectionOn": "有効",
-    "proposalPdfProtectionOff": "無効",
-    "deliveryFormatDefaultHint": "既存のプレーンテキスト配信の動作を維持します。",
-    "deliveryFormatHtmlHint": "レポート全文をサニタイズ済みのHTMLとしてメール本文に表示します。",
-    "deliveryFormatPdfHint": "レポート全文をPDFとして添付し、本文には短いお知らせのみを残します。",
-    "deliveryHint": "既定はオフです。ブリーフィングは実行の**完了後**に配信され、スケジュール時ではありません。",
-    "deliveryTargetRequired": "そのチャンネルの送信先を指定するか、チャンネルを空にしてください。",
-    "delivery_none": "次回の実行完了後に {{channel}} へ配信します",
-    "delivery_pending": "{{channel}} への配信待ちです",
-    "delivery_sending": "{{channel}} へ配信中です",
-    "delivery_accepted": "{{channel}} が配信を受け付けました（プロバイダー受領確認なし）",
-    "delivery_sent": "{{channel}} へ配信しました",
-    "delivery_failed": "{{channel}} へ配信できませんでした",
-    "verdictEmpty": "判定はまだありません",
-    "verdictUnreadable": "最新の判定を読み取れません",
-    "verdictNoCalls": "コールなし",
-    "verdictDelta": "{{was}} → {{now}}",
-    "verdictRecorded": "{{when}} 時点",
-    "deliveryKnownTargetLabel": "既知の送信先",
-    "deliveryKnownTargetPlaceholder": "既知の送信先を選択…",
-    "deliverySuggestionKind_private_chat": "自分のプライベートチャット",
-    "deliveryTargetPlaceholder_email_address": "name@example.com",
-    "deliveryTargetPlaceholder_chat": "チャット、グループ、ユーザーの ID",
-    "deliveryTargetPlaceholder_channel": "チャンネル ID",
-    "deliveryTargetPlaceholder_destination": "チャット / グループ / ユーザー ID",
-    "deliveryTargetPlaceholder_slack_destination": "#チャンネル、@ユーザー、会話 ID",
-    "deliveryTargetKind_slack_destination": "送信先",
-    "deliveryProtectPdf": "PDF をパスワードで保護",
-    "deliveryProtectPdfUnavailable": "PDF のパスワードが未設定です。「設定 > チャネル > メール」で設定すると保護を有効にできます。"
   },
   "reports": {
     "badge": "レポート",
@@ -563,556 +441,6 @@
     "modelDiscoveryUnavailable": "プロバイダーからモデル一覧が返されませんでした。正確なモデル ID を直接入力することもできます。",
     "modelPickerHint": "プロバイダーの候補を読み込むか、正確なカスタムモデル ID を入力してください。",
     "clearApiKey": "保存済み API キーをクリア",
-    "channels": {
-      "title": "IM チャンネル",
-      "description": "チャットアダプターを Web UI と CLI が使う同じ Vibe-Trading セッションランタイムへ接続します。",
-      "runtime": "ランタイム",
-      "running": "実行中",
-      "stopped": "停止中",
-      "enabled": "有効",
-      "disabled": "無効",
-      "loaded": "ロード済み",
-      "notLoaded": "未ロード",
-      "unavailable": "利用不可",
-      "channel": "チャンネル",
-      "state": "状態",
-      "recovery": "復旧",
-      "noRecovery": "準備完了",
-      "refresh": "更新",
-      "start": "チャンネル開始",
-      "stop": "チャンネル停止",
-      "started": "IM チャンネルを開始しました",
-      "stoppedToast": "IM チャンネルを停止しました",
-      "refreshFailed": "IM チャンネルの更新に失敗しました",
-      "startFailed": "IM チャンネルの開始に失敗しました",
-      "stopFailed": "IM チャンネルの停止に失敗しました",
-      "config": {
-        "toggleConfig": "{{name}} を設定",
-        "keepCurrent": "現在の値を使用（{{masked}}）",
-        "secretNotSet": "未設定",
-        "clearSecret": "クリア",
-        "required": "必須",
-        "listPlaceholder": "値を入力して Enter で追加",
-        "removeValue": "{{value}} を削除",
-        "save": "設定を保存",
-        "hotApply": "保存するとすぐに反映されます。再起動は不要です。",
-        "saved": "チャンネル設定を保存しました",
-        "appliedInPlace": "設定を保存しました。チャンネルの再接続は不要でした。",
-        "appliedReset": "設定を保存しました。チャンネル接続を再起動しました。",
-        "appliedOnStart": "設定を保存しました。チャンネルの起動時に反映されます。",
-        "appliedReconnect": "設定を保存し、このチャンネルを再接続しました。",
-        "appliedStored": "設定を保存しました。配信アダプターが実装されていないため、送受信は行われません。",
-        "saveFailed": "チャンネル設定の保存に失敗しました: {{message}}",
-        "test": "接続テスト",
-        "testing": "テスト中…",
-        "testOk": "接続を確認しました",
-        "testFailed": "接続テストに失敗しました: {{message}}",
-        "testCodeOk": "プロバイダーがこの認証情報を受け付けました。",
-        "testCodeInvalidCredentials": "プロバイダーがこの認証情報を拒否しました。",
-        "testCodeNetwork": "プロバイダーに接続できませんでした。",
-        "testCodeUnsupported": "このチャンネルは接続テストに対応していません。",
-        "testedSavedConfig": "保存済みの設定をテストしました。",
-        "testedDraftConfig": "フォーム上の値（未保存）をテストしました。",
-        "enable": "チャンネルを有効化",
-        "enableHint": "無効化しても認証情報は保持され、いつでも再有効化できます。",
-        "enabledToast": "チャンネルを有効化しました",
-        "disabledToast": "チャンネルを無効化しました",
-        "enableFailed": "チャンネルの有効化に失敗しました: {{message}}",
-        "disableFailed": "チャンネルの無効化に失敗しました: {{message}}",
-        "enableRejected": "プロバイダーが認証情報を拒否したため、チャンネルは有効化されませんでした。",
-        "enableRejectedDetail": "プロバイダーの応答: {{detail}}",
-        "enableAnyway": "それでも有効化",
-        "enableAnywayHint": "それでも有効化すると認証情報の検証をスキップします。接続に失敗する可能性があります。",
-        "notWritable": "チャンネル設定は YAML ファイル（{{path}}）に保存されているため、Web UI からは編集できません。認証情報を変更するにはファイルを直接編集してください。",
-        "notWritableChip": "読み取り専用（YAML）",
-        "sdkMissing": "ランタイム SDK が未インストール — {{hint}}",
-        "sdkMissingNoHint": "ランタイム SDK が未インストールです。設定はできますが、起動できない場合があります。",
-        "noFields": "このチャンネルに設定可能な項目はありません。",
-        "loadFailed": "チャンネル設定を読み込めませんでした。"
-      },
-      "fields": {
-        "dingtalk": {
-          "client_id": {
-            "label": "Client ID（AppKey）",
-            "help": "DingTalk 開発者コンソールの「認証情報」ページにあるアプリの AppKey です。"
-          },
-          "client_secret": {
-            "label": "Client Secret（AppSecret）",
-            "help": "アプリの AppSecret。サーバー側に保存され、ブラウザーには返されません。"
-          },
-          "allow_from": {
-            "label": "許可する送信者",
-            "help": "エージェントと対話できる DingTalk 送信者 ID の許可リスト（「*」で全員許可）。未ペアの送信者には DM でペアリングコードが送られます。"
-          },
-          "allow_remote_media_redirects": {
-            "label": "メディアのリダイレクトを許可",
-            "help": "メッセージのメディアをダウンロードする際にプロバイダーのリダイレクトを追跡します（既定はオフ）。"
-          },
-          "remote_media_redirect_allowed_hosts": {
-            "label": "許可するリダイレクト先ホスト",
-            "help": "メディアリダイレクトを有効にしたときに許可するホスト。空の場合、クロスホストのリダイレクトはすべて拒否されます。"
-          },
-          "group_user_isolation": {
-            "label": "グループでユーザーごとにセッション分離",
-            "help": "グループチャットの各メンバーに個別のエージェントセッションを割り当てます。"
-          },
-          "force_ipv4": {
-            "label": "IPv4 を強制",
-            "help": "DingTalk API 呼び出しを IPv4 にバインドします。送信元 IP ホワイトリストがあり、IPv6 プレフィックスは変動するが IPv4 は安定している場合に有効にします。"
-          }
-        },
-        "qq": {
-          "app_id": {
-            "label": "AppID",
-            "help": "QQ 公式プラットフォーム（q.qq.com）のアプリ設定にあるボットの AppID です。"
-          },
-          "secret": {
-            "label": "AppSecret",
-            "help": "ボットの AppSecret。サーバー側に保存され、ブラウザーには返されません。"
-          },
-          "allow_from": {
-            "label": "許可する送信者",
-            "help": "エージェントと対話できる QQ 送信者 openid の許可リスト（「*」で全員許可）。未ペアの送信者には DM でペアリングコードが送られます。"
-          },
-          "msg_format": {
-            "label": "メッセージ形式",
-            "help": "返信形式：plain または markdown。"
-          },
-          "ack_message": {
-            "label": "確認メッセージ",
-            "help": "メッセージ受信時にすぐ送信する確認応答。空欄にすると送信しません。"
-          },
-          "media_dir": {
-            "label": "メディアディレクトリ",
-            "help": "受信した添付ファイルの保存先。空欄の場合は ~/.vibe-trading/media/qq を使用します。"
-          },
-          "download_chunk_size": {
-            "label": "ダウンロードチャンクサイズ",
-            "help": "添付ファイルをダウンロードする際の 1 チャンクあたりのバイト数（既定 262144）。"
-          },
-          "download_max_bytes": {
-            "label": "最大ダウンロードサイズ（バイト）",
-            "help": "1 つの添付ファイルのダウンロードに対する安全上限（既定 209715200＝200 MB）。"
-          }
-        },
-        "email": {
-          "consent_granted": {
-            "label": "同意済み",
-            "help": "マスター許可スイッチ。ここで明示的に同意するまで、このチャンネルはメールを読み取り・送信しません。"
-          },
-          "imap_host": {
-            "label": "IMAP ホスト",
-            "help": "受信メールサーバーのホスト名（例: imap.gmail.com）。新着メールはこのサーバーから IMAP でポーリングします。"
-          },
-          "imap_port": {
-            "label": "IMAP ポート",
-            "help": "受信ポート（既定 993、SSL 使用）。"
-          },
-          "imap_username": {
-            "label": "IMAP ユーザー名",
-            "help": "IMAP のログインに使うメールボックスアカウント。通常はメールアドレス全体です。"
-          },
-          "imap_password": {
-            "label": "IMAP パスワード",
-            "help": "IMAP 用のメールボックスパスワードまたはアプリパスワード。サーバー側にのみ保存され、ブラウザーには返されません。"
-          },
-          "imap_mailbox": {
-            "label": "IMAP メールボックス",
-            "help": "新着メールをポーリングするフォルダー（既定 INBOX）。"
-          },
-          "imap_use_ssl": {
-            "label": "IMAP SSL",
-            "help": "SSL 経由で IMAP に接続します（既定オン。ポート 993 では必須）。"
-          },
-          "imap_use_tls": {
-            "label": "IMAP STARTTLS",
-            "help": "IMAP SSL がオフのとき、ログイン前に STARTTLS で接続を暗号化します（既定オン。ポート 143 の標準）。TLS に対応しないサーバーを信頼できるネットワークで使う場合のみオフにしてください。オフにするとパスワードが平文で送信されます。"
-          },
-          "smtp_host": {
-            "label": "SMTP ホスト",
-            "help": "送信メールサーバーのホスト名（例: smtp.gmail.com）。返信はこのサーバー経由で送信されます。"
-          },
-          "smtp_port": {
-            "label": "SMTP ポート",
-            "help": "送信ポート（既定 587、STARTTLS 使用。465 は暗黙的 SSL 用）。"
-          },
-          "smtp_username": {
-            "label": "SMTP ユーザー名",
-            "help": "SMTP 認証に使うアカウント。通常はメールアドレス全体です。"
-          },
-          "smtp_password": {
-            "label": "SMTP パスワード",
-            "help": "SMTP 用のパスワードまたはアプリパスワード。サーバー側にのみ保存され、ブラウザーには返されません。"
-          },
-          "smtp_use_tls": {
-            "label": "SMTP STARTTLS",
-            "help": "STARTTLS で SMTP 接続を暗号化します（既定オン。ポート 587 の標準）。実際には SMTP SSL と併用しません。"
-          },
-          "smtp_use_ssl": {
-            "label": "SMTP SSL",
-            "help": "暗黙的 TLS で SMTP に接続します（例: ポート 465、既定オフ）。実際には STARTTLS と併用しません。"
-          },
-          "verify_tls": {
-            "label": "TLS 証明書を検証",
-            "help": "メールサーバーの TLS 証明書とホスト名を検証します（推奨）。自己署名または社内 CA のサーバーの場合のみ無効にしてください。"
-          },
-          "from_address": {
-            "label": "送信元アドレス",
-            "help": "返信メールの送信元アドレス。空欄の場合は SMTP ユーザー名を使用します。"
-          },
-          "auto_reply_enabled": {
-            "label": "自動返信",
-            "help": "受信メールに自動で返信します。エージェントが主体的に行う送信には影響しません。"
-          },
-          "poll_interval_seconds": {
-            "label": "ポーリング間隔（秒）",
-            "help": "IMAP で新着メールを確認する頻度（既定 30、最小 5）。"
-          },
-          "mark_seen": {
-            "label": "既読にする",
-            "help": "処理済みのメールをメールボックスで既読にします。"
-          },
-          "post_action": {
-            "label": "処理後の動作",
-            "help": "処理済みメールの扱い: delete（削除）、move（別フォルダーへ移動）、空欄ならそのまま保持。"
-          },
-          "post_action_move_mailbox": {
-            "label": "移動先メールボックス",
-            "help": "「処理後の動作」で move を選んだ場合の移動先フォルダー。"
-          },
-          "post_action_expunge": {
-            "label": "削除後に expunge",
-            "help": "削除したメールに削除フラグを残さず、完全に消去します。"
-          },
-          "post_action_ignore_skipped": {
-            "label": "自分と除外メールは対象外",
-            "help": "スキップされたメール（自分のメールや許可リストで除外された送信者）には処理後の動作を適用しません（既定オン）。"
-          },
-          "max_body_chars": {
-            "label": "本文の最大文字数",
-            "help": "メール本文をこの文字数で切り詰めます（既定 12000）。"
-          },
-          "subject_prefix": {
-            "label": "返信の件名プレフィックス",
-            "help": "返信の件名に付けるプレフィックス（既定 \"Re: \"）。"
-          },
-          "allow_from": {
-            "label": "許可する送信者",
-            "help": "エージェントと対話できるメールアドレスの許可リスト（任意、\"*\" で全員を許可）。未ペアリングの送信者には返信でペアリングコードが届きます。"
-          },
-          "verify_dkim": {
-            "label": "DKIM を検証",
-            "help": "Authentication-Results ヘッダーに dkim=pass を要求します。DKIM と SPF の両方を無効にすると、偽装された From ヘッダーを受け入れます。"
-          },
-          "verify_spf": {
-            "label": "SPF を検証",
-            "help": "Authentication-Results ヘッダーに spf=pass を要求します。DKIM と SPF の両方を無効にすると、偽装された From ヘッダーを受け入れます。"
-          },
-          "allowed_attachment_types": {
-            "label": "許可する添付タイプ",
-            "help": "受信添付ファイルの MIME 許可リスト（例: application/pdf、image/*）。空欄にすると添付が無効になります。"
-          },
-          "max_attachment_size": {
-            "label": "添付サイズ上限（バイト）",
-            "help": "1 件の添付ファイルの最大バイト数（既定 2000000 = 2 MB）。"
-          },
-          "max_attachments_per_email": {
-            "label": "1 通あたりの添付数上限",
-            "help": "1 通のメールから受け入れる添付ファイルの最大数（既定 5）。"
-          },
-          "trusted_authserv_id": {
-            "label": "信頼する認証サーバー",
-            "help": "受信サーバーの authserv-id（例：mx.google.com）。メール提供者が、この ID を偽装した外部の Authentication-Results ヘッダーを削除する必要があります。SPF または DKIM 検証時は必須です。空欄では受信メールを拒否します。"
-          },
-          "pdf_password": {
-            "label": "PDF レポートのパスワード",
-            "help": "保護を明示的に指定した定期 PDF レポート用の任意のパスワードです。サーバー側で保存され、定期ジョブやブラウザーへの応答には含まれません。"
-          }
-        },
-        "websocket": {
-          "host": {
-            "label": "バインドホスト",
-            "help": "WebSocket サーバーがバインドするローカルアドレス（既定 127.0.0.1、ローカル専用）。0.0.0.0 や :: などのワイルドカードホストは全インターフェースに公開されるため、トークンまたはトークン発行シークレットがないと拒否されます。"
-          },
-          "port": {
-            "label": "バインドポート",
-            "help": "WebSocket サーバーが待ち受けるローカルポート（既定 8765）。Unix ソケットパスを設定した場合は無視されます。"
-          },
-          "unix_socket_path": {
-            "label": "Unix ソケットパス",
-            "help": "任意の絶対パス。設定すると、ホストとポートの代わりにこの Unix ソケットで待ち受けます。"
-          },
-          "path": {
-            "label": "アップグレードパス",
-            "help": "クライアントが接続する WebSocket アップグレードパス（既定 /）。「/」で始まる必要があります。"
-          },
-          "token": {
-            "label": "静的トークン",
-            "help": "ハンドシェイク時に token クエリパラメーターで照合する共有シークレット。サーバー側にのみ保存され、ブラウザーには返されません。"
-          },
-          "token_issue_path": {
-            "label": "トークン発行パス",
-            "help": "短期のワンタイムトークンを JSON で返す HTTP GET ルート。アップグレードパスとは別の値にする必要があります。"
-          },
-          "token_issue_secret": {
-            "label": "トークン発行シークレット",
-            "help": "トークン発行ルートが要求する Bearer シークレット（Authorization: Bearer または X-Vibe-Trading-Auth）。サーバー側にのみ保存され、ブラウザーには返されません。"
-          },
-          "token_ttl_s": {
-            "label": "発行トークンの TTL（秒）",
-            "help": "トークン発行ルートが発行するトークンの有効期間（秒、30〜86400、既定 300）。"
-          },
-          "websocket_requires_token": {
-            "label": "トークンを必須にする",
-            "help": "有効な静的トークンまたは発行済みトークンを持たないハンドシェイクを拒否します（既定オン）。"
-          },
-          "allow_from": {
-            "label": "許可するクライアント",
-            "help": "接続を許可するクライアント ID の許可リスト（任意、\"*\" で全員を許可、既定）。"
-          },
-          "streaming": {
-            "label": "出力をストリーミング",
-            "help": "モデル出力の差分を、生成されるそばから接続中のクライアントへ配信します。"
-          },
-          "max_message_bytes": {
-            "label": "メッセージ上限（バイト）",
-            "help": "受け入れる受信フレームの最大バイト数（既定 37748736、範囲 1024〜41943040）。"
-          },
-          "ping_interval_s": {
-            "label": "Ping 間隔（秒）",
-            "help": "キープアライブ ping を送る間隔（5〜300、既定 20）。"
-          },
-          "ping_timeout_s": {
-            "label": "Ping タイムアウト（秒）",
-            "help": "ping 応答を待つ秒数。超えると接続を切断します（5〜300、既定 20）。"
-          },
-          "ssl_certfile": {
-            "label": "TLS 証明書パス",
-            "help": "WSS 用のサーバー上の PEM 証明書パス。証明書と鍵は両方を設定するか、両方空にしてください。アップロード素材ではなくサーバー上のファイルパスです。"
-          },
-          "ssl_keyfile": {
-            "label": "TLS 鍵パス",
-            "help": "WSS 用のサーバー上の PEM 秘密鍵パス。証明書と鍵は両方を設定するか、両方空にしてください。アップロード素材ではなくサーバー上のファイルパスです。"
-          }
-        },
-        "feishu": {
-          "app_id": {
-            "label": "App ID",
-            "help": "Feishu / Lark 開発者コンソールにあるアプリの App ID（cli_ で始まります）。"
-          },
-          "app_secret": {
-            "label": "App Secret",
-            "help": "アプリの App Secret。サーバー側に保存され、ブラウザに返されることはありません。"
-          },
-          "encrypt_key": {
-            "label": "Encrypt Key",
-            "help": "イベント購読設定の Encrypt Key。ロングコネクションモードでは省略可能です。"
-          },
-          "verification_token": {
-            "label": "Verification Token",
-            "help": "イベント購読設定の Verification Token。ロングコネクションモードでは省略可能です。"
-          },
-          "allow_from": {
-            "label": "許可する送信者",
-            "help": "エージェントと会話できる Feishu の送信者 ID の許可リスト。空欄の場合はボットが見られる全員が対象になります。"
-          },
-          "react_emoji": {
-            "label": "作業中リアクション",
-            "help": "エージェントの作業中、受信したメッセージに付ける絵文字（デフォルトは THUMBSUP）。"
-          },
-          "done_emoji": {
-            "label": "完了リアクション",
-            "help": "タスク完了時に付ける絵文字。空欄の場合は付けません。"
-          },
-          "tool_hint_prefix": {
-            "label": "ツールヒントの接頭辞",
-            "help": "返信内のインラインツールヒントの前に表示される接頭辞。"
-          },
-          "group_policy": {
-            "label": "グループポリシー",
-            "help": "「mention」はグループで @ メンションされたときのみ返信し、「open」はすべてのグループメッセージに返信します。"
-          },
-          "reply_to_message": {
-            "label": "元のメッセージを引用",
-            "help": "返信ときに元のメッセージを引用して返します。"
-          },
-          "streaming": {
-            "label": "ストリーミング返信",
-            "help": "CardKit のライブ編集で返信をストリーミング出力します。"
-          },
-          "domain": {
-            "label": "ドメイン",
-            "help": "中国版 Feishu は「feishu」(open.feishu.cn)、国際版 Lark は「lark」(open.larksuite.com)。"
-          },
-          "topic_isolation": {
-            "label": "トピック別セッション",
-            "help": "グループの各トピックに専用のエージェントセッションを割り当てます。"
-          }
-        },
-        "slack": {
-          "bot_token": {
-            "label": "Botトークン（xoxb-）",
-            "help": "Slack ボットユーザーの OAuth トークン（xoxb- で始まります）。サーバー側に保存され、ブラウザに返されることはありません。"
-          },
-          "app_token": {
-            "label": "Appトークン（xapp-）",
-            "help": "connections:write スコープを持つ Slack アプリレベルトークン（xapp- で始まります）。Socket Mode に必要です。サーバー側に保存され、ブラウザに返されることはありません。"
-          },
-          "user_token_read_only": {
-            "label": "ユーザートークン読み取り専用",
-            "help": "動作フラグ（認証情報ではありません）：ユーザートークンのアクセスを読み取り専用に保ちます。"
-          },
-          "reply_in_thread": {
-            "label": "スレッドで返信",
-            "help": "チャンネルに直接投稿する代わりに、元のメッセージのスレッドで返信します。"
-          },
-          "react_emoji": {
-            "label": "作業中リアクション",
-            "help": "エージェントの作業中、受信メッセージに付けるリアクション（デフォルトは eyes）。"
-          },
-          "done_emoji": {
-            "label": "完了リアクション",
-            "help": "タスク完了時に付けるリアクション（デフォルトは white_check_mark）。空欄で無し。"
-          },
-          "include_thread_context": {
-            "label": "スレッドのコンテキストを含める",
-            "help": "ボットがスレッドに初めて呼び出されたとき、それまでのスレッドの返信をコンテキストとして先頭に付けます。"
-          },
-          "thread_context_limit": {
-            "label": "スレッドコンテキストの上限",
-            "help": "コンテキストとして含めるスレッドメッセージの最大数（デフォルト 20）。"
-          },
-          "allow_from": {
-            "label": "許可する送信者",
-            "help": "エージェントと会話できる Slack ユーザー ID の許可リスト。DM とチャンネルのアクセスは DM ポリシーとグループポリシーでも制御されます。"
-          },
-          "group_policy": {
-            "label": "グループポリシー",
-            "help": "「mention」はチャンネルで @ メンションされたときのみ返信し、「open」はすべてのチャンネルメッセージに返信し、「allowlist」は下に列挙したチャンネルでのみ返信します。"
-          },
-          "group_allow_from": {
-            "label": "許可するチャンネル",
-            "help": "グループポリシーが「allowlist」の場合にボットが応答するチャンネル ID。"
-          },
-          "group_require_mention": {
-            "label": "許可チャンネルでメンションを要求",
-            "help": "「allowlist」ポリシーで、承認済みチャンネルでも @ メンションされたときのみ返信します。「mention」と「open」には影響しません。"
-          }
-        },
-        "discord": {
-          "token": {
-            "label": "ボットトークン",
-            "help": "Discord Developer Portal のボットトークンです（ユーザートークンや OAuth トークンではありません）。サーバー側に保存され、ブラウザに返されることはありません。"
-          },
-          "allow_from": {
-            "label": "許可する送信者",
-            "help": "エージェントと会話できる Discord ユーザー ID の許可リスト。空欄ですべて許可します。"
-          },
-          "allow_channels": {
-            "label": "許可するチャンネル",
-            "help": "ボットが応答する Discord チャンネル ID の許可リスト。空欄ですべてのチャンネルを許可します。"
-          },
-          "intents": {
-            "label": "ゲートウェイインテント",
-            "help": "ゲートウェイインテントのビットフィールド整数（デフォルト 37377 = GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT）。MESSAGE CONTENT は特権インテントで、Developer Portal で有効にしないとボットは接続できません。"
-          },
-          "group_policy": {
-            "label": "グループポリシー",
-            "help": "「mention」はサーバーのチャンネルで @ メンションされたときのみ返信し、「open」はすべてのチャンネルメッセージに返信します（いずれも許可リストに従います）。"
-          },
-          "read_receipt_emoji": {
-            "label": "既読リアクション",
-            "help": "受信メッセージにすぐ付ける確認用のリアクション（デフォルトは 👀）。返信が届くと削除されます。"
-          },
-          "working_emoji": {
-            "label": "作業中リアクション",
-            "help": "エージェントが作業中の間に付けるリアクション（デフォルトは 🔧）。作業中リアクションの遅延後に追加されます。"
-          },
-          "working_emoji_delay": {
-            "label": "作業中リアクションの遅延（秒）",
-            "help": "作業中リアクションを付けるまでの待機秒数。短い返信では表示されません（デフォルト 2.0）。"
-          },
-          "streaming": {
-            "label": "ストリーミング返信",
-            "help": "最終メッセージを一度に送信する代わりに、1 通の Discord メッセージを逐次編集して返信をストリーミングします。"
-          },
-          "proxy": {
-            "label": "プロキシ URL",
-            "help": "ゲートウェイ接続と API 呼び出しが経由する任意の HTTP プロキシ（例：http://host:port）。"
-          },
-          "proxy_username": {
-            "label": "プロキシのユーザー名",
-            "help": "プロキシのユーザー名（パスワードと組で設定してください。片方だけの場合は警告とともに無視されます）。サーバー側に保存され、ブラウザに返されることはありません。"
-          },
-          "proxy_password": {
-            "label": "プロキシのパスワード",
-            "help": "プロキシのパスワード（ユーザー名と組で設定してください。片方だけの場合は警告とともに無視されます）。サーバー側に保存され、ブラウザに返されることはありません。"
-          }
-        }
-      },
-      "guides": {
-        "dingtalk": {
-          "title": "DingTalk セットアップガイド",
-          "intro": "DingTalk ボットは Stream モードを使うため、公開コールバック URL は不要です。",
-          "step1": "DingTalk 開発者コンソール（open-dev.dingtalk.com）でアプリを作成します。",
-          "step2": "アプリにボット機能を追加し、Stream モードを有効にします。",
-          "step3": "アプリの AppKey を Client ID に、AppSecret を Client Secret に貼り付けます。",
-          "step4": "アプリを公開して、組織内で利用できるようにします。",
-          "step5": "ここに戻ってチャンネルを有効化します。",
-          "docsLabel": "DingTalk 開発者コンソールを開く"
-        },
-        "qq": {
-          "title": "QQ セットアップガイド",
-          "intro": "QQ ボットは公式 botpy SDK を介して WebSocket で接続するため、公開コールバック URL は不要です。",
-          "step1": "QQ 公式プラットフォーム（q.qq.com）に登録し、ボットを作成します。",
-          "step2": "ボットの開発設定ページで AppID と AppSecret をコピーします。",
-          "step3": "それらを上の AppID と AppSecret のフィールドに貼り付けます。",
-          "step4": "プラットフォームのサンドボックス／公開ルールに従って、ボットを QQ グループに追加するか、個別にチャットします。",
-          "step5": "ここに戻ってチャンネルを有効化します。",
-          "docsLabel": "QQ 公式プラットフォームを開く"
-        },
-        "email": {
-          "title": "メール設定ガイド",
-          "intro": "メールチャンネルは受信を IMAP ポーリング、返信を SMTP で行うため、公開コールバック URL は不要です。",
-          "step1": "メールプロバイダーの IMAP / SMTP のホスト名とポートを確認します（通常は imap.<プロバイダー> の 993 と smtp.<プロバイダー> の 587）。",
-          "step2": "メールボックスの設定で IMAP と SMTP を有効にし、プロバイダーが求める場合（Gmail、QQ メールなど 2 段階認証を使う場合）はアプリパスワードを作成します。",
-          "step3": "上の IMAP / SMTP 認証情報を入力し、送信元アドレスを設定して、自分のアドレスを「許可する送信者」に追加します。",
-          "step4": "保存前に、上記の IMAP ログイン、メールボックスフォルダー、SMTP ログインを確認してください。",
-          "step5": "「同意済み」にチェックを入れてチャンネルを有効にすると、DKIM/SPF 検証を通過した送信者に自動返信が届きます。",
-          "docsLabel": "Vibe-Trading のドキュメントを開く"
-        },
-        "websocket": {
-          "title": "WebSocket 設定ガイド",
-          "intro": "WebSocket チャンネルはローカルサーバーを起動し、クライアントが WebSocket URL で直接接続するため、公開コールバック URL は不要です。",
-          "step1": "バインドアドレスを選びます。ローカル専用なら 127.0.0.1 のまま、外部に公開するなら 0.0.0.0 または :: を設定します（ワイルドカードホストにはトークンまたはトークン発行シークレットが必須です）。",
-          "step2": "静的トークンを設定するか、トークン発行パスとその Bearer シークレットを設定して、クライアントが短期トークンを取得できるようにします。",
-          "step3": "クライアントは ws://host:port/path?client_id=...&token=... で接続します。",
-          "step4": "チャンネル実行中に保存するとサーバーがホットスワップされます。接続中のクライアント（この Web UI チャットを含む）は一時的に切断され、自動的に再接続します。",
-          "step5": "保存前に、上記の SSL 証明書/鍵とアドレスの可用性を確認してください。",
-          "docsLabel": "Vibe-Trading のドキュメントを開く"
-        },
-        "feishu": {
-          "title": "Feishu / Lark ボット設定ガイド",
-          "intro": "Feishu ボットは WebSocket ロングコネクションで接続するため、公開 IP も Webhook も不要です。",
-          "step1": "Feishu Open Platform（open.feishu.cn）でカスタムアプリを作成します。ターミナルで vibe-trading channels login feishu を実行すると、QR スキャンで作成でき、App ID と App Secret は自動的に保存されます。",
-          "step2": "アプリにボット機能を追加します。",
-          "step3": "イベント購読で「メッセージ受信 im.message.receive_v1」を購読し、ロングコネクションモードを選択します。",
-          "step4": "「認証情報と基本情報」から App ID と App Secret をコピーして、上の欄に貼り付けます。",
-          "step5": "バージョンを作成してアプリを公開し（テナントの仕様により管理者の承認が必要な場合があります）、ここで有効化設定を保存してください — このビルドには配信アダプターが実装されていないため、有効化しても設定の保存のみが行われます。国際版 Lark のテナントはドメインを lark に設定してください。",
-          "docsLabel": "Feishu Open Platform を開く"
-        },
-        "discord": {
-          "title": "Discord セットアップガイド",
-          "intro": "Discord ボットはボットトークンでゲートウェイに接続するため、公開 IP も Webhook も不要です。",
-          "step1": "Discord Developer Portal（discord.com/developers）でアプリケーションを作成します。",
-          "step2": "Bot ページを開き、トークンをリセットしてコピーします。",
-          "step3": "Privileged Gateway Intents で MESSAGE CONTENT INTENT を有効にします（デフォルトのインテントに必要です）。",
-          "step4": "bot（および applications.commands）スコープの OAuth2 招待 URL を生成し、ボットをサーバーに追加します。",
-          "step5": "ここにトークンを貼り付けて、チャンネルを有効化します。",
-          "docsLabel": "Discord 開発者ドキュメントを開く"
-        }
-      }
-    },
     "generation": "生成設定",
     "dataSourceSettings": "データソース設定",
     "dataSourceSettingsDesc": "バックテストとリサーチエージェントが使用するオプションのマーケットデータ認証情報を設定します。",
@@ -1201,65 +529,33 @@
     "reasoning": "じっくり考えています…",
     "running": "実行中",
     "newMessages": "新しいメッセージ",
-    "newResearchGoal": "新しいリサーチ目標",
-    "goal": "目標",
-    "criteria": "達成基準",
-    "evidence": "エビデンス",
-    "recentEvidence": "直近のエビデンス",
     "continue": "続行",
     "edit": "編集",
     "cancel": "キャンセル",
     "save": "保存",
-    "cancelGoal": "目標をキャンセル",
-    "describeGoal": "このセッションに添付するリサーチ目標を記述してください",
     "placeholder": "例: RELIANCE で単純な移動平均戦略を2024年について検証する",
     "send": "送信",
     "messageInputLabel": "エージェントへのメッセージ",
     "inputHint": "Enter で送信 · Shift+Enter で改行",
-    "editGoalObjectiveLabel": "リサーチ目標を編集",
     "exportChat": "チャットをエクスポート",
     "stopGeneration": "生成を停止",
-    "runSwarmTeam": "Swarm チームを実行",
-    "uploadFile": "ファイルをアップロード",
     "checkConnector": "コネクタを確認",
     "analyzePortfolio": "コネクタポートフォリオを分析",
     "executionTimedOut": "実行がタイムアウトしたため自動停止しました",
-    "researchGoalAttached": "リサーチ目標を添付しました",
-    "failedToStartGoal": "目標の開始に失敗しました。",
-    "researchGoalCancelled": "リサーチ目標をキャンセルしました",
-    "failedToCancelGoal": "目標のキャンセルに失敗しました。",
-    "researchGoalUpdated": "リサーチ目標を更新しました",
-    "failedToUpdateGoal": "目標の更新に失敗しました。",
-    "failedToLoadGoal": "目標の読み込みに失敗しました。",
     "cancelRequestSent": "停止しています…",
     "cancelFailed": "停止できませんでした。もう一度お試しください。",
     "connectorHalted": "コネクタが停止しました",
     "failedToHaltConnector": "コネクタの停止に失敗しました。",
     "cancelledFromUI": "Web UI からキャンセルされました。",
-    "executablesNotAllowed": "実行ファイルとアーカイブはアップロードできません",
-    "fileSizeExceeds": "ファイルサイズが 50 MB の上限を超えています",
-    "uploaded": "アップロードしました: {{filename}}",
-    "attachmentLimit": "最大 {{count}} 件のファイルを添付できます",
-    "dropFiles": "ここにファイルをドロップ",
-    "removeAttachment": "{{filename}} を削除",
-    "uploadFailed": "アップロードに失敗しました: {{error}}",
     "messageTooLong": "添付情報とチーム指示を含むメッセージが {{limit}} 文字を超えています。短くしてから送信してください。",
     "failedToSend": "メッセージ送信に失敗しました。再試行してください。",
     "failedToContinue": "目標の続行に失敗しました。再試行してください。",
     "runtimeBadge": "取引モニター",
-    "activeResearchGoal": "アクティブなリサーチ目標",
-    "evidenceCollectedTitle": "このリサーチ目標に向けて収集されたエビデンス",
-    "evidenceCount": "{{count}} 件のエビデンス",
-    "uploading": "アップロード中...",
     "haltConnectorTitle": "コネクタの活動を即座に停止",
     "haltConnector": "コネクタを停止",
-    "moreOptions": "その他のオプション",
-    "researchGoal": "リサーチ目標",
-    "agentSwarm": "エージェント Swarm",
     "attachmentChip": "添付ファイル",
     "swarmModeChip": "スウォームモード",
     "goalModeChip": "リサーチ目標",
-    "continueGoalMessage": "リサーチ目標を続行: {{goal}}",
     "loadEarlier": "以前のメッセージを読み込む",
     "authRequired": "リモート API へのアクセスには API キーが必要です。設定で追加するか、ローカルのみで使用する場合はバックエンドを localhost で実行してください。",
     "followUpPlaceholder": "この実行について質問する — 例：なぜドローダウンがこれほど深いのですか？",
@@ -1299,7 +595,6 @@
     "showLessPrompt": "折りたたむ",
     "chart": "チャート",
     "trades": "トレード",
-    "factor": "ファクター分析",
     "studio": "ポートフォリオスタジオ",
     "riskXray": "リスクエックス線",
     "riskDrawdownTitle": "ドローダウン期間",
@@ -1333,7 +628,6 @@
     "exits": "退出",
     "validation": "検証",
     "runCard": "ランカード",
-    "code": "コード",
     "downloadTradesCsv": "トレード CSV をダウンロード",
     "downloadMetricsCsv": "メトリクス CSV をダウンロード",
     "noChartData": "チャートデータがありません",
@@ -1399,7 +693,6 @@
     "structuredMetrics": "構造化メトリクス",
     "noValidationPayload": "検証ペイロードは記録されていません。",
     "noArtifactChecksums": "成果物チェックサムは記録されていません。",
-    "noCodeFiles": "コードファイルがありません。",
     "fullReport": "完全なレポート →",
     "unknown": "不明",
     "noneRecorded": "記録なし",
@@ -1414,9 +707,6 @@
     "sideAll": "すべて",
     "sideBuy": "買い",
     "sideSell": "売り",
-    "copyCode": "コピー",
-    "codeCopied": "コードをコピーしました",
-    "codeLines": "{{count}} 行",
     "tearsheet": "パフォーマンスレポート",
     "monthlyReturns": "月次リターン",
     "annualReturns": "年次リターン",
@@ -1487,7 +777,6 @@
         "other": "その他"
       }
     },
-    "attribution": "アトリビューション",
     "attrBenchmark": "ベンチマーク",
     "attrPortfolio": "ポートフォリオ",
     "attrActive": "アクティブ",
@@ -1998,25 +1287,6 @@
     "stopRunnerTitle": "常駐ランナーを停止",
     "expiresAt": "{{time}} に失効"
   },
-  "swarmStatus": {
-    "partialResults": "途中までの結果",
-    "report": "レポート",
-    "continueWork": "未完了の作業を続ける",
-    "agents": "{{done}}/{{total}} エージェント",
-    "layer": "第 {{current}} ラウンド（全 {{total}} ラウンド）",
-    "agent": "エージェント",
-    "status": "ステータス",
-    "tool": "ツール",
-    "time": "時間",
-    "iters": "パス",
-    "output": "出力",
-    "waitingForEvents": "エージェントイベントを待機中...",
-    "teamStarting": "チームを起動中です。数秒で最初の進捗が届きます…",
-    "detailsUnavailable": "詳細は利用できません",
-    "tokens": "↑{{input}} ↓{{output}} トークン",
-    "estimated": "推定",
-    "tokenSourceUnlabeled": "出典未表記"
-  },
   "mandate": {
     "runtimeMandate": "コネクタマンデート",
     "reauthMandate": "コネクタマンデートを再認可",
@@ -2065,13 +1335,6 @@
     "apiFailedHint": "API リクエストに失敗しました。しばらくしてから再試行してください。",
     "executionFailedHint": "実行に失敗しました。もう一度お試しください。",
     "retry": "再試行"
-  },
-  "pineViewer": {
-    "pineScript": "Pine Script v6",
-    "copied": "コピーしました",
-    "copy": "コピー",
-    "docs": "ドキュメント",
-    "footer": "TradingView Pine エディタ → 新規インジケータ → コードを貼付 → チャートに追加"
   },
   "runComplete": {
     "fullReport": "完全なレポート →",
@@ -2289,28 +1552,6 @@
     "colQty": "数量",
     "colPnl": "損益",
     "colReason": "理由"
-  },
-  "factor": {
-    "title": "ファクター分析",
-    "selectFactor": "ファクターを選択",
-    "icSeries": "日次 IC",
-    "icMa": "20期間移動平均",
-    "icStats": "IC 統計",
-    "icMean": "IC 平均",
-    "icStd": "IC 標準偏差",
-    "ir": "IR",
-    "icPositiveRatio": "IC>0 比率",
-    "icCount": "IC サンプル数",
-    "longShortSpread": "ロング・ショート差",
-    "nGroups": "分位グループ数",
-    "quantileEquity": "分位グループ純資産",
-    "quantileEquityNote": "Group_1 はファクター値が最も低いグループ、Group_N は最も高いグループです。上位と下位の分位グループ間の差が選別力を示します。",
-    "correlation": "IC 相関",
-    "correlationNote": "各ファクターの日次 IC 時系列のペアワイズ相関。相関が高いファクターは重複した情報を持ちます。",
-    "insufficientOverlap": "ファクター IC シリーズの共通日付の重複が不十分なため、IC 相関を計算できません。",
-    "loading": "ファクター分析結果を読み込み中…",
-    "error": "ファクター分析結果の読み込みに失敗しました",
-    "noFactorData": "この実行には利用可能なファクター分析結果がありません。"
   },
   "portfolio": {
     "page": {
@@ -2569,76 +1810,6 @@
     "fundamentalsRequirement": "基本面因子にはPIT安全なSEC財務情報と米国株ユニバース（S&P 500）が必要です。",
     "noEvaluableFactors": "評価できる因子がありません。期間を延ばし、必要なデータ項目と株式ユニバースを確認してください。"
   },
-  "customProviders": {
-    "loadFailed": "カスタムプロバイダーを読み込めませんでした",
-    "testPassed": "プロバイダーテストに成功しました",
-    "testFailed": "プロバイダーテストに失敗しました",
-    "saved": "ローカルの資格情報保管庫に保存しました",
-    "saveFailed": "プロバイダーの保存に失敗しました",
-    "activationFailed": "プロバイダーの有効化に失敗しました",
-    "title": "カスタム OpenAI 互換プロバイダー",
-    "description": "チャット補完 API に互換性のあるプロバイダーを追加します。テストでは短いモデルリクエストを送信し、成功後にキーを OS の資格情報保管庫へ保存します。",
-    "keyPrivate": "キーは表示されません",
-    "active": "有効",
-    "keyStored": "キー保存済み",
-    "activate": "有効にする",
-    "empty": "カスタムプロバイダーはまだありません。追加してテストしてから保存してください。",
-    "add": "プロバイダーを追加",
-    "id": "プロバイダー ID",
-    "idHint": "小文字、数字、ピリオド、ハイフン、アンダースコアを使用します。",
-    "label": "表示名",
-    "labelPlaceholder": "マイプロバイダー",
-    "baseUrl": "API ベース URL",
-    "urlHint": "API のルート URL を指定してください。URL に API キーを含めないでください。",
-    "model": "モデル",
-    "key": "API キー",
-    "keyPlaceholder": "今回のテスト用のキーを入力",
-    "testing": "テスト中…",
-    "test": "接続をテスト",
-    "saving": "保存中…",
-    "save": "テスト済みプロバイダーを保存",
-    "saveHint": "テスト成功後に保存できます。有効化には別途確認が必要です。",
-    "confirm": "今後のエージェントリクエストに {{label}} を使用しますか？",
-    "activated": "{{label}} が有効になりました",
-    "preview": "テスト成功：{{preview}}",
-    "error": "プロバイダーテスト失敗：{{error}}",
-    "waiting": "プロバイダーの応答に時間がかかっています（{{seconds}} 秒）。サーバーがタイムアウトするまで待機します。"
-  },
-  "pixelOffice": {
-    "title": "ピクセルオフィス",
-    "description": "調査タスクを計画・割り当てます。割り当てでは実行は始まりません。役職はラベルであり、取引権限を付与しません。",
-    "refresh": "更新",
-    "loading": "オフィスを読み込み中…",
-    "unavailable": "オフィスを利用できません。再読み込みしてください。",
-    "floor": "オフィスフロア",
-    "taskCount": "未完了タスク：{{count}}",
-    "board": "タスクボード",
-    "empty": "タスクはまだありません。",
-    "assignee": "担当者",
-    "unassigned": "未割り当て",
-    "result": "完了結果",
-    "complete": "完了を記録",
-    "create": "タスクを作成",
-    "taskTitle": "タスク名",
-    "instructions": "指示",
-    "priority": "優先度",
-    "ranksTitle": "組織上の役職",
-    "priorities": {
-      "low": "低",
-      "normal": "通常",
-      "high": "高"
-    },
-    "statuses": {
-      "queued": "待機中",
-      "assigned": "割り当て済み",
-      "completed": "完了"
-    },
-    "ranks": {
-      "Operator": "担当者",
-      "Senior": "シニア",
-      "Lead": "リーダー"
-    }
-  },
   "runnerBudget": {
     "unavailable": "モデル費用の状態を取得できません。",
     "warning": "取引がなくてもモデル呼び出しには費用がかかります。",
@@ -2660,50 +1831,6 @@
     "limitsNote": "判断ごとに新しい会話を使います。応答後に上限を確認するため、その応答分を超過する場合があります。使用量不明や超過時は既存の停止スイッチが作動します。",
     "pricesNote": "料金は利用者が設定する推定値です。入力・キャッシュ書込の最高料金を使ってください。キャッシュ割引と補助モデル呼び出しは推定に含みません。",
     "stopToEdit": "変更する前にランナーを停止してください。"
-  },
-  "paper": {
-    "title": "模擬取引",
-    "description": "仮想資金で日次取引を検証します。証券会社へ注文は送りません。現金配当を含まず、総収益ではありません。",
-    "accounts": "口座",
-    "newAccount": "模擬口座を作成",
-    "eligible": "{{date}} 以降に開始。休場日は次の利用可能な取引日を待ちます。",
-    "cash": "現金",
-    "pending": "初回の決済待ち",
-    "label": "口座名",
-    "market": "市場",
-    "start": "開始",
-    "today": "今日",
-    "nextSession": "次の取引日",
-    "initialPositions": "初期保有（数量と平均取得価格）",
-    "symbol": "銘柄（例 AAPL.US）",
-    "quantity": "数量",
-    "cost": "平均取得価格",
-    "remove": "削除",
-    "addPosition": "保有を追加",
-    "create": "口座を作成",
-    "working": "処理中…",
-    "advance": "日次取引を決済",
-    "executionNote": "確定した日足のみを使用します。戦略は前日までのデータを読み、執行日の終値で約定します。通常の取引終了から30分お待ちください。自動実行は設定されません。",
-    "date": "執行日",
-    "mode": "入力方法",
-    "orders": "注文を指定",
-    "strategy": "戦略ファイル",
-    "strategyPath": "実行環境の strategies フォルダー内のパス",
-    "side": "売買",
-    "buy": "買い",
-    "sell": "売り",
-    "addOrder": "注文を追加",
-    "emptyOrders": "注文がなければ評価のみ。成行注文は日次終値で約定し、日中の執行は再現しません。",
-    "saved": "台帳を保存しました。",
-    "notSaved": "台帳は変更されていません。結果を確認して再試行してください。",
-    "result": "実行結果",
-    "price": "価格",
-    "fee": "手数料",
-    "history": "口座価値の履歴",
-    "nav": "純資産額",
-    "us": "米国株 · USD",
-    "hk": "香港株 · HKD",
-    "cn_a": "中国A株 · CNY"
   },
   "shannon": {
     "regionLabel": "Shannon 保有銘柄診断",
@@ -2870,25 +1997,5 @@
     "credentialsRequired": "認証情報が必要",
     "downloaded": "取得済み · 網羅性未検証",
     "coverageHint": "取得行は間引かず保存します。取引カレンダーや時間グリッドで検証したデータのみ完全と表示し、履歴の欠落を直近データで置き換えません。"
-  },
-  "updates": {
-    "title": "ソフトウェア更新",
-    "preserve": "既存の設定、認証情報、会話を引き継ぎます。同じインストールアカウントとデータディレクトリを使用してください。",
-    "check": "更新を確認",
-    "working": "お待ちください…",
-    "current": "実行中のバージョン：{{version}}",
-    "available": "新しいバージョン：{{version}}",
-    "currentLatest": "最新リリース：{{version}}。これより新しいバージョンはありません。",
-    "pip": "サーバーの既存の Python 環境でこのコマンドを実行し、サービスを再起動してください。",
-    "container": "デプロイ先で元の Compose 設定を使ってイメージを更新するか再ビルドし、既存のデータボリュームをすべて保持してください。",
-    "desktop": "実行中の作業を終えてください。アプリを閉じ、検証済みの更新をインストールして再起動します。",
-    "source": "元のソースまたはパッケージ管理ツールで更新し、ローカル変更、追加依存関係、制約を保持してサービスを再起動してください。",
-    "manual": "このビルドに自動更新はありません。元の配布元の次の Desktop 版を上書きインストールし、ユーザーデータを保持してください。",
-    "completed": "更新先の Desktop とバックエンドが起動しました。",
-    "interrupted": "前回の更新は正常に完了しませんでした。ログを確認し、設定や復旧ファイルを削除しないでください。",
-    "install": "更新して再起動",
-    "installing": "更新をダウンロードして検証中です。インストール後に再起動します。",
-    "checkFailed": "更新を確認できません。接続やサーバーへのアクセスを確認して再試行してください。",
-    "installFailed": "インストーラーへの引き継ぎに失敗しました。データは保持されています。ログを確認し、更新を再確認してください。"
   }
 }

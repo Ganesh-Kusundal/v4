@@ -13,25 +13,18 @@ function renderNavigation(path = "/", collapsed = false) {
 it("keeps core features directly reachable and hides experimental tabs by default", () => {
   renderNavigation();
   expect(within(screen.getByRole("region", { name: "Everyday research" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/", "/agent", "/reports", "/research-artifacts", "/paper-trading", "/portfolio"]);
+    .toEqual(["/", "/agent", "/reports", "/research-artifacts", "/portfolio"]);
   expect(within(screen.getByRole("region", { name: "Specialized analysis" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/intraday-edge", "/backtesting-lab", "/alpha-zoo", "/options", "/correlation"]);
+    .toEqual(["/intraday-edge", "/backtesting-lab", "/options", "/correlation"]);
   expect(within(screen.getByRole("region", { name: "Automation & setup" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/scheduled", "/runtime", "/settings"]);
+    .toEqual(["/runtime", "/settings"]);
   expect(screen.getByRole("link", { name: "Market Overview" })).toHaveAttribute("aria-current", "page");
 });
 
-it("shows experimental tabs when ?experimental=1 is present", () => {
-  renderNavigation("/?experimental=1");
-  expect(within(screen.getByRole("region", { name: "Automation & setup" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/pixel-office", "/scheduled", "/runtime", "/settings"]);
-});
-
-it("retains labels and help in a compact sidebar, including nested factor routes", () => {
-  renderNavigation("/alpha-zoo/compare", true);
-  const link = screen.getByRole("link", { name: "Factor research" });
+it("retains labels and help in a compact sidebar", () => {
+  renderNavigation("/options", true);
+  const link = screen.getByRole("link", { name: "Options analysis" });
   expect(link).toHaveAttribute("aria-current", "page");
-  expect(link).toHaveAttribute("title", expect.stringContaining("stock-selection signals"));
   expect(screen.getByRole("navigation").querySelectorAll('[aria-current="page"]')).toHaveLength(1);
 });
 
@@ -42,14 +35,11 @@ it("explains the backtest prerequisite and the separate location of chat-generat
   expect(screen.getByRole("link", { name: "Start with the research assistant" })).toHaveAttribute("href", "/agent");
 });
 
-it("resets page help on navigation and states the scheduler prerequisite", () => {
+it("resets page help on navigation", () => {
   renderNavigation("/reports");
   fireEvent.click(screen.getByText("How to use Backtest reports"));
-  fireEvent.click(screen.getByRole("link", { name: "Scheduled research" }));
-  const summary = screen.getByText("How to use Scheduled research");
-  expect(summary.closest("details")).not.toHaveAttribute("open");
-  fireEvent.click(summary);
-  expect(screen.getByText(/local scheduler must be enabled/)).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "Trading status" }));
+  expect(screen.queryByText("How to use Backtest reports")).not.toBeInTheDocument();
 });
 
 it("opens a labeled feature menu in compact mode and returns focus on Escape", () => {
@@ -58,9 +48,8 @@ it("opens a labeled feature menu in compact mode and returns focus on Escape", (
   fireEvent.click(trigger);
   const menu = screen.getByRole("navigation", { name: "Browse features" });
   expect(within(menu).getByText("Options analysis")).toBeVisible();
-  expect(within(menu).queryByText("Pixel Office")).not.toBeInTheDocument();
   expect(within(menu).getByText("Trading status")).toBeVisible();
-  expect(within(menu).getAllByRole("link")).toHaveLength(14);
+  expect(within(menu).getAllByRole("link")).toHaveLength(11);
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("navigation", { name: "Browse features" })).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
@@ -73,13 +62,4 @@ it("closes the feature menu after selecting a destination", () => {
   fireEvent.click(within(menu).getByRole("link", { name: "Backtest reports" }));
   expect(screen.queryByRole("navigation", { name: "Browse features" })).not.toBeInTheDocument();
   expect(screen.getByText("How to use Backtest reports")).toBeInTheDocument();
-});
-
-
-it("links paper accounts and explains completed-session simulation", () => {
-  renderNavigation("/paper-trading");
-  expect(screen.getByRole("link", { name: "Paper trading" })).toHaveAttribute("aria-current", "page");
-  fireEvent.click(screen.getByText("How to use Paper trading"));
-  expect(screen.getByText(/No broker orders are sent/)).toBeVisible();
-  expect(screen.getByText(/Only completed daily bars can settle/)).toBeVisible();
 });

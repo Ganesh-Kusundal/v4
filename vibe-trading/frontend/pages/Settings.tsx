@@ -2,10 +2,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { KeyRound, Loader2, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { SoftwareUpdateSettings } from "@/components/settings/SoftwareUpdateSettings";
-import { ChannelSettings } from "@/components/settings/ChannelSettings";
-import { isExperimentalTabsEnabled } from "@/components/layout/navigation";
-import { CustomProviderManager } from "@/components/settings/CustomProviderManager";
 import { ModelPicker } from "@/components/settings/ModelPicker";
 import { api, isAuthRequiredError, type LLMProviderOption, type LLMSettings } from "@/lib/api";
 import { getApiAuthKey, setApiAuthKey } from "@/lib/apiAuth";
@@ -281,7 +277,6 @@ export function Settings() {
           <h1 className="text-2xl font-semibold tracking-tight">{t("settings.title")}</h1>
           <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.subtitle")}</p>
         </div>
-        <SoftwareUpdateSettings />
         {!isDesktop && localApiAccessSection}
         <div className="flex min-h-32 items-center justify-center rounded-lg border bg-card p-5 text-sm text-muted-foreground">
           {settingsLoadError ? (
@@ -319,10 +314,7 @@ export function Settings() {
         <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.subtitle")}</p>
       </div>
 
-      <SoftwareUpdateSettings />
       {!isDesktop && localApiAccessSection}
-
-      {isExperimentalTabsEnabled() && <ChannelSettings />}
 
       <div className="space-y-2">
         <h2 className="text-lg font-semibold tracking-tight">{t("settings.llmSettings")}</h2>
@@ -547,10 +539,6 @@ export function Settings() {
           </div>
         </section>
       </form>
-
-      <CustomProviderManager onActivated={() => {
-        void api.getLLMSettings().then((value) => { setSettings(value); setForm(toForm(value)); });
-      }} />
     </div>
   );
 }

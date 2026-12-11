@@ -1,24 +1,6 @@
-export interface UploadedAttachment {
-  filename: string;
-  filePath: string;
-}
-
 const ATTACHMENTS_OPEN = "[Uploaded files: ";
 const ATTACHMENTS_CLOSE = "]\n\n";
 const LEGACY_ATTACHMENT = /^\[Uploaded file: (.+), path: [^\n]*\]\n\n/;
-
-/** Add a machine-readable attachment envelope to the agent prompt. */
-export function prependUploadedAttachments(
-  prompt: string,
-  attachments: UploadedAttachment[],
-): string {
-  if (attachments.length === 0) return prompt;
-  const payload = attachments.map(({ filename, filePath }) => ({
-    filename,
-    path: filePath,
-  }));
-  return `${ATTACHMENTS_OPEN}${JSON.stringify(payload)}${ATTACHMENTS_CLOSE}${prompt}`;
-}
 
 /** Strip attachment paths from a stored prompt before rendering it. */
 export function extractUploadedAttachments(content: string): {

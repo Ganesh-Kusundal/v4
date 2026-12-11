@@ -1,8 +1,7 @@
 import { Suspense, lazy, type ComponentType } from "react";
-import { createBrowserRouter, useLocation } from "react-router";
+import { createBrowserRouter } from "react-router";
 import { RouteErrorBoundary } from "@/components/common/RouteErrorBoundary";
 import { Layout } from "@/components/layout/Layout";
-import { isExperimentalTabsEnabled } from "@/components/layout/navigation";
 
 const CHUNK_RELOAD_KEY = "vt-chunk-reload-path";
 
@@ -86,17 +85,11 @@ const Settings = lazyWithRetry(() =>
 const Runtime = lazyWithRetry(() =>
   import("@/pages/Runtime").then((m) => ({ default: m.Runtime })),
 );
-const Scheduled = lazyWithRetry(() =>
-  import("@/pages/Scheduled").then((m) => ({ default: m.Scheduled })),
-);
 const Reports = lazyWithRetry(() =>
   import("@/pages/Reports").then((m) => ({ default: m.Reports })),
 );
 const ResearchArtifacts = lazyWithRetry(() =>
   import("@/pages/ResearchArtifacts").then((m) => ({ default: m.ResearchArtifacts })),
-);
-const PaperTrading = lazyWithRetry(() =>
-  import("@/pages/PaperTrading").then((m) => ({ default: m.PaperTrading })),
 );
 const Portfolio = lazyWithRetry(() =>
   import("@/pages/Portfolio").then((m) => ({ default: m.Portfolio })),
@@ -104,33 +97,9 @@ const Portfolio = lazyWithRetry(() =>
 const Correlation = lazyWithRetry(() =>
   import("@/pages/Correlation").then((m) => ({ default: m.Correlation })),
 );
-const AlphaZoo = lazyWithRetry(() =>
-  import("@/pages/AlphaZoo").then((m) => ({ default: m.AlphaZoo })),
-);
 const OptionsLab = lazyWithRetry(() =>
   import("@/pages/OptionsLab").then((m) => ({ default: m.OptionsLab })),
 );
-const PixelOffice = lazyWithRetry(() =>
-  import("@/pages/PixelOffice").then((m) => ({ default: m.PixelOffice })),
-);
-
-function ExperimentalGate({ Component, name }: { Component: ComponentType; name: string }) {
-  const { search } = useLocation();
-  if (!isExperimentalTabsEnabled(search)) {
-    return (
-      <div className="mx-auto max-w-xl p-8 text-sm">
-        <div className="rounded-lg border border-border bg-card p-6 space-y-2">
-          <h1 className="text-base font-semibold">{name} is disabled by default</h1>
-          <p className="text-muted-foreground">
-            This experimental surface is quarantined. Pass <code>?experimental=1</code> in the URL or set{" "}
-            <code>VITE_ENABLE_EXPERIMENTAL_TABS=true</code> to enable it.
-          </p>
-        </div>
-      </div>
-    );
-  }
-  return <Component />;
-}
 
 function PageLoader() {
   return (
@@ -160,24 +129,20 @@ export const router = createBrowserRouter([
           { path: "/dashboard", element: wrap(Dashboard) },
           { path: "/about", element: wrap(Home) },
           { path: "/agent", element: wrap(Agent) },
-          { path: "/pixel-office", element: <Suspense fallback={<PageLoader />}><ExperimentalGate Component={PixelOffice} name="Pixel Office" /></Suspense> },
           { path: "/runtime", element: wrap(Runtime) },
-          { path: "/scheduled", element: wrap(Scheduled) },
           { path: "/reports", element: wrap(Reports) },
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
-          { path: "/paper-trading", element: wrap(PaperTrading) },
           { path: "/portfolio", element: wrap(Portfolio) },
           { path: "/settings", element: wrap(Settings) },
           { path: "/runs/:runId", element: wrap(RunDetail) },
           { path: "/compare", element: wrap(Compare) },
           { path: "/correlation", element: wrap(Correlation) },
           { path: "/options", element: wrap(OptionsLab) },
-          { path: "/alpha-zoo", element: wrap(AlphaZoo) },
-          { path: "/alpha-zoo/bench", element: wrap(AlphaZoo) },
-          { path: "/alpha-zoo/compare", element: wrap(AlphaZoo) },
-          { path: "/alpha-zoo/:alphaId", element: wrap(AlphaZoo) },
+
+
+
         ],
       },
     ],

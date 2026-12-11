@@ -1,16 +1,12 @@
-import {
-  extractUploadedAttachments,
-  prependUploadedAttachments,
-} from "@/lib/attachments";
+import { extractUploadedAttachments } from "@/lib/attachments";
 
 describe("attachment prompt envelope", () => {
   it("round-trips multiple attachments without exposing paths in display metadata", () => {
-    const prompt = prependUploadedAttachments("Compare them", [
-      { filename: "trades.csv", filePath: "uploads/a.csv" },
-      { filename: "chart.png", filePath: "uploads/b.png" },
-    ]);
+    const prompt = `[Uploaded files: ${JSON.stringify([
+      { filename: "trades.csv", path: "uploads/a.csv" },
+      { filename: "chart.png", path: "uploads/b.png" },
+    ])}]\n\nCompare them`;
 
-    expect(prompt).toContain("uploads/a.csv");
     expect(extractUploadedAttachments(prompt)).toEqual({
       content: "Compare them",
       filenames: ["trades.csv", "chart.png"],

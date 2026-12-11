@@ -59,7 +59,6 @@ vi.mock("@/lib/apiAuth", () => ({
   setApiAuthKey: vi.fn(),
 }));
 
-vi.mock("@/components/settings/ChannelSettings", () => ({ ChannelSettings: () => null }));
 
 const providers = [
   { name: "openai-codex", label: "OpenAI Codex", api_key_env: null, base_url_env: null,
