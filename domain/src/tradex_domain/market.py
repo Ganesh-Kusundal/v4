@@ -134,7 +134,9 @@ class Quote(Serializable):
     open_interest: Quantity | None = None
     ohlc: OHLC | None = None
     depth: Depth | None = None
-    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+    #: Required, keyword-only: a quote carries the venue/feed time it was observed
+    #: at; nothing may stamp "now" on its behalf.
+    timestamp: datetime = field(kw_only=True)
     exchange: str = ""
     provider: str = ""
     metadata: dict[str, object] | None = None

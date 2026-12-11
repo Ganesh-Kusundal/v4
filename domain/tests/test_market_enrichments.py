@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from tradex_domain import Equity, Price, Quantity
 from tradex_domain.market import Depth, Quote
+
+_TS = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -95,6 +98,7 @@ class TestQuoteSpread:
             ltp=_p("100.00"),
             bid=_p("99.50"),
             ask=_p("100.50"),
+            timestamp=_TS,
         )
         assert quote.spread == _p("1.00")
 
@@ -103,6 +107,7 @@ class TestQuoteSpread:
             instrument=_instrument(),
             ltp=_p("100.00"),
             bid=_p("99.50"),
+            timestamp=_TS,
         )
         assert quote.spread is None
 
@@ -114,6 +119,7 @@ class TestQuoteMidPrice:
             ltp=_p("100.00"),
             bid=_p("99.00"),
             ask=_p("101.00"),
+            timestamp=_TS,
         )
         assert quote.mid_price == _p("100.00")
 
@@ -122,5 +128,6 @@ class TestQuoteMidPrice:
             instrument=_instrument(),
             ltp=_p("100.00"),
             ask=_p("101.00"),
+            timestamp=_TS,
         )
         assert quote.mid_price is None

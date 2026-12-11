@@ -35,6 +35,15 @@ class Clock(Protocol):
 
 
 @runtime_checkable
+class TradingClock(Clock, Protocol):
+    """Clock with simulation controls (``advance``, ``is_live``)."""
+
+    def advance(self, to: datetime) -> None: ...
+
+    def is_live(self) -> bool: ...
+
+
+@runtime_checkable
 class MarketDataPort(Protocol):
     """Unified market data access across live, paper, backtest and replay."""
 
@@ -107,4 +116,5 @@ __all__ = [
     "JournalPort",
     "LakePort",
     "MarketDataPort",
+    "TradingClock",
 ]

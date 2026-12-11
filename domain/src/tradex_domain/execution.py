@@ -7,7 +7,7 @@ Order lifecycle: NEW -> PENDING -> ACK -> PARTIALLY_FILLED -> FILLED
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 
 from tradex_domain.enums import (
@@ -284,7 +284,7 @@ class Fill(Serializable):
     side: OrderSide
     quantity: Quantity
     price: Price
-    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+    timestamp: datetime
     #: Exchange/broker trade identifier when the venue provides one (e.g.
     #: Dhan ``tradeId``). Lets the live-fill bridge distinguish two genuine
     #: equal-lot partial fills of the same order from a re-published fill.

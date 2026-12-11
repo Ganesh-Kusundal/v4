@@ -6,7 +6,7 @@ can use it without a layering violation.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from tradex_domain.enums import Timeframe
@@ -106,5 +106,5 @@ def build_depth(
         instrument=instrument,
         bids=bids,
         asks=asks,
-        timestamp=timestamp or datetime.now(UTC),
+        timestamp=timestamp,
     )

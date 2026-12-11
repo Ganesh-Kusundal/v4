@@ -54,19 +54,11 @@ def test_nse_holidays_2026_seeded_from_store_evidence() -> None:
     assert date(2026, 6, 26) in NSE_HOLIDAYS_2026
 
 
-def test_is_market_open_default_is_ist_not_host_time(monkeypatch) -> None:
-    """On a non-IST host the default must still read IST wall clock."""
-    from datetime import UTC, datetime
+def test_is_market_open_takes_an_explicit_instant() -> None:
+    """The calendar no longer reads a clock; aware input is judged on IST wall time."""
+    from tradex_domain.market_calendar import NSETradingCalendar
 
-    from tradex_domain import market_calendar
-
-    class _HostClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            # 04:30 UTC == 10:00 IST: open. A naive read would compare 04:30.
-            instant = datetime(2026, 8, 6, 4, 30, tzinfo=UTC)
-            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
-
-    monkeypatch.setattr(market_calendar, "datetime", _HostClock)
-    cal = market_calendar.NSETradingCalendar()
-    assert cal.is_market_open() is True
+    cal = NSETradingCalendar()
+    # 04:30 UTC == 10:00 IST: open. Judged on UTC wall time (04:30) it would not be.
+    assert cal.is_market_open(datetime(2026, 8, 6, 4, 30, tzinfo=UTC).astimezone(IST)) is True
+    assert cal.is_market_open(datetime(2026, 8, 6, 16, 0, tzinfo=IST)) is False

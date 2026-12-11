@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType, TimeInForce
@@ -9,6 +10,8 @@ from tradex_domain.events import OrderFilled, OrderPlaced
 from tradex_domain.execution import Fill, Order, OrderReceipt, OrderRequest
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
+
+_TS = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
 
 def _inst() -> Equity:
@@ -47,6 +50,7 @@ def test_fill_carries_correlation_id() -> None:
         side=OrderSide.BUY,
         quantity=Quantity(Decimal("1")),
         price=Price(Decimal("100")),
+        timestamp=_TS,
         correlation_id=CorrelationId("corr-fill"),
     )
     assert fill.correlation_id == CorrelationId("corr-fill")
@@ -63,7 +67,9 @@ def test_order_receipt_carries_correlation_id() -> None:
 
 
 def test_domain_events_carry_correlation_id() -> None:
-    placed = OrderPlaced(order=_order("corr-evt"), correlation_id=CorrelationId("corr-evt"))
+    placed = OrderPlaced(
+        order=_order("corr-evt"), timestamp=_TS, correlation_id=CorrelationId("corr-evt")
+    )
     assert placed.correlation_id == CorrelationId("corr-evt")
 
     fill = Fill(
@@ -72,7 +78,8 @@ def test_domain_events_carry_correlation_id() -> None:
         side=OrderSide.BUY,
         quantity=Quantity(Decimal("1")),
         price=Price(Decimal("100")),
+        timestamp=_TS,
         correlation_id=CorrelationId("corr-fill-evt"),
     )
-    filled = OrderFilled(fill=fill, correlation_id=CorrelationId("corr-fill-evt"))
+    filled = OrderFilled(fill=fill, timestamp=_TS, correlation_id=CorrelationId("corr-fill-evt"))
     assert filled.correlation_id == CorrelationId("corr-fill-evt")

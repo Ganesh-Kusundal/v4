@@ -373,6 +373,7 @@ class TestFillPredicates:
             side=OrderSide.BUY,
             quantity=Quantity(Decimal("10")),
             price=Price(Decimal("100")),
+            timestamp=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
         )
         assert fill.side == OrderSide.BUY
 
@@ -383,6 +384,7 @@ class TestFillPredicates:
             side=OrderSide.SELL,
             quantity=Quantity(Decimal("10")),
             price=Price(Decimal("100")),
+            timestamp=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
         )
         assert fill.side == OrderSide.SELL
 

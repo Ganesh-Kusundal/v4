@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
+from tradex_domain.ports import TradingClock  # noqa: F401  (re-export; was importable here)
+
 
 class LiveClock:
     """Wall-clock for live and paper environments."""
@@ -66,9 +68,13 @@ class ReplayClock:
     def __init__(self, timestamps: Iterable[datetime] | None = None) -> None:
         self._timestamps: list[datetime] = list(timestamps or [])
         self._index = 0
-        self._now = self._timestamps[0] if self._timestamps else datetime.now(UTC)
+        #: Unset until a timestamp is supplied or fed; there is no wall clock to
+        #: fall back on, so ``now()`` refuses rather than inventing one.
+        self._now: datetime | None = self._timestamps[0] if self._timestamps else None
 
     def now(self) -> datetime:
+        if self._now is None:
+            raise RuntimeError("ReplayClock has no timestamp yet: feed() or advance() first")
         return self._now
 
     def advance(self, to: datetime) -> None:

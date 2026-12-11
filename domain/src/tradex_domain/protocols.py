@@ -32,6 +32,7 @@ from tradex_domain.ports import (
     JournalPort,
     MarketDataPort,
 )
+from tradex_domain.ports import TradingClock as TradingClock  # re-export (shim)
 from tradex_domain.research import ArtifactBytes, RunSpec, RunStatus
 from tradex_domain.value_objects import InstrumentId, OrderId, Price
 
@@ -430,19 +431,6 @@ __all__ = [
 # ---------------------------------------------------------------------------
 # Zero-Discrepancy Environment Abstractions
 # ---------------------------------------------------------------------------
-
-@runtime_checkable
-class TradingClock(Clock, Protocol):
-    """Extended clock with control methods for simulation.
-
-    LiveClock: real wall-clock, advance() is no-op.
-    SimClock: deterministic, advance() moves time forward.
-    ReplayClock: feeds pre-recorded event timestamps.
-    """
-
-    def advance(self, to: datetime) -> None: ...
-    def is_live(self) -> bool: ...
-
 
 MarketDataProvider = MarketDataPort  # alias (W2A T1)
 OrderGateway = BrokerOrdersPort  # alias (W2A T1)

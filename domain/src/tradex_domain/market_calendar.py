@@ -147,13 +147,11 @@ class NSETradingCalendar:
         """Get the market close time (15:30 IST)."""
         return self._MARKET_CLOSE
 
-    def is_market_open(self, dt: datetime | None = None) -> bool:
-        """Check if the market is currently open (weekday + 09:15-15:30)."""
-        if dt is None:
-            # Session bounds are IST wall clock; a naive ``datetime.now()``
-            # answers in the host's zone, so a UTC container gates 5h30m off.
-            dt = datetime.now(IST)
+    def is_market_open(self, dt: datetime) -> bool:
+        """Check if the market is open at *dt* (weekday + 09:15-15:30 IST).
 
+        *dt* is required: asking "now" is the caller's clock, not this module's.
+        """
         if not self.is_trading_day(dt.date()):
             return False
 
