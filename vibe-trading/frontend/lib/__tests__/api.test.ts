@@ -95,14 +95,14 @@ describe("api request helper", () => {
     } satisfies Partial<ApiError>);
   });
 
-  it("sends the stored API key when fetching a correlation matrix", async () => {
+  it("sends the stored API key on a read request", async () => {
     vi.stubGlobal("localStorage", {
       getItem: vi.fn(() => "remote-test-key"),
       setItem: vi.fn(),
       removeItem: vi.fn(),
     });
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ labels: ["A", "B"], matrix: [[1, 0], [0, 1]] }), {
+      new Response(JSON.stringify([]), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -111,46 +111,9 @@ describe("api request helper", () => {
 
     const { api } = await loadApiModule();
 
-    await expect(api.getCorrelation("A,B", 90, "pearson")).resolves.toEqual({
-      labels: ["A", "B"],
-      matrix: [[1, 0], [0, 1]],
-    });
+    await expect(api.listSessions()).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledWith(
-      "/correlation?codes=A%2CB&days=90&method=pearson",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer remote-test-key" }),
-      }),
-    );
-  });
-
-  it("sends the stored API key when fetching a correlation regime timeline", async () => {
-    vi.stubGlobal("localStorage", {
-      getItem: vi.fn(() => "remote-test-key"),
-      setItem: vi.fn(),
-      removeItem: vi.fn(),
-    });
-    const regime = {
-      labels: ["A", "B"],
-      dates: ["2024-01-01"],
-      density: [0.5],
-      smoothed: [0.5],
-      fused: [0],
-      episodes: [],
-      params: {},
-    };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(regime), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const { api } = await loadApiModule();
-
-    await expect(api.getCorrelationRegime("A,B", 90)).resolves.toEqual(regime);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/correlation/regime?codes=A%2CB&days=90",
+      "/sessions",
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: "Bearer remote-test-key" }),
       }),
@@ -179,7 +142,7 @@ describe("api request helper", () => {
     await i18n.changeLanguage("en");
 
     expect(apiModule.AUTH_REQUIRED_MESSAGE).toBe("Add an API key in Settings.");
-    await expect(apiModule.api.getCorrelation("A,B", 90, "pearson")).rejects.toMatchObject({
+    await expect(apiModule.api.listSessions()).rejects.toMatchObject({
       status: 401,
       message: "Add an API key in Settings.",
     } satisfies Partial<ApiError>);
