@@ -190,3 +190,55 @@ def test_equal_scores_order_on_the_instrument_id_not_the_display_symbol() -> Non
         "NSE:RELIANCE",
     ], "tied candidates are not ordered by the immutable instrument id"
     assert [r.rank for r in results] == [1, 2, 3]
+
+
+# --- W2C T4: ScannerEngine evaluates a ScreenSpec ----------------------------
+
+def _screen_engine(closes: dict[str, float]) -> ScannerEngine:
+    """Engine warmed through ``consume`` -- no provider, no lake."""
+    from decimal import Decimal
+
+    from tradex_domain import OHLC, Candle, Price, Quantity, Timeframe
+
+    engine = ScannerEngine(object(), min_call_interval=0.0, as_of=_DECISION)
+    for sym, close in closes.items():
+        p = Price(value=Decimal(str(close)))
+        engine.consume(Candle(
+            instrument=Equity.of("NSE", sym), timeframe=Timeframe.D1,
+            ohlc=OHLC(open=p, high=p, low=p, close=p),
+            volume=Quantity(value=Decimal("1")), timestamp=_DECISION - timedelta(hours=1),
+        ))
+    return engine
+
+
+def _spec(top_n: int):
+    from decimal import Decimal
+
+    from tradex_domain.research import (
+        FeatureDefinition, PredicateOperator, RankDirection, RankTerm, ScreenExpression, ScreenSpec,
+    )
+
+    return ScreenSpec(
+        id="s", version="1",
+        expression=ScreenExpression(
+            kind="leaf", operator=PredicateOperator.GT, feature_id="px", bounds=(Decimal("10"),)
+        ),
+        feature_definitions=(FeatureDefinition(
+            feature_id="px", calculation_id="close", version="1", input_field="close",
+            timeframe="1d", lookback=1, unit="inr"),),
+        rank_terms=(RankTerm(feature_id="px", direction=RankDirection.DESCENDING),),
+        top_n=top_n, decision_schedule=("15:30",),
+    )
+
+
+def test_top_n_is_by_score_not_name() -> None:
+    # Alphabetical order is the reverse of score order; LOW fails the filter.
+    closes = {"AAA": 50.0, "BBB": 90.0, "CCC": 70.0, "DDD": 5.0, "EEE": 90.0}
+    engine = _screen_engine(closes)
+    universe = [Equity.of("NSE", s) for s in closes]
+
+    got = engine.screen(_spec(top_n=3), universe)
+
+    assert [r.instrument.symbol for r in got] == ["BBB", "EEE", "CCC"]  # tie BBB/EEE -> id
+    assert [r.rank for r in got] == [1, 2, 3]
+    assert [r.score for r in got] == [90.0, 90.0, 70.0]
