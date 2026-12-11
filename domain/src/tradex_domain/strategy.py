@@ -11,7 +11,7 @@ from tradex_domain.enums import OrderSide, Timeframe
 from tradex_domain.execution import Position
 from tradex_domain.instruments import Instrument
 from tradex_domain.serialization import Serializable
-from tradex_domain.value_objects import Money, Price, Quantity
+from tradex_domain.value_objects import Price, Quantity
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,20 +108,13 @@ class StrategyContext(Serializable):
     state. The engine owns the state and hands the strategy something it can
     read but not write — no live service handle crosses this boundary.
 
-    **Deprecated, and unpopulated:** the ``positions``/``balance`` fields
-    predate the ``portfolio`` view and are not filled by ``_make_context``.
-    ``portfolio`` is canonical — one balance + positions read from the same
-    providers — and is what strategies must read. The two legacy fields are
-    kept only so existing keyword constructions keep working; nothing reads
-    them, so they are dead weight and slated for removal.
+    ``portfolio`` is the one balance + positions view, read from the same
+    providers. (The unread ``positions``/``balance`` fields that predated it
+    were removed in W2A T7.)
     """
 
     instruments: tuple[Instrument, ...] = ()
-    #: Deprecated: superseded by ``portfolio.positions``; never populated.
-    positions: tuple[Position, ...] = ()
     position: Position | None = None
-    #: Deprecated: superseded by ``portfolio.balance``; never populated.
-    balance: Money | None = None
     timestamp: datetime | None = None
     bar_count: int = 0
     #: Read-only analytics view for the current (instrument, timeframe),
