@@ -12,9 +12,12 @@ import re
 from datetime import datetime
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, StrictInt
 from tradex_domain.enums import ExchangeId
 from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
+
+from tradex_interfaces.contracts import BacktestConfig
 
 # Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
 ALLOWED_TOOL_NAMES: tuple[str, ...] = (
@@ -287,6 +290,62 @@ def validate_data_coverage_args(arguments: dict[str, Any] | None = None) -> dict
     if args.get("symbol") is not None:
         out["symbol"] = validate_symbol(args.get("symbol"))
     return out
+
+
+class _ToolArgs(BaseModel):
+    """Base of every tool's argument model: an unknown key is an error (W4D T1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class BacktestArgs(_ToolArgs):
+    strategy: str
+    symbol: str
+    exchange: str = "NSE"
+    interval: str = "1D"
+    start: str | datetime
+    end: str | datetime
+    # Any: validate_backtest_args owns the numeric rules (bool is not a number).
+    initial_capital: Any = None
+    params: dict[str, Any] | None = None
+    config: BacktestConfig | None = None
+    correlation_id: str | None = None
+
+
+class MarketHistoryArgs(_ToolArgs):
+    symbol: str
+    exchange: str = "NSE"
+    interval: str = "1D"
+    start: str | datetime
+    end: str | datetime
+    limit: StrictInt = DEFAULT_HISTORY_LIMIT
+    correlation_id: str | None = None
+
+
+class DataCoverageArgs(_ToolArgs):
+    symbol: str | None = None
+    exchange: str = "NSE"
+
+
+class ListStrategiesArgs(_ToolArgs):
+    pass
+
+
+TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
+    "backtest": BacktestArgs,
+    "data_coverage": DataCoverageArgs,
+    "list_strategies": ListStrategiesArgs,
+    "market_history": MarketHistoryArgs,
+}
+
+
+def parse_tool_args(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Shape-check ``arguments`` against the tool's model; return only what was sent.
+
+    Raises ``pydantic.ValidationError`` (a ``ValueError``) on an unknown or
+    mistyped key, before any tool function or engine constructor runs.
+    """
+    return TOOL_ARG_MODELS[name].model_validate(arguments).model_dump(exclude_unset=True)
 
 
 # Tool specs are the public MCP advertisement. Keep in sync with allowlist.
