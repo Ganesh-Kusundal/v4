@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { withWsAuthTicket } from "../lib/apiAuth";
+import { getStreamClient } from "@/lib/stream";
+import { reduceQuotes, type LiveQuote, type QuotesState } from "@/lib/reducers";
 
-export interface LiveTickQuote {
-  instrument: string;
-  ltp: number;
-  prevClose?: number;
-  changePct?: number;
-  volume?: number;
-  ts?: number;
-  broker?: string;
-}
+export type { LiveQuote };
+export type LiveTickQuote = LiveQuote;
 
 export type LiveSocketStatus = "idle" | "connecting" | "live" | "reconnecting";
 
@@ -18,79 +12,39 @@ export interface UseLiveQuotesOptions {
   throttleMs?: number;
 }
 
-function toFiniteNumber(raw: unknown): number | undefined {
-  if (raw === null || raw === undefined || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
-}
-
-function parseQuoteFrame(msg: Record<string, unknown>): LiveTickQuote | null {
-  const instrument =
-    typeof msg.instrument === "string"
-      ? msg.instrument
-      : typeof msg.instrument_id === "string"
-        ? msg.instrument_id
-        : "";
-  const ltp =
-    toFiniteNumber(msg.ltp) ??
-    toFiniteNumber(msg.last) ??
-    toFiniteNumber(msg.last_price);
-  if (!instrument || ltp === undefined) return null;
-
-  const prevClose = toFiniteNumber(msg.prev_close) ?? toFiniteNumber(msg.close);
-  let changePct = toFiniteNumber(msg.change_pct) ?? toFiniteNumber(msg.change_1d_pct);
-  if (changePct === undefined && prevClose !== undefined && prevClose > 0) {
-    changePct = Number((((ltp - prevClose) / prevClose) * 100).toFixed(2));
-  }
-
-  return {
-    instrument,
-    ltp,
-    prevClose,
-    changePct,
-    volume: toFiniteNumber(msg.volume),
-    ts: toFiniteNumber(msg.ts) ?? Date.now(),
-    broker: typeof msg.broker === "string" ? msg.broker : undefined,
-  };
-}
-
+/**
+ * Live quotes over the one core stream (`/stream`, W3D envelope). Quotes are
+ * server values reduced verbatim — change % is never derived here.
+ */
 export function useLiveQuotes(
   instruments: string[],
   opts: UseLiveQuotesOptions = {},
 ): {
-  quotes: Record<string, LiveTickQuote>;
+  quotes: Record<string, LiveQuote>;
   status: LiveSocketStatus;
   lastTickAt: number | null;
 } {
   const enabled = opts.enabled ?? true;
   const throttleMs = opts.throttleMs ?? 250;
 
-  const normalizedKey = useMemo(() => {
-    const uniq = Array.from(
-      new Set(instruments.map((s) => s.trim()).filter(Boolean)),
-    ).sort();
-    return uniq.join("|");
+  const normalizedList = useMemo(() => {
+    const uniq = Array.from(new Set(instruments.map((s) => s.trim()).filter(Boolean))).sort();
+    return uniq;
   }, [instruments]);
 
-  const normalizedList = useMemo(
-    () => (normalizedKey ? normalizedKey.split("|") : []),
-    [normalizedKey],
-  );
+  const normalizedKey = normalizedList.join("|");
 
-  const [quotes, setQuotes] = useState<Record<string, LiveTickQuote>>({});
+  const [quotes, setQuotes] = useState<QuotesState>({});
   const [status, setStatus] = useState<LiveSocketStatus>("idle");
   const [lastTickAt, setLastTickAt] = useState<number | null>(null);
   const [visible, setVisible] = useState(() =>
     typeof document === "undefined" ? true : document.visibilityState === "visible",
   );
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const activeSubsRef = useRef<Set<string>>(new Set());
-  const desiredListRef = useRef<string[]>(normalizedList);
-  desiredListRef.current = normalizedList;
-
-  const pendingRef = useRef<Record<string, LiveTickQuote>>({});
+  const stateRef = useRef<QuotesState>({});
+  const pendingRef = useRef<QuotesState>({});
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const subscribedRef = useRef<string[]>([]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -99,7 +53,6 @@ export function useLiveQuotes(
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  // Connect/disconnect socket based on enabled + visibility + non-empty list
   useEffect(() => {
     const active = enabled && visible && normalizedList.length > 0;
     if (!active || typeof window === "undefined") {
@@ -107,140 +60,62 @@ export function useLiveQuotes(
       return;
     }
 
-    let disposed = false;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let attempt = 0;
-
+    const client = getStreamClient();
     const flushPending = () => {
       flushTimerRef.current = null;
       const batch = pendingRef.current;
-      const keys = Object.keys(batch);
-      if (keys.length === 0) return;
+      if (Object.keys(batch).length === 0) return;
       pendingRef.current = {};
-      setQuotes((prev) => ({ ...prev, ...batch }));
+      stateRef.current = { ...stateRef.current, ...batch };
+      setQuotes(stateRef.current);
       setLastTickAt(Date.now());
     };
 
-    const syncSubscriptions = (ws: WebSocket) => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      const desired = new Set(desiredListRef.current);
-      const current = activeSubsRef.current;
-
-      const toAdd = Array.from(desired).filter((id) => !current.has(id));
-      const toDrop = Array.from(current).filter((id) => !desired.has(id));
-
-      if (toDrop.length > 0) {
-        ws.send(JSON.stringify({ op: "unsubscribe", instruments: toDrop }));
-        for (const id of toDrop) current.delete(id);
+    const offStatus = client.onStatus((s) => {
+      setStatus(s === "idle" ? "idle" : s);
+    });
+    const off = client.on((envelope) => {
+      const next = reduceQuotes(stateRef.current, envelope);
+      if (next === stateRef.current) return;
+      // Only stage quotes for wanted instruments; reducer state stays pure.
+      for (const [key, value] of Object.entries(next)) {
+        if (value !== stateRef.current[key]) pendingRef.current[key] = value;
       }
-      if (toAdd.length > 0) {
-        ws.send(JSON.stringify({ op: "subscribe", instruments: toAdd, mode: "quote" }));
-        for (const id of toAdd) current.add(id);
+      if (!flushTimerRef.current) {
+        flushTimerRef.current = setTimeout(flushPending, throttleMs);
       }
-    };
+    });
 
-    const connect = async () => {
-      if (disposed) return;
-      setStatus(attempt === 0 ? "connecting" : "reconnecting");
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      let wsUrl = `${proto}//${window.location.host}/ws/ticks`;
-      try {
-        wsUrl = await withWsAuthTicket(wsUrl);
-      } catch {
-        // No stored key (loopback dev mode): connect bare; the relay admits
-        // loopback remotes without a ticket. Ticket-mode failures surface as
-        // a refused upgrade and the normal reconnect path retries.
-      }
-      if (disposed) return;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (disposed || wsRef.current !== ws) return;
-        attempt = 0;
-        activeSubsRef.current.clear();
-        setStatus("live");
-        syncSubscriptions(ws);
-      };
-
-      ws.onmessage = (ev) => {
-        if (disposed || wsRef.current !== ws) return;
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
-        } catch {
-          return;
-        }
-        if (msg.op === "quote") {
-          const parsed = parseQuoteFrame(msg);
-          if (!parsed) return;
-          pendingRef.current[parsed.instrument] = parsed;
-          if (!flushTimerRef.current) {
-            flushTimerRef.current = setTimeout(flushPending, throttleMs);
-          }
-        }
-      };
-
-      ws.onclose = () => {
-        if (wsRef.current === ws) {
-          wsRef.current = null;
-        }
-        activeSubsRef.current.clear();
-        if (disposed) return;
-        attempt += 1;
-        setStatus("reconnecting");
-        const delay = Math.min(15_000, 1000 * Math.pow(2, attempt - 1));
-        reconnectTimer = setTimeout(connect, delay);
-      };
-
-      ws.onerror = () => {
-        // onclose handles reconnect
-      };
-    };
-
-    connect();
+    subscribedRef.current = normalizedList;
+    client.subscribe(normalizedList);
 
     return () => {
-      disposed = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
+      off();
+      offStatus();
+      client.unsubscribe(subscribedRef.current);
+      subscribedRef.current = [];
       if (flushTimerRef.current) {
         clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
       }
       pendingRef.current = {};
-      const ws = wsRef.current;
-      wsRef.current = null;
-      activeSubsRef.current.clear();
-      if (ws) {
-        try {
-          ws.close();
-        } catch {
-          // ignore
-        }
-      }
+      setStatus("idle");
     };
-    // Only reconnect when enabled/visibility/empty-state flips; instrument list diffs happen below.
+    // Reconnect only on enable/visibility flips (stream client owns socket).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, visible, normalizedList.length > 0, throttleMs]);
+  }, [enabled, visible, normalizedKey.length > 0, throttleMs]);
 
-  // Diff subscriptions in-place when instruments change while socket is open
+  // Diff subscriptions in place when the instrument list changes.
   useEffect(() => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    const desired = new Set(normalizedList);
-    const current = activeSubsRef.current;
-    const toAdd = normalizedList.filter((id) => !current.has(id));
-    const toDrop = Array.from(current).filter((id) => !desired.has(id));
-
-    if (toDrop.length > 0) {
-      ws.send(JSON.stringify({ op: "unsubscribe", instruments: toDrop }));
-      for (const id of toDrop) current.delete(id);
-    }
-    if (toAdd.length > 0) {
-      ws.send(JSON.stringify({ op: "subscribe", instruments: toAdd, mode: "quote" }));
-      for (const id of toAdd) current.add(id);
-    }
-  }, [normalizedList]);
+    if (!enabled) return;
+    const client = getStreamClient();
+    const current = subscribedRef.current;
+    const toAdd = normalizedList.filter((id) => !current.includes(id));
+    const toDrop = current.filter((id) => !normalizedList.includes(id));
+    if (toDrop.length) client.unsubscribe(toDrop);
+    if (toAdd.length) client.subscribe(toAdd);
+    subscribedRef.current = normalizedList;
+  }, [normalizedList, enabled]);
 
   return { quotes, status, lastTickAt };
 }

@@ -1,9 +1,15 @@
 /**
- * SSE Hook — auto-reconnect + exponential backoff + LRU dedup + Last-Event-ID resume.
+ * Agent-stream adapter over the one core stream connection (W4E T1/T3).
+ *
+ * The public shape is kept for the Agent page (`connect(url, handlers)`),
+ * but there is no second connection and no EventSource: core agent events
+ * arrive as `agent.<kind>` envelopes on `/stream` (and as the POST turn
+ * stream, published locally by the client). `reduceAgent` dedupes by
+ * per-session event id and translates kinds to the page's handler names.
  */
-
 import { useCallback, useRef } from "react";
-import { getApiAuthKey, withAuthTicket } from "@/lib/apiAuth";
+import { getStreamClient } from "@/lib/stream";
+import { reduceAgent, type AgentStreamState } from "@/lib/reducers";
 
 type EventHandler = (data: Record<string, unknown>) => void;
 type Handlers = Record<string, EventHandler>;
@@ -17,191 +23,60 @@ interface SSEConfig {
   dedupeCapacity?: number;
 }
 
-const DEFAULTS: Required<SSEConfig> = {
-  initialRetryMs: 1000,
-  maxRetryMs: 30000,
-  backoffFactor: 2,
-  dedupeCapacity: 500,
-};
-
 export function useSSE(config?: SSEConfig) {
-  const opts = { ...DEFAULTS, ...config };
-  const sourceRef = useRef<EventSource | null>(null);
+  void config;
   const handlersRef = useRef<Handlers>({});
-  const urlRef = useRef<string>("");
-  const closedRef = useRef(true);
-  const retryCountRef = useRef(0);
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastEventIdRef = useRef<string | null>(null);
+  const sessionRef = useRef<string>("");
+  const stateRef = useRef<AgentStreamState>({ lastEventIdBySession: {} });
+  const unsubscribeRef = useRef<(() => void) | null>(null);
+  const statusOffRef = useRef<(() => void) | null>(null);
   const statusRef = useRef<SSEStatus>("disconnected");
   const onStatusChangeRef = useRef<((s: SSEStatus) => void) | null>(null);
-  const generationRef = useRef(0);
-
-  // LRU dedup set
-  const seenIdsRef = useRef<Set<string>>(new Set());
-  const seenOrderRef = useRef<string[]>([]);
-
-  const trackEventId = useCallback((eventId: string): boolean => {
-    if (!eventId) return false;
-    const seen = seenIdsRef.current;
-    const order = seenOrderRef.current;
-    if (seen.has(eventId)) return true; // duplicate
-    seen.add(eventId);
-    order.push(eventId);
-    if (order.length > opts.dedupeCapacity) {
-      const oldest = order.shift()!;
-      seen.delete(oldest);
-    }
-    return false;
-  }, [opts.dedupeCapacity]);
 
   const setStatus = useCallback((s: SSEStatus) => {
     statusRef.current = s;
     onStatusChangeRef.current?.(s);
   }, []);
 
-  const buildUrl = useCallback((baseUrl: string) => {
-    const sep = baseUrl.includes("?") ? "&" : "?";
-    if (lastEventIdRef.current) {
-      return `${baseUrl}${sep}Last-Event-ID=${encodeURIComponent(lastEventIdRef.current)}`;
-    }
-    return baseUrl;
-  }, []);
+  const connect = useCallback(
+    (url: string, handlers: Handlers) => {
+      const match = url.match(/sessions\/([^/?#]+)/);
+      const sessionId = match ? decodeURIComponent(match[1]) : "";
+      sessionRef.current = sessionId;
+      handlersRef.current = handlers;
+      unsubscribeRef.current?.();
+      statusOffRef.current?.();
 
-  const attach = useCallback((url: string, generation: number) => {
-    if (closedRef.current || generation !== generationRef.current) return;
-
-    const source = new EventSource(url);
-    sourceRef.current = source;
-
-    source.onopen = () => {
-      if (generation !== generationRef.current || sourceRef.current !== source) {
-        return;
-      }
-      retryCountRef.current = 0;
-      setStatus("connected");
-    };
-
-    // Only subscribe to event types the backend actually emits
-    const knownTypes = [
-      "text_delta", "reasoning_delta", "stream_reset", "thinking_done", "tool_call", "tool_result", "compact",
-      "tool_heartbeat", "tool_progress", "llm_usage", "llm_waiting",
-      "swarm.started", "swarm.event",
-      "attempt.created", "attempt.started", "attempt.completed", "attempt.failed",
-      "attempt.cancelled",
-      "message.received", "session.created",
-      "goal.created", "goal.evidence", "goal.updated",
-      "order.proposal",
-      "heartbeat", "done",
-    ];
-
-    const handleRaw = (eventType: string, raw: MessageEvent) => {
-      if (generation !== generationRef.current || sourceRef.current !== source) {
-        return;
-      }
-      if (raw.lastEventId) {
-        lastEventIdRef.current = raw.lastEventId;
-      }
-      if (raw.lastEventId && trackEventId(raw.lastEventId)) return;
-
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(raw.data);
-      } catch {
-        parsed = { raw: raw.data };
-      }
-
-      const handler = handlersRef.current[eventType] ?? handlersRef.current["message"];
-      handler?.(parsed);
-    };
-
-    for (const eventType of knownTypes) {
-      source.addEventListener(eventType, (e) => handleRaw(eventType, e as MessageEvent));
-    }
-
-    source.onerror = () => {
-      if (
-        closedRef.current ||
-        generation !== generationRef.current ||
-        sourceRef.current !== source
-      ) {
-        return;
-      }
-      source.close();
-      sourceRef.current = null;
-      scheduleReconnect(generation);
-    };
-  }, [trackEventId, setStatus]);
-
-  const doConnect = useCallback((generation: number) => {
-    if (closedRef.current || generation !== generationRef.current) return;
-
-    const baseUrl = buildUrl(urlRef.current);
-
-    // When an API key is stored we must first mint a single-use SSE ticket —
-    // EventSource can't send an Authorization header. In loopback dev mode (no
-    // key) the backend bypasses auth, so we connect synchronously and preserve
-    // the original zero-round-trip behavior (and the synchronous test path).
-    if (!getApiAuthKey()) {
-      attach(baseUrl, generation);
-      return;
-    }
-    withAuthTicket(baseUrl)
-      .then((url) => attach(url, generation))
-      .catch(() => {
-        if (!closedRef.current && generation === generationRef.current) {
-          scheduleReconnect(generation);
-        }
+      const client = getStreamClient();
+      setStatus("reconnecting");
+      const offStatus = client.onStatus((s) => {
+        if (s === "live") setStatus("connected");
+        else if (s === "reconnecting") setStatus("reconnecting");
       });
-  }, [buildUrl, attach]);
-
-  const scheduleReconnect = useCallback((generation: number) => {
-    if (closedRef.current || generation !== generationRef.current) return;
-    retryCountRef.current += 1;
-    const delay = Math.min(
-      opts.initialRetryMs * Math.pow(opts.backoffFactor, retryCountRef.current - 1),
-      opts.maxRetryMs,
-    );
-    setStatus("reconnecting");
-    handlersRef.current["reconnect"]?.({ attempt: retryCountRef.current, delayMs: delay });
-
-    retryTimerRef.current = setTimeout(() => {
-      retryTimerRef.current = null;
-      if (generation === generationRef.current) {
-        doConnect(generation);
-      }
-    }, delay);
-  }, [opts.initialRetryMs, opts.backoffFactor, opts.maxRetryMs, setStatus, doConnect]);
-
-  const connect = useCallback((url: string, handlers: Handlers) => {
-    const generation = ++generationRef.current;
-    closedRef.current = true;
-    sourceRef.current?.close();
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-
-    urlRef.current = url;
-    handlersRef.current = handlers;
-    closedRef.current = false;
-    retryCountRef.current = 0;
-    lastEventIdRef.current = null;
-    seenIdsRef.current.clear();
-    seenOrderRef.current.length = 0;
-
-    doConnect(generation);
-  }, [doConnect]);
+      const off = client.on((envelope) => {
+        if (sessionId) {
+          const payloadSession = typeof envelope.payload.session_id === "string" ? envelope.payload.session_id : "";
+          if (payloadSession && payloadSession !== sessionId) return;
+        }
+        const reduced = reduceAgent(stateRef.current, envelope);
+        stateRef.current = reduced.state;
+        if (!reduced.event) return;
+        const handler =
+          handlersRef.current[reduced.event.type] ?? handlersRef.current["message"];
+        handler?.(reduced.event.data);
+      });
+      unsubscribeRef.current = off;
+      statusOffRef.current = offStatus;
+      setStatus(client.status === "live" ? "connected" : "reconnecting");
+    },
+    [setStatus],
+  );
 
   const disconnect = useCallback(() => {
-    generationRef.current += 1;
-    closedRef.current = true;
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-    sourceRef.current?.close();
-    sourceRef.current = null;
+    unsubscribeRef.current?.();
+    unsubscribeRef.current = null;
+    statusOffRef.current?.();
+    statusOffRef.current = null;
     setStatus("disconnected");
   }, [setStatus]);
 
@@ -213,3 +88,6 @@ export function useSSE(config?: SSEConfig) {
 
   return { connect, disconnect, getStatus, onStatusChange };
 }
+
+/** Preferred name for new callers; `useSSE` remains as the Agent-page adapter. */
+export const useAgentStream = useSSE;

@@ -6,62 +6,14 @@ async function loadApiModule() {
   return import("../api");
 }
 
-describe("generated report download", () => {
-  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-  it("downloads PDF bytes with bearer authentication and keeps the key out of the URL", async () => {
-    vi.stubGlobal("localStorage", { getItem: vi.fn((key) => key === "vibe_trading_api_auth_key" ? "report-test-key" : "en"), setItem: vi.fn(), removeItem: vi.fn() });
-    const fetch = vi.fn().mockResolvedValue(new Response("%PDF-contents", { headers: { "content-type": "application/pdf" } }));
-    vi.stubGlobal("fetch", fetch);
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    vi.stubGlobal("URL", class extends URL {
-      static createObjectURL = vi.fn(() => "blob:report");
-      static revokeObjectURL = vi.fn();
-    });
-    const { downloadGeneratedReport } = await loadApiModule();
-    await downloadGeneratedReport("a".repeat(32), "研究报告.pdf");
-    expect(fetch).toHaveBeenCalledWith(`/api/reports/${"a".repeat(32)}`, expect.objectContaining({ headers: { Authorization: "Bearer report-test-key" } }));
-    expect(click).toHaveBeenCalledOnce();
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "content-type": "application/json" },
   });
-});
+}
 
-describe("api request helper", () => {
-  it("preserves the structured error code when a connection is still in use", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      detail: { code: "connection_in_use", message: "remove this connection from the portfolio before deleting it" },
-    }), { status: 400, headers: { "content-type": "application/json" } })));
-    const { api } = await loadApiModule();
-    await expect(api.deleteConnection("main-alpaca")).rejects.toMatchObject({
-      status: 400, code: "connection_in_use", message: "remove this connection from the portfolio before deleting it",
-    });
-  });
-
-  it("translates the server's message-size error into a recovery instruction", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      detail: { code: "message_too_long", max_length: 100_000, message: "Shorten input" },
-    }), { status: 422, headers: { "content-type": "application/json" } })));
-    const { api } = await loadApiModule();
-    await expect(api.sendMessage("session", "oversized")).rejects.toMatchObject({
-      status: 422, code: "message_too_long", message: expect.stringContaining("Shorten it"),
-    });
-  });
-
-  it("surfaces FastAPI validation arrays instead of reducing them to HTTP 422", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      detail: [{
-        loc: ["body", "observations"],
-        msg: "List should have at most 400 items after validation, not 401",
-        type: "too_long",
-      }],
-    }), { status: 422, headers: { "content-type": "application/json" } })));
-    const { api } = await loadApiModule();
-    await expect(api.computeVolatilitySurface({
-      observations: [{ strike: 90, time_to_expiry: 30 / 365, implied_volatility: 0.24 }],
-      spot: 100,
-    })).rejects.toMatchObject({
-      status: 422,
-      message: "body.observations: List should have at most 400 items after validation, not 401",
-    });
-  });
+describe("generated client", () => {
   beforeEach(() => {
     vi.stubGlobal("localStorage", {
       getItem: vi.fn(() => ""),
@@ -69,10 +21,45 @@ describe("api request helper", () => {
       removeItem: vi.fn(),
     });
   });
-
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();
+  });
+
+  it("downloads the core portfolio CSV bytes from the schema path", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("symbol,qty\nRELIANCE,10\n", { headers: { "content-type": "text/csv" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    const blob = await api.downloadPortfolioCsv();
+    expect(await blob.text()).toContain("RELIANCE");
+    expect(fetchMock).toHaveBeenCalledWith("/portfolio/export.csv", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("preserves the structured T4 error envelope (code, message, correlation_id)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      error: {
+        code: "connection_in_use",
+        message: "remove this connection from the portfolio before deleting it",
+        correlation_id: "corr-1",
+      },
+    }, 400)));
+    const { api } = await loadApiModule();
+    await expect(api.deleteSession("main-alpaca")).rejects.toMatchObject({
+      status: 400,
+      code: "connection_in_use",
+      message: "remove this connection from the portfolio before deleting it",
+      correlationId: "corr-1",
+    });
+  });
+
+  it("translates the server's message-size error into a recovery instruction", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      error: { code: "message_too_long", max_length: 100_000, message: "Shorten input" },
+    }, 422)));
+    const { api } = await loadApiModule();
+    await expect(api.sendMessage("session", "oversized")).rejects.toMatchObject({
+      status: 422, code: "message_too_long", message: expect.stringContaining("Shorten it"),
+    });
   });
 
   it("rejects non-JSON responses with a descriptive error", async () => {
@@ -85,60 +72,51 @@ describe("api request helper", () => {
         }),
       ),
     );
-
     const { api } = await loadApiModule();
-
-    await expect(api.getChannelStatus()).rejects.toMatchObject({
+    await expect(api.listSessions()).rejects.toMatchObject({
       name: "ApiError",
       status: 200,
-      message: expect.stringContaining("Expected JSON from /channels/status, got text/html"),
+      message: expect.stringContaining("Expected JSON from /api/agent/sessions, got text/html"),
     } satisfies Partial<ApiError>);
   });
 
-  it("sends the stored API key on a read request", async () => {
+  it("never sends a stored API key and calls the core sessions path", async () => {
     vi.stubGlobal("localStorage", {
       getItem: vi.fn(() => "remote-test-key"),
       setItem: vi.fn(),
       removeItem: vi.fn(),
     });
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify([]), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([]));
     vi.stubGlobal("fetch", fetchMock);
 
     const { api } = await loadApiModule();
-
     await expect(api.listSessions()).resolves.toEqual([]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/sessions",
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: "Bearer remote-test-key" }),
-      }),
-    );
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/agent/sessions");
+    expect(init.headers).toBeUndefined();
+  });
+
+  it("maps core SessionOut rows to session items", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse([
+      { id: "s1", title: "One", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z", message_count: 3 },
+    ])));
+    const { api } = await loadApiModule();
+    await expect(api.listSessions()).resolves.toEqual([
+      { session_id: "s1", title: "One", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z" },
+    ]);
   });
 
   it("resolves authorization errors through the active i18n key", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ detail: "server fallback" }), {
-          status: 401,
-          headers: { "content-type": "application/json" },
-        }),
-      ),
+      vi.fn().mockResolvedValue(jsonResponse({
+        error: { code: "unauthorized", message: "server fallback", correlation_id: "c-9" },
+      }, 401)),
     );
 
     const apiModule = await loadApiModule();
     const { default: i18n } = await import("@/i18n");
-    i18n.addResource(
-      "en",
-      "translation",
-      "agent.authRequired",
-      "Add an API key in Settings.",
-    );
+    i18n.addResource("en", "translation", "agent.authRequired", "Add an API key in Settings.");
     await i18n.changeLanguage("en");
 
     expect(apiModule.AUTH_REQUIRED_MESSAGE).toBe("Add an API key in Settings.");
@@ -198,14 +176,14 @@ describe("API failure recovery", () => {
   });
 
   it("does not replay a timed-out write and reports its uncertain outcome", async () => {
-    const fetch = vi.fn((_url, init) => hangUntilAbort(init.signal));
-    vi.stubGlobal("fetch", fetch);
+    const fetchMock = vi.fn((_url, init) => hangUntilAbort(init.signal));
+    vi.stubGlobal("fetch", fetchMock);
     const { api } = await loadApiModule();
     const pending = expect(api.renameSession("session", "new title")).rejects.toMatchObject({
       code: "request_timeout", message: expect.stringContaining("check the current state"),
     });
     await vi.advanceTimersByTimeAsync(1000);
     await pending;
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
