@@ -298,6 +298,60 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         )
 
 
+#: Paths/API namespaces that must never be answered with the SPA shell:
+#: an unmatched request under one of these is a real 404, not a client route.
+_UI_RESERVED_PREFIXES = ("/api/", "/ws/", "/v1/", "/health", "/metrics", "/desk/", "/auth/")
+
+
+def default_ui_dist_dir() -> Any:
+    """Built-UI directory: ``TRADEX_UI_DIST_DIR`` or ``<repo>/vibe-trading/dist``."""
+    from pathlib import Path
+
+    override = os.environ.get("TRADEX_UI_DIST_DIR")
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[3] / "vibe-trading" / "dist"
+
+
+def mount_ui_static(app: FastAPI, dist_dir: Any = None) -> bool:
+    """Serve the built UI from ``dist/`` with an SPA fallback (W4F T1).
+
+    Registered last on the app: API and stream routes added earlier win in
+    routing order. Existing files under ``dist/`` are served as-is; any other
+    extensionless GET outside the reserved API namespaces returns
+    ``index.html`` so deep links (``/runs/:id``, ``/options``, ...) load.
+    No-op (returns ``False``) when no built UI is present.
+    """
+    from pathlib import Path
+
+    from fastapi.responses import FileResponse
+
+    dist = Path(dist_dir) if dist_dir is not None else default_ui_dist_dir()
+    index = dist / "index.html"
+    if not index.is_file():
+        return False
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def _ui_fallback(full_path: str, request: Request) -> Any:
+        path = "/" + full_path.lstrip("/")
+        if path.startswith(_UI_RESERVED_PREFIXES):
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"code": "not_found", "message": "not found"}},
+            )
+        candidate = dist / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        if "." in full_path.rsplit("/", 1)[-1]:
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"code": "not_found", "message": "not found"}},
+            )
+        return FileResponse(index)
+
+    return True
+
+
 def create_app(
     session: Any | None = None,
     api_key: str | None = None,
@@ -715,6 +769,10 @@ def create_app(
     app.include_router(compat_v1_router)
     if session is not None and getattr(session, "broker", None) is not None:
         _wire_compat(app, session)
+
+    # Built-UI serving (W4F T1): registered last so every API/stream route
+    # above wins; deep links fall back to dist/index.html.
+    mount_ui_static(app)
 
     return app
 
