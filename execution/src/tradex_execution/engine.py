@@ -19,6 +19,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from tradex_domain.enums import (
+    DayState,
     OrderSide,
     OrderStatus,
     OrderType,
@@ -114,6 +115,12 @@ class FeedReady(Protocol):
 
     @property
     def ready(self) -> bool: ...
+
+
+#: ``Callable[[], DayState]``: the day-state probe the intake gate asks
+#: (W3C T4/R13). A callable, not the machine, so execution never imports
+#: runtime; the composition root binds ``machine.state``.
+DayStateProbe = Any
 
 
 log = logging.getLogger(__name__)
@@ -280,6 +287,10 @@ class ExecutionEngine:
         self._cache = cache or TradingCache()
         self._metrics = metrics
         self._feed_supervisor = feed_supervisor
+        #: W3C T4/R13: optional day-state probe, bound by the composition
+        #: root once a TradingDayMachine exists. ``None`` (backtest, tests
+        #: without a machine) leaves intake exactly as before.
+        self._day_state_probe: Any = None
         self._event_store = event_store
         self._require_risk = require_risk
         self._require_feed = require_feed
@@ -688,6 +699,34 @@ class ExecutionEngine:
                 decision = False
         return not decision
 
+    def _is_risk_increasing(self, request: OrderRequest) -> bool:
+        """True when *request* opens or adds to exposure (W3C T4/R13).
+
+        A submit against an opposite-signed position of at least the order
+        size closes exposure; anything else (flat, same-sign add, or a flip
+        larger than the position) increases it. No position is an entry.
+        """
+        position = self._cache.get_position(request.instrument)
+        signed = Decimal(0) if position is None else position.quantity.value
+        if signed == 0:
+            return True
+        order_signed = request.quantity.value
+        if request.side is OrderSide.SELL:
+            order_signed = -order_signed
+        if (signed > 0) == (order_signed > 0):
+            return True
+        return abs(order_signed) > abs(signed)
+
+    def bind_day_gate(self, probe: Any) -> None:
+        """Bind the day-state probe (W3C T4/R13).
+
+        ``probe`` is a zero-arg callable returning the current ``DayState``
+        (typically ``TradingDayMachine.state`` bound by the composition
+        root). ``None`` unbinds. Fail-closed: a probe that raises is treated
+        as not-OPEN for risk-increasing orders by the intake gate.
+        """
+        self._day_state_probe = probe
+
     def orders_allowed(self) -> OrderGate:
         """The one fail-closed engine gate (T4): kill, arming, journal.
 
@@ -899,6 +938,23 @@ class ExecutionEngine:
                 sync=sync,
                 metric_suffix=gate.reason or "orders_not_allowed",
             )
+
+        # 0b. Day-state gate (W3C T4/R13): risk-increasing entries need OPEN;
+        # risk-reducing orders pass in every DayState. Cancels never reach
+        # here — ``cancel()`` is deliberately ungated by every intake gate.
+        # A probe that raises or answers garbage is not OPEN (fail closed).
+        if self._day_state_probe is not None:
+            try:
+                day_open = self._day_state_probe() is DayState.OPEN
+            except Exception:  # noqa: BLE001 — a broken probe denies entries
+                day_open = False
+            if not day_open and self._is_risk_increasing(request):
+                return self._reject_intake(
+                    request,
+                    "day_not_open",
+                    sync=sync,
+                    metric_suffix="day_not_open",
+                )
 
         if self._require_feed and self._feed_supervisor is None:
             return self._reject_intake(
