@@ -180,9 +180,20 @@ def known_exchanges() -> dict[str, str]:
     return {**built_in, **_CUSTOM_EXCHANGE_IDS}
 
 
+class DayState(StrEnum):
+    """Lifecycle of one trading day (the machine that moves it is in runtime)."""
+
+    PRE_OPEN = "PRE_OPEN"
+    OPEN = "OPEN"
+    CLOSING = "CLOSING"
+    CLOSED = "CLOSED"
+    RECONCILED = "RECONCILED"
+
+
 __all__ = [
     "AssetClass",
     "BrokerId",
+    "DayState",
     "ExchangeId",
     "Mode",
     "OrderSide",

@@ -10,8 +10,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
-from enum import StrEnum
 
+from tradex_domain.enums import DayState
 from tradex_domain.events import (
     DomainEvent,
     KillSwitchReset,
@@ -19,14 +19,6 @@ from tradex_domain.events import (
     LiveOrdersArmed,
     LiveOrdersDisarmed,
 )
-
-
-class DayState(StrEnum):
-    PRE_OPEN = "PRE_OPEN"
-    OPEN = "OPEN"
-    CLOSING = "CLOSING"
-    CLOSED = "CLOSED"
-    RECONCILED = "RECONCILED"
 
 
 @dataclass(frozen=True, slots=True)

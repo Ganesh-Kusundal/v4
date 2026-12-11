@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 from tradex_domain import events as ev
-from tradex_domain.enums import OrderSide, OrderStatus, OrderType, TimeInForce
+from tradex_domain.enums import DayState, OrderSide, OrderStatus, OrderType, TimeInForce
 from tradex_domain.execution import Fill, Order, OrderRequest, Position
 from tradex_domain.instruments import Equity
 from tradex_domain.research import (
@@ -94,6 +94,27 @@ def _factories() -> dict[type, object]:
         ev.ReservationReleased: lambda: ev.ReservationReleased(
             reservation=dataclasses.replace(res, state=ReservationState.RELEASED,
                                             remaining_quantity=D("0")), timestamp=TS),
+        ev.DayAdvanced: lambda: ev.DayAdvanced(
+            from_state=DayState.PRE_OPEN, to_state=DayState.OPEN,
+            trading_day=TS.date(), reason="open", timestamp=TS),
+        ev.DayTransitionBlocked: lambda: ev.DayTransitionBlocked(
+            from_state=DayState.OPEN, to_state=DayState.CLOSED,
+            reason="open_orders", timestamp=TS),
+        ev.ProposalCreated: lambda: ev.ProposalCreated(
+            proposal_id="p1", idempotency_key="k1", kind="plain", request=_request(),
+            source="chat", expires_at=TS, candidate_id="c1", timestamp=TS),
+        ev.ProposalConfirmed: lambda: ev.ProposalConfirmed(
+            proposal_id="p1", idempotency_key="k1", order_id="o-1", status="ACK", timestamp=TS),
+        ev.ProposalExpired: lambda: ev.ProposalExpired(
+            proposal_id="p1", idempotency_key="k1", expires_at=TS, timestamp=TS),
+        ev.ProposalUncertain: lambda: ev.ProposalUncertain(
+            proposal_id="p1", idempotency_key="k1", detail="timeout", timestamp=TS),
+        ev.PlanPromotionRequested: lambda: ev.PlanPromotionRequested(
+            plan_id="pl", spec_hash="h", from_stage="validated", to_stage="paper",
+            requested_by="ai", timestamp=TS),
+        ev.PlanPromotionConfirmed: lambda: ev.PlanPromotionConfirmed(
+            plan_id="pl", spec_hash="h", from_stage="validated", to_stage="paper",
+            requested_by="ai", confirmed_by="owner", timestamp=TS),
         ev.EconomicCorrectionRecorded: lambda: ev.EconomicCorrectionRecorded(
             correction=EconomicCorrection(
                 correction_id="c1", account_scope="a", snapshot_ref="s",

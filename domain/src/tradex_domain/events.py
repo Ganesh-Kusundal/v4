@@ -8,11 +8,12 @@ All events inherit from ``DomainEvent`` which provides ``timestamp`` and
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
-from tradex_domain.execution import Fill, Order, OrderRequest, Position
+from tradex_domain.enums import DayState
+from tradex_domain.execution import BracketOrderRequest, Fill, Order, OrderRequest, Position
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Quote
 from tradex_domain.research import EconomicCorrection, Reservation
@@ -397,6 +398,109 @@ class EconomicCorrectionRecorded(DomainEvent):
     correction: EconomicCorrection
 
 
+# ---------------------------------------------------------------------------
+# Later-wave events, declared here because their consumers do not own this file
+# (W2A T11). Payloads are the minimum each consumer's brief names.
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class DayAdvanced(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """The trading day moved ``from_state`` -> ``to_state``. Restart rebuilds the
+    day by folding the latest one, so ``trading_day`` is load-bearing."""
+
+    from_state: DayState
+    to_state: DayState
+    trading_day: date
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DayTransitionBlocked(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """A day transition was refused. ``reason`` names the failed precondition.
+    (The exception the machine raises is ``DayTransitionBlockedError``.)"""
+
+    from_state: DayState
+    to_state: DayState
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalCreated(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """A desk proposal was registered. Carries the full intent so a confirm after
+    a restart submits under the same idempotency key."""
+
+    proposal_id: str
+    idempotency_key: str
+    kind: str  # "bracket" | "plain"
+    request: OrderRequest | BracketOrderRequest
+    source: str  # "intraday" | "chat"
+    expires_at: datetime
+    candidate_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalConfirmed(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """The person confirmed a proposal and the order was submitted."""
+
+    proposal_id: str
+    idempotency_key: str
+    order_id: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalExpired(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """A still-``proposed`` proposal timed out. Uncertain proposals never expire."""
+
+    proposal_id: str
+    idempotency_key: str
+    expires_at: datetime
+    reason: str = "expired"
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalUncertain(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """A confirm could not tell whether the venue took the order (timeout,
+    transport, no id). Distinct from ``UnknownSubmission``, which is the
+    venue-boundary record; this is the desk-intent record."""
+
+    proposal_id: str
+    idempotency_key: str
+    detail: str
+    status: int = 202
+
+
+@dataclass(frozen=True, slots=True)
+class PlanPromotionRequested(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """A plan was proposed for the next rung of the promotion ladder."""
+
+    plan_id: str
+    spec_hash: str
+    from_stage: str
+    to_stage: str
+    requested_by: str
+
+
+@dataclass(frozen=True, slots=True)
+class PlanPromotionConfirmed(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """A person confirmed the promotion requested for ``spec_hash``."""
+
+    plan_id: str
+    spec_hash: str
+    from_stage: str
+    to_stage: str
+    requested_by: str
+    confirmed_by: str
+
+
 __all__ = [
     "BarRevised",
     "BrokerOrderAcknowledged",
@@ -405,6 +509,8 @@ __all__ = [
     "CapitalReserved",
     "CashAccountInitialized",
     "CashReconciled",
+    "DayAdvanced",
+    "DayTransitionBlocked",
     "DomainEvent",
     "EconomicCorrectionRecorded",
     "ErrorOccurred",
@@ -420,7 +526,13 @@ __all__ = [
     "OrderPlaced",
     "OrderRejected",
     "PlaceOrderCommand",
+    "PlanPromotionConfirmed",
+    "PlanPromotionRequested",
     "PositionUpdated",
+    "ProposalConfirmed",
+    "ProposalCreated",
+    "ProposalExpired",
+    "ProposalUncertain",
     "ReconciliationResult",
     "ReservationDispatched",
     "ReservationReleased",

@@ -6,6 +6,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 import pytest
+
 from tradex_domain.plan import PlanSpec
 from tradex_domain.risk_budget import RiskLimits
 from tradex_domain.strategy import StrategySpec

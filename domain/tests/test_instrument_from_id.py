@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+
 from tradex_domain import Equity, Future, Index, Option, instrument_from_id
 from tradex_domain.value_objects import InstrumentId
 

@@ -353,6 +353,7 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     # Every enum reachable from an event: order lifecycle fields on Order and
     # OrderRequest, and exchange/asset-class on any Instrument.
     ("tradex_domain.enums", "AssetClass"),
+    ("tradex_domain.enums", "DayState"),
     ("tradex_domain.enums", "ExchangeId"),
     ("tradex_domain.enums", "OrderSide"),
     ("tradex_domain.enums", "OrderStatus"),
@@ -361,7 +362,7 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     ("tradex_domain.enums", "TimeInForce"),
 
     # -- tradex_domain.events --------------------------------------------------
-    # ALL twenty DomainEvent types, not just the ones the current OMS emits.
+    # ALL DomainEvent types, not just the ones the current OMS emits.
     # The log outlives the build that wrote it, so a future event type will
     # arrive here first as a row an older build must still read; refusing to
     # decode it would make a schema addition look like data loss.
@@ -396,6 +397,14 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     ("tradex_domain.events", "RiskDecision"),
     ("tradex_domain.events", "StaleFeed"),
     ("tradex_domain.events", "UnknownSubmission"),
+    ("tradex_domain.events", "DayAdvanced"),
+    ("tradex_domain.events", "DayTransitionBlocked"),
+    ("tradex_domain.events", "PlanPromotionConfirmed"),
+    ("tradex_domain.events", "PlanPromotionRequested"),
+    ("tradex_domain.events", "ProposalConfirmed"),
+    ("tradex_domain.events", "ProposalCreated"),
+    ("tradex_domain.events", "ProposalExpired"),
+    ("tradex_domain.events", "ProposalUncertain"),
 
     # -- tradex_domain.execution ----------------------------------------------
     # Order: the payload of the whole order lifecycle. OrderRequest: the
