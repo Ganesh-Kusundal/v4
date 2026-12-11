@@ -313,6 +313,10 @@ class Fill(Serializable):
     #: ``product_type``: event-log rows written before the field existed have no
     #: key and must still load. ``None`` means "not recorded", never zero.
     fees: Money | None = None
+    #: Which fill model produced this fill (e.g. ``"next_open"``), so a report
+    #: can label modelled fills. Nullable and additive like ``fees``: live fills
+    #: and rows written before the field existed carry ``None``, not a guess.
+    fill_model: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -130,3 +130,12 @@ def test_kill_state_folds_the_safety_events_like_the_engine_rebuild() -> None:
     assert not s.tripped and not s.live_armed  # reset does not re-arm
     s = KillState.from_events([LiveOrdersArmed(timestamp=TS), LiveOrdersDisarmed(timestamp=TS)])
     assert not s.live_armed
+
+
+def test_fill_model_label_round_trips_and_absent_key_loads_as_none() -> None:
+    fill = Fill(OrderId("o"), INST, OrderSide.BUY, Quantity(value=Decimal("1")), _p("10"),
+                TS, fill_model="next_open")
+    assert Fill.from_dict(fill.to_dict()).fill_model == "next_open"
+    d = fill.to_dict()
+    d.pop("fill_model")
+    assert Fill.from_dict(d).fill_model is None
