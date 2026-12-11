@@ -1145,6 +1145,46 @@ def _boot_tail(
     scanner_engine = pipeline.scanner_engine
     _register_handle(engine)
 
+    # W3C T2/T3: the trading-day machine. Boot still runs the OPEN
+    # preconditions itself (startup reconciliation below, OMS recovery in
+    # the pipeline) — the machine records that result: a tripped reconcile
+    # appends to ``_day_open_blockers`` and the OPEN precondition then holds
+    # the day in PRE_OPEN (R13: exits/cancels stay legal there). The machine
+    # owns the three monitors registered below; ``session.start()`` opens
+    # the day through it. No durable journal, no machine — the legacy bare
+    # starts further down remain for in-memory compositions.
+    _day_open_blockers: list[str] = []
+    day_machine: Any = None
+    if event_store is not None:
+        from zoneinfo import ZoneInfo
+
+        from tradex_application.pipeline import CallableClock
+        from tradex_domain.enums import DayState as _DayState
+
+        from tradex_runtime.day import TradingDayMachine
+
+        _machine_clock = clock if hasattr(clock, "now") else CallableClock(clock)
+        _now = _machine_clock.now()
+        _session_date = (
+            _now.astimezone(ZoneInfo("Asia/Kolkata")).date()
+            if _now.tzinfo is not None
+            else _now.date()
+        )
+        day_machine = TradingDayMachine(
+            _session_date,
+            _machine_clock,
+            event_store,
+            preconditions={
+                _DayState.OPEN: [
+                    lambda: _day_open_blockers[0] if _day_open_blockers else None
+                ]
+            },
+        )
+
+    def _register_day_task(name: str, task: Any) -> None:
+        if day_machine is not None and task is not None:
+            day_machine.register_task(name, task)
+
     # Lifecycle registry over the same instances the pipeline registered.
     strategy_registry: Any = None
     if wire_strategies:
@@ -1374,6 +1414,16 @@ def _boot_tail(
         # idempotent TapeRecorder on the session-built failure paths.
         tape_recorder = live.tape_recorder
 
+    # W3C T2: resolve the monitor before the session so it can be registered
+    # as a machine task (first registered, so it starts first with the day).
+    _recon_monitor = reconciliation_monitor or (
+        (reconciliation_monitor_factory or build_reconciliation_monitor)(
+            broker, engine.cache, engine, metrics
+        )
+    )
+    _register_day_task("reconciliation_monitor", _recon_monitor)
+    _register_day_task("master_scheduler", master_scheduler)
+
     session = TradingSession(
         broker=broker,
         bus=bus,
@@ -1400,12 +1450,8 @@ def _boot_tail(
         # monitor or factory still wins. The session owns the lifecycle:
         # started in start(), stopped in stop() before the broker is torn
         # down.
-        reconciliation_monitor=reconciliation_monitor
-        or (
-            (reconciliation_monitor_factory or build_reconciliation_monitor)(
-                broker, engine.cache, engine, metrics
-            )
-        ),
+        reconciliation_monitor=_recon_monitor,
+        day_machine=day_machine,
         # AC-17 / lane 2e: the same store the engine appends to, handed to the
         # session so the safety surface can read the log it needs to date
         # UNKNOWN orders and find the last reconciliation. Before this the
@@ -1500,6 +1546,7 @@ def _boot_tail(
         from tradex_runtime.session_close import SessionCloseFlush
 
         session_close = SessionCloseFlush(bar_aggregator.flush)
+        _register_day_task("session_close", session_close)
 
     # AC-10 / lane 2f: prove at boot that the order gate actually fires, so
     # "one config flip stops all order flow" is a fact and not a runbook claim.
@@ -1553,6 +1600,7 @@ def _boot_tail(
                 "Refusing to start session: kill switch tripped during "
                 "startup reconciliation. Inspect drift before clearing."
             )
+            _day_open_blockers.append("startup reconciliation failed")
         # AC-12 / lane 3b: after any *subsequent* order/portfolio socket
         # reconnect, re-read orders and positions from the venue through the
         # same reconciliation path (never resume blind). Installed on the
@@ -1566,7 +1614,8 @@ def _boot_tail(
     # explicit stop hooks (not ``session.stop`` monkey-patching). Registry
     # stops before the feed; aggregator and tape close after, so no tick can
     # race a dispose.
-    if session_close is not None:
+    if session_close is not None and day_machine is None:
+        # Machine-owned: stopped by ``stop_day()`` in ``session.stop()``.
         session.add_stop_hook(session_close.stop, phase="before")
     if strategy_registry is not None:
         session.add_stop_hook(strategy_registry.stop_all, phase="before")
@@ -1636,9 +1685,13 @@ def _boot_tail(
             # C4: transitions all CREATED runtimes → RUNNING after session is READY.
             if strategy_registry is not None:
                 strategy_registry.start_all()
-            if master_scheduler is not None:
+            # W3C T2: the machine-owned monitors (master refresh, session
+            # close, reconciliation) were started by ``session.start()`` via
+            # ``begin_day()``. The bare starts remain only for compositions
+            # with no day machine (no durable journal).
+            if day_machine is None and master_scheduler is not None:
                 master_scheduler.start()
-            if session_close is not None:
+            if day_machine is None and session_close is not None:
                 session_close.start()
         except BaseException:
             try:
