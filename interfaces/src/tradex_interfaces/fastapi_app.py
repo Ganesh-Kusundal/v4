@@ -327,6 +327,7 @@ def mount_ui_static(app: FastAPI, dist_dir: Any = None) -> bool:
     index = dist / "index.html"
     if not index.is_file():
         return False
+    dist_resolved = dist.resolve()
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def _ui_fallback(full_path: str, request: Request) -> Any:
@@ -336,8 +337,12 @@ def mount_ui_static(app: FastAPI, dist_dir: Any = None) -> bool:
                 status_code=404,
                 content={"error": {"code": "not_found", "message": "not found"}},
             )
-        candidate = dist / full_path
-        if full_path and candidate.is_file():
+        # Containment: resolve() collapses .. and follows symlinks, so a
+        # candidate escaping dist/ (plain, %2e%2e- or ..%2f-encoded — Starlette
+        # decodes before routing) never serves. Escapes fall through to the
+        # dotted-asset 404 below.
+        candidate = (dist / full_path).resolve()
+        if full_path and candidate.is_relative_to(dist_resolved) and candidate.is_file():
             return FileResponse(candidate)
         if "." in full_path.rsplit("/", 1)[-1]:
             return JSONResponse(

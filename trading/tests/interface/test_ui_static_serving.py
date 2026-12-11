@@ -19,12 +19,19 @@ from tradex_interfaces.fastapi_app import mount_ui_static
 INDEX_HTML = "<!doctype html><html><body>ui-shell</body></html>"
 
 
+SECRET = "outside-dist-secret"
+
+
 @pytest.fixture()
 def dist_dir(tmp_path: Path) -> Path:
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text(INDEX_HTML)
     (dist / "assets" / "app.js").write_text("console.log(1)")
+    # A symlink inside dist pointing outside it, and the outside secret itself:
+    # neither may ever be served through the static mount.
+    (tmp_path / "secret.txt").write_text(SECRET)
+    (dist / "link.txt").symlink_to(tmp_path / "secret.txt")
     return dist
 
 
@@ -80,6 +87,30 @@ def test_missing_asset_is_404_not_index(client: TestClient) -> None:
 def test_ws_stream_unaffected(client: TestClient) -> None:
     with client.websocket_connect("/ws/stream") as ws:
         assert ws.receive_json() == {"type": "hello"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/%2e%2e/secret.txt",  # encoded dots (Starlette decodes before routing)
+        "/..%2fsecret.txt",  # encoded slash
+        "/%2e%2e%2fsecret.txt",
+        "/../secret.txt",
+        "/assets/../../secret.txt",
+        "/assets/%2e%2e/%2e%2e/secret.txt",
+        "/link.txt",  # symlink inside dist escaping to the secret
+    ],
+)
+def test_path_traversal_never_serves_outside_dist(client: TestClient, path: str) -> None:
+    resp = client.get(path)
+    assert resp.status_code == 404, (path, resp.status_code, resp.text[:80])
+    assert SECRET not in resp.text
+
+
+def test_absolute_path_traversal_never_serves(client: TestClient, tmp_path: Path) -> None:
+    resp = client.get("/" + str(tmp_path / "secret.txt"))
+    assert resp.status_code == 404
+    assert SECRET not in resp.text
 
 
 def test_no_dist_no_mount(tmp_path: Path) -> None:
