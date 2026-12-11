@@ -879,18 +879,9 @@ def vwap_session(candles: list) -> list[float | None]:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class IndicatorSpec:
-    """One registered indicator: metadata + callable + plot shape."""
-
-    id: str
-    name: str
-    category: str
-    placement: str  # 'overlay' | 'pane'
-    params: tuple[tuple[str, str, Any], ...]  # (name, type, default)
-    plots: tuple[tuple[str, str, str], ...]  # (plot key, kind, title)
-    levels: tuple[dict[str, Any], ...] = ()  # fixed reference lines
-    fn: Callable[..., Any] | None = None
+# IndicatorSpec lives in registry.py; re-exported here for the frozen import path
+# (shim until W2C/W3A repoint their importers).
+from tradex_analytics.registry import IndicatorSpec  # noqa: E402,F401
 
 
 # Single dispatch seam: the first-class REGISTRY is the source of truth.
