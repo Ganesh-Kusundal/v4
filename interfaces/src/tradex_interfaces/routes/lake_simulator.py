@@ -455,8 +455,10 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
     dependencies=[Depends(require_auth)],
     response_model=LakeSimulatePortfolioResponse,
 )
-async def lake_simulate_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
-    return await asyncio.to_thread(_run_portfolio, body)
+async def lake_simulate_portfolio(body: LakePortfolioRequest) -> LakeSimulatePortfolioResponse:
+    return LakeSimulatePortfolioResponse.model_validate(
+        await asyncio.to_thread(_run_portfolio, body)
+    )
 
 
 def _rank_array(values: list[float]) -> list[float]:
@@ -655,13 +657,15 @@ def _run_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
     dependencies=[Depends(require_auth)],
     response_model=LakeCorrelationResponse,
 )
-async def lake_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
+async def lake_correlation(body: LakeCorrelationRequest) -> LakeCorrelationResponse:
     codes_key = tuple(str(c).strip().upper() for c in body.codes if str(c).strip())
     days = max(30, min(730, int(body.days or 180)))
     method = "spearman" if str(body.method or "pearson").lower() == "spearman" else "pearson"
     include_regime = bool(body.include_regime)
     cache_key = ("correlation", str(_ohlcv_base_path()), codes_key, days, method, include_regime)
-    return await asyncio.to_thread(_cached_lake_call, cache_key, lambda: _run_correlation(body))
+    return LakeCorrelationResponse.model_validate(
+        await asyncio.to_thread(_cached_lake_call, cache_key, lambda: _run_correlation(body))
+    )
 
 
 # Only strategies with a registered W3A driver factory (see

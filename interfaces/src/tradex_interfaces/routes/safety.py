@@ -20,6 +20,11 @@ from tradex_domain.constants import NO_SESSION_BOUND
 
 from tradex_interfaces._helpers import engine_order_gate
 from tradex_interfaces.auth import require_auth, require_csrf_if_session
+from tradex_interfaces.contracts import (
+    SafetyKillSwitchResponse,
+    SafetyLiveOrdersResponse,
+    SafetyStatusResponse,
+)
 from tradex_interfaces.routes.deps import get_session
 
 log = logging.getLogger(__name__)
@@ -130,23 +135,26 @@ def _run_command(engine: Any, names: tuple[str, ...], *args: Any) -> Any:
     )
 
 
-@router.get("", dependencies=[Depends(require_auth)])
+@router.get(
+    "", dependencies=[Depends(require_auth)], response_model=SafetyStatusResponse
+)
 async def safety_status(
     session: Any | None = Depends(get_session),
-) -> dict[str, Any]:
+) -> SafetyStatusResponse:
     if session is None:
         raise HTTPException(status_code=503, detail=NO_SESSION_BOUND)
-    return _status_payload(session)
+    return SafetyStatusResponse.model_validate(_status_payload(session))
 
 
 @router.post(
     "/kill-switch",
     dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+    response_model=SafetyKillSwitchResponse,
 )
 async def safety_kill_switch(
     body: KillSwitchRequest,
     session: Any | None = Depends(get_session),
-) -> dict[str, Any]:
+) -> SafetyKillSwitchResponse:
     engine = _require_engine(session)
     failures: Any = None
     if body.action == "trip":
@@ -157,17 +165,18 @@ async def safety_kill_switch(
     payload["action"] = body.action
     if isinstance(failures, list):
         payload["cancel_failures"] = failures
-    return payload
+    return SafetyKillSwitchResponse.model_validate(payload)
 
 
 @router.post(
     "/live-orders",
     dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
+    response_model=SafetyLiveOrdersResponse,
 )
 async def safety_live_orders(
     body: LiveOrdersRequest,
     session: Any | None = Depends(get_session),
-) -> dict[str, Any]:
+) -> SafetyLiveOrdersResponse:
     engine = _require_engine(session)
     if body.action == "arm":
         # Pre-flight: arming under a trip is a conflict (409), answered
@@ -187,7 +196,7 @@ async def safety_live_orders(
         _run_command(engine, ("disarm_live",))
     payload = _status_payload(session)
     payload["action"] = body.action
-    return payload
+    return SafetyLiveOrdersResponse.model_validate(payload)
 
 
 __all__ = ["router"]

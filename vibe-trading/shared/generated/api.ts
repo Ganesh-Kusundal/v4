@@ -2130,6 +2130,99 @@ export interface components {
             unrealized_pnl: string;
         };
         /**
+         * CompatBrokerHealthRow
+         * @description One broker row inside ``GET /v1/health`` (authorised shape).
+         */
+        CompatBrokerHealthRow: {
+            /** Available */
+            available: boolean;
+            /** Budget */
+            budget?: unknown;
+            /** Error */
+            error?: unknown;
+            /** Health */
+            health: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * CompatBrokerRow
+         * @description One broker row inside ``GET /v1/brokers`` (adds ``capabilities``).
+         */
+        CompatBrokerRow: {
+            /** Available */
+            available: boolean;
+            /** Budget */
+            budget?: unknown;
+            /** Capabilities */
+            capabilities?: unknown;
+            /** Error */
+            error?: unknown;
+            /** Health */
+            health: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * CompatBrokersResponse
+         * @description ``GET /v1/brokers`` — broker rows plus the configured primaries.
+         */
+        CompatBrokersResponse: {
+            /** Brokers */
+            brokers: components["schemas"]["CompatBrokerRow"][];
+            /** Primaries */
+            primaries: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * CompatHealthResponse
+         * @description ``GET /v1/health`` — summary always; ``brokers``/``feed`` only when
+         *     the caller passes the API-key check. The route uses
+         *     ``response_model_exclude_none=True`` so the unauthorised summary keeps
+         *     its exact two-key shape (``status``/``ready`` are never ``None``).
+         */
+        CompatHealthResponse: {
+            /** Brokers */
+            brokers?: components["schemas"]["CompatBrokerHealthRow"][] | null;
+            /** Feed */
+            feed?: {
+                [key: string]: unknown;
+            } | null;
+            /** Ready */
+            ready: boolean;
+            /** Status */
+            status: string;
+        };
+        /**
+         * CompatNewsResponse
+         * @description ``GET /v1/news`` — the news service dict returned whole.
+         *
+         *     ``extra="allow"`` because ``NewsService.news`` is the passthrough
+         *     service payload: the envelope (``items``/``broker``) is modelled here,
+         *     but each item is a broker article row (deduped, ``instruments`` added
+         *     by the service) whose keys are provider-shaped, so rows stay
+         *     ``dict[str, Any]`` rather than inventing a closed article schema.
+         */
+        CompatNewsResponse: {
+            /** Broker */
+            broker: string;
+            /** Items */
+            items: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * CoverageOut
          * @description ``data_coverage`` result; the tool owns the exact keys.
          */
@@ -2151,6 +2244,18 @@ export interface components {
             symbol?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * DayStateResponse
+         * @description ``GET /day-state`` — trading-day machine state (or 503 when unbound).
+         */
+        DayStateResponse: {
+            /** Running Tasks */
+            running_tasks?: unknown[];
+            /** Session Date */
+            session_date?: string | null;
+            /** State */
+            state: string;
         };
         /** DeskCancelRequest */
         DeskCancelRequest: {
@@ -4151,6 +4256,16 @@ export interface components {
             /** Session Id */
             session_id: string;
         };
+        /**
+         * RunStatusResponse
+         * @description ``GET /runs/{run_id}/status`` — replay-run job status.
+         */
+        RunStatusResponse: {
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+        };
         /** RunSummaryOut */
         RunSummaryOut: {
             /** Args */
@@ -4161,6 +4276,68 @@ export interface components {
             created_at: string;
             /** Run Id */
             run_id: string;
+        };
+        /**
+         * SafetyKillSwitchResponse
+         * @description ``POST /safety/kill-switch`` — status payload plus ``action``.
+         *
+         *     ``extra="allow"``: on a trip the handler adds ``cancel_failures``
+         *     (the engine's returned list) only when it is a list; declaring it as
+         *     an optional field would serialise ``null`` on every other response
+         *     and change the wire shape. As an extra it stays absent when absent.
+         */
+        SafetyKillSwitchResponse: {
+            /** Action */
+            action: string;
+            /** Kill Switch Active */
+            kill_switch_active?: boolean | null;
+            /** Kill Switch Reason */
+            kill_switch_reason?: string | null;
+            /** Live Orders Armed */
+            live_orders_armed?: boolean | null;
+            /** Orders Allowed */
+            orders_allowed?: boolean | null;
+            /** Orders Allowed Reason */
+            orders_allowed_reason?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * SafetyLiveOrdersResponse
+         * @description ``POST /safety/live-orders`` — status payload plus ``action``.
+         */
+        SafetyLiveOrdersResponse: {
+            /** Action */
+            action: string;
+            /** Kill Switch Active */
+            kill_switch_active?: boolean | null;
+            /** Kill Switch Reason */
+            kill_switch_reason?: string | null;
+            /** Live Orders Armed */
+            live_orders_armed?: boolean | null;
+            /** Orders Allowed */
+            orders_allowed?: boolean | null;
+            /** Orders Allowed Reason */
+            orders_allowed_reason?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * SafetyStatusResponse
+         * @description ``GET /safety`` — the five keys ``_status_payload`` always emits
+         *     (``None`` means unknown/unbound, and must stay present as ``null``).
+         */
+        SafetyStatusResponse: {
+            /** Kill Switch Active */
+            kill_switch_active?: boolean | null;
+            /** Kill Switch Reason */
+            kill_switch_reason?: string | null;
+            /** Live Orders Armed */
+            live_orders_armed?: boolean | null;
+            /** Orders Allowed */
+            orders_allowed?: boolean | null;
+            /** Orders Allowed Reason */
+            orders_allowed_reason?: string | null;
         };
         /**
          * SafetyWireResponse
@@ -6620,9 +6797,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DayStateResponse"];
                 };
             };
         };
@@ -7499,9 +7674,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["RunStatusResponse"];
                 };
             };
             /** @description Validation Error */
@@ -7530,9 +7703,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SafetyStatusResponse"];
                 };
             };
         };
@@ -7556,9 +7727,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SafetyKillSwitchResponse"];
                 };
             };
             /** @description Validation Error */
@@ -7591,9 +7760,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SafetyLiveOrdersResponse"];
                 };
             };
             /** @description Validation Error */
@@ -7653,9 +7820,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CompatBrokersResponse"];
                 };
             };
         };
@@ -7675,9 +7840,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CompatHealthResponse"];
                 };
             };
         };
@@ -7701,9 +7864,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CompatNewsResponse"];
                 };
             };
             /** @description Validation Error */

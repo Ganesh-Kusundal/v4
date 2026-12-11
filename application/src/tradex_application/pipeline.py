@@ -96,10 +96,14 @@ class ExecutionKnobs:
         return cls(fill_reference="next_open", fill_delay_bars=fill_delay_bars, **kw)
 
 
-class _AlwaysReady:
+class AlwaysReady:
     """In-memory feed readiness for offline drivers: the tape is the data."""
 
     ready: Final = True
+
+
+#: Compat alias for the pre-promotion private name.
+_AlwaysReady = AlwaysReady
 
 
 class MemoryBaselineStore:
@@ -157,7 +161,7 @@ class Guards:
             idempotency_guard=MemoryIdempotencyGuard(),
             fill_dedup=FillDedup(),
             risk_baseline_store=MemoryBaselineStore(),
-            feed_readiness=_AlwaysReady(),
+            feed_readiness=AlwaysReady(),
             require_durable_events=False,
             fail_closed_cash=fail_closed_cash,
         )

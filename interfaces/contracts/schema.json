@@ -637,6 +637,167 @@
         "title": "ChartAccountResponse",
         "type": "object"
       },
+      "CompatBrokerHealthRow": {
+        "additionalProperties": true,
+        "description": "One broker row inside ``GET /v1/health`` (authorised shape).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "budget": {
+            "title": "Budget"
+          },
+          "error": {
+            "title": "Error"
+          },
+          "health": {
+            "additionalProperties": true,
+            "title": "Health",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "available",
+          "health"
+        ],
+        "title": "CompatBrokerHealthRow",
+        "type": "object"
+      },
+      "CompatBrokerRow": {
+        "additionalProperties": true,
+        "description": "One broker row inside ``GET /v1/brokers`` (adds ``capabilities``).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "budget": {
+            "title": "Budget"
+          },
+          "capabilities": {
+            "title": "Capabilities"
+          },
+          "error": {
+            "title": "Error"
+          },
+          "health": {
+            "additionalProperties": true,
+            "title": "Health",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "available",
+          "health"
+        ],
+        "title": "CompatBrokerRow",
+        "type": "object"
+      },
+      "CompatBrokersResponse": {
+        "additionalProperties": false,
+        "description": "``GET /v1/brokers`` \u2014 broker rows plus the configured primaries.",
+        "properties": {
+          "brokers": {
+            "items": {
+              "$ref": "#/components/schemas/CompatBrokerRow"
+            },
+            "title": "Brokers",
+            "type": "array"
+          },
+          "primaries": {
+            "additionalProperties": true,
+            "title": "Primaries",
+            "type": "object"
+          }
+        },
+        "required": [
+          "brokers",
+          "primaries"
+        ],
+        "title": "CompatBrokersResponse",
+        "type": "object"
+      },
+      "CompatHealthResponse": {
+        "additionalProperties": false,
+        "description": "``GET /v1/health`` \u2014 summary always; ``brokers``/``feed`` only when\nthe caller passes the API-key check. The route uses\n``response_model_exclude_none=True`` so the unauthorised summary keeps\nits exact two-key shape (``status``/``ready`` are never ``None``).",
+        "properties": {
+          "brokers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CompatBrokerHealthRow"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brokers"
+          },
+          "feed": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "ready"
+        ],
+        "title": "CompatHealthResponse",
+        "type": "object"
+      },
+      "CompatNewsResponse": {
+        "additionalProperties": true,
+        "description": "``GET /v1/news`` \u2014 the news service dict returned whole.\n\n``extra=\"allow\"`` because ``NewsService.news`` is the passthrough\nservice payload: the envelope (``items``/``broker``) is modelled here,\nbut each item is a broker article row (deduped, ``instruments`` added\nby the service) whose keys are provider-shaped, so rows stay\n``dict[str, Any]`` rather than inventing a closed article schema.",
+        "properties": {
+          "broker": {
+            "title": "Broker",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "broker"
+        ],
+        "title": "CompatNewsResponse",
+        "type": "object"
+      },
       "CoverageOut": {
         "additionalProperties": true,
         "description": "``data_coverage`` result; the tool owns the exact keys.",
@@ -693,6 +854,37 @@
           "source"
         ],
         "title": "CoverageOut",
+        "type": "object"
+      },
+      "DayStateResponse": {
+        "additionalProperties": false,
+        "description": "``GET /day-state`` \u2014 trading-day machine state (or 503 when unbound).",
+        "properties": {
+          "running_tasks": {
+            "items": {},
+            "title": "Running Tasks",
+            "type": "array"
+          },
+          "session_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Date"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "DayStateResponse",
         "type": "object"
       },
       "DeskCancelRequest": {
@@ -5539,6 +5731,26 @@
         "title": "RunOut",
         "type": "object"
       },
+      "RunStatusResponse": {
+        "additionalProperties": false,
+        "description": "``GET /runs/{run_id}/status`` \u2014 replay-run job status.",
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "RunStatusResponse",
+        "type": "object"
+      },
       "RunSummaryOut": {
         "properties": {
           "args": {
@@ -5570,6 +5782,209 @@
           "created_at"
         ],
         "title": "RunSummaryOut",
+        "type": "object"
+      },
+      "SafetyKillSwitchResponse": {
+        "additionalProperties": true,
+        "description": "``POST /safety/kill-switch`` \u2014 status payload plus ``action``.\n\n``extra=\"allow\"``: on a trip the handler adds ``cancel_failures``\n(the engine's returned list) only when it is a list; declaring it as\nan optional field would serialise ``null`` on every other response\nand change the wire shape. As an extra it stays absent when absent.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "kill_switch_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Active"
+          },
+          "kill_switch_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Reason"
+          },
+          "live_orders_armed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Orders Armed"
+          },
+          "orders_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Allowed"
+          },
+          "orders_allowed_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Allowed Reason"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "SafetyKillSwitchResponse",
+        "type": "object"
+      },
+      "SafetyLiveOrdersResponse": {
+        "additionalProperties": true,
+        "description": "``POST /safety/live-orders`` \u2014 status payload plus ``action``.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "kill_switch_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Active"
+          },
+          "kill_switch_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Reason"
+          },
+          "live_orders_armed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Orders Armed"
+          },
+          "orders_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Allowed"
+          },
+          "orders_allowed_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Allowed Reason"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "SafetyLiveOrdersResponse",
+        "type": "object"
+      },
+      "SafetyStatusResponse": {
+        "additionalProperties": false,
+        "description": "``GET /safety`` \u2014 the five keys ``_status_payload`` always emits\n(``None`` means unknown/unbound, and must stay present as ``null``).",
+        "properties": {
+          "kill_switch_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Active"
+          },
+          "kill_switch_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Reason"
+          },
+          "live_orders_armed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Orders Armed"
+          },
+          "orders_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Allowed"
+          },
+          "orders_allowed_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders Allowed Reason"
+          }
+        },
+        "title": "SafetyStatusResponse",
         "type": "object"
       },
       "SafetyWireResponse": {
@@ -9486,9 +9901,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Day State Day State Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DayStateResponse"
                 }
               }
             },
@@ -10697,9 +11110,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Status Runs  Run Id  Status Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunStatusResponse"
                 }
               }
             },
@@ -10727,9 +11138,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Safety Status Safety Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SafetyStatusResponse"
                 }
               }
             },
@@ -10760,9 +11169,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Safety Kill Switch Safety Kill Switch Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SafetyKillSwitchResponse"
                 }
               }
             },
@@ -10803,9 +11210,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Safety Live Orders Safety Live Orders Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SafetyLiveOrdersResponse"
                 }
               }
             },
@@ -10880,9 +11285,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Brokers V1 Brokers Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CompatBrokersResponse"
                 }
               }
             },
@@ -10900,9 +11303,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Health V1 Health Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CompatHealthResponse"
                 }
               }
             },
@@ -10966,9 +11367,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response News V1 News Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CompatNewsResponse"
                 }
               }
             },

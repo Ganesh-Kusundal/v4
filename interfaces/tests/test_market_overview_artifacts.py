@@ -1,6 +1,6 @@
 """W4A T8 ports: market overview service+route, heatmap sync consumption,
 research artifacts over the agent entity store, portfolio CSV export, and
-the consumed (not duplicated) W3B compat news/expired routes.
+the consumed (not duplicated) slim ``/v1`` compat routes.
 """
 
 from __future__ import annotations
@@ -247,16 +247,19 @@ def test_portfolio_csv_export(monkeypatch: pytest.MonkeyPatch) -> None:
 # -- consumed compat routes ---------------------------------------------------
 
 
-def test_compat_news_and_expired_routes_registered_once() -> None:
+def test_compat_slim_routes_registered_once() -> None:
     from tradex_interfaces.fastapi_app import create_app
 
     paths = create_app().openapi()["paths"]
-    for expected in (
-        "/v1/news",
+    # Slim compat reality (wave-4c): news/health/brokers only, exactly once.
+    for expected in ("/v1/news", "/v1/health", "/v1/brokers"):
+        assert expected in paths, expected
+    for absent in (
         "/v1/expired/options/{underlying}",
         "/v1/expired/futures/{underlying}",
         "/v1/expired/candles",
     ):
-        assert expected in paths, expected
-    news_paths = [p for p in paths if "news" in p]
-    assert news_paths == ["/v1/news"]
+        assert absent not in paths, absent
+    for fragment in ("news", "health", "brokers"):
+        matches = [p for p in paths if fragment in p and p.startswith("/v1/")]
+        assert matches == [f"/v1/{fragment}"], (fragment, matches)

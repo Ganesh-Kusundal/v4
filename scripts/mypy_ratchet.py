@@ -33,7 +33,7 @@ _TARGETS = (
     "market_data/src/tradex_market_data",
     "interfaces/src/tradex_interfaces",
     "runtime/src/tradex_runtime",
-    "gateway/src/tradex_gateway",
+    # gateway package deleted at 4c (W4F) — target removed (INT).
     "services/duckdb-analytics/src/duck_analytics",
     "httputil/src/tradex_http",
 )

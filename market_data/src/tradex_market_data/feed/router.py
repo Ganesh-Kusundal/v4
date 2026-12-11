@@ -18,7 +18,6 @@ from tradex_domain.errors import (
     SDKError,
 )
 
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.config import GatewayConfig
 from tradex_market_data.errors import (
     BrokerUnavailable,
@@ -28,6 +27,7 @@ from tradex_market_data.errors import (
     NoHealthyBroker,
     UnsupportedTimeframe,
 )
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +45,9 @@ _POLICIES: tuple[tuple[tuple[type[BaseException], ...], float], ...] = (
 )
 
 _UNKNOWN_COOLDOWN = 5.0
+
+#: Public alias for cross-package callers (runtime portfolio benching).
+UNKNOWN_COOLDOWN = _UNKNOWN_COOLDOWN
 
 #: Ceiling for a cooldown a provider asked for itself. A stated ``Retry-After``
 #: is believed over the table, but an absurd one (``Retry-After: 100000``) would
@@ -64,6 +67,10 @@ def _cooldown_for(error: BaseException) -> float | None:
                 return min(float(stated), MAX_STATED_COOLDOWN)
             return seconds
     return None
+
+
+#: Public alias for cross-package callers (runtime portfolio benching).
+cooldown_for = _cooldown_for
 
 
 class MarketDataRouter:

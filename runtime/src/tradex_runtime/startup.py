@@ -995,7 +995,7 @@ def _boot_tail(
     # Function-local: keeps this module importable on its own and defers the
     # session module until boot actually runs (it is same-package, so this is
     # not a cross-package layering edge).
-    from tradex_application.pipeline import _AlwaysReady
+    from tradex_application.pipeline import AlwaysReady
     from tradex_market_data.feed.readiness import FeedReadiness
 
     from tradex_runtime.reconciliation_monitor import build_reconciliation_monitor
@@ -1019,7 +1019,7 @@ def _boot_tail(
     feed_readiness: Any = (
         FeedReadiness()
         if cfg.mode in (Mode.PAPER, Mode.LIVE)
-        else _AlwaysReady()
+        else AlwaysReady()
     )
     from tradex_config.schema import MissingRiskLimitError
 

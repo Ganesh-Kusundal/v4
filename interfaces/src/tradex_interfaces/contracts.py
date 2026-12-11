@@ -1129,6 +1129,126 @@ class ResearchRunListItem(VersionedResponse):
 
 
 # ---------------------------------------------------------------------------
+# Wave-4c guardrail closeout: compat / safety / run-query / lake simulator
+#
+# These models deliberately do NOT inherit ``VersionedResponse``: the legacy
+# handlers never carried ``schema_version``, and adding it would change the
+# wire shape. Fields match the keys the handlers actually return.
+# ---------------------------------------------------------------------------
+
+
+class CompatBrokerHealthRow(BaseModel):
+    """One broker row inside ``GET /v1/health`` (authorised shape)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    available: bool
+    error: Any = None
+    health: dict[str, Any]
+    budget: Any = None
+
+
+class CompatBrokerRow(CompatBrokerHealthRow):
+    """One broker row inside ``GET /v1/brokers`` (adds ``capabilities``)."""
+
+    capabilities: Any = None
+
+
+class CompatHealthResponse(BaseModel):
+    """``GET /v1/health`` — summary always; ``brokers``/``feed`` only when
+    the caller passes the API-key check. The route uses
+    ``response_model_exclude_none=True`` so the unauthorised summary keeps
+    its exact two-key shape (``status``/``ready`` are never ``None``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    ready: bool
+    brokers: list[CompatBrokerHealthRow] | None = None
+    feed: dict[str, Any] | None = None
+
+
+class CompatBrokersResponse(BaseModel):
+    """``GET /v1/brokers`` — broker rows plus the configured primaries."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    brokers: list[CompatBrokerRow]
+    primaries: dict[str, Any]
+
+
+class CompatNewsResponse(BaseModel):
+    """``GET /v1/news`` — the news service dict returned whole.
+
+    ``extra="allow"`` because ``NewsService.news`` is the passthrough
+    service payload: the envelope (``items``/``broker``) is modelled here,
+    but each item is a broker article row (deduped, ``instruments`` added
+    by the service) whose keys are provider-shaped, so rows stay
+    ``dict[str, Any]`` rather than inventing a closed article schema.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    items: list[dict[str, Any]]
+    broker: str
+
+
+class DayStateResponse(BaseModel):
+    """``GET /day-state`` — trading-day machine state (or 503 when unbound)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    state: str
+    session_date: str | None = None
+    running_tasks: list[Any] = Field(default_factory=list)
+
+
+class RunStatusResponse(BaseModel):
+    """``GET /runs/{run_id}/status`` — replay-run job status."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+
+
+class SafetyStatusResponse(BaseModel):
+    """``GET /safety`` — the five keys ``_status_payload`` always emits
+    (``None`` means unknown/unbound, and must stay present as ``null``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kill_switch_active: bool | None = None
+    kill_switch_reason: str | None = None
+    live_orders_armed: bool | None = None
+    orders_allowed: bool | None = None
+    orders_allowed_reason: str | None = None
+
+
+class SafetyKillSwitchResponse(SafetyStatusResponse):
+    """``POST /safety/kill-switch`` — status payload plus ``action``.
+
+    ``extra="allow"``: on a trip the handler adds ``cancel_failures``
+    (the engine's returned list) only when it is a list; declaring it as
+    an optional field would serialise ``null`` on every other response
+    and change the wire shape. As an extra it stays absent when absent.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    action: str
+
+
+class SafetyLiveOrdersResponse(SafetyStatusResponse):
+    """``POST /safety/live-orders`` — status payload plus ``action``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    action: str
+
+
+# ---------------------------------------------------------------------------
 # WebSocket stream message DTOs (spec 0003 tranche 1)
 #
 # These model the JSON messages exchanged over /ws/stream. Each handler in
@@ -1316,4 +1436,14 @@ __all__ = [
     "LakeSimulatePortfolioResponse",
     "LakeSimulateResponse",
     "RestrictionsResponse",
+    "CompatBrokerHealthRow",
+    "CompatBrokerRow",
+    "CompatBrokersResponse",
+    "CompatHealthResponse",
+    "CompatNewsResponse",
+    "DayStateResponse",
+    "RunStatusResponse",
+    "SafetyKillSwitchResponse",
+    "SafetyLiveOrdersResponse",
+    "SafetyStatusResponse",
 ]

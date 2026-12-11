@@ -138,6 +138,11 @@ def _last_closed(now: datetime, holidays: set, last_1m: dt_time = _LAST_1M) -> d
     return closed
 
 
+#: Public alias for cross-package callers (interfaces lake queries); the
+#: private name stays for internal callers in this package.
+last_closed = _last_closed
+
+
 class SyncLocked(RuntimeError):
     """Another sync already holds the lake."""
 

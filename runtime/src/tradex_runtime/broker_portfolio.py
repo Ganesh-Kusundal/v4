@@ -23,15 +23,14 @@ from tradex_domain.errors import (
     InstrumentNotFoundError,
 )
 from tradex_domain.instruments import Instrument
-
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.cache import SingleFlight, TTLCache
 from tradex_market_data.config import GatewayConfig
 from tradex_market_data.directory import SOURCE_EXCHANGE
 from tradex_market_data.errors import BadRequest
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
+from tradex_market_data.feed.router import UNKNOWN_COOLDOWN, cooldown_for
 from tradex_market_data.history import to_epoch_ms
 from tradex_market_data.quotes import QuoteService
-from tradex_market_data.feed.router import _UNKNOWN_COOLDOWN, _cooldown_for
 
 log = logging.getLogger(__name__)
 
@@ -164,15 +163,15 @@ def _read(adapter: Any, method: str) -> Any:
 def _bench(runtime: BrokerRuntime, exc: BaseException) -> None:
     """Book a portfolio failure on its broker, for the window its class earns.
 
-    :func:`tradex_market_data.feed.router._cooldown_for` answers ``None`` for an error the
+    :func:`tradex_market_data.feed.router.cooldown_for` answers ``None`` for an error the
     policy table does not know and ``record_failure`` wants a float, so an unmapped
     one gets the router's own default. The message is the class name only, as it is
     everywhere else on the health surface: broker text carries tokens and URLs.
     """
-    seconds = _cooldown_for(exc)
+    seconds = cooldown_for(exc)
     runtime.health.record_failure(
         PORTFOLIO_CAPABILITY,
-        _UNKNOWN_COOLDOWN if seconds is None else seconds,
+        UNKNOWN_COOLDOWN if seconds is None else seconds,
         type(exc).__name__,
     )
 

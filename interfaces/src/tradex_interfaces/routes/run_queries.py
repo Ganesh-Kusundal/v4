@@ -21,6 +21,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from tradex_interfaces.contracts import DayStateResponse, RunStatusResponse
+
 router = APIRouter()
 
 _RUN_STATUS_ATTR = "replay_run_status"
@@ -100,20 +102,20 @@ def resolve_run_status(app: Any, run_id: str) -> str | None:
     return None
 
 
-@router.get("/day-state")
-async def day_state(request: Request) -> dict[str, Any]:
+@router.get("/day-state", response_model=DayStateResponse)
+async def day_state(request: Request) -> DayStateResponse:
     payload = _day_state_payload(request.app)
     if payload is None:
         raise HTTPException(status_code=503, detail="day_machine_unbound")
-    return payload
+    return DayStateResponse.model_validate(payload)
 
 
-@router.get("/runs/{run_id}/status")
-async def run_status(run_id: str, request: Request) -> dict[str, Any]:
+@router.get("/runs/{run_id}/status", response_model=RunStatusResponse)
+async def run_status(run_id: str, request: Request) -> RunStatusResponse:
     status = resolve_run_status(request.app, run_id)
     if status is None:
         raise HTTPException(status_code=404, detail="run_not_found")
-    return {"run_id": run_id, "status": status}
+    return RunStatusResponse.model_validate({"run_id": run_id, "status": status})
 
 
 __all__ = ["record_run_status", "resolve_run_status", "router"]

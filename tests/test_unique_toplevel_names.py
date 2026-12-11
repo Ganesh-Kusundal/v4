@@ -18,13 +18,13 @@ _ROOT = Path(__file__).resolve().parent.parent
 # handlers vs the use case they call. The rest are debt; shrink this set.
 _ALLOWED = {
     "AdminMixin", "MarketDataMixin", "OrdersMixin", "PortfolioMixin",  # dhan/upstox parallel
-    "main", "health",  # one per deployable ("create_app" resolved at W3B: gateway app deleted)
+    "main",  # one per deployable ("create_app" resolved at W3B: gateway app deleted)
     "cancel_order", "modify_order",  # route handler vs application use case
     "StrategyRegistry", "as_decimal", "as_price",
     # W4B desk types collide with domain/strategy names (Quote, MarketView,
     # TradingDay, EquityPoint) — rename pass owed (W5B). HistoryRequest:
     # gateway models vs compat router copy (shell dies 4c).
-    "Quote", "MarketView", "TradingDay", "EquityPoint", "HistoryRequest",
+    "Quote", "MarketView", "TradingDay", "EquityPoint", 
     "get_session", "map_order_status", "parse_timestamp",
     # Pre-existing at refactor-base (verified at HEAD 6f889923): gateway vs
     # runtime feed classes. Removed by W3B wave 3a renames (C1: gateway
@@ -32,13 +32,6 @@ _ALLOWED = {
     # Added by W2A (domain types): remove "instrument_from_id" when W5B makes
     # the brokers copy a re-export. ("Trade" removed by W2B: analytics copy deleted.)
     "instrument_from_id",
-    # Gateway compat router (W3B T10) duplicates the still-present gateway
-    # shell route/model names. The shell is deleted at 4c (W4F) — remove
-    # these entries then.
-    "HistoryBatchRequest", "QuotesRequest", "option_chain", "futures",
-    "depth", "expired_options", "expired_futures", "expired_candles",
-    "fundamentals_batch", "brokers", "history", "history_batch", "metrics",
-    "news", "portfolio", "quote", "quotes", "stream",
     # agent tool (interfaces/agent/tools.py, W1E T4) vs replay driver
     # (replay/drivers.py, W3A): same verb, different layers by design.
     "run_backtest",
