@@ -94,9 +94,8 @@ def test_gross_limit_never_blocks_a_reduction() -> None:
 
 def test_gross_deny_reason_is_exact() -> None:
     rm = _rm(qty="100", gross="15000")
-    result = rm.check_order(_request(OrderSide.BUY, qty="60"))
-    assert result.approved is False
-    assert result.reason == "max_gross_exposure_exceeded"
+    assert rm.check(_request(OrderSide.BUY, qty="60")) is False
+    assert rm._last_deny_reason == "max_gross_exposure_exceeded"
 
 
 # ---------------------------------------------------------------------------
@@ -134,9 +133,8 @@ def test_net_limit_never_blocks_a_reduction() -> None:
 
 def test_net_deny_reason_is_exact() -> None:
     rm = _rm(qty="100", net="15000")
-    result = rm.check_order(_request(OrderSide.BUY, qty="60"))
-    assert result.approved is False
-    assert result.reason == "max_net_exposure_exceeded"
+    assert rm.check(_request(OrderSide.BUY, qty="60")) is False
+    assert rm._last_deny_reason == "max_net_exposure_exceeded"
 
 
 # ---------------------------------------------------------------------------
@@ -189,9 +187,8 @@ def test_position_value_cleared_row_priced_at_trade_mark() -> None:
 
 def test_position_value_deny_reason_is_exact() -> None:
     rm = _rm(qty="100", position_value="10000")
-    result = rm.check_order(_request(OrderSide.BUY, qty="40"))
-    assert result.approved is False
-    assert result.reason == "position_value_exceeded"
+    assert rm.check(_request(OrderSide.BUY, qty="40")) is False
+    assert rm._last_deny_reason == "position_value_exceeded"
 
 
 # ---------------------------------------------------------------------------

@@ -116,7 +116,7 @@ def test_second_ack_only_order_is_denied_against_open_reservation() -> None:
         max_gross_exposure=Decimal("1500"),
     )
     assert adopted.check(_request("10")) is False
-    assert adopted.check_order(_request("10")).reason == "max_gross_exposure_exceeded"
+    assert adopted._last_deny_reason == "max_gross_exposure_exceeded"
     # A 500-notional request still fits (1,000 reserved + 500 == cap).
     assert adopted.check(_request("5")) is True
 
