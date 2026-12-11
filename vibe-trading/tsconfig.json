@@ -20,6 +20,6 @@
       "@/*": ["./frontend/*"]
     }
   },
-  "include": ["frontend", "backend", "server.ts"],
+  "include": ["frontend", "shared"],
   "exclude": ["dist", "frontend/**/*.test.ts", "frontend/**/*.test.tsx", "frontend/**/__tests__", "frontend/tests"]
 }

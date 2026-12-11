@@ -2,33 +2,48 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-// The app serves API and SPA from one Express process (server.ts mounts Vite
-// in middleware mode), so there is no dev proxy to keep in sync: every API
-// namespace is same-origin by construction. These tests pin that decision.
-describe("Vite serving architecture", () => {
-  const serverPath = path.resolve(__dirname, "../../server.ts");
-  const server = fs.readFileSync(serverPath, "utf8");
-  const configPath = path.resolve(__dirname, "../../vite.config.ts");
-  const config = fs.readFileSync(configPath, "utf8");
+// W4F: the Node backend is deleted. Dev is plain Vite, which proxies every
+// API/stream namespace to the Python core; production serving is the core's
+// static mount. These tests pin that decision.
+describe("Vite dev proxy to the Python core", () => {
+  const root = path.resolve(__dirname, "../..");
+  const config = fs.readFileSync(path.join(root, "vite.config.ts"), "utf8");
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
+    scripts: Record<string, string>;
+    dependencies: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
 
-  it("mounts Vite in middleware mode inside the Express app", () => {
-    expect(server).toContain("createViteServer");
-    expect(server).toContain("middlewareMode: true");
-    expect(server).toContain("createBackendApp");
+  it("proxies API and stream namespaces to the core with ws enabled", () => {
+    expect(config).toContain("proxy");
+    expect(config).toContain("ws");
+    expect(config).toContain("127.0.0.1:8000");
+    for (const prefix of ["/api", "/ws", "/stream"]) {
+      expect(config).toContain(`"${prefix}"`);
+    }
   });
 
-  it("serves channel runtime endpoints same-origin through the Express app", () => {
-    expect(config).not.toContain("proxy");
-    expect(server).toContain("createBackendApp");
+  it("dev script is plain vite (no Node server)", () => {
+    expect(pkg.scripts.dev).toBe("vite");
+    expect(pkg.scripts.start).toBeUndefined();
+    expect(pkg.scripts["test:backend"]).toBeUndefined();
   });
 
-  it("serves portfolio, settings, and auth namespaces without a proxy", () => {
-    expect(config).not.toContain("proxy");
-    expect(server).toContain("express.static");
+  it("no express/multer/ws/genai backend dependencies remain", () => {
+    for (const dep of ["express", "multer", "ws", "@google/genai", "dotenv"]) {
+      expect(pkg.dependencies[dep]).toBeUndefined();
+    }
+    for (const dep of ["@types/express", "@types/ws", "tsx"]) {
+      expect(pkg.devDependencies[dep]).toBeUndefined();
+    }
+    // zod stays: openui widgets and shared/schemas use it.
+    expect(pkg.dependencies.zod).toBeDefined();
+    // openapi-typescript stays: it is the client generator.
+    expect(pkg.devDependencies["openapi-typescript"]).toBeDefined();
   });
 
-  it("falls back to the SPA entry for client routes", () => {
-    expect(server).toContain('app.get("*"');
-    expect(server).toContain("index.html");
+  it("the Node server and backend tree are gone", () => {
+    expect(fs.existsSync(path.join(root, "server.ts"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "backend"))).toBe(false);
   });
 });

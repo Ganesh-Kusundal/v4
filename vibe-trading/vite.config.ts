@@ -30,9 +30,9 @@ export default defineConfig(() => {
     server: {
       // I4: dev server binds loopback only. 0.0.0.0 + allowedHosts:true
       // exposed the standalone dev server to the LAN. Production serving
-      // is server.ts (middleware mode, loopback fail-fast); host exposure
-      // here is an explicit opt-in via VITE_DEV_HOST (e.g. a container dev
-      // shell), never the default.
+      // is the Python core (fastapi_app.mount_ui_static serves dist/);
+      // host exposure here is an explicit opt-in via VITE_DEV_HOST (e.g. a
+      // container dev shell), never the default.
       host: process.env.VITE_DEV_HOST || "127.0.0.1",
       port: 3000,
       allowedHosts:
@@ -41,6 +41,28 @@ export default defineConfig(() => {
           : ["localhost", "127.0.0.1", "[::1]"],
       hmr: process.env.DISABLE_HMR !== "true",
       watch: process.env.DISABLE_HMR === "true" ? null : {},
+      // W4F T2: the dev loop is Vite alone; every API/stream namespace is
+      // proxied to the Python core (ws:true for the stream socket).
+      proxy: Object.fromEntries(
+        [
+          ["/api", false],
+          ["/v1", false],
+          ["/ws", true],
+          ["/stream", true],
+          ["/health", false],
+          ["/metrics", false],
+          ["/desk", false],
+          ["/options", false],
+          ["/portfolio", false],
+          ["/positions", false],
+          ["/holdings", false],
+          ["/safety", false],
+          ["/account", false],
+        ].map(([prefix, ws]) => [
+          prefix,
+          { target: process.env.VITE_CORE_URL || "http://127.0.0.1:8000", ws, changeOrigin: true },
+        ]),
+      ),
     },
     build: {
       rollupOptions: {

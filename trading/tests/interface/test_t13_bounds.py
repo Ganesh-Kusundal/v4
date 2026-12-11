@@ -200,12 +200,15 @@ def test_indicator_subscribe_caps() -> None:
 
 
 def test_gateway_subscribe_message_cap() -> None:
+    # Repointed (W4F T7): the gateway models are deleted; the core WS
+    # subscribe contract (contracts.WSSubscribeRequest, cap 500) is the
+    # same bound this test measured via tradex_gateway.models.
     from pydantic import ValidationError
-    from tradex_gateway.models import SubscribeMessage
+    from tradex_interfaces.contracts import WSSubscribeRequest
 
     with pytest.raises(ValidationError):
-        SubscribeMessage.model_validate(
-            {"op": "subscribe", "instruments": ["NSE:X"] * 501}
+        WSSubscribeRequest.model_validate(
+            {"type": "subscribe", "instruments": ["NSE:X"] * 501}
         )
 
 

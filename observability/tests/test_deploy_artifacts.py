@@ -1715,187 +1715,12 @@ def test_a_scrape_down_alert_exists() -> None:
         )
 
 
-def test_gateway_has_risk_limits_runtime_volume_and_broker_credentials() -> None:
-    """The gateway must be able to boot brokers with state that survives.
-
-    ``build_runtimes`` boots each broker through ``from_env()``, which refuses
-    an incomplete TRADEX_RISK_* policy, so a gateway with none of the five
-    keys degrades every broker forever while looking up. Credentials must
-    pass through by interpolation (the api service's pattern), never as
-    literals, and ../runtime must be mounted or token state, the instrument
-    cache and the live SQLite book die with the container layer.
-    """
-    gateway = _service("gateway")
-    env = _environment_map(gateway)
-    api_env = _environment_map(_service("api"))
-
-    for key in _RISK_ENV_KEYS:
-        assert key in env, f"gateway environment has no {key}"
-        assert env[key] == api_env.get(key), (
-            f"gateway {key}={env[key]!r} differs from the api service's "
-            f"{api_env.get(key)!r}; copy the paper-safe defaults, do not drift"
-        )
-
-    for key in (
-        "DHAN_CLIENT_ID",
-        "DHAN_ACCESS_TOKEN",
-        "DHAN_PIN",
-        "DHAN_TOTP_SECRET",
-        "UPSTOX_ACCESS_TOKEN",
-        "UPSTOX_MOBILE",
-        "UPSTOX_PIN",
-        "UPSTOX_TOTP_SECRET",
-    ):
-        assert key in env, f"gateway environment does not pass through {key}"
-        assert "${" in env[key], (
-            f"gateway {key}={env[key]!r} looks like a literal credential; it "
-            "must be an interpolation of the operator's env, never committed"
-        )
-
-    volumes = [str(v) for v in gateway.get("volumes") or []]
-    assert any(
-        v.split(":")[0].endswith("runtime") and v.split(":")[1] == "/app/runtime"
-        for v in volumes
-        if ":" in v
-    ), (
-        f"gateway volumes {volumes} do not mount ../runtime at /app/runtime; "
-        "token state and caches would live in the ephemeral container layer"
-    )
-
-
-def test_gateway_publishes_loopback_only_and_never_anonymously() -> None:
-    """Host exposure is loopback; anonymous access is off by default.
-
-    The bind inside the container stays 0.0.0.0 because Docker port
-    publishing forwards to the container IP — a process bound to the
-    container's own loopback is unreachable through a published port. What
-    protects the host side is the loopback-only publish plus a required API
-    key (``GatewayConfig.validate`` refuses a non-loopback bind without one).
-    ``:?`` required interpolation is deliberately NOT used here: compose
-    interpolates profile-gated services even when the profile is inactive,
-    so a required gateway variable would break the default stack's
-    ``docker compose config``/``up`` (verified against Compose v5).
-    """
-    gateway = _service("gateway")
-    env = _environment_map(gateway)
-
-    assert env.get("GATEWAY_ALLOW_ANON", "").endswith(":-false}"), (
-        f"GATEWAY_ALLOW_ANON defaults to {env.get('GATEWAY_ALLOW_ANON')!r}; "
-        "anonymous gateway access must be opt-in"
-    )
-    assert "${GATEWAY_API_KEY" in env.get("GATEWAY_API_KEY", ""), (
-        "GATEWAY_API_KEY must be interpolated from the operator env, "
-        "never a literal and never absent"
-    )
-
-    ports = [str(p) for p in gateway.get("ports") or []]
-    assert ports, "the gateway service publishes no port"
-    for published in ports:
-        assert published.startswith("127.0.0.1:"), (
-            f"gateway port {published!r} is published on all host interfaces"
-        )
-
-
-def test_gateway_healthcheck_probes_the_gateway_health_route() -> None:
-    """The image HEALTHCHECK probes the API's :8080/health/* — wrong here.
-
-    The gateway serves :8100/v1/health, so the inherited probe would report
-    a healthy gateway permanently unhealthy. The compose override must probe
-    the gateway's own loopback health route, the way the webhook receiver's
-    override probes its own /healthz.
-    """
-    gateway = _service("gateway")
-    healthcheck = gateway.get("healthcheck") or {}
-    test_cmd = " ".join(str(t) for t in healthcheck.get("test") or [])
-    assert test_cmd, "the gateway service declares no healthcheck override"
-    assert "127.0.0.1" in test_cmd, (
-        f"gateway healthcheck {test_cmd!r} does not probe loopback"
-    )
-    assert "/v1/health" in test_cmd, (
-        f"gateway healthcheck {test_cmd!r} does not probe /v1/health, the "
-        "route gateway/src/tradex_gateway/routes/health.py serves"
-    )
-    assert ":8080/health" not in test_cmd and "healthcheck.py" not in test_cmd, (
-        f"gateway healthcheck {test_cmd!r} still probes the API image probe"
-    )
-    assert str(gateway.get("stop_grace_period") or "") == "10s", (
-        "the gateway declares no stop_grace_period: 10s, so docker SIGKILLs "
-        "it mid-shutdown instead of letting it close broker sessions"
-    )
-
-
-def _gateway_cli_main(monkeypatch, argv, env):
-    """Run the gateway CLI with a fake uvicorn, returning (code, run_kwargs)."""
-    import sys
-    import types
-
-    for key in list(env) + [
-        "GATEWAY_HOST", "GATEWAY_PORT", "GATEWAY_API_KEY", "GATEWAY_ALLOW_ANON",
-    ]:
-        monkeypatch.delenv(key, raising=False)
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-
-    captured: dict = {}
-
-    class _FakeUvicorn:
-        @staticmethod
-        def run(app, **kwargs):
-            captured["app"] = app
-            captured.update(kwargs)
-
-    fake = types.ModuleType("uvicorn")
-    fake.run = _FakeUvicorn.run  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "uvicorn", fake)
-
-    import tradex_gateway.cli as gateway_cli
-
-    monkeypatch.setattr(gateway_cli, "load_local_env", lambda *a, **k: ())
-
-    code = gateway_cli.main(argv)
-    return code, captured
-
-
-def test_gateway_cli_validates_the_effective_host_not_the_env_host(monkeypatch) -> None:
-    """``--host 0.0.0.0`` must not bypass the loopback/anon validation.
-
-    Previously the CLI validated the env config first and applied ``--host``
-    afterwards at ``uvicorn.run``, so a loopback+anon env config passed
-    validation and then bound all interfaces anonymously.
-    """
-    with pytest.raises(ValueError, match="loopback|GATEWAY_API_KEY"):
-        _gateway_cli_main(
-            monkeypatch,
-            ["serve", "--host", "0.0.0.0"],
-            {"GATEWAY_HOST": "127.0.0.1", "GATEWAY_ALLOW_ANON": "true"},
-        )
-
-
-def test_gateway_cli_loopback_override_of_nonloopback_env_is_accepted(monkeypatch) -> None:
-    """The mirror image: ``--host 127.0.0.1`` must rescue a non-loopback env.
-
-    Validating the env host alone refused configs the operator had already
-    fixed on the command line. The effective (validated) host is also the
-    one uvicorn must bind.
-    """
-    code, captured = _gateway_cli_main(
-        monkeypatch,
-        ["serve", "--host", "127.0.0.1"],
-        {"GATEWAY_HOST": "0.0.0.0", "GATEWAY_ALLOW_ANON": "true"},
-    )
-    assert code == 0
-    assert captured.get("host") == "127.0.0.1", (
-        f"uvicorn was told to bind {captured.get('host')!r}, not the "
-        "validated effective host 127.0.0.1"
-    )
-
-
 # ---------------------------------------------------------------------------
 # 6. Infra hardening (F5/F10/F13): host-uid mounts, webhook, log caps, backup
 # ---------------------------------------------------------------------------
 
 
-def test_api_and_gateway_run_as_the_host_uid() -> None:
+def test_api_runs_as_the_host_uid() -> None:
     """F5: bind-mounted state must be writable by the container uid.
 
     The image user is 10001; on a Linux host a bind mount of a host-owned
@@ -1905,7 +1730,7 @@ def test_api_and_gateway_run_as_the_host_uid() -> None:
     """
     compose = _compose_doc()
     services = compose.get("services") or {}
-    for name in ("api", "gateway"):
+    for name in ("api",):
         assert services[name].get("user") == "${HOST_UID:-10001}:${HOST_GID:-10001}", (
             f"{name} service user is {services[name].get('user')!r}; bind-mounted "
             "state needs the host uid/gid mapping"
