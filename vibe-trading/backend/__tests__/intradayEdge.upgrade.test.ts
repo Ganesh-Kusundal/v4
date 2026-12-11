@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import { resetGatewayCache } from "../services/gateway.ts";
+import { priceRoundTrip } from "../services/intradayFees.ts";
 import { resetMarketDataCache } from "../services/marketData.ts";
 import {
   buildDemoScenario,
@@ -46,6 +47,38 @@ test("calculatePositionPlan computes MIS 5x margin, statutory charges, tick roun
   assert.equal(cnc.marginMultiple, 1);
   assert.equal(cnc.marginRequired, cnc.capitalDeployed);
   assert.ok((cnc.estimatedCharges ?? 0) > (mis.estimatedCharges ?? 0));
+});
+
+// W1C T5 (D11): one fee model in calculatePositionPlan. estimatedCharges (and
+// the net R:R built on it) must use the same priceRoundTrip as the sizing
+// loop and feesAtTarget — for a SHORT the analytics helper hardcoded a LONG
+// round trip, so STT landed on the wrong leg.
+test("plan uses one fee model", () => {
+  const short = calculatePositionPlan(100_000, 1.0, 825, 833, "test", {
+    productMode: "MIS",
+    plannedTarget: 800,
+    side: "SHORT",
+  });
+  assert.ok(short.calculatedQuantity > 0);
+  const expected = priceRoundTrip("SHORT", short.plannedEntry, 800, short.calculatedQuantity, "MIS").total;
+  assert.equal(short.estimatedCharges, expected);
+  assert.equal(short.feesAtTarget, expected);
+  assert.equal(
+    short.breakevenMovePct,
+    Number(((expected / (short.calculatedQuantity * short.plannedEntry)) * 100).toFixed(3)),
+  );
+
+  const long = calculatePositionPlan(100_000, 1.0, 825, 817, "test", {
+    productMode: "MIS",
+    plannedTarget: 850,
+    side: "LONG",
+  });
+  assert.ok(long.calculatedQuantity > 0);
+  assert.equal(
+    long.estimatedCharges,
+    priceRoundTrip("LONG", long.plannedEntry, 850, long.calculatedQuantity, "MIS").total,
+  );
+  assert.equal(long.estimatedCharges, long.feesAtTarget);
 });
 
 test("workspace persists atomically to INTRADAY_STATE_PATH and survives disk reload", () => {

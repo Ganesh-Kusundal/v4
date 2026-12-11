@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import type { Server } from "node:http";
+import { after, afterEach, before, test } from "node:test";
+import express from "express";
+import { createIntradayRouter } from "../routes/intradayRoutes.ts";
+import { createWorkspaceRouter } from "../routes/workspaceRoutes.ts";
 import { resetGatewayCache } from "../services/gateway.ts";
 import { resetMarketDataCache } from "../services/marketData.ts";
+import { getStoredOrderProposal } from "../services/orderProposals.ts";
 import {
   buildBracketDto,
   buildDemoScenario,
   cancelOrder,
   confirmOrder,
+  getServerIntradayState,
   hydrateIntradayWorkspace,
   proposeOrder,
   resetOrderProposalsForTests,
@@ -16,6 +22,22 @@ import {
 } from "../services/intradayEdge.ts";
 
 const realFetch = globalThis.fetch;
+
+let server: Server;
+let base = "";
+
+before(() => {
+  const app = express();
+  app.use(express.json());
+  app.use(createWorkspaceRouter());
+  app.use(createIntradayRouter());
+  server = app.listen(0);
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+
+after(() => {
+  server.close();
+});
 
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -36,6 +58,9 @@ let bracketDropFirst = false;
 let bracketDropped = false;
 const cancelCalls: Array<{ orderId: string; idempotencyKey: string | null }> = [];
 let cancelMode: "ok" | "drop-first" | "reject" = "ok";
+let mockLtp = 835;
+let mockNews = true;
+let mockFeedDown = false;
 let cancelDropped = false;
 
 function installMock() {
@@ -50,6 +75,9 @@ function installMock() {
   cancelCalls.length = 0;
   cancelMode = "ok";
   cancelDropped = false;
+  mockLtp = 835;
+  mockNews = true;
+  mockFeedDown = false;
 
   const dailyBars = Array.from({ length: 30 }, (_, i) => ({
     t: Date.UTC(2026, 10, 1 + i, 18, 30),
@@ -82,8 +110,15 @@ function installMock() {
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const u = decodeURIComponent(String(input));
+    if (base && u.startsWith(base)) {
+      return realFetch(input, init);
+    }
     const json = (b: unknown, status = 200) =>
       new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+
+    if (mockFeedDown && !u.includes("/orders/bracket")) {
+      return json({ detail: "market feed down" }, 500);
+    }
 
     if (u.includes("/api/intraday/restrictions/NSE:ORDTEST")) {
       return json({
@@ -128,9 +163,9 @@ function installMock() {
     if (u.includes("/v1/quote/NSE:ORDTEST")) {
       return json({
         instrument: "NSE:ORDTEST",
-        ltp: 835,
+        ltp: mockLtp,
         prev_close: 810,
-        ohlc: { open: 815, high: 838, low: 814, close: 835 },
+        ohlc: { open: 815, high: mockLtp + 3, low: mockLtp - 21, close: mockLtp },
         ts: istMs(15, 29),
         broker: "upstox",
       });
@@ -146,7 +181,9 @@ function installMock() {
     }
     if (u.includes("/v1/news")) {
       return json({
-        items: [{ heading: "ORDTEST wins large contract", published_time: Date.now() - 3_600_000, article_link: "https://example.com/n" }],
+        items: mockNews
+          ? [{ heading: "ORDTEST wins large contract", published_time: Date.now() - 3_600_000, article_link: "https://example.com/n" }]
+          : [],
       });
     }
     if (u.includes("/v1/instruments/resolve")) {
@@ -403,4 +440,145 @@ test("LONG plan still proposes a BUY bracket", () => {
   if (!built.ok) return;
   assert.equal(built.dto.side, "BUY");
   assert.equal(built.summary.side, "BUY");
+});
+
+// W1C T1: confirm must recheck gates and price against the live feed and
+// reject on drift instead of submitting the propose-time DTO blindly.
+test("confirm rechecks gates and price", async () => {
+  installMock();
+  setServerIntradayState(fixtureState());
+
+  const proposal = await proposeOrder("cand_ord");
+  assert.equal(proposal.ok, true);
+  if (!proposal.ok) return;
+  assert.equal(proposal.summary.entry, 835);
+
+  // Price drifts 835 -> 900 between propose and confirm: reject, no core call.
+  // (Cache reset simulates the quote cache expiring between propose/confirm.)
+  mockLtp = 900;
+  resetGatewayCache();
+  resetMarketDataCache();
+  const drifted = await confirmOrder(proposal.token);
+  assert.equal(drifted.ok, false);
+  if (drifted.ok) return;
+  assert.equal(drifted.status, 409);
+  assert.equal(drifted.state, "rejected");
+  assert.match(drifted.detail, /drift|price/i);
+  assert.equal(bracketCalls.length, 0);
+
+  // Gates no longer pass at confirm (fresh catalyst gone): reject, no core call.
+  // Re-seed: the drift refresh above demoted the candidate out of the watchlist.
+  mockLtp = 835;
+  resetGatewayCache();
+  resetMarketDataCache();
+  setServerIntradayState(fixtureState());
+  const reproposed = await proposeOrder("cand_ord");
+  assert.equal(reproposed.ok, true, JSON.stringify(reproposed));
+  if (!reproposed.ok) return;
+  mockNews = false;
+  resetGatewayCache();
+  resetMarketDataCache();
+  const gated = await confirmOrder(reproposed.token);
+  assert.equal(gated.ok, false);
+  if (gated.ok) return;
+  assert.equal(gated.status, 409);
+  assert.equal(gated.state, "rejected");
+  assert.match(gated.detail, /gate/i);
+  assert.equal(bracketCalls.length, 0);
+});
+
+// W1C T3: the shared /api/orders/confirm route is the second confirm path;
+// for an intraday proposal it must go through the intraday confirm path so
+// the candidate is marked ACTIVE_TRADE, not silently left in watchlist state.
+test("orders confirm route marks the candidate active", async () => {
+  installMock();
+  setServerIntradayState(fixtureState());
+
+  const proposal = await proposeOrder("cand_ord");
+  assert.equal(proposal.ok, true);
+  if (!proposal.ok) return;
+
+  const res = await fetch(`${base}/api/orders/confirm`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: proposal.token }),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as Record<string, unknown>;
+  assert.equal(body["order_id"], "ord-123");
+  assert.equal(body["source"], "intraday");
+  assert.equal(bracketCalls.length, 1);
+
+  const active = getServerIntradayState().candidates.find((c) => c.id === "cand_ord");
+  assert.equal(active?.status, "ACTIVE_TRADE");
+  assert.equal(active?.orderId, "ord-123");
+});
+
+// W1C fix round (Important 1): a feed-down confirm must be a retryable 503
+// with the proposal token retained — never a 409 that deletes the proposal,
+// and never a blind submit. The refresh path swallows feed failures
+// (budgeted() resolves nulls into an empty candidate), so detection has to
+// key off the refresh result, not off a thrown error.
+test("confirm returns 503 and keeps the proposal when the feed is down", async () => {
+  installMock();
+  setServerIntradayState(fixtureState());
+
+  const proposal = await proposeOrder("cand_ord");
+  assert.equal(proposal.ok, true, JSON.stringify(proposal));
+  if (!proposal.ok) return;
+
+  mockFeedDown = true;
+  resetGatewayCache();
+  resetMarketDataCache();
+  const down = await confirmOrder(proposal.token);
+  assert.equal(down.ok, false);
+  if (down.ok) return;
+  assert.equal(down.status, 503, down.detail);
+  assert.equal(bracketCalls.length, 0);
+  assert.notEqual(getStoredOrderProposal(proposal.token), null);
+
+  // Feed back: the same token re-confirms and submits exactly once.
+  mockFeedDown = false;
+  resetGatewayCache();
+  resetMarketDataCache();
+  const retry = await confirmOrder(proposal.token);
+  assert.equal(retry.ok, true, JSON.stringify(retry));
+  if (!retry.ok) return;
+  assert.equal(retry.orderId, "ord-123");
+  assert.equal(bracketCalls.length, 1);
+});
+
+// W1C fix round minor: drift boundary pair around the 0.5% threshold.
+test("confirm drift boundary: 0.4% passes, 0.6% rejects", async () => {
+  installMock();
+
+  // +0.4% (835 -> 838.35 after tick rounding): within band, submits.
+  setServerIntradayState(fixtureState());
+  const near = await proposeOrder("cand_ord");
+  assert.equal(near.ok, true, JSON.stringify(near));
+  if (!near.ok) return;
+  mockLtp = 838.34;
+  resetGatewayCache();
+  resetMarketDataCache();
+  const nearConfirm = await confirmOrder(near.token);
+  assert.equal(nearConfirm.ok, true, JSON.stringify(nearConfirm));
+  assert.equal(bracketCalls.length, 1);
+
+  // +0.6% (835 -> 840.00 after tick rounding): outside band, rejects, no call.
+  mockLtp = 835;
+  resetGatewayCache();
+  resetMarketDataCache();
+  setServerIntradayState(fixtureState());
+  const far = await proposeOrder("cand_ord");
+  assert.equal(far.ok, true, JSON.stringify(far));
+  if (!far.ok) return;
+  mockLtp = 840.01;
+  resetGatewayCache();
+  resetMarketDataCache();
+  const farConfirm = await confirmOrder(far.token);
+  assert.equal(farConfirm.ok, false);
+  if (farConfirm.ok) return;
+  assert.equal(farConfirm.status, 409);
+  assert.match(farConfirm.detail, /drift/i);
+  assert.equal(bracketCalls.length, 1);
 });

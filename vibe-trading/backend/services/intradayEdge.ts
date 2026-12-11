@@ -9,20 +9,15 @@ import {
   coreWorkspacePut,
   type CoreBracketDto,
 } from "./coreClient.ts";
-import {
-  calculateNseIntradayCharges,
-  roundToTick,
-} from "./intradayAnalytics.ts";
+import { roundToTick } from "./intradayAnalytics.ts";
 import { priceRoundTrip } from "./intradayFees.ts";
 import {
-  consumeOrderProposal,
+  confirmOrderProposal,
   deleteStoredOrderProposal,
   getStoredOrderProposal,
   listStoredOrderProposals,
-  markOrderProposalUncertain,
   registerOrderProposal,
   resetOrderProposalsForTests as resetSharedOrderProposals,
-  submitOrderProposal,
 } from "./orderProposals.ts";
 import {
   buildIndianCandidateFromMarket,
@@ -393,7 +388,18 @@ export function calculatePositionPlan(
     safeCapital > 0 ? Number(((marginRequired / safeCapital) * 100).toFixed(1)) : 0;
 
   const exitForFee = rawTarget ?? safeEntry;
-  const fees = calculateNseIntradayCharges(calculatedQuantity, safeEntry, exitForFee, productMode);
+  // One fee model (W1C T5): estimated charges come from the same
+  // priceRoundTrip the sizing loop and feesAtTarget use. The analytics
+  // helper hardcoded a LONG round trip, so a SHORT priced STT on the wrong
+  // leg here while feesAtStop/feesAtTarget priced it correctly.
+  const estimatedCharges =
+    calculatedQuantity > 0
+      ? priceRoundTrip(side, safeEntry, exitForFee, calculatedQuantity, productMode).total
+      : 0;
+  const breakevenMovePct =
+    calculatedQuantity > 0 && safeEntry > 0
+      ? Number(((estimatedCharges / (calculatedQuantity * safeEntry)) * 100).toFixed(3))
+      : 0;
 
   // Breakeven after round-trip fees at the target exit (or entry when no
   // target): LONG needs price to rise by fees/qty, SHORT to fall by it.
@@ -409,7 +415,7 @@ export function calculatePositionPlan(
   let netRewardRatio: number | null = null;
   if (rawTarget !== undefined && riskPerShare > 0 && calculatedQuantity > 0) {
     const rewardPerShare = Math.abs(rawTarget - safeEntry);
-    const netProfit = rewardPerShare * calculatedQuantity - fees.totalCharges;
+    const netProfit = rewardPerShare * calculatedQuantity - estimatedCharges;
     const grossRisk = riskPerShare * calculatedQuantity;
     netRewardRatio = grossRisk > 0 ? Number((netProfit / grossRisk).toFixed(2)) : null;
   }
@@ -430,8 +436,8 @@ export function calculatePositionPlan(
     capitalAllocationPct,
     marginRequired,
     marginMultiple,
-    estimatedCharges: fees.totalCharges,
-    breakevenMovePct: fees.breakevenMovePct,
+    estimatedCharges,
+    breakevenMovePct,
     feesAtStop: Number(feesAtStop.toFixed(2)),
     feesAtTarget,
     breakevenPrice,
@@ -1525,6 +1531,167 @@ export function setServerIntradayState(next: IntradayEdgeState): IntradayWorkspa
   return hydrated;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+const CANDIDATE_STATUSES: CandidateStatus[] = ["RAW", "REJECTED", "FINAL_WATCHLIST", "ACTIVE_TRADE"];
+
+/**
+ * W1C T2: build the next workspace from a client PUT body accepting intents
+ * only. Computed/measured fields are server-owned and the client's copies
+ * are ignored: gate pass flags, restriction flags, derived plan numbers
+ * (quantity, deployed capital, fees, ratios), macro sentiment, no-trade
+ * verdict, sectors, current price and order linkage for known candidates,
+ * and restrictions/snapshot/order linkage for new ones (fail-closed nulls).
+ * Intent fields overlay the current server state: demo selection, macro
+ * inputs, routine checklist, manual no-trade override, news/journal/archive
+ * lists, cooldown flags, candidate status + chasing confirmation, and the
+ * plan inputs (capital, risk %, entry, stop, target, side, product, tick,
+ * note) from which the server re-derives the plan during hydration.
+ */
+export function applyIntradayStateIntents(
+  current: IntradayEdgeState,
+  body: unknown,
+): IntradayEdgeState {
+  if (!isRecord(body)) return current;
+  const next: IntradayEdgeState = structuredClone(current);
+
+  if (
+    body.activeDemo === "active_banking" ||
+    body.activeDemo === "no_trade" ||
+    body.activeDemo === "custom"
+  ) {
+    next.activeDemo = body.activeDemo;
+  }
+
+  if (isRecord(body.tradingDay)) {
+    const td = body.tradingDay;
+    if (isRecord(td.macroContext)) {
+      const mc = td.macroContext;
+      const cur = next.tradingDay.macroContext;
+      if (typeof mc.usMarketsChangePct === "number" && Number.isFinite(mc.usMarketsChangePct)) {
+        cur.usMarketsChangePct = mc.usMarketsChangePct;
+      }
+      if (mc.giftNiftyBias === "Positive" || mc.giftNiftyBias === "Flat" || mc.giftNiftyBias === "Negative") {
+        cur.giftNiftyBias = mc.giftNiftyBias;
+      }
+      if (mc.crudeOilTrend === "Up" || mc.crudeOilTrend === "Flat" || mc.crudeOilTrend === "Down") {
+        cur.crudeOilTrend = mc.crudeOilTrend;
+      }
+      if (mc.dollarIndexTrend === "Up" || mc.dollarIndexTrend === "Flat" || mc.dollarIndexTrend === "Down") {
+        cur.dollarIndexTrend = mc.dollarIndexTrend;
+      }
+      // overallSentiment is computed by classifyMacroSentiment during hydration.
+    }
+    if (isRecord(td.routineProgress)) {
+      const progress = next.tradingDay.routineProgress;
+      for (const key of Object.keys(progress) as Array<keyof RoutineProgress>) {
+        const value = td.routineProgress[key];
+        if (typeof value === "boolean") progress[key] = value;
+      }
+    }
+    if (typeof td.manualNoTradeOverride === "boolean") {
+      next.tradingDay.manualNoTradeOverride = td.manualNoTradeOverride;
+    }
+    // date and isNoTradeDay are server/computed owned.
+  }
+
+  if (Array.isArray(body.newsEvents)) next.newsEvents = body.newsEvents as NewsEventItem[];
+  if (Array.isArray(body.journalEntries)) next.journalEntries = body.journalEntries as JournalEntry[];
+  if (Array.isArray(body.archivedDays)) {
+    next.archivedDays = body.archivedDays as IntradayEdgeState["archivedDays"];
+  }
+  if (typeof body.revengeCooldownActive === "boolean") {
+    next.revengeCooldownActive = body.revengeCooldownActive;
+  }
+  if (typeof body.lastLossSymbol === "string" || body.lastLossSymbol === null) {
+    next.lastLossSymbol = body.lastLossSymbol;
+  }
+  // sectors are server-synced (heatmap endpoint); client copies are ignored.
+
+  if (Array.isArray(body.candidates)) {
+    const byId = new Map(current.candidates.map((c) => [c.id, c]));
+    next.candidates = body.candidates.flatMap((raw): StockCandidate[] => {
+      if (!isRecord(raw)) return [];
+      const id = typeof raw.id === "string" ? raw.id : "";
+      const server = id ? byId.get(id) : undefined;
+      if (!id && !server) return [];
+      const picked = server ? structuredClone(server) : (structuredClone(raw) as unknown as StockCandidate);
+
+      if (typeof raw.status === "string" && CANDIDATE_STATUSES.includes(raw.status as CandidateStatus)) {
+        picked.status = raw.status as CandidateStatus;
+      }
+      if (typeof raw.chasingConfirmed === "boolean") {
+        picked.chasingConfirmed = raw.chasingConfirmed;
+      }
+
+      // Plan: intent inputs only. Derived numbers are recomputed by hydration.
+      const rawPlan = isRecord(raw.positionPlan) ? raw.positionPlan : {};
+      const planIntent: Record<string, unknown> = server
+        ? { ...(server.positionPlan as unknown as Record<string, unknown>) }
+        : {};
+      for (const key of [
+        "totalCapital",
+        "maxRiskPct",
+        "plannedEntry",
+        "plannedStopLoss",
+        "plannedTarget",
+        "side",
+        "productMode",
+        "tickSize",
+        "keyLevelsNote",
+      ]) {
+        if (rawPlan[key] !== undefined) planIntent[key] = rawPlan[key];
+      }
+      picked.positionPlan = planIntent as unknown as PositionPlan;
+
+      if (!server) {
+        // New candidate ids never acquire measured server fields from a PUT:
+        // restrictions fail closed to unknown and order linkage is absent.
+        if (!isRecord(picked.filters)) {
+          picked.filters = {
+            liquidity: { avgDailyVolume: 0, bidPrice: 0, askPrice: 0, spread: 0, passed: false },
+            volatility: { atr14: 0, atrTimeframe: "Daily", atrPctOfPrice: 0, beta: null, passed: false },
+            restrictions: {
+              isCircuitProne: null,
+              isT2T: null,
+              isLowFreeFloat: null,
+              corporateActionVerified: null,
+              passed: false,
+            },
+            catalyst: { type: "None", description: "", isFreshNews: false, passed: false },
+            technicalSetup: {
+              vwapStatus: "Choppy Around VWAP",
+              orbTimeframe: "15m",
+              orbBreakoutWithVolume: false,
+              relativeStrengthVsNifty: "In-Line / Weak",
+              passed: false,
+            },
+          };
+        }
+        picked.filters.restrictions = {
+          isCircuitProne: null,
+          isT2T: null,
+          isLowFreeFloat: null,
+          corporateActionVerified: null,
+          passed: false,
+        };
+        picked.intradaySnapshot = undefined;
+        picked.orderId = undefined;
+        picked.cancelIdempotencyKey = undefined;
+        picked.submissionUncertain = undefined;
+      }
+      // Known candidates keep the server copy of every measured field
+      // (filters incl. restrictions, snapshot, current price, order linkage);
+      // only status/chasingConfirmed/plan-intents above came from the client.
+      return [picked];
+    });
+  }
+
+  return next;
+}
+
 export function getServerIntradayState(): IntradayEdgeState {
   return serverIntradayState;
 }
@@ -2015,41 +2182,130 @@ export async function proposeOrder(candidateId: string): Promise<OrderProposalRe
   return { ok: true, token, expiresAt: new Date(expiresAtMs).toISOString(), summary: built.summary };
 }
 
+/** W1C T1: reject a confirm whose live entry drifted more than this from
+ * the propose-time price. The proposal was reviewed at the proposed price;
+ * beyond this band the user is confirming a different trade. */
+const CONFIRM_MAX_PRICE_DRIFT_PCT = 0.5;
+
 export async function confirmOrder(token: string): Promise<OrderConfirmResult> {
-  // Inc2a: peek, do not delete before core answers. The intent key minted
-  // at propose stays bound to this candidate through confirm+submit; an
-  // uncertain outcome keeps the proposal (marked uncertain) and flags the
-  // candidate so no replacement intent can be proposed until the original
-  // operation reconciles against core under the same key. An explicit core
-  // rejection deletes the proposal and releases the candidate.
-  const proposal = consumeOrderProposal(token);
+  // Inc2a + W1C T1/T3: one confirm path. The shared confirmOrderProposal
+  // owns submit/delete/uncertain bookkeeping under the intent key minted at
+  // propose; this wrapper adds the intraday recheck before submitting and
+  // the candidate ACTIVE_TRADE marking after core accepts. The
+  // /api/orders/confirm route delegates intraday proposals here, so both
+  // routes run exactly this path.
+  const proposal = getStoredOrderProposal(token);
   if (!proposal) {
     return { ok: false, status: 403, detail: "Unknown or expired confirmation token.", state: "rejected" };
   }
 
-  const result = await submitOrderProposal(proposal);
-  if (!result.ok) {
-    if (result.outcome === "uncertain") {
-      markOrderProposalUncertain(token);
-      if (proposal.refId) {
-        setServerIntradayState({
-          ...serverIntradayState,
-          candidates: serverIntradayState.candidates.map((c) =>
-            c.id === proposal.refId ? { ...c, submissionUncertain: true } : c,
-          ),
-        });
+  // Confirm-time recheck (T1), skipped only when reconciling an uncertain
+  // intent: that order may already be live at core under the original DTO,
+  // so a retry must reconcile it, not re-litigate gates/price.
+  if (proposal.source === "intraday" && proposal.refId && proposal.state !== "uncertain") {
+    const candidateId = proposal.refId;
+    const candidate = serverIntradayState.candidates.find((c) => c.id === candidateId);
+    if (!candidate) {
+      deleteStoredOrderProposal(token);
+      return {
+        ok: false,
+        status: 409,
+        detail: "Candidate is no longer in the workspace; the proposal was rejected without submitting. Re-propose from the current watchlist.",
+        state: "rejected",
+      };
+    }
+    if (serverIntradayState.revengeCooldownActive) {
+      deleteStoredOrderProposal(token);
+      return {
+        ok: false,
+        status: 409,
+        detail: "Revenge-trading cooldown is active; the proposal was rejected at confirm instead of submitting.",
+        state: "rejected",
+      };
+    }
+    let refreshed: { candidate: StockCandidate } | null;
+    try {
+      refreshed = await refreshIndianCandidateInWorkspace(candidateId);
+    } catch {
+      // Belt-and-suspenders: an unexpected throw is also a failed recheck.
+      // The proposal is kept so the same token can re-confirm later.
+      return {
+        ok: false,
+        status: 503,
+        detail: "Could not recheck gates and price at confirm (live feed unavailable); nothing was submitted. Re-confirm with the same token when the feed is back.",
+        state: "rejected",
+      };
+    }
+    if (!refreshed) {
+      deleteStoredOrderProposal(token);
+      return {
+        ok: false,
+        status: 409,
+        detail: "Candidate is no longer in the workspace; the proposal was rejected without submitting. Re-propose from the current watchlist.",
+        state: "rejected",
+      };
+    }
+    // Feed-down detection on the refresh RESULT (W1C fix round): the
+    // refresh path never throws on feed failure — budgeted() resolves nulls
+    // and the candidate is built from empty data (currentPrice 0, no daily
+    // bars so dailyAtr14 0). That is an unmeasured recheck, not a gate
+    // failure: fail closed with a retryable 503 and keep the proposal
+    // token, instead of the 409+delete a gate rejection would do.
+    const refreshedCandidate = refreshed.candidate;
+    const dailyAtr14 = refreshedCandidate.intradaySnapshot?.dailyAtr14;
+    const feedDown =
+      !(refreshedCandidate.currentPrice > 0) ||
+      !(typeof dailyAtr14 === "number" && dailyAtr14 > 0);
+    if (feedDown) {
+      return {
+        ok: false,
+        status: 503,
+        detail: "Could not recheck gates and price at confirm (live feed unavailable: no live quote or daily data in the refresh); nothing was submitted. Re-confirm with the same token when the feed is back.",
+        state: "rejected",
+      };
+    }
+    const evaluated = evaluateCandidateFilters(refreshed.candidate);
+    if (!evaluated.summary.allPassed) {
+      deleteStoredOrderProposal(token);
+      const reasons = [...evaluated.summary.autoRejectReasons];
+      if (reasons.length === 0) {
+        reasons.push(`only ${evaluated.summary.passedCount}/5 gates pass`);
       }
       return {
         ok: false,
-        status: 202,
-        detail: `${result.detail} Re-confirm the original proposal to reconcile against core; do not propose a replacement order for this candidate.`,
-        state: "uncertain",
+        status: 409,
+        detail: `Candidate no longer passes all 5 gates at confirm (${evaluated.summary.passedCount}/5): ${reasons.join("; ")}. The proposal was rejected without submitting; re-propose if it recovers.`,
+        state: "rejected",
       };
     }
-    deleteStoredOrderProposal(token);
-    return { ok: false, status: result.status, detail: result.detail, state: "rejected" };
+    const proposedPrice = Number((proposal.dto as CoreBracketDto).price);
+    const liveEntry = refreshed.candidate.positionPlan?.plannedEntry ?? refreshed.candidate.currentPrice;
+    if (Number.isFinite(proposedPrice) && proposedPrice > 0 && Number.isFinite(liveEntry)) {
+      const driftPct = (Math.abs(liveEntry - proposedPrice) / proposedPrice) * 100;
+      if (driftPct > CONFIRM_MAX_PRICE_DRIFT_PCT) {
+        deleteStoredOrderProposal(token);
+        return {
+          ok: false,
+          status: 409,
+          detail: `Entry price drifted ${driftPct.toFixed(2)}% since proposal (proposed ₹${proposedPrice.toFixed(2)}, live ₹${liveEntry.toFixed(2)}); the proposal was rejected without submitting. Re-propose at the live price.`,
+          state: "rejected",
+        };
+      }
+    }
   }
-  deleteStoredOrderProposal(token);
+
+  const result = await confirmOrderProposal(token);
+  if (!result.ok) {
+    if (result.state === "uncertain" && proposal.refId) {
+      setServerIntradayState({
+        ...serverIntradayState,
+        candidates: serverIntradayState.candidates.map((c) =>
+          c.id === proposal.refId ? { ...c, submissionUncertain: true } : c,
+        ),
+      });
+    }
+    return { ok: false, status: result.status, detail: result.detail, state: result.state };
+  }
 
   const candidate = serverIntradayState.candidates.find((c) => c.id === proposal.refId);
   if (!candidate) {

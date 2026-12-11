@@ -87,18 +87,9 @@ export function IntradayEdge() {
     const today = getTodayIso();
 
     const init = async () => {
-      if (saved && saved.tradingDay.date === today) {
-        try {
-          const hydrated = await saveIntradayWorkspace(saved);
-          if (!active) return;
-          setWorkspace(hydrated);
-          saveLocalIntradayState(hydrated.state);
-          return;
-        } catch {
-          // Fall back to server workspace below
-        }
-      }
-
+      // C8: the server workspace wins on load. A same-day local copy is not
+      // PUT over the server's before any server read; the server fetch below
+      // is the hydration source (the stale-day rollover branch is kept).
       if (saved && saved.tradingDay.date && saved.tradingDay.date !== today) {
         const prevSymbols = saved.candidates
           .filter((c) => c.status === "FINAL_WATCHLIST" || c.status === "ACTIVE_TRADE")

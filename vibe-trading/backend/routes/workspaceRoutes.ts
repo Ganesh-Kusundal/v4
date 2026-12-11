@@ -17,7 +17,8 @@ import {
   researchArtifacts,
   scheduledRuns,
 } from "../services/state.ts";
-import { confirmOrderProposal } from "../services/orderProposals.ts";
+import { confirmOrder } from "../services/intradayEdge.ts";
+import { confirmOrderProposal, getStoredOrderProposal } from "../services/orderProposals.ts";
 import { fetchGeminiModelIds } from "../services/geminiModels.ts";
 import { asyncHandler } from "../utils/http.ts";
 import {
@@ -81,6 +82,23 @@ export function createWorkspaceRouter(): Router {
       const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
       if (!token) {
         return res.status(400).json({ detail: "token is required." });
+      }
+      // W1C T3: one confirm path. An intraday proposal confirmed here goes
+      // through the intraday confirm (gate/price recheck + ACTIVE marking);
+      // chat proposals use the shared path directly.
+      const peeked = getStoredOrderProposal(token);
+      if (peeked?.source === "intraday") {
+        const intraday = await confirmOrder(token);
+        if (!intraday.ok) {
+          return res.status(intraday.status).json({ detail: intraday.detail, state: intraday.state });
+        }
+        return res.json({
+          order_id: intraday.orderId,
+          status: intraday.status,
+          proposal_id: peeked.proposalId ?? null,
+          source: peeked.source,
+          workspace: intraday.workspace,
+        });
       }
       const result = await confirmOrderProposal(token);
       if (!result.ok) {

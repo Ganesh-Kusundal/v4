@@ -347,7 +347,7 @@ export function Dashboard() {
                           : "text-foreground",
                     )}
                   >
-                    {market.breadth.regime}
+                    {market.breadth.regime ?? "—"}
                   </span>
                 </span>
               </>
@@ -1014,7 +1014,7 @@ export function Dashboard() {
                 dates={market.volatility_series.dates}
                 niftyVol={market.volatility_series.nifty_vol_20d}
                 bankNiftyVol={market.volatility_series.banknifty_vol_20d}
-                medianVol={market.volatility_series.median_vol}
+                medianVol={market.volatility_series.median_vol ?? 0}
                 primaryLabel={market.volatility_series.primary_label}
                 secondaryLabel={market.volatility_series.secondary_label}
                 height={256}
@@ -1027,7 +1027,7 @@ export function Dashboard() {
               <div>
                 <div className="text-[11px] text-muted-foreground">Avg Benchmark Vol</div>
                 <div className="mt-0.5 font-mono tabular-nums font-semibold text-foreground">
-                  {market.breadth.avg_vol_pct.toFixed(1)}%
+                  {market.breadth.avg_vol_pct === null ? "—" : `${market.breadth.avg_vol_pct.toFixed(1)}%`}
                 </div>
               </div>
               <div>
@@ -1035,7 +1035,7 @@ export function Dashboard() {
                   {isGlobalView ? "S&P 500 Median Vol" : "Nifty 50 Median Vol"}
                 </div>
                 <div className="mt-0.5 font-mono tabular-nums font-semibold text-foreground">
-                  {market.volatility_series.median_vol.toFixed(1)}%
+                  {market.volatility_series.median_vol === null ? "—" : `${market.volatility_series.median_vol.toFixed(1)}%`}
                 </div>
               </div>
               <div>
@@ -1050,7 +1050,7 @@ export function Dashboard() {
                         : "text-foreground",
                   )}
                 >
-                  {market.breadth.regime}
+                  {market.breadth.regime ?? "—"}
                 </div>
               </div>
             </div>

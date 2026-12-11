@@ -969,7 +969,7 @@ export const api = {
   // a plain authenticated GET, never a chat message.
   getLiveStatus: (signal?: AbortSignal) => request<LiveStatus>("/live/status", { signal }),
   confirmOrderProposal: (token: string) =>
-    request<{ order_id: string; status: string; proposal_id: string | null; source: string }>("/orders/confirm", {
+    request<{ order_id: string; status: string; proposal_id: string | null; source: string }>("/api/orders/confirm", {
       method: "POST",
       body: JSON.stringify({ token }),
     }),
@@ -2238,14 +2238,19 @@ export interface MarketOverviewResponse {
     secondary_label?: string;
     nifty_vol_20d: Array<number | null>;
     banknifty_vol_20d: Array<number | null>;
-    median_vol: number;
+    /** Null when no live volatility data backs a median (never fabricated). */
+    median_vol: number | null;
   };
   breadth: {
     advancers: number;
     decliners: number;
     total: number;
-    avg_vol_pct: number;
-    regime: "Risk-On" | "Balanced" | "Defensive";
+    /** Null when no live benchmark volatility was measured. */
+    avg_vol_pct: number | null;
+    /** Volatility-index level (e.g. India VIX); null when unmeasured. */
+    vix_level: number | null;
+    /** Null when the anchor or volatility index is missing. */
+    regime: "Risk-On" | "Balanced" | "Defensive" | null;
     /**
      * Benchmark extremes of the tracked set, not sector extremes. The sector panel
      * ranks `sectors` itself (`rankSectorExtremes` in `shared/marketView.ts`).

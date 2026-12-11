@@ -1194,20 +1194,24 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
   const equityTracked = [...liveEquityIndices, ...liveSectors];
   const advancers = equityTracked.filter((x) => ("change_period_pct" in x ? x.change_period_pct : x.return_period_pct) > 0).length;
   const totalTracked = equityTracked.length;
+  // W1C T5: missing volatility/anchor data is null, never a fabricated
+  // default (VIX 14, regime "Balanced", vol 0 shown as measured data).
   const avgVol = liveEquityIndices.length
     ? Number((liveEquityIndices.reduce((s, x) => s + x.ann_vol_pct, 0) / liveEquityIndices.length).toFixed(2))
-    : 0;
+    : null;
   const anchorItem = indices.find((i) => i.symbol === anchorSymbol);
   const vixItem = indices.find((i) => i.symbol === vixSymbol);
   const hasAnchor = Boolean(anchorItem && isLiveSeriesSource(anchorItem.source));
-  const vixLevel = vixItem && isLiveSeriesSource(vixItem.source) ? vixItem.last : 14;
-  const regime: "Risk-On" | "Balanced" | "Defensive" = !hasAnchor
-    ? "Balanced"
-    : (anchorItem?.change_period_pct ?? 0) > 2 && vixLevel < 18
-      ? "Risk-On"
-      : (anchorItem?.change_period_pct ?? 0) < -2 || vixLevel >= 21
-        ? "Defensive"
-        : "Balanced";
+  const vixLevel =
+    vixItem && isLiveSeriesSource(vixItem.source) && vixItem.last > 0 ? vixItem.last : null;
+  const regime: "Risk-On" | "Balanced" | "Defensive" | null =
+    !hasAnchor || vixLevel === null
+      ? null
+      : (anchorItem?.change_period_pct ?? 0) > 2 && vixLevel < 18
+        ? "Risk-On"
+        : (anchorItem?.change_period_pct ?? 0) < -2 || vixLevel >= 21
+          ? "Defensive"
+          : "Balanced";
 
   const sortedByPerf = [...liveEquityIndices].sort((a, b) => b.change_period_pct - a.change_period_pct);
 
@@ -1228,13 +1232,14 @@ export async function getMarketOverview(rangeInput = "3M", marketInput = "IN") {
       secondary_label: market === "GLOBAL" ? "Nasdaq 20D Vol" : "Bank Nifty 20D Vol",
       nifty_vol_20d: primaryVolWindow,
       banknifty_vol_20d: secondaryVolWindow,
-      median_vol: Number(medianVol.toFixed(2)),
+      median_vol: validPrimaryVols.length ? Number(medianVol.toFixed(2)) : null,
     },
     breadth: {
       advancers,
       decliners: totalTracked - advancers,
       total: totalTracked,
       avg_vol_pct: avgVol,
+      vix_level: vixLevel,
       regime,
       // The best and worst *benchmark* of the tracked set — not sectors. The
       // sector panel's leader/laggard line ranks `sectors` (see

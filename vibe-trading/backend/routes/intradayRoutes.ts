@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  applyIntradayStateIntents,
   buildBlankFreshDay,
   buildDemoScenario,
   calculatePositionPlan,
@@ -8,6 +9,7 @@ import {
   confirmOrder,
   createIndianCandidateInWorkspace,
   evaluateCandidateFilters,
+  getServerIntradayState,
   getServerIntradayWorkspace,
   hydrateIntradayWorkspace,
   proposeOrder,
@@ -55,7 +57,11 @@ export function createIntradayRouter(): Router {
     if (!body || typeof body !== "object" || !body.tradingDay || !Array.isArray(body.candidates)) {
       return res.status(400).json({ detail: "Invalid intraday workspace payload." });
     }
-    const hydrated = setServerIntradayState(body as IntradayEdgeState);
+    // W1C T2: intents only. Computed/measured fields in the client body
+    // (restrictions, gate flags, derived plan numbers) are ignored and the
+    // server's measured copy is retained.
+    const sanitized = applyIntradayStateIntents(getServerIntradayState(), body);
+    const hydrated = setServerIntradayState(sanitized);
     res.json(hydrated);
   });
 
