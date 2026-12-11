@@ -10,6 +10,9 @@ class Candidate:
     symbol: str
     planned_entry: float
     planned_stop_loss: float
+    # Sized quantity the thin-book gate checks. Required: 0 means "no plan" and skips
+    # that gate, so the caller must say so rather than inherit it.
+    planned_quantity: int
     total_capital: float = 0.0
     max_risk_pct: float = 1.0
     planned_target: float | None = None
@@ -18,7 +21,6 @@ class Candidate:
     tick_size: float = 0.05
     key_levels_note: str = ""
     # Gate evidence. None on a tri-state flag means "unknown" and fails closed.
-    planned_quantity: int = 0
     chasing_confirmed: bool = False
     is_circuit_prone: bool | None = None
     is_t2t: bool | None = None

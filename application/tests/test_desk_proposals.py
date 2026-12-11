@@ -100,6 +100,7 @@ _CAND = Candidate(
     symbol="RELIANCE",
     planned_entry=500,
     planned_stop_loss=490,
+    planned_quantity=0,  # no sized plan here: thin-book gate intentionally skipped
     is_circuit_prone=False,
     is_t2t=False,
     is_low_free_float=False,

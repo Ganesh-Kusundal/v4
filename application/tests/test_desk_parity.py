@@ -42,6 +42,7 @@ def test_plan_position_matches_fixture(case: dict, fx) -> None:
             tick_size=opt["tickSize"],
             total_capital=i["totalCapital"],
             max_risk_pct=i["maxRiskPct"],
+            planned_quantity=0,  # sizing does not read it
         ),
         LIMITS,
     )
@@ -115,7 +116,12 @@ def test_evaluate_gates_matches_fixture(case: dict) -> None:
 
 def test_plan_position_caps_quantity_at_max_order_value() -> None:
     cand = Candidate(
-        symbol="X", planned_entry=500, planned_stop_loss=490, total_capital=100000, max_risk_pct=1
+        symbol="X",
+        planned_entry=500,
+        planned_stop_loss=490,
+        planned_quantity=0,
+        total_capital=100000,
+        max_risk_pct=1,
     )
     tight = RiskLimits(
         max_order_value=Decimal(10000),
