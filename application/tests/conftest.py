@@ -1,4 +1,4 @@
-"""Helpers for the desk parity tests, exposed as the ``fx`` fixture (importlib mode: no sibling imports)."""
+"""Helpers for the desk parity tests, as the ``fx`` fixture (importlib mode: no sibling imports)."""
 
 from __future__ import annotations
 
