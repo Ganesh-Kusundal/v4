@@ -24,7 +24,13 @@ from typing import Any
 import pandas as pd
 from tradex_config.broker_limits import BROKER_LIMITS
 from tradex_domain.market import HistoricalSeries
-from tradex_domain.market_calendar import IST, MARKET_CLOSE, MARKET_OPEN, to_ist_naive
+from tradex_domain.market_calendar import (
+    IST,
+    MARKET_CLOSE,
+    MARKET_OPEN,
+    is_trading_day,
+    to_ist_naive,
+)
 
 from tradex_market_data.gap_detector import GapDetector, GapScan
 from tradex_market_data.lake_writer import _require_conflict_policy
@@ -120,7 +126,7 @@ def _last_closed(now: datetime, holidays: set, last_1m: dt_time = _LAST_1M) -> d
     """The latest 1-minute stamp whose bar has finished."""
     closed = to_ist_naive(now).replace(second=0, microsecond=0) - _STEP
     for _ in range(10):
-        if closed.weekday() >= 5 or closed.date() in holidays:
+        if not is_trading_day(closed.date()) or closed.date() in holidays:
             closed = datetime.combine(closed.date() - timedelta(days=1), last_1m)
             continue
         if closed.time() > last_1m:
@@ -351,7 +357,7 @@ class SyncService:
         for start, end in ranges:
             day = start.date()
             while day <= end.date():
-                if day.weekday() < 5:
+                if is_trading_day(day):
                     lo = max(start, datetime.combine(day, MARKET_OPEN))
                     hi = min(end, datetime.combine(day, self._last_1m), cap)
                     if lo <= hi:
@@ -381,7 +387,7 @@ class SyncService:
             end_m = end.replace(second=0, microsecond=0)
             while t <= end_m:
                 if (
-                    t.weekday() < 5
+                    is_trading_day(t.date())
                     and t.date() not in holidays
                     and MARKET_OPEN <= t.time() <= self._last_1m
                 ):
@@ -450,7 +456,7 @@ class SyncService:
         kept = []
         for candle in series.candles:
             ts = to_ist_naive(candle.timestamp)
-            if ts.weekday() >= 5 or not (MARKET_OPEN <= ts.time() <= MARKET_CLOSE):
+            if not is_trading_day(ts.date()) or not (MARKET_OPEN <= ts.time() <= MARKET_CLOSE):
                 continue
             if any(start <= ts <= end for start, end in ranges):
                 kept.append(candle)

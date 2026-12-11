@@ -104,7 +104,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
-from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN
+from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN, SPECIAL_SESSIONS
 from tradex_domain.timezones import IST_ZONE
 from tradex_domain.value_objects import validate_path_symbol
 
@@ -324,7 +324,15 @@ def market_session_mask(ts: pd.Series) -> pd.Series:
     hours (see ``DHAN_SESSION_*``) instead of broadening this mask.
     """
     t = ts.dt.time
-    return (ts.dt.dayofweek < 5) & (t >= _MARKET_OPEN) & (t <= _MARKET_CLOSE)
+    mask = (ts.dt.dayofweek < 5) & (t >= _MARKET_OPEN) & (t <= _MARKET_CLOSE)
+    # Calendar-declared special sessions (e.g. a Saturday) are sessions too,
+    # with their own bounds; the weekday rule alone would drop them (W3B T9).
+    # Holidays are deliberately NOT dropped here: that would destroy stored data.
+    for day, (open_, close) in SPECIAL_SESSIONS.items():
+        on_day = ts.dt.date == day
+        if on_day.any():
+            mask = (mask & ~on_day) | (on_day & (t >= open_) & (t <= close))
+    return mask
 
 
 class ParquetStorage:

@@ -33,7 +33,12 @@ from typing import Any
 
 import pandas as pd
 from tradex_config.broker_limits import BROKER_LIMITS
-from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN
+from tradex_domain.market_calendar import (
+    MARKET_CLOSE,
+    MARKET_OPEN,
+    SPECIAL_SESSIONS,
+    is_trading_day,
+)
 
 from tradex_market_data.parquet_storage import ParquetStorage
 
@@ -68,9 +73,10 @@ def _session_grid(
     stamps: list[pd.Timestamp] = []
     day = start.date()
     while day <= end.date():
-        if day.weekday() < 5 and day not in holidays:
-            lo = max(datetime.combine(day, _MARKET_OPEN), start)
-            hi = min(datetime.combine(day, _MARKET_CLOSE), end)
+        if is_trading_day(day) and day not in holidays:
+            open_, close = SPECIAL_SESSIONS.get(day, (_MARKET_OPEN, _MARKET_CLOSE))
+            lo = max(datetime.combine(day, open_), start)
+            hi = min(datetime.combine(day, close), end)
             if lo <= hi:
                 stamps.extend(pd.date_range(start=lo, end=hi, freq=bar_freq))
         day += timedelta(days=1)

@@ -1,8 +1,17 @@
 from __future__ import annotations
 
-from gateway_support import FakeClock
 from tradex_market_data.feed.snapshots import QuoteSnapshots
 
+
+class FakeClock:
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 def _payload(ltp: float = 100.0) -> dict:
     return {"instrument": "IDX:NIFTY", "ltp": ltp}

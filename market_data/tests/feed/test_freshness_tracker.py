@@ -5,12 +5,34 @@ component with its own clock/calendar seams — LiveHub delegates to it.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
-from gateway_support import FakeClock, equity, index, option
+from tradex_domain.instruments import Equity, Index, Option
 from tradex_domain.market_calendar import IST
 from tradex_market_data.feed.freshness import FreshnessTracker
 
+
+class FakeClock:
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def equity(symbol: str = "RELIANCE") -> Equity:
+    return Equity.of("NSE", symbol)
+
+
+def index(symbol: str = "NIFTY") -> Index:
+    return Index.of("IDX", symbol)
+
+
+def option(strike: float = 25000, right: str = "CE", expiry: date | None = None) -> Option:
+    return Option.of("NFO", "NIFTY", expiry or date.today() + timedelta(days=7), strike, right)
 
 def _tracker(clock, wall):
     return FreshnessTracker(
