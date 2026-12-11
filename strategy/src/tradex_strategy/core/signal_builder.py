@@ -6,6 +6,7 @@ from typing import Any
 
 from tradex_domain import OrderSide, Signal
 from tradex_domain.strategy import Bracket
+
 from tradex_strategy.core.brackets import STOP_KEY, TARGET_KEY, _as_price
 
 

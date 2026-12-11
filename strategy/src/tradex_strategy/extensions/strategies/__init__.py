@@ -5,11 +5,11 @@ Objects listed in ``__all__`` are validated against the runtime-checkable
 dropping a module in this package and importing it below.
 """
 
-from tradex_strategy.extensions.strategies.bracket_breakout import (
-    bracket_breakout_definition,
-)
 from tradex_strategy.extensions.strategies.bollinger_breakout import (
     bollinger_breakout_strategy,
+)
+from tradex_strategy.extensions.strategies.bracket_breakout import (
+    bracket_breakout_definition,
 )
 from tradex_strategy.extensions.strategies.ema_ribbon_pullback import (
     ema_ribbon_pullback_strategy,

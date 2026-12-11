@@ -5,6 +5,7 @@ captured on the pre-W2C tree (levels carried in ``Signal.metadata``); the typed
 bracket must carry exactly the same prices, and every other field is unchanged.
 Only ``bracket_breakout`` declares levels.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -41,18 +42,24 @@ class _Ctx:
 
 def _closes() -> list[float]:
     # Trend then oscillation with a breakout, deterministic.
-    return [100 + 25 * math.sin(i / 9) + (i % 7) * 0.6 + (i / 12 if i < 120 else 0) for i in range(300)]
+    return [
+        100 + 25 * math.sin(i / 9) + (i % 7) * 0.6 + (i / 12 if i < 120 else 0) for i in range(300)
+    ]
 
 
 def _candle(i: int, c: float) -> Candle:
     d = Decimal
     return Candle(
-        instrument=REL, timeframe=Timeframe.M1,
+        instrument=REL,
+        timeframe=Timeframe.M1,
         ohlc=OHLC(
-            open=Price(value=d(str(round(c - 0.5, 4)))), high=Price(value=d(str(round(c + 1.0, 4)))),
-            low=Price(value=d(str(round(c - 1.0, 4)))), close=Price(value=d(str(round(c, 4)))),
+            open=Price(value=d(str(round(c - 0.5, 4)))),
+            high=Price(value=d(str(round(c + 1.0, 4)))),
+            low=Price(value=d(str(round(c - 1.0, 4)))),
+            close=Price(value=d(str(round(c, 4)))),
         ),
-        volume=Quantity(value=d("1000")), timestamp=T0 + timedelta(minutes=i),
+        volume=Quantity(value=d("1000")),
+        timestamp=T0 + timedelta(minutes=i),
     )
 
 
@@ -67,9 +74,17 @@ def _levels(sig: object) -> tuple[object, object]:
 def _fingerprint(strategy: object) -> tuple[int, str, bool]:
     from tradex_strategy.extensions.strategies.study_base import CandleShim
 
-    study = hasattr(strategy, "_warmup") or isinstance(strategy, (
-        BollingerBreakoutStrategy, EmaRibbonPullbackStrategy, MacdCrossStrategy,
-        RsiReversalStrategy, SupertrendFlipStrategy, RegimeFilteredSupertrendStrategy))
+    study = hasattr(strategy, "_warmup") or isinstance(
+        strategy,
+        (
+            BollingerBreakoutStrategy,
+            EmaRibbonPullbackStrategy,
+            MacdCrossStrategy,
+            RsiReversalStrategy,
+            SupertrendFlipStrategy,
+            RegimeFilteredSupertrendStrategy,
+        ),
+    )
     sigs = []
     for i, c in enumerate(_closes()):
         if study:
@@ -85,7 +100,11 @@ def _fingerprint(strategy: object) -> tuple[int, str, bool]:
         lv = tuple(None if x is None else round(float(x), 6) for x in _levels(s))
         has_bracket = has_bracket or lv != (None, None)
         meta = {k: v for k, v in s.metadata.items() if k not in ("stop_loss_price", "target_price")}
-        h.update(repr((s.direction.value, s.reason, s.strength, s.timestamp, sorted(meta.items()), lv)).encode())
+        h.update(
+            repr(
+                (s.direction.value, s.reason, s.strength, s.timestamp, sorted(meta.items()), lv)
+            ).encode()
+        )
     return len(sigs), h.hexdigest()[:16], has_bracket
 
 

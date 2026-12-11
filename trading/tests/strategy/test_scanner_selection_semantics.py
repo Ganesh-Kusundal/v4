@@ -215,7 +215,12 @@ def _spec(top_n: int):
     from decimal import Decimal
 
     from tradex_domain.research import (
-        FeatureDefinition, PredicateOperator, RankDirection, RankTerm, ScreenExpression, ScreenSpec,
+        FeatureDefinition,
+        PredicateOperator,
+        RankDirection,
+        RankTerm,
+        ScreenExpression,
+        ScreenSpec,
     )
 
     return ScreenSpec(
