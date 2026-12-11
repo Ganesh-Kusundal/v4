@@ -1,0 +1,384 @@
+"""W3D T1/T2/T3 — stream split, one envelope, snapshot+resume (OPEN-2 ruling).
+
+Covers: serializer envelope (bare legacy fields + additive envelope, per-stream
+seq), subscription registry (idempotent subscribe, fingerprint, detach-grace
+refcount/teardown), and the socket-level resume protocol
+(``test_resume_from_seq_has_no_gap`` gate + fingerprint-mismatch re-snapshot).
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi.testclient import TestClient
+from tradex_interfaces.fastapi_app import create_app
+from tradex_interfaces.routes.stream_registry import (
+    LogicalStream,
+    StreamRegistry,
+)
+from tradex_interfaces.routes.stream_serializer import (
+    StreamSerializer,
+    classify_drop,
+    validate_envelope,
+)
+from tradex_reactive.bus import ReactiveBus
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+
+def _quote_frame(iid: str = "NSE:RELIANCE", ltp: str = "100") -> dict:
+    return {"type": "quote", "instrument": iid, "ltp": ltp, "bid": None, "ask": None}
+
+
+def _bus_app(grace: float = 30.0):
+    bus = ReactiveBus()
+    session = MagicMock()
+    session.state = "READY"
+    session.bus = bus
+    session.mode = "paper"
+    app = create_app(session=session)
+    app.state.stream_detach_grace_seconds = grace
+    return app, bus
+
+
+def _publish_quote(bus: ReactiveBus, iid: str = "RELIANCE", ltp: str = "100") -> None:
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price
+
+    bus.publish(
+        Quote(
+            instrument=Equity.of("NSE", iid),
+            ltp=Price(Decimal(ltp)),
+            timestamp=datetime.now(UTC),
+        )
+    )
+    time.sleep(0.05)
+
+
+def _read_until(ws, pred, *, max_frames: int = 50) -> dict:
+    for _ in range(max_frames):
+        frame = ws.receive_json()
+        if pred(frame):
+            return frame
+    raise AssertionError("condition not met within frame budget")
+
+
+# ---------------------------------------------------------------------------
+# T2 serializer unit tests
+# ---------------------------------------------------------------------------
+
+
+def test_legacy_frames_keep_bare_fields_and_gain_envelope() -> None:
+    ser = StreamSerializer()
+    bare = _quote_frame()
+    wire = ser.stamp(bare, default_stream="client-1", default_source="live")
+
+    assert wire["type"] == "quote"
+    assert wire["instrument"] == "NSE:RELIANCE"
+    assert wire["ltp"] == "100"
+    assert wire["payload"] == bare
+    env = validate_envelope(wire)
+    assert env.v == 1
+    assert env.stream == "client-1"
+    assert env.seq == 1
+    assert env.source == "live"
+    assert env.type == "quote"
+
+
+def test_seq_is_per_stream_not_global() -> None:
+    a, b = StreamSerializer(), StreamSerializer()
+    seqs_a = [a.stamp(_quote_frame(), default_stream="a")["seq"] for _ in range(3)]
+    seqs_b = [b.stamp(_quote_frame(), default_stream="b")["seq"] for _ in range(2)]
+    assert seqs_a == [1, 2, 3]
+    assert seqs_b == [1, 2]
+    # replay run space is independent inside one serializer too
+    run = a.stamp(
+        {"type": "replay-started", "run_id": "abc"}, default_stream="a"
+    )
+    assert run["stream"] == "run:abc"
+    assert run["seq"] == 1
+    assert run["source"] == "replay"
+    assert a.stamp(_quote_frame(), default_stream="a")["seq"] == 4
+
+
+def test_drop_classification_supersedable_vs_not() -> None:
+    assert classify_drop({"type": "quote"}) is True
+    assert classify_drop({"type": "depth"}) is True
+    assert classify_drop({"type": "bar", "closed": False}) is True
+    assert classify_drop({"type": "bar", "closed": True}) is False
+    assert classify_drop({"type": "indicator"}) is False
+    assert classify_drop({"type": "bar", "closed": False, "run_id": "r1"}) is False
+
+
+# ---------------------------------------------------------------------------
+# T1 registry unit tests
+# ---------------------------------------------------------------------------
+
+
+class _ManualScheduler:
+    def __init__(self) -> None:
+        self.calls: list[tuple[float, object]] = []
+
+    def __call__(self, delay, cb):
+        handle = MagicMock()
+        self.calls.append((delay, cb))
+        return handle
+
+
+def test_double_subscribe_is_idempotent() -> None:
+    stream = LogicalStream("s1", outbound_max=16)
+    stream.wanted["NSE:RELIANCE"] = MagicMock()
+    stream.depth_mode["NSE:RELIANCE"] = "off"
+    fp1 = stream.fingerprint
+    stream.wanted["NSE:RELIANCE"] = MagicMock()
+    stream.depth_mode["NSE:RELIANCE"] = "off"
+    assert stream.fingerprint == fp1
+    assert len(stream.wanted) == 1
+
+
+def test_last_detach_teardown_after_grace() -> None:
+    sched = _ManualScheduler()
+    reg = StreamRegistry(detach_grace_seconds=5.0, scheduler=sched)
+    stream, _created = reg.get_or_create("s1", outbound_max=16)
+    torn: list[str] = []
+    stream.teardown_callback = lambda: torn.append("x")  # noqa: E731
+
+    reg.attach(stream)
+    reg.attach(stream)
+    reg.detach(stream)
+    assert sched.calls == []  # one attachment remains: no eviction scheduled
+    assert reg.get("s1") is stream
+
+    reg.detach(stream)
+    assert len(sched.calls) == 1
+    assert sched.calls[0][0] == pytest.approx(5.0)
+    assert reg.get("s1") is stream  # still retained during grace
+
+    sched.calls[0][1]()  # fire the grace timer
+    assert reg.get("s1") is None
+    assert torn == ["x"]
+
+
+def test_resume_after_buffer_eviction_forces_resnapshot() -> None:
+    stream = LogicalStream("s1", outbound_max=16, buffer_frames=3)
+    ser = stream.serializer
+    for _ in range(5):
+        ser.stamp(_quote_frame(), default_stream="s1")
+    kind, payload = stream.resume_decision(1)
+    assert kind == "resync"
+    assert payload == "buffer_evicted"
+    kind, frames = stream.resume_decision(4)
+    assert kind == "replay"
+    assert [f["seq"] for f in frames] == [5]
+
+
+def test_fingerprint_mismatch_forces_resnapshot() -> None:
+    stream = LogicalStream("s1", outbound_max=16)
+    stream.wanted["NSE:RELIANCE"] = MagicMock()
+    stream.depth_mode["NSE:RELIANCE"] = "off"
+    stream.note_selection_change()
+    # stamp the ack at seq 1 (effective seq of the change)
+    stream.serializer.stamp(
+        {"type": "subscribed", "instruments": ["NSE:RELIANCE"]}, default_stream="s1"
+    )
+    kind, _ = stream.resume_decision(1)
+    assert kind == "replay"
+
+    stream.wanted["NSE:TCS"] = MagicMock()
+    stream.depth_mode["NSE:TCS"] = "off"
+    stream.note_selection_change()
+    kind, payload = stream.resume_decision(1)
+    assert kind == "resync"
+    assert payload == "selection_changed"
+
+
+# ---------------------------------------------------------------------------
+# T3 socket-level resume
+# ---------------------------------------------------------------------------
+
+
+def test_resume_from_seq_has_no_gap() -> None:
+    app, bus = _bus_app()
+    seen: list[int] = []
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/stream?stream=client1") as ws:
+            ws.send_json(
+                {
+                    "type": "subscribe",
+                    "instruments": ["NSE:RELIANCE", "NSE:TCS"],
+                    "depth": "off",
+                }
+            )
+            ack = _read_until(ws, lambda f: f["type"] == "subscribed")
+            seen.append(ack["seq"])
+            _publish_quote(bus, "RELIANCE", "100")
+            q1 = _read_until(ws, lambda f: f["type"] == "quote")
+            seen.append(q1["seq"])
+            last = q1["seq"]
+        # detached; producers are registry-owned and keep running during grace
+        time.sleep(0.1)
+        with client.websocket_connect(f"/ws/stream?stream=client1&from_seq={last}") as ws:
+            _publish_quote(bus, "TCS", "200")
+            q2 = _read_until(ws, lambda f: f["type"] == "quote")
+            assert q2["seq"] == last + 1
+            assert q2["stream"] == "client1"
+            seen.append(q2["seq"])
+        assert seen == sorted(seen)
+        assert len(seen) == len(set(seen))  # no dup
+
+
+def test_resume_with_changed_selection_forces_resnapshot() -> None:
+    app, bus = _bus_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/stream?stream=fp1") as ws:
+            ws.send_json(
+                {"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"}
+            )
+            ack = _read_until(ws, lambda f: f["type"] == "subscribed")
+            ack_seq = ack["seq"]
+        with client.websocket_connect("/ws/stream?stream=fp1") as ws:
+            ws.send_json(
+                {"type": "subscribe", "instruments": ["NSE:TCS"], "depth": "off"}
+            )
+            _read_until(ws, lambda f: f["type"] == "subscribed")
+            _publish_quote(bus, "TCS", "200")  # tap a TCS quote for the snapshot
+            _read_until(ws, lambda f: f["type"] == "quote")
+        with client.websocket_connect(f"/ws/stream?stream=fp1&from_seq={ack_seq}") as ws:
+            resync = _read_until(ws, lambda f: f["type"] == "resync_required")
+            assert resync["reason"] == "selection_changed"
+            # tap-first snapshot follows, sequenced contiguously
+            snap_quote = _read_until(ws, lambda f: f["type"] == "quote")
+            assert snap_quote["seq"] == resync["seq"] + 1
+            done = _read_until(ws, lambda f: f["type"] == "snapshot_complete")
+            assert done["seq"] == snap_quote["seq"] + 1
+
+
+def test_unknown_stream_from_seq_gets_fresh_epoch() -> None:
+    app, _bus = _bus_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/stream?stream=nosuch&from_seq=5") as ws:
+            opened = ws.receive_json()
+            assert opened["type"] == "stream_opened"
+            assert opened["epoch"] == 1
+            resync = ws.receive_json()
+            assert resync["type"] == "resync_required"
+            assert resync["reason"] == "unknown_stream"
+
+
+def test_double_subscribe_over_socket_delivers_one_quote() -> None:
+    app, bus = _bus_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/stream?stream=dup1") as ws:
+            for _ in range(2):
+                ws.send_json(
+                    {"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"}
+                )
+                _read_until(ws, lambda f: f["type"] == "subscribed")
+            _publish_quote(bus, "RELIANCE", "100")
+            q = _read_until(ws, lambda f: f["type"] == "quote")
+            ws.send_json({"type": "stats"})
+            stats = _read_until(ws, lambda f: f["type"] == "stats")
+            assert q["instrument"] == "NSE:RELIANCE"
+            assert stats["seq"] > q["seq"]
+
+
+# ---------------------------------------------------------------------------
+# T2 socket-level: live + replay against one schema
+# ---------------------------------------------------------------------------
+
+
+def test_replay_and_live_streams_validate_against_one_schema(monkeypatch) -> None:
+    import tradex_domain
+    import tradex_market_data.parquet_storage as parquet_storage
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import OHLC, Candle
+    from tradex_domain.value_objects import Price, Quantity
+
+    instrument = Equity.of("NSE", "TEST")
+    candles = [
+        Candle(
+            instrument=instrument,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(
+                open=Price(Decimal("100")),
+                high=Price(Decimal("102")),
+                low=Price(Decimal("99")),
+                close=Price(Decimal("101")),
+            ),
+            volume=Quantity(Decimal("10")),
+            timestamp=datetime(2026, 1, 5, 9, 15),
+        ),
+        Candle(
+            instrument=instrument,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(
+                open=Price(Decimal("101")),
+                high=Price(Decimal("103")),
+                low=Price(Decimal("100")),
+                close=Price(Decimal("102")),
+            ),
+            volume=Quantity(Decimal("10")),
+            timestamp=datetime(2026, 1, 5, 9, 16),
+        ),
+    ]
+
+    class _DataFrame:
+        empty = False
+
+    class _FakeStore:
+        def __init__(self, _base_path, **_kw) -> None:
+            pass
+
+        def read(self, *_a, **_k):
+            return _DataFrame()
+
+        def date_range(self, _symbol):
+            return None
+
+    monkeypatch.setattr(parquet_storage, "ParquetStorage", _FakeStore)
+    monkeypatch.setattr(
+        tradex_domain, "candles_from_dataframe", lambda *_a, **_k: candles
+    )
+
+    app, bus = _bus_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/stream?stream=schema1") as ws:
+            ws._receive_timeout = 5
+            ws.send_json(
+                {"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"}
+            )
+            ack = _read_until(ws, lambda f: f["type"] == "subscribed")
+            validate_envelope(ack)
+            _publish_quote(bus, "RELIANCE", "100")
+            quote = _read_until(ws, lambda f: f["type"] == "quote")
+            env = validate_envelope(quote)
+            assert env.type == "quote"
+            assert env.stream == "schema1"
+
+            ws.send_json(
+                {
+                    "type": "replay-start",
+                    "instrument": "NSE:TEST",
+                    "interval": "1m",
+                    "speed": 1.0,
+                    "ticks_per_bar": 2,
+                }
+            )
+            started = _read_until(ws, lambda f: f["type"] == "replay-started")
+            renv = validate_envelope(started)
+            assert renv.source == "replay"
+            assert renv.stream == f"run:{started['run_id']}"
+            assert renv.seq == 1  # independent run seq space
+            bar = _read_until(ws, lambda f: f["type"] == "bar")
+            benv = validate_envelope(bar)
+            assert benv.stream == renv.stream
+            assert benv.seq >= 2
+            ws.send_json({"type": "replay-stop"})
