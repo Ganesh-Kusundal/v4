@@ -437,6 +437,11 @@ def create_orders_router(
     _ = replay_guard
     app_router = APIRouter()
     app_router.include_router(_base_router)
+    # W3D T6 day-state/run-status queries ride this router until INT
+    # registers run_queries.router directly in fastapi_app (handoff list).
+    from tradex_interfaces.routes.run_queries import router as _run_queries_router
+
+    app_router.include_router(_run_queries_router)
 
     # Mutation dependencies for every state-changing order route:
     #   1. require_auth      — valid session/API key when one is configured

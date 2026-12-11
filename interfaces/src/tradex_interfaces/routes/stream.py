@@ -65,6 +65,7 @@ from tradex_interfaces.queueing import (
     _enqueue_drop_oldest,
     outbound_queue_stats,
 )
+from tradex_interfaces.routes.run_queries import record_run_status
 from tradex_interfaces.routes.stream_connection import (
     parse_stream_params,
     resolve_stream_registry,
@@ -1166,6 +1167,7 @@ async def ws_stream(
                 return
             try:
                 await replay_controller.start(params, dataset=dataset)
+                record_run_status(app, replay_controller.run_id, "running")
             except ValueError as exc:
                 # A client-caused refusal (no datalake history, empty or
                 # non-M1 dataset). The controller has already emitted the
@@ -1217,7 +1219,12 @@ async def ws_stream(
                 await replay_controller.stop()
 
         async def _replay_stop(silent: bool = False) -> None:
+            # The ``replay-stop`` WS message is the stop command (INT ruling,
+            # T6): stopping releases the run — recorded for the job-status
+            # query — and never touches the bound live/paper session.
+            stopping_run_id = replay_controller.run_id
             await replay_controller.stop()
+            record_run_status(app, stopping_run_id, "stopped")
 
         async def _snapshot(instruments: list[Any]) -> None:
             """Push one-shot REST quotes (and depth when requested).
