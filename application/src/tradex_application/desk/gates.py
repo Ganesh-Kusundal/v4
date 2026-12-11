@@ -74,7 +74,8 @@ def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
     reasons: list[str] = list(g1)
     if not vol_ok:
         reasons.append(
-            f"Gate 2: Stagnant / dead stock (ATR {atr_pct:.2f}%)" if atr_pct < min_atr
+            f"Gate 2: Stagnant / dead stock (ATR {atr_pct:.2f}%)"
+            if atr_pct < min_atr
             else f"Gate 2: Extreme volatility (ATR {atr_pct:.2f}%)"
         )
     if not restr_ok:
@@ -93,9 +94,13 @@ def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
 
     warnings: list[str] = []
     if m.price < 50:
-        warnings.append("Low-price illusion (< ₹50): risk depends on volatility, SL & sizing, not price.")
+        warnings.append(
+            "Low-price illusion (< ₹50): risk depends on volatility, SL & sizing, not price."
+        )
     if m.day_change_pct >= 10 and not c.chasing_confirmed:
-        warnings.append("Extended move (+10%): confirm liquidity and technical setup before chasing.")
+        warnings.append(
+            "Extended move (+10%): confirm liquidity and technical setup before chasing."
+        )
     if c.catalyst_type != "None" and not c.is_fresh_news:
         warnings.append("Catalyst freshness check failed: move may already be priced in.")
     if m.beta is None:
@@ -103,12 +108,20 @@ def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
     elif m.beta < 1.0:
         warnings.append("Beta below 1.0: historically moves less than Nifty.")
     if c.is_low_free_float is None:
-        warnings.append("Free float unverified: core directory carries no free-float figure for this symbol.")
+        warnings.append(
+            "Free float unverified: core directory carries no free-float figure for this symbol."
+        )
 
     return GateResult(
-        liquidity_passed=not g1, volatility_passed=vol_ok, restrictions_passed=restr_ok,
-        catalyst_passed=catalyst_ok, technical_passed=tech_ok, spread=spread,
+        liquidity_passed=not g1,
+        volatility_passed=vol_ok,
+        restrictions_passed=restr_ok,
+        catalyst_passed=catalyst_ok,
+        technical_passed=tech_ok,
+        spread=spread,
         atr_pct_of_price=atr_pct,
         passed_count=sum([not g1, vol_ok, restr_ok, catalyst_ok, tech_ok]),
-        auto_rejected=bool(reasons), auto_reject_reasons=tuple(reasons), warnings=tuple(warnings),
+        auto_rejected=bool(reasons),
+        auto_reject_reasons=tuple(reasons),
+        warnings=tuple(warnings),
     )

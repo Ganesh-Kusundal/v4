@@ -64,9 +64,23 @@ def _finite(x: float, default: float) -> float:
 def plan_position(candidate: Candidate, limits: RiskLimits) -> PositionPlan:
     capital = max(0.0, _finite(limits.total_capital, 0.0))
     risk_pct = max(0.1, min(10.0, _finite(limits.max_risk_pct, 1.0)))
-    tick = candidate.tick_size if math.isfinite(candidate.tick_size) and candidate.tick_size > 0 else 0.05
-    entry = max(0.05, round_to_tick(candidate.planned_entry, tick) if math.isfinite(candidate.planned_entry) else 0.05)
-    sl = max(0.0, round_to_tick(candidate.planned_stop_loss, tick) if math.isfinite(candidate.planned_stop_loss) else 0.0)
+    tick = (
+        candidate.tick_size
+        if math.isfinite(candidate.tick_size) and candidate.tick_size > 0
+        else 0.05
+    )
+    entry = max(
+        0.05,
+        round_to_tick(candidate.planned_entry, tick)
+        if math.isfinite(candidate.planned_entry)
+        else 0.05,
+    )
+    sl = max(
+        0.0,
+        round_to_tick(candidate.planned_stop_loss, tick)
+        if math.isfinite(candidate.planned_stop_loss)
+        else 0.0,
+    )
     product = "CNC" if candidate.product_mode == "CNC" else "MIS"
     margin_multiple = 5 if product == "MIS" else 1
     side = "SHORT" if candidate.side == "SHORT" else "LONG"
@@ -87,11 +101,19 @@ def plan_position(candidate: Candidate, limits: RiskLimits) -> PositionPlan:
         qty = max(0, qty - max(1, math.floor(qty * 0.05)))
 
     f_stop = fees_at_stop(qty)
-    f_target = round_trip_fees(side, entry, target, qty, product) if target is not None and qty > 0 else None
+    f_target = (
+        round_trip_fees(side, entry, target, qty, product)
+        if target is not None and qty > 0
+        else None
+    )
     deployed = to_fixed(qty * entry, 2)
     margin = to_fixed(deployed / margin_multiple, 2)
     alloc = to_fixed(margin / capital * 100, 1) if capital > 0 else 0.0
-    charges = round_trip_fees(side, entry, target if target is not None else entry, qty, product) if qty > 0 else 0.0
+    charges = (
+        round_trip_fees(side, entry, target if target is not None else entry, qty, product)
+        if qty > 0
+        else 0.0
+    )
     be_move = to_fixed(charges / (qty * entry) * 100, 3) if qty > 0 and entry > 0 else 0.0
 
     be_price = None
@@ -105,11 +127,26 @@ def plan_position(candidate: Candidate, limits: RiskLimits) -> PositionPlan:
         nrr = to_fixed(net / (rps * qty), 2)
 
     return PositionPlan(
-        total_capital=capital, max_risk_pct=risk_pct, max_risk_amount=max_risk,
-        planned_entry=entry, planned_stop_loss=sl, planned_target=target, side=side,
-        product_mode=product, tick_size=tick, risk_per_share=rps, calculated_quantity=qty,
-        capital_deployed=deployed, capital_allocation_pct=alloc, margin_required=margin,
-        margin_multiple=margin_multiple, estimated_charges=charges, breakeven_move_pct=be_move,
-        fees_at_stop=to_fixed(f_stop, 2), fees_at_target=f_target, breakeven_price=be_price,
-        net_reward_ratio=nrr, key_levels_note=candidate.key_levels_note,
+        total_capital=capital,
+        max_risk_pct=risk_pct,
+        max_risk_amount=max_risk,
+        planned_entry=entry,
+        planned_stop_loss=sl,
+        planned_target=target,
+        side=side,
+        product_mode=product,
+        tick_size=tick,
+        risk_per_share=rps,
+        calculated_quantity=qty,
+        capital_deployed=deployed,
+        capital_allocation_pct=alloc,
+        margin_required=margin,
+        margin_multiple=margin_multiple,
+        estimated_charges=charges,
+        breakeven_move_pct=be_move,
+        fees_at_stop=to_fixed(f_stop, 2),
+        fees_at_target=f_target,
+        breakeven_price=be_price,
+        net_reward_ratio=nrr,
+        key_levels_note=candidate.key_levels_note,
     )

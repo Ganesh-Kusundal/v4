@@ -5,6 +5,11 @@ from tradex_application.desk.sizing import PositionPlan, plan_position
 from tradex_application.desk.types import Candidate, MarketView, RiskLimits
 
 __all__ = [
-    "Candidate", "GateResult", "MarketView", "PositionPlan", "RiskLimits",
-    "evaluate_gates", "plan_position",
+    "Candidate",
+    "GateResult",
+    "MarketView",
+    "PositionPlan",
+    "RiskLimits",
+    "evaluate_gates",
+    "plan_position",
 ]
