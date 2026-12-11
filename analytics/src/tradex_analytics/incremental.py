@@ -440,6 +440,8 @@ class SupertrendIndicator(_Snapshotting):
         if not self._started:
             fu, fl = bu, bl
         else:
+            assert self._prev_upper is not None and self._prev_lower is not None
+            assert pc is not None
             fu = bu if (bu < self._prev_upper or pc > self._prev_upper) else self._prev_upper
             fl = bl if (bl > self._prev_lower or pc < self._prev_lower) else self._prev_lower
         if not self._started or self._prev_line == self._prev_upper:

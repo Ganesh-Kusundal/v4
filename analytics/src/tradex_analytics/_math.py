@@ -482,7 +482,7 @@ def _vwma(
     return out
 
 
-def session_start_indices(secs: list[float]) -> list[int] | None:
+def session_start_indices(secs: Sequence[float]) -> list[int] | None:
     """Bars opening a new trading session, read back from the gaps in ``secs``.
 
     Port of openalgo-charts ``sessionStartIndices`` (src/feed/time.ts): the
@@ -507,7 +507,7 @@ def session_start_indices(secs: list[float]) -> list[int] | None:
     return starts if spans[len(spans) // 2] <= 36 * 3600 else None
 
 
-def session_start_flags(wall_secs: list[float]) -> list[bool]:
+def session_start_flags(wall_secs: Sequence[float]) -> list[bool]:
     """``sessionStartFlags``: True on each session's first bar. ``wall_secs`` are
     seconds of IST wall clock, so the no-break fallback (new IST calendar day)
     is a floor-divide by a day."""

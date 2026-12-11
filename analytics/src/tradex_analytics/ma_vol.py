@@ -44,7 +44,9 @@ def vwma(values: list[float], volumes: list[float], period: int) -> list[float |
 def _session_start_flags(candles: list) -> list[bool]:
     """First bar of each trading session (bar timestamps are naive IST wall clock)."""
     epoch = datetime(1970, 1, 1)
-    return session_start_flags([(c.timestamp.replace(tzinfo=None) - epoch).total_seconds() for c in candles])
+    return session_start_flags(
+        [(c.timestamp.replace(tzinfo=None) - epoch).total_seconds() for c in candles]
+    )
 
 
 def twap(candles: list) -> list[float | None]:
