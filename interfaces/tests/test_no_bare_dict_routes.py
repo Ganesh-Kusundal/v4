@@ -35,6 +35,7 @@ ROUTE_FILES = [
     "__init__.py",
     "_market_helpers.py",
     "account.py",
+    "artifacts.py",
     "chart.py",
     "deps.py",
     "desk.py",
@@ -43,6 +44,7 @@ ROUTE_FILES = [
     "lake_query.py",
     "lake_simulator.py",
     "market_data.py",
+    "market_overview.py",
     "options.py",
     "orders.py",
     "portfolio.py",
@@ -51,6 +53,10 @@ ROUTE_FILES = [
 ]
 
 _HTTP_METHODS = {"get", "post", "put", "delete", "patch"}
+
+#: Routes that legitimately return a non-JSON body (no wire model exists):
+#: the portfolio CSV download (text/csv, Node export.csv port).
+_MODEL_EXEMPT: set[tuple[str, str]] = {("portfolio.py", "export_portfolio_csv")}
 
 
 def _route_path(decorator: ast.Call) -> str:
@@ -100,6 +106,8 @@ def _violations(path: Path) -> list[str]:
     found: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if (path.name, node.name) in _MODEL_EXEMPT:
             continue
         for decorator in node.decorator_list:
             if not (

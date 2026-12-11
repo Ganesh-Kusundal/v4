@@ -965,6 +965,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/indian-heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Indian Heatmap */
+        get: operations["indian_heatmap_api_market_indian_heatmap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Market Overview */
+        get: operations["market_overview_api_market_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Artifacts */
+        get: operations["list_artifacts_api_research_artifacts_get"];
+        put?: never;
+        /** Create Artifact */
+        post: operations["create_artifact_api_research_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research-artifacts/revision/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Revision */
+        get: operations["get_revision_api_research_artifacts_revision__revision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research-artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact */
+        get: operations["get_artifact_api_research_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research-artifacts/{artifact_id}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare Revisions */
+        get: operations["compare_revisions_api_research_artifacts__artifact_id__compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research-artifacts/{artifact_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Artifact */
+        get: operations["export_artifact_api_research_artifacts__artifact_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -1530,6 +1650,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portfolio/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Portfolio Csv
+         * @description CSV export over the canonical position rows (Node /api/portfolio/export.csv).
+         *
+         *     Same header/columns as the Node desk export; values come from the core
+         *     projection rows, never a second book. Exempt from the response-model
+         *     guard: a CSV download is not a JSON wire shape.
+         */
+        get: operations["export_portfolio_csv_portfolio_export_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/positions": {
         parameters: {
             query?: never;
@@ -1973,6 +2117,63 @@ export interface components {
             equity?: string | null;
             /** Margin */
             margin?: string | null;
+        };
+        /** ArtifactCompareEnvelope */
+        ArtifactCompareEnvelope: {
+            comparison: components["schemas"]["ArtifactComparisonResponse"];
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+        };
+        /** ArtifactComparisonResponse */
+        ArtifactComparisonResponse: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Content */
+            content: {
+                [key: string]: unknown;
+            };
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** From */
+            from: {
+                [key: string]: unknown;
+            };
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** To */
+            to: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** ArtifactExportResponse */
+        ArtifactExportResponse: {
+            /** Content */
+            content: string;
+            /** Filename */
+            filename: string;
+            /** Media Type */
+            media_type: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Sha256 */
+            sha256: string;
         };
         /** BacktestRequest */
         BacktestRequest: {
@@ -2503,6 +2704,30 @@ export interface components {
             instrument_id: string;
             /** Quantity */
             quantity: number;
+        };
+        /** IndianHeatmapResponse */
+        IndianHeatmapResponse: {
+            /** As Of */
+            as_of: string;
+            /** Benchmarks */
+            benchmarks: {
+                [key: string]: unknown;
+            };
+            /** Currency */
+            currency: string;
+            /** Market */
+            market: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Sectors */
+            sectors: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
         };
         /** IndicatorCatalogueResponse */
         IndicatorCatalogueResponse: {
@@ -3359,6 +3584,44 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** MarketOverviewResponse */
+        MarketOverviewResponse: {
+            /** As Of */
+            as_of: string;
+            /** Breadth */
+            breadth: {
+                [key: string]: unknown;
+            };
+            /** Currency */
+            currency: string;
+            /** Indices */
+            indices: {
+                [key: string]: unknown;
+            }[];
+            /** Market */
+            market: string;
+            /** Performance Series */
+            performance_series: {
+                [key: string]: unknown;
+            };
+            /** Range */
+            range: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Sectors */
+            sectors: {
+                [key: string]: unknown;
+            }[];
+            /** Volatility Series */
+            volatility_series: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         /** MarketViewBody */
         MarketViewBody: {
             /** Ask Price */
@@ -3834,6 +4097,135 @@ export interface components {
             session_id: string;
             /** Title */
             title: string;
+        };
+        /** ResearchArtifactCreate */
+        ResearchArtifactCreate: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Completeness */
+            completeness?: string | null;
+            /**
+             * Content
+             * @default
+             */
+            content: string;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Evidence */
+            evidence?: unknown[];
+            /** Goal Id */
+            goal_id?: unknown;
+            /** Hypothesis Id */
+            hypothesis_id?: unknown;
+            /** Run Id */
+            run_id?: unknown;
+            /** Session Id */
+            session_id?: unknown;
+            /** Subject */
+            subject?: string | null;
+            /** Universe */
+            universe?: string | null;
+            /** Verification Status */
+            verification_status?: string | null;
+        };
+        /** ResearchArtifactCreateResponse */
+        ResearchArtifactCreateResponse: {
+            /**
+             * Created
+             * @default true
+             */
+            created: boolean;
+            revision: components["schemas"]["ResearchArtifactRevision"];
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+        };
+        /** ResearchArtifactListResponse */
+        ResearchArtifactListResponse: {
+            /** Artifacts */
+            artifacts: components["schemas"]["ResearchArtifactRevision"][];
+            /** Count */
+            count: number;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+        };
+        /** ResearchArtifactOneResponse */
+        ResearchArtifactOneResponse: {
+            artifact: components["schemas"]["ResearchArtifactRevision"];
+            /** Revisions */
+            revisions: components["schemas"]["ResearchArtifactRevision"][];
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+        };
+        /**
+         * ResearchArtifactRevision
+         * @description One saved revision of a research artifact (Node shape, unchanged).
+         */
+        ResearchArtifactRevision: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Completeness
+             * @default unknown
+             */
+            completeness: string;
+            /** Content */
+            content: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Created At */
+            created_at: string;
+            /** Data As Of */
+            data_as_of: string;
+            /** Evidence */
+            evidence?: unknown[];
+            /**
+             * Evidence Missing
+             * @default true
+             */
+            evidence_missing: boolean;
+            /** Goal Id */
+            goal_id?: unknown;
+            /** Hypothesis Id */
+            hypothesis_id?: unknown;
+            /** Identity Hash */
+            identity_hash: string;
+            /** Previous Revision Id */
+            previous_revision_id?: string | null;
+            /** Provenance Hash */
+            provenance_hash: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Revision Number */
+            revision_number: number;
+            /** Run Id */
+            run_id?: unknown;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Session Id */
+            session_id?: unknown;
+            /** Subject */
+            subject: string;
+            /** Universe */
+            universe: string;
+            /**
+             * Verification Status
+             * @default unverified
+             */
+            verification_status: string;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * ResearchPlanRequest
@@ -6071,6 +6463,253 @@ export interface operations {
             };
         };
     };
+    indian_heatmap_api_market_indian_heatmap_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndianHeatmapResponse"];
+                };
+            };
+        };
+    };
+    market_overview_api_market_overview_get: {
+        parameters: {
+            query?: {
+                range?: string;
+                market?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketOverviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifacts_api_research_artifacts_get: {
+        parameters: {
+            query?: {
+                query?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_artifact_api_research_artifacts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchArtifactCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_revision_api_research_artifacts_revision__revision_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_api_research_artifacts__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactOneResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_revisions_api_research_artifacts__artifact_id__compare_get: {
+        parameters: {
+            query?: {
+                from_revision_id?: string;
+                to_revision_id?: string;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCompareEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_artifact_api_research_artifacts__artifact_id__export_get: {
+        parameters: {
+            query?: {
+                format?: string;
+                from_revision_id?: string | null;
+                to_revision_id?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactExportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_runs_api_runs_get: {
         parameters: {
             query?: {
@@ -7052,6 +7691,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_portfolio_csv_portfolio_export_csv_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portfolio positions as CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                    "text/plain": string;
                 };
             };
         };

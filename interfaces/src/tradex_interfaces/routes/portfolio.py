@@ -1,10 +1,12 @@
-"""``/positions``, ``/holdings`` — portfolio reads from the bound session."""
+"""``/positions``, ``/holdings``, ``/portfolio/export.csv`` — portfolio reads."""
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import PlainTextResponse
 from tradex_execution.projection import execution_projection
 
 from tradex_interfaces._helpers import serialize_position
@@ -19,13 +21,8 @@ from tradex_interfaces.routes.deps import (
 router = APIRouter()
 
 
-@router.get("/positions", response_model=list[PositionResponse])
-async def get_positions(
-    instrument: str | None = None,
-    session: Any | None = Depends(get_session),
-) -> list[PositionResponse]:
-    if session is None:
-        return []
+def _position_rows(session: Any) -> list[PositionResponse]:
+    """Canonical position rows (shared by /positions and the CSV export)."""
     # The live book: ``get_session_portfolio`` reads the OMS cache the
     # session's own fill path writes to, so a fill that lands while the
     # session is running is what this endpoint returns on the next request.
@@ -53,9 +50,76 @@ async def get_positions(
                 },
             )
         result.append(row)
+    return result
+
+
+@router.get("/positions", response_model=list[PositionResponse])
+async def get_positions(
+    instrument: str | None = None,
+    session: Any | None = Depends(get_session),
+) -> list[PositionResponse]:
+    if session is None:
+        return []
+    result = _position_rows(session)
     if instrument is not None:
         result = [p for p in result if instrument.lower() in p.instrument.lower()]
     return result
+
+
+@router.get(
+    "/portfolio/export.csv",
+    response_class=PlainTextResponse,
+    responses={200: {"description": "Portfolio positions as CSV", "content": {"text/csv": {}}}},
+)
+async def export_portfolio_csv(
+    session: Any = Depends(require_session(400)),
+) -> PlainTextResponse:
+    """CSV export over the canonical position rows (Node /api/portfolio/export.csv).
+
+    Same header/columns as the Node desk export; values come from the core
+    projection rows, never a second book. Exempt from the response-model
+    guard: a CSV download is not a JSON wire shape.
+    """
+    rows = _position_rows(session)
+    broker = str(
+        getattr(session, "broker_id", None)
+        or getattr(getattr(session, "broker", None), "broker_id", None)
+        or "core"
+    )
+
+    def _dec(value: str | None) -> Decimal | None:
+        if value is None:
+            return None
+        try:
+            return Decimal(value)
+        except InvalidOperation:
+            return None
+
+    lines = [
+        "symbol,broker,kind,instrument,quantity,avg_price,ltp,market_value_inr,unrealized_pnl_inr"
+    ]
+    for row in rows:
+        qty = _dec(row.quantity)
+        avg = _dec(row.avg_price)
+        ltp = _dec(row.mark_price) or avg
+        market_value = qty * ltp if (qty is not None and ltp is not None) else None
+        kind = "long" if row.is_long else "short" if row.is_short else ""
+        lines.append(
+            ",".join(
+                [
+                    row.instrument.rsplit(":", 1)[-1],
+                    broker,
+                    kind,
+                    row.instrument,
+                    row.quantity,
+                    row.avg_price,
+                    str(ltp) if ltp is not None else "",
+                    str(market_value) if market_value is not None else "",
+                    row.unrealized_pnl,
+                ]
+            )
+        )
+    return PlainTextResponse("\n".join(lines), media_type="text/csv")
 
 
 @router.get("/holdings", response_model=list[HoldingRow])

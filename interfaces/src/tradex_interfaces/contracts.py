@@ -912,6 +912,129 @@ class VolSurfaceDiagnosticsResponse(VersionedResponse):
 
 
 # ---------------------------------------------------------------------------
+# Market overview / heatmap (W4A T8): service in tradex_application.
+# ---------------------------------------------------------------------------
+
+
+class MarketOverviewResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    as_of: str
+    range: str
+    market: str
+    currency: str
+    indices: list[dict[str, Any]]
+    performance_series: dict[str, Any]
+    sectors: list[dict[str, Any]]
+    volatility_series: dict[str, Any]
+    breadth: dict[str, Any]
+
+
+class IndianHeatmapResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow")
+
+    as_of: str
+    market: str
+    currency: str
+    benchmarks: dict[str, Any]
+    sectors: list[dict[str, Any]]
+
+
+# ---------------------------------------------------------------------------
+# Research artifacts (W4A T8): revisions over the agent entity store.
+# ---------------------------------------------------------------------------
+
+
+class ResearchArtifactCreate(_Strict):
+    artifact_id: str | None = None
+    content: str = ""
+    subject: str | None = None
+    universe: str | None = None
+    data_as_of: str | None = None
+    evidence: list[Any] = Field(default_factory=list)
+    verification_status: str | None = None
+    completeness: str | None = None
+    hypothesis_id: Any = None
+    goal_id: Any = None
+    session_id: Any = None
+    run_id: Any = None
+
+
+class ResearchArtifactRevision(VersionedResponse):
+    """One saved revision of a research artifact (Node shape, unchanged)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    revision_id: str
+    artifact_id: str
+    revision_number: int
+    previous_revision_id: str | None = None
+    subject: str
+    universe: str
+    content: str
+    content_hash: str
+    provenance_hash: str
+    identity_hash: str
+    data_as_of: str
+    created_at: str
+    evidence: list[Any] = Field(default_factory=list)
+    evidence_missing: bool = True
+    verification_status: str = "unverified"
+    completeness: str = "unknown"
+    hypothesis_id: Any = None
+    goal_id: Any = None
+    session_id: Any = None
+    run_id: Any = None
+
+
+class ResearchArtifactListResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int
+    artifacts: list[ResearchArtifactRevision]
+
+
+class ResearchArtifactCreateResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: ResearchArtifactRevision
+    created: bool = True
+
+
+class ResearchArtifactOneResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    artifact: ResearchArtifactRevision
+    revisions: list[ResearchArtifactRevision]
+
+
+class ArtifactComparisonResponse(VersionedResponse):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    artifact_id: str
+    from_ref: dict[str, Any] = Field(alias="from")
+    to_ref: dict[str, Any] = Field(alias="to")
+    content: dict[str, Any]
+    evidence: dict[str, Any]
+    metadata: dict[str, Any]
+
+
+class ArtifactCompareEnvelope(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    comparison: ArtifactComparisonResponse
+
+
+class ArtifactExportResponse(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str
+    media_type: str
+    content: str
+    sha256: str
+
+
+# ---------------------------------------------------------------------------
 # Research runs (W4A T5): POST /api/runs takes a PlanSpec-shaped body and
 # answers 202 + run id; results are read back by run. ``mode`` says which
 # driver path ran: "screened" (fast ScannerEngine screen/scan) or
@@ -1144,6 +1267,16 @@ __all__ = [
     "WorkspaceDetail",
     "WorkspacePutResponse",
     "WorkspaceSummary",
+    "MarketOverviewResponse",
+    "IndianHeatmapResponse",
+    "ResearchArtifactCreate",
+    "ResearchArtifactRevision",
+    "ResearchArtifactListResponse",
+    "ResearchArtifactCreateResponse",
+    "ResearchArtifactOneResponse",
+    "ArtifactComparisonResponse",
+    "ArtifactCompareEnvelope",
+    "ArtifactExportResponse",
     "CandidateBody",
     "DeskCancelRequest",
     "DeskCancelResponse",

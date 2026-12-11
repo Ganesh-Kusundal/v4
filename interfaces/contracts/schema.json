@@ -40,6 +40,107 @@
         "title": "AccountResponse",
         "type": "object"
       },
+      "ArtifactCompareEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "comparison": {
+            "$ref": "#/components/schemas/ArtifactComparisonResponse"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "comparison"
+        ],
+        "title": "ArtifactCompareEnvelope",
+        "type": "object"
+      },
+      "ArtifactComparisonResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "content": {
+            "additionalProperties": true,
+            "title": "Content",
+            "type": "object"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "from": {
+            "additionalProperties": true,
+            "title": "From",
+            "type": "object"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "to": {
+            "additionalProperties": true,
+            "title": "To",
+            "type": "object"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "from",
+          "to",
+          "content",
+          "evidence",
+          "metadata"
+        ],
+        "title": "ArtifactComparisonResponse",
+        "type": "object"
+      },
+      "ArtifactExportResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "media_type",
+          "content",
+          "sha256"
+        ],
+        "title": "ArtifactExportResponse",
+        "type": "object"
+      },
       "BacktestRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1340,6 +1441,50 @@
           "quantity"
         ],
         "title": "HoldingRow",
+        "type": "object"
+      },
+      "IndianHeatmapResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "benchmarks": {
+            "additionalProperties": true,
+            "title": "Benchmarks",
+            "type": "object"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sectors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sectors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "as_of",
+          "market",
+          "currency",
+          "benchmarks",
+          "sectors"
+        ],
+        "title": "IndianHeatmapResponse",
         "type": "object"
       },
       "IndicatorCatalogueResponse": {
@@ -3212,6 +3357,76 @@
         "title": "LlmTestOut",
         "type": "object"
       },
+      "MarketOverviewResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "breadth": {
+            "additionalProperties": true,
+            "title": "Breadth",
+            "type": "object"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "indices": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Indices",
+            "type": "array"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "performance_series": {
+            "additionalProperties": true,
+            "title": "Performance Series",
+            "type": "object"
+          },
+          "range": {
+            "title": "Range",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sectors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sectors",
+            "type": "array"
+          },
+          "volatility_series": {
+            "additionalProperties": true,
+            "title": "Volatility Series",
+            "type": "object"
+          }
+        },
+        "required": [
+          "as_of",
+          "range",
+          "market",
+          "currency",
+          "indices",
+          "performance_series",
+          "sectors",
+          "volatility_series",
+          "breadth"
+        ],
+        "title": "MarketOverviewResponse",
+        "type": "object"
+      },
       "MarketViewBody": {
         "additionalProperties": false,
         "properties": {
@@ -4640,6 +4855,290 @@
           "created_at"
         ],
         "title": "ReportOut",
+        "type": "object"
+      },
+      "ResearchArtifactCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completeness"
+          },
+          "content": {
+            "default": "",
+            "title": "Content",
+            "type": "string"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "evidence": {
+            "items": {},
+            "title": "Evidence",
+            "type": "array"
+          },
+          "goal_id": {
+            "title": "Goal Id"
+          },
+          "hypothesis_id": {
+            "title": "Hypothesis Id"
+          },
+          "run_id": {
+            "title": "Run Id"
+          },
+          "session_id": {
+            "title": "Session Id"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Universe"
+          },
+          "verification_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Status"
+          }
+        },
+        "title": "ResearchArtifactCreate",
+        "type": "object"
+      },
+      "ResearchArtifactCreateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "default": true,
+            "title": "Created",
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/ResearchArtifactRevision"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "ResearchArtifactCreateResponse",
+        "type": "object"
+      },
+      "ResearchArtifactListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchArtifactRevision"
+            },
+            "title": "Artifacts",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "artifacts"
+        ],
+        "title": "ResearchArtifactListResponse",
+        "type": "object"
+      },
+      "ResearchArtifactOneResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/ResearchArtifactRevision"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchArtifactRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact",
+          "revisions"
+        ],
+        "title": "ResearchArtifactOneResponse",
+        "type": "object"
+      },
+      "ResearchArtifactRevision": {
+        "additionalProperties": true,
+        "description": "One saved revision of a research artifact (Node shape, unchanged).",
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "completeness": {
+            "default": "unknown",
+            "title": "Completeness",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_as_of": {
+            "title": "Data As Of",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {},
+            "title": "Evidence",
+            "type": "array"
+          },
+          "evidence_missing": {
+            "default": true,
+            "title": "Evidence Missing",
+            "type": "boolean"
+          },
+          "goal_id": {
+            "title": "Goal Id"
+          },
+          "hypothesis_id": {
+            "title": "Hypothesis Id"
+          },
+          "identity_hash": {
+            "title": "Identity Hash",
+            "type": "string"
+          },
+          "previous_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Revision Id"
+          },
+          "provenance_hash": {
+            "title": "Provenance Hash",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "revision_number": {
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "string"
+          },
+          "verification_status": {
+            "default": "unverified",
+            "title": "Verification Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "artifact_id",
+          "revision_number",
+          "subject",
+          "universe",
+          "content",
+          "content_hash",
+          "provenance_hash",
+          "identity_hash",
+          "data_as_of",
+          "created_at"
+        ],
+        "title": "ResearchArtifactRevision",
         "type": "object"
       },
       "ResearchPlanRequest": {
@@ -8492,6 +8991,392 @@
         ]
       }
     },
+    "/api/market/indian-heatmap": {
+      "get": {
+        "operationId": "indian_heatmap_api_market_indian_heatmap_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndianHeatmapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Indian Heatmap",
+        "tags": [
+          "market-overview"
+        ]
+      }
+    },
+    "/api/market/overview": {
+      "get": {
+        "operationId": "market_overview_api_market_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "3M",
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "IN",
+              "title": "Market",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Overview",
+        "tags": [
+          "market-overview"
+        ]
+      }
+    },
+    "/api/research-artifacts": {
+      "get": {
+        "operationId": "list_artifacts_api_research_artifacts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Query",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Artifacts",
+        "tags": [
+          "research-artifacts"
+        ]
+      },
+      "post": {
+        "operationId": "create_artifact_api_research_artifacts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchArtifactCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Artifact",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research-artifacts/revision/{revision_id}": {
+      "get": {
+        "operationId": "get_revision_api_research_artifacts_revision__revision_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Revision",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research-artifacts/{artifact_id}": {
+      "get": {
+        "operationId": "get_artifact_api_research_artifacts__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactOneResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research-artifacts/{artifact_id}/compare": {
+      "get": {
+        "operationId": "compare_revisions_api_research_artifacts__artifact_id__compare_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_revision_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "From Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_revision_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "To Revision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCompareEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare Revisions",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research-artifacts/{artifact_id}/export": {
+      "get": {
+        "operationId": "export_artifact_api_research_artifacts__artifact_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Revision Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Artifact",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
     "/api/runs": {
       "get": {
         "operationId": "list_runs_api_runs_get",
@@ -9813,6 +10698,26 @@
           }
         },
         "summary": "Modify Order"
+      }
+    },
+    "/portfolio/export.csv": {
+      "get": {
+        "description": "CSV export over the canonical position rows (Node /api/portfolio/export.csv).\n\nSame header/columns as the Node desk export; values come from the core\nprojection rows, never a second book. Exempt from the response-model\nguard: a CSV download is not a JSON wire shape.",
+        "operationId": "export_portfolio_csv_portfolio_export_csv_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {},
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Portfolio positions as CSV"
+          }
+        },
+        "summary": "Export Portfolio Csv"
       }
     },
     "/positions": {
