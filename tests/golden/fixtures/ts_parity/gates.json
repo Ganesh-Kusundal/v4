@@ -1,0 +1,502 @@
+{
+  "generated_by": "vibe-trading/backend/__tests__/captureParityFixtures.test.ts",
+  "note": "End-of-wave-1 capture (C11) of evaluateCandidateFilters post-W1C (fail-closed gates).",
+  "functions": {
+    "evaluateCandidateFilters": [
+      {
+        "label": "all-pass",
+        "input": {
+          "id": "cand_all-pass",
+          "symbol": "FIXTURETEST",
+          "name": "Fixture Test",
+          "sector": "Testing",
+          "source": "Sector Peer",
+          "currentPrice": 500,
+          "gapPct": 0.5,
+          "dayChangePct": 1.2,
+          "niftyChangePct": 0.4,
+          "near52WeekExtreme": false,
+          "chasingConfirmed": true,
+          "status": "RAW",
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 5000000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": true
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": false,
+              "isT2T": false,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": true
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "positionPlan": {
+            "totalCapital": 100000,
+            "maxRiskPct": 1,
+            "maxRiskAmount": 1000,
+            "plannedEntry": 500,
+            "plannedStopLoss": 490,
+            "plannedTarget": 520,
+            "side": "LONG",
+            "productMode": "MIS",
+            "tickSize": 0.05,
+            "riskPerShare": 10,
+            "calculatedQuantity": 91,
+            "capitalDeployed": 45500,
+            "capitalAllocationPct": 9.1,
+            "marginRequired": 9100,
+            "marginMultiple": 5,
+            "estimatedCharges": 51.48,
+            "breakevenMovePct": 0.113,
+            "feesAtStop": 49.64,
+            "feesAtTarget": 51.48,
+            "breakevenPrice": 500.57,
+            "netRewardRatio": 1.94,
+            "keyLevelsNote": ""
+          }
+        },
+        "output": {
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 5000000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": true
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": false,
+              "isT2T": false,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": true
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "summary": {
+            "passedCount": 5,
+            "autoRejected": false,
+            "autoRejectReasons": [],
+            "warnings": [],
+            "allPassed": true
+          }
+        }
+      },
+      {
+        "label": "circuit-unknown",
+        "input": {
+          "id": "cand_circuit-unknown",
+          "symbol": "FIXTURETEST",
+          "name": "Fixture Test",
+          "sector": "Testing",
+          "source": "Sector Peer",
+          "currentPrice": 500,
+          "gapPct": 0.5,
+          "dayChangePct": 1.2,
+          "niftyChangePct": 0.4,
+          "near52WeekExtreme": false,
+          "chasingConfirmed": true,
+          "status": "RAW",
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 5000000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": true
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": null,
+              "isT2T": false,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": true
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "positionPlan": {
+            "totalCapital": 100000,
+            "maxRiskPct": 1,
+            "maxRiskAmount": 1000,
+            "plannedEntry": 500,
+            "plannedStopLoss": 490,
+            "plannedTarget": 520,
+            "side": "LONG",
+            "productMode": "MIS",
+            "tickSize": 0.05,
+            "riskPerShare": 10,
+            "calculatedQuantity": 91,
+            "capitalDeployed": 45500,
+            "capitalAllocationPct": 9.1,
+            "marginRequired": 9100,
+            "marginMultiple": 5,
+            "estimatedCharges": 51.48,
+            "breakevenMovePct": 0.113,
+            "feesAtStop": 49.64,
+            "feesAtTarget": 51.48,
+            "breakevenPrice": 500.57,
+            "netRewardRatio": 1.94,
+            "keyLevelsNote": ""
+          }
+        },
+        "output": {
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 5000000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": true
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": null,
+              "isT2T": false,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": false
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "summary": {
+            "passedCount": 4,
+            "autoRejected": true,
+            "autoRejectReasons": [
+              "Gate 3: Circuit status unverified (core directory did not say)"
+            ],
+            "warnings": [],
+            "allPassed": false
+          }
+        }
+      },
+      {
+        "label": "t2t",
+        "input": {
+          "id": "cand_t2t",
+          "symbol": "FIXTURETEST",
+          "name": "Fixture Test",
+          "sector": "Testing",
+          "source": "Sector Peer",
+          "currentPrice": 500,
+          "gapPct": 0.5,
+          "dayChangePct": 1.2,
+          "niftyChangePct": 0.4,
+          "near52WeekExtreme": false,
+          "chasingConfirmed": true,
+          "status": "RAW",
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 5000000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": true
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": false,
+              "isT2T": true,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": true
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "positionPlan": {
+            "totalCapital": 100000,
+            "maxRiskPct": 1,
+            "maxRiskAmount": 1000,
+            "plannedEntry": 500,
+            "plannedStopLoss": 490,
+            "plannedTarget": 520,
+            "side": "LONG",
+            "productMode": "MIS",
+            "tickSize": 0.05,
+            "riskPerShare": 10,
+            "calculatedQuantity": 91,
+            "capitalDeployed": 45500,
+            "capitalAllocationPct": 9.1,
+            "marginRequired": 9100,
+            "marginMultiple": 5,
+            "estimatedCharges": 51.48,
+            "breakevenMovePct": 0.113,
+            "feesAtStop": 49.64,
+            "feesAtTarget": 51.48,
+            "breakevenPrice": 500.57,
+            "netRewardRatio": 1.94,
+            "keyLevelsNote": ""
+          }
+        },
+        "output": {
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 5000000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": true
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": false,
+              "isT2T": true,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": false
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "summary": {
+            "passedCount": 4,
+            "autoRejected": true,
+            "autoRejectReasons": [
+              "Gate 3: T2T (Trade-to-Trade) delivery-only segment"
+            ],
+            "warnings": [],
+            "allPassed": false
+          }
+        }
+      },
+      {
+        "label": "illiquid",
+        "input": {
+          "id": "cand_illiquid",
+          "symbol": "FIXTURETEST",
+          "name": "Fixture Test",
+          "sector": "Testing",
+          "source": "Sector Peer",
+          "currentPrice": 500,
+          "gapPct": 0.5,
+          "dayChangePct": 1.2,
+          "niftyChangePct": 0.4,
+          "near52WeekExtreme": false,
+          "chasingConfirmed": true,
+          "status": "RAW",
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 1000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": true
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": false,
+              "isT2T": false,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": true
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "positionPlan": {
+            "totalCapital": 100000,
+            "maxRiskPct": 1,
+            "maxRiskAmount": 1000,
+            "plannedEntry": 500,
+            "plannedStopLoss": 490,
+            "plannedTarget": 520,
+            "side": "LONG",
+            "productMode": "MIS",
+            "tickSize": 0.05,
+            "riskPerShare": 10,
+            "calculatedQuantity": 91,
+            "capitalDeployed": 45500,
+            "capitalAllocationPct": 9.1,
+            "marginRequired": 9100,
+            "marginMultiple": 5,
+            "estimatedCharges": 51.48,
+            "breakevenMovePct": 0.113,
+            "feesAtStop": 49.64,
+            "feesAtTarget": 51.48,
+            "breakevenPrice": 500.57,
+            "netRewardRatio": 1.94,
+            "keyLevelsNote": ""
+          }
+        },
+        "output": {
+          "filters": {
+            "liquidity": {
+              "avgDailyVolume": 1000,
+              "bidPrice": 499.95,
+              "askPrice": 500.05,
+              "spread": 0.1,
+              "passed": false
+            },
+            "volatility": {
+              "atr14": 7.5,
+              "atrTimeframe": "Daily",
+              "atrPctOfPrice": 1.5,
+              "beta": 1.1,
+              "passed": true
+            },
+            "restrictions": {
+              "isCircuitProne": false,
+              "isT2T": false,
+              "isLowFreeFloat": false,
+              "corporateActionVerified": true,
+              "passed": true
+            },
+            "catalyst": {
+              "type": "Sector News",
+              "description": "x",
+              "isFreshNews": true,
+              "passed": true
+            },
+            "technicalSetup": {
+              "vwapStatus": "Above VWAP (Support Holding)",
+              "orbTimeframe": "15m",
+              "orbBreakoutWithVolume": true,
+              "relativeStrengthVsNifty": "Strong Outperformer",
+              "passed": true
+            }
+          },
+          "summary": {
+            "passedCount": 4,
+            "autoRejected": true,
+            "autoRejectReasons": [
+              "Gate 1: Low avg daily volume (< 1,00,000 shares)"
+            ],
+            "warnings": [],
+            "allPassed": false
+          }
+        }
+      }
+    ]
+  }
+}

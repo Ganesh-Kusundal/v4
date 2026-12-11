@@ -1,6 +1,6 @@
 {
   "generated_by": "vibe-trading/backend/__tests__/captureParityFixtures.test.ts",
-  "note": "W0 T3 capture of current TS outputs over fixed inputs. Sizing/gates/fees fixtures are superseded to the end of wave 1 (corrections C11/R9) and are intentionally absent.",
+  "note": "W0 T3 capture of current TS outputs over fixed inputs. Sizing/gates/fees fixtures were captured separately at end of wave 1 (corrections C11/R9).",
   "functions": {
     "sessionVwap": [
       {

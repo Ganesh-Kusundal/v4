@@ -1,0 +1,125 @@
+{
+  "generated_by": "vibe-trading/backend/__tests__/captureParityFixtures.test.ts",
+  "note": "End-of-wave-1 capture (C11) of calculatePositionPlan post-W1C (single fee model).",
+  "functions": {
+    "calculatePositionPlan": [
+      {
+        "label": "long-mis",
+        "input": {
+          "totalCapital": 100000,
+          "maxRiskPct": 1,
+          "plannedEntry": 500,
+          "plannedStopLoss": 490,
+          "options": {
+            "plannedTarget": 520,
+            "tickSize": 0.05,
+            "side": "LONG",
+            "productMode": "MIS"
+          }
+        },
+        "output": {
+          "totalCapital": 100000,
+          "maxRiskPct": 1,
+          "maxRiskAmount": 1000,
+          "plannedEntry": 500,
+          "plannedStopLoss": 490,
+          "plannedTarget": 520,
+          "side": "LONG",
+          "productMode": "MIS",
+          "tickSize": 0.05,
+          "riskPerShare": 10,
+          "calculatedQuantity": 91,
+          "capitalDeployed": 45500,
+          "capitalAllocationPct": 9.1,
+          "marginRequired": 9100,
+          "marginMultiple": 5,
+          "estimatedCharges": 51.48,
+          "breakevenMovePct": 0.113,
+          "feesAtStop": 49.64,
+          "feesAtTarget": 51.48,
+          "breakevenPrice": 500.57,
+          "netRewardRatio": 1.94,
+          "keyLevelsNote": ""
+        }
+      },
+      {
+        "label": "short-mis",
+        "input": {
+          "totalCapital": 100000,
+          "maxRiskPct": 1,
+          "plannedEntry": 500,
+          "plannedStopLoss": 510,
+          "options": {
+            "plannedTarget": 480,
+            "tickSize": 0.05,
+            "side": "SHORT",
+            "productMode": "MIS"
+          }
+        },
+        "output": {
+          "totalCapital": 100000,
+          "maxRiskPct": 1,
+          "maxRiskAmount": 1000,
+          "plannedEntry": 500,
+          "plannedStopLoss": 510,
+          "plannedTarget": 480,
+          "side": "SHORT",
+          "productMode": "MIS",
+          "tickSize": 0.05,
+          "riskPerShare": 10,
+          "calculatedQuantity": 91,
+          "capitalDeployed": 45500,
+          "capitalAllocationPct": 9.1,
+          "marginRequired": 9100,
+          "marginMultiple": 5,
+          "estimatedCharges": 49.48,
+          "breakevenMovePct": 0.109,
+          "feesAtStop": 50.63,
+          "feesAtTarget": 49.48,
+          "breakevenPrice": 499.46,
+          "netRewardRatio": 1.95,
+          "keyLevelsNote": ""
+        }
+      },
+      {
+        "label": "long-cnc",
+        "input": {
+          "totalCapital": 200000,
+          "maxRiskPct": 0.5,
+          "plannedEntry": 2500,
+          "plannedStopLoss": 2450,
+          "options": {
+            "plannedTarget": 2600,
+            "tickSize": 0.05,
+            "side": "LONG",
+            "productMode": "CNC"
+          }
+        },
+        "output": {
+          "totalCapital": 200000,
+          "maxRiskPct": 0.5,
+          "maxRiskAmount": 1000,
+          "plannedEntry": 2500,
+          "plannedStopLoss": 2450,
+          "plannedTarget": 2600,
+          "side": "LONG",
+          "productMode": "CNC",
+          "tickSize": 0.05,
+          "riskPerShare": 50,
+          "calculatedQuantity": 17,
+          "capitalDeployed": 42500,
+          "capitalAllocationPct": 21.3,
+          "marginRequired": 42500,
+          "marginMultiple": 1,
+          "estimatedCharges": 123.75,
+          "breakevenMovePct": 0.291,
+          "feesAtStop": 120.11,
+          "feesAtTarget": 123.75,
+          "breakevenPrice": 2507.28,
+          "netRewardRatio": 1.85,
+          "keyLevelsNote": ""
+        }
+      }
+    ]
+  }
+}

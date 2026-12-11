@@ -1,0 +1,141 @@
+{
+  "generated_by": "vibe-trading/backend/__tests__/captureParityFixtures.test.ts",
+  "note": "End-of-wave-1 capture (C11). known_disagreements compares the two fee surfaces per case (existing behavior disagreements, recorded not resolved).",
+  "functions": {
+    "priceRoundTrip": [
+      {
+        "label": "long-mis-500",
+        "input": {
+          "side": "LONG",
+          "entry": 500,
+          "exit": 520,
+          "quantity": 100,
+          "product": "MIS"
+        },
+        "output": {
+          "brokerage": 30.6,
+          "exchange": 3.52,
+          "sebi": 0.2,
+          "stampDuty": 3.06,
+          "stt": 13,
+          "gst": 6.18,
+          "total": 56.56
+        }
+      },
+      {
+        "label": "short-mis-500",
+        "input": {
+          "side": "SHORT",
+          "entry": 500,
+          "exit": 480,
+          "quantity": 100,
+          "product": "MIS"
+        },
+        "output": {
+          "brokerage": 29.4,
+          "exchange": 3.39,
+          "sebi": 0.2,
+          "stampDuty": 2.94,
+          "stt": 12.5,
+          "gst": 5.94,
+          "total": 54.37
+        }
+      },
+      {
+        "label": "long-cnc-2500",
+        "input": {
+          "side": "LONG",
+          "entry": 2500,
+          "exit": 2600,
+          "quantity": 40,
+          "product": "CNC"
+        },
+        "output": {
+          "brokerage": 40,
+          "exchange": 7.04,
+          "sebi": 0.41,
+          "stampDuty": 6.12,
+          "stt": 204,
+          "gst": 8.54,
+          "total": 266.11
+        }
+      }
+    ],
+    "calculateNseIntradayCharges": [
+      {
+        "label": "long-mis-500",
+        "input": {
+          "side": "LONG",
+          "entry": 500,
+          "exit": 520,
+          "quantity": 100,
+          "product": "MIS"
+        },
+        "output": {
+          "buyTurnover": 50000,
+          "sellTurnover": 52000,
+          "brokerage": 30.6,
+          "stt": 13,
+          "exchangeTxn": 3.52,
+          "sebi": 0.2,
+          "stampDuty": 3.06,
+          "gst": 6.18,
+          "totalCharges": 56.56,
+          "breakevenMovePct": 0.113
+        }
+      },
+      {
+        "label": "short-mis-500",
+        "input": {
+          "side": "SHORT",
+          "entry": 500,
+          "exit": 480,
+          "quantity": 100,
+          "product": "MIS"
+        },
+        "output": {
+          "buyTurnover": 50000,
+          "sellTurnover": 48000,
+          "brokerage": 29.4,
+          "stt": 12,
+          "exchangeTxn": 3.39,
+          "sebi": 0.2,
+          "stampDuty": 2.94,
+          "gst": 5.94,
+          "totalCharges": 53.87,
+          "breakevenMovePct": 0.108
+        }
+      },
+      {
+        "label": "long-cnc-2500",
+        "input": {
+          "side": "LONG",
+          "entry": 2500,
+          "exit": 2600,
+          "quantity": 40,
+          "product": "CNC"
+        },
+        "output": {
+          "buyTurnover": 100000,
+          "sellTurnover": 104000,
+          "brokerage": 40,
+          "stt": 204,
+          "exchangeTxn": 7.04,
+          "sebi": 0.41,
+          "stampDuty": 6.12,
+          "gst": 8.54,
+          "totalCharges": 266.11,
+          "breakevenMovePct": 0.266
+        }
+      }
+    ]
+  },
+  "known_disagreements": [
+    {
+      "label": "short-mis-500",
+      "priceRoundTrip_total": 54.37,
+      "calculateNseIntradayCharges_total": 53.87,
+      "note": "Totals differ between the two fee surfaces for this case (post-W1C capture)."
+    }
+  ]
+}
