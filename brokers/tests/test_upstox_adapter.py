@@ -969,13 +969,14 @@ class TestDepthStreamWiring:
         assert result == "sub-30"
         ws.subscribe_depth_30.assert_called_once()
 
-    def test_subscribe_depth_30_without_backend(self) -> None:
+    def test_subscribe_depth_30_without_backend_raises(self) -> None:
         from tradex_domain.instruments import Equity
 
         from tradex_brokers.upstox.adapter import UpstoxBroker
 
         broker = UpstoxBroker()
-        assert broker.subscribe_depth_30([Equity.of("NSE", "RELIANCE")], lambda d: None) is None
+        with pytest.raises(BrokerUnavailableError):
+            broker.subscribe_depth_30([Equity.of("NSE", "RELIANCE")], lambda d: None)
 
 
 def test_upstox_broker_exposes_rate_limiter():

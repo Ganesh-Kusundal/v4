@@ -1,41 +1,18 @@
-"""Ported from v3 ``wsd/test_infra.py`` — reconnect config + transport helpers.
+"""Ported from v3 ``wsd/test_infra.py`` — reconnect manager + transport helpers.
 
 The v4 circuit-breaker and retry configuration types were removed with the
-resilience stack (fetch-based path carries no resilience); the reconnect and
+resilience stack (fetch-based path carries no resilience), as was
+``ReconnectConfig``, which only mirrored ``WS_RETRY_CONFIG``; the reconnect and
 transport surface that remains is covered here.
 """
 
 from __future__ import annotations
 
-import pytest
-
 from tradex_brokers.common.transport import HttpTransport
 from tradex_brokers.common.ws_reconnect import (
-    ReconnectConfig,
     WSReconnectManager,
     WsReconnectManager,
 )
-
-# ---------------------------------------------------------------------------
-# ReconnectConfig — ported from v3
-# ---------------------------------------------------------------------------
-
-
-def test_reconnect_config_defaults() -> None:
-    cfg = ReconnectConfig()
-    assert cfg.max_retries == 10
-    # AC-12/3b: 5s base escalating to a 300s ceiling, retried indefinitely.
-    assert cfg.base_delay == 5.0
-    assert cfg.max_delay == 300.0
-    assert cfg.exponential_base == 2.0
-    assert cfg.jitter is True
-
-
-def test_reconnect_config_frozen() -> None:
-    cfg = ReconnectConfig(max_retries=5)
-    with pytest.raises(AttributeError):
-        cfg.max_retries = 99  # type: ignore[misc]
-
 
 # ---------------------------------------------------------------------------
 # WsReconnectManager alias — ported from v3

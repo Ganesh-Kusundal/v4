@@ -1044,13 +1044,16 @@ class TestDepthStreamWiring:
         broker.subscribe_depth([Equity.of("NSE", "RELIANCE")], lambda d: None)
         transport.depth_stream_backend.assert_called_once()
 
-    def test_subscribe_depth_unbound_returns_none(self) -> None:
+    def test_subscribe_depth_unbound_raises(self) -> None:
+        import pytest
+        from tradex_domain.errors import BrokerUnavailableError
         from tradex_domain.instruments import Equity
 
         from tradex_brokers.dhan.adapter import DhanBroker
 
         broker = DhanBroker()
-        assert broker.subscribe_depth([Equity.of("NSE", "RELIANCE")], lambda d: None) is None
+        with pytest.raises(BrokerUnavailableError):
+            broker.subscribe_depth([Equity.of("NSE", "RELIANCE")], lambda d: None)
 
     def test_close_closes_depth_backend(self) -> None:
         from tradex_domain.instruments import Equity

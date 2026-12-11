@@ -724,14 +724,16 @@ class PaperBroker(BaseBroker):
         """Subscribe to quote stream (no-op for paper broker)."""
         return None
 
-    def subscribe_depth(self, instrument: object, handler: object) -> object:
+    def subscribe_depth(self, instruments: object, handler: object) -> object:
         """Subscribe to depth stream (no-op for paper broker)."""
         return None
 
     def unsubscribe(self, subscription: object) -> None:
         """Unsubscribe from a stream (no-op for paper broker)."""
 
-    def unsubscribe_instruments(self, instruments: object) -> None:
+    def unsubscribe_instruments(
+        self, instruments: object, subscription: object | None = None
+    ) -> None:
         """Drop instruments from the live wire set (no-op for paper broker)."""
 
     # ------------------------------------------------------------------

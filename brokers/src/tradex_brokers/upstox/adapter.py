@@ -33,7 +33,6 @@ from tradex_domain.value_objects import InstrumentId, Price
 from tradex_domain.wire import InstrumentRegistry
 
 from tradex_brokers.common.base import BaseBroker
-from tradex_brokers.upstox.capabilities import upstox_capabilities
 from tradex_brokers.common.endpoints import (
     UPSTOX_HFT_BASE_URL,
     UPSTOX_REST_BASE_URL,
@@ -43,6 +42,7 @@ from tradex_brokers.common.instruments import canonical_size_str
 from tradex_brokers.common.mixins import SharedAdminMixin, SharedPortfolioMixin
 from tradex_brokers.common.provider_common import option_chain_from_master, provider_key
 from tradex_brokers.common.token_lifecycle import TokenLifecyclePort
+from tradex_brokers.upstox.capabilities import upstox_capabilities
 from tradex_brokers.upstox.client import UpstoxApiClient
 
 log = logging.getLogger(__name__)
@@ -261,12 +261,17 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
                 meta["isin"] = isin
 
     def subscribe_quotes(self, instruments: object, handler: object) -> object:
-        """Subscribe to quote stream via WebSocket backend."""
-        if self._ws_backend is not None:
-            return self._ws_backend.subscribe_quotes(instruments, handler)
-        return None
+        """Subscribe to quote stream via WebSocket backend.
 
-    def subscribe_depth(self, instrument: object, handler: object) -> object:
+        A missing backend raises, like ``market_stream_backend()``: returning
+        ``None`` made the caller believe it had subscribed (the feed and the
+        gateway both read ``None`` as "no subscription" and retried forever).
+        """
+        if self._ws_backend is None:
+            raise BrokerUnavailableError("upstox stream backend not bound")
+        return self._ws_backend.subscribe_quotes(instruments, handler)
+
+    def subscribe_depth(self, instruments: object, handler: object) -> object:
         """Subscribe to 5-level depth via the market-data stream backend."""
         if self._ws_backend is not None:
             # Upstox serves depth on the market-data stream itself, so the same
@@ -278,10 +283,10 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             # depth port, or splitting the market/depth seam) is tracked in
             # docs/specs/remediation-and-hardening.md.
             depth = cast(DepthStreamPort, self._ws_backend)
-            return depth.subscribe_depth(instrument, handler)
-        return None
+            return depth.subscribe_depth(instruments, handler)
+        raise BrokerUnavailableError("upstox stream backend not bound")
 
-    def subscribe_depth_30(self, instrument: object, handler: object) -> object:
+    def subscribe_depth_30(self, instruments: object, handler: object) -> object:
         """Subscribe to 30-level depth via the market-data stream backend."""
         if self._ws_backend is not None:
             # 30-level depth is a provider-specific capability: Upstox's market
@@ -291,21 +296,28 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             # the method. A provider-specific depth port is the clean fix and is
             # tracked in docs/specs/remediation-and-hardening.md.
             depth = cast(Any, self._ws_backend)
-            return depth.subscribe_depth_30(instrument, handler)
-        return None
+            return depth.subscribe_depth_30(instruments, handler)
+        # Raise, never ``None``: the gateway reads ``None`` as "no subscription"
+        # and retries forever, as it did for the quote and 5-level paths.
+        raise BrokerUnavailableError("upstox stream backend not bound")
 
     def unsubscribe(self, subscription: object) -> None:
         """Unsubscribe from a stream."""
         if self._ws_backend is not None:
             self._ws_backend.unsubscribe(subscription)
 
-    def unsubscribe_instruments(self, instruments: object) -> None:
+    def unsubscribe_instruments(
+        self, instruments: object, subscription: object | None = None
+    ) -> None:
         """Drop *instruments* from the live wire set of any stream backend."""
         if self._ws_backend is None:
             return
         drop = getattr(self._ws_backend, "unsubscribe_instruments", None)
         if callable(drop):
-            drop(instruments)
+            if subscription is None:
+                drop(instruments)
+            else:
+                drop(instruments, subscription=subscription)
 
     @property
     def registry(self) -> InstrumentRegistry:

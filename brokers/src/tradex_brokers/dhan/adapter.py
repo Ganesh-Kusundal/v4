@@ -31,7 +31,6 @@ from tradex_domain.value_objects import InstrumentId, Price
 from tradex_domain.wire import InstrumentRegistry
 
 from tradex_brokers.common.base import BaseBroker
-from tradex_brokers.dhan.capabilities import dhan_capabilities
 from tradex_brokers.common.endpoints import DHAN_REST_BASE_URL
 from tradex_brokers.common.instruments import canonical_size_str
 from tradex_brokers.common.mixins import SharedAdminMixin, SharedPortfolioMixin
@@ -40,6 +39,7 @@ from tradex_brokers.common.provider_common import (
     option_chain_from_master,
 )
 from tradex_brokers.common.token_lifecycle import TokenLifecyclePort
+from tradex_brokers.dhan.capabilities import dhan_capabilities
 from tradex_brokers.dhan.client import DhanApiClient
 
 log = logging.getLogger(__name__)
@@ -279,15 +279,20 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             fresh.add_alias(security_id, iid)
 
     def subscribe_quotes(self, instruments: object, handler: object) -> object:
-        """Subscribe to quote stream via WebSocket backend."""
-        if self._ws_backend is not None:
-            return self._ws_backend.subscribe_quotes(instruments, handler)
-        return None
+        """Subscribe to quote stream via WebSocket backend.
+
+        A missing backend raises, like ``market_stream_backend()``: returning
+        ``None`` made the caller believe it had subscribed (the feed and the
+        gateway both read ``None`` as "no subscription" and retried forever).
+        """
+        if self._ws_backend is None:
+            raise BrokerUnavailableError("dhan stream backend not bound")
+        return self._ws_backend.subscribe_quotes(instruments, handler)
 
     def _create_depth_backend(self) -> Any:
         return self.depth_stream_backend()
 
-    def subscribe_depth(self, instrument: object, handler: object) -> object:
+    def subscribe_depth(self, instruments: object, handler: object) -> object:
         """Subscribe to depth stream via the dedicated depth-20 WebSocket backend.
 
         The market-data backend (``_ws_backend``) has no depth endpoint; the
@@ -296,11 +301,11 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
         """
         if self._depth_backend is None:
             if self._transport is None:
-                return None
+                raise BrokerUnavailableError("dhan depth backend not bound")
             with self._stream_lock:
                 if self._depth_backend is None:  # double-checked lazy init
                     self._depth_backend = self._create_depth_backend()
-        return self._depth_backend.subscribe_depth(instrument, handler)
+        return self._depth_backend.subscribe_depth(instruments, handler)
 
     def unsubscribe(self, subscription: object) -> None:
         """Unsubscribe from a stream."""
@@ -309,14 +314,23 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
         if self._depth_backend is not None:
             self._depth_backend.unsubscribe(subscription)
 
-    def unsubscribe_instruments(self, instruments: object) -> None:
-        """Drop *instruments* from the live wire set of any stream backend."""
+    def unsubscribe_instruments(
+        self, instruments: object, subscription: object | None = None
+    ) -> None:
+        """Drop *instruments* from the live wire set of any stream backend.
+
+        A named *subscription* is known to one backend only; the other treats
+        it as a stranger and releases nothing.
+        """
         for backend in (self._ws_backend, self._depth_backend):
             if backend is None:
                 continue
             drop = getattr(backend, "unsubscribe_instruments", None)
             if callable(drop):
-                drop(instruments)
+                if subscription is None:
+                    drop(instruments)
+                else:
+                    drop(instruments, subscription=subscription)
 
     @property
     def registry(self) -> InstrumentRegistry:

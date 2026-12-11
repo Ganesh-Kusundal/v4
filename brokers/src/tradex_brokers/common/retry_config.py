@@ -1,7 +1,9 @@
-"""Retry and backoff configuration for WebSocket and HTTP operations.
+"""HTTP retry and backoff configuration.
 
 Centralizes retry/backoff parameters to avoid scattered values across
-WebSocket reconnection and HTTP retry logic.
+HTTP retry logic. (The WebSocket `WSRetryConfig`/`WS_RETRY_CONFIG` singleton
+was dead — no callers — and was deleted in L0; reconnect backoff lives in
+`ws_reconnect.py`.)
 """
 
 from __future__ import annotations
@@ -9,26 +11,6 @@ from __future__ import annotations
 import random
 import urllib.error
 from dataclasses import dataclass
-
-
-@dataclass
-class WSRetryConfig:
-    """WebSocket reconnection retry configuration."""
-
-    max_retries: int = 10
-    base_delay: float = 5.0
-    max_delay: float = 300.0
-    exponential_base: float = 2.0
-    jitter: bool = True
-
-    def delay_for_attempt(self, attempt: int) -> float:
-        delay = min(
-            self.base_delay * (self.exponential_base**attempt),
-            self.max_delay,
-        )
-        if self.jitter:
-            delay = delay * (0.5 + random.random())  # noqa: S311
-        return delay
 
 
 @dataclass
@@ -60,6 +42,5 @@ class HTTPRetryConfig:
 # Backward-compatible aliases for the consolidated single-class names.
 RetryConfig = HTTPRetryConfig
 
-# Singleton instances for easy import
-WS_RETRY_CONFIG = WSRetryConfig()
+# Singleton instance for easy import
 HTTP_RETRY_CONFIG = HTTPRetryConfig()

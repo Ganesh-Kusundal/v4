@@ -353,7 +353,11 @@ class BaseBroker:
         """The adapter's OMS projection cache, or ``None`` when it keeps none."""
         return None
 
-    def unsubscribe_instruments(self, instruments: Sequence[Instrument]) -> None:
+    def unsubscribe_instruments(
+        self,
+        instruments: Sequence[Instrument],
+        subscription: object | None = None,
+    ) -> None:
         """Drop *instruments* from the live wire set (no-op by default).
 
         Adapters whose stream backends carry a server-side wire set override

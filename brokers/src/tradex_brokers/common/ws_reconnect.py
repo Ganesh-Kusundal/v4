@@ -11,10 +11,9 @@ import random
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 
-from tradex_brokers.common.retry_config import WS_RETRY_CONFIG
+from tradex_domain.errors import BrokerUnavailableError
 
 log = logging.getLogger(__name__)
 
@@ -22,23 +21,6 @@ log = logging.getLogger(__name__)
 # bound and ``2.0 ** over`` would eventually overflow a float long after the
 # delay has already been clamped to ``max_delay`` (2**1024 > float range).
 _MAX_ESCALATION_STEPS = 64
-
-
-@dataclass(frozen=True)
-class ReconnectConfig:
-    """Configuration for WebSocket reconnection behaviour.
-
-    Mirrors the v3 ``ReconnectConfig`` so that callers can construct a
-    ``WsReconnectManager`` from a frozen config object.
-    
-    Deprecated: Use WS_RETRY_CONFIG from retry_config.py instead.
-    """
-
-    max_retries: int = WS_RETRY_CONFIG.max_retries
-    base_delay: float = WS_RETRY_CONFIG.base_delay
-    max_delay: float = WS_RETRY_CONFIG.max_delay
-    exponential_base: float = WS_RETRY_CONFIG.exponential_base
-    jitter: bool = True
 
 
 class WSReconnectManager:
@@ -185,7 +167,8 @@ class AutoReconnectMixin:
     _reconnect: WSReconnectManager
     _reconnect_thread: threading.Thread | None
     _reconnect_grace: float
-    _last_success_at: float
+    _last_success_at: float  # monotonic time the current/last socket opened
+    _dropped_at: float = 0.0  # monotonic time that socket was seen dead
     _on_reconnect: Callable[[], None] | None
 
     def set_reconnect_hook(self, cb: Callable[[], None] | None) -> None:
@@ -210,37 +193,79 @@ class AutoReconnectMixin:
         """Replay live subscriptions on the new socket; implemented by backends."""
         raise NotImplementedError
 
+    #: Prefix of the ``<prefix>_ws_recv_failed`` / ``<prefix>_frame_dispatch_failed``
+    #: log events; set by each concrete backend.
+    _log_prefix: str = "stream"
+
+    def _dispatch_frame(self, raw: Any) -> None:
+        """Handle one received frame; backends override to filter/convert."""
+        self.feed_raw(raw)  # type: ignore[attr-defined]
+
     def _receive_loop(self) -> None:
-        """Socket receive loop; implemented by the concrete backend."""
-        raise NotImplementedError
+        ws = self._ws
+        while ws is not None and ws is self._ws:
+            try:
+                raw = ws.recv()
+            except Exception:  # noqa: BLE001
+                with self._state_lock:
+                    closing = self._closing
+                    current = self._ws is ws
+                    if current:
+                        self._ws = None
+                if not closing and current:
+                    self._close_dead_socket(ws)
+                    log.warning(f"{self._log_prefix}_ws_recv_failed", exc_info=True)
+                    self._schedule_reconnect()
+                return
+            try:
+                self._dispatch_frame(raw)
+            except Exception:  # noqa: BLE001
+                log.warning(f"{self._log_prefix}_frame_dispatch_failed", exc_info=True)
 
-    # Market-data and depth streams share this; the order/portfolio streams keep
-    # their own because their _resubscribe is an auth handshake, not a replay.
+    def close(self) -> None:
+        with self._state_lock:
+            self._closing = True
+            ws = self._ws
+            self._ws = None
+        if ws is not None and hasattr(ws, "close"):
+            ws.close()
 
-    def _ensure_ws(self) -> None:
+    def _ensure_ws(self) -> bool:
+        """Open the socket if there is none; report whether this call opened it.
+
+        The return value matters to callers that subscribe and then send their
+        own delta: a fresh open already replays the live subscription set (new
+        instruments included), so sending the delta as well would subscribe
+        everything twice. ``False`` means "send your delta too" — no socket was
+        opened, or the replay failed and the delta is the only thing that will
+        reach the venue.
+        """
         with self._connect_lock:
             with self._state_lock:
                 if self._closing or self._ws is not None or self._ws_factory is None:
-                    return
+                    return False
                 if self._reconnect_thread is not None:  # reconnect pending
-                    return
+                    return False
             ws = self._open_socket()
             with self._state_lock:
                 if self._closing:
                     if hasattr(ws, "close"):
                         ws.close()
-                    return
+                    return False
                 self._ws = ws
             self._last_success_at = time.monotonic()
             self._reconnect.reset()
             # Replay the full live subscription set (a fresh open must heal the
             # pre-outage set after backoff exhaustion) before the loop starts.
+            replayed = True
             try:
                 self._resubscribe(ws)
             except Exception:  # noqa: BLE001 — best-effort replay
+                replayed = False
                 log.warning("stream reopen resubscribe failed", exc_info=True)
             if hasattr(ws, "recv"):
                 threading.Thread(target=self._receive_loop, daemon=True).start()
+            return replayed
 
     def _init_reconnect(
         self,
@@ -296,6 +321,10 @@ class AutoReconnectMixin:
                 return
             if self._reconnect_thread is not None:
                 return
+            # Stamp the death once per socket: open-failure retries re-enter
+            # here with no new socket, and must not extend its lifetime.
+            if self._dropped_at <= self._last_success_at:
+                self._dropped_at = time.monotonic()
             delay = self._reconnect.next_delay()
             self._reconnect_thread = threading.Thread(
                 target=self._reconnect_worker, args=(delay,), daemon=True
@@ -324,9 +353,9 @@ class AutoReconnectMixin:
                     self._reconnect_thread = None
                     return
                 self._ws = ws
-            # Only reset the backoff when the previous socket survived the
-            # stability grace period — a flapping connection keeps backing off.
-            if time.monotonic() - self._last_success_at >= self._reconnect_grace:
+            # Only reset the backoff when the previous socket lived (open to
+            # death) past the grace period — a flapping connection keeps backing off.
+            if self._dropped_at - self._last_success_at >= self._reconnect_grace:
                 self._reconnect.reset()
             self._last_success_at = time.monotonic()
             # Release the reconnect slot BEFORE the new receive loop starts, so
@@ -349,9 +378,39 @@ class AutoReconnectMixin:
                 threading.Thread(target=self._receive_loop, daemon=True).start()
 
 
+def authorize_ws_url(
+    *,
+    fetch: Callable[..., tuple[int, Any]],
+    url: str,
+    token_provider: Callable[..., str],
+    label: str,
+) -> str:
+    """Upstox stream authorize call with one rejected-token retry on 401/403."""
+    token = token_provider()
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    status, body = fetch("GET", url, headers=headers)
+    if status in (401, 403):
+        # Rejected-token-aware providers mint a fresh token; plain factories
+        # raise TypeError and get no retry.
+        try:
+            token = token_provider(rejected_token=token)
+        except TypeError:
+            pass
+        else:
+            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+            status, body = fetch("GET", url, headers=headers)
+    data = body.get("data") if isinstance(body, dict) else None
+    redirect: object = None
+    if isinstance(data, dict):
+        redirect = data.get("authorized_redirect_uri") or data.get("authorizedRedirectUri")
+    if status != 200 or not isinstance(redirect, str) or not redirect:
+        raise BrokerUnavailableError(f"{label} authorization failed (HTTP {status})")
+    return redirect
+
+
 __all__ = [
     "AutoReconnectMixin",
-    "ReconnectConfig",
+    "authorize_ws_url",
     "WSReconnectManager",
     "WsReconnectManager",
 ]

@@ -13,9 +13,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Any, cast
+from typing import Any
 
 from tradex_domain import build_depth
 from tradex_domain.errors import (
@@ -33,6 +32,7 @@ from tradex_brokers.common.ws_shared import (
     default_ws_factory,
     row_to_quote,
 )
+from tradex_brokers.common.ws_subscriptions import SubscriptionLedger
 from tradex_brokers.dhan.client import dhan_segment
 from tradex_brokers.dhan.tick_parser import SEGMENT_EXCHANGE, parse_tick_frames
 
@@ -55,6 +55,52 @@ DHAN_SUBSCRIBE_FULL = 21
 _DHAN_MAX_SUBSCRIBE_BATCH = 100
 #: Official Dhan depth-20 websocket (RequestCode 23 binary feed).
 DHAN_DEPTH_20_WS_URL = "wss://depth-api-feed.dhan.co/twentydepth"
+
+#: Subscription modes. Dhan serves quotes and depth on separate sockets, so
+#: each backend has exactly one mode; naming it keeps the shared ledger the
+#: only place that knows how a subscription is tracked.
+_MARKET_MODE = "quotes"
+_DEPTH_MODE = "depth"
+
+
+def _dhan_instrument_list(
+    instruments: Iterable[Instrument], registry: Any
+) -> list[dict[str, str]]:
+    """Shape instruments into Dhan's ``{ExchangeSegment, SecurityId}`` rows.
+
+    Shared by the market and depth sockets — the payload is identical, only the
+    RequestCode differs, and two copies of this key/segment handling is how the
+    two feeds drifted apart before.
+    """
+    rows: list[dict[str, str]] = []
+    for instrument in instruments:
+        key = registry.provider_key(instrument.instrument_id)
+        if key is None:
+            continue
+        key_str = str(key)
+        if ":" in key_str:
+            key_str = key_str.split(":", 1)[1]
+        rows.append(
+            {"ExchangeSegment": dhan_segment(instrument), "SecurityId": key_str}
+        )
+    return rows
+
+
+def _send_frames(
+    ws: Any, request_code: int, rows: Sequence[dict[str, str]]
+) -> None:
+    """Send *rows* in RequestCode frames of at most _DHAN_MAX_SUBSCRIBE_BATCH."""
+    for offset in range(0, len(rows), _DHAN_MAX_SUBSCRIBE_BATCH):
+        chunk = list(rows[offset : offset + _DHAN_MAX_SUBSCRIBE_BATCH])
+        ws.send(
+            json.dumps(
+                {
+                    "RequestCode": request_code,
+                    "InstrumentCount": len(chunk),
+                    "InstrumentList": chunk,
+                }
+            )
+        )
 
 
 class DhanOrderStreamBackend(AutoReconnectMixin):
@@ -102,20 +148,17 @@ class DhanOrderStreamBackend(AutoReconnectMixin):
             if self._closing:
                 raise SessionStateError("Dhan order-update stream is closed")
             self._order_handlers[subscription_id] = handler
-        self._ensure_ws()
+        try:
+            self._ensure_ws()
+        except Exception:
+            with self._state_lock:
+                self._order_handlers.pop(subscription_id, None)
+            raise
         return subscription_id
 
     def unsubscribe(self, subscription: str) -> None:
         with self._state_lock:
             self._order_handlers.pop(subscription, None)
-
-    def close(self) -> None:
-        with self._state_lock:
-            self._closing = True
-            ws = self._ws
-            self._ws = None
-        if ws is not None and hasattr(ws, "close"):
-            ws.close()
 
     def _open_socket(self) -> Any:
         """Open a new order-update socket with a fresh token (reconnect)."""
@@ -129,45 +172,7 @@ class DhanOrderStreamBackend(AutoReconnectMixin):
     def _resubscribe(self, ws: Any) -> None:
         """Order-update sockets push every update; there is nothing to replay."""
 
-    def _ensure_ws(self) -> None:
-        with self._connect_lock:
-            with self._state_lock:
-                if self._closing or self._ws is not None or self._ws_factory is None:
-                    return
-                if self._reconnect_thread is not None:  # reconnect pending
-                    return
-            ws = self._open_socket()
-            with self._state_lock:
-                if self._closing:
-                    if hasattr(ws, "close"):
-                        ws.close()
-                    return
-                self._ws = ws
-            self._last_success_at = time.monotonic()
-            self._reconnect.reset()
-            if hasattr(ws, "recv"):
-                threading.Thread(target=self._receive_loop, daemon=True).start()
-
-    def _receive_loop(self) -> None:
-        ws = self._ws
-        while ws is not None and ws is self._ws:
-            try:
-                raw = ws.recv()
-            except Exception:  # noqa: BLE001
-                with self._state_lock:
-                    closing = self._closing
-                    current = self._ws is ws
-                    if current:
-                        self._ws = None
-                if not closing and current:
-                    self._close_dead_socket(ws)
-                    log.warning("dhan_order_ws_recv_failed", exc_info=True)
-                    self._schedule_reconnect()
-                return
-            try:
-                self.feed_raw(raw)
-            except Exception:  # noqa: BLE001
-                log.warning("dhan_order_frame_dispatch_failed", exc_info=True)
+    _log_prefix = "dhan_order"
 
     def feed_raw(self, raw: bytes | str) -> None:
         """Decode one JSON order-update frame (single row or list) and dispatch."""
@@ -239,19 +244,25 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
         self._registry = registry
         self._ws_factory = ws_factory or default_ws_factory
         self._quote_handlers: dict[str, Callable[[Quote], None]] = {}
-        #: Canonical live wire set (replayed on reconnect) and per-subscription
-        #: bookkeeping so ``unsubscribe`` prunes instruments whose last handler
-        #: released them instead of letting ghosts accumulate forever. Keyed by
-        #: ``InstrumentId`` — ``Instrument`` is not hashable.
-        self._subscribed_instruments: list[Instrument] = []
-        self._sub_instruments: dict[str, set[InstrumentId]] = {}
-        self._instrument_refs: dict[InstrumentId, int] = {}
+        #: One owner for refcounts, per-subscription sets and the live wire set.
+        self._subscriptions = SubscriptionLedger(
+            provider_key=self._registry.provider_key
+        )
         self._instrument_cache: dict[str, Instrument] = {}
         self._ws: Any | None = None
         self._closing = False
         self._state_lock = threading.RLock()
         self._connect_lock = threading.Lock()
         self._init_reconnect(reconnect=reconnect)
+
+    @property
+    def _subscribed_instruments(self) -> list[Instrument]:
+        """The live wire set, replayed on reconnect."""
+        return self._subscriptions.wire()
+
+    @property
+    def _instrument_refs(self) -> dict[InstrumentId, int]:
+        return self._subscriptions.flat_refs()
 
     def subscribe_quotes(
         self, instruments: Sequence[Instrument], handler: Callable[[Quote], None]
@@ -260,37 +271,42 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
         with self._state_lock:
             if self._closing:
                 raise SessionStateError("Dhan market-data stream is closed")
+            fresh_handler = subscription_id not in self._quote_handlers
             self._quote_handlers[subscription_id] = handler
-            known = self._sub_instruments.setdefault(subscription_id, set())
-            new_instruments: list[Instrument] = []
-            for inst in instruments:
-                iid = inst.instrument_id
-                if iid in known:
-                    continue
-                known.add(iid)
-                self._instrument_refs[iid] = self._instrument_refs.get(iid, 0) + 1
-                if inst not in self._subscribed_instruments:
-                    self._subscribed_instruments.append(inst)
-                    new_instruments.append(inst)
+            added = [
+                inst
+                for inst in instruments
+                if not self._subscriptions.holds(subscription_id, inst)
+            ]
+            new_instruments = self._subscriptions.register(
+                subscription_id, instruments, mode=_MARKET_MODE
+            )
         try:
-            self._ensure_ws()
-            if new_instruments:
+            # A fresh open already replayed the live wire set, new instruments
+            # included — sending the delta on top of it subscribes everything
+            # twice.
+            opened = self._ensure_ws()
+            if new_instruments and not opened:
                 self._send_subscribe(new_instruments)
         except Exception:
-            # Registration must be atomic: a failed open/send otherwise
-            # leaks this handler in the registry forever (the caller never
-            # receives the subscription id, so it can never unsubscribe).
-            self.unsubscribe(subscription_id)
+            # Registration must be atomic, but the id is per *handler* and
+            # callers reuse one handler for incremental adds — so undo only
+            # what this call added, never the subscription it extends.
+            with self._state_lock:
+                self._subscriptions.release(added, subscription_id=subscription_id)
+                if fresh_handler:
+                    self._quote_handlers.pop(subscription_id, None)
             raise
         return subscription_id
 
     def unsubscribe(self, subscription: str) -> None:
         with self._state_lock:
             self._quote_handlers.pop(subscription, None)
-            instruments = self._sub_instruments.pop(subscription, set())
-            self._drop_instruments(instruments)
+            self._subscriptions.release_subscription(subscription)
 
-    def unsubscribe_instruments(self, instruments: Sequence[Instrument]) -> None:
+    def unsubscribe_instruments(
+        self, instruments: Sequence[Instrument], subscription: str | None = None
+    ) -> None:
         """Drop *instruments* from the live wire set (partial unsubscribe).
 
         Dhan's market feed has no per-instrument unsubscribe frame, so the
@@ -298,30 +314,7 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
         instruments and the set stops growing toward the broker's cap.
         """
         with self._state_lock:
-            self._drop_instruments(instruments)
-
-    def _drop_instruments(self, instruments: Iterable[Instrument | InstrumentId]) -> None:
-        """Decrement refs and prune instruments whose last holder released them."""
-        for inst in instruments:
-            # Instruments carry their id; bare ids pass through unchanged.
-            iid = cast(InstrumentId, getattr(inst, "instrument_id", inst))
-            refs = self._instrument_refs.get(iid, 0)
-            if refs <= 1:
-                self._instrument_refs.pop(iid, None)
-                if any(i.instrument_id == iid for i in self._subscribed_instruments):
-                    self._subscribed_instruments = [
-                        i for i in self._subscribed_instruments if i.instrument_id != iid
-                    ]
-            else:
-                self._instrument_refs[iid] = refs - 1
-
-    def close(self) -> None:
-        with self._state_lock:
-            self._closing = True
-            ws = self._ws
-            self._ws = None
-        if ws is not None and hasattr(ws, "close"):
-            ws.close()
+            self._subscriptions.release(instruments, subscription_id=subscription)
 
     def _open_socket(self) -> Any:
         """Open a new market socket with a fresh token (used on reconnect)."""
@@ -337,7 +330,7 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
         # Snapshot under the state lock — subscribe/unsubscribe threads mutate
         # the wire set concurrently with the reconnect worker.
         with self._state_lock:
-            instruments = list(self._subscribed_instruments)
+            instruments = self._subscriptions.wire()
         if instruments and hasattr(ws, "send"):
             self._send_subscribe(instruments)
 
@@ -345,56 +338,18 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
         ws = self._ws
         if ws is None or not hasattr(ws, "send"):
             return
-        instrument_list: list[dict[str, str]] = []
-        for instrument in instruments:
-            key = self._registry.provider_key(instrument.instrument_id)
-            if key is None:
-                continue
-            if ":" in str(key):
-                key = str(key).split(":", 1)[1]
-            segment = dhan_segment(instrument)
-            instrument_list.append({"ExchangeSegment": segment, "SecurityId": str(key)})
+        instrument_list = _dhan_instrument_list(instruments, self._registry)
         if not instrument_list:
             return
         ticker_list = [item for item in instrument_list if item["ExchangeSegment"] == "IDX_I"]
         full_list = [item for item in instrument_list if item["ExchangeSegment"] != "IDX_I"]
-        for request_code, items in (
-            (DHAN_SUBSCRIBE_TICKER, ticker_list),
-            (DHAN_SUBSCRIBE_FULL, full_list),
-        ):
-            for offset in range(0, len(items), _DHAN_MAX_SUBSCRIBE_BATCH):
-                chunk = items[offset : offset + _DHAN_MAX_SUBSCRIBE_BATCH]
-                ws.send(
-                    json.dumps(
-                        {
-                            # ponytail: mode IS the RequestCode (15 ticker / 17 quote / 21 full)
-                            "RequestCode": request_code,
-                            "InstrumentCount": len(chunk),
-                            "InstrumentList": chunk,
-                        }
-                    )
-                )
+        # ponytail: mode IS the RequestCode (15 ticker / 17 quote / 21 full)
+        if ticker_list:
+            _send_frames(ws, DHAN_SUBSCRIBE_TICKER, ticker_list)
+        if full_list:
+            _send_frames(ws, DHAN_SUBSCRIBE_FULL, full_list)
 
-    def _receive_loop(self) -> None:
-        ws = self._ws
-        while ws is not None and ws is self._ws:
-            try:
-                raw = ws.recv()
-            except Exception:  # noqa: BLE001
-                with self._state_lock:
-                    closing = self._closing
-                    current = self._ws is ws
-                    if current:
-                        self._ws = None
-                if not closing and current:
-                    self._close_dead_socket(ws)
-                    log.warning("dhan_market_ws_recv_failed", exc_info=True)
-                    self._schedule_reconnect()
-                return
-            try:
-                self.feed_raw(raw)
-            except Exception:  # noqa: BLE001
-                log.warning("dhan_market_frame_dispatch_failed", exc_info=True)
+    _log_prefix = "dhan_market"
 
     def _cached_instrument(
         self, key: str, segment: int | None = None
@@ -533,19 +488,25 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
         self._header_carries_security_id = total_slots <= 20
         self._ws_factory = ws_factory or default_ws_factory
         self._depth_handlers: dict[str, Callable[[Depth], None]] = {}
-        #: Canonical live wire set (replayed on reconnect) and per-subscription
-        #: bookkeeping so ``unsubscribe`` prunes instruments whose last handler
-        #: released them instead of letting ghosts accumulate forever. Keyed by
-        #: ``InstrumentId`` — ``Instrument`` is not hashable.
-        self._subscribed_instruments: list[Instrument] = []
-        self._sub_instruments: dict[str, set[InstrumentId]] = {}
-        self._instrument_refs: dict[InstrumentId, int] = {}
+        #: One owner for refcounts, per-subscription sets and the live wire set.
+        self._subscriptions = SubscriptionLedger(
+            provider_key=self._registry.provider_key
+        )
         self._instrument_cache: dict[str, Instrument] = {}
         self._ws: Any | None = None
         self._closing = False
         self._state_lock = threading.RLock()
         self._connect_lock = threading.Lock()
         self._init_reconnect(reconnect=reconnect)
+
+    @property
+    def _subscribed_instruments(self) -> list[Instrument]:
+        """The live wire set, replayed on reconnect."""
+        return self._subscriptions.wire()
+
+    @property
+    def _instrument_refs(self) -> dict[InstrumentId, int]:
+        return self._subscriptions.flat_refs()
 
     def subscribe_depth(
         self, instruments: Sequence[Instrument], handler: Callable[[Depth], None]
@@ -554,37 +515,42 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
         with self._state_lock:
             if self._closing:
                 raise SessionStateError("Dhan depth stream is closed")
+            fresh_handler = subscription_id not in self._depth_handlers
             self._depth_handlers[subscription_id] = handler
-            known = self._sub_instruments.setdefault(subscription_id, set())
-            new_instruments: list[Instrument] = []
-            for inst in instruments:
-                iid = inst.instrument_id
-                if iid in known:
-                    continue
-                known.add(iid)
-                self._instrument_refs[iid] = self._instrument_refs.get(iid, 0) + 1
-                if inst not in self._subscribed_instruments:
-                    self._subscribed_instruments.append(inst)
-                    new_instruments.append(inst)
+            added = [
+                inst
+                for inst in instruments
+                if not self._subscriptions.holds(subscription_id, inst)
+            ]
+            new_instruments = self._subscriptions.register(
+                subscription_id, instruments, mode=_DEPTH_MODE
+            )
         try:
-            self._ensure_ws()
-            if new_instruments:
+            # A fresh open already replayed the live wire set, new instruments
+            # included — sending the delta on top of it subscribes everything
+            # twice.
+            opened = self._ensure_ws()
+            if new_instruments and not opened:
                 self._send_subscribe(new_instruments)
         except Exception:
-            # Registration must be atomic: a failed open/send otherwise
-            # leaks this handler in the registry forever (the caller never
-            # receives the subscription id, so it can never unsubscribe).
-            self.unsubscribe(subscription_id)
+            # Registration must be atomic, but the id is per *handler* and
+            # callers reuse one handler for incremental adds — so undo only
+            # what this call added, never the subscription it extends.
+            with self._state_lock:
+                self._subscriptions.release(added, subscription_id=subscription_id)
+                if fresh_handler:
+                    self._depth_handlers.pop(subscription_id, None)
             raise
         return subscription_id
 
     def unsubscribe(self, subscription: str) -> None:
         with self._state_lock:
             self._depth_handlers.pop(subscription, None)
-            instruments = self._sub_instruments.pop(subscription, set())
-            self._drop_instruments(instruments)
+            self._subscriptions.release_subscription(subscription)
 
-    def unsubscribe_instruments(self, instruments: Sequence[Instrument]) -> None:
+    def unsubscribe_instruments(
+        self, instruments: Sequence[Instrument], subscription: str | None = None
+    ) -> None:
         """Drop *instruments* from the live wire set (partial unsubscribe).
 
         Dhan's depth feed has no per-instrument unsubscribe frame, so the
@@ -592,30 +558,7 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
         instruments and the set stops growing toward the broker's cap.
         """
         with self._state_lock:
-            self._drop_instruments(instruments)
-
-    def _drop_instruments(self, instruments: Iterable[Instrument | InstrumentId]) -> None:
-        """Decrement refs and prune instruments whose last holder released them."""
-        for inst in instruments:
-            # Instruments carry their id; bare ids pass through unchanged.
-            iid = cast(InstrumentId, getattr(inst, "instrument_id", inst))
-            refs = self._instrument_refs.get(iid, 0)
-            if refs <= 1:
-                self._instrument_refs.pop(iid, None)
-                if any(i.instrument_id == iid for i in self._subscribed_instruments):
-                    self._subscribed_instruments = [
-                        i for i in self._subscribed_instruments if i.instrument_id != iid
-                    ]
-            else:
-                self._instrument_refs[iid] = refs - 1
-
-    def close(self) -> None:
-        with self._state_lock:
-            self._closing = True
-            ws = self._ws
-            self._ws = None
-        if ws is not None and hasattr(ws, "close"):
-            ws.close()
+            self._subscriptions.release(instruments, subscription_id=subscription)
 
     def _open_socket(self) -> Any:
         """Open a new depth socket with a fresh token (used on reconnect)."""
@@ -630,7 +573,7 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
         # Snapshot under the state lock — subscribe/unsubscribe threads mutate
         # the wire set concurrently with the reconnect worker.
         with self._state_lock:
-            instruments = list(self._subscribed_instruments)
+            instruments = self._subscriptions.wire()
         if instruments and hasattr(ws, "send"):
             self._send_subscribe(instruments)
 
@@ -638,53 +581,19 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
         ws = self._ws
         if ws is None or not hasattr(ws, "send"):
             return
-        instrument_list: list[dict[str, str]] = []
-        for instrument in instruments:
-            key = self._registry.provider_key(instrument.instrument_id)
-            if key is None:
-                continue
-            if ":" in key:
-                key = key.split(":", 1)[1]
-            segment = dhan_segment(instrument)
-            instrument_list.append({"ExchangeSegment": segment, "SecurityId": str(key)})
+        instrument_list = _dhan_instrument_list(instruments, self._registry)
         if not instrument_list:
             return
         # Task 20 item 9: same 100-cap chunking as the market-data
         # backend — one RequestCode-23 frame must not exceed
         # _DHAN_MAX_SUBSCRIBE_BATCH instruments.
-        for offset in range(0, len(instrument_list), _DHAN_MAX_SUBSCRIBE_BATCH):
-            chunk = instrument_list[offset : offset + _DHAN_MAX_SUBSCRIBE_BATCH]
-            ws.send(
-                json.dumps(
-                    {
-                        "RequestCode": 23,
-                        "InstrumentCount": len(chunk),
-                        "InstrumentList": chunk,
-                    }
-                )
-            )
+        _send_frames(ws, 23, instrument_list)
 
-    def _receive_loop(self) -> None:
-        ws = self._ws
-        while ws is not None and ws is self._ws:
-            try:
-                raw = ws.recv()
-            except Exception:  # noqa: BLE001
-                with self._state_lock:
-                    closing = self._closing
-                    current = self._ws is ws
-                    if current:
-                        self._ws = None
-                if not closing and current:
-                    self._close_dead_socket(ws)
-                    log.warning("dhan_depth_ws_recv_failed", exc_info=True)
-                    self._schedule_reconnect()
-                return
-            try:
-                if isinstance(raw, (bytes, bytearray)):
-                    self.feed_raw(bytes(raw))
-            except Exception:  # noqa: BLE001
-                log.warning("dhan_depth_frame_dispatch_failed", exc_info=True)
+    _log_prefix = "dhan_depth"
+
+    def _dispatch_frame(self, raw: Any) -> None:
+        if isinstance(raw, (bytes, bytearray)):
+            self.feed_raw(bytes(raw))
 
     def _cached_instrument(self, key: str) -> Instrument | None:
         if key in self._instrument_cache:

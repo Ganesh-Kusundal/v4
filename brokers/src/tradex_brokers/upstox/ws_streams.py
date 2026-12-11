@@ -12,12 +12,10 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Any, cast
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 from tradex_domain.errors import (
-    BrokerUnavailableError,
     CapabilityNotSupportedError,
     SessionStateError,
 )
@@ -27,11 +25,12 @@ from tradex_domain.market import Depth, Quote
 from tradex_domain.value_objects import InstrumentId
 
 from tradex_brokers.common.provider_common import instrument_from_id
-from tradex_brokers.common.ws_reconnect import AutoReconnectMixin
+from tradex_brokers.common.ws_reconnect import AutoReconnectMixin, authorize_ws_url
 from tradex_brokers.common.ws_shared import (
     default_ws_factory,
     row_to_quote,
 )
+from tradex_brokers.common.ws_subscriptions import SubscriptionLedger
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +42,10 @@ MapPosition = Callable[[Mapping[str, Any]], Position | None]
 UPSTOX_MARKET_DATA_AUTHORIZE_PATH = "/feed/market-data-feed/authorize"
 #: Official Upstox V2 portfolio/order stream authorize endpoint path.
 UPSTOX_PORTFOLIO_AUTHORIZE_PATH = "/feed/portfolio-stream-feed/authorize"
+#: Subscription modes: 5-level quotes/depth vs 30-level depth. Upstox serves
+#: both on the same socket, so mode is part of the subscription key.
+_QUOTE_MODE = "full"
+_DEPTH_30_MODE = "full_d30"
 
 
 class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
@@ -89,7 +92,12 @@ class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
             if self._closing:
                 raise SessionStateError("Upstox portfolio stream is closed")
             self._order_handlers[subscription_id] = handler
-        self._ensure_ws()
+        try:
+            self._ensure_ws()
+        except Exception:
+            with self._state_lock:
+                self._order_handlers.pop(subscription_id, None)
+            raise
         return subscription_id
 
     def subscribe_positions(self, handler: Callable[[Position], None]) -> str:
@@ -98,7 +106,12 @@ class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
             if self._closing:
                 raise SessionStateError("Upstox portfolio stream is closed")
             self._position_handlers[subscription_id] = handler
-        self._ensure_ws()
+        try:
+            self._ensure_ws()
+        except Exception:
+            with self._state_lock:
+                self._position_handlers.pop(subscription_id, None)
+            raise
         return subscription_id
 
     def unsubscribe(self, subscription: str) -> None:
@@ -106,30 +119,13 @@ class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
             self._order_handlers.pop(subscription, None)
             self._position_handlers.pop(subscription, None)
 
-    def close(self) -> None:
-        with self._state_lock:
-            self._closing = True
-            ws = self._ws
-            self._ws = None
-        if ws is not None and hasattr(ws, "close"):
-            ws.close()
-
     def _authorize_ws_url(self) -> str:
-        token = self._token_provider()
-        status, body = self._ws_fetch(
-            "GET",
-            self._authorize_url,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        return authorize_ws_url(
+            fetch=self._ws_fetch,
+            url=self._authorize_url,
+            token_provider=self._token_provider,
+            label="Upstox portfolio stream",
         )
-        data = body.get("data") if isinstance(body, dict) else None
-        url: object = None
-        if isinstance(data, dict):
-            url = data.get("authorized_redirect_uri") or data.get("authorizedRedirectUri")
-        if status != 200 or not isinstance(url, str) or not url:
-            raise BrokerUnavailableError(
-                f"Upstox portfolio stream authorization failed (HTTP {status})"
-            )
-        return url
 
     def _open_socket(self) -> Any:
         """Authorize (fresh token) and open a new portfolio socket (reconnect)."""
@@ -138,45 +134,7 @@ class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
     def _resubscribe(self, ws: Any) -> None:
         """Portfolio sockets push every update; there is nothing to replay."""
 
-    def _ensure_ws(self) -> None:
-        with self._connect_lock:
-            with self._state_lock:
-                if self._closing or self._ws is not None or self._ws_factory is None:
-                    return
-                if self._reconnect_thread is not None:  # reconnect pending
-                    return
-            ws = self._open_socket()
-            with self._state_lock:
-                if self._closing:
-                    if hasattr(ws, "close"):
-                        ws.close()
-                    return
-                self._ws = ws
-            self._last_success_at = time.monotonic()
-            self._reconnect.reset()
-            if hasattr(ws, "recv"):
-                threading.Thread(target=self._receive_loop, daemon=True).start()
-
-    def _receive_loop(self) -> None:
-        ws = self._ws
-        while ws is not None and ws is self._ws:
-            try:
-                raw = ws.recv()
-            except Exception:  # noqa: BLE001
-                with self._state_lock:
-                    closing = self._closing
-                    current = self._ws is ws
-                    if current:
-                        self._ws = None
-                if not closing and current:
-                    self._close_dead_socket(ws)
-                    log.warning("upstox_portfolio_ws_recv_failed", exc_info=True)
-                    self._schedule_reconnect()
-                return
-            try:
-                self.feed_raw(raw)
-            except Exception:  # noqa: BLE001
-                log.warning("upstox_portfolio_frame_dispatch_failed", exc_info=True)
+    _log_prefix = "upstox_portfolio"
 
     def feed_raw(self, raw: bytes | str) -> None:
         """Decode one JSON portfolio-stream frame and dispatch to handlers."""
@@ -244,160 +202,143 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
         self._closing = False
         self._state_lock = threading.RLock()
         self._connect_lock = threading.Lock()
-        #: Keys already subscribed per mode (``full`` vs ``full_d30``).
-        #: Keyed by mode so a depth-30 subscription for the same instruments
-        #: as a quote subscription is not suppressed by the quote-mode dedupe.
-        self._subscribed_keys: dict[str, list[str]] = {}
-        #: Canonical live instrument set (replayed on reconnect) and
-        #: per-(instrument, mode) reference counts so ``unsubscribe`` prunes
-        #: keys whose last holder released them instead of letting ghosts
-        #: accumulate forever. ``_sub_instruments`` maps a subscription to the
-        #: modes it holds (``{sub_id: {mode: {instrument, ...}}}``) so
-        #: releasing one sub never tears down another sub's mode. Keyed by
-        #: ``InstrumentId`` — ``Instrument`` is not hashable.
-        self._subscribed_instruments: list[Instrument] = []
-        self._sub_instruments: dict[str, dict[str, set[InstrumentId]]] = {}
-        self._instrument_refs: dict[tuple[InstrumentId, str], int] = {}
+        #: One owner for per-(instrument, mode) refcounts, per-subscription
+        #: sets and the live key set, so a partial unsubscribe cannot leave the
+        #: key on the wire with no refcount holding it.
+        self._subscriptions = SubscriptionLedger(
+            provider_key=self._registry.provider_key
+        )
         self._instrument_cache: dict[str, Instrument] = {}
         self._init_reconnect(reconnect=reconnect)
+
+    @property
+    def _subscribed_instruments(self) -> list[Instrument]:
+        """The live wire set, replayed on reconnect."""
+        return self._subscriptions.wire()
+
+    @property
+    def _subscribed_keys(self) -> dict[str, list[str]]:
+        """Provider keys held per mode (what a reconnect replays)."""
+        return {
+            mode: self._subscriptions.mode_keys(mode)
+            for mode in self._subscriptions.modes()
+        }
+
+    @property
+    def _instrument_refs(self) -> dict[tuple[InstrumentId, str], int]:
+        return self._subscriptions.refs()
 
     def subscribe_quotes(
         self, instruments: Sequence[Instrument], handler: Callable[[Quote], None]
     ) -> str:
-        subscription_id = f"upstox-quote-{id(handler)}"
-        with self._state_lock:
-            if self._closing:
-                raise SessionStateError("Upstox market-data stream is closed")
-            self._quote_handlers[subscription_id] = handler
-            self._record_subscription(subscription_id, instruments, mode="full")
-        try:
-            self._ensure_ws()
-            self._send_subscribes(instruments)
-        except Exception:
-            self.unsubscribe(subscription_id)
-            raise
-        return subscription_id
+        return self._subscribe_mode(
+            f"upstox-quote-{id(handler)}",
+            instruments,
+            handler,
+            mode=_QUOTE_MODE,
+            depth=False,
+        )
 
     def subscribe_depth(
         self, instruments: Sequence[Instrument], handler: Callable[[Depth], None]
     ) -> str:
-        subscription_id = f"upstox-depth-{id(handler)}"
-        with self._state_lock:
-            if self._closing:
-                raise SessionStateError("Upstox market-data stream is closed")
-            self._depth_handlers[subscription_id] = handler
-            self._record_subscription(subscription_id, instruments, mode="full")
-        try:
-            self._ensure_ws()
-            self._send_subscribes(instruments)
-        except Exception:
-            self.unsubscribe(subscription_id)
-            raise
-        return subscription_id
+        return self._subscribe_mode(
+            f"upstox-depth-{id(handler)}",
+            instruments,
+            handler,
+            mode=_QUOTE_MODE,
+            depth=True,
+        )
 
     def subscribe_depth_30(
         self, instruments: Sequence[Instrument], handler: Callable[[Depth], None]
     ) -> str:
         """Subscribe to 30-level market depth via ``full_d30`` mode."""
-        subscription_id = f"upstox-depth30-{id(handler)}"
+        return self._subscribe_mode(
+            f"upstox-depth30-{id(handler)}",
+            instruments,
+            handler,
+            mode=_DEPTH_30_MODE,
+            depth=True,
+        )
+
+    def _subscribe_mode(
+        self,
+        subscription_id: str,
+        instruments: Sequence[Instrument],
+        handler: Any,
+        *,
+        mode: str,
+        depth: bool,
+    ) -> str:
+        """Register a handler + refcounts, open if needed, send the delta."""
         with self._state_lock:
             if self._closing:
                 raise SessionStateError("Upstox market-data stream is closed")
-            self._depth_handlers[subscription_id] = handler
-            self._record_subscription(subscription_id, instruments, mode="full_d30")
+            handlers = self._depth_handlers if depth else self._quote_handlers
+            fresh_handler = subscription_id not in handlers
+            handlers[subscription_id] = handler
+            added = [
+                inst
+                for inst in instruments
+                if not self._subscriptions.holds(subscription_id, inst)
+            ]
+            new_instruments = self._subscriptions.register(
+                subscription_id, instruments, mode=mode
+            )
         try:
-            self._ensure_ws()
-            self._send_subscribes(instruments, mode="full_d30")
+            # A fresh open already replayed every live mode, new instruments
+            # included — sending the delta on top of it subscribes twice.
+            opened = self._ensure_ws()
+            if new_instruments and not opened:
+                self._send_subscribes(new_instruments, mode=mode)
         except Exception:
-            self.unsubscribe(subscription_id)
+            # The id is per *handler* and callers reuse one handler for
+            # incremental adds — undo only what this call added, never the
+            # subscription it extends.
+            with self._state_lock:
+                released = self._subscriptions.release(
+                    added, subscription_id=subscription_id
+                )
+                if fresh_handler:
+                    handlers.pop(subscription_id, None)
+            try:
+                self._send_unsub_frames(released)
+            except Exception:  # noqa: BLE001 — the socket is what just failed
+                log.warning("upstox rollback unsub failed", exc_info=True)
             raise
         return subscription_id
-
-    def _record_subscription(
-        self, subscription_id: str, instruments: Sequence[Instrument], *, mode: str
-    ) -> None:
-        """Refcount *instruments* for *subscription_id* under the given mode."""
-        by_mode = self._sub_instruments.setdefault(subscription_id, {})
-        known = by_mode.setdefault(mode, set())
-        for inst in instruments:
-            iid = inst.instrument_id
-            if iid in known:
-                continue
-            known.add(iid)
-            self._instrument_refs[(iid, mode)] = (
-                self._instrument_refs.get((iid, mode), 0) + 1
-            )
-            if inst not in self._subscribed_instruments:
-                self._subscribed_instruments.append(inst)
 
     def unsubscribe(self, subscription: str) -> None:
         with self._state_lock:
             self._quote_handlers.pop(subscription, None)
             self._depth_handlers.pop(subscription, None)
-            by_mode = self._sub_instruments.pop(subscription, {})
-            removed: dict[str, list[str]] = {}
-            for mode, instruments in by_mode.items():
-                for mode_key, keys in self._drop_instruments(
-                    instruments, modes=(mode,)
-                ).items():
-                    removed.setdefault(mode_key, []).extend(keys)
-        self._send_unsub_frames(removed)
+            released = self._subscriptions.release_subscription(subscription)
+        self._send_unsub_frames(released)
 
-    def unsubscribe_instruments(self, instruments: Sequence[Instrument]) -> None:
+    def unsubscribe_instruments(
+        self, instruments: Sequence[Instrument], subscription: str | None = None
+    ) -> None:
         """Drop *instruments* from the live wire set (partial unsubscribe)."""
         with self._state_lock:
-            removed = self._drop_instruments(instruments)
-        self._send_unsub_frames(removed)
+            released = self._subscriptions.release(
+                instruments, subscription_id=subscription
+            )
+        self._send_unsub_frames(released)
 
-    def _drop_instruments(
-        self,
-        instruments: Iterable[Instrument | InstrumentId],
-        *,
-        modes: tuple[str, ...] = ("full", "full_d30"),
-    ) -> dict[str, list[str]]:
-        """Decrement per-mode refs and collect keys released by their last holder.
-
-        Only the given *modes* are decremented: releasing a depth-30 sub must
-        never tear down a quote-mode subscription the instrument still holds.
-        """
-        removed: dict[str, list[str]] = {}
-        for inst in instruments:
-            # Instruments carry their id; bare ids pass through unchanged.
-            iid = cast(InstrumentId, getattr(inst, "instrument_id", inst))
-            key = self._registry.provider_key(iid)
-            key_str = str(key) if key is not None else None
-            for mode in modes:
-                ref_key = (iid, mode)
-                refs = self._instrument_refs.get(ref_key, 0)
-                if refs <= 1:
-                    self._instrument_refs.pop(ref_key, None)
-                    if key_str is not None:
-                        mode_keys = self._subscribed_keys.get(mode)
-                        if mode_keys and key_str in mode_keys:
-                            mode_keys.remove(key_str)
-                            removed.setdefault(mode, []).append(key_str)
-                        if mode_keys is not None and not mode_keys:
-                            self._subscribed_keys.pop(mode, None)
-                else:
-                    self._instrument_refs[ref_key] = refs - 1
-            if all(
-                self._instrument_refs.get((iid, mode), 0) == 0
-                for mode in ("full", "full_d30")
-            ):
-                if any(i.instrument_id == iid for i in self._subscribed_instruments):
-                    self._subscribed_instruments = [
-                        i for i in self._subscribed_instruments if i.instrument_id != iid
-                    ]
-        return removed
-
-    def _send_unsub_frames(self, removed: dict[str, list[str]]) -> None:
+    def _send_unsub_frames(self, released: dict[str, list[InstrumentId]]) -> None:
         """Send per-mode ``unsub`` frames for released keys (socket live only)."""
-        if not removed:
+        if not released:
             return
         ws = self._ws
         if ws is None or not hasattr(ws, "send"):
             return  # keys already pruned; a reconnect replays the live set
-        for mode, keys in removed.items():
+        for mode, ids in released.items():
+            keys = [
+                str(key)
+                for key in (self._registry.provider_key(iid) for iid in ids)
+                if key is not None
+            ]
             if not keys:
                 continue
             ws.send(
@@ -405,62 +346,28 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
                     {
                         "guid": "tx",
                         "method": "unsub",
-                        "data": {"mode": mode, "instrumentKeys": list(keys)},
+                        "data": {"mode": mode, "instrumentKeys": keys},
                     }
                 ).encode("utf-8")
             )
 
-    def close(self) -> None:
-        with self._state_lock:
-            self._closing = True
-            ws = self._ws
-            self._ws = None
-        if ws is not None and hasattr(ws, "close"):
-            ws.close()
-
     def _authorize_ws_url(self) -> str:
-        token = self._token_provider()
-        status, body = self._ws_fetch(
-            "GET",
-            self._authorize_url,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        return authorize_ws_url(
+            fetch=self._ws_fetch,
+            url=self._authorize_url,
+            token_provider=self._token_provider,
+            label="Upstox market-data stream",
         )
-        # 401/403 — token was rejected. Notify the token manager (if it
-        # supports ``rejected_token``) and retry once with a fresh token.
-        if status in (401, 403):
-            try:
-                # Providers may be rejected-token-aware (``get_token_with_rejection``
-                # style); plain factories raise TypeError, which is caught below.
-                token = self._token_provider(rejected_token=token)  # type: ignore[call-arg]
-            except TypeError:
-                # Token provider doesn't support rejected_token — no retry.
-                pass
-            else:
-                status, body = self._ws_fetch(
-                    "GET",
-                    self._authorize_url,
-                    headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                )
-        data = body.get("data") if isinstance(body, dict) else None
-        url: object = None
-        if isinstance(data, dict):
-            url = data.get("authorized_redirect_uri") or data.get("authorizedRedirectUri")
-        if status != 200 or not isinstance(url, str) or not url:
-            raise BrokerUnavailableError(
-                f"Upstox market-data stream authorization failed (HTTP {status})"
-            )
-        return url
 
     def _open_socket(self) -> Any:
         """Authorize and open a new market socket (used on reconnect)."""
         return self._ws_factory(self._authorize_ws_url())
 
     def _resubscribe(self, ws: Any) -> None:
-        """Replay the recorded per-mode subscription keys on a fresh socket.
+        """Replay every live mode's keys on a fresh socket.
 
-        Keys are recorded eagerly in ``_send_subscribes`` (even while the
-        socket is down), so instruments subscribed during the reconnect window
-        are replayed here too.
+        The ledger holds the keys whether or not a socket is up, so instruments
+        subscribed during the reconnect window are replayed here too.
         """
         if not hasattr(ws, "send"):
             return
@@ -468,7 +375,9 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
         # the key sets concurrently with the reconnect worker.
         with self._state_lock:
             snapshot = {
-                mode: list(keys) for mode, keys in self._subscribed_keys.items() if keys
+                mode: keys
+                for mode in self._subscriptions.modes()
+                if (keys := self._subscriptions.mode_keys(mode))
             }
         for mode, keys in snapshot.items():
             ws.send(
@@ -482,26 +391,21 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
             )
 
     def _send_subscribes(
-        self, instruments: Sequence[Instrument], mode: str = "full"
+        self, instruments: Sequence[Instrument], mode: str = _QUOTE_MODE
     ) -> None:
-        # Record keys eagerly so a subscription made while the socket is down
-        # (e.g. during a reconnect window) is replayed once a socket exists.
-        seen = self._subscribed_keys.setdefault(mode, [])
-        new_keys: list[str] = []
-        for instrument in instruments:
-            key = self._registry.provider_key(instrument.instrument_id)
-            if key is None:
-                continue
-            key_str = str(key)
-            if key_str in seen:
-                continue
-            seen.append(key_str)
-            new_keys.append(key_str)
+        """Send a ``sub`` frame for *instruments* in *mode* (already recorded)."""
+        new_keys = [
+            str(key)
+            for key in (
+                self._registry.provider_key(inst.instrument_id) for inst in instruments
+            )
+            if key is not None
+        ]
         if not new_keys:
             return
         ws = self._ws
         if ws is None or not hasattr(ws, "send"):
-            return  # recorded; replayed by _resubscribe on reconnect
+            return  # recorded in the ledger; replayed by _resubscribe
         ws.send(
             json.dumps(
                 {
@@ -512,27 +416,11 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
             ).encode("utf-8")
         )
 
-    def _receive_loop(self) -> None:
-        ws = self._ws
-        while ws is not None and ws is self._ws:
-            try:
-                raw = ws.recv()
-            except Exception:  # noqa: BLE001
-                with self._state_lock:
-                    closing = self._closing
-                    current = self._ws is ws
-                    if current:
-                        self._ws = None
-                if not closing and current:
-                    self._close_dead_socket(ws)
-                    log.warning("upstox_market_ws_recv_failed", exc_info=True)
-                    self._schedule_reconnect()
-                return
-            try:
-                if isinstance(raw, (bytes, bytearray)):
-                    self.feed_raw(bytes(raw))
-            except Exception:  # noqa: BLE001
-                log.warning("upstox_market_frame_dispatch_failed", exc_info=True)
+    _log_prefix = "upstox_market"
+
+    def _dispatch_frame(self, raw: Any) -> None:
+        if isinstance(raw, (bytes, bytearray)):
+            self.feed_raw(bytes(raw))
 
     def _cached_instrument(self, key: str) -> Instrument | None:
         if key in self._instrument_cache:
