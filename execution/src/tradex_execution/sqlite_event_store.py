@@ -81,7 +81,6 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -353,12 +352,15 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     # The log outlives the build that wrote it, so a future event type will
     # arrive here first as a row an older build must still read; refusing to
     # decode it would make a schema addition look like data loss.
+    ("tradex_domain.events", "BarRevised"),
     ("tradex_domain.events", "BrokerOrderAcknowledged"),
     ("tradex_domain.events", "BrokerOrderRequested"),
     ("tradex_domain.events", "CancelRequested"),
+    ("tradex_domain.events", "CapitalReserved"),
     ("tradex_domain.events", "CashAccountInitialized"),
     ("tradex_domain.events", "CashReconciled"),
     ("tradex_domain.events", "DomainEvent"),
+    ("tradex_domain.events", "EconomicCorrectionRecorded"),
     ("tradex_domain.events", "ErrorOccurred"),
     ("tradex_domain.events", "FeedGapDetected"),
     ("tradex_domain.events", "FeedRecovered"),
@@ -370,6 +372,10 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     ("tradex_domain.events", "PlaceOrderCommand"),
     ("tradex_domain.events", "PositionUpdated"),
     ("tradex_domain.events", "ReconciliationResult"),
+    ("tradex_domain.events", "ReservationDispatched"),
+    ("tradex_domain.events", "ReservationReleased"),
+    ("tradex_domain.events", "ReservationUncertain"),
+    ("tradex_domain.events", "ReservationWorking"),
     ("tradex_domain.events", "RiskDecision"),
     ("tradex_domain.events", "StaleFeed"),
     ("tradex_domain.events", "UnknownSubmission"),
@@ -405,10 +411,22 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     # Quote: the optional second payload of PositionUpdated.
     ("tradex_domain.market", "Quote"),
 
+    # -- tradex_domain.research ------------------------------------------------
+    # Value types carried by the reservation / economic-correction events.
+    ("tradex_domain.research", "EconomicCorrection"),
+    ("tradex_domain.research", "PositionChange"),
+    ("tradex_domain.research", "Reservation"),
+    ("tradex_domain.research", "ReservationState"),
+
+    # -- tradex_runtime.bar_aggregator -----------------------------------------
+    # BarRevised.frame is a BarFrame (plain float/str/bool leaf dataclass).
+    ("tradex_runtime.bar_aggregator", "BarFrame"),
+
     # -- tradex_domain.value_objects -------------------------------------------
     # The scalar wrappers every instrument and order field is built from.
     ("tradex_domain.value_objects", "CorrelationId"),
     ("tradex_domain.value_objects", "InstrumentId"),
+    ("tradex_domain.value_objects", "Money"),
     ("tradex_domain.value_objects", "OrderId"),
     ("tradex_domain.value_objects", "Price"),
     ("tradex_domain.value_objects", "Quantity"),

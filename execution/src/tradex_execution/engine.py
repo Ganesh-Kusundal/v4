@@ -49,7 +49,7 @@ from tradex_domain.execution import (
     Position,
 )
 from tradex_domain.order_factory import create_order
-from tradex_domain.value_objects import CorrelationId, Money, OrderId
+from tradex_domain.value_objects import CorrelationId, Money, OrderId, Price
 from tradex_observability.tracing import (
     reset_correlation_id,
     set_correlation_id,
@@ -187,6 +187,10 @@ def _cancel_fingerprint(order_id: OrderId) -> str:
     """Canonical fingerprint for a cancel mutation."""
     return f"cancel|{order_id.value}"
 
+class FillCashRefused(ValueError):
+    """A fill was refused because the ledger cannot pay for it."""
+
+
 class ExecutionEngine:
     """Single order spine as reactive pipeline.
 
@@ -248,6 +252,9 @@ class ExecutionEngine:
         self._bus = bus
         self._fill = fill_source
         self._risk = risk_manager
+        # getattr: risk doubles in tests implement only ``check``.
+        if (bind := getattr(risk_manager, "bind_fee_quoter", None)) is not None:
+            bind(self._quote_request_fee)
         self._guard = idempotency_guard
         self._cache = cache or TradingCache()
         self._metrics = metrics
@@ -1070,7 +1077,11 @@ class ExecutionEngine:
                 fill = replace(fill, correlation_id=cid)
             try:
                 order = self._apply_fill_to_book(order, fill, charged_fee, cid)
-            except Exception:
+            except Exception as exc:
+                if isinstance(exc, FillCashRefused):
+                    # R11: the venue-ACKed order is already in the OMS and the
+                    # log; without a terminal event it would stay ACK forever.
+                    self._reject_after_cash_refusal(order, str(exc), cid)
                 # The fill did not take effect. Release the reservation so the
                 # client can retry: leaving it reserved makes every later
                 # attempt answer PENDING/idempotency_in_flight forever, and
@@ -1155,6 +1166,31 @@ class ExecutionEngine:
     def cash_snapshot(self) -> CashSnapshot:
         """Return reactive cash state, or a disabled zero snapshot."""
         return self._cash_manager.snapshot()
+
+    def _reject_after_cash_refusal(
+        self, order: Order, reason: str, cid: CorrelationId | None,
+    ) -> None:
+        """Move an order whose fill was refused for cash to a durable REJECTED."""
+        latest = self._cache.get_order(order.order_id.value) or order
+        rejected = latest.transition_to(OrderStatus.REJECTED)
+        self._order_manager.upsert(rejected)
+        event = OrderRejected(order=rejected, reason=reason, correlation_id=cid)
+        if not self._append(event):
+            raise RuntimeError("order_rejected_not_durable")
+        self._bus.publish(event)
+        if self._metrics is not None:
+            self._metrics.counter("orders.rejected").inc()
+
+    def _quote_request_fee(self, request: OrderRequest, price: Decimal) -> Decimal:
+        """Pure fee quote for the risk cash gate (no accrual is touched)."""
+        if self._fee_calculator is None:
+            return Decimal(0)
+        probe = Fill(
+            order_id=OrderId("risk-fee-quote"), instrument=request.instrument,
+            side=request.side, quantity=request.quantity, price=Price(value=price),
+            product_type=request.product_type,
+        )
+        return self._fee_calculator.calculate(probe).amount
 
     def _apply_fill_to_book(
         self, order: Order, fill: Fill, charged_fee: Decimal | None, cid: CorrelationId | None
@@ -1295,7 +1331,10 @@ class ExecutionEngine:
             # would still refuse when cash is already negative (the MP-4
             # adopted-overdraft state), blocking a self-funding exit.
             return
-        self._cash_ledger.require_debit(required, f"fill {fill.order_id}")
+        try:
+            self._cash_ledger.require_debit(required, f"fill {fill.order_id}")
+        except ValueError as exc:
+            raise FillCashRefused(str(exc)) from exc
 
     def _apply_fee(self, fill: Fill, charged: Decimal | None = None) -> None:
         """Deduct *fill*'s fee from the position's realized P&L and cash.
@@ -1620,6 +1659,36 @@ class ExecutionEngine:
                 self._metrics.histogram("orders.submit_latency_seconds").observe(
                     time.perf_counter() - submit_start,
                 )
+
+    def advance_resting(
+        self, order_id: OrderId, *, reference_timestamp: Any, price: Any
+    ) -> Order | None:
+        """Give a liquidity-capped resting order its next fill, as the SAME order.
+
+        Only a fill source that rests orders (``advance``) supports this; for any
+        other source, or an order that is unknown or already terminal, nothing
+        happens and ``None`` is returned. The fill goes through the same
+        durable-append, cash proof, fee and OMS path as a submit's own fill. If
+        the account cannot pay for it the remainder is dropped (logged), never
+        half applied.
+        """
+        advance = getattr(self._fill, "advance", None)
+        order = self._cache.get_order(order_id.value)
+        if advance is None or order is None or order.status in (
+            OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
+        ):
+            return None
+        fill = advance(order_id, reference_timestamp=reference_timestamp, price=price)
+        if fill is None:
+            return order
+        if fill.correlation_id is None and order.correlation_id is not None:
+            fill = replace(fill, correlation_id=order.correlation_id)
+        try:
+            return self._apply_fill_to_book(order, fill, None, None)
+        except FillCashRefused as exc:
+            self._fill.cancel(order_id)
+            log.warning("Resting remainder of %s dropped: %s", order_id, exc)
+            return self._cache.get_order(order_id.value)
 
     def _submit_impl(self, request: OrderRequest) -> OrderReceipt:
         """Synchronous submit logic — delegates to the shared pipeline."""

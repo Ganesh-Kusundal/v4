@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
 
@@ -161,6 +162,10 @@ class SimulatedFillSource(FillModel):
         #: the fill is capped at ``volume * max_fill_fraction`` and the OMS
         #: books a ``PARTIALLY_FILLED`` order for the remainder.
         self._volume_provider = volume_provider
+        #: Orders a liquidity cap left resting: ``order_id -> (order, request,
+        #: filled so far)``. ``advance`` fills them on a later observation under
+        #: the SAME order id, instead of the caller minting a new order each bar.
+        self._resting: dict[str, tuple[Order, OrderRequest, Decimal]] = {}
         #: Number of times the venue was asked to fill. Tests assert the engine
         #: did NOT cross the broker boundary, which a mock return value cannot show.
         self.submit_calls = 0
@@ -190,9 +195,13 @@ class SimulatedFillSource(FillModel):
         order = _make_order(request, status=OrderStatus.ACK)
 
         fillable = self._fillable_quantity(request)
+        if fillable.value < request.quantity.value:
+            # Liquidity-capped (or none at all): the order rests, and the
+            # caller advances it on a later bar via ``advance``.
+            self._resting[order.order_id.value] = (
+                order, request, max(fillable.value, Decimal("0")),
+            )
         if fillable.value <= 0:
-            # No liquidity this bar: the order rests (ACK, no fill). The
-            # backtest's remainder chase re-submits it on the next bar.
             return order, None
 
         # Shared FillModel: request/trigger price -> positive-price guard ->
@@ -215,8 +224,44 @@ class SimulatedFillSource(FillModel):
 
         return order, fill
 
+    def advance(
+        self, order_id: OrderId, *, reference_timestamp: Any, price: Any
+    ) -> Fill | None:
+        """Fill what a later observation allows of a resting order.
+
+        Returns the next fill of the SAME order (its id, correlation id and
+        attributes), or ``None`` when the order is not resting or this bar has
+        no liquidity for it. The order stays resting until fully filled.
+        """
+        entry = self._resting.get(order_id.value)
+        if entry is None:
+            return None
+        order, request, filled = entry
+        remaining = request.quantity.value - filled
+        derived = replace(
+            request,
+            quantity=Quantity(value=remaining),
+            price=price,
+            reference_timestamp=reference_timestamp,
+        )
+        fillable = self._fillable_quantity(derived)
+        if fillable.value <= 0:
+            return None
+        fill = self.make_fill(
+            order,
+            self.resolve_fill_price(derived),
+            self.fill_timestamp(derived),
+            quantity=fillable,
+        )
+        if filled + fillable.value >= request.quantity.value:
+            del self._resting[order_id.value]
+        else:
+            self._resting[order_id.value] = (order, request, filled + fillable.value)
+        return fill
+
     def cancel(self, order_id: OrderId) -> None:
-        """No-op for simulated fills."""
+        """Stop a resting order's remainder from filling (else a no-op)."""
+        self._resting.pop(order_id.value, None)
 
     def modify(self, order_id: OrderId, request: OrderRequest) -> None:
         """No-op for simulated fills — backtest orders fill immediately."""

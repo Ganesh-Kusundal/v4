@@ -102,6 +102,18 @@ def validate_scanner_definition(definition: ScannerDefinition) -> list[str]:
     universe = getattr(definition, "universe", None)
     if not isinstance(universe, list):
         problems.append("scanner definition universe must be a list")
+    # An *empty* list is deliberately not a problem here, and this is the load
+    # bearing decision in this function, not an oversight.  A definition with
+    # nothing to scan is a definition no instrument can be reported against,
+    # which for a caller asking a question about the market is an answer it
+    # must not accept — but the validator runs before the engine knows who is
+    # asking.  Rejection here would be unconditional, and the unanchored
+    # replay/backtest path is specified to degrade to an empty result rather
+    # than refuse (``trading/tests/strategy/test_strategy_scanner.py::
+    # TestScannerEngine::test_scanner_empty_universe`` pins exactly that for
+    # ``universe=[]``).  So the refusal lives where the strictness lives:
+    # ``ScannerEngine._scan`` raises ``ScannerUniverseUnavailableError`` for a
+    # strict scan over an empty universe, and leaves the replay path alone.
 
     conditions = getattr(definition, "conditions", None)
     if not isinstance(conditions, list):

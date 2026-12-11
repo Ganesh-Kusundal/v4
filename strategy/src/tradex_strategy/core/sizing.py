@@ -102,7 +102,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from typing import Any, Final
 
@@ -312,6 +312,45 @@ class SizingDecision:
     @classmethod
     def refused(cls, reason: str) -> SizingDecision:
         return cls(quantity=None, source=SOURCE_REFUSED, reason=reason)
+
+
+CLAMP_HELD_POSITION = "held_position"
+
+
+class HeldClampSizer:
+    """Wraps a sizer so a reducing order never exceeds what the strategy holds.
+
+    ``held(instrument)`` is the signed quantity this strategy holds (long
+    positive, short negative, ``0`` if none). A SELL against a long or a BUY
+    against a short is an exit: its size is capped at the held quantity, so it
+    can neither be sized as a fresh entry nor flip the position. Entries pass
+    through untouched.
+    """
+
+    def __init__(self, inner: Any, held: Callable[[Any], Decimal]) -> None:
+        self._inner = inner
+        self._held = held
+
+    def size(self, signal: Signal, *, reference_price: Any) -> SizingDecision:
+        decision = self._inner.size(signal, reference_price=reference_price)
+        if decision.quantity is None:
+            return decision
+        held = self._held(signal.instrument)
+        sell = signal.direction == OrderSide.SELL
+        reducing = held > 0 if sell else held < 0
+        sized = decision.quantity.value
+        if not reducing or sized <= abs(held):
+            return decision
+        units = abs(held)
+        ratio = units / sized
+        return replace(
+            decision,
+            quantity=Quantity(units),
+            reason=f"{decision.reason}; exit clamped to held {units}",
+            clamped_by=CLAMP_HELD_POSITION,
+            lots=decision.lots * ratio if decision.lots is not None else None,
+            notional=decision.notional * ratio if decision.notional is not None else None,
+        )
 
 
 def _positive(value: Any) -> Decimal | None:
@@ -712,10 +751,12 @@ class PositionSizer:
 __all__ = [
     "CASH_EQUITY_ASSET_CLASSES",
     "CASH_EQUITY_LOT_SIZE",
+    "CLAMP_HELD_POSITION",
     "CLAMP_LOT_FLOOR",
     "CLAMP_LOT_ROUND",
     "CLAMP_MAX_ORDER_VALUE",
     "DEFAULT_MAX_ORDER_VALUE",
+    "HeldClampSizer",
     "SIZING_FALLBACK_TICK",
     "SOURCE_FALLBACK_NOTIONAL",
     "SOURCE_REFUSED",

@@ -12,6 +12,7 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.errors import SDKError
 from tradex_domain.execution import PortfolioSnapshot
 from tradex_domain.market import Candle, HistoricalSeries
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.strategy import Condition
 
 from tradex_strategy.core.scanner_limits import (
@@ -39,10 +40,13 @@ _DEFAULT_MAX_BARS = 30
 # Bars held beyond the longest declared indicator period.  A declared period
 # of P needs P + 1 bars before the indicator emits its first value (every
 # period-based indicator needs one bar to compute a change from), so a buffer
-# of exactly P bars holds nothing but warmup.  This is the same quantity the
-# walk-forward warmup carry uses (lane 1d), deliberately: "warm" means the same
-# thing in both places.
-_WARMUP_MARGIN_BARS = 1
+# of exactly P bars holds nothing but warmup.  Chained smoothing stages need
+# more than the longest single period (stochastic %K(14) smoothed by %D(3)
+# first emits at bar 16), so the margin covers one smoothing stage on top of
+# the first-value bar.  This is the same quantity the walk-forward warmup
+# carry uses (lane 1d), deliberately: "warm" means the same thing in both
+# places.
+_WARMUP_MARGIN_BARS = 3
 
 # Longest a finished scan may be reused.  Short enough that the UI's "scan
 # again" is really a rescan, long enough that a double-click or a client
@@ -55,6 +59,12 @@ _DEFAULT_CACHE_TTL_SECONDS = 30.0
 # handful of scanners, so this is a bound against a caller that varies a
 # condition on every request rather than a real working set.
 _DEFAULT_CACHE_MAX_ENTRIES = 64
+
+#: Instrument names a coverage report lists before it truncates.  The counts
+#: stay exact; the lists exist so a caller can name what went missing, and an
+#: unbounded one would put 500 strings in every reply the moment a membership
+#: list degraded.
+_COVERAGE_PREVIEW = 25
 
 # Seconds between two consecutive provider reads by one scanner, used when
 # the provider is shared with the venue.  This is the scanner's own budget
@@ -108,6 +118,125 @@ def scanner_call_interval(market: Any) -> float:
 #: The name this had when it was first added.  Kept because it reads well
 #: at the call site; the behaviour is identical.
 default_call_interval = scanner_call_interval
+
+
+class ScannerClockUnavailableError(RuntimeError):
+    """The scanner cannot name the instant its decision is made at.
+
+    A scan decides *something* — "does this instrument match at this
+    instant?" — and an answer without an instant is not an answer: the
+    same question asked at a different clock can have a different
+    answer.  Raised instead of fetching nothing and reporting zero
+    matches, which is indistinguishable from "nothing matched".
+
+    Not an ``SDKError``: nothing failed at a provider here, the caller
+    did not give the scan a clock to work with, and no provider-side
+    error handler should swallow it.
+    """
+
+
+class ScannerDataUnavailableError(RuntimeError):
+    """The scan could not read a single market bar for the window it was given.
+
+    Distinct from an honest empty result: data was asked for and none
+    arrived, so the scan has nothing to decide on.  Reporting that as
+    "no instrument matched" would be a false statement about the market.
+
+    Not an ``SDKError`` for the same reason as
+    :class:`ScannerClockUnavailableError` — and it is raised outside the
+    provider call, so the snapshot path's per-symbol degradation cannot
+    absorb it.
+
+    Kept for a window that was *answered*: the read succeeded and returned
+    nothing.  A read that itself failed raises
+    :class:`ScannerProviderUnavailableError` instead, because "this window
+    has no data in it" is a claim about the market that a failed read does
+    not license.
+    """
+
+
+class ScannerProviderUnavailableError(RuntimeError):
+    """Nothing arrived for a strict scan and at least one provider read raised.
+
+    The snapshot path absorbs a failing read per symbol (see the comment at
+    :meth:`ScannerEngine._history`) — that is deliberate and unchanged.  What
+    must not be absorbed is the *statement made afterwards*: when every symbol
+    came back empty and some of those empties were exceptions rather than
+    results, the scan cannot say "the window holds no bars", because for the
+    failed symbols it does not know what the window holds.
+
+    A sibling of :class:`ScannerDataUnavailableError` rather than a subclass:
+    the two answer to different HTTP statuses, and a subclass would be
+    swallowed by a caller that already maps the data-unavailable case to a
+    client error.
+    """
+
+
+class ScannerUniverseUnavailableError(RuntimeError):
+    """A strict scan was handed no instruments to examine.
+
+    ``"no instrument matched"`` is a claim about a market that was looked at.
+    An empty universe means nothing was looked at, so a strict scan that
+    answered ``[]`` would be reporting a degraded membership list as a market
+    with no setups in it.
+
+    Raised at the engine rather than only at the definition validator:
+    ``validate_scanner_definition`` rejects a non-list universe today, and a
+    blanket rejection of an *empty* one is not available to it without
+    changing what a non-strict caller (replay, backtest) is allowed to do —
+    ``trading/tests/strategy/test_strategy_scanner.py`` pins an empty
+    non-strict universe to an empty result.  Strictness is the property that
+    distinguishes "ask a question about the market" from "replay the bars I
+    fed you", so the refusal lives with it.
+    """
+
+
+class ScannerRankUnavailableError(RuntimeError):
+    """The screen declares a ranking the evaluator does not implement.
+
+    ``ScannerDefinition.rank_by`` is a configured field, and a configured field
+    this evaluator does not read is not an ignored preference — it is a silent
+    substitution: the screen asked for one ordering and the reply carries
+    another, with nothing saying so.  A configured field must change the result
+    or be refused, which is the C03 rule this class exists to enforce.
+
+    Raised from :meth:`ScannerEngine._ranked` before any market read, so both
+    served paths that go through it -- :meth:`ScannerEngine.run` and
+    :meth:`ScannerEngine.top` -- refuse, and a screen this evaluator cannot
+    serve costs no provider quota.  Not an ``SDKError``:
+    nothing failed at a dependency, the definition asked for an ordering this
+    implementation does not have.
+    """
+
+
+def wall_time(stamp: datetime | None) -> datetime | None:
+    """*stamp* as a naive IST wall clock, or ``None``.
+
+    The platform's timestamp convention is naive IST wall clock (the
+    datalake stores it that way, and
+    :func:`tradex_domain.market_calendar.to_ist_naive` is the one
+    conversion).  A bar is compared against a decision instant in that
+    space and nowhere else, so an aware bar and a naive bar can be
+    compared with each other without either of them raising.
+    """
+    if stamp is None:
+        return None
+    return to_ist_naive(stamp)
+
+
+def bar_wall_time(candle: Candle) -> datetime | None:
+    """*candle*'s timestamp as a naive IST wall clock, or ``None``."""
+    return wall_time(getattr(candle, "timestamp", None))
+
+
+def within_decision_clock(candle: Candle, clock: datetime) -> bool:
+    """True when *candle* is stamped at or before the decision instant.
+
+    A bar with no timestamp cannot be placed in time, so it cannot be
+    shown to be within the decision: it is not.
+    """
+    wall = bar_wall_time(candle)
+    return wall is not None and wall <= clock
 
 
 def warmup_bars(conditions: Iterable[Condition]) -> int:
@@ -179,6 +308,31 @@ class ScannerEngine:
     scanner what is already held, and :meth:`_annotate` carries that on
     every result.  A scan returns the same twenty symbols whether you are
     flat or maxed out, which is the defect this answers.
+
+    **Decision clock.** Every scan is made *at an instant*: the explicit
+    ``as_of`` the caller stated, or the latest streamed bar.  The anchor
+    is normalized to naive IST wall clock once
+    (:meth:`_decision_clock`), so an aware ``as_of`` and its naive IST
+    equivalent mean the same thing, and every bar — provider history and
+    the streamed warm buffer alike — is bounded by it.  A bar stamped
+    after the decision instant is not in the past of that decision.
+
+    **Honest empties.** With ``require_decision_clock=True`` a scan that
+    cannot name a decision instant, that was given no instruments, or that
+    reads no market bar at all, raises
+    (:class:`ScannerClockUnavailableError` /
+    :class:`ScannerUniverseUnavailableError` /
+    :class:`ScannerDataUnavailableError`) instead of reporting a successful
+    scan with an empty result.  When bars did arrive and nothing matched,
+    the scan returns an empty list: that is the truth.
+
+    **Coverage.** Every executed scan records its result *per instrument* —
+    how many held bars, how many held none, and among those how many were
+    empty because the read raised rather than because the window was empty
+    (:attr:`scan_coverage`).  A total bar count cannot make that
+    distinction: in a 500-name universe one live symbol hides four hundred
+    and ninety-nine that were never readable, and the response says nothing
+    about the difference.
     """
 
     def __init__(
@@ -193,6 +347,7 @@ class ScannerEngine:
         cache_max_entries: int = _DEFAULT_CACHE_MAX_ENTRIES,
         limiter: ScanRateLimiter | None = None,
         as_of: datetime | Callable[[], datetime] | None = None,
+        require_decision_clock: bool = False,
     ) -> None:
         self._market = market
         if analytics is None:
@@ -246,6 +401,38 @@ class ScannerEngine:
         #: caller's stated decision, never a hidden ``datetime.now``
         #: inside the engine (X7).
         self._as_of = as_of
+        #: Strict decision semantics.  When on, a scan that cannot name a
+        #: decision instant, that was given no instruments, or that reads no
+        #: market bar at all, is an error
+        #: (:class:`ScannerClockUnavailableError` /
+        #: :class:`ScannerUniverseUnavailableError` /
+        #: :class:`ScannerDataUnavailableError` /
+        #: :class:`ScannerProviderUnavailableError`) rather than a successful
+        #: scan with an empty result — "nothing matched" and "there was
+        #: nothing to match" are different statements and only one of
+        #: them is true at a time.
+        #:
+        #: Off by default because the replay path is a *function of the
+        #: bars fed*: an unanchored engine there must degrade to an empty
+        #: result (never a wall-clock fetch) rather than refuse.  A caller
+        #: that is asking a question about the market — a chart scan, a
+        #: decision at a stated instant — turns it on.
+        self._require_decision_clock = require_decision_clock
+        #: Bars served to the last scan.  How the strict mode tells "the
+        #: market did not match anything" from "there was no market data
+        #: to match".
+        self._bars_read = 0
+        #: Provider reads that raised during the last scan, one entry per read
+        #: (a universe may name one symbol twice, so this is not a key set).
+        #: :meth:`_history` absorbs a failing read into that symbol's buffered
+        #: bars, which is the documented contract; this is how :meth:`_scan`
+        #: still tells a symbol it could not read apart from one that
+        #: genuinely had no bars in the window.
+        self._failed_reads: list[str] = []
+        #: Per-instrument outcome of the last *executed* scan.  Written
+        #: wholesale by :meth:`_scan` so it cannot describe a different scan
+        #: than the results it is read beside; see :attr:`scan_coverage`.
+        self._scan_coverage: dict[str, Any] = _blank_coverage()
         #: Latest streamed bar timestamp across all buffers — the replay/bar
         #: clock every provider window anchors to (X7).  ``None`` until the
         #: first bar streams; while it is ``None`` there is no bar time to
@@ -261,6 +448,25 @@ class ScannerEngine:
         if self._as_of is not None:
             return self._as_of() if callable(self._as_of) else self._as_of
         return self._latest_bar_at
+
+    def _decision_clock(self) -> datetime | None:
+        """The anchor as a naive IST wall clock: the instant every bar is
+        compared against.
+
+        One normalization, one place (F5).  A naive anchor is read as IST
+        wall clock — the platform's own convention, the one the datalake
+        stores — and an aware anchor is converted to IST wall clock, so
+        the two spellings of the same instant mean the same thing and
+        can be compared with a naive bar timestamp without raising.
+
+        ``None`` when there is no anchor at all (no ``as_of`` and nothing
+        streamed): there is no instant to decide at, and no wall clock is
+        invented for one.
+        """
+        anchor = self._anchor()
+        if anchor is None:
+            return None
+        return to_ist_naive(anchor)
 
     def _new_buffer(self) -> deque[Candle]:
         return deque(maxlen=self._buffer_cap)
@@ -301,10 +507,19 @@ class ScannerEngine:
         pre-bar answer would report a setup the book has already moved past.
         """
         self._buffers[_buffer_key(candle.instrument, candle.timeframe)].append(candle)
-        if candle.timestamp is not None and (
-            self._latest_bar_at is None or candle.timestamp > self._latest_bar_at
-        ):
-            self._latest_bar_at = candle.timestamp
+        latest = self._latest_bar_at
+        if latest is None:
+            if candle.timestamp is not None:
+                self._latest_bar_at = candle.timestamp
+        else:
+            # Compared in IST wall clock so a stream that mixes naive and
+            # aware stamps does not raise; the stored value keeps the
+            # stamp's own spelling, because the provider window is built
+            # from it and the provider owns that representation.
+            stamp = wall_time(candle.timestamp)
+            current = wall_time(latest)
+            if stamp is not None and (current is None or stamp > current):
+                self._latest_bar_at = candle.timestamp
         self._bar_version += 1
 
     def set_portfolio(self, portfolio: PortfolioSnapshot | None) -> None:
@@ -337,6 +552,34 @@ class ScannerEngine:
     def bar_version(self) -> int:
         """Counter bumped by :meth:`consume` on every streamed bar."""
         return self._bar_version
+
+    @property
+    def scan_coverage(self) -> dict[str, Any]:
+        """How much of the universe the last *executed* scan could read.
+
+        Keys: ``instruments`` (the size of the universe it walked),
+        ``with_data`` (entries whose series held at least one bar),
+        ``without_data`` (the rest), ``reads_failed`` (entries whose provider
+        read raised — a subset of ``without_data`` counted per entry, the same
+        way the others are, unless the stream carried bars for them), and
+        ``symbols_without_data`` / ``symbols_read_failed`` naming up to
+        ``_COVERAGE_PREVIEW`` of each, with ``symbols_truncated`` saying whether
+        a list was cut.  Counts are always exact and always per entry; the lists
+        are a preview of distinct symbols.  ``matched`` is how many instruments
+        cleared the conditions, which can exceed what the caller was served:
+        :meth:`run` returns at most ``definition.limit`` of them.
+        ``decision_clock`` is the instant the scan read its bars at, as an ISO
+        string; ``None`` means there was no anchor at all — neither an explicit
+        ``as_of`` nor a streamed bar — which a strict scan refuses before it
+        reaches a caller.
+
+        A scan served from the result cache does not recompute it, so on a hit
+        this describes the run that filled the entry.  That is the same scan
+        (the cache key carries the universe, the anchor and the bar version)
+        unless another definition was scanned in between, which is why the
+        route that reports coverage builds one engine per request.
+        """
+        return dict(self._scan_coverage)
 
     def invalidate_cache(self) -> int:
         """Drop every cached scan. Returns how many entries were removed."""
@@ -373,13 +616,35 @@ class ScannerEngine:
         result cache; see :meth:`_cache_key` for what makes a repeat
         legitimate.  Request-specific metadata (``correlation_id``) is stamped
         on every returned result, including cache hits.
+
+        The reply is bounded by ``definition.limit`` — the number the screen
+        declares and the number the route shows the operator.  A declared
+        ``rank_by`` this evaluator does not implement is refused rather than
+        answered with the score ordering (see :class:`ScannerRankUnavailableError`).
         """
+        ranked = self._ranked(definition, correlation_id=correlation_id)
+        return ranked[: definition.limit]
+
+    def _ranked(
+        self,
+        definition: ScannerDefinition,
+        *,
+        correlation_id: str | None = None,
+    ) -> list[ScannerResult]:
+        """The whole ranked scan, un-sliced: what ``run`` bounds and ``top`` slices."""
         from tradex_strategy.core.spec_validator import validate_scanner_definition
 
         problems = validate_scanner_definition(definition)
         if problems:
             raise ValueError(
                 "invalid scanner definition: " + "; ".join(problems)
+            )
+        if definition.rank_by != "score":
+            raise ScannerRankUnavailableError(
+                "this evaluator implements the score ranking only: the screen "
+                f"declared rank_by={definition.rank_by!r}, and answering that "
+                "with the score ordering would be a substitution the reply "
+                "cannot show"
             )
 
         key = self._cache_key(definition, definition.timeframe)
@@ -399,15 +664,99 @@ class ScannerEngine:
         conditions = definition.conditions
         needed_bars = warmup_bars(conditions)
         self._size_buffers(needed_bars)
+        clock = self._decision_clock()
+        if self._require_decision_clock and clock is None:
+            raise ScannerClockUnavailableError(
+                "the scan has no decision clock: it was given neither an "
+                "explicit as_of nor a streamed bar to anchor its window to, "
+                "so no bar could be read at all"
+            )
+        self._bars_read = 0
+        self._failed_reads = []
+        universe = list(definition.universe)
+        if self._require_decision_clock and not universe:
+            self._scan_coverage = _coverage(
+                instruments=0, with_data=0, without_data=[], reads_failed=[], matched=0, clock=clock
+            )
+            raise ScannerUniverseUnavailableError(
+                "the scan has no universe to examine: the definition names 0 "
+                "instruments, so nothing was read and an empty result would be "
+                "the statement 'no instrument matched' about a screen that "
+                "looked at nothing (decision clock "
+                f"{clock.isoformat() if clock else 'unavailable'})"
+            )
+        with_data = 0
+        without_data: list[str] = []
         results: list[tuple[ScannerResult, str | None]] = []
-        for instrument in definition.universe:
+        for instrument in universe:
             series = self._history(instrument, definition.timeframe, required_bars=needed_bars)
+            self._bars_read += len(series.candles)
+            if series.candles:
+                with_data += 1
+            else:
+                without_data.append(_instrument_key(instrument))
             result = self._evaluate(instrument, series, conditions)
             if conditions and not result.matched_conditions:
                 continue
             as_of = _series_as_of(series)
             results.append((result, as_of))
-        results.sort(key=lambda item: (-item[0].score, item[0].instrument.symbol))
+        # ``_failed_reads`` is one entry per read, not a key set: a universe may
+        # name one symbol twice (the C03 note below documents two records
+        # sharing a symbol), and a distinct-key count sitting beside entry
+        # counts makes ``without_data - reads_failed`` a claim about the market
+        # that no scan established.  The name preview stays de-duplicated, so
+        # only the number changes what it counts.
+        failed_entries = len(self._failed_reads)
+        reads_failed = sorted(set(self._failed_reads))
+        self._scan_coverage = _coverage(
+            instruments=len(universe),
+            with_data=with_data,
+            without_data=without_data,
+            reads_failed=reads_failed,
+            reads_failed_count=failed_entries,
+            matched=len(results),
+            clock=clock,
+        )
+        if self._require_decision_clock and self._bars_read == 0:
+            # Per instrument, not in total: a scan that read no bars anywhere
+            # is either a window the market has nothing in, or a set of reads
+            # that failed.  Those are different statements about different
+            # things (the window vs. this process's dependency), and the
+            # caller's status code depends on which one it is being told.
+            at_or_before = (
+                clock.isoformat() if clock else "the decision instant"
+            )
+            if reads_failed:
+                silent = [s for s in without_data if s not in set(reads_failed)]
+                raise ScannerProviderUnavailableError(
+                    "the scan could not read its market data: the provider "
+                    f"history read failed for {failed_entries} of "
+                    f"{len(universe)} instrument(s) and no bar arrived for any "
+                    f"instrument at or before {at_or_before} "
+                    f"(read failed: {_name_preview(reads_failed)}"
+                    + (
+                        f"; empty without a failing read: {_name_preview(silent)}"
+                        if silent
+                        else ""
+                    )
+                    + ")"
+                )
+            raise ScannerDataUnavailableError(
+                "no market data for the requested window: the scan read no "
+                f"bars for {len(universe)} instrument(s) at or before "
+                f"{at_or_before} (empty: {_name_preview(without_data)})"
+            )
+        # C03: the score is the primary key and the immutable instrument id is
+        # the final tie-break.  ``instrument.symbol`` is the display field, and
+        # two records can share one (a provider spelling and its canonical
+        # form); sorting on it left those tied and their order was whatever
+        # order the caller listed the universe in.
+        results.sort(
+            key=lambda item: (
+                -item[0].score,
+                str(item[0].instrument.instrument_id),
+            )
+        )
         ranked = [
             ScannerResult(
                 instrument=r.instrument,
@@ -484,7 +833,10 @@ class ScannerEngine:
             a new D1 bar never serves a pre-close answer.
         ``anchor``  the snapshot window's end (explicit ``as_of`` or latest
             bar time), so two snapshots anchored at different bar times
-            can never share an entry.
+            can never share an entry.  It is the anchor normalized to IST
+            wall clock, so the two spellings of one instant — an aware
+            value and its naive IST equivalent — are one anchor and share
+            one entry.
         ``portfolio``  the book's *content*.  This is the invalidation rule
             for holdings: a different book is a different digest and must
             miss; an identical one is the same digest and must hit, which is
@@ -516,14 +868,19 @@ class ScannerEngine:
                 "window_days": self._window_days,
                 "timeframe": str(timeframe),
                 "bar_version": self._bar_version,
-                "anchor": str(self._anchor()),
+                "anchor": str(self._decision_clock()),
                 "portfolio": _portfolio_key(self._portfolio),
             }
         )
 
     def top(self, definition: ScannerDefinition, limit: int = 20) -> list[ScannerResult]:
-        """Return the top-*limit* results from ``run()``."""
-        return self.run(definition)[:limit]
+        """Return the top-*limit* results from the ranked scan.
+
+        *limit* is the caller's number and overrides ``definition.limit``, which
+        is what bounds :meth:`run`.  Both read the same ranked scan, so the two
+        cannot disagree about what Top N means or about the order it comes in.
+        """
+        return self._ranked(definition)[:limit]
 
     # -- internals ---------------------------------------------------------------
 
@@ -550,9 +907,22 @@ class ScannerEngine:
         bar has streamed there is no bar time to anchor to, so the snapshot
         path fetches nothing and returns an empty series — the same scan
         in replay is then a pure function of the bars fed.
+
+        **Every** source of bars is bounded by the decision instant, the
+        warm buffer included (F19).  A bar stamped after the decision
+        instant is not in the past of that decision, wherever it came
+        from: serving it from the buffer while the provider path filters
+        it out would make the same question have two answers depending on
+        which path happened to serve it.
         """
         buf = self._buffers.get(_buffer_key(instrument, timeframe))
         buffered = list(buf) if buf else []
+        clock = self._decision_clock()
+        if clock is not None:
+            # The warm buffer is a source of bars like any other: a bar
+            # stamped after the decision instant must not reach the
+            # decision, however it arrived.
+            buffered = [c for c in buffered if within_decision_clock(c, clock)]
         if buffered and len(buffered) >= required_bars:
             return HistoricalSeries(
                 instrument=instrument,
@@ -584,7 +954,17 @@ class ScannerEngine:
             # has for a provider read that raises.
             self._limiter.acquire()
         try:
-            fetched = self._market.history(instrument, timeframe, start, end)
+            # Class-level lookup only: a plain ``getattr`` on the instance
+            # auto-creates the attribute on duck-typed test doubles
+            # (MagicMock brokers), which would take this branch and read an
+            # empty mock result instead of ``history()``.
+            causal = getattr(type(self._market), "history_causal", None)
+            if callable(causal) and timeframe is not Timeframe.W1:
+                # Served scan read: the C01 door, so the bar forming at the
+                # decision instant is not admitted (R16).
+                fetched = self._market.history_causal(instrument, timeframe, start, end)
+            else:
+                fetched = self._market.history(instrument, timeframe, start, end)
         except (SDKError, NotImplementedError, OSError):
             # ``NotImplementedError`` is not an ``SDKError``: the paper broker
             # raises ``PaperHistoryNotImplemented`` (C5d) rather than fabricate
@@ -597,6 +977,13 @@ class ScannerEngine:
             # branch already had. Raw ``OSError`` transport failures (a
             # ``TimeoutError``/``ConnectionError`` from a POST history read)
             # degrade the same way instead of crashing the whole scan.
+            #
+            # Absorbed, not forgotten: the read is recorded as a *failed read*
+            # so the scan that asked for it can say so.  Degrading one symbol is
+            # right; describing the whole window as empty because a third of it
+            # raised is not.  One entry per read, because the scan's other
+            # counters are per entry (see :meth:`_scan`).
+            self._failed_reads.append(_instrument_key(instrument))
             return HistoricalSeries(
                 instrument=instrument,
                 timeframe=timeframe,
@@ -605,15 +992,32 @@ class ScannerEngine:
                 end=buffered[-1].timestamp if buffered else end,
             )
         fetched_candles = [
-            c for c in (fetched.candles or [])
-            if c.timeframe is timeframe and c.timestamp <= end
+            c
+            for c in (fetched.candles or [])
+            if c.timeframe is timeframe
+            and clock is not None
+            and within_decision_clock(c, clock)
         ]
-        tail_start = buffered[0].timestamp if buffered else None
+        # Merged on the IST wall clock, so a provider bar and a streamed bar
+        # are ordered by the instant they describe, not by the spelling of
+        # their timestamps.
+        tail_start = bar_wall_time(buffered[0]) if buffered else None
         merged = [
-            c for c in fetched_candles
-            if tail_start is None or c.timestamp < tail_start
+            c
+            for c in fetched_candles
+            if tail_start is None
+            or (
+                bar_wall_time(c) is not None
+                and bar_wall_time(c) < tail_start  # type: ignore[operator]
+            )
         ] + buffered
-        merged.sort(key=lambda c: c.timestamp)
+        merged.sort(key=lambda c: bar_wall_time(c) or datetime.min)
+        # Same bar count as the streamed path, which a full buffer holds at
+        # exactly ``_buffer_cap`` bars: recursive indicators (RSI, EMA) depend on
+        # how much history they were given, so the two paths must be given the
+        # same amount (R16). shortcut: this equalizes, it does not converge;
+        # a per-indicator warmup declaration (analytics lane) is the real fix.
+        merged = merged[-self._buffer_cap :]
         return HistoricalSeries(
             instrument=instrument,
             timeframe=timeframe,
@@ -685,7 +1089,7 @@ class ScannerEngine:
             # value that passes a "below" threshold: an unwarmed ``rsi`` read
             # as 0.0 matched every instrument in the universe.
             indicator_values={k: float(v) for k, v in values.items() if v is not None},
-            rank=0,  # assigned by run()
+            rank=0,  # assigned in _scan, after the sort
         )
 
     def _value(self, series: HistoricalSeries, name: str, params: dict[str, Any]) -> float | None:
@@ -736,6 +1140,72 @@ def _series_as_of(series: HistoricalSeries) -> str | None:
 def _instrument_key(instrument: Any) -> str:
     """Stable hashable key for per-instrument buffer lookup."""
     return getattr(instrument, "symbol", None) or str(instrument)
+
+
+def _coverage(
+    *,
+    instruments: int,
+    with_data: int,
+    without_data: list[str],
+    reads_failed: list[str],
+    reads_failed_count: int | None = None,
+    matched: int,
+    clock: datetime | None,
+) -> dict[str, Any]:
+    """One scan's per-instrument read outcome, as :attr:`...scan_coverage` reports it.
+
+    Every count here is per universe *entry*, which is the only way they can be
+    compared: ``without_data`` counts every entry that ended the scan holding no
+    bar, whatever the reason, and ``reads_failed`` is the subset of those entries
+    whose provider read raised (a symbol whose read failed but whose stream
+    carried bars lands in ``with_data`` and still shows here).  A universe that
+    lists one symbol twice contributes two entries, so a universe of two copies
+    of a dead name says ``without_data: 2, reads_failed: 2``, not ``1``.  A
+    caller that needs "the scan was fully answerable" asks for
+    ``without_data == 0``; one that needs "the scan was not the market's fault"
+    asks for ``reads_failed == 0``; ``without_data - reads_failed`` is then the
+    entries that came back empty for market reasons, which is the subtraction the
+    property docstring points a caller at.
+
+    ``reads_failed_count`` is that per-entry number; it defaults to the
+    de-duplicated ``len(reads_failed)`` for a caller that has no entry count to
+    give.  The ``symbols_read_failed`` preview and ``symbols_truncated`` always
+    describe distinct keys, so they stay de-duplicated whatever the count says.
+
+    ``matched`` is how many instruments cleared the conditions *in the scan*,
+    which is not how many rows the caller was served: :meth:`ScannerEngine.run`
+    returns at most ``definition.limit`` of them.  A reply of 20 rows whose
+    coverage says ``matched: 489`` is a truncated answer; ``matched == 20`` is
+    the whole answer.  Without that difference on the wire a client cannot tell
+    a screen that found 20 from one that found 489 and showed the top 20.
+    """
+    return {
+        "instruments": instruments,
+        "with_data": with_data,
+        "without_data": len(without_data),
+        "reads_failed": len(reads_failed) if reads_failed_count is None else reads_failed_count,
+        "symbols_without_data": list(without_data[:_COVERAGE_PREVIEW]),
+        "symbols_read_failed": list(reads_failed[:_COVERAGE_PREVIEW]),
+        "matched": matched,
+        "symbols_truncated": (
+            len(without_data) > _COVERAGE_PREVIEW or len(reads_failed) > _COVERAGE_PREVIEW
+        ),
+        "decision_clock": clock.isoformat() if clock is not None else None,
+    }
+
+
+def _blank_coverage() -> dict[str, Any]:
+    """Coverage before any scan has run: nothing was asked and nothing was read."""
+    return _coverage(
+        instruments=0, with_data=0, without_data=[], reads_failed=[], matched=0, clock=None
+    )
+
+
+def _name_preview(symbols: list[str]) -> str:
+    """Up to ``_COVERAGE_PREVIEW`` names, then a count of what was cut."""
+    shown = ", ".join(symbols[:_COVERAGE_PREVIEW])
+    hidden = len(symbols) - len(symbols[:_COVERAGE_PREVIEW])
+    return shown if not hidden else f"{shown}, ... (+{hidden} more)"
 
 
 def _buffer_key(instrument: Any, timeframe: Timeframe) -> tuple[str, Timeframe]:

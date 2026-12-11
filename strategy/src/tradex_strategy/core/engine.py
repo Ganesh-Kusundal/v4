@@ -23,7 +23,7 @@ from tradex_strategy.core.routing import (
     SubscriptionRouter,
     event_instrument_id,
 )
-from tradex_strategy.core.sizing import PositionSizer, unconfigured_sizer
+from tradex_strategy.core.sizing import HeldClampSizer, PositionSizer, unconfigured_sizer
 from tradex_strategy.core.views import MarketView, PortfolioView
 
 if TYPE_CHECKING:
@@ -160,7 +160,6 @@ class ReactiveStrategyEngine:
         self._fill_reference = fill_reference
         self._bus = bus
         self._sizer = sizer if sizer is not None else unconfigured_sizer()
-        self._pipeline = DecisionPipeline(self._sizer)
         self._analytics = analytics
         self._strategies: dict[str, Any] = {}
         # Per-symbol event routing (Phase 1). Built at register() from
@@ -247,6 +246,22 @@ class ReactiveStrategyEngine:
         # values for keyword argument`` instead of winning.
         merged = {**views, **overrides}
         return StrategyContext(**merged)
+
+    def _sizer_for(self, strategy_id: str) -> Any:
+        """The sizer, clamped so this strategy's exits never exceed what it holds."""
+        if self._positions_provider is None:
+            return self._sizer
+
+        def held(instrument: Any) -> Decimal:
+            pos = self._position_for(instrument)
+            if pos is None or pos.strategy_id != strategy_id:
+                return Decimal(0)
+            return pos.quantity.value
+
+        return HeldClampSizer(self._sizer, held)
+
+    def _pipeline_for(self, strategy_id: str) -> DecisionPipeline:
+        return DecisionPipeline(self._sizer_for(strategy_id))
 
     def _position_for(self, instrument: Any) -> Position | None:
         """Open position for *instrument* from the wired provider, or None."""
@@ -335,6 +350,9 @@ class ReactiveStrategyEngine:
                 # thus ages 1 on bar N+1, 2 on bar N+2, ... Both counters
                 # advance here, once per candle — never per handler.
                 self._bar_count += 1
+                if self._analytics is not None:
+                    # Once per published candle, not once per handler.
+                    self._analytics.ingest(candle)
                 if inst_id is not None:
                     self._bar_count_by_instrument[inst_id] = (
                         self._bar_count_by_instrument.get(inst_id, 0) + 1
@@ -357,7 +375,6 @@ class ReactiveStrategyEngine:
             # values from the shared view instead of computing locally.
             view = None
             if self._analytics is not None:
-                self._analytics.ingest(candle)
                 view = self._analytics.view(candle.instrument.instrument_id, candle.timeframe)
             ctx = self._make_context(
                 bar_count=self._bar_count,
@@ -457,6 +474,9 @@ class ReactiveStrategyEngine:
                 self._pending[inst_id] = waiting
             open_price = Price(value=Decimal(str(candle.ohlc.open.value)))
             for pending in due:
+                if pending["strategy_id"] in self._gated:
+                    self._cancel_stale(pending)
+                    continue
                 version = pending.get("strategy_version", "1.0.0")
                 # Re-size against the open this order actually fills at. The
                 # provisional quantity on the pending entry was taken against
@@ -467,7 +487,7 @@ class ReactiveStrategyEngine:
                 # Declared protective levels ride the deferred signal onto the
                 # order, validated against the open this order actually fills
                 # at — not the close the strategy saw when it declared them.
-                request = self._pipeline.build_request(
+                request = self._pipeline_for(pending["strategy_id"]).build_request(
                     pending["signal"], open_price, pending["strategy_id"],
                     correlation_id=pending["correlation_id"],
                     tag=f"{pending['strategy_id']}@{version}",
@@ -479,6 +499,20 @@ class ReactiveStrategyEngine:
         # Sweep stale orders from every other instrument's queue (O(n_bars)
         # instruments × O(k) per-instrument pending).
         self._sweep_stale_pending()
+
+    def _purge_pending(self, strategy_id: str) -> None:
+        """Cancel (via ``_cancel_stale``) every deferred order of *strategy_id*."""
+        for inst_id in list(self._pending):
+            keep = []
+            for pending in self._pending[inst_id]:
+                if pending["strategy_id"] == strategy_id:
+                    self._cancel_stale(pending)
+                else:
+                    keep.append(pending)
+            if keep:
+                self._pending[inst_id] = keep
+            else:
+                del self._pending[inst_id]
 
     def _sweep_stale_pending(self) -> None:
         """Cancel deferred orders older than ``pending_max_age_bars``.
@@ -541,8 +575,8 @@ class ReactiveStrategyEngine:
         )
         log.warning(
             "strategy %s deferred order on %s cancelled after %d bars "
-            "(pending_max_age_bars=%d); strategy may be signalling on a "
-            "delisted or halted instrument",
+            "(pending_max_age_bars=%d): expired, or purged because the "
+            "strategy stopped, paused or was unregistered",
             pending["strategy_id"],
             signal.instrument.instrument_id.underlying,
             self._bar_count - pending["deferred_at_bar"],
@@ -704,7 +738,7 @@ class ReactiveStrategyEngine:
                 f"strategy {strategy_id} emitted {result.reason!r} without a "
                 "priced event (candle/quote/depth) to reference"
             )
-        request = self._pipeline.build_request(
+        request = self._pipeline_for(strategy_id).build_request(
             result, price, strategy_id,
             correlation_id=correlation_id,
             tag=tag,
@@ -749,7 +783,7 @@ class ReactiveStrategyEngine:
                 strategy_id, getattr(signal, "reason", ""),
             )
             return None
-        decision = self._sizer.size(signal, reference_price=price)
+        decision = self._sizer_for(strategy_id).size(signal, reference_price=price)
         if decision.quantity is None:
             log.error(
                 "%s: refused to size %s — %s",
@@ -823,6 +857,7 @@ class ReactiveStrategyEngine:
         """
         self._strategies.pop(strategy_id, None)
         self._gated.discard(strategy_id)
+        self._purge_pending(strategy_id)
         self._router.unsubscribe(strategy_id)
         self._dispose_strategy(strategy_id)
         if not self._strategies:
@@ -863,6 +898,7 @@ class ReactiveStrategyEngine:
         """
         if strategy_id in self._strategies:
             self._gated.add(strategy_id)
+            self._purge_pending(strategy_id)
 
     def resume_strategy(self, strategy_id: str) -> None:
         """Re-open delivery to *strategy_id* (undoes :meth:`pause_strategy`)."""
@@ -894,6 +930,7 @@ class ReactiveStrategyEngine:
         """
         # 1. Synchronous delivery gate + drop this strategy's subscriptions.
         self._gated.add(strategy_id)
+        self._purge_pending(strategy_id)
         self._dispose_strategy(strategy_id)
         # 2. Cancel working orders, UNKNOWN-aware. Positions are never read.
         failures: list[str] = []

@@ -167,6 +167,9 @@ class RiskManager:
         #: balance stops admission instead of silently skipping the gate —
         #: a recovered or unreadable balance must never read as "sufficient".
         self.fail_closed_cash: bool = False
+        #: ``(request, price) -> fee`` bound by the engine; None means no fee
+        #: is counted by the cash gate.
+        self._fee_quoter: Callable[[OrderRequest, Decimal], Decimal] | None = None
         #: Count of orders denied by ``check()`` (any gate). Read by
         #: BacktestEngine to populate ``BacktestResult.num_rejected`` without
         #: re-implementing rejection bookkeeping in its own loop.
@@ -684,9 +687,23 @@ class RiskManager:
         """Bind a zero-arg callable returning available cash (Decimal).
 
         When bound, every BUY in :meth:`check` is rejected if its incoming
-        notional exceeds the returned cash. SELLs are never cash-gated.
+        notional exceeds the returned cash. A SELL that only reduces a long is
+        never cash-gated; one that opens or grows a short must fit in free cash
+        (cash less the short notional already open).
         """
         self._cash_provider = provider
+
+    def bind_fee_quoter(self, quoter: Callable[[OrderRequest, Decimal], Decimal]) -> None:
+        """Bind a pure ``(request, price) -> fee`` quote used by the cash gate."""
+        self._fee_quoter = quoter
+
+    def _pending_buy_notional(self, request: OrderRequest, exclude_order_id: str | None) -> Decimal:
+        """Cash already committed by working BUY residuals (not yet filled)."""
+        entries = self._reservation_entries(
+            exclude_order_id=exclude_order_id,
+            exclude_correlation_id=self._reservation_key(request),
+        )
+        return sum((q * p for _, q, p in entries if q > 0), Decimal(0))
 
     @property
     def cash_provider_bound(self) -> bool:
@@ -726,12 +743,16 @@ class RiskManager:
             # at the top. Every gate below reads from this tuple, so a
             # request with a matching budget sees its slice, and a
             # request with no budget falls back to the global caps.
-            (
-                max_order_value,
-                max_position_value,
-                max_daily_loss_amt,
-                max_drawdown_pct,
-            ) = self._active_budget(request)
+            # R05: the account caps ALWAYS apply; a matching budget adds a
+            # second, tighter-or-looser set. Deny if either fails.
+            account_caps = (
+                self._max_order_value, self._max_position_value,
+                self._max_daily_loss_amt, self._max_drawdown_pct,
+            )
+            budget_caps = self._active_budget(request)
+            cap_sets = [account_caps]
+            if budget_caps != account_caps:
+                cap_sets.append(budget_caps)
 
             # C4: defensive tz check. Mixing tz-aware and tz-naive datetimes
             # in the rate-limit window subtraction raises TypeError deep
@@ -775,7 +796,9 @@ class RiskManager:
                     return self._deny("marks_not_fresh", now=now)
 
             # Order value check (per-strategy or global)
-            if max_order_value is not None:
+            for max_order_value, *_ in cap_sets:
+                if max_order_value is None:
+                    continue
                 mark = self._mark_for_trade(request)
                 if mark is None:
                     if self._reject_unknown_market_value:
@@ -807,7 +830,38 @@ class RiskManager:
                             return self._deny("cash_unavailable", now=now)
                     else:
                         incoming = self._incoming_exposure(request)
+                        mark = self._mark_for_trade(request)
+                        if self._fee_quoter is not None and mark is not None:
+                            incoming += self._fee_quoter(request, mark)
+                        incoming += self._pending_buy_notional(request, exclude_order_id)
                         if incoming > Decimal(str(cash)):
+                            return self._deny("insufficient_cash", now=now)
+            elif self._short_added_quantity(request) > 0:
+                # A SELL that opens or grows a short is a credit only on paper:
+                # the proceeds stand against the borrowed shares. It must be
+                # funded by FREE cash, i.e. cash less the short notional already
+                # open, or each short's proceeds would fund the next one.
+                provider = getattr(self, "_cash_provider", None)
+                cash = None
+                if provider is not None:
+                    try:
+                        cash = provider()  # type: ignore[misc]
+                    except Exception:
+                        cash = None
+                if cash is None:
+                    if self.fail_closed_cash:
+                        return self._deny("cash_unavailable", now=now)
+                else:
+                    mark = self._mark_for_trade(request)
+                    if mark is None:
+                        if self.fail_closed_cash:
+                            return self._deny("unknown_market_value", now=now)
+                    else:
+                        needed = self._short_added_quantity(request) * mark
+                        if self._fee_quoter is not None:
+                            needed += self._fee_quoter(request, mark)
+                        free = Decimal(str(cash)) - self._open_short_notional()
+                        if needed > free:
                             return self._deny("insufficient_cash", now=now)
 
             # Position value check (per-strategy or global). Compare the
@@ -819,13 +873,15 @@ class RiskManager:
             # marked must never reserve zero. Deny exposure-increasing
             # requests while any exist; reductions/flattens stay allowed
             # (same never-block-a-flatten semantics as the caps below).
-            if max_position_value is not None:
+            if any(c[1] is not None for c in cap_sets):
                 resulting_exposure, _ = self._resulting_exposures(
                     request, exclude_order_id=exclude_order_id,
                 )
                 if self._unmarkable_reservations > 0 and self._increases_exposure(request):
                     return self._deny("unmarkable_reservation", now=now)
-                if resulting_exposure > max_position_value:
+                if any(
+                    c[1] is not None and resulting_exposure > c[1] for c in cap_sets
+                ):
                     return self._deny("position_value_exceeded", now=now)
 
             # Gross / net exposure limits (global). Deny when the book
@@ -862,9 +918,9 @@ class RiskManager:
             # the one reading this block must never act on: fail closed on a
             # stale mark rather than evaluate the guard against a reset zero.
             if (
-                max_daily_loss_amt is not None
-                or max_drawdown_pct is not None
-            ) and self._positions_provider is not None:
+                any(c[2] is not None or c[3] is not None for c in cap_sets)
+                and self._positions_provider is not None
+            ):
                 increases = self._increases_exposure(request)
                 if self._stale_marks(now) and increases:
                     return self._deny("marks_not_fresh", now=now)
@@ -877,15 +933,19 @@ class RiskManager:
                     if self._book_is_attributed()
                     else None
                 )
-                net, peak = self._session_net_for(bucket, now)
-                if max_daily_loss_amt is not None and (
-                    net <= -max_daily_loss_amt
-                ) and increases:
-                    return self._deny("daily_loss_exceeded", now=now)
-                if max_drawdown_pct is not None:
-                    dd = self._drawdown_of(peak, net)
-                    if dd is not None and dd >= max_drawdown_pct and increases:
-                        return self._deny("drawdown_exceeded", now=now)
+                for i, (_, _, max_daily_loss_amt, max_drawdown_pct) in enumerate(cap_sets):
+                    # Account caps read the whole book; the budget reads its slice.
+                    net, peak = self._session_net_for(
+                        None if (i == 0 and len(cap_sets) > 1) else bucket, now,
+                    )
+                    if max_daily_loss_amt is not None and (
+                        net <= -max_daily_loss_amt
+                    ) and increases:
+                        return self._deny("daily_loss_exceeded", now=now)
+                    if max_drawdown_pct is not None:
+                        dd = self._drawdown_of(peak, net)
+                        if dd is not None and dd >= max_drawdown_pct and increases:
+                            return self._deny("drawdown_exceeded", now=now)
 
             # Rate limit check
             if self._max_orders_per_minute is not None:
@@ -1193,6 +1253,33 @@ class RiskManager:
                     long_after > long_before or short_after > short_before
                 )
         return True
+
+    def _short_added_quantity(self, request: OrderRequest) -> Decimal:
+        """Quantity by which *request* would grow this instrument's short book."""
+        if request.side is not OrderSide.SELL:
+            return Decimal(0)
+        held = Decimal(0)
+        if self._positions_provider is not None:
+            for pos in self._positions_provider():
+                if pos.instrument == request.instrument:
+                    held = pos.quantity.value
+                    break
+        after = held - request.quantity.value
+        return max(max(-after, Decimal(0)) - max(-held, Decimal(0)), Decimal(0))
+
+    def _open_short_notional(self) -> Decimal:
+        """Marked notional of every short position currently open."""
+        total = Decimal(0)
+        if self._positions_provider is None:
+            return total
+        for pos in self._positions_provider():
+            qty = getattr(pos, "quantity", None)
+            avg = getattr(pos, "avg_price", None)
+            if qty is None or avg is None or qty.value >= 0:
+                continue
+            mark = self._mark_price(getattr(pos, "instrument", None))
+            total += -qty.value * (mark if mark is not None else avg.value)
+        return total
 
     def _opens_short(self, request: OrderRequest) -> bool:
         """True when a SELL would open or grow a short position.
