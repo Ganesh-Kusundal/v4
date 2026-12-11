@@ -342,6 +342,7 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     # Nothing here is a namespace or a callable with side effects — these are
     # all leaf constructors that either return an argument or raise.
     ("builtins", "ValueError"),
+    ("zoneinfo", "ZoneInfo"),  # tzinfo for aware datetimes stamped in IST (tape/live paths)
     ("datetime", "date"),
     ("datetime", "datetime"),
     ("datetime", "timedelta"),
@@ -449,6 +450,25 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
 })
 
 
+def _zoneinfo_pickle_getattr(obj: object, name: str) -> object:
+    """Guarded ``getattr`` for the one legitimate pickle reconstruction.
+
+    ``zoneinfo.ZoneInfo`` pickles (protocol 4) as
+    ``getattr(ZoneInfo, "_unpickle")("Asia/Kolkata", ...)`` — the GLOBAL is
+    ``builtins.getattr``, which must never be allowlisted generally (it can
+    reach any attribute on any class). This stand-in permits exactly that
+    one lookup on exactly that one class and refuses everything else.
+    """
+    from zoneinfo import ZoneInfo
+
+    if obj is ZoneInfo and name == "_unpickle":
+        return ZoneInfo._unpickle
+    raise UnpickleSecurityError(
+        f"refusing getattr({obj!r}, {name!r}) during unpickling: only "
+        "zoneinfo.ZoneInfo._unpickle reconstruction is permitted"
+    )
+
+
 class _AllowlistUnpickler(pickle.Unpickler):
     """An ``Unpickler`` that resolves only an explicit set of classes.
 
@@ -470,6 +490,8 @@ class _AllowlistUnpickler(pickle.Unpickler):
         self._allowed = allowed
 
     def find_class(self, module: str, name: str) -> type:
+        if (module, name) == ("builtins", "getattr"):
+            return _zoneinfo_pickle_getattr  # type: ignore[return-value]
         key = (module, name)
         if key not in self._allowed:
             raise UnpickleSecurityError(

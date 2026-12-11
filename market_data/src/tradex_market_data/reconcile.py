@@ -279,7 +279,7 @@ def reconcile_symbol(store: ParquetStorage, broker: Any, symbol: str, *,
     return report
 
 
-def render_report(report: SymbolReport) -> str:
+def render_reconcile_report(report: SymbolReport) -> str:
     """Human-readable per-symbol report (string form of the old script output)."""
     lines: list[str] = []
     ratios = report.ratios()
@@ -332,5 +332,5 @@ __all__ = [
     "fetch_source",
     "lake_span",
     "reconcile_symbol",
-    "render_report",
+    "render_reconcile_report",
 ]

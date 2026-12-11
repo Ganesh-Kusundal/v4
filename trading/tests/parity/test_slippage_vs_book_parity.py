@@ -66,6 +66,7 @@ import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
+import tempfile
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -321,7 +322,7 @@ def _run_path(
     bus = ReactiveBus()
     session = TradingSession.paper(
         bus=bus,
-        config=AppConfig(risk=permissive_risk(),
+        config=AppConfig(risk=permissive_risk(), runtime_dir=tempfile.mkdtemp(prefix="slip-run"),
             execution=ExecutionConfig(
                 fees_enabled=True,
                 fill_path=fill_path,

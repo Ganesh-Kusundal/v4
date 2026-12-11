@@ -1168,7 +1168,10 @@ class BacktestEngine:
 
         bus.of_type(OrderFilled).subscribe(_on_fill)
 
+        rejected_events = [0]
+
         def _on_rejected(ev: OrderRejected) -> None:
+            rejected_events[0] += 1
             ts = getattr(ev.order, "reference_timestamp", None)
             stop, target, trailing = _legs_of(ev.order)
             # A rejected protective exit never executed: its lot stays at
@@ -1701,9 +1704,13 @@ class BacktestEngine:
             if o.status == OrderStatus.FILLED
         ]
         num_trades = len(filled_orders)
-        rejected = (
+        # The engine's order gate (kill switch / arming) rejects before the
+        # risk manager runs, so its count alone reports 0 for a fully blocked
+        # run. The bus saw every rejection either way.
+        rejected = max(
             self._risk_manager.rejected_count
-            if self._risk_manager is not None else 0
+            if self._risk_manager is not None else 0,
+            rejected_events[0],
         )
         total_fees = engine.cash_snapshot().total_fees
 

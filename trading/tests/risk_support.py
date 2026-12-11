@@ -89,11 +89,11 @@ def permissive_risk(**overrides: Any) -> RiskConfig:
         **_PERMISSIVE_VALUE_LIMITS,
         **_PERMISSIVE_PNL_LIMITS,
         "allow_short": True,
-        # W1A journal-always + fail-closed cash: a test session that may trade
-        # declares ample opening cash, or boot cannot anchor a balance and
-        # every BUY is denied (cash_anchor_missing). Override cash_provider
-        # in tests that exercise cash denial.
-        "cash_provider": lambda: Decimal("10000000"),
+        # NOTE (INT wave-1 merge): do NOT add a default cash_provider here.
+        # Boot anchors cash from it and then reconciles against fake-broker
+        # funds in boot tests — a declared provider that disagrees with the
+        # fake venue trips startup cash drift and halts the session. Tests
+        # that need an anchored balance seed one explicitly (restore_cash).
         **overrides,
     }
     return RiskConfig(**base)

@@ -82,7 +82,7 @@ from tradex_domain.research import (
     ReplayEnvelope,
     Reservation,
     ReservationState,
-    RiskDecision,
+    ResearchRiskDecision,
     RiskPolicy,
     RunError,
     RunMode,
@@ -1211,7 +1211,7 @@ def test_released_reservation_must_not_keep_quantity() -> None:
 
 
 def test_risk_decision_round_trip_and_refusal_needs_a_reason() -> None:
-    decision = RiskDecision(
+    decision = ResearchRiskDecision(
         intent_id="intent-1",
         account_id="acc-1",
         binding_id="binding-1",
@@ -1227,9 +1227,9 @@ def test_risk_decision_round_trip_and_refusal_needs_a_reason() -> None:
         position_slots=1,
         halt_epoch=0,
     )
-    assert RiskDecision.from_dict(decision.to_dict()) == decision
+    assert ResearchRiskDecision.from_dict(decision.to_dict()) == decision
     with pytest.raises(ContractValidationError):
-        RiskDecision(
+        ResearchRiskDecision(
             intent_id="intent-2",
             account_id="acc-1",
             binding_id="binding-1",

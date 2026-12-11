@@ -641,6 +641,8 @@ def test_post_order_rejects_active_replay_guard_and_recovers():
     from datetime import UTC, datetime
     from decimal import Decimal
 
+    session.engine.restore_cash(Decimal("10000000"), re_anchor=True)
+
     from tradex_domain.instruments import Equity
     from tradex_domain.market import Quote
     from tradex_domain.value_objects import Price
@@ -1551,6 +1553,8 @@ class TestPaperSessionEndToEnd:
         # W1A fail-closed pricing needs a cache quote (INT wave-1 merge fix).
         from datetime import UTC, datetime
         from decimal import Decimal
+
+        session.engine.restore_cash(Decimal("10000000"), re_anchor=True)
 
         from tradex_domain.instruments import Equity
         from tradex_domain.market import Quote

@@ -254,7 +254,9 @@ def warmup_bars(conditions: Iterable[Condition]) -> int:
     an indicator that is still not warm returns no match rather than a number.
     """
     longest = max((_declared_period(c.name, c.params) for c in conditions), default=0)
-    return longest + _WARMUP_MARGIN_BARS
+    # Raw price fields declare no period: one bar (the current bar itself) is
+    # their whole warmup — the smoothing margin applies only to indicators.
+    return longest + _WARMUP_MARGIN_BARS if longest else 1
 
 
 def _declared_period(name: str, params: Mapping[str, Any]) -> int:

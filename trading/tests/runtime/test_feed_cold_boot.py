@@ -233,8 +233,10 @@ def test_cold_boot_recovery_failure_refuses_and_says_why(
         assert feed.supervisor.state is FeedState.HALTED
         assert history.calls, "recovery must have been attempted"
         # The refusal holds: orders are still gated, not silently admitted.
-        assert session.engine.submit(_order("cold-boot-refused")).message == (
-            "feed_not_ready"
+        # W1A: live entry is disarmed until armed, and that gate answers first;
+        # either reason is a refusal, which is what this test pins.
+        assert session.engine.submit(_order("cold-boot-refused")).message in (
+            "feed_not_ready", "live_orders_disarmed",
         )
     finally:
         session.stop()

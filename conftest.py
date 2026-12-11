@@ -176,7 +176,19 @@ def _release_leaked_writer_locks() -> None:
     the leak. Removing the lock files between tests restores that
     isolation (the leaked fd keeps its flock on an unlinked inode,
     which blocks nobody).
+
+    Journal-always (W1A) extends the same logic to the journal files
+    themselves: every boot now replays the shared default journal, so
+    fills/cash/kill-switch state written by earlier tests would leak
+    into later boots. Deleting the pinned dir's sqlite journals before
+    each test restores per-test isolation; no session-scoped boot
+    fixtures exist in the suites (verified by grep), and within-test
+    multi-boot persistence is unaffected (cleanup runs before the test).
     """
+    if _pinned_runtime_dir is not None:
+        _root = Path(_pinned_runtime_dir)
+        for _path in list(_root.rglob("*.sqlite*")) + list(_root.rglob("*.db*")):
+            _path.unlink(missing_ok=True)
     yield
     if _pinned_runtime_dir is None:
         return

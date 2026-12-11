@@ -474,7 +474,7 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
         print(json.dumps(report.as_dict(), indent=2, default=str))
     else:
         for rep in report.reports:
-            print(reconcile_mod.render_report(rep))
+            print(reconcile_mod.render_reconcile_report(rep))
         if args.apply:
             unfixed = (report.residual
                        + sum(len(r.skipped) for r in report.reports)

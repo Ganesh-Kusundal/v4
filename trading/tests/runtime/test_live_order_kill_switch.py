@@ -25,7 +25,7 @@ live test here also asserts the two things that distinguish the master gate:
 
 * the session came up ``READY`` with a ``READY`` feed, so nothing upstream of
   risk could have refused the order, and
-* the ``orders.rejection_reason.live_orders_disabled`` counter incremented,
+* the ``orders.rejection_reason.live_orders_disarmed`` counter incremented,
   which is the reason string ``RiskManager`` actually passed. The engine's own
   message is the undifferentiated ``risk_check_failed``, so the counter is the
   only place the specific gate is visible end to end.
@@ -93,7 +93,7 @@ _INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
 #: The counter ``RiskManager._deny`` bumps for the master gate specifically.
 #: Checked in tests below via the metrics registry boot already wires.
-_GATE_REASON = "orders.rejection_reason.live_orders_disabled"
+_GATE_REASON = "orders.rejection_reason.live_orders_disarmed"
 
 
 def _live_broker() -> MagicMock:
@@ -304,7 +304,7 @@ class TestLiveClosedGateRefusesSubmits:
                 for name, value in registry.snapshot().items()
                 if name.startswith("orders.rejection_reason.")
             }
-            assert reasons == {"live_orders_disabled": 1}, (
+            assert reasons == {"live_orders_disarmed": 1}, (
                 "the master gate must be the sole reason this order was "
                 f"refused, got {reasons}"
             )

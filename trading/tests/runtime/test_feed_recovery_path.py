@@ -93,8 +93,19 @@ def _history_provider(tmp_path) -> ParquetHistoryProvider:
 
 
 def _ready_feed(*, stale_after: float = 0.05) -> MarketFeed:
-    """A real feed on a real paper broker, subscribed and READY."""
-    feed = MarketFeed(broker=PaperBroker(), bus=ReactiveBus(), stale_after=stale_after)
+    """A real feed on a real paper broker, subscribed and READY.
+
+    W1D T1: an unbound PaperBroker now raises StreamBackendMissing on
+    subscribe instead of returning an inert backend, so bind a stub
+    in-memory backend (INT wave-1 merge fix).
+    """
+    from unittest.mock import MagicMock
+
+    broker = PaperBroker()
+    backend = MagicMock()
+    backend.subscribe_quotes.return_value = MagicMock()
+    broker._ws_backend = backend  # noqa: SLF001
+    feed = MarketFeed(broker=broker, bus=ReactiveBus(), stale_after=stale_after)
     feed.subscribe([_RELIANCE])
     supervisor = feed.supervisor
     supervisor.connected()
