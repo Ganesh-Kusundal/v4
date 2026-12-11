@@ -291,14 +291,30 @@ class ReplayRun:
         self.paused: bool = False
         self.speed: float = 1.0
 
+    def _check_abort(self) -> None:
+        """Honor the pipeline's error policy (match ``run_backtest``):
+        ``"abort"`` stops the run and re-raises the first pipeline error;
+        ``"count_and_continue"`` keeps stepping (error already recorded
+        and counted by the pipeline handler)."""
+        if (
+            self.pipeline.on_handler_error == "abort"
+            and self.pipeline.pipeline_errors
+        ):
+            raise self.pipeline.pipeline_errors[0]
+
     def play(self) -> None:
-        """Step from the cursor to the end of the tape (unless paused)."""
+        """Step from the cursor to the end of the tape (unless paused).
+
+        An ``"abort"`` pipeline stops at the first pipeline error and
+        re-raises it (cursor left just past the failing event; the caller
+        owns teardown/seek)."""
         self.paused = False
         while self.cursor < len(self._events):
             if self.paused:
                 return
             self.pipeline.step(self._events[self.cursor])
             self.cursor += 1
+            self._check_abort()
             if self._sleep is not None and self.cursor < len(self._events):
                 self._sleep(1.0 / self.speed)
 
@@ -316,6 +332,7 @@ class ReplayRun:
             return False
         self.pipeline.step(self._events[self.cursor])
         self.cursor += 1
+        self._check_abort()
         return True
 
     def seek(self, ts: datetime) -> None:
@@ -330,6 +347,7 @@ class ReplayRun:
                 break
             self.pipeline.step(self._events[self.cursor])
             self.cursor += 1
+            self._check_abort()
 
 
 __all__ = ["BacktestResult", "ReplayRun", "run_backtest"]

@@ -261,6 +261,143 @@ def test_replay_seek_refolds_from_snapshot() -> None:
     run.pipeline.close()
 
 
+class _FeeBlindRiskManager:
+    """Risk gate blind to fees, so the ledger floor (notional + fee) is what
+    refuses the fill — the cash-atomicity rig from trading replay tests."""
+
+    def __init__(self) -> None:
+        from tradex_execution.risk import RiskManager
+
+        self._inner = RiskManager()
+
+    def bind_fee_quoter(self, quoter: object) -> None:
+        return None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _ReturningOneShare:
+    """Returns (not records) one BUY signal on bar 0: fills at bar 1's open."""
+
+    strategy_id = "one-share"
+    version = "1.0.0"
+
+    def __init__(self) -> None:
+        self.signals: list[Signal] = []
+        self._bar = 0
+
+    @property
+    def instruments(self):
+        return [_INST.instrument_id]
+
+    def on_start(self, context: Any) -> None:
+        return None
+
+    def on_stop(self) -> None:
+        return None
+
+    def on_quote(self, context: Any, quote: Any) -> None:
+        return None
+
+    def on_depth(self, context: Any, depth: Any) -> None:
+        return None
+
+    def on_fill(self, context: Any, fill: Any) -> None:
+        return None
+
+    def on_event(self, event: Any) -> None:
+        return None
+
+    def on_bar(self, context: Any, bar: Candle) -> Any:
+        self._bar += 1
+        if self._bar != 1:
+            return None
+        signal = Signal(
+            instrument=_INST, direction=OrderSide.BUY, strength=1.0,
+            quantity=Quantity(Decimal("1")), reason="bar1",
+            timestamp=bar.timestamp,
+        )
+        self.signals.append(signal)
+        return signal
+
+
+def _failing_factory(on_handler_error: str) -> Any:
+    """Pipeline whose bar-1 fill the 999.00 capital cannot pay for (fee tips
+    it over) — the engine publishes ErrorOccurred and the pipeline records it."""
+
+    def factory() -> Any:
+        plan = PlanSpec(
+            universe=(str(_INST.instrument_id),),
+            screen=None,
+            scan=None,
+            strategy=StrategySpec(id="one-share"),
+            risk=_LIMITS,
+            sizing={},
+            fill_model="simulated",
+        )
+        return build_pipeline(
+            plan=plan,
+            source=ListEventSource([]),
+            order_events=ListEventSource([]),
+            clock=SimClock(start=_T0),
+            fill_source=SimulatedFillSource(),
+            journal=InMemoryEventStore(),
+            limits=_LIMITS,
+            guards=Guards.memory(),
+            on_handler_error=on_handler_error,
+            opening_cash=Money(amount=Decimal("999")),
+            cash_source=None,
+            fees=FeeCalculator(),
+            metrics=None,
+            bus_threading="plain",
+            corporate_actions=None,
+            execution=ExecutionKnobs.backtest(),
+            strategies=[_ReturningOneShare()],
+            risk_manager=_FeeBlindRiskManager(),  # type: ignore[arg-type]
+            allow_short=True,
+        )
+
+    return factory
+
+
+def _failing_candles() -> list[Candle]:
+    return [_candle(0, 100.0), _candle(1, 999.0), _candle(2, 500.0), _candle(3, 500.0)]
+
+
+def test_replay_abort_policy_surfaces_pipeline_error() -> None:
+    """Fix round: an abort-policy replay stops at the failing event and the
+    error surfaces — it must not step on silently to the end of the tape."""
+    import pytest
+
+    run = ReplayRun(
+        "replay-abort",
+        pipeline_factory=_failing_factory("abort"),
+        events=_failing_candles(),
+    )
+    with pytest.raises(ValueError, match="insufficient buying power"):
+        run.play()
+    # Stopped at the failing fill (bar 1 stepped, cursor just past it),
+    # error recorded on the pipeline for inspection.
+    assert run.cursor == 2
+    assert run.pipeline.pipeline_errors
+    run.pipeline.close()
+
+
+def test_replay_count_and_continue_keeps_stepping() -> None:
+    """Fix round: count_and_continue records the error and plays the whole
+    tape — no raise, cursor at the end."""
+    run = ReplayRun(
+        "replay-continue",
+        pipeline_factory=_failing_factory("count_and_continue"),
+        events=_failing_candles(),
+    )
+    run.play()  # must not raise
+    assert run.cursor == len(run._events)
+    assert run.pipeline.pipeline_errors
+    run.pipeline.close()
+
+
 def _manifest() -> ExperimentManifest:
     return ExperimentManifest(
         experiment_id="t8-driver",
