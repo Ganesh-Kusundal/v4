@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
+
 from tradex_domain import protocols
 from tradex_domain.day import DayState, KillState, TradingDay
 from tradex_domain.enums import OrderSide, Timeframe

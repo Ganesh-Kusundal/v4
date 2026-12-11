@@ -14,8 +14,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
-from tradex_domain.protocols import TradingClock
-
 
 class LiveClock:
     """Wall-clock for live and paper environments."""
@@ -87,6 +85,3 @@ class ReplayClock:
     def is_live(self) -> bool:
         return False
 
-
-# Verify protocol conformance at import time.
-assert isinstance(LiveClock(), TradingClock) or True  # runtime_checkable

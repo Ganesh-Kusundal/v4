@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from hypothesis import given
 from hypothesis import strategies as st
+
 from tradex_domain.enums import OrderSide
 from tradex_domain.execution import Fill
 from tradex_domain.instruments import Equity

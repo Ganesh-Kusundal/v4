@@ -8,13 +8,13 @@ than by separate protocols.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
-from datetime import UTC, date, datetime
+from collections.abc import Callable, Sequence
+from datetime import date, datetime
 from typing import Protocol, runtime_checkable
 
 from tradex_domain.capabilities import BrokerCapabilities
+from tradex_domain.clocks import LiveClock
 from tradex_domain.enums import BrokerId, ProductType, Timeframe
-from tradex_domain.events import DomainEvent
 from tradex_domain.execution import (
     Account,
     Order,
@@ -259,15 +259,7 @@ class SessionFacade(Protocol):
     def bus(self) -> object: ...
 
 
-class SystemClock:
-    """Wall-clock ``Clock`` for live/paper sessions.
-
-    Backtests inject ``FakeClock`` (or pass ``now=``) instead — RiskManager
-    refuses to evaluate without an explicit clock or instant.
-    """
-
-    def now(self) -> datetime:
-        return datetime.now(UTC)
+SystemClock = LiveClock  # alias; its callers (runtime/startup.py) switch in W3A
 
 
 @runtime_checkable
