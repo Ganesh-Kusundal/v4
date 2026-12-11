@@ -98,7 +98,9 @@ def _backtest_fees() -> Decimal:
 
     result = BacktestEngine(
         fee_calculator=FeeCalculator(),
-        initial_capital=OPENING_CASH,
+        # W3A: cash fails closed (no negative ledger), so the replayed
+        # partials — ~1M of notional — need capital above their total.
+        initial_capital=Decimal("10000000"),
     ).run(_PassThrough(), _partials())
     assert len(result.fills) == PARTIAL_COUNT, (
         f"expected {PARTIAL_COUNT} partial fills, got {len(result.fills)} — "
@@ -130,7 +132,8 @@ def test_the_cap_actually_binds_on_this_fixture() -> None:
     fills = _partials()
 
     uncapped = sum(
-        (calculator.calculate(f).amount for f in fills), Decimal("0"),
+        (calculator.calculate(f).amount for f in fills),
+        Decimal("0"),
     )
     accrued = Decimal("0")
     capped = Decimal("0")
@@ -168,7 +171,8 @@ def test_the_uncapped_total_is_higher() -> None:
     """Pin the size of the regression so it cannot return unnoticed."""
     calculator = FeeCalculator()
     uncapped = sum(
-        (calculator.calculate(f).amount for f in _partials()), Decimal("0"),
+        (calculator.calculate(f).amount for f in _partials()),
+        Decimal("0"),
     )
     capped = _engine_fees()
 

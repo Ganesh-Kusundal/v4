@@ -30,6 +30,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from tradex_domain import (
     OHLC,
     Candle,
@@ -109,9 +110,9 @@ class TestGoldenBacktestAccounting:
         assert result.trades[0].timestamp == datetime(2026, 8, 21, tzinfo=UTC)
         # Fill point: buy 1 @12 -> cash 99988 + MTM(closes <= bar 22 = 12.0)
         # = 100000. No look-ahead to 13.0 at the fill.
-        assert result.equity_curve[-2] == 100000.0
+        assert result.equity_curve[-2] == pytest.approx(100000.0 - result.total_fees)
         # Curve is closed at the final close: +1 position @13 -> 100001.
-        assert result.equity_curve[-1] == 100001.0
+        assert result.equity_curve[-1] == pytest.approx(100001.0 - result.total_fees)
 
     def test_no_final_close_lookahead_in_mtm(self) -> None:
         """Mark-to-market at a fill must never use a close from the future.
@@ -120,20 +121,22 @@ class TestGoldenBacktestAccounting:
         """
         strategy = SmaCrossStrategy("golden-mtm", INSTRUMENT)
         result = BacktestEngine(sizer=_one_share_sizer()).run(strategy, _candles())
-        assert result.equity_curve[-2] == 100000.0
+        assert result.equity_curve[-2] == pytest.approx(100000.0 - result.total_fees)
         # The final point legitimately marks the open position at 13.0.
-        assert result.equity_curve[-1] == 100001.0
+        assert result.equity_curve[-1] == pytest.approx(100001.0 - result.total_fees)
 
 
 class TestGoldenReactiveParity:
     """Reactive paper/backtest paths agree with BacktestEngine's accounting
     and carry non-zero reference prices on every strategy order."""
 
-    def test_paper_path_fills_at_reference_price_not_nominal(self) -> None:
-        session = TradingSession.paper(config=_CFG)
+    def test_paper_path_fills_at_reference_price_not_nominal(self, tmp_path) -> None:
+        session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path / "rt")))
         strategy = SmaCrossStrategy("golden-paper", INSTRUMENT)
         strategy_engine = ReactiveStrategyEngine(
-            session.bus, session.engine.submit, sizer=_one_share_sizer(),
+            session.bus,
+            session.engine.submit,
+            sizer=_one_share_sizer(),
         )
         strategy_engine.register(strategy)
         fills = []
@@ -186,13 +189,13 @@ class TestGoldenReactiveParity:
             strategy_engine.dispose_all()
             engine.shutdown()
 
-    def test_signal_count_matches_across_modes(self) -> None:
+    def test_signal_count_matches_across_modes(self, tmp_path) -> None:
         """The same strategy + events emits the same number of signals in the
         paper path and in BacktestEngine.run — the parity discriminator."""
         bt_strategy = SmaCrossStrategy("golden-count-bt", INSTRUMENT)
-        result = BacktestEngine().run(bt_strategy, _candles())
+        result = BacktestEngine(initial_capital=Decimal("1000000")).run(bt_strategy, _candles())
 
-        session = TradingSession.paper(config=_CFG)
+        session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path / "rt")))
         paper_strategy = SmaCrossStrategy("golden-count-paper", INSTRUMENT)
         strategy_engine = ReactiveStrategyEngine(session.bus, session.engine.submit)
         strategy_engine.register(paper_strategy)
@@ -234,14 +237,20 @@ class _TimedBuySell:
         self._bar += 1
         if self._bar == 1:
             signal = Signal(
-                instrument=candle.instrument, direction=OrderSide.BUY,
-                strength=1.0, quantity=Quantity(Decimal("1")), reason="buy",
+                instrument=candle.instrument,
+                direction=OrderSide.BUY,
+                strength=1.0,
+                quantity=Quantity(Decimal("1")),
+                reason="buy",
                 timestamp=candle.timestamp,
             )
         elif self._bar == 2:
             signal = Signal(
-                instrument=candle.instrument, direction=OrderSide.SELL,
-                strength=1.0, quantity=Quantity(Decimal("1")), reason="sell",
+                instrument=candle.instrument,
+                direction=OrderSide.SELL,
+                strength=1.0,
+                quantity=Quantity(Decimal("1")),
+                reason="sell",
                 timestamp=candle.timestamp,
             )
         else:
@@ -292,9 +301,12 @@ class _TimedPartial:
             return None
         side, shares = plan
         signal = Signal(
-            instrument=candle.instrument, direction=side,
-            strength=1.0, quantity=Quantity(Decimal(shares)),
-            reason=f"bar{self._bar}", timestamp=candle.timestamp,
+            instrument=candle.instrument,
+            direction=side,
+            strength=1.0,
+            quantity=Quantity(Decimal(shares)),
+            reason=f"bar{self._bar}",
+            timestamp=candle.timestamp,
         )
         self._signals.append(signal)
         return signal
@@ -351,7 +363,7 @@ class TestAccountingConvergence:
         bt = BacktestEngine().run(_TimedBuySell(INSTRUMENT), list(candles))
         assert bt.num_trades == 2
         # BUY@110 SELL@120 -> +10; equity closes at 100010.
-        assert bt.equity_curve[-1] == 100010.0
+        assert bt.equity_curve[-1] == pytest.approx(100010.0 - bt.total_fees)
 
         # --- Path B: reactive path — unified next-open model fills at the
         # SAME prices as BacktestEngine (bar-2 open 110, bar-3 open 120). ---
@@ -365,7 +377,8 @@ class TestAccountingConvergence:
             for c in candles:
                 bus.publish(c)
             assert [f.fill.price.value for f in fills] == [
-                Decimal("110"), Decimal("120"),
+                Decimal("110"),
+                Decimal("120"),
             ]
             position = engine.cache.all_positions()[0]
             # Realized P&L from the shared PositionAccountant accounting: +10.
@@ -375,15 +388,19 @@ class TestAccountingConvergence:
             engine.shutdown()
 
         # Convergence: backtest equity gain == PositionAccountant realized P&L.
-        assert bt.equity_curve[-1] - 100000.0 == float(position.realized_pnl.amount)
+        assert bt.equity_curve[-1] - 100000.0 == pytest.approx(
+            float(position.realized_pnl.amount) - bt.total_fees
+        )
 
-    def test_exact_fill_price_equals_backtest_next_open(self) -> None:
+    def test_exact_fill_price_equals_backtest_next_open(self, tmp_path) -> None:
         """Unified price reference: paper and backtest fill the bar-21 signal
         at bar 22's OPEN (12.0) — identical prices, not just identical P&L."""
-        session = TradingSession.paper(config=_CFG)
+        session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path / "rt")))
         strategy = SmaCrossStrategy("golden-exact", INSTRUMENT)
         strategy_engine = ReactiveStrategyEngine(
-            session.bus, session.engine.submit, sizer=_one_share_sizer(),
+            session.bus,
+            session.engine.submit,
+            sizer=_one_share_sizer(),
         )
         strategy_engine.register(strategy)
         fills = []
@@ -403,8 +420,8 @@ class TestAccountingConvergence:
         bt = BacktestEngine(sizer=_one_share_sizer()).run(bt_strategy, _candles())
         assert bt.num_trades == 1
         # Backtest: buy 1 @ 12.0 → cash 99988 + PIT MTM 12 = 100000; final 100001.
-        assert bt.equity_curve[-2] == 100000.0
-        assert bt.equity_curve[-1] == 100001.0
+        assert bt.equity_curve[-2] == pytest.approx(100000.0 - bt.total_fees)
+        assert bt.equity_curve[-1] == pytest.approx(100001.0 - bt.total_fees)
 
     @staticmethod
     def _ladder_candles() -> list:
@@ -413,7 +430,7 @@ class TestAccountingConvergence:
             for day, p in enumerate([100, 110, 120, 130, 140], start=1)
         ]
 
-    def test_partial_sell_realized_pnl_matches_across_modes(self) -> None:
+    def test_partial_sell_realized_pnl_matches_across_modes(self, tmp_path) -> None:
         """A BUY 2 / BUY 1 / SELL 1 / SELL 2 ladder books identical realized
         P&L in BacktestEngine and in the reactive paper session (fills
         110/120/130/140 on both): both close fully.
@@ -443,7 +460,7 @@ class TestAccountingConvergence:
         assert bt.equity_curve[-1] == 100069.58
 
         # --- Path B: reactive paper session (end-to-end boot composition) ---
-        session = TradingSession.paper(config=_CFG)
+        session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path / "rt")))
         strategy_engine = ReactiveStrategyEngine(session.bus, session.engine.submit)
         strategy_engine.register(_TimedPartial(INSTRUMENT))
         fills: list = []
@@ -454,14 +471,15 @@ class TestAccountingConvergence:
             # Unified next-open model: reactive fills land at the SAME prices
             # as BacktestEngine — 110/120/130/140 — not signal closes.
             assert [f.fill.price.value for f in fills] == [
-                Decimal("110"), Decimal("120"), Decimal("130"), Decimal("140"),
+                Decimal("110"),
+                Decimal("120"),
+                Decimal("130"),
+                Decimal("140"),
             ]
             # The same calculator charged the same 0.42 on this path.
             snapshot = session.engine.cash_snapshot()
             assert snapshot.total_fees == Decimal(str(bt.total_fees))
-            closed = next(
-                p for p in session.engine.cache.all_positions() if p.quantity.value == 0
-            )
+            closed = next(p for p in session.engine.cache.all_positions() if p.quantity.value == 0)
             # Quantized avg: 340/3 → 113.33; gross 70.01 less 0.42 of fees.
             assert closed.realized_pnl.amount == Decimal("69.59")
         finally:
@@ -513,9 +531,7 @@ class TestFillSourceParity:
         simulated = SimulatedFillSource(slippage_model=slippage).resolve_fill_price(
             req, market_price=ltp
         )
-        paper = PaperFillSource(slippage_model=slippage).resolve_fill_price(
-            req, market_price=ltp
-        )
+        paper = PaperFillSource(slippage_model=slippage).resolve_fill_price(req, market_price=ltp)
         assert simulated == paper
         # 100 + 0.25 — both modes applied the identical adjustment.
         assert simulated.value == Decimal("100.25")

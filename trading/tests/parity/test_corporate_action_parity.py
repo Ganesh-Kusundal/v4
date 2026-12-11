@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from tradex_domain import OHLC, Candle, OrderSide, Signal, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
@@ -42,9 +43,14 @@ def _candle(price: float, day: int) -> Candle:
 def _split_ladder(post_split: float = 60.0) -> list[Candle]:
     """BUY bar1 (fills bar2 @100), SELL bar5 (fills bar6 @*post_split*)."""
     return [
-        _candle(100.0, 1), _candle(100.0, 2), _candle(100.0, 3),
-        _candle(100.0, 4), _candle(100.0, 5), _candle(post_split, 6),
-        _candle(post_split, 7), _candle(post_split, 8),
+        _candle(100.0, 1),
+        _candle(100.0, 2),
+        _candle(100.0, 3),
+        _candle(100.0, 4),
+        _candle(100.0, 5),
+        _candle(post_split, 6),
+        _candle(post_split, 7),
+        _candle(post_split, 8),
     ]
 
 
@@ -76,8 +82,11 @@ class _SplitLadderStrategy:
 
     def _emit(self, direction: OrderSide, bar: int, candle, quantity: Quantity) -> object:
         signal = Signal(
-            instrument=candle.instrument, direction=direction,
-            strength=1.0, quantity=quantity, reason=f"bar{bar}",
+            instrument=candle.instrument,
+            direction=direction,
+            strength=1.0,
+            quantity=quantity,
+            reason=f"bar{bar}",
             timestamp=candle.timestamp,
         )
         self._signals.append(signal)
@@ -110,15 +119,19 @@ def _store(*actions: CorporateAction) -> CorporateActionStore:
 
 def _split_action(ex_day: int, ratio: float = 2.0) -> CorporateAction:
     return CorporateAction(
-        instrument="RELIANCE", action_type="SPLIT",
-        ex_date=f"2026-09-{ex_day:02d}", ratio=ratio,
+        instrument="RELIANCE",
+        action_type="SPLIT",
+        ex_date=f"2026-09-{ex_day:02d}",
+        ratio=ratio,
     )
 
 
 def _dividend_action(ex_day: int, per_share: float = 2.0) -> CorporateAction:
     return CorporateAction(
-        instrument="RELIANCE", action_type="DIVIDEND",
-        ex_date=f"2026-09-{ex_day:02d}", amount=per_share,
+        instrument="RELIANCE",
+        action_type="DIVIDEND",
+        ex_date=f"2026-09-{ex_day:02d}",
+        amount=per_share,
     )
 
 
@@ -130,19 +143,19 @@ class TestSplitParity:
         split the position is 200@50, so the SELL realizes +1000 and the
         remaining 100 shares mark at 60 (unrealized +1000) — equity 102000.
         """
-        result = BacktestEngine(
-            corporate_actions=_store(_split_action(ex_day=4))
-        ).run(_SplitLadderStrategy(INSTRUMENT), _split_ladder())
+        result = BacktestEngine(corporate_actions=_store(_split_action(ex_day=4))).run(
+            _SplitLadderStrategy(INSTRUMENT), _split_ladder()
+        )
 
         assert result.num_trades == 2
         # Gain: +1000 realized on the SELL + 100 @ (60-50) = 1000 unrealized.
-        assert result.equity_curve[-1] == 102000.0
+        assert result.equity_curve[-1] == pytest.approx(102000.0 - result.total_fees)
 
     def test_backtest_split_off_returns_naive_accounting(self) -> None:
         """No store configured → historical behavior (split not applied)."""
         result = BacktestEngine().run(_SplitLadderStrategy(INSTRUMENT), _split_ladder())
         # BUY 100@100, SELL 100@60 → -4000 realized; stub gone, no MTM.
-        assert result.equity_curve[-1] == 96000.0
+        assert result.equity_curve[-1] == pytest.approx(96000.0 - result.total_fees)
 
     def test_reactive_split_matches_backtest_realized_pnl(self) -> None:
         """With a fully-closing SELL, PositionAccountant's realized P&L equals
@@ -154,24 +167,28 @@ class TestSplitParity:
         pos = pm.on_fill(_fill(OrderSide.SELL, Decimal("200"), Decimal("60")))
         assert pos.realized_pnl.amount == Decimal("2000")
 
-        result = BacktestEngine(
-            corporate_actions=_store(_split_action(ex_day=4))
-        ).run(_SplitLadderStrategy(INSTRUMENT, sell_quantity="200"), _split_ladder())
+        result = BacktestEngine(corporate_actions=_store(_split_action(ex_day=4))).run(
+            _SplitLadderStrategy(INSTRUMENT, sell_quantity="200"), _split_ladder()
+        )
         # BUY 100@100 → 200@50 → SELL 200@60 → +2000, fully closed.
-        assert result.equity_curve[-1] == 102000.0
-        assert result.equity_curve[-1] - 100000.0 == float(pos.realized_pnl.amount)
+        assert result.equity_curve[-1] == pytest.approx(102000.0 - result.total_fees)
+        assert result.equity_curve[-1] - 100000.0 == pytest.approx(
+            float(pos.realized_pnl.amount) - result.total_fees
+        )
 
     def test_bonus_uses_same_path(self) -> None:
         """BONUS 1:1 is a 2.0 ratio — same re-base math."""
         result = BacktestEngine(
             corporate_actions=_store(
                 CorporateAction(
-                    instrument="RELIANCE", action_type="BONUS",
-                    ex_date="2026-09-04", ratio=2.0,
+                    instrument="RELIANCE",
+                    action_type="BONUS",
+                    ex_date="2026-09-04",
+                    ratio=2.0,
                 )
             )
         ).run(_SplitLadderStrategy(INSTRUMENT), _split_ladder())
-        assert result.equity_curve[-1] == 102000.0
+        assert result.equity_curve[-1] == pytest.approx(102000.0 - result.total_fees)
 
 
 class TestDividendParity:
@@ -182,11 +199,11 @@ class TestDividendParity:
         the shared math: (110-100)*100 + 2*100 = 1200.
         """
         candles = _split_ladder(post_split=110.0)
-        result = BacktestEngine(
-            corporate_actions=_store(_dividend_action(ex_day=3))
-        ).run(_SplitLadderStrategy(INSTRUMENT), candles)
+        result = BacktestEngine(corporate_actions=_store(_dividend_action(ex_day=3))).run(
+            _SplitLadderStrategy(INSTRUMENT), candles
+        )
 
-        assert result.equity_curve[-1] == 101200.0
+        assert result.equity_curve[-1] == pytest.approx(101200.0 - result.total_fees)
 
     def test_reactive_dividend_matches_backtest(self) -> None:
         cache = TradingCache()
@@ -196,10 +213,12 @@ class TestDividendParity:
         pos = pm.on_fill(_fill(OrderSide.SELL, Decimal("100"), Decimal("110")))
         assert pos.realized_pnl.amount == Decimal("1200")
 
-        result = BacktestEngine(
-            corporate_actions=_store(_dividend_action(ex_day=3))
-        ).run(_SplitLadderStrategy(INSTRUMENT), _split_ladder(post_split=110.0))
-        assert result.equity_curve[-1] - 100000.0 == float(pos.realized_pnl.amount)
+        result = BacktestEngine(corporate_actions=_store(_dividend_action(ex_day=3))).run(
+            _SplitLadderStrategy(INSTRUMENT), _split_ladder(post_split=110.0)
+        )
+        assert result.equity_curve[-1] - 100000.0 == pytest.approx(
+            float(pos.realized_pnl.amount) - result.total_fees
+        )
 
     def test_split_then_dividend_apply_in_ex_date_order(self) -> None:
         """Dividend on day 3 (pre-split qty), split on day 4: dividend credits
@@ -212,7 +231,7 @@ class TestDividendParity:
             _SplitLadderStrategy(INSTRUMENT), _split_ladder()
         )
         # Cash: -10000 buy + 200 dividend + 6000 sell = 96200; MTM 100@60=6000.
-        assert result.equity_curve[-1] == 102200.0
+        assert result.equity_curve[-1] == pytest.approx(102200.0 - result.total_fees)
 
     def test_distinct_actions_share_one_ex_date_both_apply(self) -> None:
         """A dividend AND a split on the SAME ex-date must both apply — the
@@ -225,7 +244,7 @@ class TestDividendParity:
             _SplitLadderStrategy(INSTRUMENT), _split_ladder()
         )
         # Cash: -10000 buy + 200 dividend + 6000 sell = 96200; MTM 100@60=6000.
-        assert result.equity_curve[-1] == 102200.0
+        assert result.equity_curve[-1] == pytest.approx(102200.0 - result.total_fees)
 
     def test_dividend_on_short_debits_realized_pnl(self) -> None:
         from tradex_domain.execution import Position

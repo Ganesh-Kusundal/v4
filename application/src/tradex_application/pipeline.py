@@ -189,6 +189,10 @@ class CallableClock:
     def now(self) -> datetime:
         return self._fn()
 
+    def __call__(self) -> datetime:
+        # PaperBroker's session gate calls clock() directly.
+        return self._fn()
+
     def set(self, instant: datetime) -> None:  # wall-clock callables govern time
         del instant
 
@@ -751,7 +755,12 @@ def build_pipeline(
     if guards.fail_closed_cash and not supplied_risk and cash_source is not None:
         risk_manager.bind_cash_provider(cash_source)
         risk_manager.fail_closed_cash = True
-    elif not getattr(risk_manager, "cash_provider_bound", False):
+    elif not getattr(risk_manager, "cash_provider_bound", False) and (
+        engine.cash_snapshot().cash is not None
+    ):
+        # Only bind the ledger provider when a ledger exists: an unanchored
+        # engine (backtest-mode boot, cash seeded later by the root) must
+        # not read as a zero balance to the cash gate.
         risk_manager.bind_cash_provider(lambda: engine.cash_snapshot().cash)
 
     # 4. Mark-to-market (the survivor: MarkToMarketService).
