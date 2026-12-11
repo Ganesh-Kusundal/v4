@@ -26,9 +26,9 @@ _ALLOWED = {
     # runtime feed classes. Removed by W3B wave 3a renames (C1: gateway
     # FeedSupervisor -> RebalanceActor; runtime FeedSupervisor -> FeedReadiness).
     "FeedSupervisor", "FeedState",
-    # Added by W2A (domain types): remove "Trade" when W2B deletes the analytics
-    # copy, "instrument_from_id" when W5B makes the brokers copy a re-export.
-    "Trade", "instrument_from_id",
+    # Added by W2A (domain types): remove "instrument_from_id" when W5B makes
+    # the brokers copy a re-export. ("Trade" removed by W2B: analytics copy deleted.)
+    "instrument_from_id",
 }
 
 
