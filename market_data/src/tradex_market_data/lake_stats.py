@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Datalake coverage report — measure the lake, don't describe it from memory.
 
+Ported from ``trading/scripts/datalake_stats.py`` (deleted, W1B T3) as the
+read-only ``LakeWriter.stats`` op backing ``tradex lake stats``.
+
+
 Why this exists: CLAUDE.md's "Datalake Facts" block carried hand-written
 coverage numbers (``~261 MB``, ``~63+ trading days``) that had drifted to 745 MB
 over 171 days with nothing failing anywhere. A number nobody can re-derive is a
@@ -39,24 +43,18 @@ rewrites its partitions in place), in which case re-run.
 
 from __future__ import annotations
 
-import argparse
-import json
-import sys
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent.parent  # repo root
-for sub in ("domain/src", "brokers/src", "trading/src"):
-    sys.path.insert(0, str(ROOT / sub))
-
-from tradex_domain.market_calendar import (  # noqa: E402 — sys.path bootstrap above
+from tradex_domain.market_calendar import (
     MARKET_CLOSE,
     MARKET_CLOSE_STR,
     MARKET_OPEN,
     MARKET_OPEN_STR,
 )
-from tradex_market_data.paths import datalake_root  # noqa: E402 — sys.path bootstrap above
+
+from tradex_market_data.paths import datalake_root
 
 
 def _shifted_str(base: time, minutes: int) -> str:
@@ -328,37 +326,5 @@ def render(report: dict[str, Any], *, top: int = 5) -> str:
     return "\n".join(out)
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(
-        description="Datalake coverage report (read-only; the docs carry no numbers)"
-    )
-    p.add_argument(
-        "--root",
-        default=None,
-        help="Datalake root (default: repo-anchored data/, or $TRADEX_DATALAKE_ROOT)",
-    )
-    p.add_argument("--json", action="store_true", help="Machine-readable output")
-    p.add_argument("--top", type=int, default=5,
-                   help="How many short days to list (default 5)")
-    args = p.parse_args(argv)
 
-    root = resolve_root(args.root)
-    try:
-        report = measure(root)
-    except Exception as exc:  # noqa: BLE001 — re-raised unless it is the mid-write case
-        import duckdb
-
-        if isinstance(exc, duckdb.IOException):
-            print(f"[datalake-stats] lake is being written ({exc}); re-run")
-            return 2
-        raise
-
-    if args.json:
-        print(json.dumps(report, indent=2))
-    else:
-        print(render(report, top=args.top))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+__all__ = ["measure", "render", "resolve_root"]

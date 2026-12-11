@@ -14,23 +14,13 @@ the real lake is gitignored and absent in CI.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
 import pytest
+from tradex_market_data import reconcile
 from tradex_market_data.parquet_storage import ParquetStorage
-
-_SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "reconcile_bars.py"
-_spec = importlib.util.spec_from_file_location("reconcile_bars", _SCRIPT)
-assert _spec is not None and _spec.loader is not None, _SCRIPT
-reconcile = importlib.util.module_from_spec(_spec)
-# ``@dataclass`` resolves annotations through ``sys.modules[cls.__module__]``,
-# so the module must be registered before it executes.
-sys.modules["reconcile_bars"] = reconcile
-_spec.loader.exec_module(reconcile)
 
 compare_days = reconcile.compare_days
 daily_aggregate = reconcile.daily_aggregate
@@ -149,7 +139,7 @@ class TestReconcileSymbol:
             start=datetime.fromisoformat(f"{_WED} 09:15"),
             end=datetime.fromisoformat(f"{_FRI} 15:30"),
             tol=0.005, min_coverage=0.95, min_bars=300, window_days=20,
-            apply=apply,
+            apply=apply, repair_authority=apply,
         )
 
     def test_dry_run_reports_without_writing(self, tmp_path, monkeypatch) -> None:
@@ -159,6 +149,24 @@ class TestReconcileSymbol:
         stored = ParquetStorage(tmp_path).read(symbols=["X"])
         kept = stored[stored.timestamp.dt.date.astype(str) == _THU].close.max()
         assert kept == 200.0, "dry run must not touch the lake"
+
+    def test_apply_without_repair_authority_is_refused(self, tmp_path, monkeypatch) -> None:
+        """I3: apply must carry explicit repair authority, not ride the
+        bare upsert default."""
+        store = _lake(tmp_path, "X", (_WED, 100.0), (_THU, 200.0))
+        source = pd.concat([_frame("X", _WED, 100.0), _frame("X", _THU, 100.0)],
+                           ignore_index=True)
+        monkeypatch.setattr(reconcile, "fetch_source", lambda *a, **kw: source)
+        with pytest.raises(PermissionError, match="repair_authority"):
+            reconcile_symbol(
+                store, object(), "X",
+                start=datetime.fromisoformat(f"{_WED} 09:15"),
+                end=datetime.fromisoformat(f"{_THU} 15:30"),
+                tol=0.005, min_coverage=0.95, min_bars=300, window_days=20,
+                apply=True,
+            )
+        stored = ParquetStorage(tmp_path).read(symbols=["X"])
+        assert stored[stored.timestamp.dt.date.astype(str) == _THU].close.max() == 200.0
 
     def test_apply_corrects_the_day_and_confirms_it(self, tmp_path, monkeypatch) -> None:
         report = self._run(tmp_path, monkeypatch, apply=True)
@@ -181,6 +189,7 @@ class TestReconcileSymbol:
             start=datetime.fromisoformat(f"{_WED} 09:15"),
             end=datetime.fromisoformat(f"{_WED} 15:30"),
             tol=0.005, min_coverage=0.95, min_bars=300, window_days=20, apply=True,
+            repair_authority=True,
         )
         assert report.rows_written == 0
         assert report.skipped and "no bars" in report.skipped[0]

@@ -1,32 +1,19 @@
-"""``trading/scripts/rename_symbol.py`` must refuse traversal symbol names.
+"""``LakeWriter.rename_symbol`` must refuse traversal symbol names.
 
-The script builds ``symbol={src}``/``symbol={dst}`` paths and
-``shutil.rmtree``'s the source with no validation (review residual on
-remediation task 4). Operator CLI, same privilege as the shell — this is
-consistency hardening: refuse before any path is constructed, moved, or
-deleted, exactly like the lake code paths.
+The op builds ``symbol={src}``/``symbol={dst}`` paths and ``rmtree``'s the
+source, so both names are validated before any path is constructed, moved,
+or deleted — exactly like the lake code paths. (Was the rename_symbol.py
+script test; the script is deleted under W1B T3 and the op is the surface.)
 """
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_SCRIPT_PATH = _REPO_ROOT / "trading" / "scripts" / "rename_symbol.py"
-
-
-def _rename_script_module():
-    spec = importlib.util.spec_from_file_location(
-        "rename_symbol_operator_script", _SCRIPT_PATH
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+import pytest
+from tradex_market_data.lake_writer import LakeWriter
 
 
 def _parquet_with_symbol(path: Path, symbol: str) -> None:
@@ -40,21 +27,17 @@ def test_rename_symbol_refuses_traversal_src_before_rmtree(tmp_path: Path) -> No
     # Sentinel OUTSIDE the lake holding a real parquet. The literal
     # ``symbol=..`` intermediate is created so the OS can resolve the
     # ``..`` components (a prior traversal write creates exactly this);
-    # unguarded, the script copies it into the lake then rmtree's it.
+    # unguarded, the op copies it into the lake then rmtree's it.
     sentinel = tmp_path / "sentinel"
     _parquet_with_symbol(sentinel / "data.parquet", "SENT")
 
     datalake = tmp_path / "data"
     (datalake / "ohlcv" / "symbol=..").mkdir(parents=True)
 
-    module = _rename_script_module()
-    result = module.main([
-        "--from", "../../../../sentinel",
-        "--to", "NEWSYM",
-        "--data-root", str(datalake),
-    ])
+    writer = LakeWriter(root=datalake)
+    with pytest.raises(ValueError):
+        writer.rename_symbol("../../../../sentinel", "NEWSYM")
 
-    assert result != 0
     assert (sentinel / "data.parquet").exists()
     assert not (datalake / "ohlcv" / "symbol=NEWSYM").exists()
 
@@ -66,13 +49,9 @@ def test_rename_symbol_refuses_traversal_dst_before_touching_lake(tmp_path: Path
     )
     _parquet_with_symbol(src_file, "OLD")
 
-    module = _rename_script_module()
-    result = module.main([
-        "--from", "OLD",
-        "--to", "../../../../pwned",
-        "--data-root", str(datalake),
-    ])
+    writer = LakeWriter(root=datalake)
+    with pytest.raises(ValueError):
+        writer.rename_symbol("OLD", "../../../../pwned")
 
-    assert result != 0
     assert src_file.exists()
     assert not (tmp_path / "pwned").exists()

@@ -8,14 +8,15 @@ process exit drops it.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
-import inspect
 import logging
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from datetime import time as dt_time
 from itertools import batched
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from tradex_domain.market import HistoricalSeries
 from tradex_domain.market_calendar import IST, MARKET_CLOSE, MARKET_OPEN, to_ist_naive
 
 from tradex_market_data.gap_detector import GapDetector, GapScan
+from tradex_market_data.lake_writer import _require_conflict_policy
 from tradex_market_data.parallel_fetcher import (
     ParallelHistoryFetcher,
     fetch_with_backoff,
@@ -34,13 +36,50 @@ from tradex_market_data.parquet_storage import (
     CONFLICT_REJECT,
     ConflictingObservationError,
 )
+from tradex_market_data.paths import lake_lock, store_lake_root
 
 log = logging.getLogger(__name__)
 
 _LAST_1M = BROKER_LIMITS.dhan_last_1m
+#: Upstox's measured last 1-minute stamp (full 09:15–15:29 session), for a
+#: broker named ``upstox`` that carries no ``.limits`` yet (W1D T8 adds them;
+#: until then the name lookup is the fallback, never silently Dhan's).
+_UPSTOX_LAST_1M = dt_time(15, 29)
 _STEP = timedelta(minutes=1)
 #: A run this long is a whole missing session, not a hole inside one.
 _SESSION_RUN = timedelta(minutes=300)
+
+
+def _resolve_last_1m(broker: Any, broker_name: str) -> dt_time:
+    """The last servable 1-minute stamp of the broker actually used (T9).
+
+    Preference order: the adapter's own ``.limits`` (W1D ``BaseBroker.limits``
+    per-broker shape: ``last_1m``; the legacy combined shape's
+    ``dhan_last_1m`` is read only when the named broker is Dhan), then the
+    named broker's known ceiling, then Dhan's (the historic sync default).
+    """
+    limits = getattr(broker, "limits", None)
+    if limits is not None:
+        last = getattr(limits, "last_1m", None)
+        if last is None and broker_name == "dhan":
+            last = getattr(limits, "dhan_last_1m", None)
+        # isinstance guard: a duck-typed double (MagicMock) answers every
+        # attribute with a mock — only a real time/datetime.time counts.
+        if isinstance(last, dt_time):
+            return last
+    # No adapter limits (pre-W1D brokers, test doubles): the named broker's
+    # own entry, then the measured defaults.
+    try:
+        from tradex_config.broker_limits import LIMITS_BY_BROKER
+
+        named = LIMITS_BY_BROKER.get(broker_name)
+        if named is not None and named.last_1m is not None:
+            return named.last_1m
+    except ImportError:  # pragma: no cover — older config shape
+        pass
+    if broker_name == "upstox":
+        return _UPSTOX_LAST_1M
+    return _LAST_1M
 
 
 def servable_bounds(
@@ -48,43 +87,46 @@ def servable_bounds(
     end: datetime,
     now: datetime,
     holidays: set | None = None,
+    *,
+    last_1m: dt_time = _LAST_1M,
 ) -> tuple[datetime, datetime] | None:
-    """Session minutes Dhan can already have sent.
+    """Session minutes the broker can already have sent.
 
     ``start`` is the open of its calendar day. A midnight ``end`` means that
     calendar day, inclusive. Any other ``end`` is a clock time. The result
-    never goes past 15:14, and never includes the minute that is still forming.
+    never goes past *last_1m* (Dhan's 15:14 by default; a fallback broker's
+    own ceiling under T9), and never includes the still-forming minute.
     """
     holiday_set = holidays or set()
     start_n = to_ist_naive(start)
     end_n = to_ist_naive(end)
-    cap = _last_closed(now, holiday_set)
+    cap = _last_closed(now, holiday_set, last_1m)
     lo = datetime.combine(start_n.date(), MARKET_OPEN)
     if end_n.time() == datetime.min.time():
-        hi = datetime.combine(end_n.date(), _LAST_1M)
+        hi = datetime.combine(end_n.date(), last_1m)
     else:
         hi = end_n.replace(second=0, microsecond=0)
-    if hi.time() > _LAST_1M:
-        hi = datetime.combine(hi.date(), _LAST_1M)
+    if hi.time() > last_1m:
+        hi = datetime.combine(hi.date(), last_1m)
     hi = min(hi, cap)
-    if hi.time() > _LAST_1M:
-        hi = datetime.combine(hi.date(), _LAST_1M)
+    if hi.time() > last_1m:
+        hi = datetime.combine(hi.date(), last_1m)
     if lo > hi:
         return None
     return lo, hi
 
 
-def _last_closed(now: datetime, holidays: set) -> datetime:
+def _last_closed(now: datetime, holidays: set, last_1m: dt_time = _LAST_1M) -> datetime:
     """The latest 1-minute stamp whose bar has finished."""
     closed = to_ist_naive(now).replace(second=0, microsecond=0) - _STEP
     for _ in range(10):
         if closed.weekday() >= 5 or closed.date() in holidays:
-            closed = datetime.combine(closed.date() - timedelta(days=1), _LAST_1M)
+            closed = datetime.combine(closed.date() - timedelta(days=1), last_1m)
             continue
-        if closed.time() > _LAST_1M:
-            return datetime.combine(closed.date(), _LAST_1M)
+        if closed.time() > last_1m:
+            return datetime.combine(closed.date(), last_1m)
         if closed.time() < MARKET_OPEN:
-            closed = datetime.combine(closed.date() - timedelta(days=1), _LAST_1M)
+            closed = datetime.combine(closed.date() - timedelta(days=1), last_1m)
             continue
         return closed
     return closed
@@ -251,16 +293,39 @@ class SyncReport:
 
 
 class SyncService:
-    def __init__(self, broker: Any, store: Any, config: SyncConfig) -> None:
+    def __init__(
+        self,
+        broker: Any,
+        store: Any,
+        config: SyncConfig,
+        *,
+        broker_name: str | None = None,
+    ) -> None:
         if config.timeframe != "1m":
             raise ValueError("sync is 1-minute Dhan bars only")
         self._broker = broker
         self._store = store
         self._config = config
+        #: The broker actually used (T9): its own limits govern the sync,
+        #: never the primary's. Defaults to ``dhan`` (the historic sync path).
+        self._broker_name = broker_name or "dhan"
+        self._last_1m = _resolve_last_1m(broker, self._broker_name)
+
+    @property
+    def broker_name(self) -> str:
+        return self._broker_name
+
+    @property
+    def last_1m(self) -> dt_time:
+        """Last servable 1-minute stamp of the broker actually used."""
+        return self._last_1m
 
     def scan(self, instruments, start, end, *, holidays=None, now=None) -> GapScan:
         holiday_set = set(holidays or ())
-        bounds = servable_bounds(start, end, now or datetime.now(IST), holiday_set)
+        bounds = servable_bounds(
+            start, end, now or datetime.now(IST), holiday_set,
+            last_1m=self._last_1m,
+        )
         if bounds is None:
             return GapScan()
         lo, hi = bounds
@@ -288,7 +353,7 @@ class SyncService:
             while day <= end.date():
                 if day.weekday() < 5:
                     lo = max(start, datetime.combine(day, MARKET_OPEN))
-                    hi = min(end, datetime.combine(day, _LAST_1M), cap)
+                    hi = min(end, datetime.combine(day, self._last_1m), cap)
                     if lo <= hi:
                         kept.append((lo, hi))
                 day += timedelta(days=1)
@@ -318,7 +383,7 @@ class SyncService:
                 if (
                     t.weekday() < 5
                     and t.date() not in holidays
-                    and MARKET_OPEN <= t.time() <= _LAST_1M
+                    and MARKET_OPEN <= t.time() <= self._last_1m
                 ):
                     required += 1
                     if t not in have:
@@ -392,30 +457,17 @@ class SyncService:
         return kept
 
     def _upsert(self, frame: pd.DataFrame) -> int:
-        """Upsert one batch under the ingestion conflict policy.
+        """Upsert one batch under CONFLICT_REJECT — the only ingestion policy.
 
         The ingestion path refuses a same-key observation whose content
         disagrees with what is already stored, instead of overwriting it
-        (T03, finding F17). A store that cannot express that policy is
-        reported: it would silently replace a stored observation, which is
-        the defect this contract exists to close.
+        (T03, finding F17). A store that cannot express that policy fails
+        loudly (``TypeError`` from :func:`_require_conflict_policy`, before
+        the store is called): the old warn-and-replace fallback silently
+        overwrote stored observations, which is the defect this contract
+        exists to close (W1B bullet 1, L0.3 lake finding).
         """
-        upsert = self._store.upsert
-        try:
-            params = inspect.signature(upsert).parameters
-        except (TypeError, ValueError):  # pragma: no cover — exotic callables
-            params = {}
-        accepts_policy = "conflict" in params or any(
-            param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
-        )
-        if accepts_policy:
-            return upsert(frame, conflict=CONFLICT_REJECT)
-        log.warning(
-            "sync: store %s does not accept a conflict policy — a conflicting "
-            "observation would be overwritten silently",
-            type(self._store).__name__,
-        )
-        return upsert(frame)
+        return _require_conflict_policy(self._store)(frame, conflict=CONFLICT_REJECT)
 
     def _write_batch(
         self,
@@ -464,7 +516,10 @@ class SyncService:
         holiday_set = set(holidays or ())
         t0 = time.monotonic()
         deadline = t0 + self._config.budget_seconds
-        bounds = servable_bounds(start, end, now or datetime.now(IST), holiday_set)
+        bounds = servable_bounds(
+            start, end, now or datetime.now(IST), holiday_set,
+            last_1m=self._last_1m,
+        )
         if bounds is None:
             return SyncReport(
                 requested=len(inst_list), fetched=0, written=0,
@@ -494,7 +549,7 @@ class SyncService:
                 elapsed_s=time.monotonic() - t0,
             )
         fetcher = ParallelHistoryFetcher(
-            {"dhan": self._broker},
+            {self._broker_name: self._broker},
             max_workers=self._config.max_workers,
         )
         fetched = written = batches = 0
@@ -522,8 +577,11 @@ class SyncService:
         batches_list = list(batched(work, self._config.batch_size))
         for bi, batch in enumerate(batches_list, 1):
             if time.monotonic() >= deadline:
+                # T4: budget expiry is a failure the operator must rerun,
+                # not a skip — skipped reads as "not this run's fault".
                 for rest in batches_list[bi - 1:]:
-                    skipped.extend(i.symbol for i in rest)
+                    for inst in rest:
+                        failed[inst.symbol] = "budget_exhausted"
                 break
             batches = bi
             batch_ranges = {str(i.instrument_id): clipped[str(i.instrument_id)] for i in batch}
@@ -537,7 +595,7 @@ class SyncService:
                 series = results.get(key)
                 if series is None or not series.candles:
                     if abandoned:
-                        skipped.append(inst.symbol)
+                        failed[inst.symbol] = "budget_exhausted"
                     else:
                         failed[inst.symbol] = "no_data"
                     continue
@@ -598,6 +656,24 @@ class SyncService:
         )
 
     def converge(self, instruments, start, end, *, holidays=None, now=None) -> SyncReport:
+        """Converge the lake under the single-writer lake lock (W1B T1).
+
+        The lock is re-entrant in this thread, so the per-batch
+        ``ParquetStorage.upsert`` lock nests inside it; another process's
+        writer waits for the whole converge instead of racing partitions.
+        """
+        # I1/I2: lock the root upsert locks (_ohlcv_root.parent via
+        # store_lake_root), never a divergent base_path lock file; an
+        # unrooted duck-typed store (in-memory) needs no cross-process lock
+        # and must never fall back to the real datalake_root().
+        root = store_lake_root(self._store)
+        lock_ctx = lake_lock(root) if root is not None else contextlib.nullcontext()
+        with lock_ctx:
+            return self._converge_unlocked(
+                instruments, start, end, holidays=holidays, now=now
+            )
+
+    def _converge_unlocked(self, instruments, start, end, *, holidays=None, now=None) -> SyncReport:
         inst_list = list(instruments)
         clock = now or datetime.now(IST)
         t0 = time.monotonic()

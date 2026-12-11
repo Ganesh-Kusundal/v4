@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
-import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,33 +17,6 @@ from tradex_domain.value_objects import validate_path_symbol
 from tradex_market_data.paths import datalake_root as _datalake_root
 
 log = logging.getLogger(__name__)
-
-
-def _write_parquet_atomic(df: pd.DataFrame, path: Path) -> None:
-    """Write *df* to *path* via tmp+replace with fsync (Task 20 item 4).
-
-    The migration loop used to call ``df.to_parquet(path)`` in place,
-    which truncates the destination first: a crash mid-write left a
-    torn parquet in the *copy* being migrated. Tmp+replace (plus an
-    fsync of the tmp file before the rename and of the parent dir
-    after) keeps the old file intact until the new one is durable —
-    the same discipline as ``ParquetStorage._write_atomic``.
-    """
-    tmp = path.parent / f".tmp-{path.name}.{os.getpid()}.{threading.get_ident()}"
-    df.to_parquet(tmp, index=False)
-    fd = os.open(tmp, os.O_RDWR)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    tmp.replace(path)
-    dir_fd = os.open(path.parent, os.O_RDONLY)
-    try:
-        os.fsync(dir_fd)
-    except OSError:  # some filesystems refuse directory fsync
-        pass
-    finally:
-        os.close(dir_fd)
 
 
 @dataclass
@@ -395,14 +366,20 @@ class UniverseSyncManager:
             # Copy directory first (atomic-ish)
             shutil.copytree(old_dir, new_dir)
 
-            # Update parquet symbol columns
+            # Update parquet symbol columns — through the LakeWriter
+            # (W1B T8): the only parquet write site left in this module was
+            # this rewrite; it now rides ParquetStorage._write_atomic's
+            # tmp+replace+fsync under the lake lock.
+            from tradex_market_data.lake_writer import LakeWriter
+
+            writer = LakeWriter(root=self._datalake_root)
             total_rows = 0
             for parquet_file in new_dir.rglob("*.parquet"):
                 df = pd.read_parquet(parquet_file)
                 if "symbol" in df.columns:
                     row_count = len(df)
                     df["symbol"] = new_symbol
-                    _write_parquet_atomic(df, parquet_file)
+                    writer.rewrite_parquet(parquet_file, df)
                     total_rows += row_count
 
             # Verify copy succeeded

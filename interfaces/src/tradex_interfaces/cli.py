@@ -152,6 +152,11 @@ def _build_parser() -> argparse.ArgumentParser:
                              help="Use PaperBroker with synthetic data")
     sync_parser.set_defaults(func=cmd_sync)
 
+    lake_parser = sub.add_parser(
+        "lake", help="Datalake ops: stats/audit/clean/rename/reconcile/backfill/sync-*"
+    )
+    lake_parser.add_argument("rest", nargs=argparse.REMAINDER)
+
     return parser
 
 
@@ -313,6 +318,13 @@ def main(argv: list[str] | None = None) -> int:
             # runs, and only when the file actually exists.
             os.environ["TRADEX_ENV_FILE"] = str(env_path)
             print(f"env_file={env_path} ({len(names)} entries)")
+
+    if args.command == "lake":
+        # Lake ops are self-contained (cli_lake builds its own stores);
+        # delegate the raw remainder without booting a session.
+        from tradex_interfaces.cli_lake import main as lake_main
+
+        return lake_main(list(getattr(args, "rest", []) or []))
 
     if args.command == "sync":
         # Sync is self-contained (see run_cli) — it builds its own brokers,

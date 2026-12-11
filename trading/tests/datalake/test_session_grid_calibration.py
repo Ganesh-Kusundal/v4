@@ -22,7 +22,6 @@ every run or hides a real hole forever.
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 from pathlib import Path
@@ -100,12 +99,10 @@ def _epoch_floor(ts: datetime, seconds: int) -> datetime:
 
 
 def _stats_module():
-    path = _REPO_ROOT / "trading" / "scripts" / "datalake_stats.py"
-    spec = importlib.util.spec_from_file_location("_lane0d_datalake_stats", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # W1B T3: datalake_stats.py deleted; the constants live in the stats op.
+    from tradex_market_data import lake_stats
+
+    return lake_stats
 
 
 class TestOneMinuteGridIsAnchorInvariant:

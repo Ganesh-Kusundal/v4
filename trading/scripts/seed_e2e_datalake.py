@@ -63,12 +63,41 @@ from tradex_domain.market_calendar import (  # noqa: E402 — sys.path setup abo
     NSE_HOLIDAYS_2026,
 )
 from tradex_domain.paths import REPO_ROOT  # noqa: E402 — sys.path setup above
+from tradex_market_data.lake_writer import LakeWriter  # noqa: E402
 from tradex_market_data.parquet_storage import (  # noqa: E402 — sys.path setup above
     ParquetStorage,
 )
+from tradex_market_data.paths import datalake_root  # noqa: E402
 
 #: The production lake. Seeding synthetic bars here (``--force`` overwrites) corrupts real data.
 REAL_LAKE_ROOT = Path(REPO_ROOT) / "data"
+
+
+def _refused_roots() -> list[Path]:
+    """Roots a ``--root`` may not sit at or under (L0.3 bypass fix, W1B).
+
+    The old guard was exact-equality against ``<repo>/data`` only, so
+    ``--root <repo>/data/ohlcv`` (and any configured
+    ``TRADEX_DATALAKE_ROOT``) evaded it while still writing into the real
+    lake. Refuse a resolved root at or under the call-time
+    ``datalake_root()``, the repo-anchored default, or an explicitly
+    configured ``TRADEX_DATALAKE_ROOT``.
+    """
+    import os
+
+    roots = {Path(datalake_root()).resolve(), Path(REAL_LAKE_ROOT).resolve()}
+    configured = os.environ.get("TRADEX_DATALAKE_ROOT", "").strip()
+    if configured:
+        roots.add(Path(configured).resolve())
+    return sorted(roots)
+
+
+def _is_refused(root: Path) -> bool:
+    resolved = Path(root).resolve()
+    return any(
+        resolved == protected or resolved.is_relative_to(protected)
+        for protected in _refused_roots()
+    )
 
 #: One bar per minute, 09:15 .. 15:29 IST — 375 bars, matching the real session
 #: (``market_session_mask`` also admits 15:30, but no NSE equity bar is stamped
@@ -157,8 +186,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.days < 1:
         parser.error("--days must be >= 1")
 
-    if Path(args.root).resolve() == REAL_LAKE_ROOT.resolve():
-        parser.error(f"refusing to seed the real datalake {REAL_LAKE_ROOT}; use a scratch --root")
+    if _is_refused(Path(args.root)):
+        protected = ", ".join(str(p) for p in _refused_roots())
+        parser.error(
+            f"refusing to seed at/under the real datalake ({protected}); "
+            "use a scratch --root"
+        )
 
     store = ParquetStorage(args.root)
 
@@ -174,22 +207,34 @@ def main(argv: list[str] | None = None) -> int:
     end = date.fromisoformat(args.end) if args.end else date.today()
     days = _session_days(end, args.days)
     frame = _bars(args.symbol, days, args.seed)
-    written = store.upsert(frame)
+    # Through the single writer (W1B): CONFLICT_REJECT + lake lock. A
+    # --force rerun with the same seed is all duplicates (written=0 but
+    # stored complete); a different seed over existing bars refuses loudly
+    # instead of silently replacing the fixture.
+    from tradex_market_data.parquet_storage import ConflictingObservationError
 
-    if written != len(frame):
-        # ParquetStorage drops bars failing the OHLC/session contract, so a
-        # shortfall means the generator, not the store, is wrong.
+    try:
+        written = LakeWriter(root=args.root, store=store).upsert(frame)
+    except ConflictingObservationError as exc:
         print(
-            f"seed_e2e_datalake: FAILED — the store accepted {written} of "
-            f"{len(frame)} generated bars",
+            f"seed_e2e_datalake: FAILED — {exc}; use a fresh scratch --root "
+            "or the same --seed",
             file=sys.stderr,
         )
         return 1
 
-    # The stored total, not `written`: upsert merges, so a lake that already
-    # held bars for this symbol reports both numbers rather than one misleading
-    # one.
+    # The stored total, not `written`: upsert merges (and duplicates under
+    # CONFLICT_REJECT write 0), so completeness is judged on what is stored.
     stored = store.read(symbols=[args.symbol], timeframe=Timeframe.M1.value)
+    if len(stored) < len(frame):
+        # ParquetStorage drops bars failing the OHLC/session contract, so a
+        # shortfall means the generator, not the store, is wrong.
+        print(
+            f"seed_e2e_datalake: FAILED — the store holds {len(stored)} of "
+            f"{len(frame)} generated bars",
+            file=sys.stderr,
+        )
+        return 1
     print(
         f"seed_e2e_datalake: {args.symbol} wrote {written} bars "
         f"({days[0]}..{days[-1]}); {len(stored)} stored -> {args.root}"

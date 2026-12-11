@@ -151,102 +151,57 @@ def test_sync_no_data_persists_nothing(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Backfill CLI: trading/scripts/sync_fundamentals.py
+# W1B T8: LakeWriter.sync_fundamentals replaces trading/scripts/sync_fundamentals.py
+# (deleted). The old CLI stdout/exit-code contract dies with the script; the
+# op-level contract (rows written, dry-run purity, default-root parity) is
+# pinned here instead. CLI re-registration is INT's cli_lake task (OPEN-1).
 # ---------------------------------------------------------------------------
 
-#: Scripts are not a package; loaded by path (the same bootstrap the repo's other
-#: script tests use). The script's own ``sys.path`` inserts point at the three
-#: workspace src trees pytest already has, so nothing gets imported twice.
-_SCRIPT = Path(__file__).resolve().parents[2] / "trading" / "scripts" / "sync_fundamentals.py"
-_spec = importlib.util.spec_from_file_location("sync_fundamentals", _SCRIPT)
-assert _spec is not None and _spec.loader is not None, _SCRIPT
-sync_fundamentals = importlib.util.module_from_spec(_spec)
-sys.modules.setdefault("sync_fundamentals", sync_fundamentals)
-_spec.loader.exec_module(sync_fundamentals)
+from tradex_market_data.lake_writer import LakeWriter  # noqa: E402
 
 
 def test_backfill_without_store_dir_writes_where_a_default_store_reads(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch
 ):
-    """The CLI's destination and ``FundamentalsStore(None)`` must be one directory.
+    """The op's default destination and ``FundamentalsStore(None)`` agree.
 
-    Regression: the script derived ``root = args.store_dir or str(datalake_root())``
-    and passed it to the store, so a no-argument run wrote
-    ``<datalake>/fundamentals.parquet`` while the argument-less store the online
-    service builds reads ``<datalake>/fundamentals/fundamentals.parquet``. The
-    backfill landed where nothing looks.
+    Regression (carried over from the deleted script): deriving the root as
+    ``str(datalake_root())`` wrote ``<datalake>/fundamentals.parquet`` while
+    the argument-less store reads ``<datalake>/fundamentals/fundamentals.parquet``.
     """
     lake = tmp_path / "lake"
-    monkeypatch.setattr("tradex_market_data.paths.datalake_root", lambda: str(lake))
+    monkeypatch.setattr("tradex_market_data.paths.datalake_root", lambda: lake)
     iid = InstrumentId.equity("NSE", "RELIANCE")
     provider = P(
         "yahoo",
         [FundamentalsSnapshot(iid, date(2026, 11, 1), "yahoo", float_shares=100)],
     )
-    monkeypatch.setattr(sync_fundamentals, "build_providers", lambda **kw: [provider])
-    monkeypatch.setattr(sys, "argv", ["sync_fundamentals.py", "--symbols", "NSE:RELIANCE"])
-
-    assert sync_fundamentals.main() == 0
-
-    printed = Path(capsys.readouterr().out.strip().rsplit("-> ", 1)[-1])
-    assert printed == lake / "fundamentals"
-    assert printed == FundamentalsStore(None).root
-    assert (printed / "fundamentals.parquet").exists()
+    writer = LakeWriter()
+    assert writer.sync_fundamentals([iid], providers=[provider]) == 1
+    assert writer.fundamentals_store.root == lake / "fundamentals"
+    assert writer.fundamentals_store.root == FundamentalsStore(None).root
+    assert (lake / "fundamentals" / "fundamentals.parquet").exists()
     assert FundamentalsStore(None).read(iid).float_shares == 100
 
 
-def test_backfill_cli_dry_run_prints_the_exact_plan(monkeypatch, capsys):
-    """F7: the dry-run line is the operator-visible contract; pin it verbatim.
-
-    The names list follows the flags, so ``--no-yahoo`` (like ``--no-nse``) has to
-    change the plan it prints rather than the run alone.
-    """
-    monkeypatch.setattr(
-        sync_fundamentals,
-        "build_providers",
-        lambda **kw: [
-            P(name, []) for name in ("yahoo", "nse") if kw.get(f"{name}_enabled", True)
-        ],
+def test_backfill_dry_run_writes_nothing(tmp_path):
+    """Dry-run is pure: providers are not even fetched, nothing is written."""
+    iid = InstrumentId.equity("NSE", "RELIANCE")
+    store = FundamentalsStore(tmp_path)
+    writer = LakeWriter(root=tmp_path, fundamentals_store=store)
+    provider = P(
+        "yahoo",
+        [FundamentalsSnapshot(iid, date(2026, 11, 1), "yahoo", float_shares=100)],
     )
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["sync_fundamentals.py", "--symbols", "NSE:RELIANCE", "--dry-run"],
-    )
-    assert sync_fundamentals.main() == 0
-    assert capsys.readouterr().out.strip() == "would sync 1 instruments via ['yahoo', 'nse']"
+    assert writer.sync_fundamentals([iid], providers=[provider], dry_run=True) == 0
+    assert store.read(iid) is None
 
 
-def test_backfill_cli_no_yahoo_mirrors_no_nse(tmp_path, monkeypatch, capsys):
-    """``--no-yahoo`` passes yahoo_enabled=False through, like --no-nse for NSE."""
-    seen: dict[str, bool] = {}
-
-    def fake_build(**kw):
-        seen.update(kw)
-        return [P("nse", [])] if kw["nse_enabled"] else []
-
-    monkeypatch.setattr(sync_fundamentals, "build_providers", fake_build)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["sync_fundamentals.py", "--symbols", "NSE:RELIANCE", "--no-yahoo", "--dry-run"],
-    )
-    assert sync_fundamentals.main() == 0
-    assert seen == {"nse_enabled": True, "yahoo_enabled": False}
-    assert capsys.readouterr().out.strip() == "would sync 1 instruments via ['nse']"
-
-
-def test_backfill_cli_exits_1_when_nothing_was_written(tmp_path, monkeypatch, capsys):
-    """F7: a total provider outage wrote 0 rows and still exited 0 — cron saw green.
-
-    The sync path returns the row count it persisted; 0 with a non-empty id list is
-    the outage signature, so main() turns it into exit code 1.
-    """
-    monkeypatch.setattr(sync_fundamentals, "build_providers", lambda **kw: [P("yahoo", [])])
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["sync_fundamentals.py", "--symbols", "NSE:RELIANCE", "--store-dir", str(tmp_path)],
-    )
-    assert sync_fundamentals.main() == 1
-    assert "synced 0/1" in capsys.readouterr().out
+def test_backfill_returns_zero_on_total_outage(tmp_path):
+    """F7 carried over: 0 rows written is the outage signature the caller
+    (future cli_lake) must map to a failing exit — the op reports it as 0."""
+    iid = InstrumentId.equity("NSE", "RELIANCE")
+    store = FundamentalsStore(tmp_path)
+    writer = LakeWriter(root=tmp_path, fundamentals_store=store)
+    assert writer.sync_fundamentals([iid], providers=[P("yahoo", [])]) == 0
+    assert store.read(iid) is None

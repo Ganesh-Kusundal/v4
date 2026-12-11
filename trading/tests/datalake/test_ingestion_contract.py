@@ -206,7 +206,7 @@ def test_a_conflicting_same_key_observation_is_replaced_under_the_repair_policy(
     """The documented repair authority still replaces — and says so.
 
     ``CONFLICT_REPLACE`` is the historic storage contract and the documented
-    authority of ``trading/scripts/reconcile_bars.py`` ("``upsert`` replaces
+    authority of ``LakeWriter.reconcile`` ("``upsert`` replaces
     by ``(symbol, timeframe, timestamp)``, so re-fetching a day overwrites
     exactly the bars it covers"). The replacement is never silent: it is
     counted and reported.

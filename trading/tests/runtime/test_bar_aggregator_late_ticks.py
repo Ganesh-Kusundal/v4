@@ -743,11 +743,18 @@ def test_a_late_tick_never_writes_to_the_datalake() -> None:
     for forbidden in ("ParquetStorage", "datalake_root", "parquet_storage", ".upsert("):
         assert forbidden not in source, (
             f"the feed aggregator references {forbidden!r}; revision is in memory "
-            "only and the lake is written by reconcile_bars.py"
+            "only and the lake is written by the reconcile op"
         )
     repo_root = Path(__file__).resolve().parents[3]
-    reconcile = repo_root / "trading" / "scripts" / "reconcile_bars.py"
-    assert reconcile.is_file(), "reconcile_bars.py is the lake writer this defers to"
+    # W1B T3: reconcile_bars.py deleted; the reconcile op is the lake writer.
+    reconcile = (
+        repo_root
+        / "market_data"
+        / "src"
+        / "tradex_market_data"
+        / "reconcile.py"
+    )
+    assert reconcile.is_file(), "tradex_market_data.reconcile is the lake writer this defers to"
 
 
 # ---------------------------------------------------------------------------

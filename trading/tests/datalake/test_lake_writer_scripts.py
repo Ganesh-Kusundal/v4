@@ -1,28 +1,17 @@
-"""Lake-writing scripts: backfill clips the forming bar, reconcile reports a stale tail."""
+"""LakeWriter ops (was: backfill/reconcile scripts): backfill clips the
+forming bar, reconcile reports a stale tail. Rewritten against the ops in
+``tradex_market_data.lake_writer`` / ``.reconcile`` / ``.backfill`` (W1B T3);
+the scripts they replace are deleted."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from datetime import datetime
-from pathlib import Path
 
 import pandas as pd
+from tradex_market_data import backfill as backfill_mod
+from tradex_market_data import reconcile as reconcile_mod
+from tradex_market_data.lake_writer import LakeWriter
 from tradex_market_data.parquet_storage import ParquetStorage
-
-_SCRIPTS = Path(__file__).resolve().parent.parent.parent / "scripts"
-
-
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, _SCRIPTS / f"{name}.py")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-reconcile = _load("reconcile_bars")
-backfill = _load("backfill_parquet")
 
 _DAY = "2026-02-04"  # a Wednesday
 
@@ -40,13 +29,14 @@ def test_reconcile_flags_tail_left_at_old_level(tmp_path, monkeypatch):
     # Lake half the true price all day; the broker serves only to 15:14.
     store = ParquetStorage(tmp_path)
     store.upsert(_frame(100.0, "15:29"))
-    monkeypatch.setattr(reconcile, "fetch_source",
+    monkeypatch.setattr(reconcile_mod, "fetch_source",
                         lambda *a, **kw: _frame(200.0, "15:14"))
-    report = reconcile.reconcile_symbol(
+    report = reconcile_mod.reconcile_symbol(
         store, object(), "X",
         start=datetime.fromisoformat(f"{_DAY} 09:15"),
         end=datetime.fromisoformat(f"{_DAY} 15:30"),
         tol=0.005, min_coverage=0.95, min_bars=300, window_days=20, apply=True,
+        repair_authority=True,
     )
     assert report.days_rewritten == 1
     assert report.partial == [_DAY]
@@ -55,13 +45,14 @@ def test_reconcile_flags_tail_left_at_old_level(tmp_path, monkeypatch):
 def test_reconcile_full_day_is_not_partial(tmp_path, monkeypatch):
     store = ParquetStorage(tmp_path)
     store.upsert(_frame(100.0, "15:29"))
-    monkeypatch.setattr(reconcile, "fetch_source",
+    monkeypatch.setattr(reconcile_mod, "fetch_source",
                         lambda *a, **kw: _frame(200.0, "15:29"))
-    report = reconcile.reconcile_symbol(
+    report = reconcile_mod.reconcile_symbol(
         store, object(), "X",
         start=datetime.fromisoformat(f"{_DAY} 09:15"),
         end=datetime.fromisoformat(f"{_DAY} 15:30"),
         tol=0.005, min_coverage=0.95, min_bars=300, window_days=20, apply=True,
+        repair_authority=True,
     )
     assert report.partial == []
 
@@ -69,5 +60,15 @@ def test_reconcile_full_day_is_not_partial(tmp_path, monkeypatch):
 def test_backfill_clip_drops_the_forming_bar():
     frame = _frame(100.0, "15:29")
     now = datetime.fromisoformat(f"{_DAY} 10:00:30")
-    clipped = backfill._clip_to_closed(frame, now)
+    clipped = backfill_mod.clip_to_closed(frame, now)
     assert clipped.timestamp.max() == pd.Timestamp(f"{_DAY} 09:59")
+
+
+def test_lake_writer_reconcile_op_end_to_end(tmp_path, monkeypatch):
+    writer = LakeWriter(root=tmp_path)
+    writer.store.upsert(_frame(100.0, "15:29"))
+    monkeypatch.setattr(reconcile_mod, "fetch_source",
+                        lambda *a, **kw: _frame(200.0, "15:29"))
+    report = writer.reconcile(["X"], broker=object(), apply=True, repair_authority=True)
+    assert report.reports[0].days_rewritten == 1
+    assert report.rows_written > 0

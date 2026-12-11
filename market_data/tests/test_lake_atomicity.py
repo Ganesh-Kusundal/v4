@@ -39,15 +39,20 @@ def _seed_lake(tmp_path) -> tuple:
 
 
 def test_migrate_writes_parquet_via_tmp_not_in_place(tmp_path, monkeypatch) -> None:
+    # W1B T8: the migration rewrite now goes through LakeWriter ->
+    # ParquetStorage._write_atomic (pq.write_table to a tmp file), not a
+    # module-local df.to_parquet. Record write_table destinations instead.
+    import pyarrow.parquet as pq
+
     datalake, _ = _seed_lake(tmp_path)
     destinations: list[str] = []
-    real_to_parquet = pd.DataFrame.to_parquet
+    real_write_table = pq.write_table
 
-    def recording_to_parquet(self, path, *args, **kwargs):
+    def recording_write_table(table, path, *args, **kwargs):
         destinations.append(str(path))
-        return real_to_parquet(self, path, *args, **kwargs)
+        return real_write_table(table, path, *args, **kwargs)
 
-    monkeypatch.setattr(pd.DataFrame, "to_parquet", recording_to_parquet)
+    monkeypatch.setattr(pq, "write_table", recording_write_table)
     manager = UniverseSyncManager(broker=None, store=None, datalake_root=datalake)
     result = manager.migrate_symbol_lake("HEG", "HEGAM", "INE545A01024")
 

@@ -57,6 +57,27 @@ def _chunk_cap_for(timeframe: Timeframe | str, broker_name: str) -> int | None:
     return BROKER_LIMITS.upstox_max_days
 
 
+def _cap_for_broker(broker: Any, broker_name: str, timeframe: Timeframe | str) -> int | None:
+    """Chunk cap of the broker actually used (W1B T9).
+
+    The adapter's own ``.limits.max_intraday_days`` (W1D per-broker shape)
+    wins; the legacy combined fields are read by broker name for adapters
+    that still expose the singleton shape; otherwise the name table above.
+    """
+    base = _chunk_cap_for(timeframe, broker_name)
+    if base is None:
+        return None
+    limits = getattr(broker, "limits", None)
+    if limits is None:
+        return base
+    cap = getattr(limits, "max_intraday_days", None)
+    if cap is None:
+        legacy = "dhan_max_days" if broker_name == "dhan" else "upstox_max_days"
+        cap = getattr(limits, legacy, None)
+    # isinstance guard: duck-typed doubles answer with mocks, not ints.
+    return int(cap) if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else base
+
+
 def _default_workers(broker_name: str) -> int:
     """Provider-aware concurrency: Dhan burst walls sit below 5/s after ~100 calls."""
     if broker_name == "dhan":
@@ -220,10 +241,14 @@ class ParallelHistoryFetcher:
             return
         limiter = self._limiters[self._broker_name]
         if not limiter.acquire("historical", timeout=ACQUIRE_TIMEOUT_S):
-            log.warning(
-                "ParallelHistoryFetcher: rate-limit gate timed out for "
-                "%s via %s — proceeding anyway",
-                inst_id, self._broker_name,
+            # T4: a gate timeout is a failed symbol, not a silent pass —
+            # proceeding anyway would hammer a throttling venue and then
+            # report the resulting error as a broker failure. Raising here
+            # lands the symbol in fetch()'s per-instrument errors (and,
+            # via fetch_with_backoff's transient retry, in sync's failed
+            # set if it persists).
+            raise TimeoutError(
+                f"rate_limit_gate_timeout: {inst_id} via {self._broker_name}"
             )
 
     def set_deadline(self, deadline: float | None) -> None:
@@ -250,7 +275,7 @@ class ParallelHistoryFetcher:
         self._req_start, self._req_end = start, end
 
         days = (end - start).days
-        cap = _chunk_cap_for(timeframe, self._broker_name)
+        cap = _cap_for_broker(self._broker, self._broker_name, timeframe)
         if cap is not None and days > cap:
             log.info(
                 "ParallelHistoryFetcher: auto-chunking %d-day %s into %d-day windows",
@@ -262,7 +287,7 @@ class ParallelHistoryFetcher:
         )
 
         def _windows_for(inst: Instrument) -> list[tuple[datetime, datetime]] | None:
-            max_days = _chunk_cap_for(self._timeframe, self._broker_name)
+            max_days = _cap_for_broker(self._broker, self._broker_name, self._timeframe)
             inst_ranges = (ranges or {}).get(str(inst.instrument_id))
             if inst_ranges is not None:
                 md = max_days or 0

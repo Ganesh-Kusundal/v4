@@ -79,12 +79,25 @@ def test_seed_requires_root():
 
 
 def test_seed_refuses_real_lake_root(monkeypatch, tmp_path):
+    """L0.3 bypass fix: refusal is at/under the resolved lake root, not
+    exact-equality only — ``<lake>/ohlcv`` and deeper evaded the old guard."""
     seed = _load("seed_e2e_datalake")
     real = tmp_path / "real"
-    monkeypatch.setattr(seed, "REAL_LAKE_ROOT", real)
-    with pytest.raises(SystemExit):
-        seed.main(["--root", str(real), "--force"])
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(real))
+    for bad in (real, real / "ohlcv", real / "ohlcv" / "symbol=RELIANCE"):
+        with pytest.raises(SystemExit):
+            seed.main(["--root", str(bad), "--force"])
     assert not real.exists()
+
+
+def test_seed_refuses_root_under_default_lake(monkeypatch, tmp_path):
+    """With no env override, a root under ``datalake_root()`` is refused too."""
+    seed = _load("seed_e2e_datalake")
+    fake_lake = tmp_path / "lake"
+    monkeypatch.setattr(seed, "datalake_root", lambda: fake_lake)
+    with pytest.raises(SystemExit):
+        seed.main(["--root", str(fake_lake / "ohlcv"), "--force"])
+    assert not (fake_lake / "ohlcv").exists()
 
 
 def test_seed_writes_to_scratch_root(tmp_path):

@@ -367,12 +367,22 @@ class FundamentalsStore:
         """Persist *snapshots*; latest ``effective_as_of`` per instrument wins.
 
         Returns the number of incoming rows processed (0 for an empty call,
-        which writes nothing).
+        which writes nothing). Takes the cross-process ``lake_lock`` so a
+        script and a live process cannot race the read-modify-write.
+
+        Lock root derivation (M2, same shape as I1): the default store sits
+        at ``<lake>/fundamentals``, so the lake root is its parent and the
+        lock is the lake's. An explicitly-rooted store dir is its own root
+        — locking its parent would lock some unrelated directory (in tests,
+        the shared pytest parent) and diverge from any other holder.
         """
         if not snapshots:
             return 0
+        from tradex_market_data.paths import lake_lock
+
+        lock_root = self._root.parent if self._root.name == "fundamentals" else self._root
         new = pd.DataFrame([_snapshot_to_row(s) for s in snapshots])
-        with self._lock:
+        with lake_lock(lock_root), self._lock:
             existing = self._load().dropna(axis="columns", how="all")
             combined = new if existing.empty else pd.concat([existing, new], ignore_index=True)
             combined["effective_as_of"] = pd.to_datetime(combined["effective_as_of"])

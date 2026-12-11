@@ -62,6 +62,24 @@ def test_forming_bar_is_not_served(tmp_path):
     assert max(c.timestamp for c in m5.candles) == datetime(2026, 12, 1, 9, 40)
 
 
+def test_scanner_never_sees_forming_bar(tmp_path):
+    """T7 (named): neither the causal door (market_data side) nor the served
+    scanner path may include the bar still forming at the decision instant."""
+    engine, bulk, start = _engine(tmp_path)
+    inst = Equity.of("NSE", "ITC")
+    # Market-data side: the causal door clips to closed bars only.
+    causal = MarketWindowLoader(provider=bulk).history_as_of(
+        inst, Timeframe.M1, start, DECISION, "snap"
+    )
+    assert causal.candles
+    assert max(c.timestamp for c in causal.candles) < DECISION
+    # Served scanner path agrees (09:47 minute closes 09:48 — excluded).
+    _, m1 = _served(engine, Timeframe.M1)
+    assert max(c.timestamp for c in m1.candles) < DECISION
+    _, m5 = _served(engine, Timeframe.M5)
+    assert max(c.timestamp for c in m5.candles) < DECISION - timedelta(minutes=2)
+
+
 def test_streamed_and_provider_paths_agree_on_an_indicator(tmp_path):
     """Same scan, same instant: the warm buffer and the provider path agree."""
     from tradex_domain import ScannerDefinition

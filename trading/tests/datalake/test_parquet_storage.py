@@ -467,7 +467,7 @@ def test_a_conflicting_same_key_observation_is_replaced_under_the_repair_policy(
     """Under the repair policy the incoming row wins — and says so.
 
     ``CONFLICT_REPLACE`` is the documented repair authority of
-    ``trading/scripts/reconcile_bars.py``. A replacement under it must never
+    ``LakeWriter.reconcile``. A replacement under it must never
     be silent: it is counted as a conflict and announced on an ERROR record.
 
     Hand-written validation case: this checkout holds no capture of a vendor

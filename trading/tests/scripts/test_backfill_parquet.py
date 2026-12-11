@@ -1,20 +1,14 @@
-"""Tests for ``backfill_parquet.py`` — date range parsing."""
+"""Tests for the backfill op (``tradex_market_data.backfill``, was
+``trading/scripts/backfill_parquet.py``) — date range parsing."""
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import datetime
-from pathlib import Path
 
 import pytest
+from tradex_market_data import backfill
 
-_SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "backfill_parquet.py"
-_spec = importlib.util.spec_from_file_location("backfill_parquet", _SCRIPT)
-assert _spec is not None and _spec.loader is not None, _SCRIPT
-backfill = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(backfill)
-
-_date_args = backfill._date_args
+_date_args = backfill.date_args
 
 
 class TestDateArgs:

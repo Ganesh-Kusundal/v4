@@ -28,7 +28,7 @@ from tradex_market_data.market_provider import (
     BulkPrefetchMarketProvider,
     ParquetMarketProvider,
 )
-from tradex_market_data.paths import DATALAKE_ROOT, datalake_root
+from tradex_market_data.paths import datalake_root
 
 #: ``ParquetStorage`` nests the OHLCV partitions under ``<root>/ohlcv``.
 _OHLCV = "ohlcv"
@@ -94,7 +94,6 @@ class TestAnchoredDefaults:
             f"datalake defaults diverged: {distinct}"
         )
         assert Path(next(iter(roots.values()))) == Path(datalake_root())
-        assert Path(datalake_root()) == Path(DATALAKE_ROOT)
 
     def test_resolved_paths_are_absolute(self):
         """A relative default is what made the root follow the process cwd."""
@@ -219,6 +218,20 @@ class TestNoRetiredLiteralsRemain:
             f"{modpath} still defaults a parameter to {offenders}; resolve the "
             "lake through tradex_market_data.paths.datalake_root() instead"
         )
+
+    def test_root_follows_env_set_after_import(self, monkeypatch, tmp_path):
+        """T2: ``datalake_root()`` is evaluated at call time, not import time.
+
+        Setting TRADEX_DATALAKE_ROOT after the module (and this test module)
+        imported must move the resolved root; unsetting it restores the
+        repo-anchored default. The old import-time constant failed both.
+        """
+        override = tmp_path / "elsewhere-lake"
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(override))
+        assert Path(datalake_root()) == override
+        monkeypatch.delenv("TRADEX_DATALAKE_ROOT")
+        assert Path(datalake_root()).name == "data"
+        assert Path(datalake_root()) != override
 
     def test_path_module_anchors_off_the_filesystem_not_the_cwd(
         self, monkeypatch, tmp_path

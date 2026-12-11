@@ -158,6 +158,29 @@ def test_sync_respects_budget() -> None:
     assert report.resumable is True
 
 
+def test_budget_expiry_reports_failed_not_skipped() -> None:
+    """T4: symbols the budget never reached are failed, not skipped — a
+    skipped symbol reads as 'not its fault', a failed one as 'rerun me'."""
+    svc = _service(FakeBroker(delay_s=5.0), budget_s=1.0)
+    report = svc.sync([_eq("X"), _eq("Y")], START, END)
+    assert report.skipped == []
+    assert report.failed == {"X": "budget_exhausted", "Y": "budget_exhausted"}
+    assert report.resumable is True
+
+
+def test_converge_with_unrooted_store_creates_no_lock_file(tmp_path, monkeypatch) -> None:
+    """I2: a duck-typed in-memory store has no identifiable lake root, so
+    converge must not fall back to the real datalake_root() and create a
+    lock file there."""
+    real_lake = tmp_path / "real_lake"
+    real_lake.mkdir()
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(real_lake))
+    svc = SyncService(FakeBroker(), _MemStore(), SyncConfig(timeframe="1m"))
+    report = svc.converge([_eq("X")], START, END)
+    assert report.converged is True
+    assert not (real_lake / ".lake.lock").exists()
+
+
 def test_sync_detects_partial_response() -> None:
     svc = _service(FakeBroker(partial=True))
     report = svc.sync([_eq("X")], START, END)
@@ -547,12 +570,18 @@ def test_a_conflicting_observation_fails_the_symbol_loudly_and_keeps_the_stored_
     assert list((tmp_path / "ingest_quarantine").glob("*")) != []
 
 
-def test_a_store_without_a_conflict_policy_is_reported(tmp_path, caplog) -> None:
-    """A store that cannot refuse a conflict says so instead of pretending."""
-    import logging
+def test_a_store_without_a_conflict_policy_fails_loudly(tmp_path) -> None:
+    """W1B (deliberately replaces the codified silent-REPLACE fallback test
+    ``test_a_store_without_a_conflict_policy_is_reported``): a store that
+    cannot express CONFLICT_REJECT is refused with TypeError before any
+    write — never silently fallen back to REPLACE."""
+    import pytest
+
+    called: list[bool] = []
 
     class _LegacyStore(_Store):
         def upsert(self, df):  # type: ignore[override] — no policy parameter
+            called.append(True)
             return len(df)
 
     inst = _eq("X")
@@ -561,7 +590,36 @@ def test_a_store_without_a_conflict_policy_is_reported(tmp_path, caplog) -> None
         _LegacyStore(),
         SyncConfig(timeframe="1m", budget_seconds=30, initial_backoff_s=0),
     )
-    with caplog.at_level(logging.WARNING):
-        report = svc.sync([inst], START, END)
-    assert any("does not accept a conflict policy" in r.message for r in caplog.records)
-    assert report.written > 0
+    with pytest.raises(TypeError, match="conflict"):
+        svc.sync([inst], START, END)
+    assert called == [], "legacy store must not be called at all"
+
+
+def test_fallback_broker_uses_its_own_limits(tmp_path) -> None:
+    """T9/R10: a fallback broker's own last-1m ceiling governs the sync.
+
+    The broker serves only to 15:20. Under Dhan's 15:14 ceiling that covers
+    every servable minute and sync succeeds; under this broker's declared
+    15:29 ceiling minutes 15:21-15:29 are required and missing, so the
+    symbol must fail as partial — proof the fallback's limits, not the
+    primary's, were used."""
+    from types import SimpleNamespace
+
+    inst = _eq("X")
+    truncated_end = END.replace(hour=15, minute=20)
+    broker = _FixedSeriesBroker(_full_series(inst, START, truncated_end))
+    broker.limits = SimpleNamespace(last_1m=datetime(2026, 8, 3, 15, 29).time(),
+                                    max_intraday_days=30)
+    svc = SyncService(
+        broker,
+        _Store(),
+        SyncConfig(timeframe="1m", budget_seconds=30, initial_backoff_s=0),
+        broker_name="upstox",
+    )
+    from datetime import time as _time
+
+    assert svc.last_1m == _time(15, 29)
+    assert svc.broker_name == "upstox"
+    report = svc.sync([inst], START, END)
+    assert report.failed.get("X") == "partial_response"
+    assert report.written == 0

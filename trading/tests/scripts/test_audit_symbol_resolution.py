@@ -17,21 +17,10 @@ these tests hand it synthetic bytes instead.
 
 from __future__ import annotations
 
-import importlib.util
 import json
-from pathlib import Path
 
 import pytest
-
-_SCRIPT = (
-    Path(__file__).resolve().parent.parent.parent
-    / "scripts"
-    / "audit_symbol_resolution.py"
-)
-_spec = importlib.util.spec_from_file_location("audit_symbol_resolution", _SCRIPT)
-assert _spec is not None and _spec.loader is not None, _SCRIPT
-audit = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(audit)
+from tradex_interfaces import cli_lake as audit
 
 _agrees = audit._agrees
 _verdict = audit._verdict

@@ -108,6 +108,8 @@ from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN
 from tradex_domain.timezones import IST_ZONE
 from tradex_domain.value_objects import validate_path_symbol
 
+from tradex_market_data.paths import lake_lock
+
 if TYPE_CHECKING:  # pragma: no cover — import cycle avoidance only
     from tradex_observability.metrics import MetricsRegistry
 
@@ -179,7 +181,7 @@ _MARKET_CLOSE = MARKET_CLOSE
 #: (symbol, timeframe, timestamp), new data replaces old" (this module's
 #: docstring) — and it stays the default because one *documented* caller
 #: depends on that exact rule: the operator repair tool
-#: ``trading/scripts/reconcile_bars.py``, whose module docstring says
+#: ``LakeWriter.reconcile`` (``tradex_market_data.reconcile``)
 #: "``upsert`` replaces by ``(symbol, timeframe, timestamp)``, so re-fetching a
 #: day overwrites exactly the bars it covers". That tool is dry-run by default,
 #: needs an explicit ``--apply``, guards the rewrite with a coverage floor and
@@ -560,6 +562,22 @@ class ParquetStorage:
     ) -> int:
         """Insert-or-replace rows by (symbol, timeframe, timestamp).
 
+        Takes the cross-process ``lake_lock`` for this store's root (W1B T1):
+        the lake has one writer at a time, across processes as well as
+        threads. Re-entrant, so a caller already holding the lock (a sync
+        converge) nests without deadlocking.
+        """
+        with lake_lock(self._ohlcv_root.parent):
+            return self._upsert_unlocked(df, conflict=conflict)
+
+    def _upsert_unlocked(
+        self,
+        df: pd.DataFrame,
+        *,
+        conflict: str = CONFLICT_REPLACE,
+    ) -> int:
+        """Insert-or-replace rows by (symbol, timeframe, timestamp).
+
         Returns the number of rows written (not net change in file size).
         If the file already had 100 rows and we replace 10, returns 10. A row
         that is already stored unchanged is *not* rewritten and is not
@@ -573,7 +591,7 @@ class ParquetStorage:
           :class:`ConflictingObservationError`. The stored observation is left
           untouched.
         - :data:`CONFLICT_REPLACE` (the default, and the documented repair
-          authority of ``trading/scripts/reconcile_bars.py``): the incoming row
+          authority of ``LakeWriter.reconcile``): the incoming row
           replaces the stored one — and the replacement is announced (ERROR
           log, counter, ingest report), so it is never silent.
 
@@ -1456,9 +1474,10 @@ class ParquetStorage:
 
     def clear(self) -> None:
         """Wipe all stored data."""
-        if self._ohlcv_root.exists():
-            shutil.rmtree(self._ohlcv_root)
-        self._ohlcv_root.mkdir(parents=True, exist_ok=True)
+        with lake_lock(self._ohlcv_root.parent):
+            if self._ohlcv_root.exists():
+                shutil.rmtree(self._ohlcv_root)
+            self._ohlcv_root.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------- DuckDB integration
 

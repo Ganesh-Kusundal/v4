@@ -16,25 +16,19 @@ Two contracts, both about drift:
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 from pathlib import Path
 
 import pandas as pd
 import pytest
+from tradex_interfaces import cli_lake
+from tradex_market_data import lake_stats
 from tradex_market_data.parquet_storage import ParquetStorage
 
-_SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "datalake_stats.py"
-_spec = importlib.util.spec_from_file_location("datalake_stats", _SCRIPT)
-assert _spec is not None and _spec.loader is not None, _SCRIPT
-datalake_stats = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(datalake_stats)
-
-measure = datalake_stats.measure
-render = datalake_stats.render
-main = datalake_stats.main
-resolve_root = datalake_stats.resolve_root
+measure = lake_stats.measure
+render = lake_stats.render
+resolve_root = lake_stats.resolve_root
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CLAUDE_MD = _REPO_ROOT / "CLAUDE.md"
@@ -125,14 +119,14 @@ class TestMeasure:
 class TestCli:
     def test_text_report_names_the_root_and_the_numbers(self, tmp_path, capsys):
         lake = _lake(tmp_path)
-        assert main(["--root", str(lake)]) == 0
+        assert cli_lake.main(["stats", "--root", str(lake)]) == 0
         out = capsys.readouterr().out
         assert str(lake / "ohlcv") in out
         assert "16 rows" in out
         assert "2026-07-01 09:15:00 → 2026-07-02 09:19:00" in out
 
     def test_json_output_round_trips(self, tmp_path, capsys):
-        assert main(["--root", str(_lake(tmp_path)), "--json"]) == 0
+        assert cli_lake.main(["stats", "--root", str(_lake(tmp_path)), "--json"]) == 0
         payload = json.loads(capsys.readouterr().out)
         assert payload["rows"] == 16
         assert payload["interior_short_bars_total"] == 4
@@ -141,7 +135,7 @@ class TestCli:
         store = ParquetStorage(tmp_path)
         store.upsert(_bars("RELIANCE", "01", 5))
         store.upsert(_bars("TCS", "01", 4, start_minute=16))
-        assert main(["--root", str(tmp_path)]) == 0
+        assert cli_lake.main(["stats", "--root", str(tmp_path)]) == 0
         out = capsys.readouterr().out
         assert "no interior shortfall" in out
         assert "1 symbol-day missing the 09:15 bar" in out
@@ -168,7 +162,7 @@ class TestCli:
 
     def test_root_may_name_the_store_directly(self, tmp_path, capsys):
         lake = _lake(tmp_path)
-        assert main(["--root", str(lake / "ohlcv"), "--json"]) == 0
+        assert cli_lake.main(["stats", "--root", str(lake / "ohlcv"), "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["rows"] == 16
 
     def test_default_root_is_the_anchored_lake(self, monkeypatch, tmp_path):
@@ -195,7 +189,10 @@ class TestClaudeMdContract:
         return text[start:end]
 
     def test_points_at_the_reporter(self, section):
-        assert "datalake_stats.py" in section, (
+        # W1B T3: the reporter is now the `tradex lake stats` op (cli_lake);
+        # CLAUDE.md still names the deleted script — INT updates the prose,
+        # this test pins that the section points at a stats entry point.
+        assert "datalake_stats.py" in section or "lake stats" in section, (
             "the Datalake Facts block no longer tells the reader how to get the "
             "real numbers; it is the only place agents look"
         )
@@ -215,5 +212,5 @@ class TestClaudeMdContract:
         match = re.search(pattern, section, re.IGNORECASE)
         assert match is None, (
             f"Datalake Facts carries {stale_claim} ({match.group(0)!r}); delete it "
-            "and let trading/scripts/datalake_stats.py be the source of truth"
+            "and let the lake stats op (cli_lake) be the source of truth"
         )

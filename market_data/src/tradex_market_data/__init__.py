@@ -4,6 +4,7 @@ from tradex_market_data.catalog import DataCatalog
 from tradex_market_data.corporate_actions import CorporateAction, CorporateActionStore
 from tradex_market_data.fundamentals.store import FundamentalsStore
 from tradex_market_data.gap_detector import GapDetector
+from tradex_market_data.lake_writer import LakeWriter
 
 # ParquetMarketProvider is deprecated but kept for backward compatibility
 # and for BulkPrefetchMarketProvider (scanner-specific).
@@ -27,6 +28,7 @@ __all__ = [
     "FundamentalsStore",
     "ParallelHistoryFetcher",
     "ParquetStorage",
+    "LakeWriter",
     "GapDetector",
     "series_to_frame",
     "SyncConfig",
