@@ -5,6 +5,9 @@ Objects listed in ``__all__`` are validated against the runtime-checkable
 dropping a module in this package and importing it below.
 """
 
+from tradex_strategy.extensions.strategies.bracket_breakout import (
+    bracket_breakout_definition,
+)
 from tradex_strategy.extensions.strategies.bollinger_breakout import (
     bollinger_breakout_strategy,
 )
@@ -15,6 +18,7 @@ from tradex_strategy.extensions.strategies.macd_cross import (
     macd_cross_strategy,
 )
 from tradex_strategy.extensions.strategies.mean_reversion import (
+    mean_reversion_definition,
     mean_reversion_strategy,
 )
 from tradex_strategy.extensions.strategies.multi_symbol_sma_cross import (
@@ -36,8 +40,10 @@ from tradex_strategy.extensions.strategies.supertrend_flip import (
 
 __all__ = [
     "bollinger_breakout_strategy",
+    "bracket_breakout_definition",
     "ema_ribbon_pullback_strategy",
     "macd_cross_strategy",
+    "mean_reversion_definition",
     "mean_reversion_strategy",
     "multi_symbol_sma_cross",
     "regime_filtered_supertrend_strategy",

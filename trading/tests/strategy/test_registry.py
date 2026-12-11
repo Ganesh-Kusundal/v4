@@ -154,3 +154,12 @@ def test_runtimes_are_independent() -> None:
 
     assert rt_b.lifecycle is StrategyLifecycle.CREATED
     assert rt_b.get_state("counter") is None
+
+
+def test_every_chart_offered_strategy_has_a_definition() -> None:
+    """W2C T3: names the chart offers resolve through ``all_definitions``."""
+    from tradex_interfaces.routes.chart import _STRATEGY_FACTORIES
+    from tradex_strategy.extensions import all_definitions
+
+    ids = {d.spec.id for d in all_definitions}
+    assert set(_STRATEGY_FACTORIES) <= ids
