@@ -16,6 +16,8 @@ from tradex_domain.instruments import Equity
 from tradex_domain.universe import load_universe
 from tradex_domain.value_objects import validate_path_symbol
 
+from tradex_market_data.paths import datalake_root as _datalake_root
+
 log = logging.getLogger(__name__)
 
 
@@ -109,14 +111,14 @@ class UniverseSyncManager:
         self._store = store
         self._config = config
         self._csv_dir = csv_dir
-        self._datalake_root = datalake_root or Path("data")
+        self._datalake_root = Path(datalake_root) if datalake_root else Path(_datalake_root())
 
-    def refresh_universe(
+    def diff_universe(
         self,
         universe_name: str = "nifty500",
         csv_path: Path | None = None,
     ) -> UniverseDelta:
-        """Diff current universe CSV against datalake and return added/removed symbols."""
+        """Pure diff of the universe CSV against the lake: no archive, no writes."""
         # Load universe CSV
         if csv_path is None:
             csv_instruments = load_universe(universe_name, csv_dir=self._csv_dir)
@@ -136,9 +138,24 @@ class UniverseSyncManager:
         added_symbols = csv_symbols - datalake_symbols
         removed_symbols = datalake_symbols - csv_symbols
 
-        # Phase 1 step 4: Archive delisted symbols
+        added = [inst for inst in csv_instruments if inst.symbol in added_symbols]
+        unchanged = [inst for inst in csv_instruments if inst.symbol in datalake_symbols]
+        return UniverseDelta(
+            added=added,
+            removed=sorted(removed_symbols),
+            unchanged=unchanged,
+            last_refreshed=datetime.now(UTC),
+        )
+
+    def refresh_universe(
+        self,
+        universe_name: str = "nifty500",
+        csv_path: Path | None = None,
+    ) -> UniverseDelta:
+        """Diff, then archive removed symbols the broker confirms are delisted."""
+        delta = self.diff_universe(universe_name, csv_path)
         archived_count = 0
-        for symbol in sorted(removed_symbols):
+        for symbol in delta.removed:
             if self._is_symbol_delisted(symbol):
                 self._archive_symbol(symbol)
                 archived_count += 1
@@ -148,18 +165,6 @@ class UniverseSyncManager:
                     "Symbol %s not in CSV but still active on broker — keeping in lake",
                     symbol,
                 )
-
-        # Categorize instruments
-        added = [inst for inst in csv_instruments if inst.symbol in added_symbols]
-        removed = sorted(removed_symbols)
-        unchanged = [inst for inst in csv_instruments if inst.symbol in datalake_symbols]
-
-        delta = UniverseDelta(
-            added=added,
-            removed=removed,
-            unchanged=unchanged,
-            last_refreshed=datetime.now(UTC),
-        )
 
         # Write metadata
         self._write_universe_metadata(universe_name, delta)
@@ -178,12 +183,12 @@ class UniverseSyncManager:
         """Check if a symbol is delisted by querying broker master.
 
         Returns True if symbol is not found on broker (delisted), False if still active.
-        If no broker is available, assumes symbol is delisted (conservative).
+        Only a definite "no provider key" answer counts. No broker or a failed
+        lookup is unknown, and unknown keeps the data (archiving is a move).
         """
         if self._broker is None:
-            # No broker available — conservative assumption: archive it
-            log.warning("No broker available to verify %s — assuming delisted", symbol)
-            return True
+            log.warning("No broker available to verify %s — keeping in lake", symbol)
+            return False
 
         try:
             from tradex_domain.value_objects import InstrumentId
@@ -193,8 +198,8 @@ class UniverseSyncManager:
             # If provider_key exists, symbol is still active on broker
             return provider_key is None or provider_key == ""
         except Exception as exc:
-            log.warning("Cannot check broker for %s: %s — assuming delisted", symbol, exc)
-            return True
+            log.warning("Cannot check broker for %s: %s — keeping in lake", symbol, exc)
+            return False
 
     def _archive_symbol(self, symbol: str) -> None:
         """Move symbol directory to data/archived/symbol={SYM}/.

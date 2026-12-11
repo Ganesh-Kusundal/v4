@@ -5,9 +5,45 @@ Layout: ``base_path/ohlcv/symbol={SYMBOL}/year={YYYY}/month={MM}/data.parquet``
 **Storage contract:**
 
 - Timestamps: tz-naive IST wall time (no timezone info)
-- Volume: int64 (0 = unknown/missing volume)
+- Volume: int64. Since the ingestion contract below (T03, finding F17) a stored
+  ``0`` is a *reported* zero: a bar whose volume the source did not report is
+  refused at ingestion and never becomes a ``0``. Rows written before that
+  change keep the older meaning (``0 = unknown/missing volume``) and are NOT
+  rewritten — this change does not migrate the historic lake, so an old ``0``
+  must still be read as "unknown", not as a verified zero.
 - Session hours only: 09:15–15:30 IST, weekdays only (weekends/holidays dropped)
 - Dedup semantics: for matching (symbol, timeframe, timestamp), new data replaces old
+
+**Ingestion contract (T03, finding F17).** Before this contract the write path
+had three holes, all of them at the boundary where a vendor observation
+becomes a stored row:
+
+1. *Duplicates survived.* The merge removed the **stored** rows whose key the
+   incoming batch carried, then concatenated the incoming batch as it was —
+   so a repeated key inside one batch was written twice, and the row count of
+   the partition grew with every replay of the same batch.
+2. *A conflicting row silently won.* The same merge dropped the stored row and
+   wrote the incoming one, whatever the two said. Nothing recorded that the
+   stored observation had been overwritten, so a vendor revision and a corrupt
+   print were indistinguishable from a repair.
+3. *A missing volume became zero.* ``volume`` was coerced with
+   ``fillna(0)``, so a bar the source did not report a volume for was stored
+   as ``0`` — the same value a genuinely reported zero has. The stored row
+   then claimed a volume nobody reported.
+
+The write path now:
+
+- validates every incoming row before it is stored: prices and volume must be
+  finite, the OHLC relationship must hold, volume must be *present* (a
+  reported ``0`` is real data and is kept; an absent volume is refused, never
+  turned into ``0``), and timestamps must be ordered within a symbol;
+- refuses a row that fails validation instead of dropping it silently: the row
+  is quarantined under ``<base>/ingest_quarantine/`` with its reason, counted
+  and reported, so a vendor defect is visible instead of silently shrunk away;
+- collapses byte-equivalent same-key observations to a single stored row
+  (replaying a batch is idempotent), and refuses a same-key observation whose
+  content *disagrees* with the stored one, unless the caller holds the
+  documented repair authority (:data:`CONFLICT_REPLACE`).
 
 Partition pruning keeps reads fast: ``read(symbols, start, end)`` only scans
 the symbol + year/month partitions that overlap the requested range.
@@ -24,8 +60,12 @@ returned are bit-identical to what the old path returned, only fewer are
 decoded to produce them.
 
 Upsert is idempotent: re-upserting the same (symbol, timeframe, timestamp)
-replaces old rows instead of duplicating them. Concurrent upserts to the
-same partition are serialized via per-partition locks.
+replaces old rows instead of duplicating them. Since the ingestion contract
+above this is stronger: a *repeated* observation (same key, same content) is
+stored once and the second copy is counted as a duplicate, and an observation
+that *disagrees* with the stored one is refused rather than silently
+overwriting it. Concurrent upserts to the same partition are serialized via
+per-partition locks.
 
 **Corrupt files are quarantined, not raised (AC-15).** A truncated or
 otherwise unreadable ``data.parquet`` used to make ``pyarrow.ArrowInvalid``
@@ -52,6 +92,7 @@ import logging
 import os
 import shutil
 import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -130,6 +171,146 @@ _quarantine_lock = threading.Lock()
 _MARKET_OPEN = MARKET_OPEN
 _MARKET_CLOSE = MARKET_CLOSE
 
+# --------------------------------------------------------------------- ingestion
+
+#: Conflict policies for a same-key observation that disagrees with the stored one.
+#:
+#: ``CONFLICT_REPLACE`` is the historic storage contract — "for matching
+#: (symbol, timeframe, timestamp), new data replaces old" (this module's
+#: docstring) — and it stays the default because one *documented* caller
+#: depends on that exact rule: the operator repair tool
+#: ``trading/scripts/reconcile_bars.py``, whose module docstring says
+#: "``upsert`` replaces by ``(symbol, timeframe, timestamp)``, so re-fetching a
+#: day overwrites exactly the bars it covers". That tool is dry-run by default,
+#: needs an explicit ``--apply``, guards the rewrite with a coverage floor and
+#: confirms it by re-reading — it is the repository's declared precedence rule
+#: for *repairing* a stored observation, and it is quoted here rather than
+#: re-invented. A replacement under this policy is never silent: it is logged
+#: at ERROR, counted, and reported in the ingest report.
+#:
+#: ``CONFLICT_REJECT`` is the ingestion policy: a same-key observation that
+#: disagrees with what is stored is refused, quarantined with its reason, and
+#: the write fails loudly (:class:`ConflictingObservationError`). The sync
+#: service — the path that wrote the recorded lake — uses it, so a vendor
+#: revision can never quietly replace a stored observation.
+CONFLICT_REPLACE = "replace"
+CONFLICT_REJECT = "reject"
+_CONFLICT_POLICIES = (CONFLICT_REPLACE, CONFLICT_REJECT)
+
+#: Why an incoming row was refused. These strings are the operator-facing
+#: vocabulary: they appear in the quarantine file, in the ingest report and in
+#: the metric labels, so an alert can name the defect.
+REASON_NON_FINITE = "non_finite_ohlcv"
+REASON_OHLC_INVARIANT = "ohlc_invariant"
+REASON_VOLUME_MISSING = "volume_missing"
+REASON_VOLUME_INVALID = "volume_invalid"
+REASON_UNORDERED = "unordered_timestamp"
+REASON_CONFLICT = "conflicting_observation"
+
+#: The columns that make one *observation*. Two rows with the same key and the
+#: same values here are the same observation, whatever else they carry.
+_VALUE_COLUMNS = ("open", "high", "low", "close", "volume")
+
+#: The key of an observation.
+_KEY_COLUMNS = ("symbol", "timeframe", "timestamp")
+
+#: Ingest counters. Separate names from the corrupt-file quarantine counter
+#: (``datalake_quarantine_total``): a corrupt *file* and a refused *row* are
+#: different failures and must page differently.
+_INGEST_DUPLICATE_METRIC = "datalake_ingest_duplicate_total"
+_INGEST_CONFLICT_METRIC = "datalake_ingest_conflict_total"
+_INGEST_REJECTED_METRIC = "datalake_ingest_rejected_total"
+
+
+class IngestionError(RuntimeError):
+    """Base class for an ingestion failure that must not be absorbed."""
+
+
+class ConflictingObservationError(IngestionError):
+    """A same-key observation disagreed with the stored one and was refused.
+
+    Carries the :class:`IngestReport` of the write that produced it, so the
+    caller can publish the counts and the quarantine reasons without
+    re-deriving them.
+    """
+
+    def __init__(self, message: str, report: IngestReport) -> None:
+        super().__init__(message)
+        self.report = report
+
+
+@dataclass(frozen=True)
+class IngestReport:
+    """What one write did, in the words an operator needs.
+
+    ``duplicates`` counts observations that were *not* stored because the same
+    key with the same content was already there. ``conflicts`` counts
+    observations that were not stored because the same key carried different
+    content. ``rejected`` counts observations refused by a validation rule;
+    ``reasons`` says which rule, per reason. A conflict also appears in
+    ``reasons`` under :data:`REASON_CONFLICT`, so one mapping names every
+    refusal; ``rejected`` and ``conflicts`` are disjoint counts of the two
+    kinds of refusal.
+    """
+
+    rows_in: int = 0
+    rows_written: int = 0
+    duplicates: int = 0
+    conflicts: int = 0
+    rejected: int = 0
+    dropped_non_session: int = 0
+    reasons: tuple[tuple[str, int], ...] = ()
+    symbols: tuple[str, ...] = ()
+    conflict_symbols: tuple[str, ...] = ()
+    quarantined: tuple[str, ...] = ()
+
+    def reason_count(self, reason: str) -> int:
+        """How many rows were refused for *reason*."""
+        return dict(self.reasons).get(reason, 0)
+
+    def as_dict(self) -> dict[str, object]:
+        """A plain mapping, for a report that crosses a process boundary."""
+        return {
+            "rows_in": self.rows_in,
+            "rows_written": self.rows_written,
+            "duplicates": self.duplicates,
+            "conflicts": self.conflicts,
+            "rejected": self.rejected,
+            "dropped_non_session": self.dropped_non_session,
+            "reasons": dict(self.reasons),
+            "symbols": list(self.symbols),
+            "conflict_symbols": list(self.conflict_symbols),
+            "quarantined": list(self.quarantined),
+        }
+
+
+def _value_signature(values: tuple[float, ...]) -> tuple:
+    """A comparable form of one observation's values.
+
+    NaN is mapped to a string so that two rows that are both missing the same
+    value compare equal — a NaN that compared unequal to itself would turn
+    every replay of a defective row into a "conflict".
+    """
+    return tuple("nan" if value != value else float(value) for value in values)
+
+
+@dataclass(frozen=True)
+class _MergeOutcome:
+    """What one partition merge did."""
+
+    #: The frame to write: the stored rows that survived, plus the rows to add.
+    merged: pd.DataFrame
+    #: The incoming rows that are written.
+    to_write: pd.DataFrame
+    #: The incoming rows that are refused (conflicts only).
+    refused: pd.DataFrame
+    #: Incoming rows that were already stored unchanged.
+    duplicates: int = 0
+    #: Incoming rows whose key is stored with different content.
+    conflicts: int = 0
+    #: How many rows were written.
+    written: int = 0
+
 
 def market_session_mask(ts: pd.Series) -> pd.Series:
     """Boolean mask: timestamps that are NSE weekday-session bars.
@@ -181,6 +362,15 @@ class ParquetStorage:
         #: the real lake. A base path already named ``ohlcv`` puts it at
         #: ``<ohlcv>/../quarantine``, i.e. beside the store it protects.
         self._quarantine_root = self._ohlcv_root.parent / "quarantine"
+        #: The refused-*row* quarantine, a sibling of the corrupt-file
+        #: quarantine: ``<base>/ingest_quarantine``. It is a separate
+        #: directory on purpose — ``<base>/quarantine`` is asserted by the
+        #: AC-15 tests to hold exactly the corrupt files that were moved out
+        #: of the lake, and a refused row is not a corrupt file.
+        self._ingest_quarantine_root = self._ohlcv_root.parent / "ingest_quarantine"
+        #: What the last write did. The sync service reads it to publish
+        #: counts and quarantine reasons without re-deriving them.
+        self.last_ingest_report: IngestReport = IngestReport()
 
     @classmethod
     def _get_partition_lock(cls, partition_key: str) -> threading.Lock:
@@ -362,20 +552,92 @@ class ParquetStorage:
 
     # ------------------------------------------------------------------ write
 
-    def upsert(self, df: pd.DataFrame) -> int:
+    def upsert(
+        self,
+        df: pd.DataFrame,
+        *,
+        conflict: str = CONFLICT_REPLACE,
+    ) -> int:
         """Insert-or-replace rows by (symbol, timeframe, timestamp).
 
-        Returns the number of NEW rows written (not net change in file size).
-        If the file already had 100 rows and we replace 10, returns 10.
+        Returns the number of rows written (not net change in file size).
+        If the file already had 100 rows and we replace 10, returns 10. A row
+        that is already stored unchanged is *not* rewritten and is not
+        counted: replaying the same batch is idempotent.
+
+        *conflict* decides what happens when an incoming observation carries a
+        key that is already stored with *different* content:
+
+        - :data:`CONFLICT_REJECT` (the ingestion policy): the incoming row is
+          refused, quarantined with its reason, and the write ends by raising
+          :class:`ConflictingObservationError`. The stored observation is left
+          untouched.
+        - :data:`CONFLICT_REPLACE` (the default, and the documented repair
+          authority of ``trading/scripts/reconcile_bars.py``): the incoming row
+          replaces the stored one — and the replacement is announced (ERROR
+          log, counter, ingest report), so it is never silent.
+
+        Rows that fail validation (non-finite prices, a broken OHLC
+        relationship, a volume the source never reported, an out-of-order
+        timestamp) never reach the store: they are quarantined under
+        ``<base>/ingest_quarantine/`` with their reason and counted in
+        :attr:`last_ingest_report`.
         """
+        if conflict not in _CONFLICT_POLICIES:
+            raise ValueError(
+                f"unknown conflict policy {conflict!r}; "
+                f"expected one of {_CONFLICT_POLICIES}"
+            )
         if df is None or df.empty:
+            self.last_ingest_report = IngestReport()
             return 0
 
-        df = self._prepare_frame(df)
-        written = 0
+        prepared, dropped_non_session = self._prepare_frame(df)
+        # A repeated observation inside one batch is one observation: it is
+        # collapsed *before* the ordering rule runs, so a replayed batch that
+        # arrives twice in one call is not mistaken for a batch whose clock
+        # went backwards.
+        collapsed, batch_duplicates = self._collapse_repeats(prepared)
+        accepted, refused, reasons = self._validate_frame(collapsed)
+        if not accepted.empty:
+            # The surviving rows are known to carry a whole, non-negative
+            # volume, so the cast to the lake's int64 column is exact.
+            accepted = accepted.copy()
+            accepted["volume"] = accepted["volume"].astype("int64")
 
-        for symbol in df["symbol"].unique():
-            sub = df[df["symbol"] == symbol]
+        rows_in = len(prepared)
+        duplicates = batch_duplicates
+        conflicts = 0
+        written = 0
+        conflict_symbols: set[str] = set()
+        conflict_counts: dict[str, int] = {}
+        symbols: set[str] = set()
+        duplicate_counts: dict[str, int] = {}
+        quarantined: list[str] = []
+
+        if not refused.empty:
+            for reason, group in refused.groupby("reject_reason", sort=True):
+                name = self._quarantine_refused(
+                    group.drop(columns=["reject_reason"]), reason
+                )
+                if name:
+                    quarantined.append(name)
+                for symbol, count in group["symbol"].value_counts().items():
+                    self._count(
+                        _INGEST_REJECTED_METRIC,
+                        int(count),
+                        symbol=str(symbol),
+                        reason=str(reason),
+                    )
+                log.error(
+                    "ParquetStorage: refused %d row(s) for %s (symbol=%s); "
+                    "quarantined, not stored",
+                    len(group), reason, ",".join(sorted(group["symbol"].unique())),
+                )
+
+        for symbol in accepted["symbol"].unique():
+            symbols.add(str(symbol))
+            sub = accepted[accepted["symbol"] == symbol]
             for (year, month), grp in sub.groupby(
                 [sub["timestamp"].dt.year, sub["timestamp"].dt.month]
             ):
@@ -396,39 +658,413 @@ class ParquetStorage:
                 lock = self._get_partition_lock(partition_key)
                 with lock:
                     existing_table = self._read_partition(partition_dir)
-                    if existing_table is not None:
-                        existing = existing_table.to_pandas()
-                        existing["timestamp"] = pd.to_datetime(existing["timestamp"])
-                        if getattr(existing["timestamp"].dt, "tz", None) is not None:
-                            existing["timestamp"] = (
-                                existing["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
-                            )
-                        key_cols = ["symbol", "timeframe", "timestamp"]
-                        existing = existing[
-                            ~existing.set_index(key_cols).index.isin(
-                                grp.set_index(key_cols).index
-                            )
-                        ]
-                        combined = (
-                            pd.concat([existing, grp], ignore_index=True)
-                            if not existing.empty
-                            else grp
+                    existing = (
+                        self._as_ingest_frame(existing_table)
+                        if existing_table is not None
+                        else None
+                    )
+                    outcome = self._merge_partition(
+                        existing, grp, conflict=conflict, symbol=str(symbol)
+                    )
+                    duplicates += outcome.duplicates
+                    conflicts += outcome.conflicts
+                    written += outcome.written
+                    if outcome.duplicates:
+                        duplicate_counts[str(symbol)] = (
+                            duplicate_counts.get(str(symbol), 0) + outcome.duplicates
                         )
-                    else:
-                        # First write into a new/empty partition, or the
-                        # partition was just quarantined as unreadable. Either
-                        # way there is nothing to merge, so the incoming rows
-                        # become the whole file — the write path stays usable
-                        # after a quarantine instead of needing a manual wipe.
-                        combined = grp
+                    if outcome.conflicts:
+                        conflict_symbols.add(str(symbol))
+                        conflict_counts[str(symbol)] = (
+                            conflict_counts.get(str(symbol), 0) + outcome.conflicts
+                        )
+                        reasons[REASON_CONFLICT] = (
+                            reasons.get(REASON_CONFLICT, 0) + outcome.conflicts
+                        )
+                        # The refused observation is evidence of what the vendor
+                        # sent, so it is kept — with its reason — in the
+                        # quarantine instead of being dropped on the floor.
+                        name = self._quarantine_refused(
+                            outcome.refused, REASON_CONFLICT
+                        )
+                        if name:
+                            quarantined.append(name)
 
-                    if not combined.empty:
-                        self._write_atomic(combined, parquet_file)
-                        written += len(grp)
-                        log.info("upsert: symbol=%s %d-%02d — %d new rows",
-                                 symbol, year, int(month), len(grp))
+                    if not outcome.merged.empty and outcome.written:
+                        self._write_atomic(outcome.merged, parquet_file)
+                        log.info(
+                            "upsert: symbol=%s %d-%02d — %d new rows",
+                            symbol, year, int(month), outcome.written,
+                        )
 
+        for symbol, count in sorted(duplicate_counts.items()):
+            self._count(_INGEST_DUPLICATE_METRIC, int(count), symbol=symbol)
+        for symbol, count in sorted(conflict_counts.items()):
+            self._count(_INGEST_CONFLICT_METRIC, int(count), symbol=symbol)
+
+        report = IngestReport(
+            rows_in=rows_in,
+            rows_written=written,
+            duplicates=duplicates,
+            conflicts=conflicts,
+            rejected=len(refused),
+            dropped_non_session=dropped_non_session,
+            reasons=tuple(sorted(reasons.items())),
+            symbols=tuple(sorted(symbols)),
+            conflict_symbols=tuple(sorted(conflict_symbols)),
+            quarantined=tuple(quarantined),
+        )
+        self.last_ingest_report = report
+
+        if conflicts and conflict == CONFLICT_REJECT:
+            raise ConflictingObservationError(
+                f"{conflicts} conflicting observation(s) refused "
+                f"({', '.join(sorted(conflict_symbols))}); stored rows unchanged",
+                report,
+            )
         return written
+
+    # -------------------------------------------------------------- ingestion
+
+    def _count(self, metric: str, amount: int, **labels: str) -> None:
+        """Publish *amount* on a counter family, if a registry was given.
+
+        A metric must never break an ingestion: the count is a convenience
+        for the operator, the refusal itself is enforced by the write path.
+        """
+        if self._metrics is None:
+            return
+        try:
+            self._metrics.counter(metric).inc(amount, **labels)
+        except Exception:  # noqa: BLE001 — a metric must never break a write
+            log.exception("ingest: could not publish %s", metric)
+
+    def _quarantine_refused(self, rows: pd.DataFrame, reason: str) -> str:
+        """Write refused rows to the ingest quarantine, with their reason.
+
+        The rows keep their original values — a refused row is evidence of
+        what the vendor sent, and rewriting it would defeat the point. The
+        file name carries the reason so ``ls`` alone tells an operator what
+        happened; the same reason is a column in the file.
+
+        Best effort: a failure to write the quarantine file is logged and the
+        rows are still refused (they do not reach the store either way). A
+        CSV is written as a fallback when the rows cannot be encoded as
+        parquet.
+        """
+        if rows is None or rows.empty:
+            return ""
+        try:
+            self._ingest_quarantine_root.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            candidate = self._ingest_quarantine_root / f"{stamp}-{reason}.parquet"
+            n = 0
+            while candidate.exists():
+                n += 1
+                candidate = (
+                    self._ingest_quarantine_root
+                    / f"{stamp}-{reason}-{n}.parquet"
+                )
+            payload = rows.copy()
+            payload["reject_reason"] = reason
+            table = pa.Table.from_pandas(payload, preserve_index=False)
+            pq.write_table(table, str(candidate), use_dictionary=False)
+            return candidate.name
+        except Exception:  # noqa: BLE001 — never fail the write over the file
+            log.exception(
+                "ingest quarantine: could not write refused rows (%s)", reason
+            )
+        try:
+            self._ingest_quarantine_root.mkdir(parents=True, exist_ok=True)
+            fallback = self._ingest_quarantine_root / f"{reason}.csv"
+            payload = rows.copy()
+            payload["reject_reason"] = reason
+            payload.to_csv(fallback, index=False)
+            return fallback.name
+        except Exception:  # noqa: BLE001
+            log.exception(
+                "ingest quarantine: could not write refused rows as csv (%s)",
+                reason,
+            )
+            return ""
+
+    @staticmethod
+    def _as_ingest_frame(table: pa.Table) -> pd.DataFrame:
+        """The stored partition as a frame the merge can compare against."""
+        existing = table.to_pandas()
+        existing["timestamp"] = pd.to_datetime(existing["timestamp"])
+        if getattr(existing["timestamp"].dt, "tz", None) is not None:
+            existing["timestamp"] = (
+                existing["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
+            )
+        return existing
+
+    @staticmethod
+    def _keys(df: pd.DataFrame) -> list[tuple]:
+        """The key of every row: (symbol, timeframe, timestamp)."""
+        stamps = df["timestamp"]
+        if not pd.api.types.is_datetime64_any_dtype(stamps):
+            stamps = pd.to_datetime(stamps)
+        return list(zip(df["symbol"], df["timeframe"], stamps))
+
+    @staticmethod
+    def _signatures(df: pd.DataFrame) -> list[tuple]:
+        """The value of every row: the columns that make an observation."""
+        columns = [col for col in _VALUE_COLUMNS if col in df.columns]
+        if not columns:
+            return [() for _ in range(len(df))]
+        try:
+            values = df[columns].to_numpy(dtype="float64", na_value=float("nan"))
+        except (TypeError, ValueError):
+            values = (
+                df[columns]
+                .apply(pd.to_numeric, errors="coerce")
+                .to_numpy(dtype="float64", na_value=float("nan"))
+            )
+        return [_value_signature(tuple(row)) for row in values]
+
+    @classmethod
+    def _collapse_repeats(cls, df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+        """Collapse byte-equivalent same-key observations inside one batch.
+
+        The same observation twice in one batch *is* one observation: the first
+        copy is kept and the rest are counted as duplicates. This runs before
+        the ordering rule, so a captured batch that arrives twice in one
+        call is a duplicate, not a batch whose clock went backwards.
+
+        Two rows with the same key and *different* content are **not**
+        collapsed here: no rule says which one is right, so both are left in
+        the frame for the merge to refuse as a conflict.
+        """
+        if df is None or df.empty:
+            return df, 0
+        keys = cls._keys(df)
+        signatures = cls._signatures(df)
+        seen: dict[tuple, tuple] = {}
+        keep: list[int] = []
+        duplicates = 0
+        for pos, key in enumerate(keys):
+            signature = signatures[pos]
+            known = seen.get(key)
+            if known is None:
+                seen[key] = signature
+                keep.append(pos)
+                continue
+            if known == signature:
+                duplicates += 1
+                continue
+            keep.append(pos)
+        return df.iloc[keep], duplicates
+
+    def _merge_partition(
+        self,
+        existing: pd.DataFrame | None,
+        incoming: pd.DataFrame,
+        *,
+        conflict: str,
+        symbol: str,
+    ) -> _MergeOutcome:
+        """Merge *incoming* into *existing* under the *conflict* policy.
+
+        Three cases, in this order:
+
+        1. **Repeated inside the batch.** The same key twice with the same
+           content is one observation: the first copy is kept and the rest are
+           counted as duplicates. The same key twice with *different* content
+           has no rule that says which copy is right, so neither is stored —
+           that is a conflict under every policy.
+        2. **Already stored, same content.** The observation is already in the
+           lake: nothing is written and the row is counted as a duplicate.
+           This is what makes a replayed batch idempotent.
+        3. **Already stored, different content.** A conflict. Under
+           :data:`CONFLICT_REJECT` the incoming row is refused and the stored
+           observation stands; under :data:`CONFLICT_REPLACE` the incoming row
+           replaces it and the replacement is announced.
+        """
+        if incoming is None or incoming.empty:
+            base = existing if existing is not None else incoming
+            empty = (
+                incoming.iloc[0:0]
+                if incoming is not None
+                else pd.DataFrame(columns=_BASE_COLUMNS)
+            )
+            return _MergeOutcome(
+                merged=base if base is not None else empty,
+                to_write=empty,
+                refused=empty,
+            )
+
+        keys = self._keys(incoming)
+        signatures = self._signatures(incoming)
+
+        members: dict[tuple, list[int]] = {}
+        for pos, key in enumerate(keys):
+            members.setdefault(key, []).append(pos)
+
+        keep: list[int] = []
+        refused: list[int] = []
+        duplicates = 0
+        conflicts = 0
+        for positions in members.values():
+            if len(positions) == 1:
+                keep.append(positions[0])
+                continue
+            if len({signatures[pos] for pos in positions}) == 1:
+                keep.append(positions[0])
+                duplicates += len(positions) - 1
+            else:
+                refused.extend(positions)
+                conflicts += len(positions)
+                log.error(
+                    "ParquetStorage: symbol=%s %s appears %d times in the same "
+                    "batch with different observations; every copy was refused",
+                    symbol, key, len(positions),
+                )
+
+        stored: dict[tuple, tuple] = {}
+        if existing is not None and not existing.empty:
+            for key, signature in zip(self._keys(existing), self._signatures(existing)):
+                stored.setdefault(key, signature)
+
+        write: list[int] = []
+        replaced: set[tuple] = set()
+        for pos in keep:
+            key = keys[pos]
+            known = stored.get(key)
+            if known is None:
+                write.append(pos)
+                continue
+            if known == signatures[pos]:
+                duplicates += 1
+                continue
+            conflicts += 1
+            if conflict == CONFLICT_REPLACE:
+                write.append(pos)
+                replaced.add(key)
+                log.error(
+                    "ParquetStorage: symbol=%s %s already stored with a different "
+                    "observation; the incoming row replaced it (repair authority)",
+                    symbol, key,
+                )
+            else:
+                refused.append(pos)
+                log.error(
+                    "ParquetStorage: symbol=%s %s already stored with a different "
+                    "observation; the incoming row was refused",
+                    symbol, key,
+                )
+
+        to_write = incoming.iloc[write]
+        if existing is None or existing.empty:
+            merged = to_write
+        elif to_write.empty:
+            merged = existing
+        elif replaced:
+            keep_mask = [key not in replaced for key in self._keys(existing)]
+            merged = pd.concat(
+                [existing[keep_mask], to_write], ignore_index=True
+            )
+        else:
+            merged = pd.concat([existing, to_write], ignore_index=True)
+
+        return _MergeOutcome(
+            merged=merged,
+            to_write=to_write,
+            refused=incoming.iloc[sorted(refused)] if refused else incoming.iloc[0:0],
+            duplicates=duplicates,
+            conflicts=conflicts,
+            written=len(to_write),
+        )
+
+    def _validate_frame(
+        self, df: pd.DataFrame
+    ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, int]]:
+        """Split *df* into the rows that may be stored and the rows that may not.
+
+        A row that fails a rule is *refused*, never silently dropped: the
+        refusal is quarantined with its reason, so a vendor defect stays
+        visible instead of the lake quietly shrinking.
+
+        The rules:
+
+        - prices and volume must be finite (no NaN, no infinity);
+        - the OHLC relationship must hold (high >= max(open, close), low <=
+          min(open, close), high >= low, prices > 0);
+        - volume must be *present*. A reported ``0`` is real data and is
+          kept; a volume the source never reported is refused, because
+          storing it as ``0`` would claim a number nobody reported;
+        - volume must be a non-negative whole number of shares;
+        - timestamps must be ordered within a symbol.
+        """
+        reasons: dict[str, int] = {}
+        if df.empty:
+            return df, df.assign(reject_reason=pd.Series(dtype="object")), reasons
+
+        numeric = {
+            col: pd.to_numeric(df[col], errors="coerce")
+            for col in ("open", "high", "low", "close", "volume")
+        }
+
+        def _finite(series: pd.Series) -> pd.Series:
+            return series.notna() & (series.abs() != float("inf"))
+
+        prices_finite = (
+            _finite(numeric["open"])
+            & _finite(numeric["high"])
+            & _finite(numeric["low"])
+            & _finite(numeric["close"])
+        )
+        volume_present = numeric["volume"].notna()
+        volume_finite = _finite(numeric["volume"])
+        volume_whole = (numeric["volume"] % 1 == 0) & volume_finite
+        volume_in_range = (numeric["volume"] >= 0) & (numeric["volume"] < 2**63)
+        ohlc_ok = (
+            (numeric["high"] >= numeric["open"])
+            & (numeric["high"] >= numeric["close"])
+            & (numeric["low"] <= numeric["open"])
+            & (numeric["low"] <= numeric["close"])
+            & (numeric["high"] >= numeric["low"])
+            & (numeric["open"] > 0)
+            & (numeric["high"] > 0)
+            & (numeric["low"] > 0)
+            & (numeric["close"] > 0)
+        )
+
+        assigned = pd.Series("", index=df.index, dtype="object")
+
+        def _assign(mask: pd.Series, reason: str) -> None:
+            nonlocal assigned
+            take = (assigned == "") & mask.fillna(False)
+            assigned[take] = reason
+
+        # Order matters: the first rule that fires names the row, so a row
+        # with a NaN price is not also reported as an OHLC violation.
+        _assign(~prices_finite | (volume_present & ~volume_finite), REASON_NON_FINITE)
+        _assign(~volume_present, REASON_VOLUME_MISSING)
+        _assign(
+            volume_present & volume_finite & (~volume_whole | ~volume_in_range),
+            REASON_VOLUME_INVALID,
+        )
+        _assign(prices_finite & ~ohlc_ok, REASON_OHLC_INVARIANT)
+
+        # Ordering is checked on the rows that survived the value rules: a
+        # refused row must not also make the next row look out of order.
+        survivors = df[assigned == ""]
+        if not survivors.empty:
+            unordered = pd.Series(False, index=survivors.index, dtype="bool")
+            for _, group in survivors.groupby(["symbol", "timeframe"], sort=False):
+                stamps = group["timestamp"]
+                backwards = stamps < stamps.shift(1)
+                unordered.loc[group.index[backwards.to_numpy()]] = True
+            _assign(unordered, REASON_UNORDERED)
+
+        refused_mask = (assigned != "").to_numpy()
+        accepted = df[~refused_mask]
+        refused = df[refused_mask].copy()
+        refused["reject_reason"] = assigned[refused_mask].to_numpy()
+        for reason, count in refused["reject_reason"].value_counts().items():
+            reasons[str(reason)] = int(count)
+        return accepted, refused, reasons
 
     def _write_atomic(self, df: pd.DataFrame, path: Path) -> None:
         """Write *df* atomically via tmp+replace to avoid torn reads."""
@@ -458,7 +1094,13 @@ class ParquetStorage:
         finally:
             os.close(dir_fd)
 
-    def _write_parquet(self, df: pd.DataFrame, path: Path) -> None:
+    def _write_parquet(
+        self,
+        df: pd.DataFrame,
+        path: Path,
+        *,
+        conflict: str = CONFLICT_REPLACE,
+    ) -> None:
         """Write a DataFrame to parquet (append + dedupe if file exists).
 
         Uses the same dedup semantics as :meth:`upsert`: for matching
@@ -475,33 +1117,31 @@ class ParquetStorage:
             # fast path, not the guard.
             existing_table = self._read_partition(path.parent)
             if existing_table is not None:
-                existing = existing_table.to_pandas()
-                existing["timestamp"] = pd.to_datetime(existing["timestamp"])
-                if getattr(existing["timestamp"].dt, "tz", None) is not None:
-                    existing["timestamp"] = (
-                        existing["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
-                    )
+                existing = self._as_ingest_frame(existing_table)
                 # Same dedup semantics as upsert: new data replaces old for
-                # matching (symbol, timeframe, timestamp) keys.
-                key_cols = ["symbol", "timeframe", "timestamp"]
-                existing = existing[
-                    ~existing.set_index(key_cols).index.isin(
-                        df.set_index(key_cols).index
-                    )
-                ]
-                combined = (
-                    pd.concat([existing, df], ignore_index=True)
-                    if not existing.empty
-                    else df
+                # matching (symbol, timeframe, timestamp) keys, and a repeated
+                # observation is stored once.
+                outcome = self._merge_partition(
+                    existing, df, conflict=conflict, symbol="unknown"
                 )
-                self._write_atomic(combined, path)
+                if not outcome.merged.empty:
+                    self._write_atomic(outcome.merged, path)
             else:
                 self._write_atomic(df, path)
         else:
             self._write_atomic(df, path)
 
-    def _prepare_frame(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Ensure required columns + types for parquet storage."""
+    def _prepare_frame(self, df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+        """Ensure required columns + types for parquet storage.
+
+        Returns the prepared frame and how many rows the session guard
+        dropped. The frame is *not* filtered on value rules here: a row that
+        fails a validation rule is refused by :meth:`_validate_frame` and
+        quarantined with its reason, which is not the same thing as dropping
+        it silently. The one thing still dropped here is a bar outside the
+        NSE weekday session — that is a known vendor phantom (a whole Sunday
+        session, pre-market, post-15:30), not a data defect.
+        """
         df = df.copy()  # ponytail: never mutate caller's DataFrame
         for col in _BASE_COLUMNS:
             if col not in df.columns:
@@ -520,29 +1160,12 @@ class ParquetStorage:
             df["timestamp"] = df["timestamp"].dt.tz_convert(IST_ZONE).dt.tz_localize(None)
         for col in ("open", "high", "low", "close", "volume"):
             df[col] = pd.to_numeric(df[col], errors="coerce")
-        df["volume"] = df["volume"].fillna(0).astype("int64")
-        # --- OHLC invariant validation (drop corrupt bars) ---
-        # high must be >= open/close, low <= open/close, high >= low, prices >0
-        before = len(df)
-        mask_valid = (
-            (df["high"] >= df["open"]) & (df["high"] >= df["close"]) &
-            (df["low"] <= df["open"]) & (df["low"] <= df["close"]) &
-            (df["high"] >= df["low"]) &
-            (df["open"] > 0) & (df["high"] > 0) & (df["low"] > 0) & (df["close"] > 0) &
-            (df["volume"] >= 0)
-        )
-        # NaNs fail the mask and are dropped
-        if mask_valid.sum() != before:
-            dropped = df[~mask_valid]
-            n_dropped = before - int(mask_valid.sum())
-            examples = dropped.head(5)[
-                ["symbol", "timestamp", "open", "high", "low", "close"]
-            ].to_dict("records")
-            log.warning(
-                "ParquetStorage: dropping %d invalid OHLC bars (examples: %s)",
-                n_dropped, examples,
-            )
-            df = df[mask_valid].copy()
+        # NOTE: the volume is NOT filled and NOT cast here. A volume the
+        # source never reported used to become 0, which is the same value a
+        # genuinely reported zero has — the row then claimed a number nobody
+        # reported. The missing volume is now refused by _validate_frame, and
+        # the surviving rows are cast to int64 there, once they are known to
+        # carry a whole, non-negative volume.
 
         # Root-cause guard: the storage contract is NSE *weekday-session* bars.
         # Brokers occasionally emit phantom rows (a whole weekend session,
@@ -553,13 +1176,14 @@ class ParquetStorage:
         # frames pass through untouched.)
         before_session = len(df)
         df = df[market_session_mask(df["timestamp"])].reset_index(drop=True)
-        if len(df) < before_session:
+        dropped = before_session - len(df)
+        if dropped:
             log.warning(
                 "ParquetStorage: dropping %d non-session bars "
                 "(weekend/pre-post market)",
-                before_session - len(df),
+                dropped,
             )
-        return df
+        return df, dropped
 
     # ------------------------------------------------------------------ read
 
@@ -876,4 +1500,17 @@ class ParquetStorage:
         return "ohlcv"
 
 
-__all__ = ["ParquetStorage"]
+__all__ = [
+    "CONFLICT_REJECT",
+    "CONFLICT_REPLACE",
+    "REASON_CONFLICT",
+    "REASON_NON_FINITE",
+    "REASON_OHLC_INVARIANT",
+    "REASON_UNORDERED",
+    "REASON_VOLUME_INVALID",
+    "REASON_VOLUME_MISSING",
+    "ConflictingObservationError",
+    "IngestReport",
+    "IngestionError",
+    "ParquetStorage",
+]

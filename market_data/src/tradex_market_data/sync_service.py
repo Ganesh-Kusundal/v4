@@ -9,6 +9,7 @@ process exit drops it.
 from __future__ import annotations
 
 import fcntl
+import inspect
 import logging
 import threading
 import time
@@ -28,6 +29,10 @@ from tradex_market_data.gap_detector import GapDetector, GapScan
 from tradex_market_data.parallel_fetcher import (
     ParallelHistoryFetcher,
     fetch_with_backoff,
+)
+from tradex_market_data.parquet_storage import (
+    CONFLICT_REJECT,
+    ConflictingObservationError,
 )
 
 log = logging.getLogger(__name__)
@@ -89,6 +94,29 @@ class SyncLocked(RuntimeError):
     """Another sync already holds the lake."""
 
 
+@dataclass
+class _IngestCounts:
+    """What the ingestion contract did, accumulated over the batches."""
+
+    rejected: int = 0
+    duplicates: int = 0
+    conflicts: int = 0
+    reasons: dict[str, int] = field(default_factory=dict)
+
+    def absorb(self, report) -> None:
+        """Fold one :class:`IngestReport` into these counts."""
+        if report is None:
+            return
+        self.rejected += report.rejected
+        self.duplicates += report.duplicates
+        self.conflicts += report.conflicts
+        for reason, count in report.reasons:
+            self.reasons[reason] = self.reasons.get(reason, 0) + count
+
+    def as_reasons(self) -> tuple[tuple[str, int], ...]:
+        return tuple(sorted(self.reasons.items()))
+
+
 @contextmanager
 def sync_lock(root: Path | str):
     """One sync per lake.
@@ -148,7 +176,15 @@ def _merge_ranges(
 
 
 def series_to_frame(series: HistoricalSeries, symbol: str) -> pd.DataFrame:
-    """Convert HistoricalSeries to storage DataFrame (tz-naive IST)."""
+    """Convert HistoricalSeries to storage DataFrame (tz-naive IST).
+
+    A candle that carries no volume becomes ``NaN``, not ``0``. ``0`` is a
+    volume the source reported — a real observation of a minute in which
+    nothing traded — and the storage path keeps it as such. A volume nobody
+    reported must not be laundered into the same value, or the row claims a
+    number the venue never sent; the store refuses such a row (reason
+    ``volume_missing``) and quarantines it.
+    """
     if not series.candles:
         return pd.DataFrame()
 
@@ -165,7 +201,10 @@ def series_to_frame(series: HistoricalSeries, symbol: str) -> pd.DataFrame:
         "high": [float(c.ohlc.high.value) for c in candles],
         "low": [float(c.ohlc.low.value) for c in candles],
         "close": [float(c.ohlc.close.value) for c in candles],
-        "volume": [float(c.volume.value) if c.volume else 0.0 for c in candles],
+        "volume": [
+            float(c.volume.value) if c.volume is not None else float("nan")
+            for c in candles
+        ],
     })
 
 @dataclass(frozen=True)
@@ -198,6 +237,17 @@ class SyncReport:
     #: them: a rerun at the same floor is a no-op, which is why this is
     #: reported rather than retried.
     under_floored: tuple[str, ...] = ()
+    #: Rows the ingestion contract refused (they were quarantined, not
+    #: stored), and the reason per rule. Published so an operator can see
+    #: what the vendor sent without opening the quarantine directory.
+    rejected: int = 0
+    #: Observations that were already stored unchanged — a replayed batch.
+    duplicates: int = 0
+    #: Observations whose key is stored with different content. The stored
+    #: observation was kept; the incoming one was refused.
+    conflicts: int = 0
+    #: The reason per refusal rule, e.g. ``(("volume_missing", 3),)``.
+    quarantine_reasons: tuple[tuple[str, int], ...] = ()
 
 
 class SyncService:
@@ -341,6 +391,63 @@ class SyncService:
                 kept.append(candle)
         return kept
 
+    def _upsert(self, frame: pd.DataFrame) -> int:
+        """Upsert one batch under the ingestion conflict policy.
+
+        The ingestion path refuses a same-key observation whose content
+        disagrees with what is already stored, instead of overwriting it
+        (T03, finding F17). A store that cannot express that policy is
+        reported: it would silently replace a stored observation, which is
+        the defect this contract exists to close.
+        """
+        upsert = self._store.upsert
+        try:
+            params = inspect.signature(upsert).parameters
+        except (TypeError, ValueError):  # pragma: no cover — exotic callables
+            params = {}
+        accepts_policy = "conflict" in params or any(
+            param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
+        if accepts_policy:
+            return upsert(frame, conflict=CONFLICT_REJECT)
+        log.warning(
+            "sync: store %s does not accept a conflict policy — a conflicting "
+            "observation would be overwritten silently",
+            type(self._store).__name__,
+        )
+        return upsert(frame)
+
+    def _write_batch(
+        self,
+        frame: pd.DataFrame,
+        failed: dict[str, str],
+        counts: _IngestCounts,
+    ) -> int:
+        """Write one batch and record what the ingestion contract did.
+
+        A conflicting observation is refused by the store, which raises
+        :class:`ConflictingObservationError`. The stored observations stay as
+        they were; the refusal is loud — the affected symbols are marked
+        failed and the counts are published in the report.
+        """
+        try:
+            written = self._upsert(frame)
+        except ConflictingObservationError as exc:
+            report = exc.report
+            written = report.rows_written
+            for symbol in report.conflict_symbols:
+                failed[symbol] = "conflicting_observation"
+            log.error(
+                "sync: %d conflicting observation(s) refused for %s — "
+                "the stored observations were kept",
+                report.conflicts,
+                ", ".join(report.conflict_symbols) or "unknown symbol",
+            )
+        else:
+            report = getattr(self._store, "last_ingest_report", None)
+        counts.absorb(report)
+        return written
+
     def sync(
         self,
         instruments,
@@ -393,6 +500,7 @@ class SyncService:
         fetched = written = batches = 0
         failed: dict[str, str] = {}
         skipped: list[str] = []
+        counts = _IngestCounts()
         # A broker that advertises it cannot serve history (PaperBroker) is
         # asked nothing: calling history() would raise per symbol and the retry
         # loop would spend the entire budget discovering it cannot work.
@@ -460,7 +568,9 @@ class SyncService:
                 ))
                 fetched += 1
             if frames:
-                written += self._store.upsert(pd.concat(frames, ignore_index=True))
+                written += self._write_batch(
+                    pd.concat(frames, ignore_index=True), failed, counts,
+                )
             log.info(
                 "sync: batch %d/%d fetched=%d written=%d failed=%d elapsed=%.0fs",
                 bi,
@@ -481,6 +591,10 @@ class SyncService:
             batches=batches,
             elapsed_s=elapsed,
             resumable=exhausted,
+            rejected=counts.rejected,
+            duplicates=counts.duplicates,
+            conflicts=counts.conflicts,
+            quarantine_reasons=counts.as_reasons(),
         )
 
     def converge(self, instruments, start, end, *, holidays=None, now=None) -> SyncReport:
@@ -490,6 +604,7 @@ class SyncService:
         deadline = t0 + self._config.budget_seconds
         fetched = written = 0
         failed: dict[str, str] = {}
+        counts = _IngestCounts()
         #: Symbols a pass has already tried and left still-short. A truncated
         #: response reproduces on every attempt, so re-fetching it only burns
         #: the budget; track it and stop re-selecting it.
@@ -517,6 +632,10 @@ class SyncService:
                     elapsed_s=time.monotonic() - t0,
                     converged=not under_floored,
                     under_floored=under_floored,
+                    rejected=counts.rejected,
+                    duplicates=counts.duplicates,
+                    conflicts=counts.conflicts,
+                    quarantine_reasons=counts.as_reasons(),
                 )
             fresh = [
                 (inst, rngs) for inst, rngs in scan.gaps
@@ -545,6 +664,11 @@ class SyncService:
             fetched += part.fetched
             written += part.written
             failed.update(part.failed)
+            counts.rejected += part.rejected
+            counts.duplicates += part.duplicates
+            counts.conflicts += part.conflicts
+            for reason, count in part.quarantine_reasons:
+                counts.reasons[reason] = counts.reasons.get(reason, 0) + count
             retried.update(part.failed)  # failed symbols are not re-selected
             if part.resumable:
                 break
@@ -566,6 +690,10 @@ class SyncService:
             elapsed_s=time.monotonic() - t0,
             converged=False,
             resumable=True,
+            rejected=counts.rejected,
+            duplicates=counts.duplicates,
+            conflicts=counts.conflicts,
+            quarantine_reasons=counts.as_reasons(),
         )
 
 __all__ = [
