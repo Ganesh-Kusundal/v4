@@ -493,6 +493,7 @@ def test_sell_limit_below_bid_is_marked_at_bid() -> None:
 def test_sell_limit_above_bid_keeps_limit_notional() -> None:
     """N7: a short limit above the bid uses the limit (max)."""
     rm = RiskManager(
+        allow_short=True,
         max_order_value=Decimal("10000"),
         price_provider=_quote_provider(ltp="104", bid="105", ask="106"),
     )
@@ -504,6 +505,7 @@ def test_sell_limit_above_bid_keeps_limit_notional() -> None:
 def test_buy_notional_unchanged_limit_first() -> None:
     """N7: BUY keeps limit-first notional (already conservative)."""
     rm = RiskManager(
+        allow_short=True,
         max_order_value=Decimal("10000"),
         price_provider=_quote_provider(ltp="104", bid="105", ask="106"),
     )
@@ -534,7 +536,7 @@ def test_sell_market_notional_uses_bid() -> None:
 
 def test_sell_falls_back_to_limit_without_quote() -> None:
     """N7: no quote → the limit price still gates (no regression)."""
-    rm = RiskManager(max_order_value=Decimal("10000"))
+    rm = RiskManager(max_order_value=Decimal("10000"), allow_short=True)
     req = _sell_request(price="100", quantity="10")
     assert rm._incoming_exposure(req) == Decimal("1000")
     assert rm.check(req) is True

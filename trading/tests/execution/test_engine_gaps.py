@@ -18,7 +18,6 @@ from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
 from tradex_execution.engine import (
     ExecutionEngine,
     MemoryIdempotencyGuard,
-    RiskCheckResult,
     RiskManager,
 )
 from tradex_execution.fill_sources import SimulatedFillSource
@@ -112,21 +111,19 @@ def test_all_orders_after_submits() -> None:
 
 
 # ===================================================================
-# RiskManager check_order
+# RiskManager check
 # ===================================================================
 
 
-def test_check_order_approved() -> None:
+def test_check_approved() -> None:
     rm = RiskManager()
-    result = rm.check_order(_request())
-    assert result == RiskCheckResult(approved=True, reason="")
+    assert rm.check(_request()) is True
 
 
-def test_check_order_rejected() -> None:
+def test_check_rejected() -> None:
     rm = RiskManager(live_orders_enabled=False)
-    result = rm.check_order(_request())
-    assert result.approved is False
-    assert result.reason == "live_orders_disabled"
+    assert rm.check(_request()) is False
+    assert rm._last_deny_reason == "live_orders_disabled"
 
 
 # ===================================================================

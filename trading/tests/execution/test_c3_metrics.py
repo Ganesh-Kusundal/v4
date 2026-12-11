@@ -251,12 +251,11 @@ class TestRejectionReasonCounters:
         assert result is False
         assert reg.get("orders.rejection_reason.marks_not_fresh") == 1
 
-    def test_check_order_returns_actual_reason(self) -> None:
+    def test_check_records_actual_reason(self) -> None:
         reg = MetricsRegistry()
         rm = RiskManager(live_orders_enabled=False, metrics=reg)
-        result = rm.check_order(_req())
-        assert not result.approved
-        assert result.reason == "live_orders_disabled"
+        assert rm.check(_req()) is False
+        assert rm._last_deny_reason == "live_orders_disabled"
 
     def test_no_counter_emitted_when_approved(self) -> None:
         reg = MetricsRegistry()

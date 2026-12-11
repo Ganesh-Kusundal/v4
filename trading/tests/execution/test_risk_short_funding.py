@@ -40,7 +40,7 @@ def _pos(quantity: str, instrument=INSTRUMENT, avg: str = "100") -> Position:
 
 
 def _risk(cash: str, positions=()) -> RiskManager:
-    rm = RiskManager()
+    rm = RiskManager(allow_short=True)
     rm.fail_closed_cash = True
     rm.bind_cash_provider(lambda: Decimal(cash))
     rm.set_positions_provider(lambda: list(positions))
@@ -77,7 +77,7 @@ def test_a_sell_that_flips_a_long_only_funds_the_new_short_part() -> None:
 
 
 def test_an_unavailable_balance_denies_a_short_when_fail_closed() -> None:
-    rm = RiskManager()
+    rm = RiskManager(allow_short=True)
     rm.fail_closed_cash = True
     rm.set_positions_provider(lambda: [])
     assert rm.check(_sell("1")) is False
