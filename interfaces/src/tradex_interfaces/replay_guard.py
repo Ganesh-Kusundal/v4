@@ -1,3 +1,11 @@
+"""Process-wide replay guard — RETIRED by W3D T5, pending INT deletion.
+
+orders/stream no longer use this class (replay runs are run-scoped). It is
+kept only because INT-owned ``fastapi_app.py`` still imports it; INT deletes
+this module with that wiring, and ``test_replay_guard.py`` (W1E/W4A/W4F) is
+the test owner's to retire/update.
+"""
+
 from __future__ import annotations
 
 import threading

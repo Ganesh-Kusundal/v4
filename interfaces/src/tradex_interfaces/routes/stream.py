@@ -19,7 +19,6 @@ import json
 import logging
 import math
 import secrets
-import threading
 from datetime import UTC
 from typing import Any
 from urllib.parse import parse_qs
@@ -66,7 +65,6 @@ from tradex_interfaces.queueing import (
     _enqueue_drop_oldest,
     outbound_queue_stats,
 )
-from tradex_interfaces.replay_guard import ReplayGuard
 from tradex_interfaces.routes.stream_connection import (
     parse_stream_params,
     resolve_stream_registry,
@@ -85,9 +83,6 @@ log = logging.getLogger(__name__)
 #: ``feed_status`` push. Cheap (a supervisor read) and only a *transition*
 #: emits a frame.
 FEED_STATUS_POLL_SECONDS = 2.0
-
-
-_REPLAY_GUARD_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -234,8 +229,10 @@ async def ws_stream(
     outbound_max: int,
     normalize_depth: Any,
     *,
-    replay_guard: ReplayGuard | None = None,
+    replay_guard: Any | None = None,
 ) -> None:
+    # ``replay_guard`` accepted-and-ignored (W3D T5): replay runs are
+    # run-scoped now; INT removes the kwarg with the fastapi_app wiring.
     """Bridge the ReactiveBus onto a single /ws/stream client.
 
     Args:
@@ -375,12 +372,6 @@ async def ws_stream(
         if n and oldest is not None and not classify_drop(oldest):
             stream.resync_pending_drops += 1
         return n
-    if replay_guard is None:
-        with _REPLAY_GUARD_LOCK:
-            replay_guard = getattr(app.state, "replay_guard", None)
-            if replay_guard is None:
-                replay_guard = ReplayGuard()
-                app.state.replay_guard = replay_guard
 
     # --- attach priming (OPEN-2 §3.3) -----------------------------------
     resume_prelude: list[dict[str, Any]] = []
@@ -1183,8 +1174,8 @@ async def ws_stream(
             except ReplayTransitionError as exc:
                 _replay_error(str(exc), replay_controller.run_id)
             except RuntimeError as exc:
-                # Guard contention: another connection holds the one replay
-                # slot process-wide. Also a client-visible condition.
+                # Client-visible run refusal (no process-wide guard anymore:
+                # runs are run-scoped, T5). Also a client-visible condition.
                 _replay_error(str(exc))
             except Exception:
                 # A defect in this process, not a client problem. Log it loudly
@@ -1384,7 +1375,6 @@ async def ws_stream(
                     params, metrics=getattr(session, "metrics", None)
                 ),
                 on_bar_frame=lambda frame: indicator_registry.handle_bar_frame(frame),
-                guard=replay_guard,
                 purge_run_frames=_drop_replay_frames,
             )
             stream.replay_controller = replay_controller
