@@ -1,0 +1,255 @@
+/**
+ * The one stream connection (W4E T1/T3). The only `WebSocket` site in the
+ * frontend.
+ *
+ * Protocol (W3D): socket `/stream?stream=<id>&from_seq=<n>`; every frame is
+ * an envelope `{v, stream, seq, type, ts_event, ts_emit, source, payload}`
+ * with a per-stream `seq`. Legacy bare fields are mirrored at top level by
+ * the server until 4c, so this module normalises each frame to the envelope
+ * (payload = the bare frame) and never reads trading values off the mirror.
+ *
+ * A `resync_required` frame (or a local seq gap) means state was lost:
+ * the client asks the server for a fresh tap snapshot with
+ * `{type:"snapshot"}` and resets its seq cursors for that stream space.
+ */
+import { checkSeq, type SeqState } from "./reducers";
+
+export interface Envelope {
+  v: number;
+  stream: string;
+  seq: number;
+  type: string;
+  ts_event?: string | null;
+  ts_emit?: string | null;
+  source?: string;
+  payload: Record<string, unknown>;
+}
+
+export function normalizeEnvelope(raw: Record<string, unknown>): Envelope | null {
+  const payload =
+    raw.payload && typeof raw.payload === "object"
+      ? (raw.payload as Record<string, unknown>)
+      : raw;
+  const stream = typeof raw.stream === "string" ? raw.stream : "";
+  const seq = typeof raw.seq === "number" ? raw.seq : 0;
+  const type =
+    typeof payload.type === "string"
+      ? payload.type
+      : typeof raw.type === "string"
+        ? raw.type
+        : "";
+  if (!type) return null;
+  return {
+    v: typeof raw.v === "number" ? raw.v : 1,
+    stream,
+    seq,
+    type,
+    ts_event: typeof raw.ts_event === "string" ? raw.ts_event : null,
+    ts_emit: typeof raw.ts_emit === "string" ? raw.ts_emit : null,
+    source: typeof raw.source === "string" ? raw.source : undefined,
+    payload,
+  };
+}
+
+type Listener = (envelope: Envelope) => void;
+type StatusListener = (status: "connecting" | "live" | "reconnecting" | "idle") => void;
+
+export class StreamClient {
+  private ws: WebSocket | null = null;
+  private listeners = new Set<Listener>();
+  private statusListeners = new Set<StatusListener>();
+  private streamId: string | null = null;
+  private seqs: SeqState = {};
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private attempt = 0;
+  private disposed = false;
+  private seenAgentIds = new Set<string>();
+
+  constructor(private urlFactory: () => string) {}
+
+  get status(): "connecting" | "live" | "reconnecting" | "idle" {
+    return this.ws?.readyState === WebSocket.OPEN ? "live" : this.disposed ? "idle" : "connecting";
+  }
+
+  on(listener: Listener): () => void {
+    this.listeners.add(listener);
+    this.ensureConnected();
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  onStatus(listener: StatusListener): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  private emitStatus(status: "connecting" | "live" | "reconnecting" | "idle"): void {
+    for (const listener of this.statusListeners) listener(status);
+  }
+
+  /** Publish a locally-produced envelope (e.g. an agent turn event consumed
+   * over the POST SSE stream) to the same subscribers as socket frames. */
+  publishLocal(envelope: Envelope): void {
+    this.dispatch(envelope);
+  }
+
+  private dispatch(envelope: Envelope): void {
+    // Agent events also arrive from the server over the socket; dedupe by
+    // session+event id so the POST-stream copy and the socket copy agree.
+    if (envelope.type.startsWith("agent.")) {
+      const sessionId = typeof envelope.payload.session_id === "string" ? envelope.payload.session_id : "";
+      const id = envelope.payload.id;
+      if (sessionId && (typeof id === "number" || typeof id === "string")) {
+        const key = `${sessionId}:${id}`;
+        if (this.seenAgentIds.has(key)) return;
+        this.seenAgentIds.add(key);
+      }
+    }
+    for (const listener of this.listeners) listener(envelope);
+  }
+
+  private ensureConnected(): void {
+    if (this.disposed || this.ws) return;
+    this.connect();
+  }
+
+  private connect(): void {
+    if (this.disposed || typeof window === "undefined") return;
+    this.emitStatus(this.attempt === 0 ? "connecting" : "reconnecting");
+    const base = this.urlFactory();
+    const params = new URLSearchParams();
+    if (this.streamId) params.set("stream", this.streamId);
+    const lastSeq = this.streamId ? this.seqs[this.streamId] : undefined;
+    if (lastSeq) params.set("from_seq", String(lastSeq));
+    const query = params.toString();
+    const ws = new WebSocket(query ? `${base}?${query}` : base);
+    this.ws = ws;
+
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.attempt = 0;
+      this.emitStatus("live");
+    };
+    ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
+      let raw: Record<string, unknown>;
+      try {
+        raw = JSON.parse(String(event.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const envelope = normalizeEnvelope(raw);
+      if (!envelope) return;
+      if (envelope.stream) this.streamId = this.streamId ?? envelope.stream;
+      if (envelope.type === "stream_opened" && typeof envelope.payload.stream === "string") {
+        this.streamId = envelope.payload.stream;
+      }
+      const checked = checkSeq(this.seqs, envelope);
+      this.seqs = checked.state;
+      if (envelope.type === "resync_required" || checked.gap) {
+        // Lost frames: drop the cursor for that space and ask for a tap
+        // snapshot; the server replays `snapshot_complete` behind it.
+        delete this.seqs[envelope.stream];
+        this.dispatch(envelope);
+        this.send({ type: "snapshot" });
+        return;
+      }
+      this.dispatch(envelope);
+    };
+    ws.onclose = () => {
+      if (this.ws === ws) this.ws = null;
+      if (this.disposed) return;
+      this.attempt += 1;
+      this.emitStatus("reconnecting");
+      const delay = Math.min(15_000, 1000 * 2 ** (this.attempt - 1));
+      this.reconnectTimer = setTimeout(() => this.connect(), delay);
+    };
+    ws.onerror = () => {
+      // onclose handles reconnect.
+    };
+  }
+
+  send(message: Record<string, unknown>): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(message));
+    }
+  }
+
+  subscribe(instruments: string[]): void {
+    if (instruments.length) this.send({ type: "subscribe", instruments, depth: "off", snapshot: true });
+  }
+
+  unsubscribe(instruments: string[]): void {
+    if (instruments.length) this.send({ type: "unsubscribe", instruments });
+  }
+
+  subscribeBars(bars: Array<{ instrument: string; interval: string }>): void {
+    if (bars.length) this.send({ type: "subscribe_bars", bars });
+  }
+
+  subscribeOrders(): void {
+    this.send({ type: "subscribe_orders" });
+  }
+
+  /* -- replay clock commands (W3D; task 7) -- */
+  replayStart(init: {
+    instrument: string;
+    interval?: string;
+    minutes?: number;
+    start_time?: number;
+    speed?: number;
+    paused?: boolean;
+  }): void {
+    this.send({ type: "replay-start", ...init });
+  }
+
+  replayPause(): void {
+    this.send({ type: "replay-pause" });
+  }
+
+  replayResume(): void {
+    this.send({ type: "replay-resume" });
+  }
+
+  replayStep(): void {
+    this.send({ type: "replay-step" });
+  }
+
+  replaySpeed(speed: number): void {
+    this.send({ type: "replay-speed", speed });
+  }
+
+  replaySeek(seek: { start_time?: number; index?: number; target_index?: number }): void {
+    this.send({ type: "replay-seek", ...seek });
+  }
+
+  /** W3D stop semantics: the stop command is terminal for the run; the
+   * server answers with a sequenced `replay-stopped` control frame which
+   * the reducers treat as run end, never as a gap. */
+  replayStop(): void {
+    this.send({ type: "replay-stop" });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.ws?.close();
+    this.ws = null;
+    this.emitStatus("idle");
+  }
+}
+
+let singleton: StreamClient | null = null;
+
+export function getStreamClient(): StreamClient {
+  if (!singleton) {
+    singleton = new StreamClient(() => {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      return `${proto}//${window.location.host}/stream`;
+    });
+  }
+  return singleton;
+}

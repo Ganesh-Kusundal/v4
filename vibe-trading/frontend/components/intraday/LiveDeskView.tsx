@@ -60,19 +60,8 @@ type SectorRow = IndianMarketHeatmapResponse["sectors"][number];
 interface QualifiedSetup {
   item: IndianScreenerItem;
   cleanSymbol: string;
-  direction: "LONG" | "SHORT";
-  score: number;
-  criteria: {
-    liquidity: boolean;
-    volatility: boolean;
-    move: boolean;
-    volume: boolean;
-    alignment: boolean;
-  };
   sectorStatus: "Strong" | "Mixed" | "Weak" | null;
   effectiveVolumeRatio: number;
-  stopLoss: number;
-  target: number;
 }
 
 const SECTOR_KEYWORDS: Record<string, string[]> = {
@@ -128,10 +117,11 @@ function matchesHeatmapSector(
 }
 
 /**
- * Evaluates every screener row on 5 deterministic intraday gates and overlays
- * real-time WebSocket tick updates so setups stay live without manual clicks.
+ * Overlays real-time tick updates onto screener rows. Gates, direction and
+ * regime are never derived here: desk gate results and plans come from the
+ * server desk routes, and screener rows carry only server fields.
  */
-function scoreScreenerItem(
+function enrichScreenerItem(
   rawItem: IndianScreenerItem,
   liveQuotes: Record<string, LiveTickQuote>,
   sectors: SectorRow[],
@@ -167,81 +157,11 @@ function scoreScreenerItem(
   const effectiveVolumeRatio = Number(
     (item.paceRatio ?? item.volumeRatio ?? 0).toFixed(2),
   );
-  const direction: "LONG" | "SHORT" = dayChangePct >= 0 ? "LONG" : "SHORT";
-
-  const criteria = {
-    liquidity: item.avgDailyVolume >= 500_000 && lastPrice >= 100,
-    volatility: item.atrPctOfPrice >= 1.2 && item.atrPctOfPrice <= 5.5,
-    move: Math.abs(dayChangePct) >= 1.0 || Math.abs(item.gapPct) >= 0.8,
-    volume: effectiveVolumeRatio >= 1.3,
-    alignment:
-      (direction === "LONG" && sectorStatus === "Strong") ||
-      (direction === "SHORT" && sectorStatus === "Weak") ||
-      item.near52WeekExtreme,
-  };
-
-  const score =
-    (criteria.liquidity ? 1 : 0) +
-    (criteria.volatility ? 1 : 0) +
-    (criteria.move ? 1 : 0) +
-    (criteria.volume ? 1 : 0) +
-    (criteria.alignment ? 1 : 0);
-
-  const atrStep = Math.max(0.5, item.atr14 || lastPrice * 0.015);
-  const stopLoss = Number(
-    (direction === "LONG"
-      ? Math.max(0.5, lastPrice - atrStep)
-      : lastPrice + atrStep
-    ).toFixed(2),
-  );
-  const target = Number(
-    (direction === "LONG"
-      ? lastPrice + atrStep * 2
-      : Math.max(0.5, lastPrice - atrStep * 2)
-    ).toFixed(2),
-  );
-
   return {
     item,
     cleanSymbol,
-    direction,
-    score,
-    criteria,
     sectorStatus,
     effectiveVolumeRatio,
-    stopLoss,
-    target,
-  };
-}
-
-function classifyRegime(
-  niftyChg: number | null | undefined,
-  breadth: IntradayMarketBreadthSnapshot | null,
-): {
-  label: string;
-  cue: string;
-  toneClass: string;
-} {
-  const chg = niftyChg ?? 0;
-  const ad = breadth?.adRatio ?? null;
-  if ((chg >= 0.3 && (ad ?? 1) >= 1.15) || (ad !== null && ad >= 1.35)) {
-    return {
-      label: "Risk-On · Long Bias",
-      cue: "Broad NSE participation — prioritize breakout longs in Strong sectors.",
-      toneClass: "border-success/40 bg-success/10 text-success",
-    };
-  }
-  if ((chg <= -0.3 && (ad ?? 1) <= 0.85) || (ad !== null && ad <= 0.7)) {
-    return {
-      label: "Risk-Off · Short Bias",
-      cue: "Negative breadth — favor breakdown shorts in Weak sectors or stay selective.",
-      toneClass: "border-danger/40 bg-danger/10 text-danger",
-    };
-  }
-  return {
-    label: "Selective · Two-Way",
-    cue: "Mixed index flow — focus strictly on 4+/5 stocks with relative volume.",
-    toneClass: "border-warning/40 bg-warning/10 text-warning",
   };
 }
 
@@ -276,29 +196,15 @@ export function LiveDeskView({
   const scoredAll = useMemo(() => {
     const raw = screener?.items ?? [];
     return raw
-      .map((item) => scoreScreenerItem(item, liveQuotes, sectors))
+      .map((item) => enrichScreenerItem(item, liveQuotes, sectors))
       .sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
         const absDiff = Math.abs(b.item.dayChangePct) - Math.abs(a.item.dayChangePct);
         if (Math.abs(absDiff) > 0.05) return absDiff;
         return b.effectiveVolumeRatio - a.effectiveVolumeRatio;
       });
   }, [screener?.items, liveQuotes, sectors]);
 
-  const fiveOfFiveCount = useMemo(
-    () => scoredAll.filter((s) => s.score === 5).length,
-    [scoredAll],
-  );
-  const fourPlusCount = useMemo(
-    () => scoredAll.filter((s) => s.score >= 4).length,
-    [scoredAll],
-  );
-
-  const topSetups = useMemo(() => {
-    const strongSetups = scoredAll.filter((s) => s.score >= 4);
-    if (strongSetups.length >= 3) return strongSetups.slice(0, 6);
-    return scoredAll.filter((s) => s.score >= 3).slice(0, 6);
-  }, [scoredAll]);
+  const topSetups = useMemo(() => scoredAll.slice(0, 6), [scoredAll]);
 
   const selectedSector = useMemo(
     () => sectors.find((s) => s.sector === selectedSectorName) ?? null,
@@ -318,7 +224,6 @@ export function LiveDeskView({
       if (selectedSector && !matchesHeatmapSector(entry.cleanSymbol, entry.item.sector, selectedSector)) {
         return false;
       }
-      if (quickFilter === "QUALIFIED" && entry.score < 4) return false;
       if (
         quickFilter !== "ALL" &&
         quickFilter !== "QUALIFIED" &&
@@ -338,7 +243,6 @@ export function LiveDeskView({
   }, [scoredAll, selectedSector, quickFilter, searchQuery]);
 
   const visibleRows = filteredRows.slice(0, rowLimit);
-  const regime = classifyRegime(nifty?.changePct ?? null, marketBreadth);
 
   const evaluatedCount = screener?.evaluatedSymbols ?? scoredAll.length;
   const universeTotal = screener?.universeCount ?? marketBreadth?.universeCount ?? 501;
@@ -352,13 +256,8 @@ export function LiveDeskView({
             <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               Session Regime
             </span>
-            <span
-              className={cn(
-                "rounded border px-2 py-0.5 text-[11px] font-semibold",
-                regime.toneClass,
-              )}
-            >
-              {regime.label}
+            <span className="rounded border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+              —
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
@@ -385,7 +284,7 @@ export function LiveDeskView({
               </span>
             </span>
           </div>
-          <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">{regime.cue}</p>
+          <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">No server session regime on the desk wire — index and breadth values only.</p>
         </div>
 
         <div className="rounded-lg border border-border/70 bg-card p-3.5">
@@ -418,7 +317,7 @@ export function LiveDeskView({
         <div className="rounded-lg border border-border/70 bg-card p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              Auto-Qualified Funnel
+              Top Movers
             </span>
             <button
               type="button"
@@ -429,11 +328,8 @@ export function LiveDeskView({
             </button>
           </div>
           <div className="mt-2 flex items-baseline gap-3 font-mono tabular-nums">
-            <span className="text-lg font-bold text-success">{fiveOfFiveCount}</span>
-            <span className="text-xs text-muted-foreground">5/5 setups</span>
-            <span className="ml-auto text-xs font-semibold text-foreground">
-              {fourPlusCount} at 4+/5
-            </span>
+            <span className="text-lg font-bold text-success">{topSetups.length}</span>
+            <span className="text-xs text-muted-foreground">top movers shown</span>
           </div>
           <p className="mt-1.5 font-mono text-[11px] text-muted-foreground">
             Scanned {evaluatedCount}/{universeTotal} NSE equities internally
@@ -514,7 +410,7 @@ export function LiveDeskView({
           </div>
         ) : topSetups.length === 0 ? (
           <p className="py-5 text-center text-xs text-muted-foreground">
-            No stocks meet 3+/5 intraday qualification criteria on the current scan. Check the full scanner below.
+            No screener rows on the current scan. Check the full scanner below.
           </p>
         ) : (
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -537,26 +433,12 @@ export function LiveDeskView({
                           >
                             {setup.cleanSymbol}
                           </button>
-                          <span
-                            className={cn(
-                              "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                              setup.direction === "LONG"
-                                ? "bg-success/15 text-success"
-                                : "bg-danger/15 text-danger",
-                            )}
-                          >
-                            {setup.direction}
-                          </span>
-                          <span
-                            className={cn(
-                              "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                              setup.score === 5
-                                ? "bg-primary/15 text-primary"
-                                : "bg-muted text-foreground",
-                            )}
-                          >
-                            {setup.score}/5
-                          </span>
+                          {setup.item.aboveSma20 ? (
+                            <span className="rounded bg-success/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-success">
+                              Above SMA20
+                            </span>
+                          ) : null}
+
                         </div>
                         <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
                           {setup.item.sector}
@@ -579,31 +461,6 @@ export function LiveDeskView({
                       </div>
                     </div>
 
-                    {/* Compact 5-point pass pills */}
-                    <div className="mt-2 flex flex-wrap gap-1 font-mono text-[10px]">
-                      {(
-                        [
-                          ["Liq", setup.criteria.liquidity],
-                          ["ATR", setup.criteria.volatility],
-                          ["Move", setup.criteria.move],
-                          ["Vol", setup.criteria.volume],
-                          ["Sec", setup.criteria.alignment],
-                        ] as const
-                      ).map(([tag, ok]) => (
-                        <span
-                          key={tag}
-                          className={cn(
-                            "rounded border px-1.5 py-0.5",
-                            ok
-                              ? "border-success/40 bg-success/10 text-success"
-                              : "border-border/60 bg-muted/30 text-muted-foreground",
-                          )}
-                        >
-                          {ok ? "✓" : "·"} {tag}
-                        </span>
-                      ))}
-                    </div>
-
                     <div className="mt-2 grid grid-cols-3 gap-1.5 rounded bg-muted/30 px-2 py-1.5 font-mono text-[11px] tabular-nums">
                       <div>
                         <span className="block text-[9px] uppercase text-muted-foreground">Vol× / ATR</span>
@@ -612,12 +469,12 @@ export function LiveDeskView({
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[9px] uppercase text-muted-foreground">ATR SL</span>
-                        <span className="font-semibold text-danger">{formatInr(setup.stopLoss, 2)}</span>
+                        <span className="block text-[9px] uppercase text-muted-foreground">ATR14</span>
+                        <span className="font-semibold text-foreground">{setup.item.atr14.toFixed(2)}</span>
                       </div>
                       <div>
-                        <span className="block text-[9px] uppercase text-muted-foreground">2R Target</span>
-                        <span className="font-semibold text-success">{formatInr(setup.target, 2)}</span>
+                        <span className="block text-[9px] uppercase text-muted-foreground">Avg Vol</span>
+                        <span className="font-semibold text-foreground">{formatIndianNumber(setup.item.avgDailyVolume)}</span>
                       </div>
                     </div>
                   </div>
@@ -813,8 +670,7 @@ export function LiveDeskView({
             {(
               [
                 ["ALL", "All"],
-                ["QUALIFIED", `Qualified 4+/5 (${fourPlusCount})`],
-                ["Top Gainers", "Top Gainers"],
+                                ["Top Gainers", "Top Gainers"],
                 ["Top Losers", "Top Losers"],
                 ["Volume Shockers", "Volume Shockers"],
                 ["Gap-Up / Gap-Down", "Gap"],
@@ -861,7 +717,7 @@ export function LiveDeskView({
                   </tr>
                 ) : (
                   visibleRows.map((entry) => {
-                    const { item, cleanSymbol, score, direction, effectiveVolumeRatio } = entry;
+                    const { item, cleanSymbol, effectiveVolumeRatio } = entry;
                     const inWatchlist = watchlistSymbols.has(cleanSymbol);
                     const busy = pinnedBusySymbol === cleanSymbol;
                     return (
@@ -876,16 +732,11 @@ export function LiveDeskView({
                               <span>{cleanSymbol}</span>
                               <ArrowUpRight className="h-3 w-3 opacity-50" aria-hidden="true" />
                             </button>
-                            <span
-                              className={cn(
-                                "rounded px-1 text-[9px] font-mono font-semibold",
-                                direction === "LONG"
-                                  ? "bg-success/10 text-success"
-                                  : "bg-danger/10 text-danger",
-                              )}
-                            >
-                              {direction === "LONG" ? "L" : "S"}
-                            </span>
+                            {item.aboveSma20 ? (
+                              <span className="rounded bg-success/10 px-1 text-[9px] font-mono font-semibold text-success">
+                                SMA20↑
+                              </span>
+                            ) : null}
                           </div>
                           <div className="truncate text-[10px] text-muted-foreground max-w-[160px]">
                             {item.sector}
@@ -925,19 +776,10 @@ export function LiveDeskView({
                           {formatIndianNumber(item.avgDailyVolume)}
                         </td>
                         <td className="py-2 pr-3 text-center">
-                          <span
-                            className={cn(
-                              "inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                              score >= 4
-                                ? "bg-success/15 text-success"
-                                : score === 3
-                                  ? "bg-warning/15 text-warning"
-                                  : "bg-muted text-muted-foreground",
-                            )}
-                          >
-                            {score}/5
+                          <span className="inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold bg-muted text-muted-foreground">
+                            {item.bucket}
                           </span>
-                        </td>
+</td>
                         <td className="py-2 text-right font-sans">
                           <div className="inline-flex items-center gap-1">
                             <button

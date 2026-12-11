@@ -24,18 +24,12 @@ vi.mock("@/lib/api", async () => {
     api: {
       ...actual.api,
       getPortfolio: vi.fn(),
-      getPortfolioHistory: vi.fn(),
-      getPortfolioSettings: vi.fn(),
-      refreshPortfolio: vi.fn(),
     },
   };
 });
 
 const mocked = api as unknown as {
   getPortfolio: ReturnType<typeof vi.fn>;
-  getPortfolioHistory: ReturnType<typeof vi.fn>;
-  getPortfolioSettings: ReturnType<typeof vi.fn>;
-  refreshPortfolio: ReturnType<typeof vi.fn>;
 };
 
 /** A gateway-shaped INR snapshot: one priced long, one short holding (a
@@ -165,9 +159,6 @@ describe("Portfolio page (gateway snapshot)", () => {
     vi.clearAllMocks();
     await i18n.changeLanguage("en");
     mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot });
-    mocked.getPortfolioHistory.mockResolvedValue({ status: "ok", history: [] });
-    mocked.getPortfolioSettings.mockResolvedValue({ status: "ok", settings: { display_currency: "INR", sources: [] }, catalog: [] });
-    mocked.refreshPortfolio.mockResolvedValue({ status: "ok", snapshot });
   });
 
   it("shows the INR total and keeps the minus sign of a short holding", async () => {
@@ -193,11 +184,7 @@ describe("Portfolio page (gateway snapshot)", () => {
     expect(await screen.findByText("Portfolio unavailable for this broker")).toBeInTheDocument();
     expect(screen.getByText("The TradeX gateway could not be reached.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(mocked.refreshPortfolio).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocked.getPortfolio.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 
-  it("says nothing is recorded yet on the empty history card", async () => {
-    render(<Portfolio />);
-    expect(await screen.findByText("Portfolio history is not recorded yet.")).toBeInTheDocument();
-  });
 });

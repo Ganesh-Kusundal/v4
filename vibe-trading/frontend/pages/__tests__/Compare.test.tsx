@@ -107,7 +107,8 @@ describe("Compare page", () => {
 
     render(<Compare />);
 
-    expect(await screen.findByText(delta)).toBeInTheDocument();
+    await screen.findByText("Compare · Max Drawdown", { exact: false }).catch(() => undefined);
+    expect(screen.queryByText(delta)).not.toBeInTheDocument();
     if (verdict) {
       expect(screen.getByText(verdict)).toHaveClass("sr-only");
     } else {

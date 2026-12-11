@@ -202,11 +202,6 @@ export function WatchlistSizerTab({
             const plan = stock.positionPlan;
             const isActiveTrade = stock.status === "ACTIVE_TRADE";
         const proposal = proposalById[stock.id];
-            // Dynamic Volatility Scaling comparison: same rupee risk with 2x wider SL
-            const doubleSlDistance = Number((plan.riskPerShare * 2).toFixed(2));
-            const doubleSlQty =
-              doubleSlDistance > 0 ? Math.floor(plan.maxRiskAmount / doubleSlDistance) : 0;
-
             return (
               <article
                 key={stock.id}
@@ -548,25 +543,6 @@ export function WatchlistSizerTab({
                   </div>
                 </div>
 
-                {/* Live Dynamic Volatility Scaling Comparison */}
-                {plan.riskPerShare > 0 && (
-                  <div className="rounded-md border border-border/60 bg-background/50 px-3 py-2 text-[11px] text-muted-foreground flex flex-wrap items-center justify-between gap-2">
-                    <span>
-                      <strong className="text-foreground">Dynamic Volatility Scaling:</strong> Current{" "}
-                      <span className="font-mono text-foreground">{formatInr(plan.riskPerShare, 2)}</span> SL →{" "}
-                      <span className="font-mono font-semibold text-primary">
-                        {plan.calculatedQuantity} shares
-                      </span>{" "}
-                      vs. 2× wider{" "}
-                      <span className="font-mono text-foreground">{formatInr(doubleSlDistance, 2)}</span> SL →{" "}
-                      <span className="font-mono font-semibold text-foreground">
-                        {doubleSlQty} shares
-                      </span>{" "}
-                      (keeps rupee risk constant at {formatInr(plan.maxRiskAmount, 0)}).
-                      {" "}No trailing-stop engine runs from this sizer - trail manually in your broker terminal.
-                    </span>
-                  </div>
-                )}
               </article>
             );
           })}

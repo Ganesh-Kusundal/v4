@@ -4,7 +4,6 @@ import { cn } from "@/lib/utils";
 import {
   buildPayoffRequest,
   MAX_OPTION_LEGS,
-  roundToNiceStrike,
   STRATEGY_PRESETS,
   type OptionLeg,
   type OptionsLabParams,
@@ -46,7 +45,7 @@ export function StrategyBuilder({
       ...legs,
       {
         option_type: "call",
-        strike: roundToNiceStrike(params.entry_spot) || 100,
+        strike: params.entry_spot || 100,
         qty: 1,
       },
     ]);

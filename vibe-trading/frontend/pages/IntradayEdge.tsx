@@ -21,15 +21,11 @@ import {
   fetchIndianScreener,
   fetchIntradayBreadth,
   fetchIntradayWorkspace,
-  getTodayIso,
   importIndianCandidateFromMarket,
-  loadIntradayDemoWorkspace,
-  loadLocalIntradayState,
   MAX_WATCHLIST_CAP,
   proposeIntradayOrder,
   refreshIndianCandidates,
   saveIntradayWorkspace,
-  saveLocalIntradayState,
   syncIntradayHeatmap,
   type IndianMarketHeatmapResponse,
   type IndianScreenerItem,
@@ -83,36 +79,12 @@ export function IntradayEdge() {
   // Hydrate workspace and kick off internal live data feeds on mount
   useEffect(() => {
     let active = true;
-    const saved = loadLocalIntradayState();
-    const today = getTodayIso();
 
     const init = async () => {
-      // C8: the server workspace wins on load. A same-day local copy is not
-      // PUT over the server's before any server read; the server fetch below
-      // is the hydration source (the stale-day rollover branch is kept).
-      if (saved && saved.tradingDay.date && saved.tradingDay.date !== today) {
-        const prevSymbols = saved.candidates
-          .filter((c) => c.status === "FINAL_WATCHLIST" || c.status === "ACTIVE_TRADE")
-          .map((c) => c.symbol);
-        const archivedDays =
-          prevSymbols.length > 0
-            ? [{ date: saved.tradingDay.date, symbols: prevSymbols }, ...(saved.archivedDays ?? [])].slice(0, 14)
-            : saved.archivedDays ?? [];
-        try {
-          const fresh = await loadIntradayDemoWorkspace("fresh", saved.journalEntries ?? [], archivedDays);
-          if (!active) return;
-          setWorkspace(fresh);
-          saveLocalIntradayState(fresh.state);
-          return;
-        } catch {
-          // Fall back to server workspace below
-        }
-      }
-
+      // Server desk projection wins on load; no browser-storage copy.
       const initial = await fetchIntradayWorkspace();
       if (!active) return;
       setWorkspace(initial);
-      saveLocalIntradayState(initial.state);
     };
 
     void init().catch(() => {
@@ -153,8 +125,6 @@ export function IntradayEdge() {
         if (!prevWorkspace) return prevWorkspace;
         const draftState = updater(prevWorkspace.state);
         if (draftState === prevWorkspace.state) return prevWorkspace;
-
-        saveLocalIntradayState(draftState);
         workspaceVersionRef.current += 1;
         const reqId = ++latestReqRef.current;
 
@@ -162,7 +132,6 @@ export function IntradayEdge() {
           .then((serverPayload) => {
             if (reqId !== latestReqRef.current) return;
             setWorkspace(serverPayload);
-            saveLocalIntradayState(serverPayload.state);
           })
           .catch(() => {
             // Keep optimistic draft visible if network hiccups
@@ -185,7 +154,6 @@ export function IntradayEdge() {
       workspaceVersionRef.current += 1;
       setWorkspace(synced);
       setHeatmap(nextHeatmap);
-      saveLocalIntradayState(synced.state);
       setLastSyncedAt(Date.now());
     } catch {
       toast.error("Unable to refresh live NSE sectors.");
@@ -243,10 +211,8 @@ export function IntradayEdge() {
         };
         const persisted = await saveIntradayWorkspace(nextState);
         setWorkspace(persisted);
-        saveLocalIntradayState(persisted.state);
       } else {
         setWorkspace(res.workspace);
-        saveLocalIntradayState(res.workspace.state);
       }
       toast.success(`Added ${clean} (${item.formattedPrice}) to Watchlist & Sizer.`);
     } catch {
@@ -279,7 +245,7 @@ export function IntradayEdge() {
 
   const handleProposeTrade = async (id: string) => {
     try {
-      return await proposeIntradayOrder(id);
+      return await proposeIntradayOrder(id, workspace?.state.candidates.find((c) => c.id === id));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to propose trade.");
       return null;
@@ -292,7 +258,6 @@ export function IntradayEdge() {
       latestReqRef.current += 1;
       workspaceVersionRef.current += 1;
       setWorkspace(result.workspace);
-      saveLocalIntradayState(result.workspace.state);
       toast.success(`Order ${result.orderId} submitted (${result.status}).`);
       return true;
     } catch (err) {
@@ -307,7 +272,6 @@ export function IntradayEdge() {
       latestReqRef.current += 1;
       workspaceVersionRef.current += 1;
       setWorkspace(nextWorkspace);
-      saveLocalIntradayState(nextWorkspace.state);
       toast.success("Order cancelled; candidate returned to monitor only.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Order cancellation failed.");
@@ -451,7 +415,6 @@ export function IntradayEdge() {
         if (cancelled || seq !== refreshSeqRef.current) return;
         if (workspaceVersionRef.current !== versionAtStart || isEditing()) return;
         setWorkspace(res.workspace);
-        saveLocalIntradayState(res.workspace.state);
         setLastSyncedAt(Date.now());
       } catch {
         // Keep current state; next tick retries.

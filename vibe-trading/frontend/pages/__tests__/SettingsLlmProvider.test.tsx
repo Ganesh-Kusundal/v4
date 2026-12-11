@@ -16,11 +16,6 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
-vi.mock("@/lib/apiAuth", () => ({
-  getApiAuthKey: vi.fn(() => ""),
-  setApiAuthKey: vi.fn(),
-}));
-
 function llmSettings() {
   return {
     provider: "openrouter",

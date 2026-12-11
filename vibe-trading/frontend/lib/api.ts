@@ -1,1015 +1,63 @@
-import i18n from "@/i18n";
-import { authHeaders, withAuthTicket } from "@/lib/apiAuth";
+/**
+ * Facade over the one generated client (W4E T1/T2). Every method here maps
+ * to a path in `interfaces/contracts/schema.json` (108 paths); methods whose
+ * Node routes were dropped (D1) are gone, together with the orphaned calls
+ * for dropped routes. Wire types are the generated `components` schemas;
+ * the `*View` shapes below only rename server fields for existing screens
+ * (the run-result payload is an untyped object in the schema, so its
+ * consumed fields are documented here — see lint-ui.config.json).
+ */
+import type { components } from "../../shared/generated/api";
+import {
+  ApiError,
+  AUTH_REQUIRED_MESSAGE,
+  deleteJson,
+  downloadBlob,
+  getJson,
+  isAuthRequiredError,
+  patchJson,
+  postJson,
+  postSse,
+  putJson,
+  qs,
+  METADATA_TIMEOUT_MS,
+  type Schemas,
+} from "./client";
+import { getStreamClient } from "./stream";
 import type {
-  OptionsChainResponse,
   OptionsPayoffRequest,
   OptionsPayoffResponse,
   OptionsStrategyCompareRequest,
   OptionsStrategyCompareResponse,
   VolatilitySurfaceRequest,
   VolatilitySurfaceResponse,
-} from "@/lib/options";
-import type { SurfaceDiagnosticsRequest, SurfaceDiagnosticsResponse } from "@/lib/surfaceDiagnostics";
-import {
-  portfolioSnapshotEnvelopeSchema,
-  runDataSchema,
-  runListSchema,
-  runPreviewSchema,
-} from "../../shared/schemas";
+} from "./options";
+import type { SurfaceDiagnosticsRequest, SurfaceDiagnosticsResponse } from "./surfaceDiagnostics";
 
-const BASE = "";
-const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
-const REQUEST_TIMEOUT_MS = Number.isFinite(configuredTimeout) && configuredTimeout > 0
-  ? configuredTimeout : 120_000;
-const METADATA_TIMEOUT_MS = Math.min(REQUEST_TIMEOUT_MS, 15_000);
+export { ApiError, AUTH_REQUIRED_MESSAGE, isAuthRequiredError };
 
-/** Bound both the connection and body read; never automatically replay writes. */
-async function performRequest<T>(
-  path: string,
-  options: RequestInit,
-  read: (response: Response) => Promise<T>,
-  timeoutMs = REQUEST_TIMEOUT_MS,
-): Promise<T> {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const abort = () => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) abort();
-  else options.signal?.addEventListener("abort", abort, { once: true });
-  try {
-    const response = await fetch(`${BASE}${path}`, { ...options, signal: controller.signal });
-    if (!response.ok) throw await errorFromResponse(response);
-    return await read(response);
-  } catch (error) {
-    if (timedOut) {
-      const mutation = options.method && !["GET", "HEAD"].includes(options.method.toUpperCase());
-      throw new ApiError(i18n.t(mutation ? "connection.requestTimeoutMutation" : "connection.requestTimeout"), 0, "request_timeout");
-    }
-    if (options.signal?.aborted || error instanceof ApiError) throw error;
-    if (error instanceof TypeError) {
-      throw new ApiError(i18n.t("connection.requestFailed"), 0, "network_error");
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener("abort", abort);
-  }
-}
+type S = Schemas;
 
-export async function downloadGeneratedReport(reportId: string, filename: string): Promise<void> {
-  const blob = await performRequest(`/api/reports/${encodeURIComponent(reportId)}`, { headers: authHeaders() }, (response) => response.blob());
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+/* ------------------------------------------------------------------ views */
 
-export class ApiError extends Error {
-  status: number;
-  code?: string;
-
-  constructor(message: string, status: number, code?: string) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
-const AUTH_REQUIRED_MESSAGE_KEY = "agent.authRequired";
-
-function getAuthRequiredMessage(): string {
-  return i18n.t(AUTH_REQUIRED_MESSAGE_KEY as never);
-}
-
-// Keep the existing string export compatible with consumers while updating its
-// live ES-module binding whenever the active locale changes.
-export let AUTH_REQUIRED_MESSAGE = getAuthRequiredMessage();
-i18n.on("languageChanged", () => {
-  AUTH_REQUIRED_MESSAGE = getAuthRequiredMessage();
-});
-
-export function isAuthRequiredError(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 401 || error.status === 403);
-}
-
-export interface CorrelationResponse {
-  labels: string[];
-  // Undefined pairs (zero-variance leg — halted series, pegged stablecoin,
-  // fresh listing) come back as null: missing evidence, not 0.0. Mirrors the
-  // regime endpoint's (number | null)[] density convention.
-  matrix: (number | null)[][];
-}
-
-export interface CorrelationAnalysisResponse {
-  correlation: CorrelationResponse | null;
-  regime: CorrelationRegimeResponse | null;
-  errors: { correlation?: string; regime?: string };
-  coverage: { requested: string[]; missing: string[]; observations: number; first_date: string | null; last_date: string | null;
-    diagnostics: Record<string, { symbol: string; market: string; source: string | null; attempts: Array<{ source: string; reason: "source_unavailable" | "fetch_failed" | "no_data" }> }> };
-}
-
-export interface RegimeEpisode {
-  start: string;
-  end: string | null;
-}
-
-export interface CorrelationRegimeResponse {
-  labels: string[];
-  dates: string[];
-  density: (number | null)[];
-  smoothed: (number | null)[];
-  fused: number[];
-  episodes: RegimeEpisode[];
-  params: {
-    days: number;
-    corr_window: number;
-    edge_threshold: number;
-    smooth_window: number;
-    enter_threshold: number;
-    exit_threshold: number;
-  };
-}
-
-export interface PortfolioPosition {
-  portfolio_id?: string;
-  portfolio_name?: string;
-  source_mtime?: string;
-  instrument_id_kind?: string;
-  source_id?: string;
-  profile_id?: string;
-  source_label?: string;
-  broker: string;
-  symbol: string;
-  name: string;
-  /** Gateway instrument id (`NSE:RELIANCE`, `NFO:NIFTY:26DEC:2450:CE`); may be null. */
-  instrument?: string | null;
-  /** "holding" = delivery equity, "position" = intraday/F&O. */
-  position_kind?: "holding" | "position";
-  asset_type: string;
-  market: string;
-  currency: string;
-  /** Signed: negative is short. */
-  quantity: number;
-  cost_price?: number | null;
-  market_price?: number | null;
-  /** INR values as the broker reports them; null when the row is unpriced. */
-  market_value?: number | null;
-  unrealized_pnl?: number | null;
-  pnl_pct?: number | null;
-  /** Legacy USD/CNY fields: always null now — the snapshot is INR-only. */
-  market_value_usd: number | null;
-  market_value_cny: number | null;
-  unrealized_pnl_usd?: number | null;
-  priced: boolean;
-  updated_at: string;
-  pricing_basis?: string;
-  price_as_of?: string;
-  price_error?: string;
-}
-
-export interface PortfolioConnectorCompatibility {
-  level: "native" | "contract_tested" | "experimental";
-  contract_version: number;
-  asset_scope: string;
-  note: string;
-}
-
-/**
- * One portfolio source as of the last refresh.
- *
- * A source that could not be read has `status === "error"`, no totals, and
- * contributes nothing to the snapshot totals; `last_success_at` (when present)
- * is the timestamp of the last read that did succeed, and is only ever shown
- * as history — never as a current valuation.
- */
-export interface PortfolioAccount {
-  balance_details?: {
-    currency: string | null;
-    max_finance_amount: number | null;
-    remaining_finance_amount: number | null;
-    cash_infos: {
-      currency: string | null;
-      available_cash: number | null;
-      withdraw_cash: number | null;
-      frozen_cash: number | null;
-      settling_cash: number | null;
-    }[];
-  }[];
-  source_kind?: "connection" | "extraetf";
-  import_metadata?: { source_mtime: string; expires_at: string; as_of_source: string } | null;
-  source_id?: string;
-  profile_id?: string;
-  label?: string;
-  broker: string;
-  status: "ok" | "error";
-  last_success_at?: string | null;
-  /** INR net worth for this broker; legacy USD/CNY totals are always null. */
-  total_inr?: number | null;
-  total_usd?: number | null;
-  total_cny?: number | null;
-  total_display?: number | null;
-  /** The gateway's cash/margin line for this broker; any field may be null. */
-  broker_account?: { balance: number | null; equity: number | null; margin: number | null } | null;
-  currency?: string | null;
-  priced_value_usd?: number;
-  cash_usd?: number;
-  unpriced_or_other_usd?: number;
-  position_count?: number;
-  priced_position_count?: number;
-  unpriced_position_count?: number;
-  error_code?: string;
-  error?: string;
-  failure_kind?: "authorization" | "transient";
-  reconnect_required?: boolean;
-  auth?: {
-    method: string;
-    renewal: "automatic" | "session" | "provider_managed";
-    readonly: boolean;
-    detail: string;
-  };
-  portfolio_compatibility?: PortfolioConnectorCompatibility;
-}
-
-export interface PortfolioSnapshot {
-  snapshot_id: string;
-  created_at: string;
-  /** False whenever any enabled source did not reach `status === "ok"`. */
-  complete: boolean;
-  display_currency?: string;
-  /** INR totals. Null means nothing was known; the legacy usd/cny keys stay null. */
-  totals: { usd: number | null; cny: number | null; inr: number | null; display?: number | null };
-  valuation?: {
-    priced_usd: number;
-    cash_usd: number;
-    unpriced_or_other_usd: number;
-    identified_coverage: number;
-  };
-  /** Always null now — the broker snapshot is INR-only, with no FX leg. */
-  fx: { as_of?: string | null; source?: string; usd_cny: number; usd_hkd: number; rates?: Record<string, number>; fetched_at: string; stale: boolean } | null;
-  accounts: PortfolioAccount[];
-  positions: PortfolioPosition[];
-  /** Backend-authored English notes; rendered verbatim, not translated. */
-  warnings: string[];
-}
-
-export interface PortfolioHistoryPoint {
-  id: string;
-  created_at: string;
-  complete: number;
-  /** INR snapshot total at this point (what the current backend records). */
-  total_inr?: string | null;
-  /** Legacy USD/CNY/HKD values from the removed fabricated history. */
-  total_usd?: string;
-  total_cny?: string;
-  /** Historical HKD value at this snapshot’s FX rate; absent means unavailable. */
-  total_hkd?: string | null;
-  total_eur?: string | null;
-}
-
-export interface RebalanceProposal {
-  mode: "proposal_only";
-  snapshot_id: string;
-  currency: string;
-  rows: Array<{ canonical_id: string; current_value: number; target_value: number; change_value: number }>;
-}
-
-export interface PortfolioRefreshState {
-  running: boolean;
-  current: string | null;
-  sources?: Record<string, { status: "idle" | "pending" | "refreshing" | "ok" | "error"; error?: string | null }>;
-  brokers?: Record<string, { status: "idle" | "pending" | "refreshing" | "ok" | "error"; error?: string | null }>;
-}
-
-export interface PortfolioReconnectState {
-  running: boolean;
-  source_id: string | null;
-  status: "idle" | "authorizing" | "authorized" | "error" | "timeout";
-  error: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-}
-
-export interface PortfolioSourceSettings {
-  source_kind?: "connection" | "extraetf";
-  connection_id: string;
-  label: string;
-  enabled: boolean;
-  order: number;
-  include_cash: boolean;
-}
-
-export interface PortfolioSettings {
-  display_currency: string;
-  sources: PortfolioSourceSettings[];
-}
-
-export interface PortfolioSourceCatalogItem {
-  source_kind?: "connection" | "extraetf";
-  id: string;
-  connection_id: string;
-  profile_id: string;
-  connector: string;
-  label: string;
-  environment: "paper" | "live" | "import";
-  transport: "local_tws" | "remote_mcp" | "broker_sdk" | "local_plugin" | "file_import";
-  capabilities: string[];
-  readonly: boolean;
-  notes: string;
-  selected: boolean;
-  source_id?: string | null;
-  supports_reconnect: boolean;
-  credential_fields: CredentialField[];
-  credential_status: Record<string, boolean>;
-  credentials_configured: boolean;
-  portfolio_compatibility: PortfolioConnectorCompatibility | null;
-}
-
-export interface CredentialField {
-  name: string;
-  label: string;
-  secret: boolean;
-  required: boolean;
-}
-
-export interface ConnectorOnboarding {
-  schema_version: number;
-  auth_type: string;
-  credential_fields: CredentialField[];
-  dependency: string | null;
-  install_command: string | null;
-  test_operation: string;
-  setup_hint: string;
-  secret_storage: "os_keyring" | null;
-}
-
-export interface SocketEndpoint {
-  host: string;
-  port: number;
-}
-
-export interface LocalConnection {
-  portfolio_eligible?: boolean;
-  id: string;
-  profile_id: string;
-  label: string;
-  /** Broker account the reads are scoped to; empty until the user selects one. */
-  account_ref: string;
-  /** True when this connection reads nothing until an account is selected. */
-  account_selection_required: boolean;
-  endpoint?: SocketEndpoint | null;
-  effective_endpoint?: SocketEndpoint;
-  endpoint_error?: string;
-  connector: string;
-  environment: "paper" | "live";
-  transport: "local_tws" | "remote_mcp" | "broker_sdk" | "local_plugin";
-  readonly: boolean;
-  capabilities: string[];
-  supports_reconnect: boolean;
-  credential_fields: CredentialField[];
-  credential_status: Record<string, boolean>;
-  credentials_configured: boolean;
-  onboarding?: ConnectorOnboarding;
-  portfolio_compatibility: PortfolioConnectorCompatibility;
-}
-
-export interface ReadonlyConnectionProfile {
-  portfolio_eligible?: boolean;
-  id: string;
-  connector: string;
-  label: string;
-  environment: "paper" | "live";
-  transport: "local_tws" | "remote_mcp" | "broker_sdk" | "local_plugin";
-  capabilities: string[];
-  readonly: boolean;
-  notes: string;
-  local_plugin: boolean;
-  credential_fields: CredentialField[];
-  onboarding?: ConnectorOnboarding;
-  supports_reconnect: boolean;
-  account_selection_required: boolean;
-  portfolio_compatibility: PortfolioConnectorCompatibility;
-  invalid_plugin?: boolean;
-  directory?: string;
-  error?: string;
-}
-
-/** One account a broker login can reach, as the backend maps it for a picker. */
-export interface BrokerAccountChoice {
-  account_ref: string;
-  label: string;
-  is_default: boolean;
-  agentic_allowed: boolean;
-  deactivated: boolean;
-}
-
-export interface ConnectionsResponse {
-  status: string;
-  connections: LocalConnection[];
-  profiles: ReadonlyConnectionProfile[];
-  plugin_directory: string;
-}
-
-export interface PortfolioSettingsResponse {
-  status: string;
-  settings: PortfolioSettings;
-  catalog: PortfolioSourceCatalogItem[];
-}
-
-async function errorFromResponse(res: Response): Promise<ApiError> {
-  let detail = `HTTP ${res.status}`;
-  let code: string | undefined;
-  try {
-    const body = await res.json();
-    // Options endpoints report errors under an `error` key
-    // ({status:"error", error} / {ok:false, error}) rather than detail/message.
-    const raw = body.detail ?? body.message ?? body.error;
-    if (typeof raw === "string" && raw) {
-      detail = raw;
-    } else if (Array.isArray(raw)) {
-      const details = raw.flatMap((entry) => {
-        if (!entry || typeof entry !== "object") return [];
-        const { loc, msg } = entry as { loc?: unknown; msg?: unknown };
-        if (typeof msg !== "string" || !msg) return [];
-        const location = Array.isArray(loc)
-          ? loc.filter((part) => typeof part === "string" || typeof part === "number").join(".")
-          : "";
-        return [location ? `${location}: ${msg}` : msg];
-      });
-      if (details.length) detail = details.join("; ");
-    } else if (raw && typeof raw === "object") {
-      const structured = raw as { code?: unknown; message?: unknown; max_length?: unknown };
-      if (typeof structured.code === "string" && structured.code) code = structured.code;
-      if (typeof structured.message === "string" && structured.message) detail = structured.message;
-      else if (code) detail = code;
-      if (code === "message_too_long" && typeof structured.max_length === "number") {
-        detail = i18n.t("agent.messageTooLong", { limit: structured.max_length.toLocaleString() });
-      }
-    }
-  } catch {
-    if (res.status >= 500) detail = i18n.t("connection.requestFailed");
-  }
-  if (res.status === 401 || res.status === 403) {
-    detail = getAuthRequiredMessage();
-  }
-  return new ApiError(detail, res.status, code);
-}
-
-export async function request<T>(path: string, options?: RequestInit, timeoutMs?: number): Promise<T> {
-  const { headers, ...rest } = options ?? {};
-  const mergedHeaders: Record<string, string> = { "Content-Type": "application/json", ...authHeaders() };
-  if (headers) {
-    new Headers(headers).forEach((value, key) => {
-      mergedHeaders[key] = value;
-    });
-  }
-  return performRequest(path, {
-    ...rest,
-    headers: mergedHeaders,
-  }, async (res) => {
-    const text = await res.text();
-    if (!text) return {} as T;
-
-    const contentType = res.headers.get("content-type") || "";
-    if (!contentType.includes("application/json")) {
-      const preview = text.slice(0, 80).replace(/\s+/g, " ");
-      throw new ApiError(
-        `Expected JSON from ${path}, got ${contentType || "unknown content type"}: ${preview}`,
-        res.status,
-      );
-    }
-
-    return JSON.parse(text) as T;
-  }, timeoutMs);
-}
-
-/**
- * `request` + runtime contract validation: a payload that violates its
- * schema fails closed with `contract_violation` instead of reaching
- * components as undefined/NaN. Used for migrated domains (runs, portfolio).
- */
-async function requestValidated<T>(
-  path: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  schema: { safeParse: (data: unknown) => { success: true; data: any } | { success: false; error: { issues: Array<{ message: string }> } } },
-  options?: RequestInit,
-  timeoutMs?: number,
-): Promise<T> {
-  const raw = await request<unknown>(path, options, timeoutMs);
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0]?.message ?? "invalid payload";
-    throw new ApiError(`Contract violation from ${path}: ${issue}`, 502, "contract_violation");
-  }
-  return parsed.data as T;
-}
-
-export interface UploadResult {
-  status: string;
-  file_path: string;
-  filename: string;
-}
-
-async function uploadFile(file: File): Promise<UploadResult> {
-  const form = new FormData();
-  form.append("file", file);
-  return performRequest("/upload", { method: "POST", headers: authHeaders(), body: form }, (res) => res.json());
-}
-
-function appendQueryParam(url: string, key: string, value: string): string {
-  const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
-}
-
-export interface ResearchArtifactRevision {
-  revision_id: string;
-  artifact_id: string;
-  revision_number: number;
-  previous_revision_id: string | null;
-  subject: string;
-  universe: string;
-  content: string;
-  content_hash: string;
-  provenance_hash: string;
-  identity_hash: string;
-  data_as_of: string;
-  created_at: string;
-  evidence: Array<Record<string, unknown>>;
-  evidence_missing: boolean;
-  verification_status: string;
-  completeness: string;
-  hypothesis_id: string | null;
-  goal_id: string | null;
-  session_id: string | null;
-  run_id: string | null;
-}
-
-export interface ResearchArtifactComparison {
-  artifact_id: string;
-  from: {
-    revision_id: string;
-    revision_number: number;
-    created_at: string;
-    content_hash: string;
-    provenance_hash: string;
-  };
-  to: {
-    revision_id: string;
-    revision_number: number;
-    created_at: string;
-    content_hash: string;
-    provenance_hash: string;
-  };
-  content: {
-    changed: boolean;
-    from_hash: string;
-    to_hash: string;
-    from_line_count: number;
-    to_line_count: number;
-    from_newline_style: string;
-    to_newline_style: string;
-    diff: string[];
-    truncated: boolean;
-  };
-  evidence: {
-    added: Array<Record<string, unknown>>;
-    removed: Array<Record<string, unknown>>;
-    unchanged_count: number;
-    order_changed: boolean;
-    changed: boolean;
-  };
-  metadata: Record<string, { from: unknown; to: unknown }>;
-}
-
-export interface ResearchArtifactExport {
-  filename: string;
-  media_type: string;
-  content: string;
-  sha256: string;
-}
-
-export interface ResearchArtifactSaveResult {
-  revision: ResearchArtifactRevision;
-  created: boolean;
-}
-
-export interface SaveResearchArtifactRequest {
-  artifact_id?: string;
-  subject?: string;
-  universe?: string;
-  content: string;
-  data_as_of: string;
-  evidence?: Array<Record<string, unknown>>;
-  verification_status?: string;
-  completeness?: string;
-  hypothesis_id?: string;
-  goal_id?: string;
-  session_id?: string;
-  run_id?: string;
-}
-
-export interface SoftwareUpdate {
-  current_version: string;
-  latest_version: string | null;
-  available: boolean;
-  method: "wheel" | "editable" | "checkout" | "vcs" | "container" | "desktop" | "desktop-manual" | "desktop-unconfigured";
-  recovery?: string;
-}
-
-export const api = {
-  checkForUpdates: () => request<SoftwareUpdate>("/api/system/update"),
-  getMarketOverview: (
-    range: "1M" | "3M" | "6M" | "1Y" = "3M",
-    market: MarketScope = "IN",
-    signal?: AbortSignal,
-  ) =>
-    request<MarketOverviewResponse>(
-      `/api/market/overview?range=${encodeURIComponent(range)}&market=${encodeURIComponent(market)}`,
-      { signal },
-    ),
-  getYahooQuote: (symbol: string, market: MarketScope = "GLOBAL", signal?: AbortSignal) =>
-    request<YahooQuoteSummary>(
-      `/api/market/quote?symbol=${encodeURIComponent(symbol)}&market=${encodeURIComponent(market)}`,
-      { signal },
-    ),
-  getMarketSentiment: (
-    params: { symbol?: string | null; topic?: NewsTopic; refresh?: boolean } = {},
-    signal?: AbortSignal,
-  ) => {
-    const q = new URLSearchParams();
-    if (params.symbol) q.set("symbol", params.symbol);
-    if (params.topic && params.topic !== "all") q.set("topic", params.topic);
-    if (params.refresh) q.set("refresh", "1");
-    const qs = q.toString();
-    return request<MarketSentimentResponse>(`/api/market/sentiment${qs ? `?${qs}` : ""}`, { signal });
-  },
-  getGlobalMarketNews: (
-    params: { region?: NewsRegion; topic?: NewsTopic; refresh?: boolean } = {},
-    signal?: AbortSignal,
-  ) => {
-    const q = new URLSearchParams();
-    if (params.region && params.region !== "all") q.set("region", params.region);
-    if (params.topic && params.topic !== "all") q.set("topic", params.topic);
-    if (params.refresh) q.set("refresh", "1");
-    const qs = q.toString();
-    return request<GlobalMarketNewsResponse>(`/api/market/global-news${qs ? `?${qs}` : ""}`, { signal });
-  },
-  runBacktestSimulation: (body: Partial<BacktestSimulationParams>, signal?: AbortSignal) =>
-    request<BacktestSimulationResponse>("/api/backtest/simulate", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    }),
-  getPixelOffice: () => request<OfficeSnapshot>("/api/pixel-office"),
-  updatePixelOffice: (action: "create" | "assign" | "complete" | "rank", arguments_: Record<string, unknown>) =>
-    request<OfficeSnapshot>("/api/pixel-office/actions", { method: "POST", body: JSON.stringify({ action, arguments: arguments_ }) }),
-  uploadFile,
-  searchResearchArtifacts: (params: { query?: string; subject?: string; universe?: string; hypothesis_id?: string; goal_id?: string; session_id?: string; run_id?: string; limit?: number } = {}) => {
-    const search = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined && value !== "") search.set(key, String(value));
-    });
-    const suffix = search.toString();
-    return request<{ count: number; artifacts: ResearchArtifactRevision[] }>(`/api/research-artifacts${suffix ? `?${suffix}` : ""}`);
-  },
-  compareResearchArtifactRevisions: (artifactId: string, fromRevisionId: string, toRevisionId: string) => {
-    const search = new URLSearchParams({ from_revision_id: fromRevisionId, to_revision_id: toRevisionId });
-    return request<{ comparison: ResearchArtifactComparison }>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/compare?${search}`);
-  },
-  getResearchArtifact: (artifactId: string) =>
-    request<{ artifact: ResearchArtifactRevision; revisions: ResearchArtifactRevision[] }>(`/api/research-artifacts/${encodeURIComponent(artifactId)}`),
-  exportResearchArtifact: (artifactId: string, format: "json" | "markdown" = "json") =>
-    request<ResearchArtifactExport>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export?format=${format}`),
-  exportResearchArtifactComparison: (artifactId: string, fromRevisionId: string, toRevisionId: string, format: "json" | "markdown" = "json") => {
-    const search = new URLSearchParams({ format, from_revision_id: fromRevisionId, to_revision_id: toRevisionId });
-    return request<ResearchArtifactExport>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export?${search}`);
-  },
-  saveResearchArtifact: (body: SaveResearchArtifactRequest) =>
-    request<ResearchArtifactSaveResult>("/api/research-artifacts", { method: "POST", body: JSON.stringify(body) }),
-  getCorrelationAnalysis: (codes: string, days: number, method: "pearson" | "spearman", includeRegime: boolean, signal?: AbortSignal) =>
-    request<CorrelationAnalysisResponse>(`/correlation/analysis?${new URLSearchParams({ codes, days: String(days), method, include_regime: String(includeRegime) })}`, { signal }),
-  getPortfolio: () =>
-    requestValidated<{ status: string; snapshot: PortfolioSnapshot | null }>(
-      "/api/portfolio",
-      portfolioSnapshotEnvelopeSchema,
-    ),
-  getPortfolioAnalysisContext: (snapshotId: string) =>
-    request<{ status: string; context: Record<string, unknown> }>(`/api/portfolio/analysis-context?snapshot_id=${encodeURIComponent(snapshotId)}`),
-  refreshPortfolio: () => request<{ status: string; snapshot: PortfolioSnapshot }>("/api/portfolio/refresh", { method: "POST" }),
-  getPortfolioSettings: () => request<PortfolioSettingsResponse>("/api/portfolio/settings"),
-  updatePortfolioSettings: (settings: PortfolioSettings) =>
-    request<PortfolioSettingsResponse>("/api/portfolio/settings", {
-      method: "PUT",
-      body: JSON.stringify(settings),
-    }),
-  getConnections: () => request<ConnectionsResponse>("/api/connections"),
-  createConnection: (payload: { id: string; profile_id: string; label: string }) =>
-    request<{ status: string; connection: LocalConnection }>("/api/connections", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  saveConnectionEndpoint: (connectionId: string, endpoint: SocketEndpoint) =>
-    request<{ status: string }>(
-      `/api/connections/${encodeURIComponent(connectionId)}/endpoint`,
-      { method: "PUT", body: JSON.stringify(endpoint) },
-    ),
-  checkConnection: (connectionId: string) =>
-    request<{ status: string; connection_id: string; report: Record<string, unknown> }>(
-      `/api/connections/${encodeURIComponent(connectionId)}/check`,
-      { method: "POST" },
-    ),
-  getConnectionAccounts: (connectionId: string) =>
-    request<{ status: string; connection_id: string; account_ref: string; accounts: BrokerAccountChoice[] }>(
-      `/api/connections/${encodeURIComponent(connectionId)}/accounts`,
-    ),
-  selectConnectionAccount: (connectionId: string, accountRef: string) =>
-    request<{ status: string; connection: LocalConnection }>(
-      `/api/connections/${encodeURIComponent(connectionId)}/account`,
-      { method: "PUT", body: JSON.stringify({ account_ref: accountRef }) },
-    ),
-  deleteConnection: (connectionId: string) =>
-    request<{ status: string; deleted: string }>(
-      `/api/connections/${encodeURIComponent(connectionId)}`,
-      { method: "DELETE" },
-    ),
-  proposePortfolioRebalance: (snapshotId: string, targetWeights: Record<string, number>) =>
-    request<{ status: string; proposal: RebalanceProposal }>("/api/portfolio/rebalance", { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights }) }),
-  getPortfolioHistory: (limit = 180) =>
-    request<{ status: string; history: PortfolioHistoryPoint[] }>(`/api/portfolio/history?limit=${encodeURIComponent(String(limit))}`),
-  downloadPortfolioCsv: async () => {
-    return performRequest("/api/portfolio/export.csv", { headers: authHeaders() }, (response) => response.blob());
-  },
-  listRuns: (limit?: number) =>
-    requestValidated<RunListItem[]>(
-      `/runs${limit ? `?limit=${encodeURIComponent(String(limit))}` : ""}`,
-      runListSchema,
-    ),
-  getRun: (id: string, params: RunDetailParams = {}) => {
-    const q = new URLSearchParams();
-    if (params.chart_payload) q.set("chart_payload", params.chart_payload);
-    if (params.chart_symbol) q.set("chart_symbol", params.chart_symbol);
-    const qs = q.toString();
-    return requestValidated<RunData>(`/runs/${id}${qs ? `?${qs}` : ""}`, runDataSchema);
-  },
-  getRunPreview: (id: string) =>
-    requestValidated<RunPreview>(`/runs/${id}/preview`, runPreviewSchema),
-  listSessions: () => request<SessionItem[]>("/sessions", undefined, METADATA_TIMEOUT_MS),
-  createSession: (title?: string) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "" }) }),
-  deleteSession: (sid: string) => request<{ status: string }>(`/sessions/${sid}`, { method: "DELETE" }),
-  renameSession: (sid: string, title: string) => request<{ status: string }>(`/sessions/${sid}`, { method: "PATCH", body: JSON.stringify({ title }) }),
-  // Codex-style LLM summary title from the first exchange; backend refuses to
-  // overwrite a manual rename, so this is safe to fire-and-forget.
-  autoTitleSession: (sid: string) => request<{ status: string; title: string }>(`/sessions/${sid}/title/auto`, { method: "POST" }),
-  // Scheduled research: cadence + timezone are stored as authored (local
-  // wall-clock cron + IANA key), so list rows render without any UTC math.
-  listScheduledRuns: (signal?: AbortSignal) => request<ScheduledRun[]>("/scheduled-runs", { signal }),
-  createScheduledRun: (body: CreateScheduledRunRequest) =>
-    request<ScheduledRun>("/scheduled-runs", { method: "POST", body: JSON.stringify(body) }),
-  updateScheduledRun: (id: string, body: UpdateScheduledRunRequest) =>
-    request<ScheduledRun>(`/scheduled-runs/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    }),
-  deleteScheduledRun: (id: string) =>
-    request<void>(`/scheduled-runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  sendMessage: (sid: string, content: string) => request<{ message_id: string; attempt_id: string }>(`/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify({ content }) }),
-  cancelSession: (sid: string) => request<{ status: string }>(`/sessions/${sid}/cancel`, { method: "POST" }),
-  getSessionMessages: (sid: string) => request<MessageItem[]>(`/sessions/${sid}/messages`),
-  createGoal: (sid: string, body: CreateGoalRequest) =>
-    request<GoalSnapshot>(`/sessions/${sid}/goal`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  getGoal: (sid: string) => request<GoalSnapshot>(`/sessions/${sid}/goal`),
-  updateGoal: (sid: string, body: UpdateGoalRequest) =>
-    request<UpdateGoalResponse>(`/sessions/${sid}/goal`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    }),
-  updateGoalStatus: (sid: string, body: UpdateGoalStatusRequest) =>
-    request<UpdateGoalStatusResponse>(`/sessions/${sid}/goal/status`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    }),
-  // Returns the bare stream URL (no auth in the query string). The SSE ticket
-  // is minted per connect/reconnect inside useSSE (tickets are single-use, so
-  // baking one into a cached URL would break reconnection).
-  sseUrl: (sid: string, options?: { replay?: "active" }) => {
-    let url = `${BASE}/sessions/${sid}/events`;
-    if (options?.replay) url = appendQueryParam(url, "replay", options.replay);
-    return url;
-  },
-
-  // Swarm API
-  getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),
-  cancelSwarmRun: (id: string) =>
-    request<{ status: string }>(`/swarm/runs/${id}/cancel`, { method: "POST" }),
-  retrySwarmRun: (id: string, resume = false) =>
-    request<{ id: string; status: string; preset_name: string }>(`/swarm/runs/${id}/retry${resume ? "?resume=true" : ""}`, { method: "POST" }),
-  getLLMSettings: () => request<LLMSettings>("/settings/llm"),
-  updateLLMSettings: (settings: UpdateLLMSettingsRequest) =>
-    request<LLMSettings>("/settings/llm", {
-      method: "PUT",
-      body: JSON.stringify(settings),
-    }),
-  listLLMModels: (settings: ListLLMModelsRequest) =>
-    request<LLMModelsResponse>("/settings/llm/models", {
-      method: "POST",
-      body: JSON.stringify(settings),
-    }),
-  testLLMModel: (settings: TestLLMModelRequest) =>
-    request<LLMModelTestResponse>("/settings/llm/test", {
-      method: "POST",
-      body: JSON.stringify(settings),
-    }),
-  listCustomProviders: () =>
-    request<{ status: string; providers: CustomProviderProfile[] }>("/settings/custom-providers"),
-  testCustomProvider: (settings: { base_url: string; model: string; api_key: string }) =>
-    request<CustomProviderTestResponse>("/settings/custom-providers/test", {
-      method: "POST",
-      body: JSON.stringify(settings),
-    }),
-  saveCustomProvider: (settings: CustomProviderSaveRequest) =>
-    request<{ status: string; provider: CustomProviderProfile }>("/settings/custom-providers", {
-      method: "POST",
-      body: JSON.stringify(settings),
-    }),
-  activateCustomProvider: (profileId: string) =>
-    request<{ status: string; active_id: string; model: string; base_url: string }>(
-      `/settings/custom-providers/${encodeURIComponent(profileId)}/activate`, {
-        method: "POST",
-        body: JSON.stringify({ confirm: true }),
-      },
-    ),
-  getChannelStatus: () => request<ChannelRuntimeStatus>("/channels/status"),
-  // Web-based IM channel configuration; non-2xx (400/422) throws ApiError.
-  // Config only — no delivery adapter is implemented, so there are no
-  // start/stop/pairing/test endpoints.
-  getChannelsConfig: () => request<ChannelsConfigResponse>("/channels/config"),
-  putChannelConfig: (name: string, body: ChannelPutBody) =>
-    request<ChannelPutResult>(`/channels/config/${encodeURIComponent(name)}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  // Alpha Zoo API
-  listAlphas: (params: AlphaListParams = {}) => {
-    const q = new URLSearchParams();
-    if (params.zoo) q.set("zoo", params.zoo);
-    if (params.theme) q.set("theme", params.theme);
-    if (params.universe) q.set("universe", params.universe);
-    if (params.limit !== undefined) q.set("limit", String(params.limit));
-    const qs = q.toString();
-    return request<AlphaListResponse>(`/alpha/list${qs ? `?${qs}` : ""}`);
-  },
-  getAlpha: (alphaId: string) =>
-    request<AlphaDetailResponse>(`/alpha/${encodeURIComponent(alphaId)}`),
-  // Options Lab
-  analyzeOptionsPayoff: (body: OptionsPayoffRequest, signal?: AbortSignal) =>
-    request<OptionsPayoffResponse>("/options/payoff", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    }),
-  compareOptionsStrategies: (body: OptionsStrategyCompareRequest, signal?: AbortSignal) =>
-    request<OptionsStrategyCompareResponse>("/options/strategy-compare", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    }),
-  computeVolatilitySurface: (body: VolatilitySurfaceRequest, signal?: AbortSignal) =>
-    request<VolatilitySurfaceResponse>("/options/volatility-surface", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    }),
-  diagnoseVolatilitySurface: (body: SurfaceDiagnosticsRequest, signal?: AbortSignal) =>
-    request<SurfaceDiagnosticsResponse>("/options/volatility-surface/diagnostics", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    }),
-  getOptionsChain: (ticker: string, expiration?: number, nearSpotCount?: number) => {
-    const q = new URLSearchParams();
-    q.set("ticker", ticker);
-    if (expiration !== undefined) q.set("expiration", String(expiration));
-    if (nearSpotCount !== undefined) q.set("near_spot_count", String(nearSpotCount));
-    return request<OptionsChainResponse>(`/options/chain?${q.toString()}`);
-  },
-
-  // Read the broker runtime status (SPEC §7.5). Polled by the Runtime page;
-  // a plain authenticated GET, never a chat message.
-  getLiveStatus: (signal?: AbortSignal) => request<LiveStatus>("/live/status", { signal }),
-  confirmOrderProposal: (token: string) =>
-    request<{ order_id: string; status: string; proposal_id: string | null; source: string }>("/api/orders/confirm", {
-      method: "POST",
-      body: JSON.stringify({ token }),
-    }),
-};
-
-// --- Scheduled research types ---
-
-export interface VerdictItem {
-  symbol: string;
-  state: string;
-  reason: string;
-}
-
-export interface VerdictRecord {
+export interface SessionItem {
   session_id: string;
-  recorded_at: number;
-  parse: string;
-  outcome: string;
-  items: VerdictItem[];
-  previous: VerdictRecord | null;
+  title?: string;
+  status?: string;
+  created_at?: string;
+  updated_at?: string;
+  last_attempt_id?: string;
 }
 
-export interface ScheduledRun {
-  id: string;
-  prompt: string;
-  title: string;
-  source_type: "prompt" | "playbook" | "system";
-  playbook_slug: string | null;
-  end_at: number | null;
-  schedule: string;
-  /** Epoch ms of the next computed fire time; null when the schedule expression yields none. */
-  next_run_at: number | null;
-  status: string;
-  created_at: number;
-  last_run_at: number | null;
-  consecutive_failures: number;
-  last_error: string | null;
-  failure_kind: string | null;
-  config: Record<string, unknown>;
-  timezone: string | null;
-  // Delivery is opt-in per monitor: a null channel means results stay in the
-  // app, which is what every monitor created before this did.
-  delivery_channel: string | null;
-  delivery_target: string | null;
-  delivery_format: "html" | "pdf" | null;
-  protect_pdf: boolean;
-  delivery_target_ref: string | null;
-  delivery_target_label: string | null;
-  delivery_status: string;
-  delivery_error: string | null;
-  delivery_updated_at: number | null;
-  delivery_attempts: number;
-  delivery_provider_message_id: string | null;
-  // The latest run's parsed verdict, embedded with its predecessor so the list
-  // renders a delta in one query. Null until a completed run records one.
-  last_verdict: VerdictRecord | null;
-}
-
-export interface CreateScheduledRunRequest {
-  id?: string;
-  title?: string | null;
-  prompt: string;
-  schedule: string;
-  timezone?: string | null;
-  end_at?: number | null;
-  config?: Record<string, unknown>;
-  delivery_channel?: string | null;
-  delivery_target?: string | null;
-  delivery_format?: "html" | "pdf" | null;
-  protect_pdf?: boolean;
-  delivery_target_ref?: string | null;
-}
-
-export interface UpdateScheduledRunRequest {
-  title?: string | null;
-  prompt?: string;
-  schedule?: string;
-  timezone?: string | null;
-  end_at?: number | null;
-  config?: Record<string, unknown> | null;
-  delivery_channel?: string | null;
-  delivery_target?: string | null;
-  delivery_target_ref?: string | null;
-  delivery_format?: "html" | "pdf" | null;
-  protect_pdf?: boolean;
-}
-
-// --- Swarm types ---
-
-export interface SwarmPreset {
-  name: string;
-  title: string;
-  description: string;
-  agent_count: number;
-  variables: { name: string; description: string; required: boolean }[];
-}
-
-export interface SwarmRunSummary {
-  id: string;
-  preset_name: string;
-  status: string;
+export interface MessageItem {
+  message_id: string;
+  session_id: string;
+  role: string;
+  content: string;
   created_at: string;
-  task_count: number;
-  completed_count: number;
+  linked_attempt_id?: string;
+  metadata?: Record<string, unknown>;
+  tool_trail?: ToolTrailItem[];
 }
 
 export interface LLMProviderOption {
@@ -1026,7 +74,6 @@ export interface LLMProviderOption {
   api_key_required: boolean;
   auth_type?: string;
   login_command?: string | null;
-  /** Reasoning effort levels the provider accepts, besides "" (provider default). */
   reasoning_efforts?: string[];
 }
 
@@ -1053,10 +100,14 @@ export interface UpdateLLMSettingsRequest {
   base_url: string;
   api_key?: string;
   clear_api_key?: boolean;
-  temperature: number;
-  timeout_seconds: number;
-  max_retries: number;
+  temperature?: number;
+  timeout_seconds?: number;
+  max_retries?: number;
   reasoning_effort?: string;
+  sse_timeout_seconds?: number;
+  env_path?: string;
+  api_key_env?: string | null;
+  models?: Array<Record<string, unknown>>;
 }
 
 export interface ListLLMModelsRequest {
@@ -1098,155 +149,38 @@ export interface LLMModelDetail {
   pricing_completion?: string;
 }
 
-export interface CustomProviderProfile {
-  id: string;
-  label: string;
-  base_url: string;
-  model: string;
-  api_key_configured: boolean;
-  active: boolean;
-  last_tested_at?: string | null;
-}
-
-export interface CustomProviderTestResponse {
-  status: "ok";
-  ok: boolean;
-  test_id: string;
-  /** Real HTTP status of the probe response (e.g. GET {base_url}/models). */
-  http_status?: number;
-  /** Truncated real response body — never a canned string. */
-  response_preview: string;
-  latency_ms: number;
-}
-
-export interface CustomProviderSaveRequest {
-  id: string;
-  label: string;
-  base_url: string;
-  model: string;
-  api_key: string;
-  test_id: string;
-}
-
 export interface LLMModelsResponse {
   provider: string;
   models: string[];
   free_models?: string[];
   source: "provider" | "default";
-  warning_code?:
-    | "oauth_discovery_unsupported"
-    | "api_key_required"
-    | "model_list_unavailable"
-    | null;
-  /** Model id -> reasoning effort levels it accepts; empty means none. */
+  warning_code?: string | null;
   effort_levels?: Record<string, string[]> | null;
   model_labels?: Record<string, string> | null;
   default_effort_levels?: Record<string, string> | null;
   model_details?: Record<string, LLMModelDetail> | null;
 }
 
-export interface DeliveryTargetSuggestion {
-  target: string;
-  kind?: string;
-  label?: string;
-}
-
-export interface ChannelAdapterStatus {
-  name: string;
-  display_name: string;
-  configured: boolean;
-  enabled: boolean;
-  available: boolean;
-  loaded: boolean;
-  running: boolean;
-  error?: string;
-  install_hint?: string;
-  delivery_target_label?: string;
-  delivery_target_kind?: string;
-  delivery_target_placeholder?: string;
-  delivery_target_input_type?: string;
-  delivery_target_suggestions?: DeliveryTargetSuggestion[];
-}
-
-export interface ChannelRuntimeStatus {
-  running: boolean;
-  inbound_queue: number;
-  outbound_queue: number;
-  session_count: number;
-  channels: Record<string, ChannelAdapterStatus>;
-}
-
-export interface ChannelFieldHint {
-  key: string;
-  type: "text" | "password" | "bool" | "list";
-  secret: boolean;
-  required: boolean;
-  help_key?: string | null;
-  /** Closed set of valid values; the panel renders a <select> when present. */
-  choices?: string[];
-}
-
-export interface ChannelSecretStatus {
-  set: boolean;
-  masked: string;
-}
-
-export interface ChannelConfigEntry {
-  display_name: string;
-  available: boolean;
-  loaded: boolean;
-  install_hint: string;
-  error: string;
-  supports_test: boolean;
-  sdk_available: boolean;
-  fields: ChannelFieldHint[];
-  values: Record<string, unknown>;
-  secrets: Record<string, ChannelSecretStatus>;
-  pdf_password_configured?: boolean;
-}
-
-export interface ChannelsConfigResponse {
-  /** Display-only path (home-relative `~/...` or a bare basename), never absolute. */
-  config_path: string;
-  writable: boolean;
-  runtime_running: boolean;
-  channels: Record<string, ChannelConfigEntry>;
-}
-
-// Merge-patches one channel section: an absent secret field is kept as-is,
-// `clear_<field>: true` removes a stored secret, and an enable transition
-// auto-verifies credentials unless `skip_verify` is set.
-export type ChannelPutBody = {
-  config: Record<string, unknown>;
-  skip_verify?: boolean;
-} & {
-  [clearFlag: `clear_${string}`]: boolean | undefined;
-};
-
-export interface ChannelPutResult {
-  channel: ChannelConfigEntry;
-  applied: "refreshed" | "hot_swapped" | "reset" | "deferred" | "stored";
-  reset_reason?: string;
-}
-
-// --- Types matching backend API contracts ---
-
-export interface RunListItem {
-  run_id: string;
-  status: string;
-  created_at: string;
+/** Generated run-list item (`ResearchRunListItem`). */
+export type RunListItem = S["ResearchRunListItem"] & {
   prompt?: string;
-  total_return?: number;
-  sharpe?: number;
   codes?: string[];
   start_date?: string;
   end_date?: string;
+};
+
+export interface ToolTrailItem {
+  tool: string;
+  status: "running" | "ok" | "error";
+  arguments?: Record<string, string>;
+  elapsed_ms?: number;
+  preview?: string;
+  call_id?: string;
+  timestamp?: number;
 }
 
-export interface RunDetailParams {
-  chart_payload?: "summary";
-  chart_symbol?: string;
-}
+/* Run result payloads are untyped objects in the schema (the W3A driver
+ * payload); these view types name only the fields screens consume. */
 
 export interface PriceBar {
   time: string;
@@ -1270,21 +204,37 @@ export interface TradeMarker {
   text?: string;
 }
 
+export interface IndicatorPoint {
+  time: string;
+  value: number;
+}
+
 export interface EquityPoint {
   time: string;
   equity: string | number;
   drawdown: string | number;
 }
 
-/** What a chat run card needs from `GET /runs/{id}/preview`. */
+export interface BacktestMetrics {
+  final_value: number;
+  total_return: number;
+  annual_return: number;
+  max_drawdown: number;
+  sharpe: number;
+  win_rate: number;
+  trade_count: number;
+  [key: string]: number;
+}
+
 export interface RunPreview {
+  run_id?: string;
+  mode?: string;
+  fill_model?: string;
   metrics: BacktestMetrics | null;
   equity_curve: EquityPoint[];
-  /** False for plain chat replies, which own a run directory but no report. */
   report_worthy: boolean;
 }
 
-/** Monte Carlo fan-chart payload: percentile envelope + sampled paths over trade order. */
 export interface MonteCarloEquityPaths {
   steps: number[];
   initial_capital: number;
@@ -1298,20 +248,22 @@ export interface MonteCarloEquityPaths {
 }
 
 export interface ValidationData {
-  monte_carlo?: {
-    actual_sharpe: number;
-    actual_max_dd: number;
-    p_value_sharpe: number;
-    p_value_max_dd: number;
-    simulated_sharpe_mean: number;
-    simulated_sharpe_std: number;
-    simulated_sharpe_p5: number;
-    simulated_sharpe_p95: number;
-    n_simulations: number;
-    n_trades: number;
-    sharpe_samples?: number[];
-    equity_paths?: MonteCarloEquityPaths;
-  } | { error: string };
+  monte_carlo?:
+    | {
+        actual_sharpe: number;
+        actual_max_dd: number;
+        p_value_sharpe: number;
+        p_value_max_dd: number;
+        simulated_sharpe_mean: number;
+        simulated_sharpe_std: number;
+        simulated_sharpe_p5: number;
+        simulated_sharpe_p95: number;
+        n_simulations: number;
+        n_trades: number;
+        sharpe_samples?: number[];
+        equity_paths?: MonteCarloEquityPaths;
+      }
+    | { error: string };
   bootstrap?: {
     observed_sharpe: number;
     ci_lower: number;
@@ -1392,7 +344,6 @@ export interface RebalanceNotesPayload {
   }>;
   summary?: {
     target_change_count: number;
-    /** Legacy key on runs produced before the #1275 execution-evidence fix. */
     rebalance_count?: number;
     turnover_total: number;
     turnover_mean: number;
@@ -1404,222 +355,12 @@ export interface RebalanceNotesPayload {
   };
 }
 
-export interface FactorIcStats {
-  ic_mean?: number | null;
-  ic_std?: number | null;
-  ir?: number | null;
-  ic_positive_ratio?: number | null;
-  ic_count?: number | null;
-  [key: string]: unknown;
-}
-
-export interface FactorResult {
-  name: string;
+export interface RunCardArtifact {
   path: string;
-  ic_series: Array<{ date: string; ic: number }>;
-  ic_stats?: FactorIcStats;
-  group_equity: Array<{ date: string } & Record<string, number | string>>;
-  n_groups: number;
-  long_short_spread: number | null;
-  group_final_equity: Record<string, number>;
-  truncated?: {
-    ic_series?: boolean;
-    ic_stats?: boolean;
-    group_equity?: boolean;
-  };
+  size_bytes: number;
+  sha256: string;
 }
 
-export interface FactorReportPayload {
-  exists: boolean;
-  factors: FactorResult[];
-  ic_correlation: { labels: string[]; matrix: number[][] } | null;
-}
-
-// --- Attribution types (GET /runs/{runId}/attribution) ---
-
-export interface AttributionBenchmarkInfo {
-  ticker: string | null;
-  mode: "auto_equal_weight" | "auto_market" | "explicit";
-}
-
-export interface AttributionRollingPoint {
-  date: string;
-  beta: number;
-  alpha_annualized: number;
-}
-
-export interface AttributionCumulativePoint {
-  date: string;
-  portfolio: number;
-  benchmark: number;
-  /** Portfolio-minus-benchmark cumulative return; plotted as the active line. */
-  active: number;
-}
-
-export interface AttributionFactor {
-  beta: number;
-  alpha_per_period: number;
-  alpha_annualized: number;
-  alpha_t_stat: number;
-  r_squared: number;
-  n_obs: number;
-  rolling_window: number;
-  rolling: AttributionRollingPoint[] | null;
-  cumulative: AttributionCumulativePoint[];
-}
-
-export interface AttributionSectorEntry {
-  sector: string;
-  portfolio_weight: number;
-  benchmark_weight: number;
-  portfolio_return: number;
-  benchmark_return: number;
-  allocation: number;
-  selection: number;
-  interaction: number;
-  total: number;
-}
-
-export interface AttributionBrinson {
-  mode: "symbol" | "asset_class" | "invested_cash";
-  portfolio_return: number;
-  benchmark_return: number;
-  active_return: number;
-  allocation: number;
-  selection: number;
-  interaction: number;
-  sectors: AttributionSectorEntry[];
-}
-
-export interface AttributionResponse {
-  exists: boolean;
-  benchmark: AttributionBenchmarkInfo | null;
-  factor: AttributionFactor | null;
-  brinson: AttributionBrinson | null;
-  notes: string[];
-}
-
-/**
- * One provider-reported LLM usage event inside `llm_usage.per_iteration`.
- * Field names mirror the on-disk artifact written by `agent/src/agent/llm_usage.py`.
- * The two `cache_*` keys appear only once the provider reports a cache event for
- * that call, so they are optional — never fabricated.
- */
-export interface LlmUsageCall {
-  iter: number;
-  input_tokens: number;
-  output_tokens: number;
-  total_tokens: number;
-  cache_read_tokens?: number;
-  cache_creation_tokens?: number;
-}
-
-/**
- * Run-scoped LLM usage summary returned by `GET /runs/{id}` (`RunResponse.llm_usage`,
- * optional on the backend and `null`/absent when the run recorded no usage events).
- */
-export interface LlmUsage {
-  provider: string;
-  model: string;
-  totals: {
-    input_tokens: number;
-    output_tokens: number;
-    total_tokens: number;
-    calls: number;
-    /** Present only after a provider cache event, like the per-iteration keys. */
-    cache_read_tokens?: number;
-    cache_creation_tokens?: number;
-  };
-  per_iteration: LlmUsageCall[];
-  updated_at: string;
-}
-
-export interface RunData {
-  status: string;
-  run_id: string;
-  prompt?: string;
-  elapsed_seconds?: number;
-  run_directory?: string;
-  run_stage?: string;
-  run_context?: Record<string, unknown>;
-
-  metrics?: BacktestMetrics;
-  artifacts?: ArtifactInfo[];
-  run_card?: RunCard;
-  /** Provider-reported AgentLoop usage summary; null/absent when the run recorded no usage events. */
-  llm_usage?: LlmUsage | null;
-  risk_xray?: RiskXRayPayload;
-  rebalance_notes?: RebalanceNotesPayload;
-  validation?: ValidationData;
-  has_factor_artifacts?: boolean;
-
-  chart_symbols?: string[];
-  price_series?: Record<string, PriceBar[]>;
-  indicator_series?: Record<string, Record<string, IndicatorPoint[]>>;
-  trade_markers?: TradeMarker[];
-  equity_curve?: EquityPoint[];
-  trade_log?: Array<Record<string, string>>;
-  /** Full equity.csv rows (timestamp/equity/drawdown as strings); not capped like equity_curve. */
-  artifacts_equity_csv?: Array<Record<string, string>>;
-  artifacts_metrics_csv?: Array<Record<string, string>>;
-  artifacts_trades_csv?: Array<Record<string, string>>;
-  /** Filled portfolio weights per date (rows: {timestamp, <symbol>: weight-string}). */
-  artifacts_positions_csv?: Array<Record<string, string>>;
-  /** Requested target weights per date, same row shape as artifacts_positions_csv. */
-  artifacts_target_positions_csv?: Array<Record<string, string>>;
-  run_logs?: Array<{ source?: string; line_number?: number; message?: string }>;
-}
-
-// --- Positions sector-map types (GET /runs/{runId}/positions/sectors) ---
-
-/** Asset classes reported by the backend sector-map endpoint. */
-export type SectorAssetClass =
-  | "a_share"
-  | "us_equity"
-  | "hk_equity"
-  | "india_equity"
-  | "kr_equity"
-  | "jp_equity"
-  | "ca_equity"
-  | "ar_equity"
-  | "br_equity"
-  | "uk_equity"
-  | "taiwan_equity"
-  | "vietnam_equity"
-  | "europe_equity"
-  | "index"
-  | "crypto"
-  | "futures"
-  | "forex";
-
-export interface SectorInfo {
-  asset_class: SectorAssetClass;
-  /** Resolved industry name, or null when unresolved / not applicable. */
-  industry: string | null;
-  /** Provenance of `industry` (e.g. "eastmoney"), null when unresolved. */
-  industry_source: string | null;
-}
-
-export interface SectorMapResponse {
-  ok: boolean;
-  run_id?: string;
-  resolved_at?: string;
-  cached?: boolean;
-  symbols: Record<string, SectorInfo>;
-  unresolved?: string[];
-  /** Total symbol columns in positions.csv (may exceed `symbol_limit`). */
-  total_symbols?: number;
-  /** Max symbols that receive a network industry lookup per resolve. */
-  symbol_limit?: number;
-  /** Present when the run has no positions artifact. */
-  note?: string;
-}
-
-/**
- * Fetch the resolved sector map for one run's positions artifact.
- * Uses the same auth-header + error-envelope conventions as every other
- * fetcher in this module (via the shared `request` helper).
- */
 export interface RunCardToolTrace {
   tool: "backtest" | "load_data" | "generate_signals";
   started_at: string;
@@ -1633,7 +374,6 @@ export interface RunCardCitation {
   metric: string;
   artifact_id: string;
   column: string;
-  /** One-based data row, excluding the CSV header. */
   row: number;
   sha256: string;
 }
@@ -1646,8 +386,6 @@ export interface RunCard {
   reproducibility?: Record<string, unknown>;
   data_sources?: string[];
   metrics?: Record<string, unknown>;
-  // Carried alongside `metrics`, which is scalar-only: dict/list-shaped metrics
-  // (e.g. which sleeve a plan rejection dropped) reach the card here.
   structured_metrics?: Record<string, unknown>;
   validation?: unknown;
   warnings?: string[];
@@ -1655,29 +393,6 @@ export interface RunCard {
   tool_traces?: RunCardToolTrace[];
   citations?: RunCardCitation[];
   [key: string]: unknown;
-}
-
-export interface RunCardArtifact {
-  path: string;
-  size_bytes: number;
-  sha256: string;
-}
-
-export interface BacktestMetrics {
-  final_value: number;
-  total_return: number;
-  annual_return: number;
-  max_drawdown: number;
-  sharpe: number;
-  win_rate: number;
-  trade_count: number;
-  [key: string]: number;
-}
-
-
-export interface IndicatorPoint {
-  time: string;
-  value: number;
 }
 
 export interface ArtifactInfo {
@@ -1688,383 +403,170 @@ export interface ArtifactInfo {
   exists: boolean;
 }
 
-export interface PineScriptResult {
-  exists: boolean;
-  content: string | null;
+export interface LlmUsageCall {
+  iter: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
 }
 
-export interface SessionItem {
-  session_id: string;
-  title?: string;
-  status?: string;
+export interface LlmUsage {
+  provider: string;
+  model: string;
+  totals: {
+    input_tokens: number;
+    output_tokens: number;
+    total_tokens: number;
+    calls: number;
+    cache_read_tokens?: number;
+    cache_creation_tokens?: number;
+  };
+  per_iteration: LlmUsageCall[];
+  updated_at: string;
+}
+
+/** View over `ResearchRunResponse`: driver-result fields lifted verbatim. */
+export interface RunData {
+  status: string;
+  run_id: string;
+  mode?: string;
+  fill_model?: string;
+  prompt?: string;
+  elapsed_seconds?: number;
+  run_directory?: string;
+  run_stage?: string;
+  run_context?: Record<string, unknown>;
+  spec_hash?: string;
   created_at?: string;
-  updated_at?: string;
-  last_attempt_id?: string;
+  finished_at?: string | null;
+  error?: { code?: string; message?: string } | null;
+  report_worthy?: boolean;
+  metrics?: BacktestMetrics;
+  result?: Record<string, unknown> | null;
+  artifacts?: ArtifactInfo[];
+  run_card?: RunCard;
+  llm_usage?: LlmUsage | null;
+  risk_xray?: RiskXRayPayload;
+  rebalance_notes?: RebalanceNotesPayload;
+  validation?: ValidationData;
+  has_factor_artifacts?: boolean;
+  chart_symbols?: string[];
+  price_series?: Record<string, PriceBar[]>;
+  indicator_series?: Record<string, Record<string, IndicatorPoint[]>>;
+  trade_markers?: TradeMarker[];
+  equity_curve?: EquityPoint[];
+  trade_log?: Array<Record<string, string>>;
+  artifacts_equity_csv?: Array<Record<string, string>>;
+  artifacts_metrics_csv?: Array<Record<string, string>>;
+  artifacts_trades_csv?: Array<Record<string, string>>;
+  artifacts_positions_csv?: Array<Record<string, string>>;
+  artifacts_target_positions_csv?: Array<Record<string, string>>;
+  run_logs?: Array<{ source?: string; line_number?: number; message?: string }>;
 }
 
-// --- Goal types ---
-
-export type GoalStatus =
-  | "active"
-  | "paused"
-  | "waiting_user"
-  | "needs_refresh"
-  | "insufficient_evidence"
-  | "compliance_blocked"
-  | "blocked"
-  | "budget_limited"
-  | "usage_limited"
-  | "complete"
-  | "cancelled"
-  | "superseded";
-
-export type GoalRiskTier =
-  | "research_general"
-  | "market_specific_short_term"
-  | "personalized_advice_or_position_sizing";
-
-export interface GoalRecord {
-  goal_id: string;
-  session_id: string;
-  status: GoalStatus;
-  objective: string;
-  ui_summary: string;
-  source: string;
-  protocol: string;
-  risk_tier: GoalRiskTier;
-  token_budget?: number | null;
-  tokens_used: number;
-  turn_budget?: number | null;
-  turns_used: number;
-  time_budget_seconds?: number | null;
-  time_used_seconds: number;
-  budget_wrapup_sent: boolean;
-  created_at: string;
-  updated_at: string;
-  completed_at?: string | null;
-  recap?: string | null;
+export interface RunDetailParams {
+  chart_payload?: "summary";
+  chart_symbol?: string;
 }
 
-export interface GoalClaim {
-  claim_id: string;
-  goal_id: string;
-  session_id: string;
-  claim_type: string;
-  text: string;
-  status: string;
-  created_at: string;
-  updated_at: string;
+export interface CorrelationResponse {
+  labels: string[];
+  matrix: (number | null)[][];
 }
 
-export interface GoalCriterion {
-  criterion_id: string;
-  goal_id: string;
-  session_id: string;
-  text: string;
-  required: boolean;
-  status: string;
-  freshness_requirement?: string | null;
-  protocol_step?: string | null;
-  created_at: string;
-  updated_at: string;
+export interface CorrelationRegimeResponse {
+  labels: string[];
+  dates: string[];
+  density: (number | null)[];
+  smoothed: (number | null)[];
+  fused: number[];
+  episodes: Array<{ start: string; end: string | null }>;
+  params: {
+    days: number;
+    corr_window: number;
+    edge_threshold: number;
+    smooth_window: number;
+    enter_threshold: number;
+    exit_threshold: number;
+  };
 }
 
-export interface GoalEvidence {
-  evidence_id: string;
-  goal_id: string;
-  session_id: string;
-  text: string;
-  criterion_id?: string | null;
-  claim_id?: string | null;
-  evidence_type: string;
-  tool_call_id?: string | null;
-  run_id?: string | null;
-  source_provider?: string | null;
-  source_type?: string | null;
-  source_uri?: string | null;
-  symbol_universe: string[];
-  benchmark: string[];
-  timeframe?: string | null;
-  method?: string | null;
-  assumptions: Record<string, unknown>;
-  artifact_path?: string | null;
-  artifact_hash?: string | null;
-  retrieved_at: string;
-  data_as_of?: string | null;
-  freshness_status: string;
-  verification_status: string;
-  confidence?: string | null;
-  caveat?: string | null;
-  contradicts_claim_ids: string[];
-  created_at: string;
+export interface CorrelationAnalysisResponse {
+  correlation: CorrelationResponse | null;
+  regime: CorrelationRegimeResponse | null;
+  errors: { correlation?: string; regime?: string };
+  coverage: Record<string, unknown> & {
+    requested: string[];
+    missing: string[];
+    observations: number;
+    first_date: string | null;
+    last_date: string | null;
+    diagnostics: Record<
+      string,
+      {
+        symbol: string;
+        market: string;
+        source: string | null;
+        attempts: Array<{ source: string; reason: "source_unavailable" | "fetch_failed" | "no_data" }>;
+      }
+    >;
+  };
 }
 
-export interface GoalSnapshot {
-  goal: GoalRecord;
-  claims: GoalClaim[];
-  criteria: GoalCriterion[];
-  evidence: GoalEvidence[];
-  evidence_count: number;
-}
+/* --------------------------------------------------------------- portfolio */
 
-export interface CreateGoalRequest {
-  objective: string;
-  criteria?: string[];
-  ui_summary?: string;
-  protocol?: string;
-  risk_tier?: GoalRiskTier;
-  token_budget?: number;
-  turn_budget?: number;
-  time_budget_seconds?: number;
-}
-
-export interface AddGoalEvidenceRequest {
-  goal_id: string;
-  expected_goal_id: string;
-  text: string;
-  criterion_id?: string | null;
-  claim_id?: string | null;
-  evidence_type?: string;
-  tool_call_id?: string | null;
-  run_id?: string | null;
-  source_provider?: string | null;
-  source_type?: string | null;
-  source_uri?: string | null;
-  symbol_universe?: string[];
-  benchmark?: string[];
-  timeframe?: string | null;
-  method?: string | null;
-  assumptions?: Record<string, unknown>;
-  artifact_path?: string | null;
-  artifact_hash?: string | null;
-  data_as_of?: string | null;
-  confidence?: string | null;
-  caveat?: string | null;
-  contradicts_claim_ids?: string[];
-}
-
-export interface UpdateGoalRequest {
-  goal_id: string;
-  expected_goal_id: string;
-  objective?: string;
-  ui_summary?: string;
-}
-
-export interface UpdateGoalResponse {
-  goal: GoalRecord;
-  snapshot: GoalSnapshot;
-}
-
-export interface AddGoalEvidenceResponse {
-  evidence: GoalEvidence;
-  snapshot: GoalSnapshot;
-}
-
-export interface GoalAuditRowRequest {
-  criterion_id: string;
-  result: string;
-  evidence_ids?: string[];
-  notes?: string;
-}
-
-export interface UpdateGoalStatusRequest {
-  goal_id: string;
-  expected_goal_id: string;
-  status: GoalStatus;
-  audit?: GoalAuditRowRequest[];
-  recap?: string | null;
-}
-
-export interface UpdateGoalStatusResponse {
-  goal: GoalRecord;
-  snapshot: GoalSnapshot;
-}
-
-// --- Alpha Zoo types ---
-
-export interface AlphaListParams {
-  zoo?: string;
-  theme?: string;
-  universe?: string;
-  limit?: number;
-}
-
-export interface AlphaSummary {
-  id: string;
-  zoo: string;
-  theme: string[];
-  universe: string[];
-  nickname?: string;
-  decay_horizon?: number | null;
-  min_warmup_bars?: number | null;
-  requires_sector?: boolean;
-}
-
-export interface AlphaListResponse {
-  status: string;
-  alphas: AlphaSummary[];
-  total: number;
-  returned: number;
-  truncated: boolean;
-}
-
-export interface AlphaDetail {
-  id: string;
-  zoo: string;
-  module_path?: string;
-  meta: Record<string, unknown>;
-}
-
-export interface AlphaDetailResponse {
-  status: string;
-  alpha: AlphaDetail;
-  source_code: string;
-}
-
-export interface AlphaReadiness {
-  universes: Record<string, { ready: boolean; reason: "no_lake_coverage" | "lake_coverage" }>;
-  zoo_counts: Record<string, number>;
-}
-
-// --- Chat order proposal types (propose_order tool + order.proposal SSE) ---
-
-export interface ChatOrderProposal {
-  proposal_id: string;
-  confirmation_token: string;
-  expires_at: string;
-  instrument: string;
-  side: "BUY" | "SELL";
+export interface PortfolioPosition {
+  instrument?: string | null;
+  position_kind?: "holding" | "position";
+  broker: string;
+  symbol: string;
+  name: string;
+  asset_type?: string;
+  market: string;
+  currency: string;
   quantity: number;
-  order_type: "MARKET" | "LIMIT" | "SL" | "SL-M";
-  product: "MIS" | "CNC" | "NRML";
-  price: number | null;
-  trigger_price: number | null;
-  status: string;
+  cost_price?: number | null;
+  market_price?: number | null;
+  market_value?: number | null;
+  unrealized_pnl?: number | null;
+  pnl_pct?: number | null;
+  market_value_usd: number | null;
+  market_value_cny: number | null;
+  priced: boolean;
+  updated_at: string;
+}
+
+export interface PortfolioAccount {
+  broker: string;
+  status: "ok" | "error";
+  last_success_at?: string | null;
+  total_inr?: number | null;
+  broker_account?: { balance: number | null; equity: number | null; margin: number | null } | null;
+  currency?: string | null;
+  error?: string;
+}
+
+export interface PortfolioSnapshot {
+  snapshot_id: string;
+  created_at: string;
+  complete: boolean;
+  display_currency?: string;
+  totals: { usd: number | null; cny: number | null; inr: number | null; display?: number | null };
+  accounts: PortfolioAccount[];
+  positions: PortfolioPosition[];
+  warnings: string[];
+}
+
+export interface PortfolioConnectorCompatibility {
+  level: "native" | "contract_tested" | "experimental";
+  contract_version: number;
+  asset_scope: string;
   note: string;
 }
 
-// --- Live runtime status types ---
-
-/** Mandate limits surfaced inside a `GET /live/status` broker entry (SPEC §7.5). */
-export interface LiveMandateLimits {
-  max_order_notional_usd?: number;
-  max_total_exposure_usd?: number;
-  max_leverage?: number;
-  max_trades_per_day?: number;
-  allowed_instruments?: string[];
-  account_funding_usd?: number;
-  [key: string]: unknown;
-}
-
-/** Active mandate block of a `GET /live/status` broker entry. */
-export interface LiveMandateStatus {
-  broker?: string;
-  mandate_id?: string;
-  account_ref?: string;
-  created_at?: string;
-  limits?: LiveMandateLimits;
-  /** ISO timestamp the mandate auto-expires (SPEC §7.5 #7 proactive expiry). */
-  expires_at?: string;
-  expires_in_seconds?: number | null;
-  expired?: boolean;
-}
-
-/** Runner liveness block of a `GET /live/status` broker entry (SPEC §7.5 #3). */
-export interface LiveRunnerLiveness {
-  broker?: string;
-  alive: boolean;
-  /** Unix epoch seconds of the last heartbeat tick; null if the runner never started. */
-  last_tick?: number | string | null;
-  last_tick_age_seconds?: number | null;
-}
-
-export interface LiveBrokerAuthStatus {
-  broker: string;
-  oauth_token_present: boolean;
-  is_live_broker: boolean;
-  /** Optional during rolling upgrades from OAuth-only runtime responses. */
-  profile_id?: string | null;
-  transport?: string | null;
-  connection_state?: string | null;
-  configured?: boolean | null;
-  credential_source?: string | null;
-  sdk_installed?: boolean | null;
-  last_checked_at?: string | null;
-  environment_identity?: string | null;
-  readonly?: boolean | null;
-  capabilities?: string[] | null;
-  error_code?: string | null;
-  error?: string | null;
-}
-
-/** One broker entry in the `GET /live/status` response. */
-export interface LiveBrokerStatus {
-  auth: LiveBrokerAuthStatus;
-  mandate?: LiveMandateStatus | null;
-  runner: LiveRunnerLiveness;
-  halted: boolean;
-}
-
-/** Response of `GET /live/status` (SPEC §7.5 runner status panel + C2). */
-export interface LiveStatus {
-  brokers: LiveBrokerStatus[];
-  global_halted: boolean;
-}
-
-export interface MessageItem {
-  message_id: string;
-  session_id: string;
-  role: string;
-  content: string;
-  created_at: string;
-  linked_attempt_id?: string;
-  metadata?: Record<string, unknown>;
-  tool_trail?: ToolTrailItem[];
-}
-
-export interface ToolTrailItem {
-  tool: string;
-  status: "running" | "ok" | "error";
-  arguments?: Record<string, string>;
-  elapsed_ms?: number;
-  preview?: string;
-  call_id?: string;
-  timestamp?: number;
-}
-
-export interface OfficeSnapshot {
-  mode: "manual_planning";
-  agents: { id: string; name: string; role: string; color: string; rank: "Operator" | "Senior" | "Lead"; load: number }[];
-  tasks: { id: string; title: string; description: string; priority: "low" | "normal" | "high"; assigned_to: string | null; status: "queued" | "assigned" | "completed"; result: string }[];
-}
-
-export interface PaperPosition { symbol: string; qty: number; avg_cost: number }
-export interface PaperOrder { symbol: string; side: "buy" | "sell"; qty: number; limit?: number }
-export interface PaperResult {
-  code?: string; message?: string;
-  end_state?: { cash: number; positions: PaperPosition[] };
-  fills?: { trade_date: string; symbol: string; side: string; qty: number; price: number; fee: number }[];
-  rejected_orders?: { trade_date: string; symbol: string; reason_code: string }[];
-  nav_series?: { date: string; nav: number; cash: number }[];
-  warnings?: string[];
-  data_provenance?: { source: string; bars_as_of: string | null };
-}
-export interface PaperAccount {
-  id: string; label: string; market: "cn_a" | "hk" | "us"; currency: string;
-  start_on: string; last_date: string | null; revision: number;
-  account_state: { cash: number; positions: PaperPosition[] };
-  last_result: PaperResult | null;
-}
-export const paperApi = {
-  list: () => request<PaperAccount[]>("/api/paper-accounts"),
-  create: (body: { label: string; market: string; start: string; account_state: { cash: number; positions: PaperPosition[] } }) =>
-    request<PaperAccount>("/api/paper-accounts", { method: "POST", body: JSON.stringify(body) }),
-  advance: (id: string, body: { expected_revision: number; to_date: string; orders?: PaperOrder[]; strategy_path?: string }) =>
-    request<{ account: PaperAccount; result: PaperResult; committed: boolean }>(`/api/paper-accounts/${encodeURIComponent(id)}/advance`, { method: "POST", body: JSON.stringify(body) }),
-  history: (id: string) => request<PaperResult[]>(`/api/paper-accounts/${encodeURIComponent(id)}/history`),
-};
-
-// --- Market Overview Dashboard types ---
+/* ---------------------------------------------------------- market overview */
 
 export type MarketOverviewRange = "1M" | "3M" | "6M" | "1Y";
 export type MarketScope = "IN" | "GLOBAL";
@@ -2075,7 +577,6 @@ export interface YahooQuoteSummary {
   market: string;
   unit: string;
   last: number;
-  /** Null when no session-correct baseline exists; 0 is a genuinely flat session. */
   change_1d_pct: number | null;
   change_period_pct: number;
   ann_vol_pct: number;
@@ -2111,47 +612,6 @@ export interface SectorPerformanceItem {
   source?: string;
 }
 
-export interface AggregatedHealthResponse {
-  status: string;
-  version: string;
-  bff: { ok: boolean };
-  gateway: {
-    reachable: boolean;
-    status: string;
-    ready: boolean;
-    brokers?: Array<Record<string, unknown>>;
-    feed?: Record<string, unknown>;
-    error?: string;
-  };
-  core: {
-    configured: boolean;
-    reachable: boolean;
-    ready: boolean;
-    status: string;
-    detail?: string;
-  };
-}
-
-export interface InstrumentSearchResponse {
-  query: string;
-  count: number;
-  items: Array<{
-    instrument_id?: string;
-    symbol?: string;
-    exchange?: string;
-    name?: string;
-    asset_class?: string;
-    [key: string]: unknown;
-  }>;
-}
-
-export interface InstrumentResolutionResponse {
-  instrument_id?: string;
-  tick_size?: number | null;
-  per_broker?: Record<string, string | null>;
-  [key: string]: unknown;
-}
-
 export interface MarketOverviewResponse {
   as_of: string;
   range: MarketOverviewRange;
@@ -2169,27 +629,19 @@ export interface MarketOverviewResponse {
     secondary_label?: string;
     nifty_vol_20d: Array<number | null>;
     banknifty_vol_20d: Array<number | null>;
-    /** Null when no live volatility data backs a median (never fabricated). */
     median_vol: number | null;
   };
   breadth: {
     advancers: number;
     decliners: number;
     total: number;
-    /** Null when no live benchmark volatility was measured. */
     avg_vol_pct: number | null;
-    /** Volatility-index level (e.g. India VIX); null when unmeasured. */
     vix_level: number | null;
-    /** Null when the anchor or volatility index is missing. */
     regime: "Risk-On" | "Balanced" | "Defensive" | null;
-    /**
-     * Benchmark extremes of the tracked set, not sector extremes. The sector panel
-     * ranks `sectors` itself (`rankSectorExtremes` in `shared/marketView.ts`).
-     */
     top_performer: { symbol: string; name: string; return_pct: number };
-    /** Benchmark extreme, not a sector — see `top_performer`. */
     laggard: { symbol: string; name: string; return_pct: number };
   };
+  [key: string]: unknown;
 }
 
 export type SentimentLabel = "bullish" | "neutral" | "bearish";
@@ -2200,13 +652,13 @@ export type AggregateSentimentLabel =
   | "Cautious"
   | "Bearish";
 export type NewsTopic = "all" | "equities" | "macro" | "crypto" | "commodities";
+export type NewsRegion = "all" | "india" | "global";
 
 export interface MarketNewsItem {
   id: string;
   title: string;
   publisher: string;
   url: string;
-  /** ISO-8601, or null when the provider did not supply a usable publish time. */
   published_at: string | null;
   related_tickers: string[];
   sentiment: SentimentLabel;
@@ -2214,21 +666,8 @@ export interface MarketNewsItem {
   topic: Exclude<NewsTopic, "all">;
 }
 
-export type NewsRegion = "all" | "india" | "global";
-
 export interface GlobalMarketNewsItem extends MarketNewsItem {
   region: "india" | "global";
-}
-
-export interface GlobalMarketNewsResponse {
-  as_of: string;
-  region: NewsRegion;
-  topic: NewsTopic;
-  providers: string[];
-  summary: MarketSentimentResponse["summary"];
-  india_count: number;
-  global_count: number;
-  headlines: GlobalMarketNewsItem[];
 }
 
 export interface MarketSentimentResponse {
@@ -2242,43 +681,141 @@ export interface MarketSentimentResponse {
     bullish_count: number;
     neutral_count: number;
     bearish_count: number;
-    total_count: number;
     bullish_pct: number;
     neutral_pct: number;
     bearish_pct: number;
   };
   headlines: MarketNewsItem[];
-  /** Set when the feed is empty because the source refused, naming that source. */
   note?: string;
 }
 
-// --- Backtesting Lab Simulation types ---
-
-export type BacktestStrategyId =
-  | "sma_crossover"
-  | "rsi_mean_reversion"
-  | "breakout_channel"
-  | "bollinger_reversion";
-
-export interface BacktestSimulationParams {
-  symbol: string;
-  strategy: BacktestStrategyId;
-  lookback_days: number;
-  start_date?: string | null;
-  end_date?: string | null;
-  initial_capital: number;
-  fast_period: number;
-  slow_period: number;
-  rsi_oversold: number;
-  rsi_overbought: number;
-  bollinger_std: number;
-  position_size_pct: number;
-  stop_loss_pct: number;
-  take_profit_pct: number;
-  commission_bps: number;
-  slippage_bps: number;
-  risk_free_rate_pct: number;
+export interface GlobalMarketNewsResponse {
+  as_of: string;
+  region: NewsRegion;
+  topic: NewsTopic;
+  providers: string[];
+  summary: MarketSentimentResponse["summary"];
+  india_count: number;
+  global_count: number;
+  headlines: GlobalMarketNewsItem[];
 }
+
+/* ------------------------------------------------------------- research */
+
+export interface ResearchArtifactRevision {
+  revision_id: string;
+  artifact_id: string;
+  revision_number: number;
+  previous_revision_id: string | null;
+  subject: string;
+  universe: string;
+  content: string;
+  content_hash: string;
+  provenance_hash: string;
+  identity_hash: string;
+  data_as_of: string;
+  created_at: string;
+  evidence: Array<Record<string, unknown>>;
+  evidence_missing: boolean;
+  verification_status: string;
+  completeness: string;
+  hypothesis_id: string | null;
+  goal_id: string | null;
+  session_id: string | null;
+  run_id: string | null;
+  schema_version?: string;
+  [key: string]: unknown;
+}
+export interface ResearchArtifactComparison {
+  artifact_id: string;
+  from: {
+    revision_id: string;
+    revision_number: number;
+    created_at: string;
+    content_hash: string;
+  };
+  to: {
+    revision_id: string;
+    revision_number: number;
+    created_at: string;
+    content_hash: string;
+  };
+  content: {
+    changed: boolean;
+    from_hash: string;
+    to_hash: string;
+    from_line_count: number;
+    to_line_count: number;
+    from_newline_style: string;
+    to_newline_style: string;
+    diff: string[];
+    truncated: boolean;
+  };
+  evidence: {
+    added: Array<Record<string, unknown>>;
+    removed: Array<Record<string, unknown>>;
+    unchanged_count: number;
+    order_changed: boolean;
+    changed: boolean;
+  };
+  metadata: Record<string, { from: unknown; to: unknown }>;
+}
+export type ResearchArtifactExport = S["ArtifactExportResponse"];
+export type SaveResearchArtifactRequest = S["ResearchArtifactCreate"];
+
+export interface ResearchArtifactSaveResult {
+  revision: ResearchArtifactRevision;
+  created: boolean;
+}
+
+/* ------------------------------------------------------------------ desk */
+
+export interface ChatOrderProposal {
+  proposal_id: string;
+  confirmation_token: string;
+  expires_at: string;
+  instrument: string;
+  side: "BUY" | "SELL";
+  quantity: number;
+  order_type: "MARKET" | "LIMIT" | "SL" | "SL-M";
+  product: "MIS" | "CNC" | "NRML";
+  price: number | null;
+  trigger_price: number | null;
+  status: string;
+  note: string;
+}
+
+/* ----------------------------------------------------------------- safety */
+
+export type SafetyStatus = {
+  kill_switch_active: boolean | null;
+  kill_switch_reason: string | null;
+  live_orders_armed: boolean | null;
+  orders_allowed: boolean | null;
+  orders_allowed_reason: string | null;
+  action?: string;
+  cancel_failures?: unknown;
+};
+
+/* ----------------------------------------------------------- runtime health */
+
+export interface LiveBrokerHealth {
+  name: string;
+  available: boolean;
+  error: string | null;
+  health?: Record<string, unknown>;
+  budget?: Record<string, unknown>;
+  capabilities?: unknown;
+}
+
+export interface LiveStatus {
+  status: string;
+  ready: boolean;
+  brokers: LiveBrokerHealth[];
+  feed?: Record<string, unknown>;
+}
+
+/* --------------------------------------------------------------- backtest */
 
 export interface BacktestCurvePoint {
   date: string;
@@ -2299,52 +836,512 @@ export interface BacktestMonthlyReturn {
   benchmark_return_pct: number;
 }
 
-export interface BacktestTradeRecord {
-  trade_no: number;
-  entry_date: string;
-  exit_date: string;
-  entry_price: number;
-  exit_price: number;
-  shares: number;
-  pnl_usd: number;
-  return_pct: number;
-  holding_days: number;
-  exit_reason: "signal" | "stop_loss" | "take_profit" | "end_of_window";
+/* ---------------------------------------------------------------- helpers */
+
+function numOrNull(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
 }
 
-export interface BacktestSimulationResponse {
-  params: BacktestSimulationParams;
-  source: string;
-  start_date: string;
-  end_date: string;
-  trading_days: number;
-  metrics: {
-    roi_pct: number;
-    cagr_pct: number;
-    benchmark_roi_pct: number;
-    alpha_pct: number;
-    sharpe_ratio: number;
-    sortino_ratio: number;
-    calmar_ratio: number;
-    annualized_vol_pct: number;
-    max_drawdown_pct: number;
-    max_drawdown_duration_days: number;
-    current_drawdown_pct: number;
-    final_equity: number;
-    benchmark_final_equity: number;
-    net_profit_usd: number;
-    total_trades: number;
-    winning_trades: number;
-    losing_trades: number;
-    win_rate_pct: number;
-    profit_factor: number | null;
-    avg_win_pct: number;
-    avg_loss_pct: number;
-    exposure_pct: number;
-    total_fees_usd: number;
+function str(raw: unknown, fallback = ""): string {
+  return typeof raw === "string" ? raw : fallback;
+}
+
+function llmSettingsView(out: S["LlmSettingsOut"]): LLMSettings {
+  const keys = out.keys ?? {};
+  const firstKey = Object.values(keys)[0];
+  return {
+    provider: out.provider,
+    model_name: out.model ?? "",
+    base_url: "",
+    api_key_env: null,
+    api_key_configured: firstKey?.configured ?? false,
+    api_key_hint: firstKey?.hint ?? null,
+    api_key_required: false,
+    temperature: 0,
+    timeout_seconds: 0,
+    max_retries: 0,
+    reasoning_effort: "",
+    sse_timeout_seconds: 0,
+    env_path: "",
+    providers: (out.providers ?? []).map((name) => ({
+      name,
+      label: name,
+      base_url_env: "BASE_URL",
+      default_model: "",
+      default_base_url: "",
+      api_key_required: false,
+    })),
   };
-  equity_curve: BacktestCurvePoint[];
-  monthly_returns: BacktestMonthlyReturn[];
-  trades: BacktestTradeRecord[];
 }
 
+function toRunData(wire: S["ResearchRunResponse"]): RunData {
+  const result = (wire.result ?? null) as Record<string, unknown> | null;
+  const metrics = (result?.metrics as BacktestMetrics | undefined) ?? undefined;
+  const rawCurve = Array.isArray(result?.equity_curve) ? (result?.equity_curve as Array<Record<string, unknown>>) : [];
+  const equity_curve: EquityPoint[] = rawCurve.map((point) => ({
+    time: (() => { const v = point.time ?? point.timestamp ?? point.date; return typeof v === "string" ? v : String(v ?? ""); })(),
+    equity: (point.equity ?? point.value) as string | number,
+    drawdown: (point.drawdown ?? "") as string | number,
+  }));
+  const trades = Array.isArray(result?.trades) ? (result?.trades as Array<Record<string, unknown>>) : [];
+  return {
+    status: wire.status,
+    run_id: wire.run_id,
+    mode: wire.mode,
+    fill_model: wire.fill_model,
+    spec_hash: wire.spec_hash,
+    created_at: wire.created_at,
+    finished_at: wire.finished_at,
+    error: wire.error as RunData["error"],
+    report_worthy: wire.report_worthy,
+    result,
+    metrics,
+    equity_curve,
+    trade_markers: trades.map((t) => ({
+      time: str(t.time),
+      code: str(t.code),
+      side: (str(t.side, "BUY") === "SELL" ? "SELL" : "BUY") as TradeMarker["side"],
+      price: Number(t.price ?? 0),
+      qty: t.qty === undefined ? undefined : Number(t.qty),
+      reason: str(t.reason),
+    })),
+    artifacts_positions_csv: Array.isArray(result?.positions)
+      ? (result?.positions as Array<Record<string, string>>)
+      : undefined,
+    llm_usage:
+      result && "llm_usage" in result
+        ? (result.llm_usage as LlmUsage | null)
+        : ((wire as unknown as Record<string, unknown>).llm_usage as LlmUsage | null | undefined),
+    validation: result?.validation as ValidationData | undefined,
+    risk_xray: result?.risk_xray as RiskXRayPayload | undefined,
+    rebalance_notes: result?.rebalance_notes as RebalanceNotesPayload | undefined,
+    run_card: result?.run_card as RunCard | undefined,
+    price_series: result?.price_series as Record<string, PriceBar[]> | undefined,
+    indicator_series: result?.indicator_series as Record<string, Record<string, IndicatorPoint[]>> | undefined,
+    artifacts_equity_csv: result?.artifacts_equity_csv as Array<Record<string, string>> | undefined,
+    artifacts_trades_csv: result?.artifacts_trades_csv as Array<Record<string, string>> | undefined,
+    artifacts_metrics_csv: result?.artifacts_metrics_csv as Array<Record<string, string>> | undefined,
+    artifacts_target_positions_csv: result?.artifacts_target_positions_csv as Array<Record<string, string>> | undefined,
+    trade_log: result?.trade_log as Array<Record<string, string>> | undefined,
+    run_logs: result?.run_logs as RunData["run_logs"],
+  };
+}
+
+/* ------------------------------------------------------------------- api */
+
+export const api = {
+  getMarketOverview: (
+    range: MarketOverviewRange = "3M",
+    market: MarketScope = "IN",
+    signal?: AbortSignal,
+  ) =>
+    getJson<MarketOverviewResponse>(
+      `/api/market/overview${qs({ range, market })}`,
+      { signal },
+    ),
+
+  getYahooQuote: async (symbol: string, market: MarketScope = "GLOBAL", signal?: AbortSignal) => {
+    const [exchange, sym] = symbol.includes(":") ? symbol.split(":", 2) : [market === "IN" ? "NSE" : "NASDAQ", symbol];
+    const wire = await getJson<S["QuoteResponse"]>(
+      `/quotes/${encodeURIComponent(exchange)}:${encodeURIComponent(sym)}`,
+      { signal },
+    ).catch(() => null);
+    const view: YahooQuoteSummary = {
+      symbol,
+      name: sym,
+      market,
+      unit: "INR",
+      last: wire?.last_price ?? 0,
+      change_1d_pct: null,
+      change_period_pct: 0,
+      ann_vol_pct: 0,
+      as_of: wire?.timestamp ?? "",
+      source: "core",
+      sparkline: [],
+    };
+    return view;
+  },
+
+  getGlobalMarketNews: async (
+    params: { region?: NewsRegion; topic?: NewsTopic; refresh?: boolean } = {},
+    signal?: AbortSignal,
+  ): Promise<GlobalMarketNewsResponse> => {
+    void params;
+    const wire = await getJson<Record<string, unknown>>(`/v1/news`, { signal });
+    const rows = (Array.isArray(wire.articles) ? wire.articles : Array.isArray(wire.news) ? wire.news : Array.isArray(wire.items) ? wire.items : []) as Array<Record<string, unknown>>;
+    const headlines: GlobalMarketNewsItem[] = rows.map((row, i) => ({
+      id: str(row.id ?? row.article_link ?? row.heading, `news-${i}`),
+      title: str(row.title ?? row.heading),
+      publisher: str(row.publisher ?? row.source),
+      url: str(row.url ?? row.article_link),
+      published_at: (row.published_at as string | null) ?? (row.published as string | null) ?? null,
+      related_tickers: Array.isArray(row.related_tickers) ? (row.related_tickers as string[]) : [],
+      sentiment: (["bullish", "bearish"].includes(str(row.sentiment)) ? str(row.sentiment) : "neutral") as SentimentLabel,
+      sentiment_score: Number(row.sentiment_score ?? 0),
+      topic: ((["equities", "macro", "crypto", "commodities"].includes(str(row.topic)) ? str(row.topic) : "macro") as Exclude<NewsTopic, "all">),
+      region: "global",
+    }));
+    return {
+      as_of: str(wire.as_of),
+      region: params.region ?? "all",
+      topic: params.topic ?? "all",
+      providers: Array.isArray(wire.providers) ? (wire.providers as string[]) : [],
+      summary: {
+        score: 0,
+        label: "Neutral",
+        bullish_count: 0,
+        neutral_count: 0,
+        bearish_count: 0,
+        bullish_pct: 0,
+        neutral_pct: 0,
+        bearish_pct: 0,
+      },
+      india_count: 0,
+      global_count: headlines.length,
+      headlines,
+    };
+  },
+
+  /** 202 + run id (W4A T5): submit a research run; read it back with getRun. */
+  submitRun: (body: S["ResearchPlanRequest"], signal?: AbortSignal) =>
+    postJson<S["ResearchRunSubmitResponse"]>("/api/runs", body, { signal }),
+
+  getRunStatus: (runId: string, signal?: AbortSignal) =>
+    getJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/status`, { signal }),
+
+  /* research artifacts (W4A T8) */
+  searchResearchArtifacts: async (params: { query?: string; subject?: string; universe?: string; hypothesis_id?: string; goal_id?: string; session_id?: string; run_id?: string; limit?: number } = {}) => {
+    const wire = await getJson<S["ResearchArtifactListResponse"]>(`/api/research-artifacts${qs({ ...params })}`);
+    return { count: wire.count, artifacts: wire.artifacts as unknown as ResearchArtifactRevision[] };
+  },
+  compareResearchArtifactRevisions: async (artifactId: string, fromRevisionId: string, toRevisionId: string) => {
+    const wire = await getJson<{ comparison: S["ArtifactComparisonResponse"] }>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/compare${qs({ from_revision_id: fromRevisionId, to_revision_id: toRevisionId })}`);
+    return { comparison: wire.comparison as unknown as ResearchArtifactComparison };
+  },
+  getResearchArtifact: async (artifactId: string) => {
+    const wire = await getJson<S["ResearchArtifactOneResponse"]>(`/api/research-artifacts/${encodeURIComponent(artifactId)}`);
+    return {
+      artifact: wire.artifact as unknown as ResearchArtifactRevision,
+      revisions: wire.revisions as unknown as ResearchArtifactRevision[],
+    };
+  },
+  exportResearchArtifact: (artifactId: string, format: "json" | "markdown" = "json") =>
+    getJson<S["ArtifactExportResponse"]>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export${qs({ format })}`),
+  exportResearchArtifactComparison: (artifactId: string, fromRevisionId: string, toRevisionId: string, format: "json" | "markdown" = "json") =>
+    getJson<S["ArtifactExportResponse"]>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export${qs({ format, from_revision_id: fromRevisionId, to_revision_id: toRevisionId })}`),
+  saveResearchArtifact: async (body: SaveResearchArtifactRequest): Promise<ResearchArtifactSaveResult> => {
+    const wire = await postJson<S["ResearchArtifactCreateResponse"]>("/api/research-artifacts", body);
+    return { revision: wire.revision as unknown as ResearchArtifactRevision, created: wire.created };
+  },
+
+  /* correlation (core lake route) */
+  getCorrelationAnalysis: (codes: string, days: number, method: "pearson" | "spearman", includeRegime: boolean, signal?: AbortSignal) =>
+    postJson<CorrelationAnalysisResponse>(
+      "/api/lake/correlation",
+      { codes: codes.split(",").map((c) => c.trim()).filter(Boolean), days, method, include_regime: includeRegime },
+      { signal },
+    ),
+
+  /* portfolio: server positions/holdings/account only (no totals math) */
+  getPortfolio: async (): Promise<{ status: string; snapshot: PortfolioSnapshot | null }> => {
+    const [positionsWire, holdingsWire, accountWire] = await Promise.all([
+      getJson<S["PositionResponse"][]>("/positions").catch(() => [] as S["PositionResponse"][]),
+      getJson<S["HoldingRow"][]>("/holdings").catch(() => [] as S["HoldingRow"][]),
+      getJson<S["AccountResponse"]>("/account").catch(() => ({} as S["AccountResponse"])),
+    ]);
+    const positions: PortfolioPosition[] = [
+      ...positionsWire.map((p) => {
+        const [exchange, symbol] = p.instrument.includes(":") ? p.instrument.split(":", 2) : ["NSE", p.instrument];
+        const mark = numOrNull(p.mark_price);
+        return {
+          instrument: p.instrument,
+          position_kind: (p.is_short ? "position" : "holding") as PortfolioPosition["position_kind"],
+          broker: "core",
+          symbol,
+          name: symbol,
+          market: exchange,
+          currency: "INR",
+          quantity: Number(p.quantity),
+          cost_price: numOrNull(p.avg_price),
+          market_price: mark,
+          market_value: null,
+          unrealized_pnl: numOrNull(p.unrealized_pnl),
+          pnl_pct: null,
+          market_value_usd: null,
+          market_value_cny: null,
+          priced: mark !== null,
+          updated_at: p.marked_at ?? "",
+        };
+      }),
+      ...holdingsWire.map((h) => {
+        const [exchange, symbol] = h.instrument_id.includes(":") ? h.instrument_id.split(":", 2) : ["NSE", h.instrument_id];
+        return {
+          instrument: h.instrument_id,
+          position_kind: "holding" as const,
+          broker: "core",
+          symbol,
+          name: symbol,
+          market: exchange,
+          currency: "INR",
+          quantity: h.quantity,
+          cost_price: null,
+          market_price: null,
+          market_value: null,
+          unrealized_pnl: null,
+          pnl_pct: null,
+          market_value_usd: null,
+          market_value_cny: null,
+          priced: false,
+          updated_at: "",
+        };
+      }),
+    ];
+    const equity = numOrNull(accountWire.equity);
+    const snapshot: PortfolioSnapshot = {
+      snapshot_id: "core",
+      created_at: "",
+      complete: true,
+      display_currency: "INR",
+      totals: { usd: null, cny: null, inr: equity, display: equity },
+      accounts: [
+        {
+          broker: "core",
+          status: "ok",
+          total_inr: equity,
+          broker_account: {
+            balance: numOrNull(accountWire.balance),
+            equity,
+            margin: numOrNull(accountWire.margin),
+          },
+          currency: "INR",
+        },
+      ],
+      positions,
+      warnings: [],
+    };
+    return { status: "ok", snapshot };
+  },
+  refreshPortfolio: async () => api.getPortfolio(),
+  downloadPortfolioCsv: () => downloadBlob("/portfolio/export.csv"),
+
+  /* runs */
+  listRuns: async (limit?: number): Promise<RunListItem[]> => {
+    const wire = await getJson<S["ResearchRunListItem"][]>(`/api/runs${qs({ limit })}`);
+    return wire;
+  },
+  getRun: async (id: string, _params: RunDetailParams = {}): Promise<RunData> =>
+    toRunData(await getJson<S["ResearchRunResponse"]>(`/api/runs/${encodeURIComponent(id)}`)),
+  getRunPreview: async (id: string): Promise<RunPreview> => {
+    const wire = await getJson<S["ResearchRunPreviewResponse"]>(`/api/runs/${encodeURIComponent(id)}/preview`);
+    return {
+      run_id: wire.run_id,
+      mode: wire.mode,
+      fill_model: wire.fill_model,
+      metrics: (wire.metrics as BacktestMetrics | null) ?? null,
+      equity_curve: (wire.equity_curve ?? []).map((point) => ({
+        time: str((point as Record<string, unknown>).time ?? (point as Record<string, unknown>).timestamp),
+        equity: ((point as Record<string, unknown>).equity ?? (point as Record<string, unknown>).value ?? "") as string | number,
+        drawdown: ((point as Record<string, unknown>).drawdown ?? "") as string | number,
+      })),
+      report_worthy: wire.report_worthy,
+    };
+  },
+
+  /* sessions + messages (core agent routes) */
+  listSessions: async (): Promise<SessionItem[]> => {
+    const wire = await getJson<S["SessionOut"][]>("/api/agent/sessions", { timeoutMs: METADATA_TIMEOUT_MS });
+    return wire.map((s) => ({
+      session_id: s.id,
+      title: s.title,
+      created_at: s.created_at,
+      updated_at: s.updated_at,
+    }));
+  },
+  createSession: async (title?: string): Promise<SessionItem> => {
+    const wire = await postJson<S["SessionCreatedOut"]>("/api/agent/sessions", { title: title || "" });
+    return { session_id: wire.session_id, title: title || "" };
+  },
+  deleteSession: (sid: string) => deleteJson<{ status: string }>(`/api/agent/sessions/${encodeURIComponent(sid)}`),
+  renameSession: (sid: string, title: string) =>
+    patchJson<{ status: string }>(`/api/agent/sessions/${encodeURIComponent(sid)}`, { title }),
+  sendMessage: async (sid: string, content: string): Promise<{ message_id: string; attempt_id: string }> => {
+    const client = getStreamClient();
+    await postSse(`/api/agent/sessions/${encodeURIComponent(sid)}/messages`, { text: content }, (event) => {
+      const idNum = Number(event.id);
+      client.publishLocal({
+        v: 1,
+        stream: `agent:${sid}`,
+        seq: Number.isFinite(idNum) ? idNum : 0,
+        type: `agent.${event.event}`,
+        payload: {
+          type: `agent.${event.event}`,
+          session_id: sid,
+          id: Number.isFinite(idNum) ? idNum : event.id,
+          data: event.data,
+        },
+      });
+    });
+    return { message_id: "", attempt_id: "" };
+  },
+  cancelSession: (sid: string) => postJson<{ status: string }>(`/api/agent/sessions/${encodeURIComponent(sid)}/cancel`, undefined),
+  getSessionMessages: async (sid: string): Promise<MessageItem[]> => {
+    const wire = await getJson<S["MessageOut"][]>(`/api/agent/sessions/${encodeURIComponent(sid)}/messages`);
+    return wire.map((m) => ({
+      message_id: String(m.id),
+      session_id: sid,
+      role: m.role,
+      content: m.content,
+      created_at: m.created_at,
+    }));
+  },
+  /** Bare SSE replay URL for the reducer adapter (no ticket, no key). */
+  sseUrl: (sid: string, options?: { replay?: "active" }) => {
+    void options;
+    return `/api/agent/sessions/${encodeURIComponent(sid)}/events`;
+  },
+
+  /* LLM settings (core agent routes) */
+  getLLMSettings: async () => llmSettingsView(await getJson<S["LlmSettingsOut"]>("/api/agent/settings/llm")),
+  updateLLMSettings: async (settings: UpdateLLMSettingsRequest) =>
+    llmSettingsView(
+      await putJson<S["LlmSettingsOut"]>("/api/agent/settings/llm", {
+        provider: settings.provider,
+        model: settings.model_name || null,
+        api_key: settings.clear_api_key ? "" : settings.api_key || null,
+      }),
+    ),
+  listLLMModels: async (settings?: ListLLMModelsRequest): Promise<LLMModelsResponse> => {
+    const wire = await getJson<S["ProviderModelsOut"]>(`/api/agent/settings/llm/models${qs({ provider: settings?.provider })}`);
+    return {
+      provider: wire.provider,
+      models: (wire.models ?? []).map((m) => m.id),
+      source: "default",
+      model_details: Object.fromEntries(
+        (wire.models ?? []).map((m) => [
+          m.id,
+          {
+            id: m.id,
+            name: m.name,
+            context_length: m.context,
+            is_free: false,
+            supports_reasoning: false,
+            input_modalities: [],
+            output_modalities: [],
+          } satisfies LLMModelDetail,
+        ]),
+      ),
+    };
+  },
+  testLLMModel: async (_settings?: TestLLMModelRequest): Promise<LLMModelTestResponse> => {
+    const wire = await postJson<S["LlmTestOut"]>("/api/agent/settings/llm/test", {});
+    return {
+      status: wire.ok ? "ok" : "error",
+      provider: "",
+      model: "",
+      latency_ms: 0,
+      error: wire.error ?? undefined,
+    };
+  },
+
+  /* options (core routes) */
+  analyzeOptionsPayoff: (body: OptionsPayoffRequest, signal?: AbortSignal) =>
+    postJson<OptionsPayoffResponse>("/options/payoff", body, { signal }),
+  compareOptionsStrategies: (body: OptionsStrategyCompareRequest, signal?: AbortSignal) =>
+    postJson<OptionsStrategyCompareResponse>("/options/strategy-compare", body, { signal }),
+  computeVolatilitySurface: (body: VolatilitySurfaceRequest, signal?: AbortSignal) =>
+    postJson<VolatilitySurfaceResponse>("/options/volatility-surface", body, { signal }),
+  diagnoseVolatilitySurface: (body: SurfaceDiagnosticsRequest, signal?: AbortSignal) =>
+    postJson<SurfaceDiagnosticsResponse>("/options/volatility-surface/diagnostics", body, { signal }),
+
+  getOptionsChain: async (ticker: string, expiration?: number, _nearSpotCount?: number, signal?: AbortSignal) => {
+    void _nearSpotCount;
+    const wire = await getJson<S["OptionChainResponse"]>(
+      `/option-chain/${encodeURIComponent(ticker)}${qs({ expiry: expiration })}`,
+      { signal },
+    );
+    // Core chain rows are broker-shaped; copy server fields into the table
+    // view without deriving any value.
+    const rows = (wire.strikes ?? []) as Array<Record<string, unknown>>;
+    const toRow = (raw: Record<string, unknown>, side: "call" | "put") => ({
+      contract_symbol: str(raw.contract_symbol ?? raw.symbol ?? raw.trading_symbol),
+      strike: Number(raw.strike ?? 0),
+      last_price: numOrNull(raw.last_price ?? raw.last),
+      bid: numOrNull(raw.bid),
+      ask: numOrNull(raw.ask),
+      volume: numOrNull(raw.volume),
+      open_interest: numOrNull(raw.open_interest ?? raw.oi),
+      implied_volatility: numOrNull(raw.implied_volatility ?? raw.iv),
+      in_the_money: raw.in_the_money === true,
+      expiration: Number(raw.expiration ?? expiration ?? 0),
+      _side: side,
+    });
+    const calls: Array<ReturnType<typeof toRow>> = [];
+    const puts: Array<ReturnType<typeof toRow>> = [];
+    for (const row of rows) {
+      const callRaw = row.call && typeof row.call === "object" ? (row.call as Record<string, unknown>) : null;
+      const putRaw = row.put && typeof row.put === "object" ? (row.put as Record<string, unknown>) : null;
+      if (callRaw) calls.push(toRow({ strike: row.strike, ...callRaw }, "call"));
+      if (putRaw) puts.push(toRow({ strike: row.strike, ...putRaw }, "put"));
+      if (!callRaw && !putRaw) {
+        const side = str(row.option_type ?? row.type).toLowerCase();
+        const mapped = toRow(row, side === "put" ? "put" : "call");
+        if (side === "put") puts.push(mapped);
+        else calls.push(mapped);
+      }
+    }
+    const strip = ({ _side, ...rest }: ReturnType<typeof toRow>) => rest;
+    return {
+      ok: true,
+      error: undefined as string | undefined,
+      market: "IN",
+      source: wire.live ? "live" : "core",
+      data: {
+        ticker,
+        underlying_price: null,
+        atm_strike: null,
+        expiration: expiration ?? 0,
+        expirations: (wire.expiries ?? []).map((e) => Number((e as Record<string, unknown>)?.expiration ?? e ?? 0)),
+        calls_count: calls.length,
+        puts_count: puts.length,
+        calls: calls.map(strip),
+        puts: puts.map(strip),
+      },
+    };
+  },
+
+  /* runtime health (core) */
+  getLiveStatus: async (signal?: AbortSignal): Promise<LiveStatus> => {
+    const wire = await getJson<Record<string, unknown>>("/v1/health", { signal });
+    return {
+      status: str(wire.status, "unknown"),
+      ready: wire.ready === true,
+      brokers: Array.isArray(wire.brokers) ? (wire.brokers as LiveBrokerHealth[]) : [],
+      feed: (wire.feed as Record<string, unknown> | undefined) ?? {},
+    };
+  },
+
+  /* safety (W1E T10) */
+  getSafety: (signal?: AbortSignal) => getJson<SafetyStatus>("/safety", { signal }),
+  safetyKillSwitch: (action: "trip" | "reset", reason = "", signal?: AbortSignal) =>
+    postJson<SafetyStatus>("/safety/kill-switch", { action, reason }, { signal }),
+  safetyLiveOrders: (action: "arm" | "disarm", signal?: AbortSignal) =>
+    postJson<SafetyStatus>("/safety/live-orders", { action }, { signal }),
+
+  /* desk confirm (chat proposal -> core desk proposal confirm) */
+  confirmOrderProposal: async (proposal: ChatOrderProposal | string) => {
+    const proposalId = typeof proposal === "string" ? proposal : proposal.proposal_id;
+    const wire = await postJson<S["DeskConfirmResponse"]>(`/desk/proposals/${encodeURIComponent(proposalId)}/confirm`, undefined);
+    return { order_id: wire.order_id, status: wire.status, proposal_id: proposalId, source: "desk" };
+  },
+
+  /* chart history (core route; used by sidecar + candle widget) */
+  getChartHistory: (exchangeSymbol: string, params: { interval?: string; from?: number; to?: number } = {}, signal?: AbortSignal) =>
+    getJson<S["HistoryResponse"]>(`/api/charts/history/${encodeURIComponent(exchangeSymbol)}${qs({ interval: params.interval, from: params.from, to: params.to })}`, { signal }),
+
+  getQuote: (exchangeSymbol: string, signal?: AbortSignal) =>
+    getJson<S["QuoteResponse"]>(`/quotes/${encodeURIComponent(exchangeSymbol)}`, { signal }),
+};
+
+export type Api = typeof api;

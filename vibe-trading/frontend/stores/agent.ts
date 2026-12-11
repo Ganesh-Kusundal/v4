@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { AgentMessage, SwarmRunStatus, ToolCallEntry } from "@/types/agent";
+import { reduceAgent, type AgentStreamState } from "@/lib/reducers";
+import type { Envelope } from "@/lib/stream";
 
 const SESSION_CACHE_MAX = 5;
 
@@ -107,6 +109,9 @@ interface AgentState {
 
   setSseStatus: (s: AgentState["sseStatus"], retryAttempt?: number) => void;
 
+  /** Apply one W3D stream envelope through the agent reducer (T3). */
+  applyStreamEnvelope: (envelope: Envelope) => void;
+
   switchSession: (sid: string, msgs?: StoredAgentMessage[]) => void;
   sessionLoading: boolean;
   setSessionLoading: (v: boolean) => void;
@@ -117,7 +122,9 @@ interface AgentState {
 let _id = 0;
 const nextId = () => String(++_id);
 
-export const useAgentStore = create<AgentState>((set) => ({
+let _agentStreamState: AgentStreamState = { lastEventIdBySession: {} };
+
+export const useAgentStore = create<AgentState>((set, get) => ({
   messages: [],
   sessionId: null,
   status: "idle",
@@ -304,6 +311,40 @@ export const useAgentStore = create<AgentState>((set) => ({
 
   setSseStatus: (sseStatus, retryAttempt) =>
     set({ sseStatus, sseRetryAttempt: retryAttempt ?? 0 }),
+
+  applyStreamEnvelope: (envelope) => {
+    const reduced = reduceAgent(_agentStreamState, envelope);
+    _agentStreamState = reduced.state;
+    const event = reduced.event;
+    if (!event) return;
+    const d = event.data;
+    if (event.type === "text_delta") {
+      const delta = typeof d.delta === "string" ? d.delta : "";
+      set((s) => ({
+        streamingText: s.streamingText + delta,
+        status: "streaming",
+        streamingSessionId: s.sessionId ?? s.streamingSessionId,
+      }));
+    } else if (event.type === "tool_call") {
+      const tool = typeof d.tool === "string" ? d.tool : "";
+      get().addToolCall({
+        id: typeof d.call_id === "string" && d.call_id ? d.call_id : `${tool}#${_id}`,
+        tool,
+        arguments: (d.arguments as Record<string, string>) ?? {},
+        status: "running",
+        timestamp: Date.now(),
+      });
+    } else if (event.type === "tool_result") {
+      const tool = typeof d.tool === "string" ? d.tool : "";
+      const callId = typeof d.call_id === "string" && d.call_id ? d.call_id : undefined;
+      get().updateRunningToolCall(callId, tool, {
+        status: d.status === "ok" ? "ok" : "error",
+        preview: typeof d.preview === "string" ? d.preview : undefined,
+      });
+    } else if (event.type === "done") {
+      set({ status: "idle", streamingSessionId: null });
+    }
+  },
 
   switchSession: (sid, msgs) => {
     _id = 0;

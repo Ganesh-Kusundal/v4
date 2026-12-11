@@ -1,0 +1,139 @@
+{
+  "description": "W4E T6 lint gate. Run: node frontend/lint-ui.mjs (from vibe-trading/).",
+  "allowedTransportFiles": [
+    "frontend/lib/client.ts",
+    "frontend/lib/stream.ts"
+  ],
+  "exceptions": [
+    {
+      "file": "frontend/lib/formatters.ts",
+      "reason": "the display-formatting module: percent/INR/metric formatting is allowed arithmetic"
+    },
+    {
+      "file": "frontend/lib/pct.ts",
+      "reason": "percent<->fraction unit encoding of user-typed params (no market value computed)"
+    },
+    {
+      "file": "frontend/lib/client.ts",
+      "reason": "the one generated-client module: transport, timeout and seq bookkeeping"
+    },
+    {
+      "file": "frontend/lib/stream.ts",
+      "reason": "the one stream connection: seq cursors and reconnect backoff are counts/time, not trading values"
+    },
+    {
+      "file": "frontend/lib/reducers.ts",
+      "reason": "seq-gap detection (seq+1) only; payload numbers are stored verbatim"
+    },
+    {
+      "file": "frontend/lib/options.ts",
+      "reason": "preset strike levels are user-input construction from the entered spot; payoff math is server-side"
+    },
+    {
+      "file": "frontend/lib/openui/widgets/optionsPayoffCache.ts",
+      "reason": "scenario spot/IV shifts are user-entered scenario inputs encoded for the server payoff request"
+    },
+    {
+      "file": "frontend/lib/tearsheet.ts",
+      "reason": "KEPT per W4E T4 condition: schema carries no monthly/annual returns or drawdown episodes yet (INT item); deletion would fabricate. Tracked in the W4E report."
+    },
+    {
+      "file": "frontend/components/charts/CandlestickChart.tsx",
+      "reason": "chart geometry (series colors, zoom percentages, bar colors by server open/close comparison); indicator series are server-sent"
+    },
+    {
+      "file": "frontend/components/run/PositionsTab.tsx",
+      "reason": "chart axis/slice geometry from server weights; no weight is computed (cash slice invention removed)"
+    },
+    {
+      "file": "frontend/pages/RunDetail.tsx",
+      "reason": "layout (heatmap height from year count) and progress-bar counts; trade P&L/return are parsed server strings for display"
+    },
+    {
+      "file": "frontend/pages/Reports.tsx",
+      "reason": "list sorting by server metric values (selection/order only)"
+    },
+    {
+      "file": "frontend/components/intraday/LiveDeskView.tsx",
+      "reason": "sorting screener rows by server day-change magnitude (selection/order only); regime/direction/gates are never derived in the browser (fix round)"
+    },
+    {
+      "file": "frontend/lib/openui/widgets/VolSurfaceWidget.tsx",
+      "reason": "time-to-expiry encoding (server expiration minus now) for the server surface route; IV averaging removed"
+    },
+    {
+      "file": "frontend/lib/intradayEdge.ts",
+      "reason": "desk-view mapping: Number() parsing of server fields and list slicing; sizing/gates are server-side (desk routes)"
+    },
+    {
+      "file": "frontend/components/intraday/WatchlistSizerTab.tsx",
+      "reason": "user-typed plan inputs (capital/risk/entry/stop fields) are commands; the 2x-SL comparison was removed"
+    },
+    {
+      "file": "shared/format.ts",
+      "reason": "shared display formatting (INR grouping/sign)"
+    },
+    {
+      "file": "shared/marketView.ts",
+      "reason": "pure selector over server sector rows (comparisons only, no arithmetic); frontend no longer consumes it \u2014 retained for the backend sector-panel test"
+    },
+    {
+      "file": "frontend/components/intraday/ProcessJournalTab.tsx",
+      "reason": "journal form: sign of the user-typed P&L is normalized from the user-chosen result (Loss/Breakeven/Profit input construction, no market value)"
+    },
+    {
+      "file": "frontend/components/options/OptionsChainTable.tsx",
+      "reason": "nearest-strike row selection/truncation around the server ATM strike (ordering only)"
+    },
+    {
+      "file": "frontend/components/options/VolatilitySurfaceGrid.tsx",
+      "reason": "heatmap cell color scale: (iv-min)/(max-min) is a display interpolation over server IVs, not a trading value"
+    },
+    {
+      "file": "frontend/pages/Dashboard.tsx",
+      "reason": "top-holdings list ordering by server market value (selection only)"
+    },
+    {
+      "file": "frontend/pages/Portfolio.tsx",
+      "reason": "quantity rendering: Math.abs for display magnitude with the sign rendered separately"
+    }
+  ],
+  "wireTypeExceptions": [
+    {
+      "file": "frontend/lib/api.ts",
+      "reason": "view types over schema payloads the generator leaves untyped (run result, lake rows); core-backed fields alias generated schemas"
+    },
+    {
+      "file": "frontend/lib/options.ts",
+      "reason": "UI parameter model (percent convention) encoded for the generated options routes"
+    },
+    {
+      "file": "frontend/lib/intradayEdge.ts",
+      "reason": "desk workspace view types mapped from /desk/state server fields"
+    },
+    {
+      "file": "frontend/lib/surfaceDiagnostics.ts",
+      "reason": "diagnostics request/response view over the generated options diagnostics route"
+    },
+    {
+      "file": "frontend/types/agent.ts",
+      "reason": "UI message union for rendering (not a wire type); agent wire kinds are core events reduced in lib/reducers.ts"
+    },
+    {
+      "file": "frontend/lib/client.ts",
+      "reason": "ApiError over the generated T4 error envelope"
+    },
+    {
+      "file": "frontend/lib/stream.ts",
+      "reason": "W3D envelope type (the stream protocol is not part of the OpenAPI schema)"
+    },
+    {
+      "file": "frontend/lib/reducers.ts",
+      "reason": "reduced stream-state types over envelope payloads"
+    },
+    {
+      "file": "frontend/lib/liveIndices.ts",
+      "reason": "stream-quote view (ltp/changePct/prevClose are server-sent stream fields reduced in lib/reducers.ts)"
+    }
+  ]
+}

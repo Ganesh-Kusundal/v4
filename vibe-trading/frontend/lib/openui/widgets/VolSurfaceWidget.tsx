@@ -26,8 +26,8 @@ const volSurfaceProps = z.object({
 
 function sanitizeObservations(raw: unknown): VolatilityObservation[] {
   if (!Array.isArray(raw)) return [];
-  const deduped = new Map<string, { strike: number; time_to_expiry: number; ivSum: number; count: number }>();
-
+  const seen = new Set<string>();
+  const out: VolatilityObservation[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const entry = item as Record<string, unknown>;
@@ -37,29 +37,19 @@ function sanitizeObservations(raw: unknown): VolatilityObservation[] {
     if (!Number.isFinite(strike) || strike <= 0) continue;
     if (!Number.isFinite(tte) || tte <= 0) continue;
     if (!Number.isFinite(iv) || iv < 0) continue;
-
     const key = `${strike.toFixed(4)}:${tte.toFixed(6)}`;
-    const existing = deduped.get(key);
-    if (existing) {
-      existing.ivSum += iv;
-      existing.count += 1;
-    } else {
-      deduped.set(key, { strike, time_to_expiry: tte, ivSum: iv, count: 1 });
-    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ strike, time_to_expiry: tte, implied_volatility: iv });
   }
-
-  return Array.from(deduped.values()).map((entry) => ({
-    strike: entry.strike,
-    time_to_expiry: entry.time_to_expiry,
-    implied_volatility: entry.ivSum / entry.count,
-  }));
+  return out;
 }
 
 function buildChainObservations(chain: OptionsChainData): VolatilityObservation[] {
   const nowSec = Date.now() / 1000;
   const fallbackExp = Number.isFinite(chain.expiration) && chain.expiration > 0 ? chain.expiration : nowSec + 30 * 86400;
-  const grouped = new Map<string, { strike: number; time_to_expiry: number; ivSum: number; count: number }>();
-
+  const seen = new Set<string>();
+  const out: VolatilityObservation[] = [];
   for (const row of [...chain.calls, ...chain.puts]) {
     if (
       row.implied_volatility === null ||
@@ -69,25 +59,15 @@ function buildChainObservations(chain: OptionsChainData): VolatilityObservation[
       continue;
     }
     if (!Number.isFinite(row.strike) || row.strike <= 0) continue;
-
     const expSec =
       Number.isFinite(row.expiration) && row.expiration > 0 ? row.expiration : fallbackExp;
     const tte = Math.max(1 / 365, Number(((expSec - nowSec) / (365 * 86400)).toFixed(6)));
     const key = `${row.strike.toFixed(4)}:${tte.toFixed(6)}`;
-    const existing = grouped.get(key);
-    if (existing) {
-      existing.ivSum += row.implied_volatility;
-      existing.count += 1;
-    } else {
-      grouped.set(key, { strike: row.strike, time_to_expiry: tte, ivSum: row.implied_volatility, count: 1 });
-    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ strike: row.strike, time_to_expiry: tte, implied_volatility: row.implied_volatility });
   }
-
-  return Array.from(grouped.values()).map((entry) => ({
-    strike: entry.strike,
-    time_to_expiry: entry.time_to_expiry,
-    implied_volatility: entry.ivSum / entry.count,
-  }));
+  return out;
 }
 
 function selectCompactStrikes(observations: VolatilityObservation[], spot: number, maxStrikes = 9): number[] {

@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import { defineComponent, type SourceBinding } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { CandlestickChart } from "@/components/charts/CandlestickChart";
-import type { PriceBar } from "@/lib/api";
-import { authHeaders } from "@/lib/apiAuth";
+import { api, type PriceBar } from "@/lib/api";
 import { UNAVAILABLE_SOURCE } from "../../../../shared/format.ts";
 import { WidgetShell } from "./WidgetShell";
 
@@ -53,7 +52,7 @@ function mapBars(rawList: unknown): PriceBar[] {
     if (!item || typeof item !== "object") continue;
     const row = item as Record<string, unknown>;
     const timeRaw = row.time ?? row.date ?? row.timestamp;
-    const time = typeof timeRaw === "string" ? timeRaw.trim() : "";
+    const time = typeof timeRaw === "string" ? timeRaw.trim() : typeof timeRaw === "number" ? String(timeRaw) : "";
     const open = Number(row.open);
     const high = Number(row.high);
     const low = Number(row.low);
@@ -136,37 +135,14 @@ function CandlestickWidgetView({
       unavailableReason: null,
     }));
 
-    const params = new URLSearchParams({ symbol, range, interval });
-    fetch(`/api/market/candles?${params.toString()}`, {
-      headers: authHeaders(),
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        let body: Record<string, unknown> | null = null;
-        try {
-          const parsed: unknown = await res.json();
-          if (parsed && typeof parsed === "object") {
-            body = parsed as Record<string, unknown>;
-          }
-        } catch {
-          // Ignore non-JSON error bodies and fall back to status code.
-        }
-
-        if (!res.ok) {
-          const detail =
-            (typeof body?.detail === "string" && body.detail) ||
-            (typeof body?.message === "string" && body.message) ||
-            (typeof body?.error === "string" && body.error) ||
-            `HTTP ${res.status}`;
-          throw new Error(detail);
-        }
-
-        const source = typeof body?.source === "string" ? body.source : null;
-        const bars = mapBars(body?.bars ?? body?.candles ?? body?.data);
-        const bodyReason =
-          (typeof body?.reason === "string" && body.reason) ||
-          (typeof body?.error === "string" && body.error) ||
-          null;
+    void range;
+    const exchangeSymbol = symbol.includes(":") ? symbol : `NSE:${symbol}`;
+    api
+      .getChartHistory(exchangeSymbol, { interval }, controller.signal)
+      .then(async (wire) => {
+        const source = typeof wire.source === "string" ? wire.source : null;
+        const bars = mapBars(wire.bars);
+        const bodyReason = null;
 
         if (source === UNAVAILABLE_SOURCE || bars.length === 0) {
           setState({

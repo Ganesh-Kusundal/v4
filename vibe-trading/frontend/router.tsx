@@ -100,6 +100,9 @@ const Correlation = lazyWithRetry(() =>
 const OptionsLab = lazyWithRetry(() =>
   import("@/pages/OptionsLab").then((m) => ({ default: m.OptionsLab })),
 );
+const ResearchJourney = lazyWithRetry(() =>
+  import("@/pages/ResearchJourney").then((m) => ({ default: m.ResearchJourney })),
+);
 
 function PageLoader() {
   return (
@@ -133,6 +136,7 @@ export const router = createBrowserRouter([
           { path: "/reports", element: wrap(Reports) },
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
+          { path: "/research-journey", element: wrap(ResearchJourney) },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/portfolio", element: wrap(Portfolio) },
           { path: "/settings", element: wrap(Settings) },

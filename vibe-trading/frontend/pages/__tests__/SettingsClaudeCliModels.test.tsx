@@ -54,11 +54,6 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
-vi.mock("@/lib/apiAuth", () => ({
-  getApiAuthKey: vi.fn(() => ""),
-  setApiAuthKey: vi.fn(),
-}));
-
 
 const providers = [
   { name: "openai-codex", label: "OpenAI Codex", api_key_env: null, base_url_env: null,

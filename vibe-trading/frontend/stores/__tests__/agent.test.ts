@@ -442,3 +442,23 @@ describe("reset", () => {
     expect(s.sessionLoading).toBe(false);
   });
 });
+
+describe("applyStreamEnvelope (reducer entry)", () => {
+  it("applies recorded agent envelopes through the reducer", () => {
+    const store = useAgentStore.getState();
+    store.reset();
+    const env = (seq: number, type: string, data: Record<string, unknown>) => ({
+      v: 1, stream: "live", seq, type,
+      payload: { type, session_id: "s1", id: seq, data },
+    });
+    useAgentStore.getState().applyStreamEnvelope(env(1, "agent.message.delta", { text: "hi" }) as never);
+    expect(useAgentStore.getState().streamingText).toBe("hi");
+    // duplicate id is dropped by the reducer cursor
+    useAgentStore.getState().applyStreamEnvelope(env(1, "agent.message.delta", { text: "hi" }) as never);
+    expect(useAgentStore.getState().streamingText).toBe("hi");
+    useAgentStore.getState().applyStreamEnvelope(env(2, "agent.tool.started", { call_id: "c1", tool: "backtest", args: {} }) as never);
+    expect(useAgentStore.getState().toolCalls).toHaveLength(1);
+    useAgentStore.getState().applyStreamEnvelope(env(3, "agent.turn.done", {}) as never);
+    expect(useAgentStore.getState().status).toBe("idle");
+  });
+});

@@ -6,6 +6,8 @@ import {
   abbreviateNum,
   DISPLAY_ORDER,
   METRIC_LABELS,
+  pctToFraction,
+  fractionToPct,
 } from "../formatters";
 
 describe("getMetricLabel", () => {
@@ -155,5 +157,13 @@ describe("DISPLAY_ORDER", () => {
     for (const key of labelKeys) {
       expect(DISPLAY_ORDER).toContain(key);
     }
+  });
+});
+
+describe("percent unit conversions", () => {
+  it("round-trips percents and fractions", () => {
+    expect(pctToFraction(30)).toBeCloseTo(0.3);
+    expect(pctToFraction(0.1)).toBeCloseTo(0.001);
+    expect(fractionToPct(0.05)).toBeCloseTo(5);
   });
 });

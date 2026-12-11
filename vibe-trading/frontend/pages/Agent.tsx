@@ -870,14 +870,6 @@ export function Agent() {
           });
         }
 
-        // First completed exchange → ask the backend for a Codex-style
-        // summary title, then re-list so the sidebar shows it.
-        if (act().messages.filter((message) => message.type === "user").length === 1) {
-          api.autoTitleSession(sid)
-            .then(() => useSessionsStore.getState().refresh())
-            .catch(() => {});
-        }
-
         // Detect Shadow Account id if render_shadow_report fired successfully this turn
         const shadowCall = completedTools.find(
           (tc) => tc.tool === "render_shadow_report" && (tc.status || "ok") === "ok",

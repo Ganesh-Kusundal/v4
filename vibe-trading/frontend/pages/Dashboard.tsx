@@ -48,7 +48,6 @@ import {
   UNAVAILABLE_TEXT,
   UNKNOWN_TEXT,
 } from "../../shared/format.ts";
-import { rankSectorExtremes } from "../../shared/marketView.ts";
 import { isIndianDisplaySymbol, toDisplaySymbol } from "../../shared/symbols.ts";
 
 const RANGES: MarketOverviewRange[] = ["1M", "3M", "6M", "1Y"];
@@ -94,10 +93,12 @@ function formatSignedPct(value: number | null, decimals = 2): string {
   return `${sign}${value.toFixed(decimals)}%`;
 }
 
-function formatRunReturn(value: number | undefined): string {
+function formatRunReturn(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  const pct = Math.abs(value) <= 3 ? value * 100 : value;
-  return formatSignedPct(pct, 1);
+  // Server `total_return` is a fraction (0.12 = +12%), the same unit the
+  // formatters' PCT_KEYS path renders. Convert by that documented unit —
+  // never guess magnitude.
+  return formatSignedPct(value * 100, 1);
 }
 
 function formatShortDate(iso: string | undefined): string {
@@ -213,21 +214,6 @@ export function Dashboard() {
     });
   }, [market, headlineSymbolsForScope, liveQuotes]);
 
-  // The sector panel's summary line ranks the sector list, never the benchmark
-  // list: `breadth.top_performer`/`breadth.laggard` are benchmark extremes and
-  // printed a gold ETF as the sector "Laggard" under a Nifty-sectoral heading.
-  // It follows the panel's own metric toggle.
-  const sectorExtremes = useMemo(
-    () =>
-      rankSectorExtremes(
-        (market?.sectors ?? []).filter((s) => !isSyntheticMarketRow(s)),
-        sectorMetric,
-      ),
-    [market, sectorMetric],
-  );
-  const sectorReturnPct = (row: SectorPerformanceItem | null) =>
-    row === null ? null : sectorMetric === "period" ? row.return_period_pct : row.return_5d_pct;
-
   const handleToggleSymbol = useCallback((symbol: string) => {
     setActiveSymbols((prev) => {
       if (prev.includes(symbol)) {
@@ -273,29 +259,13 @@ export function Dashboard() {
 
   const topHoldings = useMemo(() => {
     if (!portfolio) return [];
-    const total = portfolio.totals?.inr || 0;
     const raw = (portfolio.positions || [])
       .filter((p) => typeof p.market_value === "number")
       .map((p) => ({
         symbol: p.symbol,
         valueInr: p.market_value ?? 0,
       }));
-
-    return [...raw]
-      .sort((a, b) => b.valueInr - a.valueInr)
-      .slice(0, 4)
-      .map((item) => ({
-        ...item,
-        weightPct: total > 0 ? (item.valueInr / total) * 100 : 0,
-      }));
-  }, [portfolio]);
-
-  const totalUnrealizedPnl = useMemo(() => {
-    if (!portfolio) return null;
-    const items = portfolio.positions || [];
-    const priced = items.filter((p) => typeof p.unrealized_pnl === "number");
-    if (!priced.length) return null;
-    return priced.reduce((sum, p) => sum + (p.unrealized_pnl || 0), 0);
+    return [...raw].sort((a, b) => b.valueInr - a.valueInr).slice(0, 4);
   }, [portfolio]);
 
   /** True when the gateway is down or every broker failed: show unavailable, not ₹0. */
@@ -938,27 +908,6 @@ export function Dashboard() {
                   {market.breadth.advancers} / {market.breadth.total} advancing
                 </span>
               </span>
-              <span>
-                Sector leader{" "}
-                <span className="font-mono tabular-nums font-medium text-success">
-                  {sectorExtremes.leader?.symbol ?? UNKNOWN_TEXT}{" "}
-                  {formatSignedPct(sectorReturnPct(sectorExtremes.leader ?? null), 1)}
-                </span>
-              </span>
-              <span>
-                Sector laggard{" "}
-                <span
-                  className={cn(
-                    "font-mono tabular-nums font-medium",
-                    (sectorReturnPct(sectorExtremes.laggard ?? null) ?? 0) >= 0
-                      ? "text-foreground"
-                      : "text-danger",
-                  )}
-                >
-                  {sectorExtremes.laggard?.symbol ?? UNKNOWN_TEXT}{" "}
-                  {formatSignedPct(sectorReturnPct(sectorExtremes.laggard ?? null), 1)}
-                </span>
-              </span>
             </div>
           )}
         </div>
@@ -1167,27 +1116,10 @@ export function Dashboard() {
                       {portfolio.positions.length} positions · {(portfolio.accounts || []).length} brokers
                     </div>
                   </div>
-                  <div className="text-right font-mono tabular-nums">
-                    {totalUnrealizedPnl !== null ? (
-                      <>
-                        <div className="text-[11px] text-muted-foreground font-sans">
-                          Unrealized P&amp;L
-                        </div>
-                        <div
-                          className={cn(
-                            "mt-0.5 text-sm font-semibold",
-                            totalUnrealizedPnl >= 0 ? "text-success" : "text-danger",
-                          )}
-                        >
-                          {totalUnrealizedPnl >= 0 ? "+" : "-"}
-                          {formatInr(Math.abs(totalUnrealizedPnl), 0)}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="text-xs text-muted-foreground">
-                        {portfolio.positions.length} positions
-                      </div>
-                    )}
+                  <div className="text-right">
+                    <div className="text-xs text-muted-foreground">
+                      {portfolio.positions.length} positions
+                    </div>
                   </div>
                 </div>
 
@@ -1198,17 +1130,8 @@ export function Dashboard() {
                         <div className="flex items-center justify-between text-xs font-mono tabular-nums">
                           <span className="font-semibold text-foreground">{holding.symbol}</span>
                           <span className="text-muted-foreground">
-                            {formatInr(holding.valueInr, 0)}{" "}
-                            <span className="text-foreground font-medium">
-                              ({holding.weightPct.toFixed(1)}%)
-                            </span>
+                            {formatInr(holding.valueInr, 0)}
                           </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full rounded-full bg-primary/75"
-                            style={{ width: `${Math.min(100, Math.max(4, holding.weightPct))}%` }}
-                          />
                         </div>
                       </div>
                     ))}

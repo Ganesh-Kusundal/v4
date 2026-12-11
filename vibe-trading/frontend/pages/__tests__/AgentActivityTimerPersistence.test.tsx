@@ -18,7 +18,6 @@ const apiMock = vi.hoisted(() => ({
   getLLMSettings: vi.fn(),
   getRunPreview: vi.fn(),
   getSessionMessages: vi.fn(),
-  autoTitleSession: vi.fn(),
   sseUrl: vi.fn((sid: string) => `/sessions/${sid}/events`),
 }));
 
@@ -49,7 +48,6 @@ describe("Agent activity elapsed clock survives navigation", () => {
   beforeEach(() => {
     useAgentStore.getState().reset();
     sseMock.connect.mockClear();
-    apiMock.autoTitleSession.mockReset().mockResolvedValue({ status: "updated" });
     apiMock.getGoal.mockResolvedValue(null);
     apiMock.getSessionMessages.mockResolvedValue([]);
     apiMock.getLLMSettings.mockResolvedValue({
@@ -72,7 +70,7 @@ describe("Agent activity elapsed clock survives navigation", () => {
     });
   });
 
-  it("generates a summary title after the first answer and refreshes the sidebar", async () => {
+  it("keeps the first completed answer in the transcript", async () => {
     const router = createMemoryRouter(
       [{ path: "/", element: <Agent /> }],
       { initialEntries: ["/?session=session-one"] },
@@ -94,8 +92,6 @@ describe("Agent activity elapsed clock survives navigation", () => {
         });
       });
       expect(useAgentStore.getState().messages.some((message) => message.content === "Hello back")).toBe(true);
-      expect(apiMock.autoTitleSession).toHaveBeenCalledWith("session-one");
-      await waitFor(() => expect(refresh).toHaveBeenCalled());
     } finally {
       useSessionsStore.setState({ refresh: originalRefresh });
     }

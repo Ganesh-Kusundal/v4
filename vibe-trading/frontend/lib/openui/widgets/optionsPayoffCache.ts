@@ -8,7 +8,6 @@ import {
 } from "@/lib/options";
 
 const DEBOUNCE_MS = 120;
-const MAX_CACHE_ENTRIES = 40;
 
 export interface OptionsPayoffCacheInput {
   underlying: unknown;
@@ -57,30 +56,9 @@ interface PendingEntry {
   controller: AbortController | null;
 }
 
-const payoffCache = new Map<string, OptionsPayoffResponse>();
 const pendingRequests = new Map<string, PendingEntry>();
 
-function getCached(key: string): OptionsPayoffResponse | undefined {
-  const hit = payoffCache.get(key);
-  if (!hit) return undefined;
-  // Refresh LRU order on read.
-  payoffCache.delete(key);
-  payoffCache.set(key, hit);
-  return hit;
-}
-
-function setCached(key: string, value: OptionsPayoffResponse): void {
-  if (payoffCache.has(key)) {
-    payoffCache.delete(key);
-  } else if (payoffCache.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = payoffCache.keys().next().value;
-    if (oldestKey !== undefined) payoffCache.delete(oldestKey);
-  }
-  payoffCache.set(key, value);
-}
-
 export function clearOptionsPayoffCache(): void {
-  payoffCache.clear();
   for (const entry of pendingRequests.values()) {
     if (entry.timer !== null) clearTimeout(entry.timer);
     entry.controller?.abort();
@@ -199,7 +177,6 @@ function startFetch(key: string, entry: PendingEntry): void {
     .analyzeOptionsPayoff(entry.request, controller.signal)
     .then((response) => {
       if (controller.signal.aborted || pendingRequests.get(key) !== entry) return;
-      setCached(key, response);
       pendingRequests.delete(key);
       for (const listener of entry.listeners) {
         listener({ data: response, error: null });
@@ -256,8 +233,6 @@ export function useOptionsPayoff(input: OptionsPayoffCacheInput): OptionsPayoffS
 
   // Keep a stable reference to the request for the current canonical key.
   const stableRequest = useMemo(() => request, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const cached = valid && key ? getCached(key) ?? null : null;
-
   const [asyncResult, setAsyncResult] = useState<{
     key: string;
     data: OptionsPayoffResponse | null;
@@ -266,8 +241,6 @@ export function useOptionsPayoff(input: OptionsPayoffCacheInput): OptionsPayoffS
 
   useEffect(() => {
     if (!valid || !key || !stableRequest) return;
-    if (getCached(key)) return;
-
     let active = true;
     const unsubscribe = subscribePayoff(key, stableRequest, (result) => {
       if (!active) return;
@@ -281,8 +254,8 @@ export function useOptionsPayoff(input: OptionsPayoffCacheInput): OptionsPayoffS
   }, [key, valid, stableRequest]);
 
   const matchedAsync = asyncResult && asyncResult.key === key ? asyncResult : null;
-  const data = cached ?? matchedAsync?.data ?? null;
-  const error = cached ? null : matchedAsync?.error ?? null;
+  const data = matchedAsync?.data ?? null;
+  const error = matchedAsync?.error ?? null;
   const loading = Boolean(valid && key && !data && !error);
 
   return {

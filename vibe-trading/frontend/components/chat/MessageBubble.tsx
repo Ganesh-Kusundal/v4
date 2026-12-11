@@ -6,7 +6,6 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { toast } from "sonner";
 import { normalizeMathDelimiters } from "@/lib/markdown";
-import { downloadGeneratedReport } from "@/lib/api";
 import { parseHybridMessage } from "@/lib/openui/parseHybridMessage";
 import type { AgentMessage } from "@/types/agent";
 import type { StoredAgentMessage } from "@/stores/agent";
@@ -33,16 +32,7 @@ const markdownComponents: ReactMarkdownOptions["components"] = {
   },
   a: ({ node, ...props }) => {
     void node;
-    const report = props.href?.match(/^\/api\/reports\/([0-9a-f]{32})$/);
-    if (report) {
-      return <a {...props} onClick={(event) => {
-        event.preventDefault();
-        const filename = event.currentTarget.textContent || "report.pdf";
-        void downloadGeneratedReport(report[1], filename).catch(() => {
-          toast.error(i18n.t("settings.unknownError"));
-        });
-      }} />;
-    }
+    // Dead Node report route removed (W4E T2): links render as plain links.
     return <a {...props} target="_blank" rel="noopener noreferrer" />;
   },
 };
