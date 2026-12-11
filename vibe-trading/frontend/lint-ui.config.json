@@ -55,7 +55,7 @@
     },
     {
       "file": "frontend/components/intraday/LiveDeskView.tsx",
-      "reason": "sorting screener rows by server day-change magnitude (selection/order only); gates/score/stop/target removed"
+      "reason": "sorting screener rows by server day-change magnitude (selection/order only); regime/direction/gates are never derived in the browser (fix round)"
     },
     {
       "file": "frontend/lib/openui/widgets/VolSurfaceWidget.tsx",

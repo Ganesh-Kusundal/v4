@@ -579,6 +579,8 @@ export interface IndianScreenerItem {
   atrPctOfPrice: number;
   beta: number | null;
   near52WeekExtreme: boolean;
+  /** Server-sent (`above_sma20` on the lake screener row); absent = not reported. */
+  aboveSma20?: boolean;
   bucket: "Top Gainers" | "Top Losers" | "Volume Shockers" | "Gap-Up / Gap-Down" | "52W High / Low";
   source: string;
 }
@@ -692,7 +694,7 @@ export async function fetchIndianScreener(): Promise<IndianScreenerResponse> {
       sector: wireStr(r.sector),
       exchange: "NSE",
       currency: "INR",
-      lastPrice: wireNum(r.lastPrice ?? r.last_price ?? r.close),
+      lastPrice: wireNum(r.lastPrice ?? r.last_price ?? r.last_close ?? r.close),
       formattedPrice: "",
       prevClose: wireNum(r.prevClose ?? r.prev_close),
       dayChangePct: typeof r.dayChangePct === "number" ? r.dayChangePct : typeof r.day_change_pct === "number" ? r.day_change_pct : 0,
@@ -703,7 +705,8 @@ export async function fetchIndianScreener(): Promise<IndianScreenerResponse> {
       paceRatio: null,
       paceMethod: null,
       atr14: wireNum(r.atr14),
-      atrPctOfPrice: wireNum(r.atrPctOfPrice ?? r.atr_pct_of_price),
+      atrPctOfPrice: wireNum(r.atrPctOfPrice ?? r.atr_pct_of_price ?? r.atr_pct),
+      aboveSma20: r.above_sma20 === true ? true : undefined,
       beta: r.beta === null || r.beta === undefined ? null : wireNum(r.beta),
       near52WeekExtreme: r.near52WeekExtreme === true || r.near_52_week_extreme === true,
       bucket: (wireStr(r.bucket) || "Top Gainers") as IndianScreenerItem["bucket"],

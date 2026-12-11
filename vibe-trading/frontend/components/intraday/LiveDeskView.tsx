@@ -60,7 +60,6 @@ type SectorRow = IndianMarketHeatmapResponse["sectors"][number];
 interface QualifiedSetup {
   item: IndianScreenerItem;
   cleanSymbol: string;
-  direction: "LONG" | "SHORT";
   sectorStatus: "Strong" | "Mixed" | "Weak" | null;
   effectiveVolumeRatio: number;
 }
@@ -118,10 +117,11 @@ function matchesHeatmapSector(
 }
 
 /**
- * Evaluates every screener row on 5 deterministic intraday gates and overlays
- * real-time WebSocket tick updates so setups stay live without manual clicks.
+ * Overlays real-time tick updates onto screener rows. Gates, direction and
+ * regime are never derived here: desk gate results and plans come from the
+ * server desk routes, and screener rows carry only server fields.
  */
-function scoreScreenerItem(
+function enrichScreenerItem(
   rawItem: IndianScreenerItem,
   liveQuotes: Record<string, LiveTickQuote>,
   sectors: SectorRow[],
@@ -157,45 +157,11 @@ function scoreScreenerItem(
   const effectiveVolumeRatio = Number(
     (item.paceRatio ?? item.volumeRatio ?? 0).toFixed(2),
   );
-  const direction: "LONG" | "SHORT" = dayChangePct >= 0 ? "LONG" : "SHORT";
-
   return {
     item,
     cleanSymbol,
-    direction,
     sectorStatus,
     effectiveVolumeRatio,
-  };
-}
-
-function classifyRegime(
-  niftyChg: number | null | undefined,
-  breadth: IntradayMarketBreadthSnapshot | null,
-): {
-  label: string;
-  cue: string;
-  toneClass: string;
-} {
-  const chg = niftyChg ?? 0;
-  const ad = breadth?.adRatio ?? null;
-  if ((chg >= 0.3 && (ad ?? 1) >= 1.15) || (ad !== null && ad >= 1.35)) {
-    return {
-      label: "Risk-On · Long Bias",
-      cue: "Broad NSE participation — prioritize breakout longs in Strong sectors.",
-      toneClass: "border-success/40 bg-success/10 text-success",
-    };
-  }
-  if ((chg <= -0.3 && (ad ?? 1) <= 0.85) || (ad !== null && ad <= 0.7)) {
-    return {
-      label: "Risk-Off · Short Bias",
-      cue: "Negative breadth — favor breakdown shorts in Weak sectors or stay selective.",
-      toneClass: "border-danger/40 bg-danger/10 text-danger",
-    };
-  }
-  return {
-    label: "Selective · Two-Way",
-    cue: "Mixed index flow — focus strictly on 4+/5 stocks with relative volume.",
-    toneClass: "border-warning/40 bg-warning/10 text-warning",
   };
 }
 
@@ -230,7 +196,7 @@ export function LiveDeskView({
   const scoredAll = useMemo(() => {
     const raw = screener?.items ?? [];
     return raw
-      .map((item) => scoreScreenerItem(item, liveQuotes, sectors))
+      .map((item) => enrichScreenerItem(item, liveQuotes, sectors))
       .sort((a, b) => {
         const absDiff = Math.abs(b.item.dayChangePct) - Math.abs(a.item.dayChangePct);
         if (Math.abs(absDiff) > 0.05) return absDiff;
@@ -277,7 +243,6 @@ export function LiveDeskView({
   }, [scoredAll, selectedSector, quickFilter, searchQuery]);
 
   const visibleRows = filteredRows.slice(0, rowLimit);
-  const regime = classifyRegime(nifty?.changePct ?? null, marketBreadth);
 
   const evaluatedCount = screener?.evaluatedSymbols ?? scoredAll.length;
   const universeTotal = screener?.universeCount ?? marketBreadth?.universeCount ?? 501;
@@ -291,13 +256,8 @@ export function LiveDeskView({
             <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               Session Regime
             </span>
-            <span
-              className={cn(
-                "rounded border px-2 py-0.5 text-[11px] font-semibold",
-                regime.toneClass,
-              )}
-            >
-              {regime.label}
+            <span className="rounded border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+              —
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
@@ -324,7 +284,7 @@ export function LiveDeskView({
               </span>
             </span>
           </div>
-          <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">{regime.cue}</p>
+          <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">No server session regime on the desk wire — index and breadth values only.</p>
         </div>
 
         <div className="rounded-lg border border-border/70 bg-card p-3.5">
@@ -473,16 +433,11 @@ export function LiveDeskView({
                           >
                             {setup.cleanSymbol}
                           </button>
-                          <span
-                            className={cn(
-                              "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                              setup.direction === "LONG"
-                                ? "bg-success/15 text-success"
-                                : "bg-danger/15 text-danger",
-                            )}
-                          >
-                            {setup.direction}
-                          </span>
+                          {setup.item.aboveSma20 ? (
+                            <span className="rounded bg-success/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-success">
+                              Above SMA20
+                            </span>
+                          ) : null}
 
                         </div>
                         <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
@@ -762,7 +717,7 @@ export function LiveDeskView({
                   </tr>
                 ) : (
                   visibleRows.map((entry) => {
-                    const { item, cleanSymbol, direction, effectiveVolumeRatio } = entry;
+                    const { item, cleanSymbol, effectiveVolumeRatio } = entry;
                     const inWatchlist = watchlistSymbols.has(cleanSymbol);
                     const busy = pinnedBusySymbol === cleanSymbol;
                     return (
@@ -777,16 +732,11 @@ export function LiveDeskView({
                               <span>{cleanSymbol}</span>
                               <ArrowUpRight className="h-3 w-3 opacity-50" aria-hidden="true" />
                             </button>
-                            <span
-                              className={cn(
-                                "rounded px-1 text-[9px] font-mono font-semibold",
-                                direction === "LONG"
-                                  ? "bg-success/10 text-success"
-                                  : "bg-danger/10 text-danger",
-                              )}
-                            >
-                              {direction === "LONG" ? "L" : "S"}
-                            </span>
+                            {item.aboveSma20 ? (
+                              <span className="rounded bg-success/10 px-1 text-[9px] font-mono font-semibold text-success">
+                                SMA20↑
+                              </span>
+                            ) : null}
                           </div>
                           <div className="truncate text-[10px] text-muted-foreground max-w-[160px]">
                             {item.sector}
