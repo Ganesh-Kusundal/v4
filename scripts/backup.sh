@@ -45,6 +45,16 @@ fi
 
 DATA_ROOT="${TRADEX_DATALAKE_ROOT:-$ROOT/data}"
 RUNTIME_DIR="${TRADEX_RUNTIME_DIR:-$ROOT/runtime}"
+# A relative runtime value is anchored to the repository root, exactly as
+# tradex_domain.paths resolves it, so a backup never copies from somewhere the
+# runtime state does not live.  A home relative value expands the same way the
+# Python resolver expands it.
+case "$RUNTIME_DIR" in
+  "~") RUNTIME_DIR="$HOME" ;;
+  "~/"*) RUNTIME_DIR="$HOME/${RUNTIME_DIR#\~/}" ;;
+  /*) ;;
+  *) RUNTIME_DIR="$ROOT/$RUNTIME_DIR" ;;
+esac
 DEST="${DEST:-$ROOT/backups/$(date +%Y%m%d-%H%M%S)}"
 
 echo "backup plan:"

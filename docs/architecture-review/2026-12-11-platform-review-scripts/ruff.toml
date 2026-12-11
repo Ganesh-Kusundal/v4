@@ -1,0 +1,3 @@
+# Review/plan tooling, not shipped code: kept out of the repo lint ratchet count.
+[lint]
+select = []

@@ -22,6 +22,10 @@ _ALLOWED = {
     "cancel_order", "modify_order",  # route handler vs application use case
     "HistoryRequest", "IndicatorSpec", "StrategyRegistry", "as_decimal", "as_price",
     "get_session", "map_order_status", "parse_timestamp", "register_indicator",
+    # Pre-existing at refactor-base (verified at HEAD 6f889923): gateway vs
+    # runtime feed classes. Removed by W3B wave 3a renames (C1: gateway
+    # FeedSupervisor -> RebalanceActor; runtime FeedSupervisor -> FeedReadiness).
+    "FeedSupervisor", "FeedState",
 }
 
 

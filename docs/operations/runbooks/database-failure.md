@@ -62,7 +62,7 @@ curl -sS http://127.0.0.1:8000/metrics | rg 'engine\.errors|bus\.messages\.subsc
 
 ### Runtime directory
 
-1. Default `.tradex_v4` under repo or `TRADEX_RUNTIME_DIR` — ensure writable.
+1. Default is `<repo>/runtime`, or `TRADEX_RUNTIME_DIR` when it is set — ensure writable. A relative value is anchored to the repository root at boot and reported; an absolute value is used exactly as written.
 2. Token/state files for brokers live here — do not commit to git.
 
 ## Audit (post-incident)

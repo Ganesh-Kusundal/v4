@@ -25,7 +25,17 @@
 # After serve boot (example)
 curl -sS -H "X-API-Key: $TRADEX_SERVE_API_KEY" http://127.0.0.1:8000/orders
 python -m tradex_interfaces.cli orders   # or: tradex orders
-ls -la "${TRADEX_RUNTIME_DIR:-.tradex_v4}"  # runtime + optional DB path from config
+RUNTIME_ROOT="$(python -c 'from tradex_domain.paths import default_runtime_dir; print(default_runtime_dir(create=False))')"
+ls -la "$RUNTIME_ROOT"  # runtime + optional DB path from config
+```
+
+The runtime root is `$TRADEX_RUNTIME_DIR` when it is set and `<repo>/runtime`
+otherwise. A relative value is anchored to the repository root at boot and
+reported; an absolute value is used exactly as written. Resolve it rather than
+guessing, because the two are no longer the same thing:
+
+```bash
+python -c "from tradex_domain.paths import default_runtime_dir; print(default_runtime_dir(create=False))"
 ```
 
 ## Halt (immediate)
@@ -68,6 +78,12 @@ ls -la "${TRADEX_RUNTIME_DIR:-.tradex_v4}"  # runtime + optional DB path from co
 ### D. Feed + OMS
 
 OMS recovery does **not** replace feed recovery. After restart, wait for `feed_status.ready` before live orders ([stale-feed.md](./stale-feed.md)).
+
+### E. Order-stream DEGRADED (R01)
+
+1. The order-stream watchdog (`FeedStaleMonitor`, `runtime/feed_monitor.py`) may mark readiness DEGRADED when the order stream looks dead while REST still answers. DEGRADED caused by the watchdog is recoverable: on reconnect, its `reset()` is wired into the reconnect hook (`startup.py`) and re-proves readiness — do **not** work around it by restarting into a fresh session unless recovery stalls.
+2. Known limits (recorded at L0 review, fixes tracked in wave 1): readiness evidence in production is currently REST-health only (`SUBSCRIPTION_ACK`/`HEARTBEAT` have no caller), so a dead order websocket with healthy REST may never go DEGRADED; the probe runs synchronously on the poll thread with no timeout, so a hung REST call can stall polling.
+3. After any DEGRADED episode, confirm the order stream actually recovered (not just REST) before admitting live orders, and note the episode in the incident audit below.
 
 ## Audit (post-incident)
 

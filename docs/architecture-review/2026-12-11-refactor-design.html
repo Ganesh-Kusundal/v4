@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Refactor design — from three services to one deterministic trading core</title>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1b;--mut:#62605a;--line:#d9d6cd;--card:#fff;--acc:#1f5f8b;--warn:#b4530a;--ok:#2f6f3e;--bad:#a12c2c;--code:#f1efe8}
+@media(prefers-color-scheme:dark){:root{--bg:#161614;--fg:#e9e7e1;--mut:#a3a098;--line:#3a3934;--card:#1f1f1c;--acc:#7db7de;--warn:#e89a4c;--ok:#7fc08d;--bad:#e58080;--code:#2a2925}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1060px;margin:0 auto;padding:28px 20px 80px}h1{font-size:28px;line-height:1.2;margin:0 0 6px}
+h2{font-size:21px;margin:44px 0 10px;padding-top:14px;border-top:1px solid var(--line)}h3{font-size:16px;margin:24px 0 8px}
+p{margin:8px 0}.sub,.cap{color:var(--mut)}.cap{font-size:13px}
+code{font:12.5px ui-monospace,Menlo,monospace;background:var(--code);padding:1px 4px;border-radius:3px;word-break:break-word}
+pre{background:var(--code);padding:12px 14px;border-radius:8px;overflow-x:auto;font:12.5px/1.5 ui-monospace,Menlo,monospace}pre code{background:none;padding:0}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13.5px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:600}
+.tag{font-size:11px;padding:1px 6px;border-radius:9px;border:1px solid var(--line);white-space:nowrap}.m{color:var(--ok);border-color:var(--ok)}.i{color:var(--warn);border-color:var(--warn)}
+.keep{color:var(--ok);font-weight:700}.chg{color:var(--warn);font-weight:700}.del{color:var(--bad);font-weight:700}
+.lead{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:8px;padding:16px 18px;margin:16px 0;font-size:16.5px}
+.risk{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--bad);border-radius:8px;padding:10px 16px;margin:12px 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:760px){.two{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}.panel h4{margin:0 0 8px;font-size:14px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;align-items:stretch}.b{flex:1 1 110px;border:1px solid var(--fg);border-radius:7px;padding:7px 8px;text-align:center;font-size:12.5px;background:var(--bg)}
+.b small{display:block;color:var(--mut);font-size:11px}.b.s{background:var(--code)}.b.x{border-style:dashed}.b.bad{border-color:var(--bad);color:var(--bad)}.b.new{border-color:var(--acc);border-width:2px}
+.arrow{text-align:center;color:var(--mut);font-size:13px;margin:2px 0}
+.pipe{display:flex;gap:0;overflow-x:auto;margin:10px 0}.pipe div{flex:1 0 108px;border:1px solid var(--fg);border-right:none;padding:8px 6px;text-align:center;font-size:12.5px;background:var(--card)}
+.pipe div:last-child{border-right:1px solid var(--fg);border-radius:0 7px 7px 0}.pipe div:first-child{border-radius:7px 0 0 7px}.pipe small{display:block;color:var(--mut);font-size:11px}
+ul,ol{margin:6px 0;padding-left:20px}li{margin:3px 0}nav{font-size:13.5px;columns:2;margin:10px 0}nav a{color:var(--acc);text-decoration:none;display:block}
+</style></head><body><main>
+
+<h1>From three services to one deterministic trading core</h1>
+<p class="sub">Design-level refactor and test plan · based on commit <code>6f889923</code> (2026-12-10) and the measurements in <code>2026-12-11-platform-review.html</code> · written 2026-12-11 · scope: one operator, no authentication, deployment out of scope · treated as a real-money system.</p>
+
+<div class="lead">The trading core is already close to the target: one domain model, one strategy engine used by backtest and live, one door to the venue, enforced layers. What breaks the properties a real-money system needs is everything joined on around it — a Node service that re-computes fees, sizing and gates and holds state the browser can overwrite, a second market-data process, and manual scripts that write the lake. The refactor is mostly deletion: fold the gateway into the core, move the remaining trading logic to Python, and make the UI a pure consumer of one event stream.</div>
+
+<nav>
+<a href="#s1">1 · Audit and gap analysis</a><a href="#s2">2 · Domain model</a><a href="#s3">3 · Architecture</a><a href="#s4">4 · Trading pipeline</a><a href="#s5">5 · Frontend plan</a>
+<a href="#s6">6 · Backend plan</a><a href="#s7">7 · API and contracts</a><a href="#s8">8 · Test strategy</a><a href="#s9">9 · Roadmap</a><a href="#s10">10 · Before / after and rules</a><a href="#s11">11 · Stage chain, two-speed research, AI tier</a>
+</nav>
+<p class="cap"><span class="tag m">Measured</span> = counted by a script kept beside this file. <span class="tag i">Inferred</span> = read from the cited lines. Paths are relative to the repo root; <code>vt/</code> abbreviates <code>vibe-trading/</code>.</p>
+
+<h3>Current → proposed at a glance</h3>
+<div class="two">
+<div class="panel"><h4>Current</h4>
+<div class="row"><div class="b">React UI<small>157 files · holds state, 12 raw fetches</small></div></div><div class="arrow">↓ HTTP · SSE · WS</div>
+<div class="row"><div class="b bad">Node BFF<small>125 routes · fees, sizing, gates, agent loop, backtest metrics</small></div></div><div class="arrow">↓ 26 hand-written fetches &nbsp; ↓ WS relay</div>
+<div class="row"><div class="b">Core API<small>69 routes · engine, risk, replay, agent loop #2, feed stack #1</small></div><div class="b bad">Gateway<small>20 routes · feed stack #2, history #3</small></div></div><div class="arrow">↓</div>
+<div class="row"><div class="b s">SQLite<small>13 tables, 1 writer each</small></div><div class="b s bad">Parquet lake<small>10+ writers</small></div><div class="b s bad">BFF JSON + browser storage</div></div>
+<div class="row"><div class="b x">25 manual scripts</div><div class="b x">2 brokers</div><div class="b x">8 model call paths</div></div>
+</div>
+<div class="panel"><h4>Proposed</h4>
+<div class="row"><div class="b">React UI<small>pure consumer · generated client · no state of record</small></div></div><div class="arrow">↓ REST (commands, queries) + one event stream</div>
+<div class="row"><div class="b new">One Python process<small>thin routes → services → ports</small></div></div>
+<div class="row"><div class="b">Market data<small>one feed, one history</small></div><div class="b">Pipeline<small>indicators → strategy → risk → OMS</small></div><div class="b">Desk<small>screen, size, propose</small></div><div class="b">Agent<small>one loop</small></div><div class="b">Jobs<small>sync, day lifecycle</small></div></div>
+<div class="arrow">↓ ports</div>
+<div class="row"><div class="b s">SQLite<small>events, proposals, jobs</small></div><div class="b s">Parquet lake<small>one writer</small></div><div class="b x">Broker adapters<small>dhan · upstox · paper · next</small></div><div class="b x">Model port</div></div>
+</div></div>
+
+<h2 id="s1">1 · Audit: the duplication is across the language boundary, not inside the Python core</h2>
+
+<h3>Duplicate logic</h3>
+<div class="tw"><table><thead><tr><th>Logic</th><th>Copies</th><th>Where</th><th>Decision</th></tr></thead><tbody>
+<tr><td>Intraday fee model</td><td>3</td><td><code>execution/src/tradex_execution/fees.py</code>; <code>vt/backend/services/intradayFees.ts:50</code>; <code>vt/backend/services/intradayAnalytics.ts:376-431</code></td><td><span class="keep">Keep</span> Python, <span class="del">delete</span> both TS</td></tr>
+<tr><td>ATR, VWAP, opening range, beta</td><td>Python + 2 TS</td><td><code>vt/backend/services/intradayIndicators.ts:35-165</code>; <code>vt/backend/services/intradayAnalytics.ts:83-311</code></td><td><span class="del">Delete</span> TS</td></tr>
+<tr><td>MA, EMA, Bollinger, MACD, RSI, KDJ</td><td>Python + UI</td><td><code>vt/frontend/lib/indicators.ts:3-91</code></td><td><span class="del">Delete</span> UI copy</td></tr>
+<tr><td>Backtest metrics (Sharpe, Sortino, Calmar)</td><td>Python + TS</td><td><code>vt/backend/services/backtestData.ts:322-347</code> (risk-free 4%, fee 0.0005, capital 100000 hard-coded)</td><td><span class="del">Delete</span> TS</td></tr>
+<tr><td>Position sizing and the five entry gates</td><td>TS only</td><td><code>vt/backend/services/intradayEdge.ts:344</code>, <code>:474</code></td><td><span class="chg">Move</span> to Python</td></tr>
+<tr><td>Options pricing and Greeks</td><td>TS only</td><td><code>vt/backend/services/optionsMath.ts:27</code></td><td><span class="chg">Move</span> to Python</td></tr>
+<tr><td>Agent loop</td><td>2</td><td><code>interfaces/src/tradex_interfaces/agent/loop.py:141</code>; <code>vt/backend/services/geminiAgent.ts:493</code></td><td><span class="keep">Keep</span> core loop</td></tr>
+<tr><td>Live feed supervision</td><td>2</td><td><code>gateway/src/tradex_gateway/live.py:331</code>; <code>runtime/src/tradex_runtime/market_feed.py:351</code></td><td>Merge into one service</td></tr>
+<tr><td>History route</td><td>3</td><td><code>gateway/.../routes/history.py:16</code>; <code>interfaces/.../routes/market_data.py:115</code>; <code>interfaces/.../routes/chart.py:442</code></td><td>One history service</td></tr>
+<tr><td>Strategy registry</td><td>2</td><td><code>interfaces/.../routes/chart.py:151</code>; <code>interfaces/.../agent/tools.py:207</code></td><td>One registry</td></tr>
+<tr><td>Indicator spec class</td><td>2</td><td><code>analytics/src/tradex_analytics/registry.py:27</code>; <code>analytics/src/tradex_analytics/indicators.py:883</code></td><td>One</td></tr>
+<tr><td>Wire types</td><td>43 names twice</td><td>BFF and UI (<code>scripts/ts_types.py</code>)</td><td>Generate from Python</td></tr>
+</tbody></table></div>
+<p class="cap"><span class="tag m">Measured</span> for counts; inside Python application code only 15 duplicate function groups (358 lines) exist.</p>
+
+<h3>Dead and unused code</h3>
+<ul>
+<li><span class="tag m">Measured</span> Python is tidy: of 895 public top-level definitions, 1 is referenced nowhere and 12 only by tests or a re-export (name-based scan, <code>domain_dead.py</code>; dynamic use not detected). Examples: <code>monte_carlo_returns</code>, <code>make_grid_optimizer</code>, <code>sensitivity_scan</code>, <code>BuyAndHoldStrategy</code>.</li>
+<li><span class="tag m">Measured</span> Built but never started: <code>TokenRefreshScheduler</code> and <code>ReconnectingStreamBackend</code> have 0 non-test call sites (<code>brokers/src/tradex_brokers/common/token_lifecycle.py:280</code>, <code>common/streaming.py:9</code>).</li>
+<li><span class="tag i">Inferred</span> 13 response models in <code>interfaces/.../contracts.py</code> are defined and unused (e.g. <code>BacktestResponse</code>), while the routes they describe return plain dicts.</li>
+<li><span class="tag i">Inferred</span> In the Node service: the synthetic series generator has no caller that enables it (<code>vt/backend/services/marketData.ts:226</code>); the retired query bridge is still present (<code>duckdbService.ts:48</code>) with a parsed-but-spent flag (<code>:13</code>); an event-stream path is allow-listed with no route (<code>vt/backend/app.ts:18-22</code>); the chat prompt refers to a tool that does not exist (<code>vt/frontend/lib/chatPrompt.ts:6-7</code>); a <code>seed: 42</code> label is attached to runs that use no randomness (<code>backtestData.ts:245</code>).</li>
+<li>Request field accepted and ignored: <code>fees</code> on the backtest request (<code>interfaces/.../contracts.py:128</code>).</li>
+</ul>
+
+<h3>Principle violations</h3>
+<div class="tw"><table><thead><tr><th>Principle</th><th>Violation</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>Single responsibility</td><td>One function is the whole socket protocol: 832 statements, complexity 282</td><td><code>interfaces/.../routes/stream.py:49</code> (figures from <code>pyproject.toml</code> lint config)</td></tr>
+<tr><td>Single responsibility</td><td>Route file owns SQL, env parsing, broker construction and a background thread</td><td><code>interfaces/.../routes/lake_query.py:126</code>, <code>:248</code>, <code>:454</code>, <code>:2039</code></td></tr>
+<tr><td>Single responsibility</td><td>2,468-line market-data module and 1,994-line intraday module in the Node service</td><td><code>scripts/measure.py</code> → largest files</td></tr>
+<tr><td>Dependency inversion</td><td>A route builds a concrete broker instead of receiving a port</td><td><code>interfaces/.../routes/lake_query.py:218</code>, <code>:248</code></td></tr>
+<tr><td>Interface segregation</td><td>Strategy protective levels travel as untyped dict keys on <code>Signal.metadata</code></td><td><code>domain/src/tradex_domain/strategy.py:17</code></td></tr>
+<tr><td>Separation of concerns</td><td>A read path mutates state: a socket snapshot request writes paper quotes</td><td><code>interfaces/.../routes/stream.py:1177-1227</code></td></tr>
+<tr><td>Single source of truth</td><td>Intraday state lives in browser storage, a JSON file and a core blob; the browser copy wins on load</td><td><code>vt/frontend/pages/IntradayEdge.tsx:86-92</code></td></tr>
+<tr><td>Single source of truth</td><td>Lake root resolved five ways, four relative to the working directory</td><td><code>scripts/backfill_gap.py:26</code>; <code>market_data/.../universe_sync.py:112</code></td></tr>
+<tr><td>Open/closed</td><td>15 method names re-implemented in each broker adapter; a third broker repeats them</td><td><code>brokers/.../dhan/adapter.py:281-319</code> vs <code>upstox/adapter.py:263-308</code></td></tr>
+</tbody></table></div>
+
+<h3>Where the frontend side implements backend logic</h3>
+<p>Nine TypeScript modules compute trading results: <code>intradayIndicators.ts</code>, <code>intradayAnalytics.ts</code>, <code>intradayFees.ts</code>, <code>intradayEdge.ts</code>, <code>backtestData.ts</code>, <code>optionsMath.ts</code>, <code>marketData.ts</code> (correlation, regime), <code>frontend/lib/indicators.ts</code>, <code>frontend/lib/tearsheet.ts</code>. The Node agent's tool registry also computes moving averages (<code>vt/backend/services/toolRegistry.ts:269</code>). <span class="tag i">Inferred</span></p>
+
+<h3>Where live, paper, replay and backtest diverge</h3>
+<div class="tw"><table><thead><tr><th>Finding</th><th>Evidence</th><th>Effect</th></tr></thead><tbody>
+<tr><td><span class="keep">Shared:</span> one strategy engine class for backtest and live</td><td>constructed at <code>runtime/.../startup.py:864</code> and <code>replay/.../backtest.py:1200</code> only <span class="tag m">Measured</span></td><td>Good base</td></tr>
+<tr><td><span class="keep">Shared:</span> no <code>mode ==</code> branch in execution, strategy or replay packages</td><td>18 mode branches: 17 in startup, app factory, routes, CLI and config; 1 in a broker socket module (<code>brokers/.../upstox/ws_streams.py</code>) <span class="tag m">Measured</span></td><td>Mode is wiring, as it should be; the one adapter branch should move up</td></tr>
+<tr><td><span class="keep">Shared:</span> one bar aggregator; replay drives it with synthetic ticks</td><td><code>runtime/.../bar_aggregator.py:351</code>; <code>replay/.../synthetic_ticks.py:51</code></td><td>Good base</td></tr>
+<tr><td>Two composition sites wire the same engine differently</td><td><code>startup.py</code> (1,938 lines) vs <code>backtest.py:756-783</code></td><td>Risk, feed and event-store requirements differ by path</td></tr>
+<tr><td>Two backtest configurations</td><td>Chart path always applies costs and risk (<code>routes/chart.py:258-275</code>); agent path passes model-supplied keywords straight to the engine (<code>agent/tools.py:130</code>)</td><td>Same strategy, different results</td></tr>
+<tr><td>No event journal outside live by default</td><td><code>execution/.../engine.py:413-414</code></td><td>Paper state cannot be rebuilt or compared after a restart</td></tr>
+<tr><td>Five clock classes</td><td><code>domain/.../clocks.py:20,34,61</code>; <code>domain/.../protocols.py:252</code>; <code>replay/.../backtest.py:353</code> <span class="tag m">Measured</span></td><td>More than one notion of "now"</td></tr>
+<tr><td>Two indicator paths</td><td>Six streaming indicators (<code>analytics/.../incremental.py</code>); the rest go through a version-keyed cache that recomputes when a bar arrives (<code>analytics/.../cache.py:78</code>) <span class="tag i">Inferred</span></td><td>Recompute per candle for most indicators; two numeric paths to keep equal</td></tr>
+<tr><td>Replay is controlled from inside the socket handler and takes a process-wide guard</td><td><code>runtime/.../replay_controller.py:466</code>; <code>routes/orders.py:137-141</code></td><td>Starting a replay blocks all order entry</td></tr>
+</tbody></table></div>
+
+<h3 id="correct">Trading-correctness issues — to fix before anything else</h3>
+<div class="risk"><ol>
+<li><b>Two fee models inside one position plan.</b> Sizing uses one, the charge estimate another; they compute stamp duty differently, and neither is the engine's. <code>vt/backend/services/intradayEdge.ts:378</code>, <code>:388</code>, <code>:396</code>. Fix: one fee function, in Python, used by sizing, backtest and live.</li>
+<li><b>Entry gates can be set by the client.</b> The whole intraday state — cooldown flag, restriction results, plan capital, stop, target — is accepted from the browser and kept across refresh (<code>vt/backend/routes/intradayRoutes.ts:53-60</code>; <code>intradayEdge.ts:1690-1707</code>). The default state is a demo scenario whose restrictions are hard-coded as passed (<code>:1417</code>, <code>:779</code>). Fix: gates are computed server-side at proposal time; the client sends intents only.</li>
+<li><b>No recheck at confirm.</b> A proposal up to five minutes old is submitted as it was (<code>intradayEdge.ts:2025-2030</code>). Fix: re-evaluate price, gates and risk at confirm; reject on drift beyond a set tolerance.</li>
+<li><b>A second confirm route skips the bookkeeping.</b> It submits the same token without marking the candidate active (<code>vt/backend/routes/workspaceRoutes.ts:78-96</code>). Fix: one confirm command.</li>
+<li><b>An open trade can be demoted on reload.</b> Hydration turns an active trade back to a raw candidate when gates fail (<code>intradayEdge.ts:1321</code>). Fix: position state comes from the order event log, never from screener state.</li>
+<li><b>Circuit-prone flag may be inverted.</b> Main-board series are mapped to "circuit prone" (<code>intradayEdge.ts:1708</code>); no test covers it. Fix: define it in Python with a test against known symbols. To verify.</li>
+<li><b>Kill switch does not survive a restart.</b> It is an in-memory flag seeded from configuration (<code>execution/.../kill_switch.py:90</code>). Fix: a trip is an event; state is rebuilt from the log on boot.</li>
+<li><b>Order-outcome uncertainty can lose its record.</b> When the journal append fails on the unknown-outcome path the return value is ignored (<code>execution/.../engine.py:944-960</code>), and outside live there is no journal by default. Fix: journal always on; a failed append stops order entry.</li>
+<li><b>HTTP live-orders gate fails open.</b> It is read once at start and defaults to enabled when missing (<code>interfaces/.../fastapi_app.py:230-234</code>; <code>routes/orders.py:159-161</code>). The engine still denies, so the layers can disagree. Fix: one gate, in the engine; the route asks it.</li>
+<li><b>Backtests can run without costs or risk.</b> The agent path applies them only if the model passes them (<code>agent/tools.py:130</code>, <code>:218-220</code>). Fix: one backtest entry with costs and risk on by default and typed overrides.</li>
+<li><b>Invalid input is replaced, not rejected.</b> A bad symbol becomes a default stock and a bad strategy becomes a default strategy (<code>vt/backend/services/coreClient.ts:809-815</code>); order modify picks the first search hit (<code>routes/orders.py:297-299</code>). Fix: reject with an error.</li>
+<li><b>Defaults are shown as data.</b> Volatility index 14 and regime "Balanced" when no data is available (<code>vt/backend/services/marketData.ts:1203-1205</code>). Fix: a missing value is null with a reason.</li>
+<li><b>Lake files can be written while they are read.</b> Two scripts rewrite partitions in place and no script takes the lake lock (<code>trading/scripts/clean_datalake.py:44</code>; <code>rename_symbol.py:70</code>). A backtest reading during a write can see a partial day. Fix: one writer that holds the lock.</li>
+<li><b>Fallback broker is labelled as the primary.</b> Gap sync falls back to the second broker but keeps the first broker's chunk limits (<code>market_data/.../sync_service.py:389-392</code> vs <code>routes/lake_query.py:246-252</code>). Fix: limits come from the adapter in use.</li>
+<li><b>Silent non-subscription.</b> A quote subscription returns nothing when no socket backend is bound (<code>brokers/.../dhan/adapter.py:281-285</code>). Fix: raise; a strategy must never run believing it has a feed.</li>
+</ol></div>
+
+<h2 id="s2">2 · Domain model: keep the existing types, add the four that are missing</h2>
+<p>The domain package already holds one definition each of Candle, Quote, Order, OrderRequest, Fill, Position and Signal, none with UI fields. The gaps are a typed protective bracket, a round-trip Trade in the domain, risk limits as a domain type, and a trading-day object. <span class="tag m">Measured</span> by <code>domain_dead.py</code>.</p>
+<div class="tw"><table><thead><tr><th>Concept</th><th>Current</th><th>Target</th></tr></thead><tbody>
+<tr><td>Candle</td><td><code>domain/.../market.py:158</code> — instrument, timeframe, ohlc, volume, timestamp. UI and BFF redeclare a bar type twice.</td><td>Keep. Add <code>closed: bool</code> and <code>session_date</code>. A tick is a <code>Quote</code>; every timeframe is the same Candle built by one aggregator.</td></tr>
+<tr><td>Indicator</td><td>Six streaming classes plus a batch registry; two spec classes</td><td>One protocol: <code>update(candle) → value</code>, <code>warmup</code>, <code>snapshot()/restore()</code>. Batch = fold of update over history, so one numeric path.</td></tr>
+<tr><td>Signal</td><td><code>domain/.../strategy.py:17</code>; stop and target in <code>metadata</code> dict</td><td>Typed <code>bracket: Bracket | None</code> (stop, target, trail); <code>strategy_id</code> and <code>candle_ts</code> required.</td></tr>
+<tr><td>Order</td><td><code>domain/.../execution.py:69,145</code>; no broker fields</td><td>Keep. Broker order id lives in the adapter's mapping, not on the order.</td></tr>
+<tr><td>Fill</td><td><code>domain/.../execution.py:281</code></td><td>Keep. Add <code>fees: Money</code> computed by the one fee function.</td></tr>
+<tr><td>Trade (round trip)</td><td>In analytics (<code>analytics/.../_round_trips.py:52</code>), keyed by symbol string</td><td>Move to domain; derived from fills by one pairing function used by backtest, live and UI.</td></tr>
+<tr><td>Position</td><td><code>domain/.../execution.py:315</code></td><td>Keep. Always a fold over fills; never set from the UI or a screener.</td></tr>
+<tr><td>Risk parameters</td><td><code>config/.../schema.py:138</code> (15 fields) in the config package</td><td><code>RiskLimits</code> in domain, immutable, loaded once per trading day; a change is an event.</td></tr>
+<tr><td>Session / trading day</td><td>No domain type; <code>TradingSession</code> is the runtime wiring object (<code>runtime/.../session_impl.py:66</code>)</td><td><code>TradingDay</code>: date, calendar, open/close, state machine, limits in force, kill-switch state.</td></tr>
+<tr><td>Quote</td><td>Carries <code>provider</code> and free-form <code>metadata</code> (<code>domain/.../market.py:126</code>)</td><td>Drop <code>metadata</code>; keep <code>source</code> as an enum for audit only.</td></tr>
+</tbody></table></div>
+<pre><code>@dataclass(frozen=True, slots=True)
+class Candle:    instrument: InstrumentId; timeframe: Timeframe; ts: datetime   # bar open, exchange time
+                 ohlc: OHLC; volume: int; closed: bool; session_date: date
+
+class Indicator(Protocol):
+    warmup: int
+    def update(self, c: Candle) -> IndicatorValue | None: ...                   # O(1) per candle
+    def snapshot(self) -> bytes: ...
+    def restore(self, state: bytes) -> None: ...
+
+@dataclass(frozen=True, slots=True)
+class Bracket:   stop: Price; target: Price | None; trail: Price | None
+
+@dataclass(frozen=True, slots=True)
+class Signal:    strategy_id: StrategyId; instrument: InstrumentId; candle_ts: datetime
+                 direction: Direction; strength: Decimal; bracket: Bracket | None; reason: str
+
+@dataclass(frozen=True, slots=True)
+class Trade:     instrument: InstrumentId; strategy_id: StrategyId; side: Side; qty: int
+                 entry: FillRef; exit: FillRef; gross: Money; fees: Money; net: Money; exit_reason: ExitReason
+
+@dataclass(frozen=True, slots=True)
+class TradingDay: date: date; calendar: CalendarId; state: DayState             # PRE_OPEN → OPEN → CLOSING → CLOSED → RECONCILED
+                  limits: RiskLimits; kill_switch: KillState</code></pre>
+<p><b>Rules.</b> Money and prices are <code>Decimal</code>. Time on a domain object is event time from the exchange, never the wall clock. No field names a broker, a chart or a screen. The same classes are the payloads of backtest, replay and live.</p>
+
+<h2 id="s3">3 · Architecture: ports and adapters, with the UI outside the boundary</h2>
+<div class="panel">
+<div class="row"><div class="b">Presentation — React<small>charts, tables, forms, replay transport controls</small></div></div><div class="arrow">commands and queries (REST) · events (one stream)</div>
+<div class="row"><div class="b new">Application — thin routes, contracts, composition root</div></div>
+<div class="row"><div class="b">Strategy layer<small>strategies, scanners, sizing</small></div><div class="b">Execution layer<small>risk, OMS, fills, positions, fees</small></div><div class="b">Data layer<small>feed, history, aggregator, lake</small></div></div>
+<div class="row"><div class="b">Domain layer<small>types, events, indicators, calendar — pure, no I/O</small></div></div>
+<div class="arrow">ports: MarketData · BrokerOrders · Lake · Journal · Clock · Model</div>
+<div class="row"><div class="b x">Infrastructure<small>dhan · upstox · paper · parquet · sqlite · model client</small></div></div>
+</div>
+<div class="tw"><table><thead><tr><th>Layer</th><th>Responsibility</th><th>Built from (existing package)</th></tr></thead><tbody>
+<tr><td>Domain</td><td>Types, events, indicator math, fee schedule, calendar. No imports of anything above.</td><td><code>domain</code>, indicator math from <code>analytics</code>, <code>fees.py</code></td></tr>
+<tr><td>Data</td><td>One feed, one history service, one aggregator, lake reader and the only lake writer.</td><td><code>market_data</code>, gateway <code>live.py</code> and <code>history.py</code>, <code>bar_aggregator.py</code></td></tr>
+<tr><td>Strategy</td><td>Strategy protocol, engine, scanners, sizing.</td><td><code>strategy</code></td></tr>
+<tr><td>Execution</td><td>Risk, OMS, fill sources, position accounting, journal.</td><td><code>execution</code></td></tr>
+<tr><td>Infrastructure</td><td>Adapters behind ports.</td><td><code>brokers</code>, storage modules</td></tr>
+<tr><td>Application</td><td>Composition root, routes, event stream, jobs, agent.</td><td><code>runtime</code>, <code>interfaces</code>, <code>replay</code> drivers</td></tr>
+<tr><td>Presentation</td><td>Render and collect intent.</td><td><code>vibe-trading/frontend</code></td></tr>
+</tbody></table></div>
+<div class="two">
+<div class="panel"><h4>Frontend may</h4><ul><li>Format numbers, dates, currency</li><li>Lay out, sort, filter and page what it was sent</li><li>Hold view state: selection, zoom, theme, open panels</li><li>Send commands: propose, confirm, cancel, set replay time</li></ul></div>
+<div class="panel"><h4>Forbidden in frontend</h4><ul><li>Indicators, fees, sizing, PnL, risk, gates, metrics</li><li>Building or mutating an order, position or trade</li><li>Aggregating ticks into candles</li><li>Deciding whether an order is allowed</li><li>Any state of record in browser storage</li><li>Calling a broker or a model directly</li></ul></div>
+</div>
+<p><b>Shared between backend and frontend:</b> nothing hand-written. The contract schema is exported from Python and the TypeScript types and client are generated from it.</p>
+<p class="cap">No authentication by decision. The one rule that replaces it: the process binds to loopback only, and that is asserted at start.</p>
+
+<h2 id="s4">4 · Trading pipeline: one deterministic loop, three drivers</h2>
+<div class="pipe">
+<div>Data<small>tick or stored bar</small></div><div>Preprocess<small>session filter, aggregate</small></div><div>Indicators<small>update(candle)</small></div><div>Strategy<small>on_bar → Signal</small></div><div>Risk<small>limits, kill switch</small></div><div>Orders<small>OMS, idempotency</small></div><div>Execution<small>fill source</small></div><div>State<small>fold events</small></div>
+</div>
+<p>Every stage consumes one event and emits zero or more events. The loop processes one candle to completion before the next. Nothing in the loop knows which driver feeds it.</p>
+<div class="tw"><table><thead><tr><th>Driver</th><th>Event source</th><th>Clock</th><th>Fill source</th><th>Journal</th></tr></thead><tbody>
+<tr><td>Backtest</td><td>Lake iterator, as fast as possible</td><td>Simulated, advanced by event time</td><td>Simulated (<code>fill_sources.py:121</code>)</td><td>Run-scoped</td></tr>
+<tr><td>Replay</td><td>Same lake iterator or a recorded tape, paced</td><td>Replay clock: play, pause, speed, seek</td><td>Simulated or paper</td><td>Run-scoped</td></tr>
+<tr><td>Paper</td><td>Live feed</td><td>Live</td><td>Paper book (<code>runtime/.../paper_book_fill_source.py:105</code>)</td><td>Durable</td></tr>
+<tr><td>Live</td><td>Live feed</td><td>Live</td><td>Broker (<code>fill_sources.py:312</code>)</td><td>Durable</td></tr>
+</tbody></table></div>
+<h3>What changes from today</h3>
+<ul>
+<li><b>One composition function.</b> <code>build_pipeline(..., plan, guards, on_handler_error)</code> in the <code>application</code> package replaces the separate wiring in <code>startup.py</code> and <code>backtest.py:756-783</code>. <code>plan</code> is the frozen <code>PlanSpec</code> (§11); <code>guards</code> carries the live-only pieces — idempotency guard, durable fill dedup, risk-baseline store, feed-readiness port, durable-event requirement, fail-closed cash — none of which may be <code>None</code> (backtest passes in-memory versions, live the durable ones). <code>on_handler_error</code> is <code>"abort"</code> (backtest/replay) or <code>"count_and_continue"</code> (paper/live), set by the composition root. Backtest, replay, paper and live call it with different arguments and nothing else.</li>
+<li><b>Replay controls time only.</b> Play, pause, speed and seek act on the replay clock and the source cursor. Seek = restore the nearest state snapshot and fold forward. Replay runs in its own pipeline instance with its own run id, so it no longer takes a process-wide guard and cannot block live order entry.</li>
+<li><b>Indicators are incremental.</b> Each strategy declares its indicators; the pipeline owns one instance per (instrument, timeframe, spec) and calls <code>update</code> once per closed candle. The version-keyed recompute cache goes away. Batch computation for charts is a fold of the same <code>update</code>.</li>
+<li><b>One clock port.</b> Live, simulated, replay. <code>FakeClock</code> and <code>SystemClock</code> are removed.</li>
+<li><b>Journal always on.</b> Every pipeline writes its events; backtest and replay write to a run-scoped store. This is what makes parity testable.</li>
+</ul>
+<h3>Determinism rules</h3>
+<ol>
+<li>No wall-clock read, random draw or environment read inside domain, strategy or execution; all three come in through ports.</li>
+<li>One thread advances a pipeline; events for one instrument are totally ordered by (event time, sequence).</li>
+<li>Same input events + same configuration + same code version ⇒ byte-identical event journal. A hash of the journal is the test oracle.</li>
+<li>State is a fold over events; restart = replay the journal; no state is restored from a UI or a cache.</li>
+<li>A stage that cannot proceed emits a rejection event. It does not skip, default or log-and-continue.</li>
+</ol>
+
+<h2 id="s5">5 · Frontend plan: a projection of the event stream</h2>
+<div class="tw"><table><thead><tr><th>Today</th><th>Target</th></tr></thead><tbody>
+<tr><td>Three transports (REST, SSE, WebSocket) with five fetch implementations; 12 calls bypass the shared client</td><td>One generated client for commands and queries; one event stream</td></tr>
+<tr><td>Intraday state in browser storage, pushed over server state on load</td><td>Server-owned state; browser storage holds presentation preferences only (theme, layout, language) — no trading state, API key or cached server results</td></tr>
+<tr><td>Indicators and tear-sheet statistics computed in the browser</td><td>Indicator and metric series arrive as events or query results</td></tr>
+<tr><td>Sizing, fees and gates computed in the Node service</td><td>Returned by the proposal command</td></tr>
+<tr><td>Position and trade status inferred from screener state</td><td>Rendered from <code>position</code> and <code>trade</code> events</td></tr>
+<tr><td>43 wire types redeclared</td><td>Generated types only; a hand-declared wire type fails lint</td></tr>
+</tbody></table></div>
+<ul>
+<li><b>Store shape.</b> One reducer per stream: <code>state' = reduce(state, event)</code>. On connect the client asks for a snapshot at sequence <i>n</i> and then applies events from <i>n</i>+1. A gap in sequence triggers a re-snapshot, never a guess.</li>
+<li><b>Chart.</b> Candles, indicator series, signals, orders, fills, stops and targets are layers drawn from the same events the engine emitted. The chart never computes a level.</li>
+<li><b>Replay controls.</b> Play, pause, speed and seek send clock commands with a run id. The view subscribes to that run's stream with the same reducer it uses for live.</li>
+<li><b>Order entry.</b> Two commands: propose and confirm. The confirm screen shows the server's numbers; the client cannot edit a computed field.</li>
+<li><b>Node service.</b> Reduced to serving static files in development, then removed; the Python process serves the built UI.</li>
+</ul>
+
+<h2 id="s6">6 · Backend plan: fold, merge, delete</h2>
+<div class="tw"><table><thead><tr><th>Area</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+<tr><td>OMS and risk</td><td><span class="keep">Keep</span></td><td><code>ExecutionEngine.submit</code> stays the only door (verified: one venue call outside the broker package, the paper book). Persist kill-switch and live-arm state as events. Journal on in every mode.</td></tr>
+<tr><td>Broker adapters</td><td><span class="chg">Tighten</span></td><td>Two ports: <code>BrokerOrders</code> and <code>MarketData</code>. Lift the 15 repeated adapter methods into the base; an adapter supplies mapping tables, endpoints and frame parsers. A new broker = one adapter folder that passes the contract suite; no change above the port.</td></tr>
+<tr><td>Market data</td><td><span class="chg">Merge</span></td><td>Gateway feed hub, failover router and history service become the data layer of the core. Delete the core's parallel feed stack and two of the three history routes.</td></tr>
+<tr><td>Simulation</td><td><span class="chg">Unify</span></td><td>Backtest and replay become drivers of <code>build_pipeline</code>. One fill model with stated assumptions (stop = worse of gap and bar extreme; target = limit at level).</td></tr>
+<tr><td>Indicators</td><td><span class="chg">Unify</span></td><td>Every indicator <i>used by a registered strategy, a <code>StrategySpec</code> condition or the chart default set</i> gets an incremental form equal to its golden; the rest stay batch behind the same protocol through a bounded-window adapter (the four hard ones — williams-fractals, ichimoku, seasonality and one more — are adapter-only). Indicator values stay <code>float</code>; the Decimal rule is for money and prices.</td></tr>
+<tr><td>Desk (screen, size, propose)</td><td><span class="chg">Move</span></td><td>From TypeScript to a Python service using domain fees and risk; proposals are journal events with expiry.</td></tr>
+<tr><td>Agent</td><td><span class="chg">Merge</span></td><td>Keep the core loop; port the useful tools; typed argument schemas; the model can propose and never confirm.</td></tr>
+<tr><td>Lake</td><td><span class="chg">Narrow</span></td><td>One writer that takes the lock inside <code>upsert</code>; one root resolver; clean, rename, backfill and reconcile become writer operations behind CLI subcommands.</td></tr>
+<tr><td>Socket handler</td><td><span class="chg">Split</span></td><td><code>stream.py</code> becomes: connection, subscription registry, serializer. Replay control moves to commands.</td></tr>
+<tr><td>Auth, sessions, CSRF, consumer rate limits</td><td><span class="keep">Keep (D10)</span></td><td>Core auth is left in place, unconfigured — it already fails open with no key set, and deleting it costs effort for nothing. What goes: the <i>gateway's</i> auth, with the gateway shell. The loopback-only bind assert is still required in every mode. Broker-side rate limits stay.</td></tr>
+<tr><td>Node backend, gateway process, 25 scripts</td><td><span class="del">Delete</span></td><td>After their logic has a home and a parity test.</td></tr>
+</tbody></table></div>
+<h3>Trading-day lifecycle</h3>
+<div class="pipe"><div>PRE_OPEN<small>calendar check · tokens · instrument master · load limits · reconcile with broker · warm indicators from lake</small></div><div>OPEN<small>feed healthy · pipeline running · orders allowed if armed</small></div><div>CLOSING<small>no new entries · square-off rules · cancel working orders</small></div><div>CLOSED<small>feed off · final marks · day PnL</small></div><div>RECONCILED<small>positions and fills match broker · lake top-up · journal sealed</small></div></div>
+<p>Each transition is an event with preconditions. Risk-increasing entry is legal only in OPEN — but cancels and risk-reducing orders are legal in <b>every</b> day state, so a restart stuck in PRE_OPEN with an open position can still exit (corrections R13). A failed precondition holds the state and raises an alert; it never proceeds by default. The existing monitors (feed, reconciliation, session close, master refresh) become tasks owned by this state machine instead of threads started at boot.</p>
+
+<h2 id="s7">7 · API and contracts: one envelope for live and replay</h2>
+<pre><code>Event envelope
+{ "v": 1,                      // contract major version
+  "stream": "run:live" | "run:&lt;run_id&gt;",
+  "seq": 48213,                // strictly increasing per stream
+  "type": "candle" | "indicator" | "signal" | "order" | "fill" | "position" | "trade" | "pnl" | "risk" | "day" | "feed",
+  "ts_event": "2026-12-10T09:16:00+05:30",   // exchange time of the cause
+  "ts_emit":  "2026-12-10T09:16:00.412+05:30",
+  "source": "live" | "paper" | "replay" | "backtest",
+  "payload": { ... } }         // the domain object, serialized once</code></pre>
+<div class="tw"><table><thead><tr><th>Event</th><th>Payload</th><th>Emitted when</th></tr></thead><tbody>
+<tr><td><code>candle</code></td><td>Candle (forming or closed)</td><td>Aggregator update; closed exactly once</td></tr>
+<tr><td><code>indicator</code></td><td>spec id, candle ts, values</td><td>After each closed candle</td></tr>
+<tr><td><code>signal</code></td><td>Signal with bracket</td><td>Strategy output</td></tr>
+<tr><td><code>order</code></td><td>Order with status and correlation id</td><td>Every status change, including rejection with reason</td></tr>
+<tr><td><code>fill</code></td><td>Fill with fees</td><td>Each execution</td></tr>
+<tr><td><code>position</code>, <code>trade</code>, <code>pnl</code></td><td>Position; closed Trade; realized and unrealized</td><td>After a fill or a mark</td></tr>
+<tr><td><code>risk</code>, <code>day</code>, <code>feed</code></td><td>limit breach, kill-switch change; day state; feed health</td><td>On change</td></tr>
+</tbody></table></div>
+<ul>
+<li><b>Commands (REST):</b> propose, confirm, cancel, modify; arm or disarm live orders; trip or reset kill switch; start a run (backtest or replay); set replay clock; start a sync job. Each returns an acknowledgement with a correlation id; the outcome arrives on the stream.</li>
+<li><b>Queries (REST):</b> snapshot of a stream at a sequence; history; run list and results; day state; job status.</li>
+<li><b>Identical streaming.</b> Live and replay use the same endpoint, envelope and event types. Only <code>stream</code> and <code>source</code> differ, so the UI reducer is one code path.</li>
+<li><b>Versioning.</b> UI and backend ship together, so both versions are never served at once (dropped on review). Within a major version changes are additive: new optional fields, new event types. Removing or renaming a field bumps <code>v</code>. The exported schema is committed, and a test fails when it changes without a version decision.</li>
+<li><b>Errors.</b> One shape: code, message, correlation id. No 200 with an empty result standing in for a failure (today: <code>routes/chart.py:1031-1032</code>).</li>
+</ul>
+
+<h2 id="s8">8 · Test strategy: prove determinism and parity, then guard them</h2>
+<p>Starting point: 8,095 test functions; a parity suite and a broker contract suite already run in CI on every branch (<code>.github/workflows/parity.yml:76</code>); indicator golden fixtures exist. 46% of tests sit in <code>trading/tests</code>, away from the packages they cover. <span class="tag m">Measured</span></p>
+<div class="tw"><table><thead><tr><th>Level</th><th>What it proves</th><th>Exists</th><th>Add</th></tr></thead><tbody>
+<tr><td>Unit — indicators</td><td>Each value matches a reference</td><td>Golden fixtures from the chart library</td><td>Incremental vs batch: fold of <code>update</code> equals the reference for every <i>used</i> indicator (the hard four stay batch behind an adapter); snapshot/restore mid-series gives the same tail</td></tr>
+<tr><td>Unit — strategies</td><td>Given candles, exact signals</td><td>18 tests in <code>strategy/tests</code>, more under <code>trading/tests/strategy</code></td><td>One table-driven fixture per strategy: candle file → expected signal list</td></tr>
+<tr><td>Unit — fees, sizing, gates</td><td>Money math to the paisa</td><td>Fee tests in Python; parity fixtures for TS indicators (commit <code>683d88b1</code>)</td><td>Capture current TS fee and sizing outputs as fixtures before the port; the Python port must match or the difference is ruled on</td></tr>
+<tr><td>Property-based</td><td>Invariants over generated input</td><td>Some</td><td>Position = fold(fills); cash + position value conserved net of fees; aggregator: any tick split of a minute gives the same closed candle; risk never approves over a limit; stop/target geometry; idempotent re-apply of an event</td></tr>
+<tr><td>Determinism</td><td>Same input ⇒ same journal</td><td>–</td><td>Run each golden day twice and across process restarts; compare journal hashes</td></tr>
+<tr><td>Replay-vs-live parity</td><td>One logic path</td><td><code>trading/tests/parity</code></td><td>Record a live-paper day to tape; replay the tape; signals, orders, fills, positions and PnL must be identical. Backtest from stored bars vs replay of the same bars: identical</td></tr>
+<tr><td>Broker contract</td><td>Every adapter honours the ports</td><td><code>trading/tests/contracts</code></td><td>One shared suite parametrized by adapter, driven by recorded request/response fixtures: order lifecycle, rejection mapping, partial fill, token expiry, rate-limit response, socket reconnect and resubscribe, "no backend" raises</td></tr>
+<tr><td>End-to-end simulation</td><td>A whole trading day</td><td>E2E seed script</td><td>Golden days (trend, gap through stop, circuit, half day, feed drop, restart mid-day) through the full pipeline with the paper book; assert final journal hash and day lifecycle states</td></tr>
+<tr><td>Contract</td><td>UI and backend agree</td><td>Guard against untyped route bodies</td><td>Committed schema snapshot; generated client compiles; every event in a recorded stream validates against the schema</td></tr>
+<tr><td>Frontend</td><td>Pure projection</td><td>813 test functions</td><td>Reducer tests from recorded streams; lint rule banning arithmetic on price or quantity fields and banning non-generated wire types</td></tr>
+<tr><td>Regression / drift</td><td>Rules stay true</td><td>Import contracts, lint and type ratchets, removed-package guards</td><td>Guards: one lake write site; one fee function; no wall clock in domain, strategy, execution; broad-handler count ratchet; one composition function</td></tr>
+<tr><td>Failure injection</td><td>Fail closed</td><td>–</td><td>Journal append fails ⇒ order entry stops; feed stalls ⇒ no new entries; broker timeout ⇒ unknown-outcome path keeps its record and trips the switch</td></tr>
+</tbody></table></div>
+<p><b>Repo-specific caution.</b> The shared virtual environment is an editable install pointing at the main checkout, so a change made in a worktree is not what the tests import. Reproduce in place.</p>
+
+<h2 id="s9">9 · Roadmap: five phases, each with a way to know it is done</h2>
+<div class="tw"><table><thead><tr><th>Phase</th><th>Change</th><th>Delete</th><th>Do not touch</th><th>Done when</th></tr></thead><tbody>
+<tr><td><b>1 · Safety</b></td><td>Fix the correctness list in §1: confirm-time recheck, server-side gates, journal always on, persisted kill switch, reject invalid input, lake lock inside the writer. Capture TS fee, sizing and indicator outputs as fixtures. Add determinism and golden-day tests. Assert loopback bind.</td><td>Second confirm route; demo default state; in-place lake scripts</td><td>Engine pipeline, fill model, strategies</td><td>Golden days produce stable journal hashes; each item in the correctness list has a failing-then-passing test</td></tr>
+<tr><td><b>2 · Domain cleanup</b></td><td>Add <code>Bracket</code>, <code>TradingDay</code>, <code>RiskLimits</code>; move <code>Trade</code> to domain; one indicator protocol and spec; one clock port.</td><td><code>Signal.metadata</code> price keys; <code>FakeClock</code>, <code>SystemClock</code>; duplicate spec class; unused contract models; never-started scheduler and stream backend</td><td>Wire format seen by the UI (adapt at the edge)</td><td>Incremental-vs-golden equivalence passes for every <i>used</i> indicator (hard four adapter-only); old names kept as aliases; parity suite unchanged and green</td></tr>
+<tr><td><b>3 · Architecture realignment</b></td><td><code>build_pipeline</code> as the only composition; backtest and replay as drivers; replay in its own run; gateway feed and history folded into the data layer; day lifecycle state machine; split the socket handler.</td><td>Core's parallel feed stack; two history routes; process-wide replay guard; gateway process; version-keyed indicator cache</td><td>Broker adapters' wire code; SQLite schemas</td><td>Tape replay equals the recorded paper day; backtest equals replay on stored bars; one feed owner in the import graph</td></tr>
+<tr><td><b>4 · Frontend / backend separation</b></td><td>Response models on every route; generated client; event envelope and one stream; desk and options logic ported to Python; UI reducers; agent on the core loop.</td><td>Node backend (125 routes), 43 redeclared types, nine TS math modules, browser-held intraday state. (Core auth stays, per D10.)</td><td>Visual design of screens</td><td>No arithmetic on price or quantity in UI code (lint); UI runs against a recorded stream with no backend; ported outputs match the phase-1 fixtures</td></tr>
+<tr><td><b>5 · Performance and observability</b></td><td>Latency budget per stage (tick → candle → signal → order); counters for dropped frames, rejected stages and journal lag; structured logs with correlation id; broad-handler ratchet. (Moving tests beside packages is dropped, D9: known breakage, no trading benefit.)</td><td>Remaining swallow-and-continue handlers on the pipeline path; print calls</td><td>Pipeline semantics — optimise only behind the hash tests</td><td>Stage latencies measured on a golden day and budgeted in CI; broad-handler count falling; no silent stage on the order path</td></tr>
+</tbody></table></div>
+<p class="cap">Order matters: phase 1 builds the oracle (journal hashes and fixtures) that makes every later deletion safe to verify.</p>
+
+<h2 id="s10">10 · Before / after, anti-patterns and rules</h2>
+<div class="tw"><table><thead><tr><th></th><th>Before</th><th>After</th></tr></thead><tbody>
+<tr><td>Processes</td><td>3 services + 25 scripts</td><td>1 process + CLI</td></tr>
+<tr><td>Routes</td><td>215</td><td>Commands, queries, one stream</td></tr>
+<tr><td>Trading math</td><td>Python and 9 TypeScript modules; 3 fee models</td><td>Python only; 1 fee function</td></tr>
+<tr><td>Wire types</td><td>43 declared twice; 26 hand-written fetches</td><td>Generated</td></tr>
+<tr><td>State of record</td><td>SQLite, JSON files, browser storage, process memory</td><td>Event journal + lake</td></tr>
+<tr><td>Lake writers</td><td>10+ paths, lock at 3 call sites</td><td>1 writer, lock inside</td></tr>
+<tr><td>Feed stacks / history routes / agent loops</td><td>2 / 3 / 2</td><td>1 / 1 / 1</td></tr>
+<tr><td>Backtest, replay, live</td><td>One engine, two wirings, two backtest configs</td><td>One <code>build_pipeline</code>, four drivers</td></tr>
+<tr><td>Indicators</td><td>6 incremental, rest recomputed per bar</td><td>Used indicators incremental; rest batch behind the same protocol</td></tr>
+<tr><td>Kill switch, day state</td><td>Memory; no day object</td><td>Events; <code>TradingDay</code> state machine</td></tr>
+<tr><td>Parity proof</td><td>Parity suite on selected paths</td><td>Journal hash on golden days and taped live days</td></tr>
+</tbody></table></div>
+<h3>Anti-patterns found</h3>
+<ul>
+<li>Logic re-implemented across a language boundary and held together by parity fixtures.</li>
+<li>State of record on the client, with the client able to overwrite the server.</li>
+<li>Substituting a default for invalid or missing input and reporting success.</li>
+<li>Catching broadly and continuing: 82% of 497 broad handlers in application code.</li>
+<li>Read paths with side effects (socket snapshot writes quotes; opening an event stream creates a session).</li>
+<li>Route handlers that construct infrastructure and start threads.</li>
+<li>Untyped dictionaries carrying prices between layers.</li>
+<li>Safety rules that exist only as prompt text.</li>
+<li>Manual scripts as a second write path to shared data.</li>
+<li>Deferred imports hiding dependencies: 161 of 334 cross-package imports in the top two layers sit inside functions.</li>
+</ul>
+<h3>Non-negotiable rules</h3>
+<ol>
+<li>The engine's submit is the only path to a venue. The model and the UI can propose; only a confirmed command submits.</li>
+<li>Backtest, replay, paper and live run the same pipeline code; a mode check below the composition root is a defect.</li>
+<li>Domain, strategy and execution code read no wall clock, randomness or environment.</li>
+<li>Every state change is a journal event; state is rebuilt by folding the journal.</li>
+<li>Money is Decimal. There is one fee function.</li>
+<li>No trading computation in TypeScript. No hand-written wire types.</li>
+<li>One writer per store, with the lock taken inside the writer.</li>
+<li>Invalid input is rejected. Missing data is null with a reason. Nothing is defaulted into a number.</li>
+<li>A stage that cannot proceed fails closed and emits a rejection event. Broad catches only at the route boundary, bus-subscriber isolation and the job runner.</li>
+<li>A new broker is an adapter that passes the contract suite; nothing above the port changes.</li>
+<li>A change that alters a golden-day journal hash ships with a written reason and updated fixtures in the same commit.</li>
+<li>The process binds to loopback only.</li>
+</ol>
+
+<h2 id="s11">11 · Stage chain, two-speed research and the AI tier <span class="tag i">Added 2026-12-11</span></h2>
+<p class="cap">Added after the nine per-area verifications and the independent review of the master plan (<code>corrections.md</code> Part 2 there overrides this document where they differ). Per owner decision D8, the fast screen, shards/feature cache, modelled-depth fills and the AI tier below are <b>wave 6 — after the refactor is green</b>, not part of waves 3–5. <code>PlanSpec</code> and the stage chain stay in the core waves, because the pipeline is cheaper to shape once.</p>
+
+<h3>The stage chain: one declared object, hashed</h3>
+<p>A trade is a chain, not a strategy: <code>PlanSpec(universe, screen, scan, strategy, risk, sizing, fill_model)</code> — frozen, versioned, with a stable <code>spec_hash()</code>. <code>build_pipeline(..., plan)</code> runs the stages inside the pipeline in order; the scan stage produces the strategy bindings. Results are keyed by spec hash + lake snapshot + fill model, so the same spec on the same data reuses the same result.</p>
+<div class="pipe">
+<div>Universe<small>dated membership · survivorship-labelled until W6B lands</small></div><div>Screen<small>is this worth trading · set-wise, wave 6</small></div><div>Scan<small>is there a setup now</small></div><div>Strategy<small>entry / exit → Signal + bracket</small></div><div>Risk<small>limits · kill switch · sizing</small></div><div>Execution<small>OMS → fill source → journal</small></div>
+</div>
+
+<h3>Two-speed research: fast answers, exact answers, never mixed</h3>
+<div class="two">
+<div class="panel"><h4>Fast path — “which symbols, which bars”</h4>
+<p>Screen and scan evaluated <b>set-wise</b> over the lake (DuckDB / arrays), using the <i>same</i> <code>ScreenSpec</code> predicates and indicator definitions as the pipeline. Never computes fills, fees or PnL. Output: a candidate set, labelled <code>screened</code>.</p></div>
+<div class="panel"><h4>Exact path — “what would have happened”</h4>
+<p><code>build_pipeline</code> over the candidate set, sharded by day and symbol group across processes (wave 6). Only this path produces trades and metrics, labelled <code>backtested</code> with its fill model and universe snapshot date.</p></div>
+</div>
+<p>The two are held together by tests, not convention: for every stage, the set-wise result equals the pipeline stage's result on the same bars. “Zero parity gap” means same data in → same signals, orders and journal hash in backtest, replay and paper; live fills differ by slippage and partial fills, and that difference is measured, not assumed away. No vectorised backtest engine with its own fills — that would be a second economics implementation.</p>
+
+<h3>The AI tier: the assistant writes specs, not code <span class="tag i">Wave 6</span></h3>
+<div class="row"><div class="b">Chat + workbench<small>render-only UI · one shared PlanSpec draft</small></div><div class="arrow" style="align-self:center">→</div><div class="b new">Agent runtime<small>one loop, Python · typed tools only</small></div><div class="arrow" style="align-self:center">→</div><div class="b">Application services<small>research · desk · lake — the same services REST calls</small></div><div class="arrow" style="align-self:center">→</div><div class="b">Pipeline / fast screen<small>§4 loop · set-wise screen</small></div></div>
+<p>Every tool calls the same application service the UI's REST route calls; anything chat can do, the workbench can do, and both produce the same journal events. The model is never in the trading loop — it runs before a run (to draft a <code>PlanSpec</code>, validated by schema + spec validator) and after (to explain). No generated code is executed; if an idea needs an unregistered component, the assistant names the missing component and a person adds it with tests.</p>
+<div class="tw"><table><thead><tr><th>Promotion step</th><th>Who may trigger</th><th>Gate</th></tr></thead><tbody>
+<tr><td>draft → validated</td><td>assistant or person</td><td>schema + spec validator</td></tr>
+<tr><td>validated → screened</td><td>assistant or person</td><td>fast path; data coverage sufficient</td></tr>
+<tr><td>screened → backtested</td><td>assistant or person</td><td>exact pipeline; fill model + universe date recorded</td></tr>
+<tr><td>backtested → walk-forward validated</td><td>assistant or person</td><td>out-of-sample windows; thresholds from <code>RiskLimits</code>, not the prompt</td></tr>
+<tr><td>validated → paper</td><td>assistant proposes, <b>person confirms</b></td><td>desk confirm</td></tr>
+<tr><td>paper → live</td><td><b>person only</b></td><td>live armed in the engine; the assistant has no tool for it</td></tr>
+</tbody></table></div>
+
+<h3>Corrected wave order (supersedes §9 phases 3–5 sequencing)</h3>
+<div class="pipe">
+<div>3a · Feed<small>W3B — feed + history first; one session per broker; readiness gate bound</small></div><div>3b · Pipeline<small>W3A — build_pipeline + Guards; live-only guards tested present</small></div><div>3c · Lifecycle + stream<small>W3C + W3D in parallel; exits legal in every day state</small></div><div>4a · Contracts<small>W4C → W4B → W4D → W4A last (routes + schema snapshot)</small></div><div>4b · UI</div><div>4c · Delete<small>Node backend + gateway shell only; core auth stays (D10)</small></div><div>5 · Perf + docs</div><div>6 · Platform<small>fast screen · shards · modelled fills · AI tier · W6A derivatives</small></div>
+</div>
+<p><b>Live trading during the refactor (D7):</b> no live orders during 3a–3b, and the Node desk is paper-only from 3a until the Python desk lands in 4c — between 3a and 4c the core serves the gateway's paths as a temporary compatibility router so the desk keeps its data source with exactly one broker session. Core live orders resume at the 3c tag. <b>Deferred (W6B):</b> point-in-time index membership — rebuild dated Nifty 500 membership by replaying the index provider's inclusion/exclusion notices backwards from today's list and spot-checking old factsheets; source unverified, so until it lands every result records its universe snapshot date and is labelled survivorship-biased.</p>
+
+<h2>Scope and limits of this document</h2>
+<ul>
+<li>Evidence is from commit <code>6f889923</code>; uncommitted work was not read. Nothing was run, so no test-pass or performance figure is claimed.</li>
+<li>TypeScript findings come from regex scans and reading, not a parser. The dead-code scan is name-based and cannot see dynamic use.</li>
+<li>To prove before committing to the design: that the gateway's feed hub can share the core's process without adding latency to the order path; that every indicator in the registry has a practical incremental form; that the TS fee and sizing outputs are right before they are used as fixtures (two of them disagree with each other today).</li>
+<li>Item 6 in the correctness list (circuit-prone mapping) is a suspected defect, not a confirmed one.</li>
+<li>Scripts behind the measured numbers: <code>2026-12-11-platform-review-scripts/</code> (<code>measure.py</code>, <code>stores.py</code>, <code>ts_types.py</code>, <code>ts_routes.py</code>, <code>githist.sh</code>, <code>domain_dead.py</code>).</li>
+</ul>
+</main></body></html>
