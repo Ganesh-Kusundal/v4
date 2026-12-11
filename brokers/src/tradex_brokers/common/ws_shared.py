@@ -14,6 +14,8 @@ from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
 from tradex_domain.value_objects import Price, Quantity
 
+from tradex_brokers.common.provider_common import instrument_from_id
+
 #: WebSocket keepalive (AC-12). A TCP half-open socket blocks ``recv()``
 #: forever with no exception, so the library-level ping/pong is the only
 #: thing that turns "silently dead" into a reconnect. Dhan's server pings
@@ -107,9 +109,42 @@ def row_to_quote(
     )
 
 
+def cached_instrument(
+    cache: dict[str, Instrument],
+    registry: Any,
+    key: str,
+    *,
+    segment: int | None = None,
+    segment_exchanges: dict[int, str] | None = None,
+) -> Instrument | None:
+    """Resolve *key* through *cache*, building from the registry on a miss.
+
+    One helper for every backend's ``_cached_instrument``: with *segment* set
+    (Dhan market frames), a segment-qualified lookup is tried first so
+    cross-segment id collisions cannot resolve to the wrong exchange;
+    otherwise the bare key resolves directly.
+    """
+    cache_key = f"{segment}:{key}" if segment is not None else key
+    if cache_key in cache:
+        return cache[cache_key]
+    instrument_id = None
+    if segment is not None and segment_exchanges:
+        exchange = segment_exchanges.get(segment)
+        if exchange is not None:
+            instrument_id = registry.resolve(f"{exchange}:{key}")
+    if instrument_id is None:
+        instrument_id = registry.resolve(key)
+    if instrument_id is None:
+        return None
+    instrument = instrument_from_id(instrument_id)
+    cache[cache_key] = instrument
+    return instrument
+
+
 __all__ = [
     "WS_PING_INTERVAL",
     "WS_PING_TIMEOUT",
+    "cached_instrument",
     "default_ws_factory",
     "level_pair",
     "row_to_quote",

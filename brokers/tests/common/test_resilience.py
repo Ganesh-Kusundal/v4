@@ -44,13 +44,13 @@ from tradex_brokers.common.resilience import (
     MultiBucketRateLimiter,
     ResiliencePipeline,
     RetryableHttpClient,
-    RetryConfig,
     RetryExhaustedError,
     TokenBucketRateLimiter,
     bucket_for_path,
     limiter_for_provider,
     table_for_provider,
 )
+from tradex_brokers.common.retry_config import HTTPRetryConfig
 
 HISTORICAL_URL = "https://api.dhan.co/v2/charts/intraday/2885/1/2026-08-01/2026-08-05"
 
@@ -70,7 +70,7 @@ def _make_limiter(cooldown: float = 60.0) -> MultiBucketRateLimiter:
 
 def _fast_client(transport: Callable[..., Any], max_attempts: int = 3) -> RetryableHttpClient:
     return RetryableHttpClient(
-        RetryConfig(max_attempts=max_attempts, base_delay=0.0, jitter=False),
+        HTTPRetryConfig(max_attempts=max_attempts, base_delay=0.0, jitter=False),
         transport=transport,
     )
 
@@ -486,7 +486,7 @@ def test_circuit_breaker_trips_and_recovers() -> None:
 def test_retry_safe_method_retries_transient() -> None:
     """A transient exception on GET retries with backoff and then succeeds.
 
-    Uses the default ``RetryConfig`` (real backoff + jitter) rather than the
+    Uses the default ``HTTPRetryConfig`` (real backoff + jitter) rather than the
     zero-delay test client, exercising the delay branch; the injected
     ``(status, body)`` tuple is normalised to the ``data``/``_http_status``
     dict contract.

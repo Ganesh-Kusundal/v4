@@ -21,6 +21,15 @@ HEADER_SIZE = 12
 LEVEL_SIZE = 16  # 8 bytes price + 4 bytes quantity + 4 bytes padding
 BID_RESPONSE_CODE = 41
 ASK_RESPONSE_CODE = 51
+#: Dhan's server-disconnect response code (the same code 50 the market-data
+#: socket carries as its type-50 disconnect frame; on depth packets the
+#: response code sits at header byte 2, like 41/51).
+DISCONNECT_RESPONSE_CODE = 50
+
+
+def is_disconnect_frame(raw: bytes) -> bool:
+    """True when *raw* opens with a Dhan server-disconnect packet."""
+    return len(raw) >= 3 and raw[2] == DISCONNECT_RESPONSE_CODE
 
 
 def parse_depth_frame(
@@ -118,4 +127,9 @@ def depth_frame_to_depth(
     )
 
 
-__all__ = ["depth_frame_to_depth", "parse_depth_frame"]
+__all__ = [
+    "DISCONNECT_RESPONSE_CODE",
+    "depth_frame_to_depth",
+    "is_disconnect_frame",
+    "parse_depth_frame",
+]

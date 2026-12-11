@@ -10,6 +10,7 @@ from typing import Any
 
 from tradex_brokers.common.client_shared import build_provider_client
 from tradex_brokers.common.resilience import (
+    BucketedCircuitBreakers,
     CircuitBreaker,
     ResiliencePipeline,
     RetryableHttpClient,
@@ -44,7 +45,11 @@ def test_pipeline_composed_of_limiter_retry_breaker() -> None:
         fetch=_fetch, base_url="https://api.dhan.co/v2",
         auth_headers=lambda t: {"access-token": t}, provider="dhan",
     )
-    assert isinstance(http._pipeline._breaker, CircuitBreaker)
+    # T6: production wiring is per-bucket — each bucket gets its own breaker.
+    breakers = http._pipeline._breakers
+    assert isinstance(breakers, BucketedCircuitBreakers)
+    assert isinstance(breakers.for_bucket("orders"), CircuitBreaker)
+    assert breakers.for_bucket("orders") is not breakers.for_bucket("historical")
 
 
 def test_send_through_wired_pipeline_preserves_fetch_shape() -> None:

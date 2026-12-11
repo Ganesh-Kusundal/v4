@@ -1,45 +1,26 @@
-"""Stream-backend sentinel used when a client has no WS transport.
+"""Missing-stream-backend error.
 
-The re-subscribe wrapper that used to live here (``ReconnectingStreamBackend``)
-was dead: reconnection is owned by the backends themselves, which replay their
-wire set on reopen (``common/ws_reconnect.py`` + the per-broker ``_ensure_ws``).
+``StreamBackendMissing`` replaces the former ``NullStreamBackend`` sentinel.
+Returning an inert backend (or ``None``) from a subscribe call made callers
+believe they had a live feed when nothing was wired — the silent
+non-subscription defect (issue 15). Every subscribe path now raises this
+error instead, so a strategy can never believe it has a feed it does not
+have. It subclasses ``BrokerUnavailableError`` because existing callers and
+tests already pin that type.
 """
 
 from __future__ import annotations
 
-_NULL_SUB = "null-subscription"
+from tradex_domain.errors import BrokerUnavailableError
 
 
-class NullStreamBackend:
-    """No-op stream backend for HTTP-only clients [SMELL-05, REF-4].
+class StreamBackendMissing(BrokerUnavailableError):
+    """No socket stream backend is bound for this adapter/client.
 
-    Replaces the former raw marker dicts (``{"type": "upstox_market_data_stream",
-    ...}``) returned when a client has no WS transport: same "nothing is
-    wired" semantics, but satisfies ``MarketStreamPort`` / ``OrderStreamPort``
-    so callers can invoke ``subscribe_*`` without duck-typing surprises.
-    Handlers never fire; subscriptions are inert sentinel ids.
+    Raised by ``subscribe_quotes`` / ``subscribe_depth`` (and by client
+    stream-backend factories with no WS transport wired) instead of
+    returning an inert subscription.
     """
 
-    def subscribe_quotes(self, instruments: object, handler: object) -> object:
-        return _NULL_SUB
 
-    def subscribe_depth(self, instrument: object, handler: object) -> object:
-        return _NULL_SUB
-
-    def subscribe_depth_30(self, instrument: object, handler: object) -> object:
-        return _NULL_SUB
-
-    def subscribe_orders(self, handler: object) -> object:
-        return _NULL_SUB
-
-    def subscribe_positions(self, handler: object) -> object:
-        return _NULL_SUB
-
-    def unsubscribe(self, subscription: object) -> None:
-        return None
-
-    def close(self) -> None:
-        return None
-
-
-__all__ = ["NullStreamBackend"]
+__all__ = ["StreamBackendMissing"]

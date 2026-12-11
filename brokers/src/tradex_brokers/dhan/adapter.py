@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from typing import Any
 
+from tradex_config.broker_limits import DHAN_LIMITS
 from tradex_domain.capabilities import require_capability
 from tradex_domain.enums import OrderSide, OrderType, ProductType
 from tradex_domain.errors import (
@@ -30,20 +31,18 @@ from tradex_domain.universe import CASH_SERIES
 from tradex_domain.value_objects import InstrumentId, Price
 from tradex_domain.wire import InstrumentRegistry
 
-from tradex_brokers.common.base import BaseBroker
-from tradex_brokers.common.endpoints import DHAN_REST_BASE_URL
+from tradex_brokers.common.base import DEFAULT_FALLBACK_EQUITIES, BaseBroker
 from tradex_brokers.common.instruments import canonical_size_str
 from tradex_brokers.common.mixins import SharedAdminMixin, SharedPortfolioMixin
 from tradex_brokers.common.provider_common import (
     future_chain_from_master,
     option_chain_from_master,
 )
-from tradex_brokers.common.token_lifecycle import TokenLifecyclePort
+from tradex_brokers.common.streaming import StreamBackendMissing
 from tradex_brokers.dhan.capabilities import dhan_capabilities
 from tradex_brokers.dhan.client import DhanApiClient
 
 log = logging.getLogger(__name__)
-_DHAN_EQUITY_UNIVERSE = ("RELIANCE", "TCS", "INFY", "HDFCBANK")
 _DHAN_INDEX_KEYS = {"NIFTY": "26000", "BANKNIFTY": "26009", "FINNIFTY": "26037"}
 
 
@@ -59,8 +58,10 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
     mixins supply ``invalidate_read_cache``.
     """
 
-    _fallback_equities = _DHAN_EQUITY_UNIVERSE
+    _fallback_equities = DEFAULT_FALLBACK_EQUITIES
     _fallback_index_keys = _DHAN_INDEX_KEYS
+    _limits = DHAN_LIMITS
+    _client_cls = DhanApiClient
 
     def __init__(
         self,
@@ -76,45 +77,6 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             allow_order_operations=allow_order_operations,
             instrument_loader=instrument_loader,
         )
-        self.rate_limiter = (
-            getattr(self._transport, "rate_limiter", None)
-            if self._transport is not None
-            else None
-        )
-
-    @classmethod
-    def from_fetch(
-        cls,
-        *,
-        fetch: Callable[..., Any],
-        registry: InstrumentRegistry | None = None,
-        client_id: str = "",
-        access_token: str | None = None,
-        token_manager: TokenLifecyclePort | None = None,
-        base_url: str = DHAN_REST_BASE_URL,
-        allow_order_operations: bool = True,
-        instrument_loader: Callable[[], Iterable[Mapping[str, Any]]] | None = None,
-        **http_options: Any,
-    ) -> DhanBroker:
-        """Build a Dhan adapter over an injected resilient HTTP fetch."""
-        resolved_registry = registry or InstrumentRegistry()
-        client = DhanApiClient.from_fetch(
-            fetch=fetch,
-            registry=resolved_registry,
-            client_id=client_id,
-            access_token=access_token,
-            token_manager=token_manager,
-            base_url=base_url,
-            **http_options,
-        )
-        broker = cls(
-            transport=client,
-            registry=resolved_registry,
-            allow_order_operations=allow_order_operations,
-            instrument_loader=instrument_loader,
-        )
-        broker.set_token_manager(token_manager)
-        return broker
 
     # ------------------------------------------------------------------
     # orders (Dhan-specific: order_list)
@@ -278,63 +240,22 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
         if security_id and security_id != key:
             fresh.add_alias(security_id, iid)
 
-    def subscribe_quotes(self, instruments: object, handler: object) -> object:
-        """Subscribe to quote stream via WebSocket backend.
-
-        A missing backend raises, like ``market_stream_backend()``: returning
-        ``None`` made the caller believe it had subscribed (the feed and the
-        gateway both read ``None`` as "no subscription" and retried forever).
-        """
-        if self._ws_backend is None:
-            raise BrokerUnavailableError("dhan stream backend not bound")
-        return self._ws_backend.subscribe_quotes(instruments, handler)
-
-    def _create_depth_backend(self) -> Any:
-        return self.depth_stream_backend()
-
     def subscribe_depth(self, instruments: object, handler: object) -> object:
         """Subscribe to depth stream via the dedicated depth-20 WebSocket backend.
 
         The market-data backend (``_ws_backend``) has no depth endpoint; the
         first call lazily creates ``DhanDepthStreamBackend`` (RequestCode 23
-        socket) and reuses it for subsequent subscriptions.
+        socket) and reuses it for subsequent subscriptions. With no transport
+        there is nothing to create the socket from, so it raises
+        ``StreamBackendMissing`` — never an inert subscription.
         """
         if self._depth_backend is None:
             if self._transport is None:
-                raise BrokerUnavailableError("dhan depth backend not bound")
+                raise StreamBackendMissing("dhan depth backend not bound")
             with self._stream_lock:
                 if self._depth_backend is None:  # double-checked lazy init
-                    self._depth_backend = self._create_depth_backend()
+                    self._depth_backend = self.depth_stream_backend()
         return self._depth_backend.subscribe_depth(instruments, handler)
-
-    def unsubscribe(self, subscription: object) -> None:
-        """Unsubscribe from a stream."""
-        if self._ws_backend is not None:
-            self._ws_backend.unsubscribe(subscription)
-        if self._depth_backend is not None:
-            self._depth_backend.unsubscribe(subscription)
-
-    def unsubscribe_instruments(
-        self, instruments: object, subscription: object | None = None
-    ) -> None:
-        """Drop *instruments* from the live wire set of any stream backend.
-
-        A named *subscription* is known to one backend only; the other treats
-        it as a stranger and releases nothing.
-        """
-        for backend in (self._ws_backend, self._depth_backend):
-            if backend is None:
-                continue
-            drop = getattr(backend, "unsubscribe_instruments", None)
-            if callable(drop):
-                if subscription is None:
-                    drop(instruments)
-                else:
-                    drop(instruments, subscription=subscription)
-
-    @property
-    def registry(self) -> InstrumentRegistry:
-        return self._registry
 
     # ------------------------------------------------------------------
     # Dhan-specific super / forever / eDIS lifecycle (capability-gated)
@@ -398,28 +319,12 @@ class DhanBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
     def _create_order_backend(self, *, ws_factory: Any | None = None) -> Any:
         return self._transport.order_stream_backend(ws_factory=ws_factory)
 
-    def stream_backend(self, *, ws_factory: Any | None = None) -> Any:
-        """Order-update stream backend (cached; shared across subscribers)."""
-        if self._transport is None:
-            raise BrokerUnavailableError("dhan transport not bound")
-        if self._order_backend is None:
-            with self._stream_lock:
-                if self._order_backend is None:  # double-checked lazy init
-                    self._order_backend = self._create_order_backend(ws_factory=ws_factory)
-        return self._order_backend
-
-    def market_stream_backend(self, *, ws_factory: Any | None = None) -> Any:
-        """Quote tick stream backend."""
-        if self._transport is None:
-            raise BrokerUnavailableError("dhan transport not bound")
+    def _create_market_backend(self, *, ws_factory: Any | None = None) -> Any:
         return self._transport.market_stream_backend(ws_factory=ws_factory)
 
-    def depth_stream_backend(
+    def _create_depth_backend(
         self, *, total_slots: int = 20, ws_factory: Any | None = None
     ) -> Any:
-        """Depth stream backend."""
-        if self._transport is None:
-            raise BrokerUnavailableError("dhan transport not bound")
         return self._transport.depth_stream_backend(
             total_slots=total_slots, ws_factory=ws_factory
         )

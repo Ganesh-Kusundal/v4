@@ -9,22 +9,15 @@ transport surface that remains is covered here.
 from __future__ import annotations
 
 from tradex_brokers.common.transport import HttpTransport
-from tradex_brokers.common.ws_reconnect import (
-    WSReconnectManager,
-    WsReconnectManager,
-)
+from tradex_brokers.common.ws_reconnect import WSReconnectManager
 
 # ---------------------------------------------------------------------------
-# WsReconnectManager alias — ported from v3
+# WSReconnectManager (the v3 ``WsReconnectManager`` alias was deleted in W1D T4)
 # ---------------------------------------------------------------------------
-
-
-def test_ws_reconnect_manager_alias() -> None:
-    assert WsReconnectManager is WSReconnectManager
 
 
 def test_ws_reconnect_manager_basic() -> None:
-    mgr = WsReconnectManager(max_retries=3, base_delay=1.0, jitter=False)
+    mgr = WSReconnectManager(max_retries=3, base_delay=1.0, jitter=False)
     delay = mgr.next_delay()
     assert delay == 1.0  # base cadence before the escalation point
     assert mgr.attempt_count == 1

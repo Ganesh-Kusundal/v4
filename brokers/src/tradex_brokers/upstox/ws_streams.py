@@ -24,9 +24,9 @@ from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
 from tradex_domain.value_objects import InstrumentId
 
-from tradex_brokers.common.provider_common import instrument_from_id
 from tradex_brokers.common.ws_reconnect import AutoReconnectMixin, authorize_ws_url
 from tradex_brokers.common.ws_shared import (
+    cached_instrument,
     default_ws_factory,
     row_to_quote,
 )
@@ -423,14 +423,7 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
             self.feed_raw(bytes(raw))
 
     def _cached_instrument(self, key: str) -> Instrument | None:
-        if key in self._instrument_cache:
-            return self._instrument_cache[key]
-        instrument_id = self._registry.resolve(key)
-        if instrument_id is None:
-            return None
-        instrument = instrument_from_id(instrument_id)
-        self._instrument_cache[key] = instrument
-        return instrument
+        return cached_instrument(self._instrument_cache, self._registry, key)
 
     def feed_raw(self, raw: bytes) -> None:
         """Decode one binary protobuf frame and dispatch Quote/Depth callbacks."""

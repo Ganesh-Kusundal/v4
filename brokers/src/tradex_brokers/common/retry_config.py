@@ -39,8 +39,5 @@ class HTTPRetryConfig:
         return delay
 
 
-# Backward-compatible aliases for the consolidated single-class names.
-RetryConfig = HTTPRetryConfig
-
 # Singleton instance for easy import
 HTTP_RETRY_CONFIG = HTTPRetryConfig()

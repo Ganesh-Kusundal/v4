@@ -26,9 +26,9 @@ from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
 from tradex_domain.value_objects import InstrumentId
 
-from tradex_brokers.common.provider_common import instrument_from_id
 from tradex_brokers.common.ws_reconnect import AutoReconnectMixin
 from tradex_brokers.common.ws_shared import (
+    cached_instrument,
     default_ws_factory,
     row_to_quote,
 )
@@ -225,7 +225,34 @@ def _shape_dhan_quote_row(payload: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-class DhanMarketDataStreamBackend(AutoReconnectMixin):
+class _DhanLedgerFeedMixin:
+    """Shared ledger unsubscribe for Dhan's two feed backends (T2).
+
+    Both sockets track subscriptions in a ``SubscriptionLedger`` the same
+    way; only the handler dict differs. Dhan's feeds have no evidenced
+    per-instrument unsubscribe frame (T7 BLOCKED half), so pruning the
+    ledger — reconnects replay only live instruments — is the terminal
+    behaviour until a venue frame is evidenced.
+    """
+
+    _state_lock: threading.RLock
+    _subscriptions: SubscriptionLedger
+    _handlers_attr: str = ""
+
+    def unsubscribe(self, subscription: str) -> None:
+        with self._state_lock:
+            getattr(self, self._handlers_attr).pop(subscription, None)
+            self._subscriptions.release_subscription(subscription)
+
+    def unsubscribe_instruments(
+        self, instruments: Sequence[Instrument], subscription: str | None = None
+    ) -> None:
+        """Drop *instruments* from the live wire set (partial unsubscribe)."""
+        with self._state_lock:
+            self._subscriptions.release(instruments, subscription_id=subscription)
+
+
+class DhanMarketDataStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
     """Dhan market-data stream: binary frames; subscribe via RequestCode 21 (Full)."""
 
     def __init__(
@@ -299,22 +326,7 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
             raise
         return subscription_id
 
-    def unsubscribe(self, subscription: str) -> None:
-        with self._state_lock:
-            self._quote_handlers.pop(subscription, None)
-            self._subscriptions.release_subscription(subscription)
-
-    def unsubscribe_instruments(
-        self, instruments: Sequence[Instrument], subscription: str | None = None
-    ) -> None:
-        """Drop *instruments* from the live wire set (partial unsubscribe).
-
-        Dhan's market feed has no per-instrument unsubscribe frame, so the
-        pruning lands on the tracked wire set: reconnects replay only live
-        instruments and the set stops growing toward the broker's cap.
-        """
-        with self._state_lock:
-            self._subscriptions.release(instruments, subscription_id=subscription)
+    _handlers_attr = "_quote_handlers"
 
     def _open_socket(self) -> Any:
         """Open a new market socket with a fresh token (used on reconnect)."""
@@ -354,27 +366,15 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
     def _cached_instrument(
         self, key: str, segment: int | None = None
     ) -> Instrument | None:
-        """Return a cached Instrument for *key*, building on miss.
+        """Cached Instrument for Dhan's bare numeric security id *key*.
 
-        *key* is Dhan's bare numeric security id. Master rows register
-        ``{exchange}:{security_id}`` keys, so a segment-qualified lookup is
-        tried first when *segment* is present to prevent cross-segment collisions.
+        Segment-qualified lookup first when *segment* is present, to prevent
+        cross-segment collisions (shared helper in ``common.ws_shared``).
         """
-        cache_key = f"{segment}:{key}" if segment is not None else key
-        if cache_key in self._instrument_cache:
-            return self._instrument_cache[cache_key]
-        instrument_id = None
-        if segment is not None:
-            exchange = SEGMENT_EXCHANGE.get(segment)
-            if exchange is not None:
-                instrument_id = self._registry.resolve(f"{exchange}:{key}")
-        if instrument_id is None:
-            instrument_id = self._registry.resolve(key)
-        if instrument_id is None:
-            return None
-        instrument = instrument_from_id(instrument_id)
-        self._instrument_cache[cache_key] = instrument
-        return instrument
+        return cached_instrument(
+            self._instrument_cache, self._registry, key,
+            segment=segment, segment_exchanges=SEGMENT_EXCHANGE,
+        )
 
     def _dispatch_row(self, row: dict[str, Any]) -> None:
         """Build a Quote from a REST-shaped row and fan out to handlers.
@@ -399,22 +399,8 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
             except Exception:  # noqa: BLE001
                 log.warning("stream_handler_failed", exc_info=True)
 
-    def _handle_server_disconnect(self) -> None:
-        """Close the socket on a server disconnect frame and schedule reconnect.
-
-        Dhan throttles connections by closing the feed with a disconnect
-        frame. Without handling it the socket was left in limbo with no
-        reconnect armed (the exact Dhan throttle signature observed live).
-        """
-        with self._state_lock:
-            ws = self._ws
-            self._ws = None
-        if ws is not None and hasattr(ws, "close"):
-            try:
-                ws.close()
-            except Exception:  # noqa: BLE001 — teardown
-                pass
-        self._schedule_reconnect()
+    # ``_handle_server_disconnect`` lives in AutoReconnectMixin (shared with
+    # the depth backend, T7).
 
     def feed_raw(self, raw: bytes | str) -> None:
         """Decode one Dhan market-data frame and dispatch to handlers.
@@ -466,7 +452,7 @@ class DhanMarketDataStreamBackend(AutoReconnectMixin):
                 log.warning("stream_handler_failed", exc_info=True)
 
 
-class DhanDepthStreamBackend(AutoReconnectMixin):
+class DhanDepthStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
     """Dhan dedicated depth stream: binary frames via RequestCode 23."""
 
     def __init__(
@@ -543,22 +529,7 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
             raise
         return subscription_id
 
-    def unsubscribe(self, subscription: str) -> None:
-        with self._state_lock:
-            self._depth_handlers.pop(subscription, None)
-            self._subscriptions.release_subscription(subscription)
-
-    def unsubscribe_instruments(
-        self, instruments: Sequence[Instrument], subscription: str | None = None
-    ) -> None:
-        """Drop *instruments* from the live wire set (partial unsubscribe).
-
-        Dhan's depth feed has no per-instrument unsubscribe frame, so the
-        pruning lands on the tracked wire set: reconnects replay only live
-        instruments and the set stops growing toward the broker's cap.
-        """
-        with self._state_lock:
-            self._subscriptions.release(instruments, subscription_id=subscription)
+    _handlers_attr = "_depth_handlers"
 
     def _open_socket(self) -> Any:
         """Open a new depth socket with a fresh token (used on reconnect)."""
@@ -596,19 +567,19 @@ class DhanDepthStreamBackend(AutoReconnectMixin):
             self.feed_raw(bytes(raw))
 
     def _cached_instrument(self, key: str) -> Instrument | None:
-        if key in self._instrument_cache:
-            return self._instrument_cache[key]
-        instrument_id = self._registry.resolve(key)
-        if instrument_id is None:
-            return None
-        instrument = instrument_from_id(instrument_id)
-        self._instrument_cache[key] = instrument
-        return instrument
+        return cached_instrument(self._instrument_cache, self._registry, key)
 
     def feed_raw(self, raw: bytes) -> None:
         """Decode one binary depth frame and dispatch to handlers."""
-        from tradex_brokers.dhan.depth_parser import parse_depth_frame
+        from tradex_brokers.dhan.depth_parser import is_disconnect_frame, parse_depth_frame
 
+        # T7: a server disconnect frame on the depth socket closes it and
+        # arms reconnect, exactly like the market socket — it used to be
+        # silently skipped (only codes 41/51 were recognised).
+        if is_disconnect_frame(raw):
+            log.warning("dhan_depth_feed_disconnect")
+            self._handle_server_disconnect()
+            return
         packets = parse_depth_frame(
             raw,
             total_slots=self._total_slots,

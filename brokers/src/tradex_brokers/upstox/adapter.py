@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from typing import Any, cast
 
+from tradex_config.broker_limits import UPSTOX_LIMITS
 from tradex_domain.capabilities import require_capability
 from tradex_domain.enums import OrderSide, ProductType, Timeframe
 from tradex_domain.errors import (
@@ -32,22 +33,15 @@ from tradex_domain.universe import CASH_SERIES
 from tradex_domain.value_objects import InstrumentId, Price
 from tradex_domain.wire import InstrumentRegistry
 
-from tradex_brokers.common.base import BaseBroker
-from tradex_brokers.common.endpoints import (
-    UPSTOX_HFT_BASE_URL,
-    UPSTOX_REST_BASE_URL,
-    UPSTOX_V3_BASE_URL,
-)
+from tradex_brokers.common.base import DEFAULT_FALLBACK_EQUITIES, BaseBroker
 from tradex_brokers.common.instruments import canonical_size_str
 from tradex_brokers.common.mixins import SharedAdminMixin, SharedPortfolioMixin
 from tradex_brokers.common.provider_common import option_chain_from_master, provider_key
-from tradex_brokers.common.token_lifecycle import TokenLifecyclePort
+from tradex_brokers.common.streaming import StreamBackendMissing
 from tradex_brokers.upstox.capabilities import upstox_capabilities
 from tradex_brokers.upstox.client import UpstoxApiClient
 
 log = logging.getLogger(__name__)
-
-_UPSTOX_EQUITY_UNIVERSE = ("RELIANCE", "TCS", "INFY", "HDFCBANK")
 _UPSTOX_INDEX_KEYS = {
     "NIFTY": "NSE_INDEX|Nifty 50",
     "BANKNIFTY": "NSE_INDEX|Nifty Bank",
@@ -67,8 +61,10 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
     mixins supply ``invalidate_read_cache``.
     """
 
-    _fallback_equities = _UPSTOX_EQUITY_UNIVERSE
+    _fallback_equities = DEFAULT_FALLBACK_EQUITIES
     _fallback_index_keys = _UPSTOX_INDEX_KEYS
+    _limits = UPSTOX_LIMITS
+    _client_cls = UpstoxApiClient
 
     def __init__(
         self,
@@ -84,47 +80,6 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             allow_order_operations=allow_order_operations,
             instrument_loader=instrument_loader,
         )
-        self.rate_limiter = (
-            getattr(self._transport, "rate_limiter", None)
-            if self._transport is not None
-            else None
-        )
-
-    @classmethod
-    def from_fetch(
-        cls,
-        *,
-        fetch: Callable[..., Any],
-        registry: InstrumentRegistry | None = None,
-        access_token: str = "",
-        token_manager: TokenLifecyclePort | None = None,
-        base_url: str = UPSTOX_REST_BASE_URL,
-        base_hft: str = UPSTOX_HFT_BASE_URL,
-        base_v3: str = UPSTOX_V3_BASE_URL,
-        allow_order_operations: bool = True,
-        instrument_loader: Callable[[], Iterable[Mapping[str, Any]]] | None = None,
-        **http_options: Any,
-    ) -> UpstoxBroker:
-        """Build an Upstox adapter over an injected resilient HTTP fetch."""
-        resolved_registry = registry or InstrumentRegistry()
-        client = UpstoxApiClient.from_fetch(
-            fetch=fetch,
-            registry=resolved_registry,
-            access_token=access_token,
-            token_manager=token_manager,
-            base_url=base_url,
-            base_hft=base_hft,
-            base_v3=base_v3,
-            **http_options,
-        )
-        broker = cls(
-            transport=client,
-            registry=resolved_registry,
-            allow_order_operations=allow_order_operations,
-            instrument_loader=instrument_loader,
-        )
-        broker.set_token_manager(token_manager)
-        return broker
 
     # ------------------------------------------------------------------
     # portfolio (Upstox-specific)
@@ -260,17 +215,6 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             if isin.startswith("IN"):
                 meta["isin"] = isin
 
-    def subscribe_quotes(self, instruments: object, handler: object) -> object:
-        """Subscribe to quote stream via WebSocket backend.
-
-        A missing backend raises, like ``market_stream_backend()``: returning
-        ``None`` made the caller believe it had subscribed (the feed and the
-        gateway both read ``None`` as "no subscription" and retried forever).
-        """
-        if self._ws_backend is None:
-            raise BrokerUnavailableError("upstox stream backend not bound")
-        return self._ws_backend.subscribe_quotes(instruments, handler)
-
     def subscribe_depth(self, instruments: object, handler: object) -> object:
         """Subscribe to 5-level depth via the market-data stream backend."""
         if self._ws_backend is not None:
@@ -284,7 +228,7 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             # docs/specs/remediation-and-hardening.md.
             depth = cast(DepthStreamPort, self._ws_backend)
             return depth.subscribe_depth(instruments, handler)
-        raise BrokerUnavailableError("upstox stream backend not bound")
+        raise StreamBackendMissing("upstox stream backend not bound")
 
     def subscribe_depth_30(self, instruments: object, handler: object) -> object:
         """Subscribe to 30-level depth via the market-data stream backend."""
@@ -299,29 +243,7 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
             return depth.subscribe_depth_30(instruments, handler)
         # Raise, never ``None``: the gateway reads ``None`` as "no subscription"
         # and retries forever, as it did for the quote and 5-level paths.
-        raise BrokerUnavailableError("upstox stream backend not bound")
-
-    def unsubscribe(self, subscription: object) -> None:
-        """Unsubscribe from a stream."""
-        if self._ws_backend is not None:
-            self._ws_backend.unsubscribe(subscription)
-
-    def unsubscribe_instruments(
-        self, instruments: object, subscription: object | None = None
-    ) -> None:
-        """Drop *instruments* from the live wire set of any stream backend."""
-        if self._ws_backend is None:
-            return
-        drop = getattr(self._ws_backend, "unsubscribe_instruments", None)
-        if callable(drop):
-            if subscription is None:
-                drop(instruments)
-            else:
-                drop(instruments, subscription=subscription)
-
-    @property
-    def registry(self) -> InstrumentRegistry:
-        return self._registry
+        raise StreamBackendMissing("upstox stream backend not bound")
 
     # -- auxiliary account surface ---------------------------------------
 
@@ -393,34 +315,16 @@ class UpstoxBroker(BaseBroker, SharedPortfolioMixin, SharedAdminMixin):
     def _create_order_backend(self, *, ws_factory: Any | None = None) -> Any:
         return self._transport.portfolio_stream_backend(ws_factory=ws_factory)
 
-    def stream_backend(self, *, ws_factory: Any | None = None) -> Any:
-        """Order/position stream backend (cached; shared across subscribers)."""
-        if self._transport is None:
-            raise BrokerUnavailableError("upstox transport not bound")
-        if self._order_backend is None:
-            with self._stream_lock:
-                if self._order_backend is None:  # double-checked lazy init
-                    self._order_backend = self._create_order_backend(ws_factory=ws_factory)
-        return self._order_backend
-
-    def market_stream_backend(self, *, ws_factory: Any | None = None) -> Any:
-        """Market-data stream backend."""
-        if self._transport is None:
-            raise BrokerUnavailableError("upstox transport not bound")
+    def _create_market_backend(self, *, ws_factory: Any | None = None) -> Any:
         return self._transport.market_stream_backend(ws_factory=ws_factory)
 
-    def depth_stream_backend(
+    def _create_depth_backend(
         self, *, total_slots: int = 20, ws_factory: Any | None = None
     ) -> Any:
-        """Depth stream backend (delegates to market-data stream).
-
-        Upstox serves depth on the market-data stream itself; the effective
-        level count is fixed at subscribe time (``subscribe_depth_30`` /
-        ``subscribe_depth``), so ``total_slots`` is accepted for protocol
-        parity but not applied here.
-        """
-        if self._transport is None:
-            raise BrokerUnavailableError("upstox transport not bound")
+        # Upstox serves depth on the market-data stream itself; the effective
+        # level count is fixed at subscribe time (``subscribe_depth_30`` /
+        # ``subscribe_depth``), so ``total_slots`` is accepted for protocol
+        # parity but not applied here.
         return self._transport.market_stream_backend(ws_factory=ws_factory)
 
 

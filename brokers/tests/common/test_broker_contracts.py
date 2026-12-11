@@ -159,11 +159,21 @@ def test_unconnected_raises_broker_unavailable(broker_cls: type) -> None:
         broker.get_account()
 
 
-def test_paper_streaming_is_safe_noop() -> None:
-    """Paper declares no streaming capability; its no-ops must not raise."""
+def test_paper_streaming_raises_without_backend() -> None:
+    """Deliberately updated in W1D T1 (was ``test_paper_streaming_is_safe_noop``).
+
+    Paper owns no socket backend, so subscribing must raise
+    ``StreamBackendMissing`` like every adapter — returning ``None`` made
+    callers believe they had a feed (issue 15). The backend factories still
+    hand out ``None``; binding that and subscribing raises at subscribe time.
+    """
+    from tradex_brokers.common.streaming import StreamBackendMissing
+
     broker = PaperBroker()
-    assert broker.subscribe_quotes([_INSTRUMENT], lambda q: None) is None
-    assert broker.subscribe_depth(_INSTRUMENT, lambda d: None) is None
+    with pytest.raises(StreamBackendMissing):
+        broker.subscribe_quotes([_INSTRUMENT], lambda q: None)
+    with pytest.raises(StreamBackendMissing):
+        broker.subscribe_depth(_INSTRUMENT, lambda d: None)
     assert broker.stream_backend() is None
     assert broker.market_stream_backend() is None
     assert broker.depth_stream_backend() is None

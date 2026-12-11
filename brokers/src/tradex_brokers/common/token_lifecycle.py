@@ -6,8 +6,10 @@ automatic refresh.  The manager also supports a generation-aware mint mode
 (ported from v3) where an injected ``MintStrategy`` produces tokens with
 optional expiry and refresh-token rotation.
 
-Additional helpers — ``TokenMintResult``, ``TokenBroadcast``,
-``TokenRefreshScheduler`` — support fan-out notification and periodic refresh.
+Additional helper — ``TokenBroadcast`` — supports fan-out notification.
+(``TokenRefreshScheduler``, a background periodic-refresh loop with zero
+production constructions — runtime builds ``MintTokenManager`` — was deleted
+in W1D T4.)
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import stat
 import threading
 import time
 from collections.abc import Callable
@@ -270,64 +271,6 @@ class TokenBroadcast:
     def receiver_count(self) -> int:
         """Return the number of registered receivers."""
         return len(self._receivers)
-
-
-# ---------------------------------------------------------------------------
-# TokenRefreshScheduler — periodic background refresh
-# ---------------------------------------------------------------------------
-
-
-class TokenRefreshScheduler:
-    """Background refresh loop; never mints outside the manager's generation gate."""
-
-    def __init__(self, manager: TokenLifecyclePort, interval_seconds: float) -> None:
-        self._manager = manager
-        self._interval = interval_seconds
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._refresh_count = 0
-        self._error_count = 0
-
-    def start(self) -> None:
-        """Start the background refresh thread (idempotent)."""
-        if self._thread is not None:
-            return
-        self._stop_event.clear()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def stop(self, timeout_seconds: float = 5.0) -> None:
-        """Signal the background thread to stop and wait for it."""
-        self._stop_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=timeout_seconds)
-            self._thread = None
-
-    def is_running(self) -> bool:
-        """Return ``True`` if the background thread is alive."""
-        return self._thread is not None and self._thread.is_alive()
-
-    def refresh_now(self) -> bool:
-        """Trigger an immediate refresh.  Returns ``True`` on success."""
-        try:
-            self._manager.ensure_token()
-        except Exception:  # noqa: BLE001 — error_count is the contract
-            self._error_count += 1
-            return False
-        self._refresh_count += 1
-        return True
-
-    def refresh_count(self) -> int:
-        """Return the number of successful refreshes."""
-        return self._refresh_count
-
-    def error_count(self) -> int:
-        """Return the number of failed refreshes."""
-        return self._error_count
-
-    def _run(self) -> None:
-        while not self._stop_event.wait(self._interval):
-            self.refresh_now()
 
 
 # ---------------------------------------------------------------------------
@@ -744,5 +687,4 @@ __all__ = [
     "TokenBroadcast",
     "TokenLifecyclePort",
     "TokenMintResult",
-    "TokenRefreshScheduler",
 ]

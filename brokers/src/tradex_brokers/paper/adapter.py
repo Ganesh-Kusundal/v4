@@ -42,6 +42,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
+from tradex_config.broker_limits import PAPER_LIMITS
 from tradex_domain.capabilities import require_capability
 from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType, ProductType, Timeframe
@@ -192,6 +193,9 @@ class PaperBroker(BaseBroker):
 
     #: No fallback universe — paper serves only what it was handed.
     _fallback_equities: tuple[str, ...] = ()
+    #: Paper has no venue cap and no history source — its own limits, never
+    #: another broker's (see ``tradex_config.broker_limits.PAPER_LIMITS``).
+    _limits = PAPER_LIMITS
 
     def __init__(
         self,
@@ -720,21 +724,11 @@ class PaperBroker(BaseBroker):
         """Depth stream backend (none for paper broker)."""
         return None
 
-    def subscribe_quotes(self, instruments: object, handler: object) -> object:
-        """Subscribe to quote stream (no-op for paper broker)."""
-        return None
-
-    def subscribe_depth(self, instruments: object, handler: object) -> object:
-        """Subscribe to depth stream (no-op for paper broker)."""
-        return None
-
-    def unsubscribe(self, subscription: object) -> None:
-        """Unsubscribe from a stream (no-op for paper broker)."""
-
-    def unsubscribe_instruments(
-        self, instruments: object, subscription: object | None = None
-    ) -> None:
-        """Drop instruments from the live wire set (no-op for paper broker)."""
+    # Subscribe paths are inherited from BaseBroker: with no socket backend
+    # bound they raise ``StreamBackendMissing`` — paper must never return a
+    # silent ``None`` subscription (T1). The backend factories above still
+    # return ``None`` (paper owns no socket to hand out); binding that
+    # ``None`` and then subscribing raises loudly at subscribe time.
 
     # ------------------------------------------------------------------
     # internals

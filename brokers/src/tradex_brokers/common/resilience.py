@@ -55,8 +55,7 @@ from tradex_domain.rate_limiting import (
     register_limiter,
 )
 
-from tradex_brokers.common.retry_config import HTTP_RETRY_CONFIG
-from tradex_brokers.common.retry_config import HTTPRetryConfig as RetryConfig
+from tradex_brokers.common.retry_config import HTTP_RETRY_CONFIG, HTTPRetryConfig
 
 log = logging.getLogger(__name__)
 
@@ -395,6 +394,37 @@ class CircuitBreaker:
             }
 
 
+class BucketedCircuitBreakers:
+    """One circuit breaker per rate-limit bucket (T6).
+
+    History, quotes and order mutations must not share a breaker: a failing
+    historical endpoint tripping the single shared breaker used to fail order
+    placement fast as collateral damage. Buckets are the
+    :func:`~tradex_domain.rate_limiting.bucket_for_path` names the rate
+    limiter already classes every URL into; breakers are created lazily per
+    bucket via *factory* (default: a stock :class:`CircuitBreaker`).
+    """
+
+    def __init__(self, factory: Callable[[], CircuitBreaker] | None = None) -> None:
+        self._factory = factory or CircuitBreaker
+        self._by_bucket: dict[str, CircuitBreaker] = {}
+        self._lock = threading.Lock()
+
+    def for_bucket(self, bucket: str) -> CircuitBreaker:
+        """Return the breaker for *bucket*, creating it on first use."""
+        with self._lock:
+            breaker = self._by_bucket.get(bucket)
+            if breaker is None:
+                breaker = self._factory()
+                self._by_bucket[bucket] = breaker
+            return breaker
+
+    def buckets(self) -> tuple[str, ...]:
+        """Buckets that have a breaker so far (observability/tests)."""
+        with self._lock:
+            return tuple(sorted(self._by_bucket))
+
+
 # ===========================================================================
 # 3. Safe retry
 # ===========================================================================
@@ -482,7 +512,7 @@ class RetryableHttpClient:
 
     def __init__(
         self,
-        config: RetryConfig | None = None,
+        config: HTTPRetryConfig | None = None,
         *,
         transport: Callable[..., Any],
     ) -> None:
@@ -490,7 +520,7 @@ class RetryableHttpClient:
         self._transport = transport
 
     @property
-    def config(self) -> RetryConfig:
+    def config(self) -> HTTPRetryConfig:
         return self._config
 
     @staticmethod
@@ -662,16 +692,28 @@ class ResiliencePipeline:
         self,
         rate_limiter: MultiBucketRateLimiter,
         retry: RetryableHttpClient,
-        breaker: CircuitBreaker,
+        breaker: CircuitBreaker | None = None,
         *,
+        breakers: BucketedCircuitBreakers | None = None,
         rate_limit_timeout: float | None = None,
         max_window_wait: float = 2.0,
     ) -> None:
+        if breaker is None and breakers is None:
+            raise ValueError(
+                "ResiliencePipeline needs a breaker or per-bucket breakers"
+            )
         self._rate_limiter = rate_limiter
         self._retry = retry
         self._breaker = breaker
+        self._breakers = breakers
         self._rate_limit_timeout = rate_limit_timeout
         self._max_window_wait = max_window_wait
+
+    def _breaker_for(self, bucket: str) -> CircuitBreaker:
+        if self._breakers is not None:
+            return self._breakers.for_bucket(bucket)
+        assert self._breaker is not None  # guarded in __init__
+        return self._breaker
 
     # -- public API ---------------------------------------------------------
 
@@ -725,11 +767,13 @@ class ResiliencePipeline:
                 retry_after=outcome.retry_after,
             )
 
-        # 2+3. Circuit breaker wraps the retry client call
+        # 2+3. Circuit breaker wraps the retry client call — the breaker for
+        # this URL's bucket when per-bucket breakers are wired (T6), so a
+        # tripped historical breaker never blocks order mutations.
         def _call() -> Any:
             return self._retry.send(method, url, **kwargs)
 
-        result = self._breaker.request(_call)
+        result = self._breaker_for(bucket).request(_call)
 
         # 4. A 429 response means the broker is rate-limiting us — put the same
         # bucket that gated this request into cooldown so subsequent sends fail
@@ -742,12 +786,12 @@ class ResiliencePipeline:
 
 
 __all__ = [
+    "BucketedCircuitBreakers",
     "CircuitBreaker",
     "CircuitBreakerConfig",
     "CircuitState",
     "MultiBucketRateLimiter",
     "ResiliencePipeline",
-    "RetryConfig",
     "RetryExhaustedError",
     "RetryableHttpClient",
     "RollingWindowCounter",

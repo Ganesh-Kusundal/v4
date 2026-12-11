@@ -1,8 +1,10 @@
 """Tests for v3-ported token lifecycle functionality.
 
-Covers ``TokenMintResult``, ``TokenBroadcast``, ``TokenRefreshScheduler``,
+Covers ``TokenMintResult``, ``TokenBroadcast``,
 and the generation-aware methods on ``MintTokenManager`` (``ensure_token``,
 ``current``, ``persisted_refresh_token``, ``_expired``, ``_mint_and_persist``).
+(``TokenRefreshScheduler`` was deleted in W1D T4 — zero production
+constructions; its tests went with it.)
 """
 
 from __future__ import annotations
@@ -18,7 +20,6 @@ from tradex_brokers.common.token_lifecycle import (
     MintTokenManager,
     TokenBroadcast,
     TokenMintResult,
-    TokenRefreshScheduler,
     _TokenState,
 )
 
@@ -117,56 +118,6 @@ class TestTokenBroadcast:
         fn = lambda t: None  # noqa: E731
         result = bc.register(fn)
         assert result is fn
-
-
-# ---------------------------------------------------------------------------
-# TokenRefreshScheduler
-# ---------------------------------------------------------------------------
-
-
-class TestTokenRefreshScheduler:
-    """TokenRefreshScheduler background refresh loop."""
-
-    def test_refresh_now_success(self) -> None:
-        class _FakeManager:
-            def __init__(self) -> None:
-                self.calls = 0
-
-            def ensure_token(self, **_kw: object) -> str:
-                self.calls += 1
-                return "tok"
-
-        mgr = _FakeManager()
-        sched = TokenRefreshScheduler(mgr, interval_seconds=60.0)  # type: ignore[arg-type]
-        assert sched.refresh_now() is True
-        assert sched.refresh_count() == 1
-        assert sched.error_count() == 0
-
-    def test_refresh_now_failure(self) -> None:
-        class _FakeManager:
-            def ensure_token(self, **_kw: object) -> str:
-                raise RuntimeError("fail")
-
-        mgr = _FakeManager()
-        sched = TokenRefreshScheduler(mgr, interval_seconds=60.0)  # type: ignore[arg-type]
-        assert sched.refresh_now() is False
-        assert sched.error_count() == 1
-        assert sched.refresh_count() == 0
-
-    def test_start_stop(self) -> None:
-        class _FakeManager:
-            def ensure_token(self, **_kw: object) -> str:
-                return "tok"
-
-        mgr = _FakeManager()
-        sched = TokenRefreshScheduler(mgr, interval_seconds=0.05)  # type: ignore[arg-type]
-        assert not sched.is_running()
-        sched.start()
-        assert sched.is_running()
-        # Starting again is idempotent
-        sched.start()
-        sched.stop(timeout_seconds=2.0)
-        assert not sched.is_running()
 
 
 # ---------------------------------------------------------------------------

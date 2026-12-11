@@ -132,9 +132,6 @@ class WSReconnectManager:
             return self._attempt >= self._max_retries
 
 
-# v3-compatible alias (lower-case 's' in 'Ws').
-WsReconnectManager = WSReconnectManager
-
 
 class AutoReconnectMixin:
     """Auto-reconnect for single-connection streaming backends.
@@ -300,6 +297,23 @@ class AutoReconnectMixin:
         self._last_success_at = time.monotonic()
         self._on_reconnect: Callable[[], None] | None = None
 
+    def _handle_server_disconnect(self) -> None:
+        """Close the socket on a server disconnect frame and schedule reconnect.
+
+        Shared by every backend that recognises a venue disconnect frame
+        (Dhan market + depth): without handling it the socket was left in
+        limbo with no reconnect armed (the exact Dhan throttle signature).
+        """
+        with self._state_lock:
+            ws = self._ws
+            self._ws = None
+        if ws is not None and hasattr(ws, "close"):
+            try:
+                ws.close()
+            except Exception:  # noqa: BLE001 — teardown
+                pass
+        self._schedule_reconnect()
+
     def _close_dead_socket(self, ws: Any) -> None:
         """Close a dead socket so the provider frees its slot at once.
 
@@ -412,5 +426,4 @@ __all__ = [
     "AutoReconnectMixin",
     "authorize_ws_url",
     "WSReconnectManager",
-    "WsReconnectManager",
 ]

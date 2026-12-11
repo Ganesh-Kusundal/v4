@@ -73,7 +73,7 @@ jobs:
       # `python -m pytest` here would use the setup-python interpreter, which
       # has none of these packages installed.
       - name: Parity + CQRS gate
-        run: uv run --no-sync python -m pytest trading/tests/parity trading/tests/contracts -q
+        run: uv run --no-sync python -m pytest trading/tests/parity trading/tests/contracts brokers/tests/contract -q
 
       - name: Reconciliation golden (C2)
         run: uv run --no-sync python -m pytest trading/tests/parity/test_recon_golden.py -q

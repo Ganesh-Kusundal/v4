@@ -51,7 +51,7 @@ from tradex_brokers.common.provider_common import (
     provider_key,
     unwrap_data,
 )
-from tradex_brokers.common.streaming import NullStreamBackend
+from tradex_brokers.common.streaming import StreamBackendMissing
 from tradex_brokers.common.token_lifecycle import TokenLifecyclePort
 from tradex_brokers.upstox._admin import AdminMixin
 from tradex_brokers.upstox._alerts import AlertsMixin
@@ -400,11 +400,14 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
 
         Materializes a real ``UpstoxPortfolioStreamBackend`` when the client
         has a WS transport (``ws_fetch``/``ws_token_provider``, wired by
-        ``from_fetch``). Falls back to a ``NullStreamBackend`` when no WS
-        transport exists (e.g. HTTP-only test clients).
+        ``from_fetch``). With no WS transport it raises
+        ``StreamBackendMissing`` — an HTTP-only client must never hand back
+        an inert backend a caller could bind and believe subscribed (T1).
         """
         if self._ws_fetch is None or self._ws_token_provider is None:
-            return NullStreamBackend()
+            raise StreamBackendMissing(
+                "upstox portfolio stream backend requires a WS transport"
+            )
         from tradex_brokers.upstox.ws_streams import (  # noqa: PLC0415
             UPSTOX_PORTFOLIO_AUTHORIZE_PATH,
             UpstoxPortfolioStreamBackend,
@@ -423,12 +426,13 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
 
         Materializes a real ``UpstoxMarketDataStreamBackend`` when the client
         has a WS transport (``ws_fetch``/``ws_token_provider``, wired by
-        ``from_fetch``). Falls back to a ``NullStreamBackend`` when no WS
-        transport exists (e.g. HTTP-only test clients) — parity with
-        ``portfolio_stream_backend``.
+        ``from_fetch``). With no WS transport it raises
+        ``StreamBackendMissing`` — parity with ``portfolio_stream_backend``.
         """
         if self._ws_fetch is None or self._ws_token_provider is None:
-            return NullStreamBackend()
+            raise StreamBackendMissing(
+                "upstox market-data stream backend requires a WS transport"
+            )
         from tradex_brokers.upstox.ws_streams import (  # noqa: PLC0415
             UPSTOX_MARKET_DATA_AUTHORIZE_PATH,
             UpstoxMarketDataStreamBackend,

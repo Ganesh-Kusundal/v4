@@ -36,11 +36,12 @@ import logging
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from tradex_domain.enums import Timeframe
 
+from tradex_config.broker_limits import BrokerLimits
 from tradex_domain.capabilities import BrokerCapabilities, require_capability
 from tradex_domain.errors import BrokerUnavailableError, OrderRejectedError
 from tradex_domain.instrument_lifecycle import NORMALIZED_KEY, row_status
@@ -59,9 +60,14 @@ from tradex_brokers.common.provider_common import (
     build_instrument_from_row,
     future_chain_from_master,
 )
+from tradex_brokers.common.streaming import StreamBackendMissing
 from tradex_brokers.common.token_lifecycle import TokenLifecyclePort
 
 log = logging.getLogger(__name__)
+
+#: Fallback equity universe when no master rows are loaded — one constant for
+#: the live adapters (dhan/upstox previously each carried a copy).
+DEFAULT_FALLBACK_EQUITIES: tuple[str, ...] = ("RELIANCE", "TCS", "INFY", "HDFCBANK")
 
 
 def _install_passthrough_wall(cls: type[BaseBroker]) -> None:
@@ -135,6 +141,15 @@ class BaseBroker:
     _fallback_equities: tuple[str, ...] = ()
     _fallback_index_keys: dict[str, str] = {}
 
+    #: This adapter's own intraday limits (per-broker shape). Adapters set it
+    #: to their entry in ``tradex_config.broker_limits.LIMITS_BY_BROKER``;
+    #: the base declares no venue cap so an adapter that forgets cannot
+    #: silently borrow another broker's numbers.
+    _limits: BrokerLimits = BrokerLimits(max_intraday_days=None, last_1m=None)
+
+    #: Client class ``from_fetch`` builds (per-adapter hook for the skeleton).
+    _client_cls: Any = None
+
     def __init__(
         self,
         *,
@@ -145,6 +160,11 @@ class BaseBroker:
         instrument_loader: Callable[[], Iterable[Mapping[str, Any]]] | None = None,
     ) -> None:
         self._transport = transport
+        self.rate_limiter = (
+            getattr(self._transport, "rate_limiter", None)
+            if self._transport is not None
+            else None
+        )
         self._registry = registry or InstrumentRegistry()
         self._loaded_instruments: list[Instrument] = []
         self._universe_cache_key: tuple[int, int, int, int] | None = None
@@ -171,6 +191,55 @@ class BaseBroker:
     @property
     def capabilities(self) -> BrokerCapabilities:
         return self._capabilities
+
+    @property
+    def limits(self) -> BrokerLimits:
+        """This adapter's own per-broker intraday limits.
+
+        Consumers (sync/fallback) must read limits here — from the broker
+        actually in use — never from the legacy cross-broker aggregate.
+        """
+        return self._limits
+
+    @classmethod
+    def from_fetch(
+        cls,
+        *,
+        fetch: Callable[..., Any],
+        registry: Any = None,
+        token_manager: TokenLifecyclePort | None = None,
+        allow_order_operations: bool = True,
+        instrument_loader: Callable[[], Iterable[Mapping[str, Any]]] | None = None,
+        **kwargs: Any,
+    ) -> BaseBroker:
+        """Build an adapter over an injected resilient HTTP fetch.
+
+        Shared skeleton: the per-adapter client class is ``cls._client_cls``
+        and every broker-specific keyword (client id, base URLs, tokens)
+        forwards through ``**kwargs`` to that client's own ``from_fetch``,
+        whose defaults are the broker's. The adapter construction itself
+        (transport, registry, token manager bind) is identical per broker.
+        """
+        if cls._client_cls is None:
+            raise NotImplementedError(
+                f"{cls.__name__} does not define a client class for from_fetch"
+            )
+        resolved_registry = registry or InstrumentRegistry()
+        client = cls._client_cls.from_fetch(
+            fetch=fetch,
+            registry=resolved_registry,
+            token_manager=token_manager,
+            **kwargs,
+        )
+        # Subclasses supply ``capabilities`` in their own ``__init__``.
+        broker = cast(Any, cls)(
+            transport=client,
+            registry=resolved_registry,
+            allow_order_operations=allow_order_operations,
+            instrument_loader=instrument_loader,
+        )
+        broker.set_token_manager(token_manager)
+        return broker
 
     # ------------------------------------------------------------------
     # lifecycle
@@ -353,18 +422,62 @@ class BaseBroker:
         """The adapter's OMS projection cache, or ``None`` when it keeps none."""
         return None
 
+    # -- streaming (lifted; per-adapter backend wiring stays in hooks) -----
+    #
+    # A missing socket backend raises ``StreamBackendMissing`` — never a
+    # ``None``/sentinel return: returning ``None`` made callers believe they
+    # had subscribed (issue 15). Adapters with a dedicated depth socket
+    # (Dhan) or depth-on-market-socket (Upstox) override ``subscribe_depth``;
+    # each override raises the same error when its backend is unbound.
+
+    def subscribe_quotes(self, instruments: object, handler: object) -> object:
+        """Subscribe to the quote stream via the bound market backend."""
+        if self._ws_backend is None:
+            raise StreamBackendMissing(
+                f"{type(self).__name__} stream backend not bound"
+            )
+        return self._ws_backend.subscribe_quotes(instruments, handler)  # type: ignore[arg-type]
+
+    def subscribe_depth(self, instruments: object, handler: object) -> object:
+        """Subscribe to the depth stream; adapters with a depth path override.
+
+        The default raises ``StreamBackendMissing``: an adapter with no
+        depth socket must say so, not return an inert ``None``.
+        """
+        raise StreamBackendMissing(
+            f"{type(self).__name__} stream backend not bound"
+        )
+
+    def unsubscribe(self, subscription: object) -> None:
+        """Unsubscribe *subscription* from every bound stream backend.
+
+        Dhan's two-backend loop is the general form: a subscription id is
+        known to one backend only, the other treats it as a stranger.
+        """
+        for backend in (self._ws_backend, self._depth_backend):
+            if backend is not None:
+                backend.unsubscribe(subscription)  # type: ignore[arg-type]
+
     def unsubscribe_instruments(
         self,
         instruments: Sequence[Instrument],
         subscription: object | None = None,
     ) -> None:
-        """Drop *instruments* from the live wire set (no-op by default).
+        """Drop *instruments* from the live wire set of every bound backend.
 
-        Adapters whose stream backends carry a server-side wire set override
-        this (Dhan/Upstox/paper do); the default keeps the MarketFeed cleanup
-        best-effort-safe for adapters without one.
+        Backends without a wire-set drop (or an unbound adapter, e.g. paper)
+        are skipped — cleanup stays best-effort-safe, unlike subscribing,
+        which must never silently no-op.
         """
-        return None
+        for backend in (self._ws_backend, self._depth_backend):
+            if backend is None:
+                continue
+            drop = getattr(backend, "unsubscribe_instruments", None)
+            if callable(drop):
+                if subscription is None:
+                    drop(instruments)
+                else:
+                    drop(instruments, subscription=subscription)
 
     def subscribe_depth_30(
         self,
@@ -379,6 +492,48 @@ class BaseBroker:
         ``hasattr``.
         """
         return None
+
+    # -- stream-backend factories (lazy init; adapters supply the hooks) --
+
+    def _create_order_backend(self, *, ws_factory: Any | None = None) -> Any:
+        """Hook: build this broker's order-update backend from the transport."""
+        raise NotImplementedError
+
+    def _create_market_backend(self, *, ws_factory: Any | None = None) -> Any:
+        """Hook: build this broker's market-data backend from the transport."""
+        raise NotImplementedError
+
+    def _create_depth_backend(
+        self, *, total_slots: int = 20, ws_factory: Any | None = None
+    ) -> Any:
+        """Hook: build this broker's depth backend from the transport."""
+        raise NotImplementedError
+
+    def _require_transport_for_stream(self) -> Any:
+        if self._transport is None:
+            raise BrokerUnavailableError(f"{type(self).__name__} transport not bound")
+        return self._transport
+
+    def stream_backend(self, *, ws_factory: Any | None = None) -> Any:
+        """Order-update stream backend (cached; shared across subscribers)."""
+        self._require_transport_for_stream()
+        if self._order_backend is None:
+            with self._stream_lock:
+                if self._order_backend is None:  # double-checked lazy init
+                    self._order_backend = self._create_order_backend(ws_factory=ws_factory)
+        return self._order_backend
+
+    def market_stream_backend(self, *, ws_factory: Any | None = None) -> Any:
+        """Quote tick stream backend."""
+        self._require_transport_for_stream()
+        return self._create_market_backend(ws_factory=ws_factory)
+
+    def depth_stream_backend(
+        self, *, total_slots: int = 20, ws_factory: Any | None = None
+    ) -> Any:
+        """Depth stream backend."""
+        self._require_transport_for_stream()
+        return self._create_depth_backend(total_slots=total_slots, ws_factory=ws_factory)
 
     # ------------------------------------------------------------------
     # gating / requirement helpers

@@ -27,7 +27,7 @@ from tradex_domain.value_objects import CorrelationId, OrderId
 from tradex_brokers.common.provider_client import ProviderHttpClient
 from tradex_brokers.common.provider_common import parse_timestamp
 from tradex_brokers.common.resilience import (
-    CircuitBreaker,
+    BucketedCircuitBreakers,
     ResiliencePipeline,
     RetryableHttpClient,
     limiter_for_provider,
@@ -103,10 +103,12 @@ def build_provider_client(
     def _fetch_transport(method: str, url: str, **kwargs: Any) -> Any:
         return fetch(method, url, **kwargs)
 
+    # Per-bucket breakers (T6): history/quotes/order failures trip only
+    # their own bucket's breaker, never each other's.
     pipeline = ResiliencePipeline(
         rate_limiter=limiter_for_provider(provider),
         retry=RetryableHttpClient(transport=_fetch_transport),
-        breaker=CircuitBreaker(),
+        breakers=BucketedCircuitBreakers(),
     )
     on_auth_failure: Callable[[str], None] | None
     if token_manager is not None:

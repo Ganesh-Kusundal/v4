@@ -241,22 +241,23 @@ def test_canonical_parse_format_round_trip() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_null_stream_backend_satisfies_ports() -> None:
-    from tradex_brokers.common.streaming import NullStreamBackend
-    from tradex_domain.protocols import (
-        DepthStreamPort,
-        MarketStreamPort,
-        OrderStreamPort,
-    )
+def test_missing_stream_backend_raises_typed_error() -> None:
+    # Wave 1 (W1D T1): the inert NullStreamBackend sentinel is gone. An
+    # HTTP-only Upstox client must raise StreamBackendMissing (a
+    # BrokerUnavailableError) instead of handing back a backend a caller
+    # could bind and believe subscribed.
+    from unittest.mock import MagicMock
 
-    null = NullStreamBackend()
-    assert isinstance(null, MarketStreamPort)
-    assert isinstance(null, DepthStreamPort)
-    assert isinstance(null, OrderStreamPort)
-    # inert subscriptions: handlers never fire, unsubscribe is a no-op
-    sub = null.subscribe_quotes([], lambda q: None)
-    null.unsubscribe(sub)
-    null.close()
+    from tradex_brokers.common.streaming import StreamBackendMissing
+    from tradex_brokers.upstox.client import UpstoxApiClient
+    from tradex_domain.errors import BrokerUnavailableError
+
+    assert issubclass(StreamBackendMissing, BrokerUnavailableError)
+    client = UpstoxApiClient(http=MagicMock(), registry=MagicMock())
+    with pytest.raises(StreamBackendMissing):
+        client.market_stream_backend()
+    with pytest.raises(StreamBackendMissing):
+        client.portfolio_stream_backend()
 
 
 def test_real_stream_backends_satisfy_ports() -> None:

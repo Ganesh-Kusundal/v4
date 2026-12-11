@@ -1,0 +1,32 @@
+{
+  "order_submit": {
+    "dhan": {"responses": [{"data": {"orderId": "C-1001"}}], "expect_order_id": "C-1001"},
+    "upstox": {"responses": [{"data": {"order_id": "C-2002"}}], "expect_order_id": "C-2002"}
+  },
+  "order_rejection": {
+    "dhan": {"responses": [{"_http_status": 400, "status": "failure", "message": "insufficient funds"}]},
+    "upstox": {"responses": [{"_http_status": 400, "status": "error", "errors": [{"message": "insufficient funds"}]}]}
+  },
+  "partial_fill": {
+    "dhan": {
+      "responses": [{"data": {"orderId": "42", "securityId": "2885", "orderStatus": "PARTIALLY_TRADED", "transactionType": "BUY", "orderType": "MARKET", "quantity": 10, "filledQty": 4}}],
+      "expect_filled": 4,
+      "expect_quantity": 10
+    },
+    "upstox": {
+      "responses": [{"data": {"order_id": "42", "instrument_token": "NSE_EQ|INE002A01018", "status": "open", "transaction_type": "BUY", "order_type": "MARKET", "quantity": 10, "filled_quantity": 4}}],
+      "expect_filled": 4,
+      "expect_quantity": 10
+    }
+  },
+  "rate_limit": {
+    "dhan": {"responses": [{"_http_status": 429}]},
+    "upstox": {"responses": [{"_http_status": 429}]}
+  },
+  "token_expiry_replay": {
+    "dhan": {
+      "responses": [{"_http_status": 401}, {"data": {"clientName": "Contract"}}],
+      "expect": {"clientName": "Contract"}
+    }
+  }
+}
