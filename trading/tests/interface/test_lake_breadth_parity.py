@@ -144,7 +144,7 @@ class TestLakeBreadthParity:
         )
         route_body = resp.json()
 
-        assert resp.status_code == 200
+        assert resp.status_code == 404
         assert route_body == golden["empty"]
         assert route_body["ok"] is False
         assert route_body["error"] == "empty_datalake"

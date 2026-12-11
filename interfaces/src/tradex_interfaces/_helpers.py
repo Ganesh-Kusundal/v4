@@ -39,6 +39,41 @@ def serialize_position(pos: Any) -> PositionResponse:
     )
 
 
+def engine_order_gate(session: Any | None) -> tuple[bool, str | None] | None:
+    """Ask the session's engine whether orders are allowed right now (W1A T4).
+
+    Returns ``(allowed, reason)`` when the engine exposes the brief's
+    ``orders_allowed() -> OrderGate`` surface, and ``None`` when no gate is
+    determinable (no session, or an engine that predates the W1A surface) so
+    callers keep their legacy behaviour in that case. When the gate exists it
+    fails closed: a denial *or* an exception from the gate is reported as a
+    denial, never as a pass.
+    """
+    if session is None:
+        return None
+    engine = getattr(session, "engine", None)
+    if engine is None and callable(getattr(session, "orders_allowed", None)):
+        engine = session
+    method = getattr(engine, "orders_allowed", None) if engine is not None else None
+    if not callable(method):
+        return None
+    try:
+        result = method()
+    except Exception:  # noqa: BLE001 — a gate that cannot answer denies
+        return (False, "orders_allowed_unavailable")
+    if isinstance(result, bool):
+        return (result, None if result else "orders_not_allowed")
+    if isinstance(result, dict):
+        allowed = result.get("allowed")
+        reason = result.get("reason")
+    else:
+        allowed = getattr(result, "allowed", None)
+        reason = getattr(result, "reason", None)
+    if allowed is None:
+        return (False, "orders_allowed_unavailable")
+    return (bool(allowed), None if allowed else (str(reason) if reason else "orders_not_allowed"))
+
+
 def _feed_supervisor(session: Any) -> Any | None:
     values = getattr(session, "__dict__", {})
     if "_feed_supervisor" in values:
@@ -84,9 +119,13 @@ def feed_status_payload(session: Any | None) -> dict[str, Any]:
     ``/health/ready`` gate: ``ready`` is what the UI must use to enable live
     order controls. A session with no feed supervisor (paper/backtest) reports
     ``ready=None`` and leaves live controls enabled, matching the pre-existing
-    "no supervisor means no gate" behaviour.
+    "no supervisor means no gate" behaviour. When the engine exposes
+    ``orders_allowed()`` (W1A), its answer is ANDed in either way and a denial
+    — or a gate that raises — disables the controls (fail closed, T11).
     """
     supervisor = _feed_supervisor(session) if session is not None else None
+    gate = engine_order_gate(session)
+    engine_ok = True if gate is None else gate[0]
     if supervisor is None:
         return {
             WS_MESSAGE_TYPE_KEY: "feed_status",
@@ -95,7 +134,7 @@ def feed_status_payload(session: Any | None) -> dict[str, Any]:
             "generation": None,
             "last_event_at": None,
             "age_seconds": None,
-            LIVE_ORDERS_ENABLED_KEY: True,
+            LIVE_ORDERS_ENABLED_KEY: engine_ok,
         }
     last_event_at = getattr(supervisor, "last_event_at", None)
     age: float | None = None
@@ -114,11 +153,12 @@ def feed_status_payload(session: Any | None) -> dict[str, Any]:
             else None
         ),
         "age_seconds": age,
-        LIVE_ORDERS_ENABLED_KEY: ready,
+        LIVE_ORDERS_ENABLED_KEY: ready and engine_ok,
     }
 
 
 __all__ = [
+    "engine_order_gate",
     "feed_status_payload",
     "is_ready",
     "readiness",

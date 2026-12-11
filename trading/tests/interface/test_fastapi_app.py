@@ -603,7 +603,7 @@ def test_post_order_with_session():
     assert r.status_code == 200
     data = r.json()
     assert data["order_id"] == "ORD-001"
-    assert data["status"] == "SUBMITTED"
+    assert data["status"] == "pending"
     assert data["message"] == "submitted"
     submitted = session.engine.submit.call_args.args[0]
     assert submitted.correlation_id.value == "post-session-1"
@@ -636,6 +636,24 @@ def test_post_order_rejects_active_replay_guard_and_recovers():
     guard = ReplayGuard()
     guard.acquire("run-1")
     session = TradingSession.paper(config=_CFG)
+    # W1A fail-closed cash/risk pricing needs a cache quote to price the
+    # MARKET order (INT wave-1 merge fix; mirrors test_portfolio_live_state).
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price
+
+    session.engine.cache.update_quote(
+        Quote(
+            instrument=Equity.of("NSE", "RELIANCE"),
+            ltp=Price(value=Decimal("100.25")),
+            bid=Price(value=Decimal("100.20")),
+            ask=Price(value=Decimal("100.30")),
+            timestamp=datetime.now(UTC),
+        )
+    )
     try:
         client = TestClient(
             create_app(session=session, api_key="secret", replay_guard=guard)
@@ -1530,6 +1548,23 @@ class TestPaperSessionEndToEnd:
         # Use a temporary runtime directory to avoid idempotency DB persistence
         # across test runs.
         session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path)))
+        # W1A fail-closed pricing needs a cache quote (INT wave-1 merge fix).
+        from datetime import UTC, datetime
+        from decimal import Decimal
+
+        from tradex_domain.instruments import Equity
+        from tradex_domain.market import Quote
+        from tradex_domain.value_objects import Price
+
+        session.engine.cache.update_quote(
+            Quote(
+                instrument=Equity.of("NSE", "RELIANCE"),
+                ltp=Price(value=Decimal("100.25")),
+                bid=Price(value=Decimal("100.20")),
+                ask=Price(value=Decimal("100.30")),
+                timestamp=datetime.now(UTC),
+            )
+        )
         app = create_app(session=session)
         yield TestClient(app)
         session.stop()

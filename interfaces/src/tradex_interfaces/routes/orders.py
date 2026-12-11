@@ -11,6 +11,7 @@ import logging
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from tradex_application.orders import (
     BrokerCapabilityError,
     build_modify_request,
@@ -54,6 +55,7 @@ from tradex_execution.engine import (
     IdempotencyKeyReuseMismatch,
 )
 
+from tradex_interfaces._helpers import engine_order_gate
 from tradex_interfaces.auth import (
     audit_identity,
     require_auth,
@@ -94,21 +96,67 @@ def _parse_product(body: Any) -> ProductType:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-def _map_receipt(receipt: OrderReceipt) -> OrderResponse:
-    """Map an engine ``OrderReceipt`` → ``OrderResponse``.
+def _map_receipt(receipt: OrderReceipt) -> Any:
+    """Map an engine ``OrderReceipt`` → ``OrderResponse`` (or a 422 envelope).
 
     ``submit()`` returns one type for a first submission and for an
     idempotency replay (the recorded receipt); an in-flight reservation is
     surfaced as 409 before reaching this helper.
+
+    A REJECTED receipt is HTTP 422 with the typed error envelope (W1E T6;
+    replaces the Node BFF's old 2xx+REJECTED classification). The order
+    fields ride beside the envelope so existing BFF-shaped consumers keep
+    reading ``order_id``/``status``/``message`` from the same body.
     """
     if receipt.message == IDEMPOTENCY_IN_FLIGHT:
         raise HTTPException(status_code=409, detail="idempotency key is being processed")
+    status = map_order_status(receipt.status)
+    if status == "rejected":
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {"code": "order_rejected", "message": receipt.message},
+                "order_id": receipt.order_id.value,
+                "status": status,
+                "message": receipt.message,
+            },
+        )
     return OrderResponse(
         order_id=receipt.order_id.value,
-        status=str(receipt.status),
+        status=status,
         message=receipt.message,
     )
 
+
+
+def _resolve_modify_instrument(broker: Any, symbol: Any) -> Any:
+    """Resolve a modify's ``symbol`` to exactly one instrument, or reject.
+
+    ``broker.search`` returns every row whose symbol resembles the query —
+    including a different exchange's listing of the same symbol. Picking the
+    first hit (the old behaviour) silently modifies against whichever
+    security the vendor listed first. The modify must name exactly one
+    instrument by exact symbol, or it is refused (422) and nothing is sent.
+    """
+    wanted = str(symbol).strip().upper()
+    hits = list(broker.search(symbol))
+    exact = [
+        hit
+        for hit in hits
+        if str(getattr(hit, "symbol", "")).strip().upper() == wanted
+    ]
+    if len(exact) == 1:
+        return exact[0]
+    if not hits or not exact:
+        raise HTTPException(status_code=422, detail=UNKNOWN_SYMBOL_MESSAGE)
+    ids = ", ".join(
+        str(getattr(hit, "instrument_id", getattr(hit, "symbol", "?"))) for hit in exact
+    )
+    raise HTTPException(
+        status_code=422,
+        detail=f"ambiguous symbol {wanted!r}: matches {len(exact)} instruments ({ids}); "
+        "refusing to guess",
+    )
 
 
 def _require_idempotency_key(value: str | None) -> CorrelationId:
@@ -148,17 +196,33 @@ def _request_replay_guard(request: Request | None) -> ReplayGuard | None:
 
 
 def _live_orders_enabled(request: Request | None, session: Any) -> bool:
+    """Legacy live-orders flag AND the engine gate (W1E T11, fail closed).
+
+    The engine's ``orders_allowed()`` (W1A) is the one gate: when it exists
+    and denies — or raises — this returns ``False`` regardless of what the
+    legacy app/config/session flags say. When no engine gate is determinable
+    (an engine predating the W1A surface) the legacy flag decides, so this
+    route keeps working until W1A lands; the engine pipeline still enforces
+    its own gates on submit either way.
+    """
     app = getattr(request, "app", None) if request is not None else None
     state = getattr(app, "state", None) if app is not None else None
+    legacy: bool | None = None
     if state is not None:
         if hasattr(state, "live_orders_enabled"):
-            return bool(state.live_orders_enabled)
-        cfg = getattr(state, "config", None)
-        if cfg is not None and hasattr(cfg, "live_orders_enabled"):
-            return bool(cfg.live_orders_enabled)
-    return bool(
-        getattr(session, "_live_orders_enabled", getattr(session, "live_orders_enabled", True))
-    )
+            legacy = bool(state.live_orders_enabled)
+        else:
+            cfg = getattr(state, "config", None)
+            if cfg is not None and hasattr(cfg, "live_orders_enabled"):
+                legacy = bool(cfg.live_orders_enabled)
+    if legacy is None:
+        legacy = bool(
+            getattr(session, "_live_orders_enabled", getattr(session, "live_orders_enabled", True))
+        )
+    gate = engine_order_gate(session)
+    if gate is not None and not gate[0]:
+        return False
+    return legacy
 
 
 @_base_router.get(
@@ -174,7 +238,7 @@ async def list_orders(
         return []
     orders = session.engine.all_orders()
     result = [
-        OrderResponse(order_id=str(o.order_id), status=str(o.status))
+        OrderResponse(order_id=str(o.order_id), status=map_order_status(o.status))
         for o in orders
     ]
     if status is not None:
@@ -192,7 +256,7 @@ async def get_order(
     try:
         oid = order_id if isinstance(order_id, OrderId) else OrderId(value=str(order_id))
         order = lookup_order(session.engine, session.broker, oid)
-        return OrderResponse(order_id=str(order.order_id), status=str(order.status))
+        return OrderResponse(order_id=str(order.order_id), status=map_order_status(order.status))
     except Exception as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
@@ -268,6 +332,8 @@ async def place_bracket_order(
         raise
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except IdempotencyKeyReuseMismatch as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IdempotencyInflight as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
@@ -296,7 +362,7 @@ async def modify_order(
 
         symbol = payload.get("symbol")
         if symbol is not None:
-            instrument = session.broker.search(symbol)[0]
+            instrument = _resolve_modify_instrument(session.broker, symbol)
         else:
             instrument = existing.instrument
 

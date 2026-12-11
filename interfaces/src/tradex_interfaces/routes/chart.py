@@ -244,36 +244,20 @@ def _backtest_engine(initial_capital: Any = None) -> Any:
     Costs are on unconditionally. A caller must not be able to switch them off
     in a run whose output is read as evidence for promoting a strategy.
     """
-    from tradex_execution.fees import FeeCalculator
-    from tradex_execution.risk import RiskManager
-    from tradex_execution.slippage import PercentageSlippageModel
-    from tradex_replay.backtest import BacktestEngine
+    # One entry (W1E T4): the chart builds its engine through the same
+    # builder the agent tool uses, so fees/slippage/risk are on identically
+    # everywhere. This wrapper keeps this route's input shapes: a bare
+    # capital, ``None``, or the pre-d9eeeecb dict body; falsy falls back to
+    # the default, as ``body.get("initial_capital") or DEFAULT`` did.
+    # (RiskManager class default allow_short=True is the research-surface
+    # choice — see agent.tools.build_backtest_engine.)
+    from tradex_interfaces.agent.tools import build_backtest_engine
+    from tradex_interfaces.contracts import BacktestConfig
 
-    # This is a research backtest surface, so it uses the RiskManager class
-    # default (allow_short=True): the operator is exploring what a strategy
-    # WOULD do, including shorting. The live/paper session is where the safety
-    # default applies — RiskConfig.allow_short defaults to False there, and
-    # boot() binds it. A UI backtest that allowed shorts the live session
-    # rejects would be a research answer, not a live one; the operator aligns
-    # the two by configuration, not by crippling the research surface.
-    risk = RiskManager()
-    # An unavailable balance is unknown, not zero: under the backtest the
-    # provider is the run's own ledger, so this only bites if that binding is
-    # ever lost, and losing it must stop BUYs rather than wave them through.
-    risk.fail_closed_cash = True
-    # Backward compat: accept pre-d9eeeecb dict body shape.
     if isinstance(initial_capital, dict):
         initial_capital = initial_capital.get("initial_capital")
-    # Preserve old falsy-as-default semantics (`... or DEFAULT`).
     capital = int(initial_capital) if initial_capital else int(DEFAULT_INITIAL_CAPITAL)
-    return BacktestEngine(
-        initial_capital=capital,
-        risk_manager=risk,
-        fee_calculator=FeeCalculator(),
-        slippage_model=PercentageSlippageModel(
-            _BACKTEST_SLIPPAGE_BPS / Decimal("10000")
-        ),
-    )
+    return build_backtest_engine(BacktestConfig(initial_capital=capital))
 
 
 
@@ -1070,7 +1054,14 @@ def create_chart_router(
             _backtest_candles, instrument, tf, start - timedelta(days=1), end
         )
         if not candles:
-            return {"metrics": None, "equity_curve": [], "trades": []}
+            # No bars is an error, not a 200 with empty metrics (W1E T3):
+            # an empty result here means the lake has nothing for this
+            # window, and serving it as a successful empty backtest is
+            # indistinguishable from a strategy that simply never traded.
+            raise HTTPException(
+                status_code=404,
+                detail=f"no bars for {exchange}:{symbol} in the requested window",
+            )
 
         engine = _backtest_engine(body.initial_capital)
         try:
@@ -1180,9 +1171,11 @@ def create_chart_router(
 
         from tradex_market_data.market_provider import BulkPrefetchMarketProvider
         from tradex_strategy.core.scanner import (
+            ScannerClockUnavailableError,
             ScannerDataUnavailableError,
             ScannerEngine,
             ScannerProviderUnavailableError,
+            ScannerRankUnavailableError,
             ScannerUniverseUnavailableError,
         )
         from tradex_strategy.extensions import scanners as scanners_pkg
@@ -1215,12 +1208,18 @@ def create_chart_router(
         # pass; per-instrument history() then slices memory instead of
         # re-walking Hive partitions 500 times (~100 s -> seconds).
         symbols = list({getattr(i, "symbol") for i in definition.universe})
-        market = await asyncio.to_thread(
-            BulkPrefetchMarketProvider,
-            symbols,
-            decision - timedelta(days=window_days),
-            decision,
-        )
+        try:
+            market = await asyncio.to_thread(
+                BulkPrefetchMarketProvider,
+                symbols,
+                decision - timedelta(days=window_days),
+                decision,
+            )
+        except Exception as exc:
+            # Provider construction is part of the route's own read, not the
+            # caller's request: same 502 as a provider read failing inside
+            # the engine (W1E T7; this used to escape as an unhandled 500).
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
         engine = ScannerEngine(
             market,
             window_days=window_days,
@@ -1259,6 +1258,11 @@ def create_chart_router(
         except ScannerDataUnavailableError as exc:
             # The window was named and the datalake has nothing in it:
             # an explicit error, not "nothing matched".
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (ScannerClockUnavailableError, ScannerRankUnavailableError) as exc:
+            # The engine refused to decide/rank on this request's terms
+            # (W1E T7): a refusal the caller can act on, answered 422
+            # instead of escaping as an unhandled 500.
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {
             "scanner": scanner_id,

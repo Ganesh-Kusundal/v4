@@ -13,7 +13,6 @@ from typing import Any
 
 from tradex_analytics import ValidationReportError, round_trips_from_fills
 from tradex_market_data.window_loader import MarketWindowLoader
-from tradex_replay.backtest import BacktestEngine
 
 from tradex_interfaces.agent.schemas import (
     DEFAULT_HISTORY_LIMIT,
@@ -114,20 +113,65 @@ def result_to_dict(
     return out
 
 
+#: Slippage the shared backtest entry assumes, in basis points of fill
+#: price (mirrors the chart route's ``_BACKTEST_SLIPPAGE_BPS``; same knob as
+#: the canonical script's ``--slippage-bps``).
+_BACKTEST_SLIPPAGE_BPS = "5"
+
+
+def build_backtest_engine(config: Any = None) -> Any:
+    """Build the one ``BacktestEngine`` every backtest entry runs on (W1E T4).
+
+    Costs and risk are always on (AC-2): a ``FeeCalculator``, a
+    ``RiskManager`` failing closed on an unknown cash balance (which is what
+    arms the cash ledger floor), and the 5 bps slippage model. ``config`` is
+    a :class:`~tradex_interfaces.contracts.BacktestConfig` (or a plain dict
+    coerced through it — unknown keys are rejected, never ignored).
+    """
+    from decimal import Decimal
+
+    from tradex_execution.fees import FeeCalculator
+    from tradex_execution.risk import RiskManager
+    from tradex_execution.slippage import PercentageSlippageModel
+
+    # Resolved here, not at module import: the class is looked up on its
+    # module at build time so tests can substitute it there.
+    from tradex_replay.backtest import BacktestEngine
+
+    from tradex_interfaces.contracts import BacktestConfig
+
+    cfg = (
+        config
+        if isinstance(config, BacktestConfig)
+        else BacktestConfig(**dict(config or {}))
+    )
+    risk = RiskManager()
+    risk.fail_closed_cash = True
+    return BacktestEngine(
+        fee_calculator=FeeCalculator(),
+        risk_manager=risk,
+        slippage_model=PercentageSlippageModel(
+            Decimal(_BACKTEST_SLIPPAGE_BPS) / Decimal("10000")
+        ),
+        **cfg.model_dump(exclude_none=True),
+    )
+
+
 def run_backtest(
     strategy: Any,
     candles: list[Any],
     *,
-    config: dict[str, Any] | None = None,
+    config: Any = None,
     correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """Run ``BacktestEngine`` over ``(strategy, candles)`` and serialize the result.
 
-    ``config`` is passed straight to ``BacktestEngine.__init__`` (e.g.
-    ``initial_capital``, ``slippage_model``, ``partial_fills``). This is the
-    single core tool every higher-level surface (HTTP, MCP, agent) reuses.
+    ``config`` is a ``BacktestConfig`` (or dict coerced through it); unknown
+    keys are rejected. This is the single core tool every higher-level
+    surface (HTTP, MCP, agent) reuses, reached through
+    :func:`build_backtest_engine` so costs and risk are on by default.
     """
-    engine = BacktestEngine(**dict(config or {}))
+    engine = build_backtest_engine(config)
     result = engine.run(strategy, list(candles))
     as_of = None
     if candles:

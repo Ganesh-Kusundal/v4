@@ -220,17 +220,17 @@ class TestAccessorsAreWired:
         with pytest.raises(ValidationReportStoreError, match="rehydrate"):
             ValidationReportStore(str(tmp_path / "x.db"), rehydrate=None)
 
-    def test_no_persistence_session_leaves_the_accessor_none(self):
-        """A session booted with no persistence path has no event store.
-
-        That is the honest answer, and the route must render it as absent
-        rather than inventing an empty log.
+    def test_default_persistence_session_wires_the_accessor(self, tmp_path):
+        """Journal always (W1A T1): a paper session booted with no explicit
+        persistence path derives the default path and wires the accessor;
+        the safety report reads the (empty) log rather than an absent one.
+        Supersedes the pre-W1A no-persistence expectation.
         """
         cfg = _unbounded_risk(AppConfig())
-        cfg = replace(cfg, mode="paper")
+        cfg = replace(cfg, mode="paper", runtime_dir=str(tmp_path))
         session = boot(cfg, broker=PaperBroker(), wire_strategies=False)
         try:
-            assert session.event_store is None
+            assert session.event_store is not None
             report = build_safety_report(session)
             assert report.unknown_orders == ()
             assert report.reconciliation_checked is False

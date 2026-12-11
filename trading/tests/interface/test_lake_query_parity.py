@@ -94,7 +94,7 @@ class TestLakeQueryParity:
         )
         route_body = resp.json()
 
-        assert resp.status_code == 200
+        assert resp.status_code == 422
         assert route_body == _load_golden()["refusal"]
         assert route_body["ok"] is False
         assert route_body["error"] == "query_not_allowed"
@@ -107,6 +107,6 @@ class TestLakeQueryParity:
         )
         route_body = resp.json()
 
-        assert resp.status_code == 200
+        assert resp.status_code == 422
         assert route_body == _load_golden()["empty"]
         assert route_body["error"] == "sql_required"

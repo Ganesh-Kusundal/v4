@@ -200,6 +200,7 @@ class TestGapSyncParity:
         install({})
 
         resp = _client().post("/api/lake/gap-sync", json={"symbols": ["ZZZ"], "dry_run": True})
+        assert resp.status_code == 404
         assert resp.json() == _load_golden()["no_symbols"]
         assert resp.json()["error"] == "no_matching_existing_symbols"
 
@@ -211,7 +212,7 @@ class TestGapSyncParity:
         resp = _client().post("/api/lake/gap-sync", json={})
         route_body = resp.json()
 
-        assert resp.status_code == 200
+        assert resp.status_code == 503
         assert route_body["error"] == golden["error"] == "broker_unavailable"
         assert route_body["detail"] == golden["detail"]
         assert "dhan:" in route_body["detail"]

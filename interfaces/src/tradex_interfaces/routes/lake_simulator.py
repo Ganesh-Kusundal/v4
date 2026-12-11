@@ -18,6 +18,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tradex_interfaces.auth.deps import require_auth
@@ -219,9 +220,22 @@ def _run_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
     return {"params": params, "source": "datalake", "via": "core", **result}
 
 
+#: Failure classes whose payload keeps its shape but must not ride HTTP 200
+#: (W1E T13). A well-formed symbol with no lake bars is a 404; an unservable
+#: failure class with no mapping is a 500.
+_SIMULATE_FAILURE_STATUS: dict[str, int] = {"lake_unavailable": 404}
+
+
+def _simulate_response(result: dict[str, Any]) -> Any:
+    if result.get("ok") is False:
+        status_code = _SIMULATE_FAILURE_STATUS.get(str(result.get("error")), 500)
+        return JSONResponse(status_code=status_code, content=result)
+    return result
+
+
 @router.post("/simulate", dependencies=[Depends(require_auth)])
-async def lake_simulate(body: LakeSimulateRequest) -> dict[str, Any]:
-    return await asyncio.to_thread(_run_simulate, body)
+async def lake_simulate(body: LakeSimulateRequest) -> Any:
+    return _simulate_response(await asyncio.to_thread(_run_simulate, body))
 
 
 class LakePortfolioRequest(BaseModel):
@@ -749,10 +763,14 @@ def _round2(n: float) -> float:
 def sanitize_simulate_params(raw: dict[str, Any]) -> dict[str, Any]:
     """TS ``sanitizeBacktestParams`` parity, including clamps and errors."""
     raw_sym = str(raw.get("symbol") or "").strip().upper() or "RELIANCE.NS"
-    symbol = raw_sym if _SAFE_SYMBOL_RE.match(raw_sym) else "RELIANCE.NS"
+    if not _SAFE_SYMBOL_RE.match(raw_sym):
+        raise SimulateValidationError(f"Unknown symbol: {raw_sym!r}")
+    symbol = raw_sym
 
     raw_strategy = str(raw.get("strategy") or "").strip() or "sma_crossover"
-    strategy = raw_strategy if raw_strategy in VALID_STRATEGIES else "sma_crossover"
+    if raw_strategy not in VALID_STRATEGIES:
+        raise SimulateValidationError(f"Unknown strategy: {raw_strategy!r}")
+    strategy = raw_strategy
 
     fast_period = _clamp_int(
         raw.get("fast_period"), 2, 100, 14 if strategy == "rsi_mean_reversion" else 15

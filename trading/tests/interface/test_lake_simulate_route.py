@@ -100,7 +100,7 @@ class TestLakeSimulateRoute:
 
     def test_unknown_symbol_is_unavailable(self, _lake):
         resp = _client().post("/api/lake/simulate", json={"symbol": "NOPE.NS"})
-        assert resp.status_code == 200
+        assert resp.status_code == 404
         body = resp.json()
         assert body["ok"] is False
         assert body["error"] == "lake_unavailable"

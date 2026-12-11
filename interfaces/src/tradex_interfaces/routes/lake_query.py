@@ -22,6 +22,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tradex_interfaces.auth.deps import require_auth
@@ -106,6 +107,33 @@ class LakeGapSyncRequest(BaseModel):
     budget_seconds: int = 900
     dry_run: bool = False
     wait: bool = True
+
+
+#: Failure classes the lake runners report as ``{"ok": False, ...}`` and the
+#: HTTP status each must ride instead of 200 (W1E T13). The payload shape is
+#: preserved verbatim — only the status changes — so existing BFF/parity
+#: consumers keep reading the same body. Unmapped failure classes are 500:
+#: a failure with no name is a server fault, not a client one.
+_FAILURE_STATUS: dict[str, int] = {
+    "sql_required": 422,
+    "query_not_allowed": 422,
+    "query_failed": 500,
+    "invalid_rank_by": 422,
+    "look_ahead_bias": 422,
+    "invalid_window": 422,
+    "empty_datalake": 404,
+    "no_matching_existing_symbols": 404,
+    "broker_unavailable": 503,
+    "sync_locked": 409,
+    "gap_sync_failed": 500,
+}
+
+
+def _lake_response(payload: Any) -> Any:
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        status_code = _FAILURE_STATUS.get(str(payload.get("error")), 500)
+        return JSONResponse(status_code=status_code, content=payload)
+    return payload
 
 
 def _json_safe(value: Any) -> Any:
@@ -868,7 +896,7 @@ def _run_intraday_screener(
         FROM latest l
         CROSS JOIN max_day m
         CROSS JOIN stats s
-        ORDER BY l.rank_score DESC
+        ORDER BY l.rank_score DESC, l.symbol ASC
         LIMIT {limit}
         """
 
@@ -2078,27 +2106,31 @@ def _run_query(sql: str, limit: int) -> dict[str, Any]:
 
 
 @router.post("/query", dependencies=[Depends(require_auth)])
-async def lake_query(body: LakeQueryRequest) -> dict[str, Any]:
+async def lake_query(body: LakeQueryRequest) -> Any:
     sql = (body.sql or "").strip()
     if not sql:
-        return {"ok": False, "error": "sql_required", "detail": "sql parameter is required"}
+        return _lake_response(
+            {"ok": False, "error": "sql_required", "detail": "sql parameter is required"}
+        )
     limit = max(1, min(500, int(body.limit or 100)))
-    return await asyncio.to_thread(_run_query, sql, limit)
+    return _lake_response(await asyncio.to_thread(_run_query, sql, limit))
 
 
 @router.post("/breadth", dependencies=[Depends(require_auth)])
-async def lake_breadth(body: LakeBreadthRequest) -> dict[str, Any]:
+async def lake_breadth(body: LakeBreadthRequest) -> Any:
     dma = max(5, min(200, int(body.dma or 50)))
     days = max(1, min(60, int(body.days or 10)))
-    return await asyncio.to_thread(
-        _cached_lake_call,
-        ("breadth", str(_ohlcv_base_path()), dma, days),
-        lambda: _run_breadth(dma, days),
+    return _lake_response(
+        await asyncio.to_thread(
+            _cached_lake_call,
+            ("breadth", str(_ohlcv_base_path()), dma, days),
+            lambda: _run_breadth(dma, days),
+        )
     )
 
 
 @router.post("/momentum", dependencies=[Depends(require_auth)])
-async def lake_momentum(body: LakeMomentumRequest) -> dict[str, Any]:
+async def lake_momentum(body: LakeMomentumRequest) -> Any:
     lookback = max(10, min(252, int(body.lookback_days or 63)))
     direction = str(body.direction or "strong").lower()
     if direction not in ("strong", "weak"):
@@ -2106,50 +2138,60 @@ async def lake_momentum(body: LakeMomentumRequest) -> dict[str, Any]:
     limit = max(1, min(50, int(body.limit or 15)))
     min_price = max(0.0, float(body.min_price or 20))
     only_above_sma50 = bool(body.only_above_sma50)
-    return await asyncio.to_thread(
-        _run_momentum, lookback, direction, limit, min_price, only_above_sma50
+    return _lake_response(
+        await asyncio.to_thread(
+            _run_momentum, lookback, direction, limit, min_price, only_above_sma50
+        )
     )
 
 
 @router.post("/intraday-screener", dependencies=[Depends(require_auth)])
-async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> dict[str, Any]:
+async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> Any:
     limit = max(5, min(500, int(body.limit or 60)))
     min_price = max(5.0, float(body.min_price or 20))
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
-    return await asyncio.to_thread(
-        _cached_lake_call,
-        ("intraday_screener", str(_ohlcv_base_path()), limit, min_price, min_avg_volume),
-        lambda: _run_intraday_screener(limit, min_price, min_avg_volume),
+    return _lake_response(
+        await asyncio.to_thread(
+            _cached_lake_call,
+            ("intraday_screener", str(_ohlcv_base_path()), limit, min_price, min_avg_volume),
+            lambda: _run_intraday_screener(limit, min_price, min_avg_volume),
+        )
     )
 
 
 @router.post("/intraday-screener/run", dependencies=[Depends(require_auth)])
 async def lake_run_intraday_screener(
     body: LakeRunIntradayScreenerRequest,
-) -> dict[str, Any]:
-    return await asyncio.to_thread(
-        _run_run_intraday_screener, body.model_dump(exclude_none=True)
+) -> Any:
+    return _lake_response(
+        await asyncio.to_thread(
+            _run_run_intraday_screener, body.model_dump(exclude_none=True)
+        )
     )
 
 
 @router.post("/intraday-screener/backtest", dependencies=[Depends(require_auth)])
 async def lake_backtest_intraday_screener(
     body: LakeBacktestIntradayScreenerRequest,
-) -> dict[str, Any]:
-    return await asyncio.to_thread(
-        _run_backtest_intraday_screener, body.model_dump(exclude_none=True)
+) -> Any:
+    return _lake_response(
+        await asyncio.to_thread(
+            _run_backtest_intraday_screener, body.model_dump(exclude_none=True)
+        )
     )
 
 
 @router.post("/candles", dependencies=[Depends(require_auth)])
-async def lake_candles(body: LakeCandlesRequest) -> dict[str, Any]:
-    return await asyncio.to_thread(
-        _run_candles, body.symbol, body.days, body.interval
+async def lake_candles(body: LakeCandlesRequest) -> Any:
+    return _lake_response(
+        await asyncio.to_thread(
+            _run_candles, body.symbol, body.days, body.interval
+        )
     )
 
 
 @router.post("/gap-sync", dependencies=[Depends(require_auth)])
-async def lake_gap_sync(body: LakeGapSyncRequest) -> dict[str, Any]:
+async def lake_gap_sync(body: LakeGapSyncRequest) -> Any:
     args: dict[str, Any] = {
         "symbols": body.symbols,
         "lookback_days": body.lookback_days,
@@ -2171,7 +2213,7 @@ async def lake_gap_sync(body: LakeGapSyncRequest) -> dict[str, Any]:
                 _gap_sync_job["last_error"] = str(
                     report.get("detail") or report.get("error") or "gap_sync_failed"
                 )
-        return report
+        return _lake_response(report)
     with _gap_sync_lock:
         if _gap_sync_job["status"] == "running":
             return {

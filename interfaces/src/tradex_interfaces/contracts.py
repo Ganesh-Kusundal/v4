@@ -141,6 +141,22 @@ class ScannerRunRequest(_Strict):
     as_of: str | None = None
 
 
+class BacktestConfig(_Strict):
+    """Typed backtest-engine knobs (W1E T4) — the one config both the chart
+    and agent backtest entries accept.
+
+    Deliberately value-only: ``fee_calculator`` / ``slippage_model`` /
+    ``risk_manager`` are **not** fields, so no caller can switch costs or the
+    cash floor off in a run whose numbers are read as evidence. Unknown keys
+    are rejected (``extra="forbid"``) rather than silently ignored.
+    """
+
+    initial_capital: float | None = None
+    partial_fills: bool = False
+    max_fill_fraction: float | None = None
+    latency_bars: int = 0
+
+
 class BacktestResponse(VersionedResponse):
     model_config = ConfigDict(extra="forbid")
 

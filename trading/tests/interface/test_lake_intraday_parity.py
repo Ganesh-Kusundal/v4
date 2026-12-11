@@ -200,7 +200,7 @@ def post(path: str, payload: dict, lake_root: Path = DATA_ROOT) -> dict:
     if key not in _BODIES:
         with lake_client(lake_root) as client:
             resp = client.post(path, json=payload)
-        assert resp.status_code == 200, resp.text
+        assert resp.status_code == 200 or resp.json().get("ok") is False, resp.text
         _BODIES[key] = resp.json()
     return _BODIES[key]
 

@@ -216,7 +216,7 @@ def test_bracket_routes_through_engine_pipeline() -> None:
     assert resp.status_code == 200, resp.text
     assert resp.json() == {
         "order_id": "bracket-1",
-        "status": "SUBMITTED",
+        "status": "pending",
         "message": "submitted",
     }
     assert len(session.engine.submitted) == 1
@@ -244,15 +244,16 @@ def test_bracket_idempotent_replay_returns_original_id() -> None:
     assert resp.status_code == 200, resp.text
     assert resp.json() == {
         "order_id": "bracket-original",
-        "status": "SUBMITTED",
+        "status": "pending",
         "message": "idempotency_replay",
     }
     assert len(session.engine.submitted) == 1
 
 
 def test_bracket_risk_rejection_is_surfaced() -> None:
-    """A risk-rejected bracket returns the engine receipt (status REJECTED)
-    so clients can tell a refused bracket from a placed one."""
+    """A risk-rejected bracket receipt is HTTP 422 with the typed envelope
+    (W1E T6), order fields beside it, so clients can tell a refused bracket
+    from a placed one."""
     session = _FakeSession(
         engine=_FakeEngine(
             result=OrderReceipt(
@@ -264,12 +265,12 @@ def test_bracket_risk_rejection_is_surfaced() -> None:
     )
     client = TestClient(create_app(session=session))
     resp = _post_bracket(client, "bracket-risk")
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {
-        "order_id": "rejected",
-        "status": "REJECTED",
-        "message": "risk_check_failed",
-    }
+    assert resp.status_code == 422, resp.text
+    body = resp.json()
+    assert body["error"] == {"code": "order_rejected", "message": "risk_check_failed"}
+    assert body["order_id"] == "rejected"
+    assert body["status"] == "rejected"
+    assert body["message"] == "risk_check_failed"
 
 
 # ---------------------------------------------------------------------------

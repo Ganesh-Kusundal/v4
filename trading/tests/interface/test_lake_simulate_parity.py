@@ -44,13 +44,17 @@ class TestLakeSimulateParity:
         assert result == _golden()[case_name]
 
     def test_sanitize_defaults_match_ts(self):
-        from tradex_interfaces.routes.lake_simulator import sanitize_simulate_params
+        from tradex_interfaces.routes.lake_simulator import (
+            SimulateValidationError,
+            sanitize_simulate_params,
+        )
 
         assert sanitize_simulate_params({})["strategy"] == "sma_crossover"
         assert sanitize_simulate_params({})["fast_period"] == 15
         assert sanitize_simulate_params({})["slow_period"] == 45
         assert sanitize_simulate_params({"strategy": "rsi_mean_reversion"})["fast_period"] == 14
-        assert sanitize_simulate_params({"strategy": "bogus"})["strategy"] == "sma_crossover"
+        with pytest.raises(SimulateValidationError):
+            sanitize_simulate_params({"strategy": "bogus"})
         clamped = sanitize_simulate_params({"fast_period": 999, "slow_period": 1})
         assert clamped["slow_period"] > clamped["fast_period"]
 

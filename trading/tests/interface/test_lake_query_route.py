@@ -83,7 +83,7 @@ class TestLakeQueryRoute:
             "/api/lake/query", json={"sql": "DROP TABLE ohlcv", "limit": 5}
         )
 
-        assert resp.status_code == 200
+        assert resp.status_code == 422
         body = resp.json()
         assert body["ok"] is False
         assert body["error"] == "query_not_allowed"
@@ -96,7 +96,7 @@ class TestLakeQueryRoute:
             "/api/lake/query", json={"sql": "  ", "limit": 5}
         )
 
-        assert resp.status_code == 200
+        assert resp.status_code == 422
         body = resp.json()
         assert body["ok"] is False
         assert body["error"] == "sql_required"

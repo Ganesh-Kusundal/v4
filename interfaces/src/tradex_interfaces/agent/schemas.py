@@ -210,6 +210,14 @@ def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
     if config is not None and not isinstance(config, dict):
         raise ValueError("invalid config: must be an object")
     if config is not None:
+        # Typed config (W1E T4): unknown keys are rejected here at the MCP
+        # boundary instead of leaking into BacktestEngine(**config).
+        from tradex_interfaces.contracts import BacktestConfig
+
+        try:
+            BacktestConfig(**config)
+        except Exception as exc:
+            raise ValueError(f"invalid config: {exc}") from exc
         normalized["config"] = dict(config)
 
     if "correlation_id" in args:
@@ -308,8 +316,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "config": {
                     "type": "object",
                     "description": (
-                        "BacktestEngine config (initial_capital, slippage_model, "
-                        "partial_fills). Costs and the cash floor are always on."
+                        "Typed BacktestConfig (initial_capital, partial_fills, "
+                        "max_fill_fraction, latency_bars); unknown keys are "
+                        "rejected. Costs (fees + slippage) and the cash floor "
+                        "are always on and cannot be configured off."
                     ),
                 },
                 "correlation_id": {

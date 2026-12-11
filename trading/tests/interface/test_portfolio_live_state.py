@@ -58,9 +58,16 @@ def _risk() -> RiskConfig:
 
 
 @pytest.fixture
-def session() -> TradingSession:
-    """A real booted paper session, stopped by the fixture."""
-    session = TradingSession.paper(config=AppConfig(mode="paper", risk=_risk()))
+def session(tmp_path) -> TradingSession:
+    """A real booted paper session, stopped by the fixture.
+
+    Isolated runtime_dir (INT wave-1 merge fix): journal-always boot shares
+    the default runtime journal, whose accumulated fills refuse a fresh
+    cash anchor — each test gets its own journal.
+    """
+    session = TradingSession.paper(
+        config=AppConfig(mode="paper", risk=_risk(), runtime_dir=str(tmp_path))
+    )
     session.start()
     yield session  # type: ignore[misc]
     session.stop()
