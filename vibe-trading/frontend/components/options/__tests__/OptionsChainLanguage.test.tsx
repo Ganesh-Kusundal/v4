@@ -54,5 +54,5 @@ it("ignores a late response after unmount instead of overwriting a new chain", a
   await screen.findByText(/MSFT/);
   await act(async () => { complete(chain); });
   expect(screen.getByText(/MSFT/)).toBeInTheDocument();
-  expect(JSON.parse(sessionStorage.getItem("vibe-analysis-v1:options-chain")!).data.ticker).toBe("MSFT");
+  expect(sessionStorage.getItem("vibe-analysis-v1:options-chain")).toBeNull();
 });
