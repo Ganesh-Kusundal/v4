@@ -102,3 +102,92 @@ def test_snapshot_does_not_write_quotes(monkeypatch) -> None:
     assert Decimal(frame["ltp"]) == Decimal("250")
     # ...without writing it into broker state.
     assert set_quote_calls == []
+
+
+# ---------------------------------------------------------------------------
+# W3D T8: datalake root resolved at call time via datalake_root()
+# ---------------------------------------------------------------------------
+
+
+def test_stream_sites_do_not_import_datalake_root_constant() -> None:
+    """No stale import-time ``DATALAKE_ROOT`` importer remains in stream files.
+
+    The ``paths`` shim exists only for stale importers; W3D T8 switches
+    its three sites to the ``datalake_root()`` resolver so the shim can
+    be deleted when the last importer switches.
+    """
+    from pathlib import Path
+
+    routes = Path(__file__).resolve().parents[1] / "src/tradex_interfaces/routes"
+    for name in ("stream.py", "stream_indicators.py"):
+        src = (routes / name).read_text()
+        assert "DATALAKE_ROOT" not in src, name
+        assert "datalake_root()" in src, name
+
+
+def test_replay_candle_loader_follows_env_set_after_import(monkeypatch, tmp_path) -> None:
+    """``_load_replay_candles`` builds its store at the call-time root."""
+    from tradex_domain.enums import Timeframe
+    from tradex_interfaces.routes.stream import _load_replay_candles
+    from tradex_market_data.window_loader import MarketSource
+    from tradex_runtime.replay_controller import ReplayStartParams
+
+    captured: dict = {}
+
+    class _CapturingStore:
+        def __init__(self, root, metrics=None):  # noqa: ANN001 - fake seam
+            captured["root"] = root
+
+    class _EmptyLoader:
+        def __init__(self, provider=None):  # noqa: ANN001 - fake seam
+            pass
+
+        def load_replay_m1(self, equity, minutes, start_time):  # noqa: ANN001, ANN202
+            return SimpleNamespace(source=MarketSource.NONE, candles=())
+
+    monkeypatch.setattr("tradex_market_data.parquet_storage.ParquetStorage", _CapturingStore)
+    monkeypatch.setattr(
+        "tradex_market_data.market_provider.ParquetMarketProvider",
+        lambda store=None, **kwargs: SimpleNamespace(store=store),
+    )
+    monkeypatch.setattr("tradex_market_data.window_loader.MarketWindowLoader", _EmptyLoader)
+
+    override = tmp_path / "elsewhere-lake"
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(override))
+    params = ReplayStartParams(instrument="NSE:RELIANCE", timeframe=Timeframe.M1)
+    try:
+        _load_replay_candles(params)
+    except ValueError:
+        pass  # empty fake window — the captured root is the assertion
+    assert captured["root"] is not None
+    assert str(captured["root"]) == str(override)
+
+
+def test_indicator_tail_follows_env_set_after_import(monkeypatch, tmp_path) -> None:
+    """``_load_datalake_tail`` builds its provider at the call-time root."""
+    from tradex_interfaces.routes.stream_indicators import _load_datalake_tail
+
+    captured: dict = {}
+
+    class _CapturingProvider:
+        def __init__(self, base_path=None, **kwargs):  # noqa: ANN001 - fake seam
+            captured["base_path"] = base_path
+
+    class _EmptyLoader:
+        def __init__(self, provider=None):  # noqa: ANN001 - fake seam
+            pass
+
+        def history(self, inst, timeframe, start, end):  # noqa: ANN001, ANN202
+            return SimpleNamespace(candles=[])
+
+    monkeypatch.setattr(
+        "tradex_market_data.market_provider.ParquetMarketProvider", _CapturingProvider
+    )
+    monkeypatch.setattr("tradex_market_data.window_loader.MarketWindowLoader", _EmptyLoader)
+
+    override = tmp_path / "elsewhere-lake"
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(override))
+    result = _load_datalake_tail("NSE:RELIANCE", "1m", 1765416000)
+    assert result == []
+    assert captured["base_path"] is not None
+    assert str(captured["base_path"]) == str(override)

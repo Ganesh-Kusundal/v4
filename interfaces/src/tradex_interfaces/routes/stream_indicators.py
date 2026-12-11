@@ -143,7 +143,7 @@ def _load_datalake_tail(instrument: str, timeframe: str, now: int) -> list[dict[
         from tradex_domain.enums import Timeframe
         from tradex_domain.instruments import Equity
         from tradex_market_data.market_provider import ParquetMarketProvider
-        from tradex_market_data.paths import DATALAKE_ROOT
+        from tradex_market_data.paths import datalake_root
         from tradex_market_data.window_loader import MarketWindowLoader
 
         exchange, symbol = (
@@ -154,7 +154,7 @@ def _load_datalake_tail(instrument: str, timeframe: str, now: int) -> list[dict[
         parsed = Equity.of(exchange, symbol)
         # Use MarketWindowLoader as the canonical data loading entry point.
         loader = MarketWindowLoader(
-            provider=ParquetMarketProvider(base_path=DATALAKE_ROOT)
+            provider=ParquetMarketProvider(base_path=datalake_root())
         )
         series = loader.history(parsed, tf, end - timedelta(days=30), end)
         candles = series.candles[-_TAIL_LIMIT:]

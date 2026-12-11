@@ -201,12 +201,12 @@ def _load_replay_candles(
     from tradex_domain.instruments import Equity
     from tradex_market_data.market_provider import ParquetMarketProvider
     from tradex_market_data.parquet_storage import ParquetStorage
-    from tradex_market_data.paths import DATALAKE_ROOT
+    from tradex_market_data.paths import datalake_root
     from tradex_market_data.window_loader import MarketSource, MarketWindowLoader
 
     exchange, symbol = params.instrument.split(":", 1)
     equity = Equity.of(exchange, symbol)
-    store = ParquetStorage(DATALAKE_ROOT, metrics=metrics)
+    store = ParquetStorage(datalake_root(), metrics=metrics)
     loader = MarketWindowLoader(
         provider=ParquetMarketProvider(store=store),
     )
@@ -1253,11 +1253,11 @@ async def ws_stream(
                         from tradex_domain.value_objects import Price
                         from tradex_market_data.market_provider import ParquetMarketProvider
                         from tradex_market_data.parquet_storage import ParquetStorage
-                        from tradex_market_data.paths import DATALAKE_ROOT
+                        from tradex_market_data.paths import datalake_root
                         from tradex_market_data.window_loader import MarketWindowLoader
 
                         store = ParquetStorage(
-                            DATALAKE_ROOT, metrics=getattr(session, "metrics", None)
+                            datalake_root(), metrics=getattr(session, "metrics", None)
                         )
                         # Use MarketWindowLoader as the canonical data loading entry point.
                         loader = MarketWindowLoader(
