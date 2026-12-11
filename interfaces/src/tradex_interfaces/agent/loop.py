@@ -48,6 +48,9 @@ MAX_HISTORY_MESSAGES = 40
 #: in the run record; the model only needs enough to answer.
 MAX_TOOL_RESULT_CHARS = 4000
 
+#: Auto-title length (the first user message, whitespace-collapsed).
+MAX_TITLE_CHARS = 60
+
 
 def _clip(result: Any) -> str:
     raw = json.dumps(result, default=str)
@@ -147,6 +150,7 @@ def run_turn(
     emit: Callable[[Event], None],
     max_steps: int = MAX_STEPS,
     system_prompt: str = SYSTEM_PROMPT,
+    cancel: Callable[[], bool] = lambda: False,
 ) -> None:
     """Run one user turn to completion, emitting every event it produces.
 
@@ -156,6 +160,7 @@ def run_turn(
     streaming and an exception would be an unstreamable 500.
     """
     store.append_message(session_id, "user", user_text)
+    store.title_if_empty(session_id, " ".join(user_text.split())[:MAX_TITLE_CHARS])
 
     history: list[ChatMessage] = [ChatMessage(role="system", content=system_prompt)]
     history.extend(
@@ -168,7 +173,24 @@ def run_turn(
     steps = 0
     said: list[str] = []
 
+    def cancelled() -> bool:
+        """Checked between model rounds and tool calls; a running tool is not interrupted."""
+        if not cancel():
+            return False
+        _stop(
+            store=store,
+            session_id=session_id,
+            emit=emit,
+            text="Run cancelled.",
+            error="cancelled",
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+        return True
+
     while True:
+        if cancelled():
+            return
         try:
             response = model.complete(history, TOOL_SPECS)
         except Exception as exc:
@@ -213,6 +235,8 @@ def run_turn(
         )
 
         for call in calls:
+            if cancelled():
+                return
             if steps >= max_steps:
                 _stop(
                     store=store,

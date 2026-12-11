@@ -36,6 +36,20 @@ class Event:
         """The event's own fields, without the transport id."""
         return {f.name: getattr(self, f.name) for f in fields(self) if f.name != "id"}
 
+    def envelope(self, session_id: str) -> dict[str, Any]:
+        """This event as one typed message on the app's single stream.
+
+        ``type`` is ``agent.<kind>``; ``session_id`` scopes it. The per-session
+        SSE routes stay for replay, but live delivery to a UI is meant to be
+        this envelope on ``/ws/stream`` rather than a second connection.
+        """
+        return {
+            "type": f"agent.{self.kind}",
+            "session_id": session_id,
+            "id": self.id,
+            "data": self.payload(),
+        }
+
     def to_sse(self) -> str:
         body = json.dumps(self.payload(), separators=(",", ":"), default=str)
         return f"id: {self.id}\nevent: {self.kind}\ndata: {body}\n\n"

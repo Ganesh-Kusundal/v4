@@ -18,6 +18,7 @@ not enough once ``check_same_thread=False`` is in play.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -94,6 +95,12 @@ CREATE TABLE IF NOT EXISTS agent_entities (
     PRIMARY KEY (kind, entity_id)
 );
 
+CREATE TABLE IF NOT EXISTS agent_provider_keys (
+    provider TEXT PRIMARY KEY,
+    api_key TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_agent_messages_session ON agent_messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_session ON agent_tool_calls(session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session_id, created_at);
@@ -152,6 +159,10 @@ class AgentStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        # The file now holds provider API keys: owner-only. shortcut: plaintext at
+        # rest (no OS keychain/encryption), upgrade if the runtime dir is ever shared.
+        with contextlib.suppress(OSError):
+            os.chmod(self.path, 0o600)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
@@ -190,6 +201,55 @@ class AgentStore:
                 """
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def delete_session(self, session_id: str) -> bool:
+        """Delete a session; messages, calls, runs, events and reports cascade."""
+        with self._lock:
+            cursor = self._conn.execute("DELETE FROM agent_sessions WHERE id = ?", (session_id,))
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def rename_session(self, session_id: str, title: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE agent_sessions SET title = ?, updated_at = ? WHERE id = ?",
+                (title, _now(), session_id),
+            )
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def title_if_empty(self, session_id: str, title: str) -> None:
+        """Auto-title: only ever fills a blank title, so a user's name is never overwritten."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_sessions SET title = ? WHERE id = ? AND title = ''",
+                (title, session_id),
+            )
+            self._conn.commit()
+
+    # -- provider keys ----------------------------------------------------
+    def set_provider_key(self, provider: str, api_key: str | None) -> None:
+        """Store (or, with ``None``/empty, clear) the API key for a provider."""
+        with self._lock:
+            if api_key:
+                self._conn.execute(
+                    "INSERT INTO agent_provider_keys (provider, api_key, updated_at)"
+                    " VALUES (?, ?, ?) ON CONFLICT(provider) DO UPDATE SET"
+                    " api_key = excluded.api_key, updated_at = excluded.updated_at",
+                    (provider, api_key, _now()),
+                )
+            else:
+                self._conn.execute(
+                    "DELETE FROM agent_provider_keys WHERE provider = ?", (provider,)
+                )
+            self._conn.commit()
+
+    def get_provider_key(self, provider: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT api_key FROM agent_provider_keys WHERE provider = ?", (provider,)
+            ).fetchone()
+        return str(row["api_key"]) if row is not None else None
 
     # -- messages ---------------------------------------------------------
     def append_message(self, session_id: str, role: str, content: str) -> str:
