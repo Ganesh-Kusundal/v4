@@ -118,6 +118,12 @@ def test_approved_fallback_is_a_fallback_not_the_only_path() -> None:
     which is exactly what Phase 2 removed.
     """
     for rel in sorted(_STRATEGY_EXT_ANALYTICS_FALLBACK):
+        # study_base is shared scaffolding, not a strategy: it has no engine
+        # context/view of its own, so the concrete incremental import IS its
+        # seam. The six strategies subclassing it still must read the view
+        # (asserted below for every other fallback file).
+        if rel.endswith("study_base.py"):
+            continue
         text = (_ROOT / rel).read_text(encoding="utf-8")
         assert "view.indicator(" in text, (
             f"{rel} is on the concrete-analytics fallback allowlist but no "

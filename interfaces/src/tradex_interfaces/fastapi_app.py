@@ -253,7 +253,13 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         app.state.runtimes = {
             name: BrokerRuntime(name, session.broker, session=session)
         }
-        app.state.metrics = _Metrics()
+        # Compat counters live on their own _Metrics (hub callbacks use
+        # inc/set signatures the core MetricsRegistry does not expose).
+        # wire_compat_state reads app.state.metrics — hide the core
+        # registry during wiring, then restore it so core /metrics keeps
+        # rendering the observability registry.
+        _core_metrics = getattr(app.state, "metrics", None)
+        app.state.metrics = None
         app.state.executor = ThreadPoolExecutor(
             max_workers=cfg.broker_workers, thread_name_prefix="compat-broker"
         )
@@ -267,6 +273,9 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         app.state.run = partial(_run, app.state)
         app.state.run_history = partial(_run_history, app.state)
         wire_compat_state(app)
+        app.state.compat_metrics = app.state.metrics
+        if _core_metrics is not None:
+            app.state.metrics = _core_metrics
     except Exception:  # noqa: BLE001 - compat is additive; core must still boot
         logging.getLogger(__name__).warning(
             "gateway compat wiring failed; /v1/* routes unavailable", exc_info=True
@@ -406,14 +415,6 @@ def create_app(
     app.include_router(lake_query_router)
     app.include_router(lake_simulator_router)
     app.include_router(safety_router)
-    # Gateway compat surface (W3B T10, R6): /v1/* for the Node desk until
-    # 4c. Router always included; state wired only with a real broker
-    # session (session-less test apps stay cheap and boot-safe).
-    from tradex_interfaces.routes._compat_v1 import router as compat_v1_router
-
-    app.include_router(compat_v1_router)
-    if session is not None and getattr(session, "broker", None) is not None:
-        _wire_compat(app, session)
     app.state.session = session
     app.state.api_key = api_key
 
@@ -634,6 +635,17 @@ def create_app(
             content=app.state.metrics.render_prometheus(),
             media_type="text/plain; version=0.0.4",
         )
+
+    # Gateway compat surface (W3B T10, R6): /v1/* for the Node desk until
+    # 4c. Included AFTER core /metrics so the core endpoint wins in the
+    # core app (compat counters render via app.state.compat_metrics; the
+    # standalone compat app still serves its own /metrics). State wired
+    # only with a real broker session (session-less test apps stay cheap).
+    from tradex_interfaces.routes._compat_v1 import router as compat_v1_router
+
+    app.include_router(compat_v1_router)
+    if session is not None and getattr(session, "broker", None) is not None:
+        _wire_compat(app, session)
 
     return app
 

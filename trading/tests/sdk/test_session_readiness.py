@@ -45,7 +45,10 @@ def _reconcilable_history(monkeypatch) -> None:
     test here is the session's wiring and not the calendar.
     """
     from tradex_runtime.bar_aggregator import BarFrame
-    from tradex_runtime.feed_recovery import ParquetHistoryProvider
+    # W3B T7: startup wires HistoryServiceHistoryProvider (parent class);
+    # ParquetHistoryProvider is now only its deprecated alias subclass, so
+    # patching the alias no longer intercepts the boot path (INT merge fix).
+    from tradex_market_data.feed.recovery import HistoryServiceHistoryProvider as ParquetHistoryProvider
 
     bars = [
         BarFrame(

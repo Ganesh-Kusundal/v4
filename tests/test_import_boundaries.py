@@ -93,6 +93,7 @@ _ALLOWED: dict[str, set[str]] = {
     "market_data": {
         "tradex_domain",
         "tradex_config",
+        "tradex_observability",  # W3B feed metrics (pyproject contract synced)
     },
     "interfaces": {
         "tradex_domain",
@@ -127,14 +128,9 @@ _ALLOWED: dict[str, set[str]] = {
         # one lazy import (dependency-injection would remove it entirely).
         "tradex_replay",
     },
-    "gateway": {
-        "tradex_domain",
-        "tradex_brokers",
-        "tradex_config",
-        "tradex_market_data",
-        "tradex_runtime",
-        "tradex_http",
-    },
+    # W3B: gateway modules are sys.modules shims (dynamic import_module);
+    # only the auth shell still imports tradex_http. Shell deleted at 4c (W4F).
+    "gateway": {"tradex_http"},
     # Leaf: shared gateway/interfaces primitives (``keys_match``). Verified
     # zero ``tradex_*`` imports outside itself — allowed = self only.
     "httputil": set(),
@@ -440,15 +436,13 @@ _STRATEGY_EXT_ANALYTICS_CONTRACTS = {"tradex_analytics.views"}
 #: signal cannot drift from the chart. A new file here needs a documented
 #: reason; a new *symbol* does not — the rule allows the module, not a name.
 _STRATEGY_EXT_ANALYTICS_FALLBACK = {
-    "strategy/src/tradex_strategy/extensions/strategies/bollinger_breakout.py",
-    "strategy/src/tradex_strategy/extensions/strategies/ema_ribbon_pullback.py",
-    "strategy/src/tradex_strategy/extensions/strategies/macd_cross.py",
-    # Quant P1 reference strategy: view-first like the study strategies, but
-    # the parity gate and its integrated fill-flow tests drive it directly
-    # without an AnalyticsRuntime, so it keeps the same fallback seam.
-    "strategy/src/tradex_strategy/extensions/strategies/regime_filtered_supertrend.py",
-    "strategy/src/tradex_strategy/extensions/strategies/rsi_reversal.py",
-    "strategy/src/tradex_strategy/extensions/strategies/supertrend_flip.py",
+    # W2C T6: the six study strategies now fold indicators through the shared
+    # study base (their own files import no concrete analytics — verified by
+    # the currency test). study_base is scaffolding, not a strategy: it has
+    # no engine context/view of its own, so its direct incremental/indicators
+    # imports are the seam itself, exempted here and in the view-presence
+    # test (test_extension_contracts.py).
+    "strategy/src/tradex_strategy/extensions/strategies/study_base.py",
 }
 
 
@@ -491,7 +485,10 @@ def _extension_concrete_analytics_hits() -> list[str]:
                 continue
             if name in _STRATEGY_EXT_ANALYTICS_CONTRACTS:
                 continue
-            if name == "tradex_analytics.indicators" and rel in _STRATEGY_EXT_ANALYTICS_FALLBACK:
+            if (
+                name in ("tradex_analytics.indicators", "tradex_analytics.incremental")
+                and rel in _STRATEGY_EXT_ANALYTICS_FALLBACK
+            ):
                 continue
             offenders.append(f"{rel}: {name}")
     return offenders
