@@ -50,6 +50,7 @@ RULES = [
     ("domain/src/tradex_domain/fill_fingerprint.py", "W2A", "delete"),
     ("domain/", "W2A", "modify"),
     ("config/src/tradex_config/env.py", "W1A W2D", "modify"), ("config/src/tradex_config/broker_limits.py", "W1D W2D", "modify"), ("config/", "W2D", "modify"),
+    ("execution/src/tradex_execution/engine.py", "W1A W3B W3C W5B", "modify"),  # INT 2026-12-11: W3C adds the entries-need-OPEN gate; W3B repoints FeedReady
     ("execution/src/tradex_execution/risk.py", "W1A W2D", "modify"),
     ("execution/src/tradex_execution/fill_sources.py", "W1A W3A W3G W5B", "modify"),
     ("execution/src/tradex_execution/slippage.py", "W1A W3G W5B", "modify"), ("execution/src/tradex_execution/sqlite_event_store.py", "W1A W3B W5B", "modify"),
@@ -75,7 +76,9 @@ RULES = [
     (R + "environments.py", "W3A", "delete"), (R + "context.py", "W3A", "delete"), (R + "feed_integrity.py", "W3B", "move"), (R + "clocks.py", "W3A", "delete"),
     ("runtime/", "W3A W5B", "modify"),
     (I + "auth/", "", "untouched"),  # D10: left in place, unconfigured
-    (I + "agent/tools.py", "W1E W4D", "modify"), (I + "agent/", "W4D", "modify"),
+    (I + "agent/tools.py", "W1E W4D", "modify"), (I + "agent/schemas.py", "W1E W4D", "modify"),  # INT ruling 2026-12-11: W1E T4 needs schemas in wave 1
+    (I + "cli_lake.py", "W1B", "modify"),  # INT ruling 2026-12-11: W1B creates cli_lake.py (T3)
+    (I + "agent/", "W4D", "modify"),
     (I + "routes/stream.py", "W3D W4F", "modify"), (I + "replay_guard.py", "W1E W3D W4A", "modify"),
     (I + "routes/orders.py", "W1E W3D W4A", "modify"), (I + "routes/_market_helpers.py", "W1E W3B W4A", "modify"), (I + "routes/agent.py", "W1E W4D", "modify"), (I + "routes/stream_indicators.py", "W3D", "modify"),
     (I + "contracts.py", "W1E W3D W4A", "modify"), (I + "models.py", "W3D W4A", "modify"),
@@ -157,6 +160,17 @@ OVERRIDE = {  # path: (target, note) - from the per-file checks in verify/
 
 
 def target(path: str, action: str) -> str:
+    # W3B-landed shims: old-path sys.modules re-exports of already-moved
+    # files. They die at 4c with the gateway shell, so they own no target
+    # (otherwise they collide with the real moved files at their targets).
+    try:
+        _head = (HERE.parents[3] / path).read_text(encoding="utf-8")[:600]
+    except (OSError, UnicodeDecodeError):
+        _head = ""
+    if "INT removes the shim" in _head and "stays in runtime" in _head:
+        return path  # partial split: watchdog half stays, monitors moved
+    if "Shim (W3B" in _head or "INT removes the shim" in _head:
+        return ""
     if path in OVERRIDE:
         return OVERRIDE[path][0]
     """Where the file ends up. Rule-derived; exceptions are listed in verify/*.md and applied here."""
