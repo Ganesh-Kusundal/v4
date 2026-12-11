@@ -12,11 +12,16 @@ multiplied by launch directory as well.
 This module is the one resolver both layers now call. It lives in ``domain``
 because that is the only package ``config`` may import, and it stays
 stdlib-only so it can sit at the bottom of the dependency graph.
+
+A relative ``TRADEX_RUNTIME_DIR`` is anchored to the repository root and
+reported rather than trusted: the operator env file holds ``./runtime``, and
+taking that verbatim put the runtime root back under the launch directory.
 """
 
 from __future__ import annotations
 
 import os
+import warnings
 from pathlib import Path
 
 #: Repo root, anchored from this file rather than the process cwd.
@@ -35,7 +40,9 @@ def default_runtime_dir(*, create: bool = True) -> Path:
 
     Resolution order:
 
-    1. ``$TRADEX_RUNTIME_DIR`` if set to a non-empty value.
+    1. ``$TRADEX_RUNTIME_DIR`` if set to a non-empty value. A relative value
+       is anchored to the repository root and reported, so the answer does not
+       depend on the launch directory.
     2. ``<repo>/runtime``, anchored from this file, so the answer is identical
        for every launch cwd.
 
@@ -57,10 +64,40 @@ def default_runtime_dir(*, create: bool = True) -> Path:
         The resolved runtime directory.
     """
     env_dir = os.environ.get(RUNTIME_DIR_ENV_VAR)
-    path = Path(env_dir) if env_dir else DEFAULT_RUNTIME_DIR
+    path = _resolve_env_value(env_dir) if env_dir else DEFAULT_RUNTIME_DIR
     if create:
         path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _resolve_env_value(env_dir: str) -> Path:
+    """Turn a raw ``TRADEX_RUNTIME_DIR`` value into an absolute path.
+
+    A relative value used to be taken verbatim, which put the runtime root
+    back under the process cwd. The operator env file on this host holds
+    ``TRADEX_RUNTIME_DIR=./runtime``, so the fork was live: the lake route
+    copies that file into the process environment, and every later process
+    then split its token state, TOTP cooldowns and instrument caches by
+    launch directory.
+
+    A relative value is anchored to the repository root and reported, which
+    keeps the operator's ``./runtime`` meaning the repo's own runtime tree
+    while removing the cwd dependency. An absolute value is used exactly as
+    written, and a ``~`` value is expanded to the home directory.
+    """
+    raw = Path(env_dir).expanduser()
+    if raw.is_absolute():
+        return raw
+
+    resolved = Path(os.path.normpath(REPO_ROOT / raw))
+    warnings.warn(
+        f"{RUNTIME_DIR_ENV_VAR}={env_dir!r} is a relative path; resolved "
+        f"against the repository root to {resolved}. Set an absolute path so "
+        f"the runtime root does not depend on the launch directory.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+    return resolved
 
 
 def default_token_state_path(broker_id: str) -> Path:

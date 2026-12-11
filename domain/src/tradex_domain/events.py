@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 from tradex_domain.execution import Fill, Order, OrderRequest, Position
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Quote
+from tradex_domain.research import EconomicCorrection, Reservation
 from tradex_domain.value_objects import CorrelationId
 
 
@@ -282,14 +283,96 @@ class BarRevised(DomainEvent):
     reason: str
 
 
+# ---------------------------------------------------------------------------
+# Capital reservations and economic corrections (research contracts C05/C08)
+#
+# These events are ADDITIVE. Every event that existed before keeps its
+# class, its field order and its behaviour, so a durable log written by an
+# older build still decodes: the store's versioned decoders are untouched
+# and the new types are simply new rows. No historic field is invented for
+# an old event version — an old row decodes as the old row.
+#
+# The reservation events carry the whole :class:`Reservation` contract
+# rather than loose fields, so the commitment (cash, margin, stop risk,
+# remaining quantity, slot) and the reservation state travel together and
+# cannot drift apart.
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class CapitalReserved(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """Capital was reserved for an intent (reservation state ``RESERVED``).
+
+    The commitment exists before anything is dispatched, so an interruption
+    between reservation and dispatch can never lose the commitment.
+    """
+
+    reservation: Reservation
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationDispatched(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """The reservation was handed to the venue (state ``DISPATCHING``)."""
+
+    reservation: Reservation
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationWorking(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """The venue acknowledged the order; the reservation is working.
+
+    A zero-fill acknowledgement lands here too: the order is live and the
+    reservation keeps its commitment.
+    """
+
+    reservation: Reservation
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationUncertain(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """The dispatch outcome is unknown (state ``UNKNOWN``).
+
+    The commitment is RETAINED and reconciliation is required. An uncertain
+    dispatch is never silently released and never automatically resubmitted.
+    """
+
+    reservation: Reservation
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationReleased(DomainEvent):
+    stream: ClassVar[str] = "orders"
+    """The reservation was released (state ``RELEASED``)."""
+
+    reservation: Reservation
+
+
+@dataclass(frozen=True, slots=True)
+class EconomicCorrectionRecorded(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """An approved economic correction was applied to the projection.
+
+    The correction carries the projection sequence it was checked against,
+    so a stale correction is refused at commit instead of overwriting
+    intervening fills.
+    """
+
+    correction: EconomicCorrection
+
+
 __all__ = [
     "BarRevised",
     "BrokerOrderAcknowledged",
     "BrokerOrderRequested",
     "CancelRequested",
+    "CapitalReserved",
     "CashAccountInitialized",
     "CashReconciled",
     "DomainEvent",
+    "EconomicCorrectionRecorded",
     "ErrorOccurred",
     "FeedGapDetected",
     "FeedRecovered",
@@ -301,6 +384,10 @@ __all__ = [
     "PlaceOrderCommand",
     "PositionUpdated",
     "ReconciliationResult",
+    "ReservationDispatched",
+    "ReservationReleased",
+    "ReservationUncertain",
+    "ReservationWorking",
     "RiskDecision",
     "StaleFeed",
     "UnknownSubmission",

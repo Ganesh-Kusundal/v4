@@ -26,6 +26,7 @@ from tradex_domain.execution import (
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, HistoricalSeries, Quote
 from tradex_domain.options import OptionChain
+from tradex_domain.research import ArtifactBytes, RunSpec, RunStatus
 from tradex_domain.value_objects import InstrumentId, OrderId, Price
 
 
@@ -157,10 +158,15 @@ class BrokerAdapter(Protocol):
 
     def subscribe_depth(
         self,
-        instrument: Instrument,
+        instruments: Sequence[Instrument],
         handler: Callable[[Depth], None],
     ) -> object:
-        """Subscribe to depth stream for given instrument."""
+        """Subscribe to the depth stream for the given instruments.
+
+        A sequence, not a single instrument: every backend takes a batch (the
+        venue payload is a list of keys), and a signature promising one
+        instrument type-checks while breaking the moment it is called.
+        """
         ...
 
     def subscribe_depth_30(
@@ -181,8 +187,17 @@ class BrokerAdapter(Protocol):
         """Unsubscribe from a stream."""
         ...
 
-    def unsubscribe_instruments(self, instruments: Sequence[Instrument]) -> None:
+    def unsubscribe_instruments(
+        self,
+        instruments: Sequence[Instrument],
+        subscription: object | None = None,
+    ) -> None:
         """Drop *instruments* from the backend wire set (best-effort).
+
+        With ``subscription`` (an id a ``subscribe_*`` call returned) only that
+        subscription's holds are released. Without it the drop is
+        instrument-wide: one hold in every mode, whoever owns it — right only
+        for a caller that owns every stream on the adapter.
 
         Keeps reconnects from resurrecting unsubscribed instruments; adapters
         whose backends carry no server-side wire set are no-ops.
@@ -309,7 +324,9 @@ class MarketStreamPort(Protocol):
 class DepthStreamPort(Protocol):
     """Live depth subscription surface (30-level or 5-level)."""
 
-    def subscribe_depth(self, instrument: object, handler: object) -> object: ...
+    def subscribe_depth(
+        self, instruments: Sequence[Instrument], handler: object
+    ) -> object: ...
     def unsubscribe(self, subscription: object) -> None: ...
     def close(self) -> None: ...
 
@@ -375,6 +392,42 @@ class EventStore(Protocol):
     def replay(self, stream: str = "orders") -> Iterator[DomainEvent]: ...
 
 
+@runtime_checkable
+class ResearchJobPort(Protocol):
+    """Local research job API (research contract C10).
+
+    Private/local by design: it is a Core job surface, not a new public
+    service, and it must never dispatch live orders.
+
+    ``owner_scope`` comes from the authenticated Core context and is never
+    taken from request JSON, so a caller cannot reach another owner's run
+    by guessing an owner or account id.
+
+    The four callables are exactly the blueprint's shape:
+
+    * ``submit(owner_scope, spec, idempotency_key) -> RunStatus``
+    * ``get(owner_scope, run_id) -> RunStatus``
+    * ``cancel(owner_scope, run_id) -> RunStatus``
+    * ``read_artifact(owner_scope, run_id, name) -> ArtifactBytes``
+
+    A repeated idempotency key with an identical normalized ``RunSpec``
+    returns the same attempt; a changed spec is a conflict, never a second
+    financial experiment.
+    """
+
+    def submit(
+        self, owner_scope: str, spec: RunSpec, idempotency_key: str
+    ) -> RunStatus: ...
+
+    def get(self, owner_scope: str, run_id: str) -> RunStatus: ...
+
+    def cancel(self, owner_scope: str, run_id: str) -> RunStatus: ...
+
+    def read_artifact(
+        self, owner_scope: str, run_id: str, name: str
+    ) -> ArtifactBytes: ...
+
+
 __all__ = [
     "BrokerAdapter",
     "BrokerClientPort",
@@ -386,6 +439,7 @@ __all__ = [
     "MarketStreamPort",
     "OrderCommandPort",
     "OrderStreamPort",
+    "ResearchJobPort",
     "SessionFacade",
     "TradingCacheProtocol",
 ]

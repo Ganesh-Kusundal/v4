@@ -11,6 +11,7 @@ resolver; these tests pin that both layers stay on it.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 from tradex_config.env import from_env
@@ -119,3 +120,25 @@ def test_env_var_change_is_observed_after_import(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("TRADEX_RUNTIME_DIR", str(tmp_path / "late"))
     assert from_env().runtime_dir == str(tmp_path / "late")
     assert AppConfig().runtime_dir == str(tmp_path / "late")
+
+
+def test_relative_env_value_keeps_both_layers_on_one_root(monkeypatch, tmp_path) -> None:
+    """A relative value must not fork the two layers apart again.
+
+    The operator env file holds ``TRADEX_RUNTIME_DIR=./runtime`` and the lake
+    route copies it into the process environment. Taken verbatim, that put
+    the runtime root back under the launch directory, so the config layer and
+    the broker layer pointed at different directories depending on where the
+    process was started.
+    """
+    monkeypatch.setenv("TRADEX_RUNTIME_DIR", "./runtime")
+    monkeypatch.chdir(tmp_path)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        domain_value = domain_default_runtime_dir().as_posix()
+        config_value = from_env().runtime_dir
+
+    assert config_value == domain_value
+    assert config_value == (_REPO_ROOT / "runtime").as_posix()
+    assert not (tmp_path / "runtime").exists()
