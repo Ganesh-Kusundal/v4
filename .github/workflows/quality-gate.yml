@@ -87,7 +87,7 @@ jobs:
           --cov=tradex_reactive --cov=tradex_execution --cov=tradex_strategy
           --cov=tradex_replay --cov=tradex_application
           --cov=tradex_market_data --cov=tradex_interfaces
-          --cov=tradex_runtime --cov=tradex_gateway --cov=duck_analytics
+          --cov=tradex_runtime --cov=duck_analytics
           --cov=tradex_http --cov-branch
           --cov-fail-under=85
           --cov-report=term-missing --cov-report=json:coverage.json -q
@@ -97,9 +97,10 @@ jobs:
         run: uv run --no-sync python scripts/coverage_floors.py --json coverage.json
 
   vibe:
-    # The Vibe UI/BFF is tracked in this repo (Increment 1). This job proves
+    # The Vibe UI is tracked in this repo (Increment 1). This job proves
     # the clean-checkout contract the Python gate cannot: npm ci from the
-    # single lockfile, typecheck, backend suite, frontend vitest.
+    # single lockfile, typecheck, frontend vitest. (The Node backend was
+    # deleted in wave 4c; there is no backend suite to run.)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -118,10 +119,6 @@ jobs:
       - name: Typecheck
         working-directory: vibe-trading
         run: npm run lint
-
-      - name: Backend suite
-        working-directory: vibe-trading
-        run: npm run test:backend
 
       - name: Frontend suite
         working-directory: vibe-trading
@@ -166,7 +163,6 @@ jobs:
               "tradex_interfaces",
               "tradex_runtime",
               "duck_analytics",
-              "tradex_gateway",
               "tradex_http",
           ]
           for name in packages:
@@ -199,12 +195,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       # Client-side only (no daemon needed): interpolates every variable and
-      # validates the whole compose model, gateway profile included, so a
-      # broken deploy/compose.yml fails here instead of at `compose up`.
+      # validates the whole compose model, so a broken deploy/compose.yml
+      # fails here instead of at `compose up`.
       - name: Validate the compose file
         run: |
           TRADEX_API_KEY=ci-dummy docker compose -f deploy/compose.yml config --quiet
-          TRADEX_API_KEY=ci-dummy docker compose -f deploy/compose.yml --profile gateway config --quiet
           TRADEX_API_KEY=ci-dummy docker compose -f deploy/compose.yml --profile vibe config --quiet
 
       # Only when the binaries exist on the runner -- never faked.

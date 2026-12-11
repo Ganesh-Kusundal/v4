@@ -1,23 +1,35 @@
-"""``GET /v1/portfolio`` — read-only holdings, F&O positions and account per broker."""
+"""``PortfolioService.portfolio`` — read-only holdings, F&O positions and account per broker.
+
+Wave 4c slimmed the compat router (the former ``GET /v1/portfolio`` route is
+deleted); these tests now call the service the route called, plus the kept
+``/v1/health|brokers`` routes where the assertion is about those surfaces.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
+
+# gateway_support moved to market_data/tests in W3B T1 (INT merge fix).
+import sys as _sys
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path as _Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-# gateway_support moved to market_data/tests in W3B T1 (INT merge fix).
-import sys as _sys
-from pathlib import Path as _Path
-
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "market_data" / "tests"))
-from gateway_support import FakeBroker, FakeClock, gateway_config, make_quote  # noqa: E402
+from gateway_support import (  # noqa: E402
+    FakeBroker,
+    FakeClock,
+    compat_app,
+    gateway_config,
+    make_quote,
+)
 from tradex_domain.errors import (
     AuthenticationError,
     BudgetExhaustedError,
@@ -28,8 +40,8 @@ from tradex_domain.errors import (
 from tradex_domain.execution import Position
 from tradex_domain.instruments import Equity, Future, InstrumentMeta, Option
 from tradex_domain.value_objects import InstrumentId, Money, Price, Quantity
-from tradex_interfaces.routes._compat_v1 import create_compat_app as create_app
 from tradex_market_data.directory import InstrumentDirectory
+from tradex_market_data.errors import GatewayError
 from tradex_market_data.feed.broker_runtime import CAPABILITIES, BrokerRuntime
 from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.quotes import QuoteService
@@ -109,15 +121,40 @@ def _prices(broker: FakeBroker, values: dict[str, float]) -> list[str]:
 
 
 def _app(runtimes: dict[str, BrokerRuntime], **overrides):
-    app = create_app(gateway_config(**overrides), runtimes)
-    app.state.yahoo_transport = _offline_yahoo
-    return app
+    return compat_app(
+        runtimes,
+        config=gateway_config(**overrides),
+        yahoo_transport=_offline_yahoo,
+    )
+
+
+class _PortfolioReply:
+    """The deleted ``GET /v1/portfolio`` response, as the service returns it now.
+
+    ``status_code``/``json()``/``text`` mirror what the route rendered:
+    200 with the service payload, or the ``GatewayError`` status with its
+    ``to_envelope()`` body.
+    """
+
+    def __init__(self, status_code: int, body: dict[str, Any]) -> None:
+        self.status_code = status_code
+        self._body = body
+        self.text = json.dumps(body)
+
+    def json(self) -> dict[str, Any]:
+        return self._body
+
+
+def _portfolio_reply(app: Any, broker: str | None = None) -> _PortfolioReply:
+    try:
+        return _PortfolioReply(200, app.state.portfolio.portfolio(broker=broker))
+    except GatewayError as exc:
+        return _PortfolioReply(exc.status, exc.to_envelope())
 
 
 def _payload(dhan: FakeBroker, upstox: FakeBroker, **params):
     app = _app({"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)})
-    with TestClient(app) as client:
-        return client.get("/v1/portfolio", params=params)
+    return _portfolio_reply(app, broker=params.get("broker"))
 
 
 def _entry(body: dict[str, Any], broker: str) -> dict[str, Any]:
@@ -414,8 +451,7 @@ def test_the_single_quote_fallback_stays_on_the_owner_and_its_key():
     )
     upstox = BookBroker("upstox")
     runtimes = {"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)}
-    with TestClient(_app(runtimes)) as client:
-        page = client.get("/v1/portfolio")
+    page = _portfolio_reply(_app(runtimes))
     assert page.status_code == 200, page.text
     row = _entry(page.json(), "dhan")["holdings"][0]
     assert (row["priced"], row["ltp"]) == (False, None)
@@ -443,12 +479,11 @@ def test_a_failed_pricing_batch_leaves_the_quote_surface_answerable():
         book.quote_batch = _rate_limited_batch
         runtimes[name] = BrokerRuntime(name, book)
     app = _app(runtimes)
-    with TestClient(app) as client:
-        page = client.get("/v1/portfolio")
-        assert page.status_code == 200, page.text
-        assert [row["priced"] for row in page.json()["brokers"][0]["holdings"]] == [False]
-        plain = client.get("/v1/quote/NSE:RELIANCE")
-    assert plain.status_code == 200, plain.text  # the quote surface survived the poll
+    page = _portfolio_reply(app)
+    assert page.status_code == 200, page.text
+    assert [row["priced"] for row in page.json()["brokers"][0]["holdings"]] == [False]
+    plain = app.state.quotes.quote("NSE:RELIANCE")
+    assert plain["instrument"] == "NSE:RELIANCE"  # the quote surface survived the poll
     rows = {name: runtime.health.snapshot() for name, runtime in runtimes.items()}
     for name in ("dhan", "upstox"):
         assert rows[name]["quotes"]["last_error"] is None  # unchanged: never charged
@@ -485,10 +520,8 @@ def test_a_quote_failure_the_portfolio_layer_is_last_to_clean_leaks_nowhere(capl
 
     monkeypatch.setattr(QuoteService, "quotes", leaky_quotes)
     app = _app({"dhan": BrokerRuntime("dhan", dhan)}, brokers=("dhan",), primary_quotes="dhan")
-    with TestClient(app, raise_server_exceptions=False) as client, caplog.at_level(
-        logging.WARNING, logger="tradex_runtime.broker_portfolio"
-    ):
-        response = client.get("/v1/portfolio")
+    with caplog.at_level(logging.WARNING, logger="tradex_runtime.broker_portfolio"):
+        response = _portfolio_reply(app)
     assert response.status_code == 200, response.text
     row = _entry(response.json(), "dhan")["holdings"][0]
     assert row["quantity"] == 10 and row["priced"] is False
@@ -598,11 +631,10 @@ def test_an_external_source_is_never_a_portfolio_broker():
             "yahoo": yahoo,
         }
     )
-    with TestClient(app) as client:
-        assert [row["broker"] for row in client.get("/v1/portfolio").json()["brokers"]] == [
-            "dhan",
-            "upstox",
-        ]
+    assert [row["broker"] for row in _portfolio_reply(app).json()["brokers"]] == [
+        "dhan",
+        "upstox",
+    ]
 
 
 def test_a_configured_source_says_so_instead_of_unknown_broker():
@@ -622,9 +654,8 @@ def test_a_configured_source_says_so_instead_of_unknown_broker():
             "yahoo": yahoo,
         }
     )
-    with TestClient(app) as client:
-        source = client.get("/v1/portfolio", params={"broker": "yahoo"})
-        typo = client.get("/v1/portfolio", params={"broker": "dahn"})
+    source = _portfolio_reply(app, broker="yahoo")
+    typo = _portfolio_reply(app, broker="dahn")
     assert source.status_code == 400
     assert source.json()["error"]["code"] == "invalid_request"
     assert source.json()["error"]["message"] == "yahoo serves YH: instruments only"
@@ -634,11 +665,10 @@ def test_a_configured_source_says_so_instead_of_unknown_broker():
 def test_the_second_request_is_replayed_from_the_cache():
     dhan, upstox = BookBroker("dhan"), BookBroker("upstox")
     app = _app({"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)})
-    with TestClient(app) as client:
-        first = client.get("/v1/portfolio").json()
-        reads = dhan.reads + upstox.reads
-        assert client.get("/v1/portfolio").json() == first
-        assert dhan.reads + upstox.reads == reads == 6  # funds, holdings, positions, once each
+    first = _portfolio_reply(app).json()
+    reads = dhan.reads + upstox.reads
+    assert _portfolio_reply(app).json() == first
+    assert dhan.reads + upstox.reads == reads == 6  # funds, holdings, positions, once each
 
 
 def test_the_cache_key_is_the_normalized_selection_not_the_query_string():
@@ -652,19 +682,18 @@ def test_the_cache_key_is_the_normalized_selection_not_the_query_string():
     upstox = BookBroker("upstox")
     _prices(dhan, {RELIANCE: 2450.0})
     app = _app({"dhan": BrokerRuntime("dhan", dhan), "upstox": BrokerRuntime("upstox", upstox)})
-    with TestClient(app) as client:
-        first = client.get("/v1/portfolio", params={"broker": "DHAN"}).json()
-        reads = dhan.reads
-        assert reads == 3  # funds, holdings, positions, once each
-        for spelling in ("dhan", " DHAN ", "Dhan"):
-            assert client.get("/v1/portfolio", params={"broker": spelling}).json() == first
-        assert dhan.reads == reads  # every spelling hit the one entry
-        # An unfiltered poll selects both books, so it is its own selection.
-        assert [row["broker"] for row in client.get("/v1/portfolio").json()["brokers"]] == [
-            "dhan",
-            "upstox",
-        ]
-        assert dhan.reads == 6 and upstox.reads == 3
+    first = _portfolio_reply(app, broker="DHAN").json()
+    reads = dhan.reads
+    assert reads == 3  # funds, holdings, positions, once each
+    for spelling in ("dhan", " DHAN ", "Dhan"):
+        assert _portfolio_reply(app, broker=spelling).json() == first
+    assert dhan.reads == reads  # every spelling hit the one entry
+    # An unfiltered poll selects both books, so it is its own selection.
+    assert [row["broker"] for row in _portfolio_reply(app).json()["brokers"]] == [
+        "dhan",
+        "upstox",
+    ]
+    assert dhan.reads == 6 and upstox.reads == 3
 
 
 def test_the_cache_expires_after_fifteen_seconds():
@@ -853,8 +882,8 @@ def test_the_portfolio_bench_is_visible_on_the_health_surface():
             "upstox": BrokerRuntime("upstox", BookBroker("upstox")),
         }
     )
+    assert _portfolio_reply(app).status_code == 200
     with TestClient(app) as client:
-        assert client.get("/v1/portfolio").status_code == 200
         rows = {row["name"]: row for row in client.get("/v1/health").json()["brokers"]}
     assert rows["dhan"]["health"][PORTFOLIO_CAPABILITY]["last_error"] == "AuthenticationError"
     assert rows["dhan"]["health"][PORTFOLIO_CAPABILITY]["available"] is False
@@ -869,19 +898,12 @@ def test_an_unavailable_runtime_is_an_error_entry():
             "upstox": BrokerRuntime("upstox", upstox),
         }
     )
-    with TestClient(app) as client:
-        body = client.get("/v1/portfolio").json()
+    body = _portfolio_reply(app).json()
     assert body["brokers"][0] == {"broker": "dhan", "error": "AuthenticationError"}
     assert body["brokers"][1]["broker"] == "upstox"
 
 
-def test_the_route_is_behind_the_same_api_key_as_the_other_v1_routes():
-    app = _app(
-        {"dhan": BrokerRuntime("dhan", BookBroker("dhan"))},
-        brokers=("dhan",),
-        api_key="secret",
-        allow_anon=False,
-    )
-    with TestClient(app) as client:
-        assert client.get("/v1/portfolio").status_code == 401
-        assert client.get("/v1/portfolio", headers={"X-API-Key": "secret"}).status_code == 200
+# ``test_the_route_is_behind_the_same_api_key_as_the_other_v1_routes`` was
+# deleted at wave 4c with the ``GET /v1/portfolio`` route: the API-key check
+# lived in the route, and ``PortfolioService`` itself has no auth surface to
+# assert against. Core-route auth is covered by the interfaces suites.

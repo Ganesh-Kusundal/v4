@@ -2,7 +2,6 @@
 set -euo pipefail
 
 # Unified local stack supervisor for TradeX v4:
-#   - tradex_gateway     on 127.0.0.1:8100
 #   - tradex_interfaces  on 127.0.0.1:8000
 #   - vibe-trading       on 127.0.0.1:3090 (HOST env overrides)
 # Never touches port 3000.
@@ -41,29 +40,12 @@ wait_url() {
 }
 
 cmd_status() {
-  local gw_pid core_pid bff_pid
-  gw_pid="$(check_port 8100)"
+  local core_pid bff_pid
   core_pid="$(check_port 8000)"
   bff_pid="$(check_port 3090)"
 
-  printf "gateway    :8100  pid=%-8s  health=%s\n" "${gw_pid:-none}" "$(probe_url http://127.0.0.1:8100/v1/health && echo up || echo down)"
   printf "core       :8000  pid=%-8s  health=%s\n" "${core_pid:-none}" "$(probe_url http://127.0.0.1:8000/health && echo up || echo down)"
   printf "vibe-ui    :3090  pid=%-8s  health=%s\n" "${bff_pid:-none}" "$(probe_url http://127.0.0.1:3090/api/health && echo up || echo down)"
-}
-
-start_gateway() {
-  local pid
-  pid="$(check_port 8100)"
-  if [[ -n "${pid}" ]]; then
-    echo "gateway :8100 already listening (pid ${pid})"
-    return 0
-  fi
-  echo "starting tradex_gateway on :8100..."
-  (
-    cd "${V4_ROOT}"
-    nohup "${PYTHON_BIN}" -m tradex_gateway serve --host 127.0.0.1 --port 8100 \
-      >"${LOG_DIR}/gateway.log" 2>&1 </dev/null &
-  )
 }
 
 start_core() {
@@ -92,7 +74,6 @@ start_vibe() {
   (
     cd "${V4_ROOT}/vibe-trading"
     export PORT=3090
-    export GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8100}"
     export CORE_API_URL="${CORE_API_URL:-http://127.0.0.1:8000}"
     nohup npm run dev >"${LOG_DIR}/vibe-trading.log" 2>&1 </dev/null &
   )
@@ -124,7 +105,6 @@ case "${ACTION}" in
     cmd_status
     ;;
   start)
-    start_gateway
     if [[ "${WITH_CORE}" == "--with-core" ]]; then
       start_core
     fi
@@ -135,12 +115,10 @@ case "${ACTION}" in
   stop)
     stop_port "vibe-trading" 3090
     stop_port "core" 8000
-    stop_port "gateway" 8100
     ;;
   restart)
     stop_port "vibe-trading" 3090
     sleep 1
-    start_gateway
     if [[ "${WITH_CORE}" == "--with-core" ]]; then
       start_core
     fi

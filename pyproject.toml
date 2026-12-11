@@ -24,7 +24,6 @@ testpaths = [
     # config's own tests were the omission, not its package.
     "config/tests",
     "services/duckdb-analytics/tests",
-    "gateway/tests",
     # httputil/tests (8 tests in test_keys.py) had the same omission: the
     # package was installed and import-linted, but no gate ever collected
     # its suite (F8).
@@ -46,7 +45,6 @@ pythonpath = [
     "interfaces/src",
     "runtime/src",
     "services/duckdb-analytics/src",
-    "gateway/src",
     "httputil/src",
     "brokers/tests",
 ]
@@ -178,7 +176,6 @@ root_packages = [
     "tradex_analytics",
     "duck_analytics",
     "tradex_application",
-    "tradex_gateway",
     "tradex_http",
 ]
 
@@ -198,7 +195,6 @@ forbidden_modules = [
     "tradex_analytics",
     "duck_analytics",
     "tradex_application",
-    "tradex_gateway",
     "tradex_http",
 ]
 
@@ -364,7 +360,7 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "http layer"
 type = "forbidden"
-# Leaf: shared gateway/interfaces primitives; imports no other tradex package.
+# Leaf: shared interfaces primitives; imports no other tradex package.
 source_modules = ["tradex_http"]
 forbidden_modules = [
     "tradex_brokers",
@@ -381,7 +377,6 @@ forbidden_modules = [
     "tradex_reactive",
     "tradex_application",
     "tradex_domain",
-    "tradex_gateway",
 ]
 
 [[tool.importlinter.contracts]]
@@ -420,33 +415,6 @@ forbidden_modules = [
     "duck_analytics",
 ]
 
-[[tool.importlinter.contracts]]
-# Data-only composition root: it may sit above brokers/market_data/runtime but
-# must never reach into the trading app, execution, strategy or replay layers.
-name = "gateway layer"
-type = "forbidden"
-source_modules = ["tradex_gateway"]
-# Severed (T19b): the gateway boots via tradex_runtime.data_only, whose
-# imports stop at brokers/config/domain/reactive, and tradex_runtime's
-# package exports are lazy (PEP 562), so no transitive path from
-# tradex_gateway reaches these modules. Proven flagless by lint-imports
-# (16/16) and a fresh-interpreter sys.modules check. The gateway's own
-# code must not import these directly either (policed here and by the
-# T17 AST boundary test). The interfaces ban below stays transitive.
-forbidden_modules = [
-    "tradex_application",
-    "tradex_execution",
-    "tradex_strategy",
-    "tradex_replay",
-    "duck_analytics",
-]
-
-[[tool.importlinter.contracts]]
-name = "gateway never reaches interfaces"
-type = "forbidden"
-source_modules = ["tradex_gateway"]
-forbidden_modules = ["tradex_interfaces"]
-
 [tool.uv.workspace]
 members = [
     "domain",
@@ -475,7 +443,6 @@ members = [
     # the root suite. It is now a member, so `uv sync` installs it (below) and its
     # declared deps resolve from the root lock instead of a second one.
     "services/duckdb-analytics",
-    "gateway",
     "httputil",
 ]
 
@@ -495,7 +462,6 @@ tradex-market-data = { workspace = true }
 tradex-interfaces = { workspace = true }
 tradex-runtime = { workspace = true }
 tradex-duckdb = { workspace = true }
-tradex-gateway = { workspace = true }
 tradex-http = { workspace = true }
 
 [dependency-groups]
@@ -523,7 +489,6 @@ dev = [
     "tradex-market-data",
     "tradex-interfaces",
     "tradex-runtime",
-    "tradex-gateway",
     # Read-only DuckDB analytics service over the parquet datalake (MCP too).
     # In the dev group so `uv sync` installs it and services/duckdb-analytics/tests
     # is runnable from the root suite rather than only from its own directory.

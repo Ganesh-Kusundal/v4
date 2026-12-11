@@ -315,3 +315,48 @@ def gateway_config(**overrides) -> GatewayConfig:
     }
     values.update(overrides)
     return GatewayConfig(**values).validate()
+
+
+def compat_app(runtimes=None, config=None, *, yahoo_config=None, yahoo_transport=None, **overrides):
+    """Core app wired with the production compat state for *runtimes*.
+
+    Replaces the deleted standalone ``create_compat_app``: builds the core
+    ``create_app(session=None)`` and runs the same ``wire_compat_state``
+    production wiring (``fastapi_app._wire_compat``) against the test's
+    runtimes/config, so ``app.state`` services (quotes/history/news/...) and
+    the kept ``/v1/health|brokers|news`` routes behave exactly as in
+    production. Compat counters land on ``app.state.compat_metrics`` (the
+    production split); core ``/metrics`` keeps the observability registry.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+
+    from tradex_interfaces.fastapi_app import create_app
+    from tradex_interfaces.routes._compat_v1 import _run, _run_history, wire_compat_state
+
+    cfg = config if config is not None else gateway_config(**overrides)
+    app = create_app(session=None)
+    app.state.config = cfg
+    app.state.runtimes = dict(runtimes or {})
+    core_metrics = getattr(app.state, "metrics", None)
+    app.state.metrics = None
+    app.state.executor = ThreadPoolExecutor(
+        max_workers=cfg.broker_workers, thread_name_prefix="compat-broker"
+    )
+    app.state.batch_executor = ThreadPoolExecutor(
+        max_workers=cfg.broker_workers, thread_name_prefix="compat-batch"
+    )
+    app.state.history_executor = ThreadPoolExecutor(
+        max_workers=max(2, cfg.broker_workers // 2), thread_name_prefix="compat-history"
+    )
+    app.state.run = partial(_run, app.state)
+    app.state.run_history = partial(_run_history, app.state)
+    if yahoo_config is not None:
+        app.state.yahoo_config = yahoo_config
+    if yahoo_transport is not None:
+        app.state.yahoo_transport = yahoo_transport
+    wire_compat_state(app)
+    app.state.compat_metrics = app.state.metrics
+    if core_metrics is not None:
+        app.state.metrics = core_metrics
+    return app

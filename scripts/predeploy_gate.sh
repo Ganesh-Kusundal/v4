@@ -36,7 +36,6 @@ packages = [
     "tradex_interfaces",
     "tradex_runtime",
     "duck_analytics",
-    "tradex_gateway",
     "tradex_http",
 ]
 for name in packages:

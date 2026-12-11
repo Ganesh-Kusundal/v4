@@ -129,7 +129,7 @@ services:
   # The Vibe UI/BFF (profile-gated; opt-in via --profile vibe).
   # ---------------------------------------------------------------------------
   # Tracked in-repo since Increment 1 (was git-excluded local state). The BFF
-  # talks to api/gateway over the bridge network by service name; the host
+  # talks to api over the bridge network by service name; the host
   # publish stays loopback-only. Production auth on the BFF itself is
   # Increment 5's scope — until then this profile is for local/paper use.
   vibe:
@@ -146,7 +146,6 @@ services:
       # value is the browser Bearer key. ${...:?} fails interpolation loudly
       # instead of booting a vibe container that immediately exits.
       BFF_TOKEN: "${BFF_TOKEN:?BFF_TOKEN must be set in deploy/.env for the vibe profile}"
-      GATEWAY_URL: "http://gateway:8100"
       CORE_API_URL: "http://api:8080"
       CORE_SERVICE_TOKEN: "${TRADEX_API_KEY:?TRADEX_API_KEY must be set in deploy/.env (same value the api service requires)}"
       ORDER_PROPOSAL_PATH: "/app/.data/order-proposals.json"
@@ -156,90 +155,6 @@ services:
       - "127.0.0.1:3090:3090"
     depends_on:
       - api
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    networks:
-      - tradex
-
-  # ---------------------------------------------------------------------------
-  # The broker data gateway (profile-gated; opt-in via --profile gateway).
-  # ---------------------------------------------------------------------------
-  gateway:
-    profiles: ["gateway"]
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    image: tradex-gateway:local
-    # Same host-uid mapping as api (F5): ../runtime is a bind mount.
-    user: "${HOST_UID:-10001}:${HOST_GID:-10001}"
-    entrypoint: ["tradex-gateway"]
-    command: ["serve"]
-    environment:
-      # The container bind stays 0.0.0.0: Docker publishing forwards to the
-      # container IP, so a gateway bound to the container's loopback would be
-      # unreachable through its published port. Host exposure is controlled
-      # by the loopback-only publish below, and a non-loopback bind requires
-      # GATEWAY_API_KEY (GatewayConfig.validate refuses otherwise — set it in
-      # deploy/.env; `${...:-}` rather than `${...:?}` because Compose
-      # interpolates profile-gated services even when the gateway profile is
-      # inactive, and a required variable here would break the default
-      # stack's `config`/`up`).
-      GATEWAY_HOST: "${GATEWAY_HOST:-0.0.0.0}"
-      GATEWAY_PORT: "${GATEWAY_PORT:-8100}"
-      GATEWAY_API_KEY: "${GATEWAY_API_KEY:-}"
-      GATEWAY_ALLOW_ANON: "${GATEWAY_ALLOW_ANON:-false}"
-      GATEWAY_BROKERS: "${GATEWAY_BROKERS:-dhan,upstox}"
-      GATEWAY_PRIMARY_LIVE: "${GATEWAY_PRIMARY_LIVE:-dhan}"
-      GATEWAY_PRIMARY_QUOTES: "${GATEWAY_PRIMARY_QUOTES:-upstox}"
-      GATEWAY_PRIMARY_HISTORY: "${GATEWAY_PRIMARY_HISTORY:-upstox}"
-      GATEWAY_PRIMARY_CHAIN: "${GATEWAY_PRIMARY_CHAIN:-dhan}"
-      TRADEX_ENV_FILE: "${TRADEX_ENV_FILE:-}"
-      # Same paper-safe risk defaults as the api service: build_runtimes()
-      # boots brokers through from_env(), which refuses an incomplete
-      # TRADEX_RISK_* policy, so without these every broker degraded forever.
-      TRADEX_RISK_MAX_ORDER_VALUE: "${TRADEX_RISK_MAX_ORDER_VALUE:-200000}"
-      TRADEX_RISK_MAX_POSITION_VALUE: "${TRADEX_RISK_MAX_POSITION_VALUE:-1000000}"
-      TRADEX_RISK_MAX_ORDERS_PER_MINUTE: "${TRADEX_RISK_MAX_ORDERS_PER_MINUTE:-10}"
-      TRADEX_RISK_MAX_DAILY_LOSS: "${TRADEX_RISK_MAX_DAILY_LOSS:-50000}"
-      TRADEX_RISK_MAX_DRAWDOWN_PCT: "${TRADEX_RISK_MAX_DRAWDOWN_PCT:-5}"
-      # Broker credentials pass through by interpolation from the operator's
-      # gitignored env — the same pattern as the api service, never literals.
-      # An unset credential reaches the container as "" and the broker build
-      # treats it as unconfigured, which is the pre-existing behaviour.
-      DHAN_CLIENT_ID: "${DHAN_CLIENT_ID:-}"
-      DHAN_ACCESS_TOKEN: "${DHAN_ACCESS_TOKEN:-}"
-      DHAN_PIN: "${DHAN_PIN:-}"
-      DHAN_TOTP_SECRET: "${DHAN_TOTP_SECRET:-}"
-      DHAN_SANDBOX_CLIENT_ID: "${DHAN_SANDBOX_CLIENT_ID:-}"
-      UPSTOX_ACCESS_TOKEN: "${UPSTOX_ACCESS_TOKEN:-}"
-      UPSTOX_REFRESH_TOKEN: "${UPSTOX_REFRESH_TOKEN:-}"
-      UPSTOX_MOBILE: "${UPSTOX_MOBILE:-}"
-      UPSTOX_PIN: "${UPSTOX_PIN:-}"
-      UPSTOX_TOTP_SECRET: "${UPSTOX_TOTP_SECRET:-}"
-    volumes:
-      # Token state, instrument cache and the live SQLite book live here;
-      # without this mount they die with the container layer on recreate.
-      - "../runtime:/app/runtime"
-    ports:
-      - "127.0.0.1:${GATEWAY_PORT:-8100}:${GATEWAY_PORT:-8100}"
-    # The image HEALTHCHECK probes the API's :8080/health/*; the gateway
-    # serves :8100/v1/health (routes/health.py, auth-exempt), so override it
-    # the same way alertmanager-webhook overrides with its own /healthz.
-    healthcheck:
-      test:
-        - "CMD"
-        - "python"
-        - "-c"
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${GATEWAY_PORT:-8100}/v1/health', timeout=2)"
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-    stop_grace_period: 10s
     restart: unless-stopped
     logging:
       driver: json-file

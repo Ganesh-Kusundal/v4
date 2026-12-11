@@ -25,7 +25,6 @@ _SRC = {
     "market_data": _ROOT / "market_data/src",
     "interfaces": _ROOT / "interfaces/src",
     "runtime": _ROOT / "runtime/src",
-    "gateway": _ROOT / "gateway/src",
     "httputil": _ROOT / "httputil/src",
     "duck_analytics": _ROOT / "services/duckdb-analytics/src",
 }
@@ -55,8 +54,12 @@ _INTERNAL = {
     "tradex_market_data",
     "tradex_interfaces",
     "tradex_runtime",
+    # ``tradex_gateway`` was deleted (wave 4c: gateway shell gone, compat
+    # surface re-homed in interfaces). Kept here so every negative guard
+    # still fails if any package imports it again — same treatment as
+    # ``tradex_trading`` above.
     "tradex_gateway",
-    # ``tradex_http`` (the ``httputil`` leaf, imported by interfaces/gateway) and
+    # ``tradex_http`` (the ``httputil`` leaf, imported by interfaces) and
     # ``duck_analytics`` (the duckdb service) were previously omitted here, so
     # no guard below ever forbade importing them (or, for their own trees,
     # importing anything else). They are live packages now, not reintroduction
@@ -137,10 +140,7 @@ _ALLOWED: dict[str, set[str]] = {
         "tradex_replay",
         "tradex_application",  # W3A T15: root calls build_pipeline (R7)
     },
-    # W3B: gateway modules are sys.modules shims (dynamic import_module);
-    # only the auth shell still imports tradex_http. Shell deleted at 4c (W4F).
-    "gateway": {"tradex_http"},
-    # Leaf: shared gateway/interfaces primitives (``keys_match``). Verified
+    # Leaf: shared interfaces primitives (``keys_match``). Verified
     # zero ``tradex_*`` imports outside itself — allowed = self only.
     "httputil": set(),
     # DuckDB analytics service: verified its only workspace edge is
@@ -164,7 +164,6 @@ _SELF_MODULES: dict[str, str] = {
     "market_data": "tradex_market_data",
     "interfaces": "tradex_interfaces",
     "runtime": "tradex_runtime",
-    "gateway": "tradex_gateway",
     "httputil": "tradex_http",
     "duck_analytics": "duck_analytics",
 }
@@ -189,8 +188,10 @@ _CONDITIONAL_ALLOWED_EDGES: dict[str, set[str]] = {}
 # ``_ALLOWED`` against actual imports (AST-counted, TYPE_CHECKING excluded):
 # ``strategy -> tradex_market_data``, ``market_data -> {tradex_replay,
 # tradex_runtime}``, ``runtime -> tradex_trading`` (package deleted, see
-# above), ``interfaces -> tradex_reactive`` and ``gateway ->
-# tradex_observability`` all counted zero importing files. ``application ->
+# above) and ``interfaces -> tradex_reactive`` counted zero importing files.
+# ``gateway`` was deleted at wave 4c with its ``_SRC``/``_ALLOWED`` entries;
+# ``tradex_gateway`` stays in ``_INTERNAL`` as its reintroduction guard.
+# ``application ->
 # tradex_execution`` is the one kept-but-runtime-absent edge; it is
 # TYPE_CHECKING-only and recorded in ``_CONDITIONAL_ALLOWED_EDGES``.
 

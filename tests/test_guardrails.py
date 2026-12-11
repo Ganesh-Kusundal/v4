@@ -24,8 +24,6 @@ import re
 import sys
 from pathlib import Path
 
-import pytest
-
 # The root pytest config runs with ``--import-mode=importlib``, which does not
 # put this directory on sys.path; the root conftest.py uses the same explicit
 # insertion pattern for the package src trees. Needed to reuse the boundary
@@ -504,11 +502,6 @@ def test_dict_route_body_guard_sees_the_order_mutations() -> None:
     )
 
 
-def test_gateway_in_coverage_list() -> None:
-    """The quality-gate workflow must keep ``tradex_gateway`` under the
-    coverage ratchet (grep-based guard)."""
-    workflow = _ROOT / ".github" / "workflows" / "quality-gate.yml"
-    text = workflow.read_text()
-    assert "tradex_gateway" in text, (
-        "tradex_gateway missing from the quality-gate coverage list"
-    )
+# ``test_gateway_in_coverage_list`` was deleted at wave 4c with the gateway
+# package: there is no ``tradex_gateway`` left for the coverage ratchet to
+# keep in the quality-gate workflow.

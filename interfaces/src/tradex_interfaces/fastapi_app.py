@@ -212,6 +212,15 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
             _ex = getattr(app.state, _name, None)
             if _ex is not None:
                 _ex.shutdown(wait=False, cancel_futures=True)
+        # Yahoo runtime built by wire_compat_state is not owned by the
+        # session teardown below — close it here (INT wave-4c fix).
+        _runtimes = getattr(app.state, "runtimes", None) or {}
+        _yahoo = _runtimes.get("yahoo") if isinstance(_runtimes, dict) else None
+        if _yahoo is not None:
+            try:
+                _yahoo.close()
+            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
+                pass
         _stop_bound_session(getattr(app.state, "session", None))
 
 
@@ -435,6 +444,30 @@ def create_app(
                 "error": {"code": code, "message": message, "correlation_id": _cid}
             },
             headers=extra_headers,
+        )
+
+    # Gateway-compat errors (news/health/brokers surface) map onto the
+    # same typed envelope + correlation id (INT wave-4c merge).
+    from tradex_market_data.errors import GatewayError as _GatewayError
+
+    @app.exception_handler(_GatewayError)
+    async def _gateway_exception_handler(
+        request: Request, exc: _GatewayError
+    ) -> JSONResponse:
+        _cid = _request_correlation_id(request)
+        _headers = {"X-Correlation-Id": _cid}
+        if exc.retry_after is not None:
+            _headers["Retry-After"] = str(max(1, int(exc.retry_after + 0.999)))
+        return JSONResponse(
+            status_code=exc.status,
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "correlation_id": _cid,
+                }
+            },
+            headers=_headers,
         )
 
     @app.exception_handler(RequestValidationError)

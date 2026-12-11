@@ -115,20 +115,13 @@ def _pct(covered: int, total: int) -> float:
     return 100.0 * covered / total if total else 0.0
 
 
-#: `gateway/` is a separate workspace member like duckdb — not one of the five
-#: spec-0002 targets, but measured anyway so its branch coverage cannot regress
-#: to zero while only the aggregate 85% line floor notices. Floor measured at
-#: 77.5% branch on 2026-11-07 (87 gateway tests), two points under.
-_GATEWAY_FLOOR = 75
-
-
 def evaluate(report: dict) -> list[tuple[str, float, int]]:
-    """Return [(target, branch_pct, floor)] for every target, plus duckdb/gateway.
+    """Return [(target, branch_pct, floor)] for every target, plus duckdb.
 
     Raises ValueError naming every expected member/package ABSENT from the
     report: a package that drops out of the coverage data (renamed --cov
     target, collection failure) must fail the gate, never pass vacuously
-    through ``_pct(0, 0)`` or an omitted duckdb/gateway row (F7).
+    through ``_pct(0, 0)`` or an omitted duckdb row (F7).
     """
     per_pkg = _measure(report)
     missing: list[str] = []
@@ -148,11 +141,6 @@ def evaluate(report: dict) -> list[tuple[str, float, int]]:
         missing.append("duckdb_analytics")
     else:
         rows.append(("duckdb_analytics", _pct(duck[3], duck[2] + duck[3]), 55))
-    gw = per_pkg.get("tradex_gateway")
-    if gw is None:
-        missing.append("tradex_gateway")
-    else:
-        rows.append(("tradex_gateway", _pct(gw[3], gw[2] + gw[3]), _GATEWAY_FLOOR))
     if missing:
         raise ValueError(
             "expected package(s) missing from coverage report: "

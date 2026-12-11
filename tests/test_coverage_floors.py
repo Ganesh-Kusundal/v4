@@ -3,7 +3,7 @@
 Two reproduced defects: (1) the CI pytest step ran without ``--cov-branch``,
 so the JSON had no ``missing_branches`` key and ``_measure`` crashed with
 KeyError; (2) ``evaluate()`` treated an absent package/member as covered
-(``_pct(0, 0) == 100``) and omitted duckdb/gateway rows entirely when missing,
+(``_pct(0, 0) == 100``) and omitted the duckdb row entirely when missing,
 so a package dropping out of the report passed vacuously. The fix: CI runs
 ``--cov-branch``, ``evaluate()`` raises ValueError naming any expected
 member/package missing from the report (and any report without branch keys),
@@ -43,7 +43,6 @@ def _branch_entry(covered: int = 90, missing: int = 10) -> dict:
 def _complete_report() -> dict:
     files: dict[str, dict] = {}
     members = {m for ms in _floors._MEMBERS.values() for m in ms}
-    members.add("tradex_gateway")
     for member in sorted(members):
         files[f"x/src/{member}/mod.py"] = _branch_entry()
     files["services/duckdb-analytics/src/duck_analytics/mod.py"] = _branch_entry()
@@ -53,7 +52,7 @@ def _complete_report() -> dict:
 def test_complete_branch_report_evaluates_all_rows() -> None:
     rows = _floors.evaluate(_complete_report())
     names = {name for name, _, _ in rows}
-    assert names == set(_floors._MEMBERS) | {"duckdb_analytics", "tradex_gateway"}
+    assert names == set(_floors._MEMBERS) | {"duckdb_analytics"}
     assert all(pct >= floor for _, pct, floor in rows)
 
 
@@ -68,13 +67,6 @@ def test_missing_duckdb_fails_instead_of_omitted_row() -> None:
     report = _complete_report()
     del report["files"]["services/duckdb-analytics/src/duck_analytics/mod.py"]
     with pytest.raises(ValueError, match="duckdb"):
-        _floors.evaluate(report)
-
-
-def test_missing_gateway_fails_instead_of_omitted_row() -> None:
-    report = _complete_report()
-    del report["files"]["x/src/tradex_gateway/mod.py"]
-    with pytest.raises(ValueError, match="tradex_gateway"):
         _floors.evaluate(report)
 
 

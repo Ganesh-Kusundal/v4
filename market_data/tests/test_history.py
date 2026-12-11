@@ -11,6 +11,7 @@ from gateway_support import (
     FakeBroker,
     FakeClock,
     FakeWindowLoader,
+    compat_app,
     equity,
     gateway_config,
     make_candle,
@@ -770,15 +771,14 @@ def test_batch_never_waits_on_the_pool_that_runs_it():
     0 inline does not break that cycle — it only delays the deadlock.
     """
     from fastapi.testclient import TestClient
-    from tradex_interfaces.routes._compat_v1 import create_compat_app as create_app
 
     dhan, upstox = _bar_brokers()
-    app = create_app(
-        gateway_config(broker_workers=2),
+    app = compat_app(
         {
             "dhan": BrokerRuntime("dhan", dhan),
             "upstox": BrokerRuntime("upstox", upstox),
         },
+        config=gateway_config(broker_workers=2),
     )
     with TestClient(app):
         parents = [
