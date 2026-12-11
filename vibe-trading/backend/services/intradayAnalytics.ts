@@ -1,4 +1,5 @@
 import type { GatewayBar } from "./gateway.ts";
+import { priceRoundTrip } from "./intradayFees.ts";
 
 export interface IntradayOhlcvBar {
   timestampMs: number;
@@ -400,20 +401,15 @@ export function calculateNseIntradayCharges(
 
   const buyTurnover = qty * entry;
   const sellTurnover = qty * (exit > 0 ? exit : entry);
-  const totalTurnover = buyTurnover + sellTurnover;
-
-  const buyBrok = Math.min(buyTurnover * 0.0003, 20);
-  const sellBrok = Math.min(sellTurnover * 0.0003, 20);
-  const brokerage = round2(buyBrok + sellBrok);
-
-  const stt = round2(
-    productMode === "CNC" ? totalTurnover * 0.001 : sellTurnover * 0.00025,
-  );
-  const exchangeTxn = round2(totalTurnover * 0.0000345);
-  const sebi = round2(totalTurnover * 0.000002);
-  const stampDuty = round2(totalTurnover * 0.00003);
-  const gst = round2((brokerage + exchangeTxn + sebi) * 0.18);
-  const totalCharges = round2(brokerage + stt + exchangeTxn + sebi + stampDuty + gst);
+  // Single source: exact-paise calculator (mirrors core fees.py per-leg rounding).
+  const rt = priceRoundTrip("LONG", entry, exit > 0 ? exit : entry, qty, productMode);
+  const brokerage = rt.brokerage;
+  const stt = rt.stt;
+  const exchangeTxn = rt.exchange;
+  const sebi = rt.sebi;
+  const stampDuty = rt.stampDuty;
+  const gst = rt.gst;
+  const totalCharges = rt.total;
   const breakevenMovePct = buyTurnover > 0 ? Number(((totalCharges / buyTurnover) * 100).toFixed(3)) : 0;
 
   return {

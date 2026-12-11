@@ -47,10 +47,13 @@ function paiseToRupees(paise: number): number {
  * Fees for one executed leg. `price` is rupees per share; quantity is whole
  * shares. Zero/negative inputs price to zero (no leg, no charge).
  */
+export type FeeProduct = "MIS" | "CNC";
+
 export function priceIntradayLeg(
   side: "BUY" | "SELL",
   price: number,
   quantity: number,
+  product: FeeProduct = "MIS",
 ): IntradayLegCharges {
   const qty = Math.max(0, Math.floor(Number(qtySafe(quantity))));
   const unitPaise = Math.round(Math.max(0, Number(price) || 0) * 100);
@@ -66,8 +69,13 @@ export function priceIntradayLeg(
   const sebiPaise = ratePaise(turnoverPaise, 1, 500_000);
   // Stamp duty 0.003% = 3/100,000.
   const stampPaise = ratePaise(turnoverPaise, 3, 100_000);
-  // STT intraday: sell side only, 0.025% = 1/4000.
-  const sttPaise = side === "SELL" ? ratePaise(turnoverPaise, 1, 4000) : 0;
+  // STT: MIS sell side only 0.025% = 1/4000; CNC (delivery) 0.1% = 1/1000 on both sides.
+  const sttPaise =
+    product === "CNC"
+      ? ratePaise(turnoverPaise, 1, 1000)
+      : side === "SELL"
+        ? ratePaise(turnoverPaise, 1, 4000)
+        : 0;
   // GST 18% on (brokerage + exchange + sebi), each already rounded.
   const gstPaise = ratePaise(brokeragePaise + exchangePaise + sebiPaise, 18, 100);
   const totalPaise = brokeragePaise + exchangePaise + sebiPaise + stampPaise + sttPaise + gstPaise;
@@ -96,15 +104,16 @@ export function priceRoundTrip(
   entryPrice: number,
   exitPrice: number,
   quantity: number,
+  product: FeeProduct = "MIS",
 ): IntradayLegCharges & { total: number } {
   const entryLeg =
     side === "LONG"
-      ? priceIntradayLeg("BUY", entryPrice, quantity)
-      : priceIntradayLeg("SELL", entryPrice, quantity);
+      ? priceIntradayLeg("BUY", entryPrice, quantity, product)
+      : priceIntradayLeg("SELL", entryPrice, quantity, product);
   const exitLeg =
     side === "LONG"
-      ? priceIntradayLeg("SELL", exitPrice, quantity)
-      : priceIntradayLeg("BUY", exitPrice, quantity);
+      ? priceIntradayLeg("SELL", exitPrice, quantity, product)
+      : priceIntradayLeg("BUY", exitPrice, quantity, product);
   const sum = (key: keyof IntradayLegCharges): number =>
     Number((entryLeg[key] + exitLeg[key]).toFixed(2));
   return {

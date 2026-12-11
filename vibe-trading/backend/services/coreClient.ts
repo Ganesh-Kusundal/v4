@@ -1067,7 +1067,12 @@ export async function coreSubmitBracket(
     if (!orderId) {
       return { ok: false, status: 502, detail: "Core bracket response carried no order id; submission outcome is uncertain.", outcome: "uncertain" };
     }
-    return { ok: true, orderId, status: typeof json?.status === "string" ? json.status : "OPEN", outcome: "accepted" };
+    const status = typeof json?.status === "string" ? json.status : "OPEN";
+    // Core answers risk/kill-switch refusals with 2xx + status REJECTED.
+    if (status.toUpperCase() === "REJECTED") {
+      return { ok: false, status: 422, detail: typeof json?.message === "string" && json.message ? json.message : "Core rejected the order.", outcome: "rejected" };
+    }
+    return { ok: true, orderId, status, outcome: "accepted" };
   } catch {
     return { ok: false, status: 502, detail: "Core orders endpoint unreachable; submission outcome is uncertain.", outcome: "uncertain" };
   } finally {
@@ -1109,7 +1114,12 @@ export async function coreSubmitOrder(
     if (!orderId) {
       return { ok: false, status: 502, detail: "Core order response carried no order id; submission outcome is uncertain.", outcome: "uncertain" };
     }
-    return { ok: true, orderId, status: typeof json?.status === "string" ? json.status : "OPEN", outcome: "accepted" };
+    const status = typeof json?.status === "string" ? json.status : "OPEN";
+    // Core answers risk/kill-switch refusals with 2xx + status REJECTED.
+    if (status.toUpperCase() === "REJECTED") {
+      return { ok: false, status: 422, detail: typeof json?.message === "string" && json.message ? json.message : "Core rejected the order.", outcome: "rejected" };
+    }
+    return { ok: true, orderId, status, outcome: "accepted" };
   } catch {
     return { ok: false, status: 502, detail: "Core orders endpoint unreachable; submission outcome is uncertain.", outcome: "uncertain" };
   } finally {

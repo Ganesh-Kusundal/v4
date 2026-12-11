@@ -375,7 +375,7 @@ export function calculatePositionPlan(
   // qty*riskPerShare + feesAtStop(qty) fits the rupee risk budget.
   let calculatedQuantity = riskPerShare > 0 ? Math.floor(maxRiskAmount / riskPerShare) : 0;
   const feesAtStopFor = (qty: number): number =>
-    qty > 0 && safeSl > 0 ? priceRoundTrip(side, safeEntry, safeSl, qty).total : 0;
+    qty > 0 && safeSl > 0 ? priceRoundTrip(side, safeEntry, safeSl, qty, productMode).total : 0;
   while (calculatedQuantity > 0) {
     const totalRisk = calculatedQuantity * riskPerShare + feesAtStopFor(calculatedQuantity);
     if (totalRisk <= maxRiskAmount + 1e-9) break;
@@ -385,7 +385,7 @@ export function calculatePositionPlan(
   const feesAtStop = feesAtStopFor(calculatedQuantity);
   const feesAtTarget =
     rawTarget !== undefined && calculatedQuantity > 0
-      ? priceRoundTrip(side, safeEntry, rawTarget, calculatedQuantity).total
+      ? priceRoundTrip(side, safeEntry, rawTarget, calculatedQuantity, productMode).total
       : null;
   const capitalDeployed = Number((calculatedQuantity * safeEntry).toFixed(2));
   const marginRequired = Number((capitalDeployed / marginMultiple).toFixed(2));
