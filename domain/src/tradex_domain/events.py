@@ -501,6 +501,40 @@ class PlanPromotionConfirmed(DomainEvent):
     confirmed_by: str
 
 
+@dataclass(frozen=True, slots=True)
+class ScreenEvaluated(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """The pipeline screen stage ran over the plan universe (W3A T11).
+
+    Emitted at pipeline build, including the pass-through case where the
+    plan carries no screen spec (``spec_present=False``, screened ==
+    universe): the stage evidence is journalled either way so a run's
+    journal proves the chain executed, not merely that it was configured.
+    """
+
+    run_id: str
+    spec_hash: str | None = None
+    universe_count: int = 0
+    screened_count: int = 0
+    spec_present: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ScanCompleted(DomainEvent):
+    stream: ClassVar[str] = "system"
+    """The pipeline scan stage finished and produced bindings (W3A T11).
+
+    Pass-through plans (no scan spec) emit with ``spec_present=False`` and
+    bindings derived from the screened universe.
+    """
+
+    run_id: str
+    spec_hash: str | None = None
+    candidate_count: int = 0
+    bindings_count: int = 0
+    spec_present: bool = False
+
+
 __all__ = [
     "BarRevised",
     "BrokerOrderAcknowledged",
@@ -539,6 +573,8 @@ __all__ = [
     "ReservationUncertain",
     "ReservationWorking",
     "RiskDecision",
+    "ScanCompleted",
+    "ScreenEvaluated",
     "StaleFeed",
     "UnknownSubmission",
 ]

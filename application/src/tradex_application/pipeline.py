@@ -31,6 +31,8 @@ from tradex_domain.events import (
     OrderFilled,
     OrderPlaced,
     OrderRejected,
+    ScanCompleted,
+    ScreenEvaluated,
 )
 from tradex_domain.execution import Fill
 from tradex_domain.instruments import Equity
@@ -835,6 +837,17 @@ def build_pipeline(
     universe_ids: list[str] = list(plan.universe)
     stages_run.append("universe")
 
+    # Stage evidence is journalled (T11 second half): pass-through stages
+    # (no spec) emit too, with spec_present=False, so the journal proves
+    # the chain executed. run_id derives from the plan hash — deterministic
+    # for a given plan, so golden digests stay reproducible (R11).
+    plan_hash = plan.spec_hash()
+    run_id = f"plan:{plan_hash[:16]}"
+
+    def _emit_stage(event: DomainEvent) -> None:
+        journal.append(event)
+        bus.publish(event)
+
     screened = list(universe_ids)
     if plan.screen is not None and scanner_engine is not None:
         instruments = [
@@ -844,6 +857,14 @@ def build_pipeline(
         results = scanner_engine.screen(plan.screen, instruments)
         screened = [str(r.instrument.instrument_id) for r in results]
     stages_run.append("screen")
+    _emit_stage(ScreenEvaluated(
+        run_id=run_id,
+        spec_hash=plan_hash,
+        universe_count=len(universe_ids),
+        screened_count=len(screened),
+        spec_present=plan.screen is not None,
+        timestamp=clock.now(),
+    ))
 
     scanned = list(screened)
     if plan.scan is not None and scanner_engine is not None:
@@ -855,10 +876,18 @@ def build_pipeline(
         StrategyBinding(
             strategy_id=plan.strategy.id,
             instrument_id=iid,
-            spec_hash=plan.spec_hash(),
+            spec_hash=plan_hash,
         )
         for iid in scanned
     ]
+    _emit_stage(ScanCompleted(
+        run_id=run_id,
+        spec_hash=plan_hash,
+        candidate_count=len(scanned),
+        bindings_count=len(bindings),
+        spec_present=plan.scan is not None,
+        timestamp=clock.now(),
+    ))
 
     stages_run.append("strategy")
     registered: list[Any] = []
