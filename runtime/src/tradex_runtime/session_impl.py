@@ -41,6 +41,8 @@ from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
 from tradex_reactive.thread_safe_bus import ThreadSafeReactiveBus
 
+from tradex_runtime.day import order_allowed as _day_order_allowed
+
 if TYPE_CHECKING:
     # Type-only: used solely in the ``_subscriptions`` annotation below, which
     # is a string under ``from __future__ import annotations``. Same package, so
@@ -100,6 +102,7 @@ class TradingSession:
         reconciliation_monitor: object | None = None,
         event_store: object | None = None,
         validation_report_store: object | None = None,
+        day_machine: object | None = None,
     ) -> None:
         self._broker = broker
         self._bus = bus
@@ -183,6 +186,18 @@ class TradingSession:
         #: see both builds one and passes it here; ``None`` leaves reconciliation
         #: to the on-demand route, which re-derives a read on each request.
         self._reconciliation_monitor = reconciliation_monitor
+        #: W3C T2/T4: the trading-day machine, when the composition root
+        #: supplies one. It owns the registered monitors (reconciliation,
+        #: master refresh, session close): ``start()`` opens the day through
+        #: it and ``stop()`` stops the tasks through it, so no bare monitor
+        #: start/stop remains on this path. It also feeds the engine day
+        #: gate (entries need OPEN; cancels/reductions always pass, R13).
+        #: ``None`` keeps the legacy direct-construction behaviour below.
+        self._day_machine = day_machine
+        if day_machine is not None and engine is not None:
+            bind_day_gate = getattr(engine, "bind_day_gate", None)
+            if callable(bind_day_gate):
+                bind_day_gate(lambda m=day_machine: m.state)  # type: ignore[attr-defined]
         #: AC-17 / lane 2e: the drift items from the most recent reconcile.
         #: ``engine.reconcile`` returns them and startup used to log them and
         #: drop them, so the safety surface always fell through to re-deriving
@@ -226,15 +241,29 @@ class TradingSession:
         sid = getattr(self, "_session_id", id(self))
         log.info("Session %s starting", sid)
 
-        started: list[object] = []
+        # The feed monitor stays session-owned (W3B's class); the three
+        # W3C monitors are machine-owned tasks started by ``begin_day()``
+        # (which unwinds them itself on failure). Without a machine — a
+        # directly constructed session — the reconciliation monitor keeps
+        # its legacy bare start, unwound alongside the feed monitor.
+        feed_started = False
+        recon_started = False
         try:
-            for monitor in (self._feed_monitor, self._reconciliation_monitor):
-                if monitor is None:
-                    continue
-                monitor.start()  # type: ignore[attr-defined]
-                started.append(monitor)
+            if self._feed_monitor is not None:
+                self._feed_monitor.start()  # type: ignore[attr-defined]
+                feed_started = True
+            if self._day_machine is not None:
+                self._day_machine.begin_day()  # type: ignore[attr-defined]
+            elif self._reconciliation_monitor is not None:
+                self._reconciliation_monitor.start()  # type: ignore[attr-defined]
+                recon_started = True
         except Exception:
-            for monitor in reversed(started):
+            for started, monitor in (
+                (recon_started, self._reconciliation_monitor),
+                (feed_started, self._feed_monitor),
+            ):
+                if not started or monitor is None:
+                    continue
                 try:
                     monitor.stop()  # type: ignore[attr-defined]
                 except Exception:  # pragma: no cover – defensive unwind
@@ -281,8 +310,16 @@ class TradingSession:
                 self._feed_monitor = None
             # Stop the reconciliation poller before the broker is torn down so a
             # poll cannot observe a half-stopped broker. Same ordering as the feed
-            # monitor above for the same reason.
-            if self._reconciliation_monitor is not None:
+            # monitor above for the same reason. With a day machine, this one
+            # stop also tears down the other machine-owned tasks (master
+            # refresh, session close) — reverse registration order, still
+            # before the broker close below; the master block further down
+            # then finds its reference cleared.
+            if self._day_machine is not None:
+                self._day_machine.stop_day()  # type: ignore[attr-defined]
+                self._reconciliation_monitor = None
+                self._master_scheduler = None
+            elif self._reconciliation_monitor is not None:
                 try:
                     self._reconciliation_monitor.stop()  # type: ignore[attr-defined]
                 except Exception:  # pragma: no cover – defensive teardown
@@ -409,6 +446,25 @@ class TradingSession:
         ``live_orders_enabled`` is false and returns normally when it is true.
         """
         return self._order_gate
+
+    @property
+    def day_machine(self) -> object | None:
+        """The trading-day machine owning this session's monitors, if wired."""
+        return self._day_machine
+
+    def order_allowed(self, *, risk_increasing: bool) -> bool:
+        """R13 day gate: entries need OPEN; cancels/reductions always pass.
+
+        Consults the day machine's ``order_allowed`` helper. With no machine
+        wired the day imposes no restriction (the engine's own gates decide).
+        The per-order classification (risk-increasing or not) happens at the
+        engine intake, which is bound to this machine — see ``__init__``.
+        """
+        if self._day_machine is None:
+            return True
+        return _day_order_allowed(
+            self._day_machine.state, risk_increasing=risk_increasing  # type: ignore[attr-defined]
+        )
 
     @property
     def state(self) -> SessionState:
