@@ -26,9 +26,8 @@ How the journal is produced, and its known limits on today's code:
 * W3A rewire (one-time digest move, reason recorded in
   ``test_determinism.py``): the protective-exit model now fires on the run
   bus (the supplied-engine two-bus defect is gone), fees are mandatory, and
-  limits/fail-closed cash are pipeline-mandatory. Screen/scan stage results
-  are recorded on the pipeline, not journalled (no domain events exist for
-  them yet — INT declares).
+  limits/fail-closed cash are pipeline-mandatory. Screen/scan stage events
+  (ScreenEvaluated/ScanCompleted) are journalled at build (fix round).
 * ``restart-mid-day``: the harness runs two segments with a fresh engine
   and store for the second (a process restart). The open position is not
   carried across — documented, deterministic, and visible in the journal

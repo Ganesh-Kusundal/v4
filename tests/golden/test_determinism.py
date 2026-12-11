@@ -63,6 +63,10 @@ def test_hash_survives_process_restart() -> None:
 # hashes live in the suite. Update these ONLY with a written reason in the
 # same commit.
 #
+# W3A fix-round move (wave 3b follow-up): ScreenEvaluated + ScanCompleted
+# stage events are now journalled at pipeline build (+2 events/segment;
+# restart-mid-day +4 for two segments), hashes re-pinned for that reason.
+#
 # W3A one-time move (wave 3b, 2026-12-12): digests re-pinned after the
 # pipeline rewire. Reasons, all recorded per brief §8.5: (1) journal on in
 # every mode — the run's own pipeline journals CashAccountInitialized and
@@ -72,17 +76,17 @@ def test_hash_survives_process_restart() -> None:
 # with no risk manager; (4) the protective-exit model now fires on the run
 # bus (gap-through-stop: 9 -> 16 events, the stop-market exit journalled).
 EXPECTED_DIGESTS = {
-    "trend": ("8889162f41e86e0a612431a4c1605436b576fcb8f9bc263f91a66d33e2633832", 11),
+    "trend": ("0c9d5c7a483fcb052b83dad157f3ce1290cc001c8ca40e9a8604bc7fdd5b2705", 13),
     "gap-through-stop": (
-        "346468ec17def01b9858d7e0997528b6a30169ecfcb7a11459ff2e712696a925",
-        16,
+        "bed505c5b50da7a51f01b34cacdb47ac6d0ea3e40ec260eb7d5fb7c202e7b41b",
+        18,
     ),
-    "circuit": ("7b3b68eb6c6182b5b2802fac417cf0dfa63c5f61959758400ca3ad2b080cedde", 11),
-    "half-day": ("76007a2dee6421722679a90469806d223c5d54e310783d2ad1bc19ff46e226d7", 11),
-    "feed-drop": ("7b607de3bdf3084b53aef5f3e621940046c584bbe9dcdf0036ed234ded41ce8b", 11),
+    "circuit": ("afc625f1e8e8742ccade6e579153dc98f66c574f804fb8be09c1acea8eb90984", 13),
+    "half-day": ("c792a6f3e706e1903ec39492a05d5b7afd58cc7fea4d7e4fe582a545b14f0407", 13),
+    "feed-drop": ("2b43e503cc602598fa8d4fd516359ab44ad19924b1dbe65cac36e91998a6c22c", 13),
     "restart-mid-day": (
-        "97bd569e8e9dfc6524dd5d705f3bc0bacb28cec87419c5495bba9daa71af951d",
-        12,
+        "163f9bcb9b14e3e52db7405d40a8fff57bdcba1e7e2e9705c08687ed19f5c164",
+        16,
     ),
 }
 

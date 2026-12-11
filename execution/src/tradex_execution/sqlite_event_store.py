@@ -395,6 +395,8 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     ("tradex_domain.events", "ReservationUncertain"),
     ("tradex_domain.events", "ReservationWorking"),
     ("tradex_domain.events", "RiskDecision"),
+    ("tradex_domain.events", "ScanCompleted"),
+    ("tradex_domain.events", "ScreenEvaluated"),
     ("tradex_domain.events", "StaleFeed"),
     ("tradex_domain.events", "UnknownSubmission"),
     ("tradex_domain.events", "DayAdvanced"),

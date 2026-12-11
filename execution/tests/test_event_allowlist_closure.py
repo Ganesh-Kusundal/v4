@@ -115,6 +115,12 @@ def _factories() -> dict[type, object]:
         ev.PlanPromotionConfirmed: lambda: ev.PlanPromotionConfirmed(
             plan_id="pl", spec_hash="h", from_stage="validated", to_stage="paper",
             requested_by="ai", confirmed_by="owner", timestamp=TS),
+        ev.ScreenEvaluated: lambda: ev.ScreenEvaluated(
+            run_id="run-1", spec_hash="h", universe_count=3, screened_count=2,
+            spec_present=True, timestamp=TS),
+        ev.ScanCompleted: lambda: ev.ScanCompleted(
+            run_id="run-1", spec_hash="h", candidate_count=2, bindings_count=2,
+            spec_present=False, timestamp=TS),
         ev.EconomicCorrectionRecorded: lambda: ev.EconomicCorrectionRecorded(
             correction=EconomicCorrection(
                 correction_id="c1", account_scope="a", snapshot_ref="s",

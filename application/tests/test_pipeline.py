@@ -129,8 +129,22 @@ def test_fees_are_mandatory() -> None:
 
 
 def test_stage_order_is_universe_screen_scan_strategy_risk() -> None:
-    pipeline = _pipeline()
+    journal = InMemoryEventStore()
+    pipeline = _pipeline(journal=journal)
     assert pipeline.stage_log == ["universe", "screen", "scan", "strategy", "risk"]  # type: ignore[attr-defined]
+    # T11 second half (fix round): stage evidence is journalled, including
+    # pass-through (spec_present=False) execution.
+    from tradex_domain.events import ScanCompleted, ScreenEvaluated
+
+    events = list(journal.replay("*"))
+    screen = [e for e in events if isinstance(e, ScreenEvaluated)]
+    scan = [e for e in events if isinstance(e, ScanCompleted)]
+    assert len(screen) == 1 and len(scan) == 1
+    assert screen[0].spec_present is False and screen[0].universe_count == 1
+    assert screen[0].screened_count == 1 and screen[0].spec_hash
+    assert scan[0].spec_present is False and scan[0].bindings_count == 1
+    assert scan[0].run_id == screen[0].run_id
+    pipeline.close()  # type: ignore[attr-defined]
 
 
 def test_backtest_and_paper_use_same_pipeline_object_graph() -> None:
