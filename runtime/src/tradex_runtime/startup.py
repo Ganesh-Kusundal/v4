@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from tradex_brokers import DhanBroker, PaperBroker, UpstoxBroker
-from tradex_domain import BrokerId, Mode, Money, OrderRejectedError
+from tradex_domain import BrokerId, Mode, OrderRejectedError
 from tradex_domain.constants import (
     BOOK_MATCHING,
     DEFAULT_BPS_DIVISOR,
@@ -31,35 +31,28 @@ from tradex_domain.constants import (
 )
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Instrument
-from tradex_strategy.core.sizing import DEFAULT_MAX_ORDER_VALUE
 from tradex_strategy.core.spec_validator import validate_strategy_spec
 
 if TYPE_CHECKING:
     from tradex_runtime.session_impl import TradingSession
 if TYPE_CHECKING:
     from tradex_market_data.feed.monitor import FeedStaleMonitor
-    from tradex_market_data.feed.recovery import FeedRecoveryCoordinator
     from tradex_market_data.feed.readiness import FeedReadiness
+    from tradex_market_data.feed.recovery import FeedRecoveryCoordinator
     from tradex_market_data.feed.service import FeedService
 
 from tradex_config.permissions import assert_runtime_secret_permissions, assert_secret_file_mode
 from tradex_config.schema import FEED_INSTRUMENTS_ENV, AppConfig
-from tradex_execution.engine import (
-    ExecutionEngine,
-    MemoryIdempotencyGuard,
-    RiskManager,
-)
+from tradex_execution.engine import MemoryIdempotencyGuard
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import (
     BrokerFillSource,
-    PaperFillSource,
     SimulatedFillSource,
 )
 from tradex_execution.slippage import PercentageSlippageModel
 from tradex_reactive.bus import ReactiveBus
 from tradex_reactive.thread_safe_bus import ThreadSafeReactiveBus
-from tradex_strategy.core.engine import ReactiveStrategyEngine
-from tradex_strategy.core.scanner import DEFAULT_SCANNER_CALL_INTERVAL, ScannerEngine
+from tradex_strategy.core.scanner import DEFAULT_SCANNER_CALL_INTERVAL
 from tradex_strategy.core.signal_builder import get_strategy
 from tradex_strategy.extensions import all_definitions, all_scanners, all_strategies
 
@@ -172,6 +165,7 @@ def _compose_live_feed(
     )
     from tradex_market_data.feed.service import FeedService
     from tradex_market_data.feed.tape import open_tape_recorder
+
     from tradex_runtime.master_lifecycle import (
         InstrumentRefreshScheduler,
         MasterLoader,
@@ -292,29 +286,31 @@ def _compose_fill_source(
     cfg: AppConfig,
     broker: Any,
     slippage_model: Any,
-    paper_clock: Callable[[], datetime] | None,
+    clock: Any,
 ) -> Any:
-    """Mode composer: pick the FillSource for the configured run mode."""
+    """Mode composer: pick the FillSource for the configured run mode.
+
+    Paper uses the backtest fill model (wave-3 ruling): ``SimulatedFillSource``
+    here, with the one ``ProtectiveExitModel`` the pipeline constructs next
+    to it — paper protective exits are simulated, not venue brackets.
+    ``PaperFillSource`` remains as the broker-sim position source for its
+    existing callers/tests; the book-matching path stays an explicit opt-in.
+    """
     if cfg.mode == Mode.PAPER:
-        from tradex_runtime.paper_book_fill_source import PaperBookFillSource
-
-        clock: Any = paper_clock
-        if clock is None:
-            from tradex_domain import SystemClock
-
-            clock = SystemClock()
         if cfg.execution.fill_path == BOOK_MATCHING:
+            from tradex_runtime.paper_book_fill_source import PaperBookFillSource
+
             return PaperBookFillSource(
                 spread_bps=cfg.execution.book_spread_bps,
                 clock=clock,
             )
-        return PaperFillSource(slippage_model=slippage_model, clock=clock)
+        return SimulatedFillSource(slippage_model=slippage_model, clock=clock)
     if cfg.mode == Mode.BACKTEST:
-        return SimulatedFillSource(slippage_model=slippage_model)
+        return SimulatedFillSource(slippage_model=slippage_model, clock=clock)
     if cfg.mode == Mode.LIVE:
         return BrokerFillSource(broker)
     if cfg.mode == Mode.REPLAY:
-        return SimulatedFillSource(slippage_model=slippage_model)
+        return SimulatedFillSource(slippage_model=slippage_model, clock=clock)
     raise ValueError(f"unknown mode: {cfg.mode}")
 
 
@@ -681,10 +677,19 @@ def boot(
         FeeCalculator() if cfg.execution.fees_enabled else None
     )
 
+    # One clock object for the whole composition (W3A T1/T4): the pipeline,
+    # the fill source and the risk gate all read the same instance.
+    from tradex_application.pipeline import CallableClock
+    from tradex_domain.clocks import LiveClock
+
+    session_clock: Any = (
+        CallableClock(paper_clock) if paper_clock is not None else LiveClock()
+    )
+
     # 4. Create fill source based on mode. Mode composer owns the branch;
     # everything downstream (risk, ledger, fees) is identical across paths.
     fill_source: Any = _compose_fill_source(
-        cfg, broker, slippage_model, paper_clock
+        cfg, broker, slippage_model, session_clock
     )
     ctx.fill_source = fill_source
 
@@ -747,6 +752,7 @@ def boot(
                 reconciliation_monitor_factory=reconciliation_monitor_factory,
                 _session_sink=session_sink,
                 _handles_sink=boot_handles,
+                clock=session_clock,
             )
         except BaseException:
             # C3: best-effort rollback so a failed live boot never
@@ -774,6 +780,7 @@ def boot(
             reconciliation_monitor_factory=reconciliation_monitor_factory,
             _session_sink=session_sink,
             _handles_sink=boot_handles,
+            clock=session_clock,
         )
     except BaseException:
         session = session_sink[0] if session_sink else None
@@ -848,321 +855,116 @@ def _safe_teardown(
             log.warning("writer lock release during boot rollback failed", exc_info=True)
 
 
-def _compose_strategies(
+def _select_strategy_instances(
     cfg: AppConfig,
     *,
-    bus: Any,
-    broker: Any,
-    engine: Any,
-    limits: dict[str, Any],
     feed_instruments: Sequence[Instrument] | None,
     wire_strategies: bool,
-) -> tuple[Any, Any]:
-    """Wire the strategy engine + registry (step 6d of ``_boot_tail``).
+) -> list[Any]:
+    """Choose and build the strategy instances this boot registers.
 
-    Returns ``(strategy_engine, strategy_registry)`` — both ``None`` when
-    ``wire_strategies`` is false. Construction order, suppression of
-    definition-replaced module instances, per-binding instantiation and
-    fail-closed spec validation are unchanged from the inline block.
+    Root-side selection only (W3A T15): discovery is not consent, the
+    definition-replaced module instance is suppressed, per-binding
+    instances are built over the named tape, and every discovered spec is
+    validated fail-closed. Registration into the strategy engine happens
+    inside ``build_pipeline``; the lifecycle registry is built by the root
+    from this same list (see ``_boot_tail``).
     """
-    # 6d. Strategy engine — register every auto-discovered extension strategy
-    # so user strategies (strategy/extensions) run without touching core.
-    # Discovery already isinstance-filters against the Strategy protocol, so
-    # registration cannot realistically fail; any error still aborts boot
-    # (fail-closed — nothing is swallowed).
-    #
-    # C4: each raw strategy is also wrapped in a StrategyRuntime and
-    # registered into a StrategyRegistry so the full CREATED→RUNNING→STOPPED
-    # lifecycle is tracked.  The registry is started after session.start()
-    # (start_all) and stopped inside session.stop() (stop_all, wired via a
-    # closure below).  No broker or SQLite inside strategies — the runtime
-    # enforces that by owning all I/O surfaces.
-    # F-40: ONE sizer, built from the same ``limits`` the RiskManager above was
-    # constructed from, so the gate and the sizer cannot size against different
-    # accounts. Without this the engine fell back to ``unconfigured_sizer`` and
-    # paper/live placed a fixed ~Rs 95,000 notional while backtest used a risk
-    # budget — 8,333 vs 7,916 shares on the shipped ``sma_cross``.
-    #
-    # ``equity_source`` rather than a fixed ``equity``: each live signal sizes
-    # against the balance the session actually holds. Backtest keeps its own
-    # opening-capital sizer, and ``BacktestEngine`` resolves to the object it is
-    # handed rather than building a second one, so one policy decides both modes.
-    from tradex_strategy.core.sizing import account_sizer
+    if not wire_strategies:
+        return []
 
-    strategy_sizer = account_sizer(
-        equity=Decimal("0"),
-        max_order_value=limits["max_order_value"] or DEFAULT_MAX_ORDER_VALUE,
-        risk_fraction=cfg.risk.risk_fraction,
-        equity_source=(
-            (lambda: _broker_available_cash(broker))
-            if cfg.mode in (Mode.PAPER, Mode.LIVE)
-            else None
-        ),
+    strategies, selected_definitions = _select_strategies(
+        cfg, all_strategies, all_definitions
     )
-
-    strategy_engine: Any = None
-    strategy_registry: Any = None
-    if wire_strategies:
-        from tradex_strategy.artifacts import StrategyArtifact
-        from tradex_strategy.registry import StrategyRegistry
-        from tradex_strategy.runtime import StrategyRuntime
-
-        strategy_engine = ReactiveStrategyEngine(
-            bus, engine.submit,
-            fill_reference=cfg.execution.fill_reference,
-            sizer=strategy_sizer,
-            pending_max_age_bars=cfg.execution.pending_max_age_bars,
-            # Read-only context views (Phase 6-7): strategies read
-            # position/portfolio/market off the context — no live session
-            # handle crosses the strategy boundary.
-            positions_provider=lambda: engine.cache.all_positions(),
-            balance_provider=lambda: Money(amount=engine.cash_snapshot().cash),
-        )
-        strategy_registry = StrategyRegistry()
-        # Live wires only the ids the operator named; paper/backtest keep the
-        # auto-register switch. Discovery is not consent.
-        strategies, selected_definitions = _select_strategies(
-            cfg, all_strategies, all_definitions
-        )
-
-        # The per-binding definition path (below) is active only when the
-        # examples are opted in and a tape is named; it is resolved here so the
-        # module-instance loop can suppress the instances it replaces.
-        universe = tuple(
-            cfg.feed_instruments if feed_instruments is None else feed_instruments
-        )
-        per_binding_active = bool(selected_definitions and universe)
-        # A definition and a module-level instance can describe the same
-        # strategy (the reference ``sma_cross_example`` instance and the
-        # ``sma_cross`` definition). With the per-binding path active both
-        # would register and trade the same instrument, so every order the
-        # module instance places would be doubled by its per-binding twin. The
-        # definition owns the strategy, so suppress the module instance it
-        # replaces; the link is the strategy registry the module instance
-        # registers under, whose name is the definition's spec id. A strategy
-        # with no definition is untouched, preserving backward compatibility.
-        suppressed_strategy_ids: set[str] = set()
-        if per_binding_active:
-            for definition in selected_definitions:
-                # Convention: a module-level instance that a definition
-                # replaces must be registered in the strategy registry under
-                # the definition's spec id
-                # (``register_strategy(definition.spec.id, instance)``).
-                # This is the only link between a definition and its module
-                # twin — the instance's own ``strategy_id`` is independent
-                # (``sma_cross_example`` vs ``sma_cross``). A definition whose
-                # twin is not registered under its spec id cannot be
-                # suppressed here.
-                owner = get_strategy(definition.spec.id)
-                if owner is not None:
-                    suppressed_strategy_ids.add(owner.strategy_id)
-                else:
-                    log.warning(
-                        "definition %r has no module instance registered "
-                        "under its spec id; if one exists it will not be "
-                        "suppressed",
-                        definition.spec.id,
-                    )
-
-        for strategy in strategies:
-            if strategy.strategy_id in suppressed_strategy_ids:
-                log.info(
-                    "suppressing module instance %s: a definition binds it "
-                    "per instrument",
-                    strategy.strategy_id,
+    universe = tuple(
+        cfg.feed_instruments if feed_instruments is None else feed_instruments
+    )
+    per_binding_active = bool(selected_definitions and universe)
+    suppressed_strategy_ids: set[str] = set()
+    if per_binding_active:
+        for definition in selected_definitions:
+            owner = get_strategy(definition.spec.id)
+            if owner is not None:
+                suppressed_strategy_ids.add(owner.strategy_id)
+            else:
+                log.warning(
+                    "definition %r has no module instance registered "
+                    "under its spec id; if one exists it will not be "
+                    "suppressed",
+                    definition.spec.id,
                 )
-                continue
-            artifact = StrategyArtifact(
-                strategy_id=strategy.strategy_id,
-                version=str(getattr(strategy, "version", VERSION_DEFAULT)),
+
+    instances: list[Any] = []
+    for strategy in strategies:
+        if strategy.strategy_id in suppressed_strategy_ids:
+            log.info(
+                "suppressing module instance %s: a definition binds it "
+                "per instrument",
+                strategy.strategy_id,
             )
-            sid = strategy.strategy_id
+            continue
+        instances.append(strategy)
 
-            def _stop_one(sid: str = sid) -> None:
-                # AC-8: stopping this strategy halts its order flow NOW,
-                # disposes its subscriptions, and cancels its WORKING orders
-                # (UNKNOWN-aware). Open positions and their protective legs
-                # are left alone — flattening is a separate explicit command.
-                # The engine does the per-strategy filtering itself, so the
-                # whole order book can be handed over unchanged.
-                strategy_engine.stop_strategy(
-                    sid,
-                    cancel=engine.cancel,
-                    working_orders=engine.cache.all_orders(),
+    if per_binding_active:
+        from tradex_strategy.core.definitions import instantiate_definitions
+
+        for definition in selected_definitions:
+            for instrument in universe:
+                bound_id = f"{definition.spec.id}:{instrument.symbol}"
+                (instance,) = instantiate_definitions(
+                    [definition], [instrument], strategy_id=bound_id
                 )
+                instances.append(instance)
 
-            strategy_registry.register(
-                StrategyRuntime(
-                    artifact,
-                    strategy,
-                    on_pause=lambda sid=sid: strategy_engine.pause_strategy(sid),
-                    on_resume=lambda sid=sid: strategy_engine.resume_strategy(sid),
-                    on_stop=lambda sid=sid: _stop_one(sid),
-                ),
+    # Phase 3: validate every discovered strategy's declared spec at boot.
+    for strategy in all_strategies:
+        spec = getattr(strategy, "spec", None)
+        if spec is None:
+            continue
+        problems = validate_strategy_spec(spec)
+        if problems:
+            raise ValueError(
+                f"strategy {spec.id!r} declared requirements the platform "
+                f"cannot meet: {'; '.join(problems)}"
             )
-            strategy_engine.register(strategy)
+    for definition in all_definitions:
+        problems = validate_strategy_spec(definition.spec)
+        if problems:
+            raise ValueError(
+                f"strategy {definition.spec.id!r} declared requirements the "
+                f"platform cannot meet: {'; '.join(problems)}"
+            )
 
-        # Phase 4: definition/instance separation. A ``StrategyDefinition`` is
-        # a factory + spec; expanding it over the named tape yields one
-        # isolated instance per instrument, each addressable by a
-        # ``<definition_id>:<symbol>`` strategy id. It is gated on the same
-        # opt-in as the examples (``auto_register_examples``) because a
-        # per-binding instance places orders exactly like the instance it
-        # replaces — a boot that did not ask for examples must not acquire one
-        # per symbol. A strategy that has a definition has its module instance
-        # suppressed above, so only the per-binding instance trades; a strategy
-        # with no definition is untouched.
-        if per_binding_active:
-            from tradex_strategy.core.definitions import instantiate_definitions
-
-            for definition in selected_definitions:
-                for instrument in universe:
-                    bound_id = f"{definition.spec.id}:{instrument.symbol}"
-                    (instance,) = instantiate_definitions(
-                        [definition], [instrument], strategy_id=bound_id
-                    )
-                    artifact = StrategyArtifact(
-                        strategy_id=bound_id,
-                        version=str(getattr(instance, "version", VERSION_DEFAULT)),
-                    )
-
-                    def _stop_bound(sid: str = bound_id) -> None:
-                        strategy_engine.stop_strategy(
-                            sid,
-                            cancel=engine.cancel,
-                            working_orders=engine.cache.all_orders(),
-                        )
-
-                    strategy_registry.register(
-                        StrategyRuntime(
-                            artifact,
-                            instance,
-                            on_pause=lambda sid=bound_id: strategy_engine.pause_strategy(sid),
-                            on_resume=lambda sid=bound_id: strategy_engine.resume_strategy(sid),
-                            on_stop=lambda sid=bound_id: _stop_bound(sid),
-                        ),
-                    )
-                    strategy_engine.register(instance)
-
-        # Phase 3: validate every discovered strategy's declared spec at
-        # boot. A strategy that declares a requirement the platform cannot
-        # meet (unknown indicator/feature, unsupported timeframe, insufficient
-        # warmup, unknown subscription) is a startup error, not a first-candle
-        # runtime failure. Strategies without a spec declare nothing and are
-        # valid. The full discovered set is validated, not just the
-        # auto-registered ones, so a broken spec refuses the boot even when
-        # the examples are not auto-registered.
-        for strategy in all_strategies:
-            spec = getattr(strategy, "spec", None)
-            if spec is None:
-                continue
-            problems = validate_strategy_spec(spec)
-            if problems:
-                raise ValueError(
-                    f"strategy {spec.id!r} declared requirements the platform "
-                    f"cannot meet: {'; '.join(problems)}"
-                )
-
-        # Phase 4: a definition's spec is the spec every per-binding instance
-        # will carry, so it is validated on the same terms even when no
-        # universe was named and no instance was built. This keeps the gate
-        # above intact for the instance-based path and extends it to the
-        # definition-based one.
-        for definition in all_definitions:
-            problems = validate_strategy_spec(definition.spec)
-            if problems:
-                raise ValueError(
-                    f"strategy {definition.spec.id!r} declared requirements the "
-                    f"platform cannot meet: {'; '.join(problems)}"
-                )
-
-        # Fail-closed: a live session with no strategies is a no-op that wastes
-        # a broker connection. Raise before connecting so the operator learns
-        # the real problem, not a downstream feed/auth error.
-        if cfg.mode == Mode.LIVE and strategy_engine is not None:
-            count = len(strategy_engine.strategies)
-            if count == 0:
-                raise ValueError(
-                    "live mode has no strategies registered; "
-                    "set TRADEX_STRATEGY_IDS to name the strategies to trade"
-                )
-
-    return strategy_engine, strategy_registry
+    return instances
 
 
-def _compose_scanner(
+def _scanner_market(
     cfg: AppConfig,
     *,
     broker: Any,
-    bus: Any,
     metrics: Any,
     wire_strategies: bool,
-    #: Inc4 integration: live/paper snapshot scans anchor to this
-    #: clock. ``None`` (the production default path in ``_boot_tail``
-    #: passes the session ``SystemClock``) selects ``SystemClock``.
-    #: Backtest/replay never receive an anchor either way.
     clock: Any = None,
-) -> Any:
-    """Wire the scanner engine (step 7c of ``_boot_tail``).
+) -> tuple[Any, float, Any] | None:
+    """Choose the scan stage's data source (step 7c of ``_boot_tail``).
 
-    Returns ``None`` when ``wire_strategies`` is false. Backtest/replay scan
-    the local parquet datalake; paper/live scan through the broker at the
-    venue's quota (AC-13/AC-15), exactly as the inline block did.
+    Returns ``(market, call_interval, as_of)`` for the pipeline to build
+    its ``ScannerEngine`` with, or ``None`` when strategies are unwired.
+    Backtest/replay scan the local parquet datalake; paper/live scan
+    through the broker at the venue's quota (AC-13/AC-15).
     """
-    # 7c. Scanner engine — bind the market provider so the session can run
-    # every auto-discovered extension scanner. Backtest/replay modes scan
-    # the local parquet datalake (offline, full Nifty universe) instead of
-    # the broker; paper/live keep live data.
-    scanner_engine: Any = None
-    if wire_strategies:
-        if cfg.mode in (Mode.BACKTEST, Mode.REPLAY):
-            from tradex_market_data.market_provider import ParquetMarketProvider
-            from tradex_market_data.window_loader import MarketWindowLoader
-            # AC-15: the scanner's parquet store gets the session registry, so a
-            # corrupt partition quarantined while the scanner reads the local
-            # lake is counted on the very registry ``GET /metrics`` renders.
-            # Use MarketWindowLoader as the canonical data loading entry point.
-            scanner_market: Any = MarketWindowLoader(
-                provider=ParquetMarketProvider(metrics=metrics)
-            )
-            # Local disk: a scan here costs no venue quota, so pacing it
-            # would only add wall clock to a backtest.
-            scanner_call_interval = 0.0
-        else:
-            scanner_market = broker
-            # AC-13: paper/live scan through the *broker*, i.e. the same
-            # venue quota the live feed is drawing from.  A 500-symbol scan
-            # is 500 back-to-back calls into it, which is the degradation
-            # the scanner's own rate limit exists to stop.  The interval
-            # is stated here — the composition root is the only place that
-            # knows the provider is a venue — rather than inferred from the
-            # provider's class inside the engine.
-            scanner_call_interval = DEFAULT_SCANNER_CALL_INTERVAL
-        # Inc4 integration (X7): unanchored snapshot scans fetch nothing
-        # by design, so the live/paper composition root opts in with the
-        # live clock. A callable is passed (evaluated per scan), never a
-        # frozen boot-time instant. Backtest/replay stay unanchored:
-        # their windows anchor to streamed bar time, preserving replay
-        # determinism. The streaming path is unaffected either way.
-        if cfg.mode in (Mode.BACKTEST, Mode.REPLAY):
-            scanner_as_of = None
-        else:
-            if clock is None:
-                from tradex_domain import SystemClock
+    if not wire_strategies:
+        return None
+    if cfg.mode in (Mode.BACKTEST, Mode.REPLAY):
+        from tradex_market_data.market_provider import ParquetMarketProvider
+        from tradex_market_data.window_loader import MarketWindowLoader
 
-                clock = SystemClock()
-            scanner_as_of = clock.now
-        scanner_engine = ScannerEngine(
-            market=scanner_market,
-            min_call_interval=scanner_call_interval,
-            as_of=scanner_as_of,
+        market: Any = MarketWindowLoader(
+            provider=ParquetMarketProvider(metrics=metrics)
         )
-        # G7: stream Candle events into the scanner's rolling buffer so
-        # _history() can serve incremental data instead of re-fetching.
-        from tradex_domain.market import Candle as _Candle
-        bus.of_type(_Candle).subscribe(on_next=scanner_engine.consume)
-
-    return scanner_engine
+        return market, 0.0, None
+    scanner_as_of = clock.now if clock is not None else None
+    return broker, DEFAULT_SCANNER_CALL_INTERVAL, scanner_as_of
 
 
 def _boot_tail(
@@ -1185,6 +987,7 @@ def _boot_tail(
     reconciliation_monitor_factory: Any = None,
     _session_sink: Any = None,
     _handles_sink: Any = None,
+    clock: Any = None,
 ) -> TradingSession:
     """Steps 5→end of :func:`boot`, extracted so the live path can be
     rollback-wrapped. The body is the original ``boot()`` logic unchanged.
@@ -1192,7 +995,9 @@ def _boot_tail(
     # Function-local: keeps this module importable on its own and defers the
     # session module until boot actually runs (it is same-package, so this is
     # not a cross-package layering edge).
+    from tradex_application.pipeline import _AlwaysReady
     from tradex_market_data.feed.readiness import FeedReadiness
+
     from tradex_runtime.reconciliation_monitor import build_reconciliation_monitor
     from tradex_runtime.session_impl import TradingSession
 
@@ -1203,72 +1008,40 @@ def _boot_tail(
         if _handles_sink is not None and handle is not None:
             _handles_sink.append(handle)
 
-    feed_supervisor = (
-        FeedReadiness() if cfg.mode in (Mode.PAPER, Mode.LIVE) else None
+    # The one pipeline (W3A T15): the root builds adapters and plain values,
+    # build_pipeline constructs bus/risk/engine/strategy/scanner/MTM.
+    # Journal recovery and startup reconciliation stay here, after the
+    # pipeline exists and before the session can enter an order (R8 gates).
+    if clock is None:
+        from tradex_domain.clocks import LiveClock
+
+        clock = LiveClock()
+    feed_readiness: Any = (
+        FeedReadiness()
+        if cfg.mode in (Mode.PAPER, Mode.LIVE)
+        else _AlwaysReady()
     )
+    from tradex_config.schema import MissingRiskLimitError
 
-    # 5. Create risk manager
-    # AC-9: the per-strategy budgets are resolved by the strategy identifier,
-    # not the ``name@version`` text, and are persisted so a restart does not
-    # reset a tripped daily-loss/drawdown breaker. The baseline store shares
-    # the same SQLite file as the event log (persistence.path) — one DB, one
-    # subsystem. In-memory (no persistence path) it stays None and the in-RAM
-    # baseline is used, exactly as before.
-    # baseline_store is composed by _compose_durability in boot() and
-    # passed in (registered there at creation, Task 20 item 3).
-    # AC-10: ``UNBOUNDED`` becomes the RiskManager's own "no limit"
-    # sentinel here, so the documented opt-out actually means unbounded instead
-    # of -1, which would deny everything. See ``RiskConfig.effective_limits``.
-    limits = cfg.risk.effective_limits()
-    from tradex_domain import SystemClock
+    try:
+        risk_limits = cfg.risk.to_limits()
+    except MissingRiskLimitError:
+        # Offline modes (backtest/replay) boot without declared limits by
+        # design (require_limits is online-only); the pipeline still takes a
+        # mandatory RiskLimits value, so the root supplies the explicit
+        # unbounded opt-out rather than a silent default.
+        from tradex_domain.risk_budget import UNBOUNDED, RiskLimits
 
-    risk_manager = RiskManager(
-        max_order_value=cast("Decimal | None", limits["max_order_value"]),
-        max_position_value=cast("Decimal | None", limits["max_position_value"]),
-        max_orders_per_minute=cast("int | None", limits["max_orders_per_minute"]),
-        reject_unknown_market_value=cfg.risk.reject_unknown_market_value,
-        max_daily_loss_amt=cast("Decimal | None", limits["max_daily_loss_amt"]),
-        max_drawdown_pct=cast("Decimal | None", limits["max_drawdown_pct"]),
-        # Optional account-level exposure caps. ``None`` (the default) is
-        # "no cap", so these are wired straight from the config rather than
-        # through ``effective_limits`` — they are not boot-required limits.
-        max_gross_exposure=cfg.risk.max_gross_exposure,
-        max_net_exposure=cfg.risk.max_net_exposure,
-        allow_short=cfg.risk.allow_short,
-        # Live/paper evaluate risk on wall time. Backtests bind FakeClock
-        # (or pass now=) — RiskManager raises without an explicit clock.
-        clock=SystemClock(),
-        # AC-10 / lane 2f: the master gate. When False, ``check()`` refuses
-        # EVERY submit before any other gate runs. Bound to the same
-        # ``AppConfig.live_orders_enabled`` the session gate reads, so the
-        # documented "one config flip stops all order flow" is one flag.
-        #
-        # This gate is about order flow that leaves the machine, so it is bound
-        # in live only. Paper trading IS order flow against a simulated venue
-        # and is the whole point of the mode; closing its gate because the
-        # operator never set a LIVE flag would make paper unrunnable by default
-        # and would be a different control wearing this one name. The live
-        # default is False, so a live session comes up refusing every submit
-        # until the operator deliberately opens it.
-        live_orders_enabled=(cfg.live_orders_enabled or cfg.mode != Mode.LIVE),
-        # Live risk is never allowed to silently operate on an unmarked book.
-        require_fresh_marks=(cfg.mode == Mode.LIVE or cfg.risk.require_fresh_marks),
-        max_mark_age_seconds=cfg.risk.max_mark_age_seconds,
-        # AC-9: per-strategy risk budgets, resolved by strategy id.
-        budgets=cfg.risk.budgets,
-        # C3: same registry as /metrics — rejection reasons + exposure gauges.
-        metrics=metrics,
-        # AC-9: durable per-strategy capital/drawdown baselines.
-        baseline_store=baseline_store,
-    )
-
-    # 6. Create execution engine
+        risk_limits = RiskLimits(
+            max_order_value=UNBOUNDED,
+            max_position_value=UNBOUNDED,
+            max_orders_per_minute=-1,
+            max_daily_loss_amt=UNBOUNDED,
+            max_drawdown_pct=UNBOUNDED,
+        )
     live_fail_closed = cfg.mode == Mode.LIVE
+    _ = live_fail_closed  # require_risk is a Guards field now (always on)
     durable_mode = cfg.mode in (Mode.PAPER, Mode.LIVE) and event_store is not None
-    # MP-1: pass the durable fill dedup explicitly when a store is present
-    # (plan Task 5 Step 5b). Mirror the engine's own construction branch so
-    # LRU eviction still ticks `bus.applied_fills.evicted` — without the
-    # hook the cap silently discarded fingerprints with no counter behind it.
     _fill_dedup = None
     if event_store is not None:
         from tradex_execution.idempotency import DurableFillDedup
@@ -1277,79 +1050,147 @@ def _boot_tail(
             cast(Any, event_store),
             on_evict=lambda: metrics.counter("bus.applied_fills.evicted").inc(),
         )
-    engine = ExecutionEngine(
-        bus=bus, fill_source=fill_source, risk_manager=risk_manager, metrics=metrics,
-        idempotency_guard=guard, fee_calculator=fee_calculator,
-        feed_supervisor=feed_supervisor,
-        event_store=event_store,
-        fill_dedup=_fill_dedup,
-        require_risk=live_fail_closed,
-        require_feed=cfg.mode in (Mode.PAPER, Mode.LIVE),
-        require_durable_events=durable_mode,
-    )
-    _register_handle(engine)
-    # Bind the OMS cache as the position source so ``max_position_value`` is
-    # enforced against live cumulative exposure (qty * avg_price + incoming).
-    risk_manager.set_positions_provider(engine.cache.all_positions)
-    # Inc2b: pending/accepted orders reserve exposure at admission. The
-    # provider is the same OMS snapshot the position provider reads, so
-    # restart recovery (which runs below) restores reservations with no
-    # parallel durable state, fills transfer residual-to-position, and
-    # confirmed terminals release - all derived, no engine hook needed.
-    risk_manager.set_orders_provider(engine.cache.all_orders)
-    risk_manager.set_price_provider(engine.cache.get_quote)
-    # Quote-driven MTM is attached before the session is exposed. This keeps
-    # the cache, risk gate, API, and stream projections on one position book.
-    from tradex_execution.mark_to_market import MarkToMarketService
+    else:
+        from tradex_application.pipeline import MemoryBaselineStore
+        from tradex_execution.idempotency import FillDedup
 
-    mark_to_market = MarkToMarketService(engine.cache, bus, metrics=metrics)
-    # Keep the service on the session so shutdown can detach its subscription.
-    # Paper MARKET fills reference the same cache quotes that drive MTM, so
-    # paper fills and marks share one market reference.
-    if cfg.mode == Mode.PAPER:
-        fill_source.bind_cache(engine.cache)
-    # Cash gate: live and paper must know the real balance. A BUY whose
-    # notional cannot be covered is denied, and an unavailable balance denies
-    # too (fail closed) rather than skipping the gate. Backtest/replay own
-    # their own CashLedger and bypass this gate.
-    if cfg.mode in (Mode.PAPER, Mode.LIVE):
-        provider = cfg.risk.cash_provider or (
-            lambda: _broker_available_cash(broker)
+        _fill_dedup = FillDedup(
+            on_evict=lambda: metrics.counter("bus.applied_fills.evicted").inc(),
         )
-        risk_manager.bind_cash_provider(provider)
-        risk_manager.fail_closed_cash = True
+        if baseline_store is None:
+            baseline_store = MemoryBaselineStore()
+    if baseline_store is None:
+        from tradex_application.pipeline import MemoryBaselineStore
+
+        baseline_store = MemoryBaselineStore()
+
+    cash_provider = cfg.risk.cash_provider or (lambda: _broker_available_cash(broker))
+    tape = tuple(
+        cfg.feed_instruments if feed_instruments is None else feed_instruments
+    )
+    instances = _select_strategy_instances(
+        cfg, feed_instruments=feed_instruments, wire_strategies=wire_strategies,
+    )
+    scanner_parts = _scanner_market(
+        cfg, broker=broker, metrics=metrics,
+        wire_strategies=wire_strategies, clock=clock,
+    )
+    from tradex_application.pipeline import (
+        ExecutionKnobs,
+        Guards,
+        ListEventSource,
+        build_pipeline,
+    )
+    from tradex_domain.plan import PlanSpec
+    from tradex_domain.strategy import StrategySpec
+
+    plan = PlanSpec(
+        universe=tuple(str(i.instrument_id) for i in tape),
+        screen=None,
+        scan=None,
+        strategy=StrategySpec(
+            id=str(getattr(instances[0], "strategy_id", "session")) if instances else "session"
+        ),
+        risk=risk_limits,
+        sizing=(
+            {"risk_fraction": str(cfg.risk.risk_fraction)}
+            if cfg.risk.risk_fraction is not None
+            else {}
+        ),
+        fill_model="broker" if cfg.mode == Mode.LIVE else "simulated",
+    )
+    pipeline = build_pipeline(
+        plan=plan,
+        source=ListEventSource([]),
+        order_events=ListEventSource([]),
+        clock=clock,
+        fill_source=fill_source,
+        journal=event_store,
+        limits=risk_limits,
+        guards=Guards(
+            idempotency_guard=guard,
+            fill_dedup=_fill_dedup,
+            risk_baseline_store=baseline_store,
+            feed_readiness=feed_readiness,
+            require_durable_events=durable_mode,
+            fail_closed_cash=cfg.mode in (Mode.PAPER, Mode.LIVE),
+            require_feed=cfg.mode in (Mode.PAPER, Mode.LIVE),
+            require_risk=True,
+        ),
+        on_handler_error="count_and_continue",
+        opening_cash=None,
+        cash_source=cash_provider,
+        fees=FeeCalculator(),
+        metrics=metrics,
+        bus_threading="serialized" if isinstance(bus, ThreadSafeReactiveBus) else "plain",
+        corporate_actions=None,
+        execution=ExecutionKnobs(
+            fill_reference=cfg.execution.fill_reference,
+            pending_max_age_bars=cfg.execution.pending_max_age_bars,
+        ),
+        bus=bus,
+        strategies=instances,
+        live_orders_enabled=(cfg.live_orders_enabled or cfg.mode != Mode.LIVE),
+        allow_short=cfg.risk.allow_short,
+        budgets=cfg.risk.budgets,
+        reject_unknown_market_value=cfg.risk.reject_unknown_market_value,
+        scanner_market=scanner_parts[0] if scanner_parts else None,
+        scanner_call_interval=scanner_parts[1] if scanner_parts else 0.0,
+        scanner_as_of=scanner_parts[2] if scanner_parts else None,
+        anchor_opening_cash=False,
+    )
+    engine = pipeline.engine
+    mark_to_market = pipeline.mark_to_market
+    strategy_engine = pipeline.strategy_engine
+    scanner_engine = pipeline.scanner_engine
+    _register_handle(engine)
+
+    # Lifecycle registry over the same instances the pipeline registered.
+    strategy_registry: Any = None
+    if wire_strategies:
+        from tradex_strategy.artifacts import StrategyArtifact
+        from tradex_strategy.registry import StrategyRegistry
+        from tradex_strategy.runtime import StrategyRuntime
+
+        strategy_registry = StrategyRegistry()
+        for strategy in instances:
+            sid = strategy.strategy_id
+            artifact = StrategyArtifact(
+                strategy_id=sid,
+                version=str(getattr(strategy, "version", VERSION_DEFAULT)),
+            )
+
+            def _stop_one(sid: str = sid) -> None:
+                strategy_engine.stop_strategy(
+                    sid,
+                    cancel=engine.cancel,
+                    working_orders=engine.cache.all_orders(),
+                )
+
+            strategy_registry.register(
+                StrategyRuntime(
+                    artifact,
+                    strategy,
+                    on_pause=lambda sid=sid: strategy_engine.pause_strategy(sid),
+                    on_resume=lambda sid=sid: strategy_engine.resume_strategy(sid),
+                    on_stop=lambda sid=sid: _stop_one(sid),
+                ),
+            )
+        if cfg.mode == Mode.LIVE and len(strategy_engine.strategies) == 0:
+            raise ValueError(
+                "live mode has no strategies registered; "
+                "set TRADEX_STRATEGY_IDS to name the strategies to trade"
+            )
+
     # W1A T2/R5: never clear a journal-rebuilt trip via the config default.
-    # Only an explicit kill_switch_default=True trips (journaled) at boot.
     if cfg.kill_switch_default and not engine.kill_switch:
         engine.trip("kill_switch_default")
 
-    # H7: pipeline errors must not be silent. The engine publishes
-    # ``ErrorOccurred`` on the bus (engine.py:517, 524, 533); without a
-    # subscriber those events are dropped. Wire a logger + counter so
-    # operators see pipeline failures and the runtime exposes a metric.
-    if metrics is not None:
-        errors_total = metrics.counter("engine.errors.total")
-        from tradex_domain.events import ErrorOccurred
-        def _on_error(event):
-            log.error("pipeline error: %s", event.error)
-            errors_total.inc()
-        # of_type() filters the bus stream to ErrorOccurred only;
-        # the bus.subscribe() raw form would receive every event.
-        bus.of_type(ErrorOccurred).subscribe(on_next=_on_error)
-
-    # 6b. Event-sourced OMS recovery (B2/C1) — replay the durable event log to
-    # rebuild the OMS projection. Runs BEFORE broker reconciliation (step 9)
-    # so the diff is computed against the freshest local book. There is no
-    # snapshot restore to follow; the log is the single persistence authority.
-    # New lifecycle events are appended by ExecutionEngine._append (store is
-    # injected above) — do not also bus-subscribe or classic events double-append.
+    # 6b. OMS recovery (R8 gate): replay the durable log into the cache
+    # before broker reconciliation and before the session can enter.
     if event_store is not None:
         _recover_oms_from_events(event_store, engine.cache, engine)
 
-    strategy_engine, strategy_registry = _compose_strategies(
-        cfg, bus=bus, broker=broker, engine=engine, limits=limits,
-        feed_instruments=feed_instruments, wire_strategies=wire_strategies,
-    )
 
     # 7. Connect broker (loads instruments/registry for live brokers)
     broker.connect()
@@ -1374,7 +1215,7 @@ def _boot_tail(
     # them again would double-count the history. Cash stays unknown instead, and
     # the fail-closed gate keeps denying until an operator records an anchor.
     if cfg.mode in (Mode.PAPER, Mode.LIVE):
-        opening_cash = provider()
+        opening_cash = cash_provider()
         if opening_cash is not None and engine.cash_anchor_missing:
             if engine.cache.all_orders():
                 log.error(
@@ -1406,7 +1247,7 @@ def _boot_tail(
             raise RuntimeError("live order-stream backend unavailable") from exc
         from tradex_runtime.feed_monitor import OrderStreamWatchdog
         order_watchdog = OrderStreamWatchdog(
-            feed_supervisor, probe=getattr(broker, "verify_connection", None)
+            feed_readiness, probe=getattr(broker, "verify_connection", None)
         )
         # Live fill bridge: translate broker order-stream updates into bus
         # OrderFilled events so live fills reach the OMS (HIGH-4). Live boot
@@ -1490,7 +1331,7 @@ def _boot_tail(
                     # Stamp the AC-12 order-stream liveness clock on every
                     # frame so a silently dead order socket is detectable.
                     on_frame=order_watchdog.record_frame,
-                    clock=SystemClock(),
+                    clock=clock,
                 )
             except Exception as exc:
                 raise RuntimeError("live fill bridge unavailable at boot") from exc
@@ -1499,13 +1340,7 @@ def _boot_tail(
             # reach the OMS. Fail closed rather than run a diverging book.
             raise ValueError("live mode requires order-stream backend")
 
-    scanner_engine = _compose_scanner(
-        cfg, broker=broker, bus=bus, metrics=metrics,
-        wire_strategies=wire_strategies,
-        # Same live clock the risk gate evaluates on (line ~1172): one
-        # wall-clock authority for the whole live/paper composition.
-        clock=SystemClock(),
-    )
+    # scanner_engine was built by build_pipeline above (scan stage).
 
     # 8. Create session — strategies registered, scanner engine bound
     # so ``session._scanner_engine.run(definition)`` works.
@@ -1523,7 +1358,7 @@ def _boot_tail(
             cfg=cfg,
             broker=broker,
             bus=bus,
-            feed_supervisor=feed_supervisor,
+            feed_supervisor=feed_readiness,
             metrics=metrics,
             order_watchdog=order_watchdog,
             handles_sink=_handles_sink,
@@ -1553,7 +1388,7 @@ def _boot_tail(
         stream_backend=stream_backend,
                 fill_bridge=fill_bridge,
         market_feed=market_feed,
-        feed_supervisor=feed_supervisor,
+        feed_supervisor=feed_readiness,
         master_scheduler=master_scheduler,
         metrics=metrics,
         mark_to_market=mark_to_market,
@@ -1674,7 +1509,17 @@ def _boot_tail(
     # simply already closed, which is exactly what the operator asked for.
     gate_open = cfg.live_orders_enabled or cfg.mode != Mode.LIVE
     if gate_open:
-        session.assert_order_gate_open()  # open gate: must not raise
+        try:
+            session.assert_order_gate_open()  # open gate: must not raise
+        except OrderRejectedError:
+            # W3A: the gate reads engine.orders_allowed(), which folds the
+            # journal-rebuilt kill switch (W1A). A persisted trip is a
+            # legitimate "up but refusing" state, not a boot failure —
+            # same treatment as the closed-flag branch below.
+            log.warning(
+                "order gate closed by engine state (journal trip/arming); "
+                "session boots READY but every submit is refused until reset"
+            )
     else:
         try:
             session.assert_order_gate_open()  # closed gate: must raise

@@ -7,10 +7,9 @@ of a run-scoped (in-memory) SQLite event store, plus the event count.
 
 How the journal is produced, and its known limits on today's code:
 
-* The execution engine is supplied to ``BacktestEngine(engine=...)`` with a
-  fresh ``SQLiteEventStore(":memory:")`` per run — that is the run-scoped
-  event store. ``BacktestEngine`` only builds its own (storeless) engine
-  when none is supplied (``replay/src/tradex_replay/backtest.py`` ``run()``).
+* W3A (wave 3b): the supplied-engine path is deleted. The harness passes a
+  fresh ``SQLiteEventStore(":memory:")`` per run as ``BacktestEngine``'s
+  ``journal=``; the driver builds the one pipeline around it.
 * R11 discipline: domain events default their timestamp to wall clock
   (``domain/events.py:42``) and ``ExecutionEngine`` takes no clock, so the
   harness wraps the store in ``_ClockStampingStore``, which re-stamps every
@@ -24,15 +23,12 @@ How the journal is produced, and its known limits on today's code:
   first appearance, so structurally identical runs hash identically while
   any change to event types, order, prices, quantities or relationships
   still changes the hash. Identity *relationships* are preserved.
-* Known limit (today's wiring, not hidden): a supplied engine publishes on
-  its own bus/cache, while ``BacktestEngine.run`` drives its own bus/cache,
-  so the run's ``BacktestResult`` under-reports fills and its protective-exit
-  simulation (which reads the run bus) does not fire for supplied-engine
-  runs. The journal here is therefore the execution engine's durable
-  journal (requests, placements, acknowledgements, fills it applied), and
-  the bracket levels declared by a day still ride the journalled requests.
-  W3A's pipeline rewire is expected to change these hashes once, with that
-  reason recorded.
+* W3A rewire (one-time digest move, reason recorded in
+  ``test_determinism.py``): the protective-exit model now fires on the run
+  bus (the supplied-engine two-bus defect is gone), fees are mandatory, and
+  limits/fail-closed cash are pipeline-mandatory. Screen/scan stage results
+  are recorded on the pipeline, not journalled (no domain events exist for
+  them yet — INT declares).
 * ``restart-mid-day``: the harness runs two segments with a fresh engine
   and store for the second (a process restart). The open position is not
   carried across — documented, deterministic, and visible in the journal
@@ -59,10 +55,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
-from tradex_execution import ExecutionEngine
-from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.sqlite_event_store import SQLiteEventStore
-from tradex_reactive.bus import ReactiveBus
 from tradex_replay.backtest import BacktestEngine
 
 __all__ = ["JournalDigest", "run_golden_day"]
@@ -213,15 +206,10 @@ def _run_segment(
     clock = SimClock(start=candles[0].timestamp)
     inner = SQLiteEventStore(":memory:")
     store = _ClockStampingStore(inner, clock)
-    engine = ExecutionEngine(
-        ReactiveBus(),
-        SimulatedFillSource(),
-        event_store=store,
-        cash=_OPENING_CASH,
-        allow_negative_cash=True,
-    )
     strategy = _ScriptedStrategy(instrument, orders)
-    BacktestEngine(engine=engine, clock=clock).run(strategy, list(candles))
+    BacktestEngine(journal=store, clock=clock, initial_capital=_OPENING_CASH).run(
+        strategy, list(candles)
+    )
     return list(inner.replay("*"))
 
 

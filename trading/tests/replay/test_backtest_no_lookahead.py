@@ -30,6 +30,9 @@ from tradex_replay.backtest import BacktestEngine
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
+# W3A: fees are mandatory and cash fails closed, so the fallback-notional
+# orders in TestFillBarIsTheBarAfterTheSignal run with fee headroom.
+
 # Every bar's open, high, low and close are four different numbers, so each
 # candidate fill price is distinguishable from the others by inspection:
 #
@@ -160,7 +163,7 @@ class TestFillBarIsTheBarAfterTheSignal:
     """The hand-computed expectation: 200.00, bar 2's open."""
 
     def test_a_returned_signal_fills_at_the_next_bars_open(self) -> None:
-        result = BacktestEngine().run(
+        result = BacktestEngine(initial_capital=Decimal("1000000")).run(
             _SignalsOnBar(1, recording=False), _candles(),
         )
 
@@ -172,7 +175,7 @@ class TestFillBarIsTheBarAfterTheSignal:
         """The recording-only bridge used to fill at the SIGNAL bar's close.
         Both paths now fill at the same bar, so which one a strategy emits can
         no longer decide whether it looks good."""
-        result = BacktestEngine().run(
+        result = BacktestEngine(initial_capital=Decimal("1000000")).run(
             _SignalsOnBar(1, recording=True), _candles(),
         )
 
@@ -185,7 +188,7 @@ class TestFillBarIsTheBarAfterTheSignal:
         """The three wrong answers, named: the signal bar's own open (100.00),
         the signal bar's own close (105.00), and the last candle of the run
         (300.00, the final-bar flush)."""
-        result = BacktestEngine().run(
+        result = BacktestEngine(initial_capital=Decimal("1000000")).run(
             _SignalsOnBar(1, recording=recording), _candles(),
         )
 
@@ -200,7 +203,7 @@ class TestFillBarIsTheBarAfterTheSignal:
         instrument after it is the first price that could exist when the
         strategy decided. Here the quote lands between bar 1 and bar 2, so bar
         2's open (200.00) is the fill — not bar 1's close (105.00)."""
-        result = BacktestEngine().run(
+        result = BacktestEngine(initial_capital=Decimal("1000000")).run(
             _SignalOnQuote(),
             [_candles()[0], _quote(1, "150.00"), _candles()[1]],
         )
@@ -211,7 +214,7 @@ class TestFillBarIsTheBarAfterTheSignal:
     def test_a_quote_before_the_first_bar_fills_at_that_bars_open(self) -> None:
         """The same rule at the start of the run: a signal decided before bar 1
         fills at bar 1's open, the first bar that exists after the decision."""
-        result = BacktestEngine().run(
+        result = BacktestEngine(initial_capital=Decimal("1000000")).run(
             _SignalOnQuote(),
             [_quote(1, "150.00"), _candles()[0]],
         )

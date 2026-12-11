@@ -7,10 +7,10 @@ from decimal import Decimal
 
 import pytest
 from tradex_domain import OHLC, Candle, Quote, Timeframe
+from tradex_domain.clocks import SimClock as FakeClock
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
 from tradex_reactive.bus import ReactiveBus
-from tradex_replay.backtest import FakeClock
 from tradex_replay.synthetic_ticks import SyntheticTickGenerator
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")

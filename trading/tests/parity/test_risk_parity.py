@@ -22,6 +22,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pytest
 from tradex_domain import OHLC, Candle, OrderSide, Signal, Timeframe
 from tradex_domain.enums import OrderStatus, OrderType
 from tradex_domain.execution import OrderRequest
@@ -40,13 +41,15 @@ def _candles(prices: list[float], start_day: int = 1) -> list[Candle]:
     out: list[Candle] = []
     for i, p in enumerate(prices):
         price = Price(value=Decimal(str(p)))
-        out.append(Candle(
-            instrument=INSTRUMENT,
-            timeframe=Timeframe.D1,
-            ohlc=OHLC(open=price, high=price, low=price, close=price),
-            volume=Quantity(value=Decimal("1000")),
-            timestamp=datetime(2026, 9, start_day + i, tzinfo=UTC),
-        ))
+        out.append(
+            Candle(
+                instrument=INSTRUMENT,
+                timeframe=Timeframe.D1,
+                ohlc=OHLC(open=price, high=price, low=price, close=price),
+                volume=Quantity(value=Decimal("1000")),
+                timestamp=datetime(2026, 9, start_day + i, tzinfo=UTC),
+            )
+        )
     return out
 
 
@@ -57,13 +60,15 @@ def _intraday_candles(prices: list[float]) -> list[Candle]:
     out: list[Candle] = []
     for i, p in enumerate(prices):
         price = Price(value=Decimal(str(p)))
-        out.append(Candle(
-            instrument=INSTRUMENT,
-            timeframe=Timeframe.M1,
-            ohlc=OHLC(open=price, high=price, low=price, close=price),
-            volume=Quantity(value=Decimal("1000")),
-            timestamp=base + timedelta(seconds=10 * i),
-        ))
+        out.append(
+            Candle(
+                instrument=INSTRUMENT,
+                timeframe=Timeframe.M1,
+                ohlc=OHLC(open=price, high=price, low=price, close=price),
+                volume=Quantity(value=Decimal("1000")),
+                timestamp=base + timedelta(seconds=10 * i),
+            )
+        )
     return out
 
 
@@ -111,8 +116,11 @@ class _SignalEmitter:
         if self._bar > self._buys:
             return None
         signal = Signal(
-            instrument=candle.instrument, direction=OrderSide.BUY,
-            strength=1.0, quantity=self._quantity, reason=f"bar{self._bar}",
+            instrument=candle.instrument,
+            direction=OrderSide.BUY,
+            strength=1.0,
+            quantity=self._quantity,
+            reason=f"bar{self._bar}",
             timestamp=candle.timestamp,
         )
         self._signals.append(signal)
@@ -136,7 +144,8 @@ class TestBacktestRiskGate:
         rejected: no fill, surfaced in num_rejected."""
         risk = RiskManager(max_order_value=Decimal("5000"))
         bt = BacktestEngine(risk_manager=risk).run(
-            _SignalEmitter(INSTRUMENT, buys=1), _candles([100.0, 105.0]),
+            _SignalEmitter(INSTRUMENT, buys=1),
+            _candles([100.0, 105.0]),
         )
         assert bt.num_rejected == 1
         assert bt.num_trades == 0  # rejected order → no fill
@@ -159,7 +168,8 @@ class TestBacktestRiskGate:
     def test_no_risk_manager_is_backward_compatible(self) -> None:
         """Default (None) fills everything — historical behavior preserved."""
         bt = BacktestEngine().run(
-            _SignalEmitter(INSTRUMENT, buys=1), _candles([100.0, 105.0]),
+            _SignalEmitter(INSTRUMENT, buys=1),
+            _candles([100.0, 105.0]),
         )
         assert bt.num_rejected == 0
         # Filled (3 points) — not rejected (1 point) — with no risk manager.
@@ -183,7 +193,8 @@ class TestBacktestRiskGate:
         """live_orders_enabled=False (kill switch) rejects all orders."""
         risk = RiskManager(live_orders_enabled=False)
         bt = BacktestEngine(risk_manager=risk).run(
-            _SignalEmitter(INSTRUMENT, buys=1), _candles([100.0, 105.0]),
+            _SignalEmitter(INSTRUMENT, buys=1),
+            _candles([100.0, 105.0]),
         )
         assert bt.num_rejected == 1
         assert bt.num_trades == 0  # rejected order → no fill
@@ -202,14 +213,16 @@ class TestBacktestRateLimitDeterminism:
         # 60-second window, so the 3rd order is rejected deterministically.
         data = _intraday_candles([100.0, 100.0, 100.0, 100.0])
         run1 = BacktestEngine(risk_manager=risk).run(
-            _SignalEmitter(INSTRUMENT, buys=3), data,
+            _SignalEmitter(INSTRUMENT, buys=3),
+            data,
         )
         # SAME shared manager for the second run: BacktestEngine clears the
         # rate window at run start, so the second run reproduces the first
         # (a leak here would reject all 3 orders — the reproducibility
         # failure this test exists to prevent).
         run2 = BacktestEngine(risk_manager=risk).run(
-            _SignalEmitter(INSTRUMENT, buys=3), data,
+            _SignalEmitter(INSTRUMENT, buys=3),
+            data,
         )
         assert run1.num_rejected == 1  # 3 buys, window allows 2
         assert run1.num_rejected == run2.num_rejected
@@ -226,7 +239,7 @@ class TestBacktestRateLimitDeterminism:
         second = bt.run(_SignalEmitter(INSTRUMENT, buys=3), data)
         assert first.num_rejected == second.num_rejected == 1
         assert first.equity_curve == second.equity_curve
-        assert second.equity_curve[-1] == 100000.0
+        assert second.equity_curve[-1] == pytest.approx(100000.0 - second.total_fees)
 
     def test_riskmanager_now_knob_expires_window(self) -> None:
         """Same request, explicit `now`: rejected inside the window, allowed
@@ -247,7 +260,8 @@ class TestBacktestPositionLimit:
         second (cumulative 20,000) is rejected."""
         risk = RiskManager(max_position_value=Decimal("15000"))
         bt = BacktestEngine(risk_manager=risk).run(
-            _SignalEmitter(INSTRUMENT, buys=2), _candles([100.0, 100.0, 100.0]),
+            _SignalEmitter(INSTRUMENT, buys=2),
+            _candles([100.0, 100.0, 100.0]),
         )
         assert bt.num_rejected == 1
         assert bt.num_trades == 1  # Only first order fills; second exceeds cap
@@ -262,7 +276,8 @@ class TestReactivePathSameDecision:
 
         bus = ReactiveBus()
         engine = ExecutionEngine(
-            bus, SimulatedFillSource(),
+            bus,
+            SimulatedFillSource(),
             risk_manager=RiskManager(max_order_value=Decimal("5000")),
         )
         rejected: list = []
@@ -279,7 +294,8 @@ class TestReactivePathSameDecision:
     def test_fills_under_limit(self) -> None:
         bus = ReactiveBus()
         engine = ExecutionEngine(
-            bus, SimulatedFillSource(),
+            bus,
+            SimulatedFillSource(),
             risk_manager=RiskManager(max_order_value=Decimal("100000")),
         )
         try:

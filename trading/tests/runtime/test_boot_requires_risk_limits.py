@@ -11,7 +11,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from tradex_config.schema import AppConfig, MissingRiskLimitError, RiskConfig
+from tradex_config.schema import AppConfig, MissingRiskLimitError, PersistenceConfig, RiskConfig
 from tradex_domain import UNBOUNDED, BrokerId
 from tradex_domain.risk_budget import REQUIRED_RISK_LIMITS, is_unbounded
 from tradex_runtime.startup import boot
@@ -197,11 +197,13 @@ def test_the_gate_flag_is_false_by_default_so_live_starts_closed() -> None:
     assert AppConfig().live_orders_enabled is False
 
 
-def test_boot_builds_the_session_order_gate() -> None:
+def test_boot_builds_the_session_order_gate(tmp_path) -> None:
     """``_make_order_gate()`` used to be dead code — nothing called it. Boot now
     builds it and keeps it on the session."""
     session = boot(
-        AppConfig(mode="paper", risk=_complete(), live_orders_enabled=True)
+        AppConfig(mode="paper", risk=_complete(), live_orders_enabled=True,
+                  persistence=PersistenceConfig(path=str(tmp_path / "gate.db")),
+                  runtime_dir=str(tmp_path / "runtime"))
     )
     try:
         assert callable(session.order_gate)
@@ -210,17 +212,19 @@ def test_boot_builds_the_session_order_gate() -> None:
         session.stop()
 
 
-def test_a_closed_gate_refuses_when_called() -> None:
-    """The gate is a real control, not a closure over a constant: built from the
-    session's flag, it raises when that flag is false."""
+def test_a_closed_gate_refuses_when_called(tmp_path) -> None:
+    """The gate is a real control, not a closure over a constant: it reads
+    the one engine gate (W3A T15), so disarming the engine closes it."""
     session = boot(
-        AppConfig(mode="paper", risk=_complete(), live_orders_enabled=True)
+        AppConfig(mode="paper", risk=_complete(), live_orders_enabled=True,
+                  persistence=PersistenceConfig(path=str(tmp_path / "gate.db")),
+                  runtime_dir=str(tmp_path / "runtime"))
     )
     try:
-        session._live_orders_enabled = False
+        session.engine.disarm_live()
         gate = session._make_order_gate()
         with pytest.raises(Exception) as exc:
             gate()
-        assert "gate disabled" in str(exc.value)
+        assert "live" in str(exc.value).lower()
     finally:
         session.stop()

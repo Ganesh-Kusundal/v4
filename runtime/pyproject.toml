@@ -20,6 +20,8 @@ dependencies = [
     # replay_controller.py imports tradex_replay.synthetic_ticks on the replay
     # path (function-level, real runtime dep -- same class as interfaces->brokers).
     "tradex-replay>=0.1.0,<0.2",
+    # W3A T15: the composition root calls build_pipeline in application (R7).
+    "tradex-application>=0.1.0,<0.2",
     "rx>=3.2,<4",
 ]
 

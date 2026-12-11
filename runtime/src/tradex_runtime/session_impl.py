@@ -521,11 +521,23 @@ class TradingSession:
     # --- internal helpers -----------------------------------------------------
 
     def _make_order_gate(self) -> Callable[[], None]:
-        """Return a closure that enforces the live-order gate (D-17)."""
-        live_orders = self._live_orders_enabled
+        """Return a closure that enforces the one order gate (W3A T15).
+
+        The engine's ``orders_allowed()`` is the single gate (kill switch,
+        live arming, durable journal — W1A T4); the static
+        ``live_orders_enabled`` flag is only the fallback for sessions
+        whose engine predates it. Read live on every call so a trip after
+        boot closes the session gate too.
+        """
 
         def gate() -> None:
-            if not live_orders:
+            allowed = getattr(self._engine, "orders_allowed", None)
+            if callable(allowed):
+                verdict = allowed()
+                if not verdict.allowed:
+                    raise OrderRejectedError(verdict.reason or "orders not allowed")
+                return
+            if not self._live_orders_enabled:
                 raise OrderRejectedError("live order gate disabled")
 
         return gate

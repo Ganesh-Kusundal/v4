@@ -24,12 +24,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from tradex_market_data.feed.readiness import FeedState, FeedSupervisor
 from tradex_runtime.feed_monitor import (
     ORDER_FEED_READY_AFTER,
     ORDER_FEED_STALE_AFTER,
     OrderStreamWatchdog,
 )
-from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
 
 
 class _Clock:
@@ -501,9 +501,9 @@ def test_order_watchdog_is_driven_by_the_owned_poll_loop() -> None:
     """
     import time
 
+    from tradex_market_data.feed.monitor import FeedStaleMonitor
+    from tradex_market_data.feed.service import MarketFeed
     from tradex_reactive.bus import ReactiveBus
-    from tradex_runtime.feed_monitor import FeedStaleMonitor
-    from tradex_runtime.market_feed import MarketFeed
 
     class _Broker:
         def subscribe_quotes(self, instruments, handler):

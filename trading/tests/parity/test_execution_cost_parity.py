@@ -14,7 +14,6 @@ so event logs are reproducible across runs (parity review #5/#8).
 from __future__ import annotations
 
 import tempfile
-
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -75,9 +74,12 @@ class _Ladder:
             return None
         side, shares = plan
         signal = Signal(
-            instrument=candle.instrument, direction=side,
-            strength=1.0, quantity=Quantity(Decimal(shares)),
-            reason=f"bar{self._bar}", timestamp=candle.timestamp,
+            instrument=candle.instrument,
+            direction=side,
+            strength=1.0,
+            quantity=Quantity(Decimal(shares)),
+            reason=f"bar{self._bar}",
+            timestamp=candle.timestamp,
         )
         self._signals.append(signal)
         return signal
@@ -105,8 +107,7 @@ def _candle(price: Decimal, day: int) -> Candle:
 
 def _ladder_candles() -> list[Candle]:
     return [
-        _candle(Decimal(str(p)), day)
-        for day, p in enumerate([100, 110, 120, 130, 140], start=1)
+        _candle(Decimal(str(p)), day) for day, p in enumerate([100, 110, 120, 130, 140], start=1)
     ]
 
 
@@ -130,9 +131,7 @@ class TestExecutionCostParity:
         try:
             for c in candles:
                 bus.publish(c)
-            closed = next(
-                p for p in engine.cache.all_positions() if p.quantity.value == 0
-            )
+            closed = next(p for p in engine.cache.all_positions() if p.quantity.value == 0)
             net = closed.realized_pnl.amount
         finally:
             strategy_engine.dispose_all()
@@ -143,7 +142,7 @@ class TestExecutionCostParity:
         # equity curve (H4 fix: avg_price is now quantized, so the
         # reactive path and the float-converted backtest path may differ
         # by at most 1 paisa on non-terminating averages).
-        net_backtest = (Decimal(str(bt.equity_curve[-1])) - Decimal("100000"))
+        net_backtest = Decimal(str(bt.equity_curve[-1])) - Decimal("100000")
         assert abs(net - net_backtest.quantize(Decimal("0.01"))) <= Decimal("0.01")
         assert net < Decimal("70")  # fees shave the gross +70
 
@@ -156,7 +155,8 @@ class TestExecutionCostParity:
 
         bus = ReactiveBus()
         engine = ExecutionEngine(
-            bus, SimulatedFillSource(slippage_model=_SLIPPAGE),
+            bus,
+            SimulatedFillSource(slippage_model=_SLIPPAGE),
         )
         strategy_engine = ReactiveStrategyEngine(bus, engine.submit)
         fills = []
@@ -173,24 +173,28 @@ class TestExecutionCostParity:
 
         # BUY @110→110.11, @120→120.12; SELL @130→129.87, @140→139.86.
         assert reactive_prices == [
-            Decimal("110.11"), Decimal("120.12"),
-            Decimal("129.87"), Decimal("139.86"),
+            Decimal("110.11"),
+            Decimal("120.12"),
+            Decimal("129.87"),
+            Decimal("139.86"),
         ]
         # Backtest equity gain (gross, no fees) — the same slipped round trip.
-        assert bt.equity_curve[-1] - 100000.0 == Decimal("69.25")
+        assert bt.equity_curve[-1] - 100000.0 == pytest.approx(69.25 - bt.total_fees)
 
 
 class TestExecutionConfigWiring:
     """AppConfig.execution drives boot's fee/slippage/fill-reference wiring."""
 
     def test_execution_config_from_dict(self) -> None:
-        cfg = AppConfig.from_dict({
-            "execution": {
-                "fees_enabled": True,
-                "slippage_bps": "5",
-                "fill_reference": "signal_close",
-            },
-        })
+        cfg = AppConfig.from_dict(
+            {
+                "execution": {
+                    "fees_enabled": True,
+                    "slippage_bps": "5",
+                    "fill_reference": "signal_close",
+                },
+            }
+        )
         assert cfg.execution.fees_enabled is True
         assert cfg.execution.slippage_bps == Decimal("5")
         assert cfg.execution.fill_reference == "signal_close"
@@ -202,18 +206,24 @@ class TestExecutionConfigWiring:
     def test_boot_wires_fees_and_slippage_from_config(self) -> None:
         """boot(execution=...) fills with slippage and deducts fees — end to
         end through the composition root, no strategy needed."""
-        session = boot(AppConfig(risk=permissive_risk(), runtime_dir=tempfile.mkdtemp(prefix="cost-run"),
-            mode="paper",
-            execution=ExecutionConfig(fees_enabled=True, slippage_bps=10),
-        ))
+        session = boot(
+            AppConfig(
+                risk=permissive_risk(),
+                runtime_dir=tempfile.mkdtemp(prefix="cost-run"),
+                mode="paper",
+                execution=ExecutionConfig(fees_enabled=True, slippage_bps=10),
+            )
+        )
         try:
-            session.engine.submit(OrderRequest(
-                instrument=INSTRUMENT,
-                side=OrderSide.BUY,
-                order_type=OrderType.MARKET,
-                quantity=Quantity(value=Decimal("10")),
-                price=Price(value=Decimal("100")),
-            ))
+            session.engine.submit(
+                OrderRequest(
+                    instrument=INSTRUMENT,
+                    side=OrderSide.BUY,
+                    order_type=OrderType.MARKET,
+                    quantity=Quantity(value=Decimal("10")),
+                    price=Price(value=Decimal("100")),
+                )
+            )
             pos = session.engine.cache.all_positions()[0]
             # Slippage: BUY pays more (100 * 1.001 = 100.10).
             assert pos.avg_price.value == Decimal("100.10")
@@ -222,23 +232,28 @@ class TestExecutionConfigWiring:
         finally:
             session.stop()
 
-
     def test_paper_factory_honors_execution_config(self) -> None:
         """TradingSession.paper(config=...) wires fees + slippage too, so the
         SDK factory and boot() book identical execution costs."""
         from tradex_runtime.session_impl import TradingSession
 
-        session = TradingSession.paper(config=AppConfig(risk=permissive_risk(), runtime_dir=tempfile.mkdtemp(prefix="cost-run"),
-            execution=ExecutionConfig(fees_enabled=True, slippage_bps=10),
-        ))
+        session = TradingSession.paper(
+            config=AppConfig(
+                risk=permissive_risk(),
+                runtime_dir=tempfile.mkdtemp(prefix="cost-run"),
+                execution=ExecutionConfig(fees_enabled=True, slippage_bps=10),
+            )
+        )
         try:
-            session.engine.submit(OrderRequest(
-                instrument=INSTRUMENT,
-                side=OrderSide.BUY,
-                order_type=OrderType.MARKET,
-                quantity=Quantity(value=Decimal("10")),
-                price=Price(value=Decimal("100")),
-            ))
+            session.engine.submit(
+                OrderRequest(
+                    instrument=INSTRUMENT,
+                    side=OrderSide.BUY,
+                    order_type=OrderType.MARKET,
+                    quantity=Quantity(value=Decimal("10")),
+                    price=Price(value=Decimal("100")),
+                )
+            )
             pos = session.engine.cache.all_positions()[0]
             assert pos.avg_price.value == Decimal("100.10")  # slipped
             assert pos.realized_pnl.amount < 0  # fee deducted

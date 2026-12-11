@@ -31,8 +31,8 @@ from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price, Quantity
 from tradex_execution.fill_sources import PaperFillSource
 from tradex_execution.trading_cache import TradingCache
-from tradex_runtime.bar_aggregator import BarAggregator, BarFrame
-from tradex_runtime.tape_recorder import (
+from tradex_market_data.aggregator import BarAggregator, BarFrame
+from tradex_market_data.feed.tape import (
     TAPE_RECORD_ENV_VAR,
     TapeRecorder,
     read_tape,

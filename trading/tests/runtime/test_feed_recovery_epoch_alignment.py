@@ -28,10 +28,10 @@ from tradex_domain.instruments import Equity, Instrument
 from tradex_domain.market import OHLC, Candle, Quote
 from tradex_domain.timeframe import candle_epoch
 from tradex_domain.value_objects import Price, Quantity
+from tradex_market_data.aggregator import BarFrame, SessionBarAggregator
+from tradex_market_data.feed.readiness import FeedState, FeedSupervisor
+from tradex_market_data.feed.recovery import FeedRecoveryCoordinator
 from tradex_reactive.bus import ReactiveBus
-from tradex_runtime.bar_aggregator import BarFrame, SessionBarAggregator
-from tradex_runtime.feed_recovery import FeedRecoveryCoordinator
-from tradex_runtime.feed_supervisor import FeedState, FeedSupervisor
 
 _RELIANCE = Equity.of("NSE", "RELIANCE")
 #: 09:30 IST wall clock, the naive stamp a lake candle carries.
@@ -227,7 +227,7 @@ def test_recovery_without_a_history_hook_warns_that_bars_are_discarded(
     )
     assert coordinator._on_history is None  # the serve-shape condition
 
-    with caplog.at_level(logging.WARNING, logger="tradex_runtime.feed_recovery"):
+    with caplog.at_level(logging.WARNING, logger="tradex_market_data.feed.recovery"):
         outcome = coordinator.recover()
 
     assert outcome.ok is True

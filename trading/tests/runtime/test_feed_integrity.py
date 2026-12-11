@@ -8,8 +8,8 @@ from decimal import Decimal
 from tradex_domain.instruments import Equity
 from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price, Quantity
-from tradex_runtime.bar_aggregator import BarFrame
-from tradex_runtime.feed_integrity import (
+from tradex_market_data.aggregator import BarFrame
+from tradex_market_data.feed.integrity import (
     FeedIntegrityTracker,
     GapKind,
 )

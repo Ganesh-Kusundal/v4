@@ -88,9 +88,11 @@ class _SignalScript:
 
 def test_pure_winner_has_no_downside_and_full_exposure() -> None:
     # BUY on bar0 (fills bar1 @100), SELL on bar2 (fills bar3 @110): one win.
+    # Bar 1 closes a rupee above its open so the (mandatory) entry fee cannot
+    # print a negative equity return — the pure-winner premise (W3A ruling).
     candles = [
         _candle(0, 100, 101, 99, 100),
-        _candle(1, 100, 101, 99, 100),
+        _candle(1, 100, 102, 99, 101),
         _candle(2, 100, 102, 99, 101),
         _candle(3, 110, 111, 109, 110),
         _candle(4, 110, 111, 109, 110),

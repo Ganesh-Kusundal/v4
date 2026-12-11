@@ -7,7 +7,7 @@ but the *live/paper* composition root in ``startup.py`` must opt in
 explicitly with the live clock, or every live snapshot scan (no bars
 streamed yet) is silently empty.
 
-These tests drive the real ``_compose_scanner`` composition root:
+These tests drive the real ``_scanner_market`` composition root:
 live/paper engines fetch a snapshot ending at the injected clock's
 ``now``; backtest/replay engines stay unanchored and fetch nothing;
 the streaming path is unaffected either way.
@@ -32,7 +32,8 @@ from tradex_domain import (
     Timeframe,
 )
 from tradex_reactive.bus import ReactiveBus
-from tradex_runtime.startup import _compose_scanner
+from tradex_runtime.startup import _scanner_market
+from tradex_strategy.core.scanner import ScannerEngine
 from trading.tests.risk_support import permissive_risk
 
 _INST = Equity.of("NSE", "RELIANCE")
@@ -92,14 +93,19 @@ def _compose_market(mode: Mode, market: _RecordingMarket):
     from tradex_config.schema import AppConfig
 
     bus = ReactiveBus()
-    engine = _compose_scanner(
+    parts = _scanner_market(
         AppConfig(risk=permissive_risk(), mode=mode),
         broker=market,
-        bus=bus,
         metrics=None,
         wire_strategies=True,
         clock=_FixedClock(_NOW),
     )
+    assert parts is not None
+    scanner_market, interval, as_of = parts
+    engine = ScannerEngine(
+        market=scanner_market, min_call_interval=interval, as_of=as_of,
+    )
+    bus.of_type(Candle).subscribe(on_next=engine.consume)
     return engine, bus
 
 

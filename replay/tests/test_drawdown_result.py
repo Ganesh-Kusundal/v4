@@ -87,8 +87,20 @@ def test_result_carries_drawdown_episodes_matching_the_curve() -> None:
 
 
 def test_no_drawdown_run_has_empty_episodes() -> None:
-    # Monotonic-ish run (no decline): episodes empty, indices zero.
+    # Monotonic run (no decline): episodes empty, indices zero. Bar 1 closes
+    # above its open by more than the (now mandatory) entry fee, so the fee
+    # debit alone cannot print a one-bar drawdown (W3A fees-mandatory ruling).
     candles = [_candle(i, p) for i, p in enumerate([100, 100, 110, 120, 130])]
+    candles[1] = Candle(
+        instrument=_INST,
+        timeframe=Timeframe.M1,
+        ohlc=OHLC(
+            open=Price(Decimal("100")), high=Price(Decimal("102")),
+            low=Price(Decimal("100")), close=Price(Decimal("102")),
+        ),
+        volume=Quantity(Decimal("1000")),
+        timestamp=candles[1].timestamp,
+    )
     result = BacktestEngine().run(_BuyAndHold(), candles)
     assert result.drawdown_episodes == []
     assert result.ulcer_index == pytest.approx(0.0)

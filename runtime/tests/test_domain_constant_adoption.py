@@ -46,7 +46,7 @@ def test_bucket_seconds_answers_weekly() -> None:
 def test_runtime_bar_aggregation_resolves_weekly() -> None:
     """A weekly BarAggregator constructs instead of raising ValueError."""
     from tradex_domain.timeframe import interval_seconds
-    from tradex_runtime.bar_aggregator import BarAggregator
+    from tradex_market_data.aggregator import BarAggregator
 
     assert interval_seconds(Timeframe.W1) == 604_800
     aggregator = BarAggregator("NSE:RELIANCE", Timeframe.W1, on_frame=lambda frame: None)
@@ -78,7 +78,7 @@ def test_feed_integrity_default_session_window_is_the_canonical_session() -> Non
     """The default session window is the market calendar's, not a local literal."""
     import inspect
 
-    from tradex_runtime.feed_integrity import FeedIntegrityTracker
+    from tradex_market_data.feed.integrity import FeedIntegrityTracker
 
     default = inspect.signature(FeedIntegrityTracker.__init__).parameters["session_window"].default
     assert default == (MARKET_OPEN, MARKET_CLOSE) == (time(9, 15), time(15, 30))

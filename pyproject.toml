@@ -302,10 +302,11 @@ type = "forbidden"
 # forbidden list here. The *direct* runtime -> analytics edge remains policed
 # by tests/test_import_boundaries.py::_ALLOWED, which does not admit it.
 source_modules = ["tradex_runtime"]
+# W3A T15: runtime is the composition root and calls build_pipeline in
+# application (R7 sanctioned the application home on exactly this basis).
 forbidden_modules = [
     "tradex_interfaces",
     "duck_analytics",
-    "tradex_application",
 ]
 
 [[tool.importlinter.contracts]]

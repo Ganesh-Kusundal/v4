@@ -24,6 +24,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from tradex_domain import OHLC, Candle, OrderSide, Signal, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
@@ -49,17 +50,21 @@ def _candle(price: float, day: int) -> Candle:
     )
 
 
-_CANDLES = [_candle(v, i + 1) for i, v in enumerate(
-    [100.0, 100.0, 100.0, 100.0, 100.0, 60.0, 60.0, 60.0]
-)]
+_CANDLES = [
+    _candle(v, i + 1) for i, v in enumerate([100.0, 100.0, 100.0, 100.0, 100.0, 60.0, 60.0, 60.0])
+]
 
 
 def _corp_store() -> CorporateActionStore:
     store = CorporateActionStore()
-    store.add_typed(CorporateAction(
-        instrument="RELIANCE", action_type="SPLIT",
-        ex_date="2026-09-04", ratio=2.0,
-    ))
+    store.add_typed(
+        CorporateAction(
+            instrument="RELIANCE",
+            action_type="SPLIT",
+            ex_date="2026-09-04",
+            ratio=2.0,
+        )
+    )
     return store
 
 
@@ -94,8 +99,11 @@ class _FullCostLadder:
             return None
         shares = Quantity(Decimal("100") if side == OrderSide.BUY else Decimal("200"))
         signal = Signal(
-            instrument=candle.instrument, direction=side,
-            strength=1.0, quantity=shares, reason=f"bar{self._bar}",
+            instrument=candle.instrument,
+            direction=side,
+            strength=1.0,
+            quantity=shares,
+            reason=f"bar{self._bar}",
             timestamp=candle.timestamp,
         )
         self._signals.append(signal)
@@ -123,7 +131,8 @@ class TestGoldenAllCostsParity:
 
         bus = ReactiveBus()
         engine = ExecutionEngine(
-            bus, SimulatedFillSource(slippage_model=_SLIPPAGE),
+            bus,
+            SimulatedFillSource(slippage_model=_SLIPPAGE),
             fee_calculator=FeeCalculator(),
         )
         strategy_engine = ReactiveStrategyEngine(bus, engine.submit)
@@ -136,7 +145,9 @@ class TestGoldenAllCostsParity:
                 bus.publish(c)
                 if i == 1:  # after BUY fill, apply split
                     engine._position_manager.on_corporate_action(
-                        INSTRUMENT, "SPLIT", ratio=2.0,
+                        INSTRUMENT,
+                        "SPLIT",
+                        ratio=2.0,
                     )
         finally:
             strategy_engine.dispose_all()
@@ -147,17 +158,19 @@ class TestGoldenAllCostsParity:
         assert fills[1].fill.price.value == Decimal("59.97")
 
     def test_gross_pnl_realized_identical_both_paths(self) -> None:
-        """Realized P&L (before fees) is identical TO THE RUPEE across both
-        paths. Both use ``apply_split`` (avg 100.05/2 quantizes to 50.03),
-        and BacktestEngine restates its cash basis by that quantization, so
-        ``(59.97 - 50.03) * 200 = 1988`` in both — the last split artifact
-        (the cash-based backtest previously booked 1989)."""
+        """Realized P&L is identical TO THE RUPEE across both paths.
+        W3A: fees are mandatory on the backtest path now (no gross-only
+        run), so both paths charge the same FeeCalculator and compare NET:
+        gross ``(59.97 - 50.03) * 200 = 1988`` less the shared fees. Both
+        use ``apply_split`` (avg 100.05/2 quantizes to 50.03), and
+        BacktestEngine restates its cash basis by that quantization."""
         from tradex_execution.engine import ExecutionEngine
         from tradex_execution.fill_sources import SimulatedFillSource
         from tradex_strategy import ReactiveStrategyEngine
 
-        # Backtest path: slippage + split, no fees (to compare gross).
+        # Backtest path: slippage + split + the shared fee calculator.
         bt = BacktestEngine(
+            fee_calculator=FeeCalculator(),
             slippage_model=_SLIPPAGE,
             corporate_actions=_corp_store(),
         ).run(_FullCostLadder(INSTRUMENT), list(_CANDLES))
@@ -165,8 +178,9 @@ class TestGoldenAllCostsParity:
         # Reactive path: same strategy, data, slippage, and split.
         bus = ReactiveBus()
         engine = ExecutionEngine(
-            bus, SimulatedFillSource(slippage_model=_SLIPPAGE),
-            fee_calculator=None,
+            bus,
+            SimulatedFillSource(slippage_model=_SLIPPAGE),
+            fee_calculator=FeeCalculator(),
         )
         strategy_engine = ReactiveStrategyEngine(bus, engine.submit)
         strategy_engine.register(_FullCostLadder(INSTRUMENT))
@@ -176,7 +190,9 @@ class TestGoldenAllCostsParity:
                 bus.publish(c)
                 if i == 1:
                     engine._position_manager.on_corporate_action(
-                        INSTRUMENT, "SPLIT", ratio=2.0,
+                        INSTRUMENT,
+                        "SPLIT",
+                        ratio=2.0,
                     )
         finally:
             strategy_engine.dispose_all()
@@ -184,10 +200,11 @@ class TestGoldenAllCostsParity:
 
         pos = engine.cache.all_positions()[-1]
         assert pos.quantity.value == 0
-        # (59.97 - 50.03) * 200 = 1988 (avg quantized by apply_split).
-        assert pos.realized_pnl.amount == Decimal("1988")
+        # (59.97 - 50.03) * 200 = 1988 gross (avg quantized by apply_split),
+        # less the fees both paths charged.
+        assert pos.realized_pnl.amount == Decimal("1988") - Decimal(str(bt.total_fees))
         # Backtest equity gain == reactive realized P&L, to the rupee.
-        assert bt.equity_curve[-1] - 100000.0 == float(pos.realized_pnl.amount)
+        assert bt.equity_curve[-1] - 100000.0 == pytest.approx(float(pos.realized_pnl.amount))
 
     def test_fees_applied_in_both_paths(self) -> None:
         """With FeeCalculator enabled, both paths deduct the SAME fees and the
@@ -205,7 +222,8 @@ class TestGoldenAllCostsParity:
 
         bus = ReactiveBus()
         engine = ExecutionEngine(
-            bus, SimulatedFillSource(slippage_model=_SLIPPAGE),
+            bus,
+            SimulatedFillSource(slippage_model=_SLIPPAGE),
             fee_calculator=FeeCalculator(),
         )
         strategy_engine = ReactiveStrategyEngine(bus, engine.submit)
@@ -216,7 +234,9 @@ class TestGoldenAllCostsParity:
                 bus.publish(c)
                 if i == 1:
                     engine._position_manager.on_corporate_action(
-                        INSTRUMENT, "SPLIT", ratio=2.0,
+                        INSTRUMENT,
+                        "SPLIT",
+                        ratio=2.0,
                     )
         finally:
             strategy_engine.dispose_all()
@@ -229,9 +249,7 @@ class TestGoldenAllCostsParity:
         # equity curve → compare at paisa precision; the underlying Decimals
         # are exact.)
         assert pos.realized_pnl.amount < Decimal("1988")
-        assert round(bt.equity_curve[-1] - 100000.0, 2) == float(
-            pos.realized_pnl.amount
-        )
+        assert round(bt.equity_curve[-1] - 100000.0, 2) == float(pos.realized_pnl.amount)
         # The fees each path deducted are the SAME: reactive realized P&L is
         # gross minus fees; backtest equity gain is gross minus the same fees.
         reactive_fees = 1988.0 - float(pos.realized_pnl.amount)
@@ -321,7 +339,8 @@ class TestBusMessageLogAuditability:
 
         bus = ReactiveBus()
         engine = ExecutionEngine(
-            bus, SimulatedFillSource(slippage_model=_SLIPPAGE),
+            bus,
+            SimulatedFillSource(slippage_model=_SLIPPAGE),
         )
         strategy_engine = ReactiveStrategyEngine(bus, engine.submit)
         strategy_engine.register(_FullCostLadder(INSTRUMENT))
@@ -336,7 +355,9 @@ class TestBusMessageLogAuditability:
                 bus.publish(c)
                 if i == 1:
                     engine._position_manager.on_corporate_action(
-                        INSTRUMENT, "SPLIT", ratio=2.0,
+                        INSTRUMENT,
+                        "SPLIT",
+                        ratio=2.0,
                     )
         finally:
             strategy_engine.dispose_all()

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from tradex_domain.enums import Timeframe
-from tradex_runtime.bar_aggregator import BarAggregator
+from tradex_market_data.aggregator import BarAggregator
 
 IST = ZoneInfo("Asia/Kolkata")
 
