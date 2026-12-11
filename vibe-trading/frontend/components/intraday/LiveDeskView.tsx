@@ -433,12 +433,6 @@ export function LiveDeskView({
                           >
                             {setup.cleanSymbol}
                           </button>
-                          {setup.item.aboveSma20 ? (
-                            <span className="rounded bg-success/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-success">
-                              Above SMA20
-                            </span>
-                          ) : null}
-
                         </div>
                         <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
                           {setup.item.sector}
@@ -732,11 +726,6 @@ export function LiveDeskView({
                               <span>{cleanSymbol}</span>
                               <ArrowUpRight className="h-3 w-3 opacity-50" aria-hidden="true" />
                             </button>
-                            {item.aboveSma20 ? (
-                              <span className="rounded bg-success/10 px-1 text-[9px] font-mono font-semibold text-success">
-                                SMA20↑
-                              </span>
-                            ) : null}
                           </div>
                           <div className="truncate text-[10px] text-muted-foreground max-w-[160px]">
                             {item.sector}
