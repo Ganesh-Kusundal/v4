@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import math
+import secrets
 import threading
 from datetime import UTC
 from typing import Any
@@ -60,17 +61,23 @@ from tradex_interfaces.contracts import (
 from tradex_interfaces.queueing import (
     BARRIER_QUEUE_MAX,
     CONTROL_QUEUE_MAX,
-    WS_CLOSE_CONTROL_OVERFLOW,
     _enqueue_barrier,
     _enqueue_control,
     _enqueue_drop_oldest,
     outbound_queue_stats,
 )
 from tradex_interfaces.replay_guard import ReplayGuard
+from tradex_interfaces.routes.stream_connection import (
+    parse_stream_params,
+    resolve_stream_registry,
+    run_passive_attach,
+    run_writer,
+)
 from tradex_interfaces.routes.stream_indicators import (
     IndicatorStream,
     IndicatorStreamRegistry,
 )
+from tradex_interfaces.routes.stream_serializer import classify_drop
 
 log = logging.getLogger(__name__)
 
@@ -286,15 +293,51 @@ async def ws_stream(
             await ws.close(code=1008, reason="invalid api key")
             return
 
+    # OPEN-2: stream/from_seq select seq namespace + resume point only.
+    stream_id_param, from_seq, seq_error = parse_stream_params(ws.url.query)
+    if seq_error is not None:
+        await ws.close(code=1008, reason=seq_error)
+        return
+
     await ws.accept()
-    disposables: list[Any] = []
     loop = asyncio.get_running_loop()
+    stream_store = resolve_stream_registry(app)
+    if stream_id_param is not None and stream_id_param.startswith("run:"):
+        await run_passive_attach(
+            ws, stream_store, stream_id_param.split(":", 1)[1], from_seq
+        )
+        return
+    client_supplied_id = stream_id_param is not None
+    stream_id = stream_id_param or secrets.token_hex(8)
+    stream, stream_created = stream_store.get_or_create(
+        stream_id, outbound_max=outbound_max
+    )
+    if stream.attached_ws is not None and stream.attached_ws is not ws:
+        try:
+            await stream.attached_ws.close(code=1000, reason="superseded")
+        except Exception:  # noqa: BLE001 — old socket already gone
+            pass
+    stream_store.attach(stream)
+    stream.attached_ws = ws
     if registry is not None:
         registry.acquire()
-    # Per-connection wanted set: instrument id -> Instrument (None if the
-    # session has no live feed, e.g. paper mode — subscriptions still ack).
-    wanted: dict[Any, Any] = {}
-    depth_mode: dict[Any, str] = {}
+    # Registry-owned selection + queues + shared cells (T1): producers built
+    # for this stream enqueue here across reattachments during the grace.
+    wanted = stream.wanted
+    depth_mode = stream.depth_mode
+    stream_default_source = (
+        "paper" if getattr(session, "mode", None) == "paper" else "live"
+    )
+    serializer = stream.serializer
+
+    def _stamp(payload: dict[str, Any]) -> dict[str, Any]:
+        return serializer.stamp(
+            payload,
+            default_stream=stream.stream_id,
+            default_source=stream_default_source,
+        )
+
+    disposables = stream.bus_disposables
     # Bounded outbound queues + single writer task: producers enqueue
     # (never await the socket) so a slow consumer cannot buffer the
     # event loop's memory without bound. Control messages (acks/fills)
@@ -303,8 +346,8 @@ async def ws_stream(
     # frames are NEVER evicted — a lost fill is a false view of real
     # money, so an overflowing control queue marks the connection for
     # termination and the client reconnects and re-syncs a snapshot.
-    ticks: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=outbound_max)
-    control: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=CONTROL_QUEUE_MAX)
+    ticks = stream.ticks
+    control = stream.control
     # Third lane, drained before BOTH others. Control has strict priority over
     # ticks, which is right for a fill racing a quote — but it inverts a
     # dependency the replay protocol states: a ``replay_stepped`` ack means
@@ -313,12 +356,25 @@ async def ws_stream(
     # receives the ack first and can act on a bar it has not got. A barrier
     # frame is therefore not a normal control frame: it is a control frame
     # that additionally waits for the tick queue to be empty.
-    barrier: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=BARRIER_QUEUE_MAX)
-    dropped: list[int] = [0]  # closure cell — incremented by producers
+    barrier = stream.barrier
+    dropped = stream.dropped_cell  # closure cell — incremented by producers
     # Set when a control frame could not be enqueued. The writer drains
     # what it can, then closes the socket rather than leaving the client
     # silently desynchronized from OMS state.
-    control_overflow: list[bool] = [False]
+    control_overflow = stream.control_overflow_cell
+
+    def _enqueue_tick(payload: dict[str, Any]) -> int:
+        """Tick-lane enqueue with non-supersedable drop accounting (§2.3)."""
+        oldest: dict[str, Any] | None = None
+        if ticks.full():
+            try:
+                oldest = ticks._queue[0]  # noqa: SLF001 — peek before eviction
+            except Exception:  # noqa: BLE001 — peek is best-effort
+                oldest = None
+        n = _enqueue_drop_oldest(ticks, payload)
+        if n and oldest is not None and not classify_drop(oldest):
+            stream.resync_pending_drops += 1
+        return n
     if replay_guard is None:
         with _REPLAY_GUARD_LOCK:
             replay_guard = getattr(app.state, "replay_guard", None)
@@ -326,124 +382,88 @@ async def ws_stream(
                 replay_guard = ReplayGuard()
                 app.state.replay_guard = replay_guard
 
-    async def _writer() -> None:
-        """Drain control first, then ticks; exit when the socket closes.
+    # --- attach priming (OPEN-2 §3.3) -----------------------------------
+    resume_prelude: list[dict[str, Any]] = []
+    needs_cold_snapshot = False
+    if client_supplied_id and stream_created:
+        _control({
+            "type": "stream_opened",
+            "stream": stream.stream_id,
+            "epoch": stream.epoch,
+            "resumed": False,
+        })
+        if from_seq:
+            _control({
+                "type": "resync_required",
+                "stream": stream.stream_id,
+                "reason": "unknown_stream",
+            })
+    elif client_supplied_id and not stream_created:
+        if from_seq:
+            kind, decision = stream.resume_decision(from_seq)
+            if kind == "replay":
+                resume_prelude = decision
+            else:
+                _control({
+                    "type": "stream_opened",
+                    "stream": stream.stream_id,
+                    "epoch": stream.epoch,
+                    "resumed": True,
+                })
+                _control({
+                    "type": "resync_required",
+                    "stream": stream.stream_id,
+                    "reason": decision,
+                })
+                for _tap in stream.snapshot_tap_payloads():
+                    _enqueue_barrier(barrier, _tap)
+                _enqueue_barrier(barrier, {
+                    "type": "snapshot_complete",
+                    "stream": stream.stream_id,
+                })
+                needs_cold_snapshot = True
+        else:
+            _control({
+                "type": "stream_opened",
+                "stream": stream.stream_id,
+                "epoch": stream.epoch,
+                "resumed": True,
+            })
 
-        Regression guard: with ``asyncio.wait(FIRST_COMPLETED)`` over two
-        non-empty queues, BOTH getter tasks complete at once. Popping a
-        single ``done`` future discarded the other's already-dequeued
-        message — observed as lost ``replay_stopped`` acks under a bar
-        flood, and able to drop order/fill controls during any tick
-        storm. Consume every completed getter and send control first.
-        """
-        async def _get_tagged(
-            q: asyncio.Queue[dict[str, Any]], priority: int
-        ) -> tuple[int, dict[str, Any]]:
-            return (priority, await q.get())
+    def _take_pending_resync() -> dict[str, Any] | None:
+        if stream.resync_pending_drops:
+            n_dropped = stream.resync_pending_drops
+            stream.resync_pending_drops = 0
+            return {
+                "type": "resync_required",
+                "stream": stream.stream_id,
+                "reason": "dropped_frames",
+                "dropped": n_dropped,
+            }
+        return None
 
-        async def _close_on_control_overflow() -> None:
-            """Close the socket after an unreportable control-queue overflow.
+    def _emit_snapshot() -> None:
+        for _tap in stream.snapshot_tap_payloads():
+            _enqueue_barrier(barrier, _tap)
+        _enqueue_barrier(barrier, {
+            "type": "snapshot_complete",
+            "stream": stream.stream_id,
+        })
 
-            A control frame was rejected, so this client is now missing OMS
-            truth (a fill, a cancel, a rejection). Serving it further would
-            leave a trader looking at a working order the venue already
-            filled, so the connection is closed with a non-lossy code and the
-            client reconnects and re-syncs a fresh snapshot.
-            """
-            try:
-                await ws.close(
-                    code=WS_CLOSE_CONTROL_OVERFLOW,
-                    reason="control queue overflow; reconnect to resync",
-                )
-            except Exception:  # socket already gone; receive loop cleans up
-                pass
-
-        while True:
-            batch: list[tuple[int, dict[str, Any]]] = []
-            # Strict priority for anything already queued: control first.
-            try:
-                while True:
-                    batch.append((0, control.get_nowait()))
-            except asyncio.QueueEmpty:
-                pass
-            try:
-                while True:
-                    batch.append((1, ticks.get_nowait()))
-            except asyncio.QueueEmpty:
-                pass
-            # Barrier lane LAST, and only once the tick queue is empty. A
-            # barrier frame asserts something about bars already produced
-            # (``replay_stepped`` says "the bar you stepped over is out"), so
-            # sending it while a bar is still queued would put the ack on the
-            # wire before the fact it reports. Draining it here — after ticks,
-            # and only when ticks is empty — makes the ordering true on the
-            # wire rather than only inside the controller.
-            if not any(priority == 1 for priority, _ in batch):
-                try:
-                    batch.append((2, barrier.get_nowait()))
-                except asyncio.QueueEmpty:
-                    pass
-            if not batch:
-                if control_overflow[0]:
-                    # Nothing left to drain, but a control frame was already
-                    # lost. Do not block on an empty queue waiting for traffic
-                    # that can no longer restore this client's view.
-                    await _close_on_control_overflow()
-                    return
-                t_get = asyncio.create_task(_get_tagged(ticks, 1))
-                c_get = asyncio.create_task(_get_tagged(control, 0))
-                b_get = asyncio.create_task(_get_tagged(barrier, 2))
-                try:
-                    done, _pending = await asyncio.wait(
-                        {t_get, c_get, b_get},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    for fut in done:
-                        batch.append(fut.result())
-                finally:
-                    for fut in (t_get, c_get, b_get):
-                        if not fut.done():
-                            fut.cancel()
-                # A barrier that woke us while ticks also arrived must not
-                # overtake them: put any barrier frame back and only keep
-                # control/ticks for this batch.
-                deferred: list[dict[str, Any]] = []
-                kept: list[tuple[int, dict[str, Any]]] = []
-                for priority, payload in batch:
-                    if priority == 2:
-                        deferred.append(payload)
-                    else:
-                        kept.append((priority, payload))
-                if deferred and kept:
-                    for payload in deferred:
-                        if not _enqueue_barrier(barrier, payload):
-                            control_overflow[0] = True
-                    batch = kept
-                elif deferred and not kept:
-                    # Barrier alone is fine only when ticks is empty — which
-                    # it is, or we would have woken on ticks too and kept
-                    # them. Re-check in case a race slipped a tick in.
-                    if not ticks.empty():
-                        for payload in deferred:
-                            if not _enqueue_barrier(barrier, payload):
-                                control_overflow[0] = True
-                        batch = []
-                        continue
-                    batch = [(2, p) for p in deferred]
-            batch.sort(key=lambda item: item[0])
-            for _, payload in batch:
-                try:
-                    await ws.send_json(payload)
-                except Exception:  # socket closed; receive loop cleans up
-                    return
-            if control_overflow[0]:
-                # Flagged while draining. Everything still queued has now been
-                # sent, so close and force the client to re-sync rather than
-                # leaving a permanent hole in its order history.
-                await _close_on_control_overflow()
-                return
-
-    writer_task = asyncio.create_task(_writer())
+    writer_task = asyncio.create_task(
+        run_writer(
+            ws,
+            ticks=ticks,
+            control=control,
+            barrier=barrier,
+            control_overflow=control_overflow,
+            stamp=_stamp,
+            resume_prelude=resume_prelude,
+            take_pending_resync=_take_pending_resync,
+            emit_snapshot=_emit_snapshot,
+            is_current=lambda: stream.attached_ws is ws,
+        )
+    )
     status_tasks: list[asyncio.Task[Any]] = []
 
     try:
@@ -454,13 +474,13 @@ async def ws_stream(
 
         bus = session.bus
 
-        last_ltp: dict[Any, float] = {}
+        last_ltp = stream.last_ltp
 
         def _send_quote(quote: Quote) -> None:
             if quote.instrument.instrument_id not in wanted:
                 return
             last_ltp[quote.instrument.instrument_id] = float(quote.ltp.value)
-            dropped[0] += _track_drop(_enqueue_drop_oldest(ticks, {
+            dropped[0] += _track_drop(_enqueue_tick({
                 "type": "quote",
                 "instrument": str(quote.instrument.instrument_id),
                 "ltp": str(quote.ltp.value),
@@ -486,7 +506,7 @@ async def ws_stream(
             ltp = last_ltp.get(iid)
             if ltp is None:
                 ltp = bids[0]["price"] if bids else (asks[0]["price"] if asks else 0.0)
-            dropped[0] += _track_drop(_enqueue_drop_oldest(ticks, {
+            dropped[0] += _track_drop(_enqueue_tick({
                 "type": "depth",
                 "instrument": str(iid),
                 "bids": bids,
@@ -612,6 +632,7 @@ async def ws_stream(
                 for inst in instruments:
                     wanted.pop(inst.instrument_id, None)
                     depth_mode.pop(inst.instrument_id, None)
+                stream.note_selection_change()
                 if isinstance(exc, (ValueError, CapabilityNotSupportedError)):
                     message = str(exc)
                 else:
@@ -632,6 +653,7 @@ async def ws_stream(
             feed_info["feed_state"] = status["state"]
             feed_info["feed_ready"] = status["ready"]
             feed_info["live_orders_enabled"] = status["live_orders_enabled"]
+            stream.note_selection_change()
             _ack({
                 "type": "subscribed",
                 "instruments": [str(i.instrument_id) for i in instruments],
@@ -680,6 +702,7 @@ async def ws_stream(
                     depth_mode.pop(inst.instrument_id, None)
                 if registry is not None:
                     await asyncio.to_thread(registry.unsubscribe, instruments)
+                stream.note_selection_change()
                 _ack({
                     "type": "unsubscribed",
                     "instruments": [str(i.instrument_id) for i in instruments],
@@ -766,6 +789,8 @@ async def ws_stream(
                 # Pull path for the live-order gate (state/ready/generation/
                 # last_event_at/age). Pushed automatically on transition.
                 _ack(feed_status_payload(session))
+            elif msg_type == "snapshot":
+                await _snapshot_batch()
             else:
                 _ack({"type": "error", "message": f"unknown message type: {msg_type!r}"})
 
@@ -774,7 +799,7 @@ async def ws_stream(
         # receive broker order-updates as control-priority ``order``
         # messages. The handle is cancelled on unsubscribe and on socket
         # teardown.
-        order_handle: list[Any] = []
+        order_handle = stream.order_handle
 
         def _on_order(order: Any) -> None:
             loop.call_soon_threadsafe(_send_order, order)
@@ -826,8 +851,8 @@ async def ws_stream(
         # chart client drops old forming bars rather than stalling. The
         # same aggregation path serves live quotes and (Task: replay)
         # synthetic ones — the source only changes what gets published.
-        bar_aggregators: dict[tuple[str, str], Any] = {}
-        bar_disposables: list[Any] = []
+        bar_aggregators = stream.bar_aggregators
+        bar_disposables = stream.bar_disposables
 
         def _normalize_ws_interval(interval: str) -> str:
             """REST daily is ``D``; domain Timeframe / WS is ``1d``.
@@ -849,7 +874,7 @@ async def ws_stream(
             # Replay bars deliberately do NOT come through here: the
             # controller frames its own SIM bars so it can track its own
             # bucket closure. This path is live bars only.
-            dropped[0] += _track_drop(_enqueue_drop_oldest(ticks, {
+            dropped[0] += _track_drop(_enqueue_tick({
                 "type": "bar",
                 "instrument": frame.instrument,
                 "interval": frame.timeframe,
@@ -883,16 +908,42 @@ async def ws_stream(
         # One registry per connection (subscriptions are per-connection), but
         # the datalake tail and warm indicator state behind it are
         # process-level, so a second client on the same series reuses them.
-        indicator_registry = IndicatorStreamRegistry(
-            lambda frame_dict: _track_drop(_enqueue_drop_oldest(ticks, frame_dict))
-        )
-        indicator_stream = IndicatorStream(indicator_registry, _ack)
+        if stream.indicator_registry is None:
+            indicator_registry = IndicatorStreamRegistry(
+                lambda frame_dict: _track_drop(_enqueue_tick(frame_dict))
+            )
+            stream.indicator_registry = indicator_registry
+            indicator_stream = IndicatorStream(indicator_registry, _ack)
+            stream.indicator_stream = indicator_stream
+        else:
+            indicator_registry = stream.indicator_registry
+            indicator_stream = stream.indicator_stream
 
         def _indicator_sub(req: WSIndicatorSubRequest) -> None:
             indicator_stream.sub(req.model_dump())
+            for _item in req.indicators:
+                stream.indicator_keys.add((
+                    str(_item.get("instrument", "")),
+                    _normalize_ws_interval(str(_item.get("interval", ""))),
+                    tuple(str(x) for x in (_item.get("ids") or [])),
+                    str(_item.get("mode") or ""),
+                ))
+            stream.note_selection_change()
 
         def _indicator_unsub(req: WSIndicatorUnsubRequest) -> None:
             indicator_stream.unsub(req.model_dump())
+            for _item in req.indicators:
+                _iid = str(_item.get("instrument", ""))
+                _iv = _normalize_ws_interval(str(_item.get("interval", "")))
+                _ids = tuple(str(x) for x in (_item.get("ids") or []))
+                stream.indicator_keys = {
+                    spec for spec in stream.indicator_keys
+                    if not (
+                        spec[0] == _iid and spec[1] == _iv
+                        and (not _ids or set(_ids) <= set(spec[2]))
+                    )
+                }
+            stream.note_selection_change()
         def _make_aggregator(
             inst_id: str,
             interval: str,
@@ -971,6 +1022,7 @@ async def ws_stream(
                     return
                 existing = bar_aggregators.get(key)
                 if existing is not None:
+                    stream.selection_nonce += 1
                     if last_closed is not None:
                         existing.seed_last_closed(last_closed)
                     if current_bucket is not None:
@@ -997,6 +1049,8 @@ async def ws_stream(
                 added.append(key)
             for key, aggregator in pending:
                 bar_aggregators[key] = aggregator
+                stream.bar_keys.add(key)
+            stream.note_selection_change()
             if not bar_disposables:
                 bar_disposables.append(bus.of_type(Quote).subscribe(_on_bar_quote_threadsafe))
             _ack({
@@ -1019,6 +1073,8 @@ async def ws_stream(
                     iid, _, interval = str(item).partition("|")
                     key = (iid, _normalize_ws_interval(interval))
                 bar_aggregators.pop(key, None)
+                stream.bar_keys.discard(key)
+            stream.note_selection_change()
 
         # Replay orchestration lives in the runtime (ReplayController); this
         # closure is transport only -- it owns the socket and the queues, not
@@ -1087,7 +1143,7 @@ async def ws_stream(
 
         def _send_replay_bar(frame: dict[str, Any]) -> None:
             """Replay bars stay on the lossy tick queue (market-data policy)."""
-            dropped[0] += _track_drop(_enqueue_drop_oldest(ticks, frame))
+            dropped[0] += _track_drop(_enqueue_tick(frame))
 
         def _replay_aggregator(
             instrument: str, interval: str, run_id: str, on_frame: Any
@@ -1250,6 +1306,17 @@ async def ws_stream(
 
             await asyncio.gather(*(asyncio.to_thread(_fetch, inst) for inst in instruments))
 
+        async def _snapshot_batch() -> None:
+            """Tap-first snapshot for the whole selection, then snapshot_complete."""
+            if stream.wanted:
+                await _snapshot(list(stream.wanted.values()))
+            for _tap in stream.snapshot_tap_payloads():
+                _enqueue_barrier(barrier, _tap)
+            _enqueue_barrier(barrier, {
+                "type": "snapshot_complete",
+                "stream": stream.stream_id,
+            })
+
         def _on_quote(quote: Quote) -> None:
             loop.call_soon_threadsafe(_send_quote, quote)
 
@@ -1259,33 +1326,77 @@ async def ws_stream(
         def _on_fill(event: OrderFilled) -> None:
             loop.call_soon_threadsafe(_send_fill, event)
 
-        d_quote = bus.of_type(Quote).subscribe(_on_quote)
-        d_depth = bus.of_type(Depth).subscribe(_on_depth)
-        d_fill = bus.of_type(OrderFilled).subscribe(_on_fill)
-        d_position = bus.of_type(PositionUpdated).subscribe(
-            lambda event: loop.call_soon_threadsafe(_send_position, event)
-        )
-        disposables.extend([d_quote, d_depth, d_fill, d_position])
+        if not stream.producers_built:
+            d_quote = bus.of_type(Quote).subscribe(_on_quote)
+            d_depth = bus.of_type(Depth).subscribe(_on_depth)
+            d_fill = bus.of_type(OrderFilled).subscribe(_on_fill)
+            d_position = bus.of_type(PositionUpdated).subscribe(
+                lambda event: loop.call_soon_threadsafe(_send_position, event)
+            )
+            disposables.extend([d_quote, d_depth, d_fill, d_position])
+
+            def _stream_teardown() -> None:
+                """Eviction teardown (detach grace expired): dispose producers."""
+                if registry is not None:
+                    try:
+                        if stream.wanted:
+                            registry.unsubscribe(list(stream.wanted.values()))
+                    except Exception:  # noqa: BLE001 — defensive teardown
+                        pass
+                if stream.indicator_registry is not None:
+                    try:
+                        stream.indicator_registry.close()
+                    except Exception:  # noqa: BLE001 — defensive teardown
+                        log.exception("indicator registry close failed")
+                while stream.order_handle:
+                    _handle = stream.order_handle.pop()
+                    try:
+                        _handle.cancel()
+                    except Exception:  # noqa: BLE001 — best-effort teardown
+                        pass
+                bar_aggregators.clear()
+                for _d in list(bar_disposables):
+                    try:
+                        _d.dispose()
+                    except Exception:  # noqa: BLE001 — defensive teardown
+                        pass
+                bar_disposables.clear()
+                for _d in list(disposables):
+                    try:
+                        _d.dispose()
+                    except Exception:  # noqa: BLE001 — defensive teardown
+                        pass
+                disposables.clear()
+
+            stream.teardown_callback = _stream_teardown
+            stream.producers_built = True
 
         # Built here, not at the top of the closure, so every adapter it
         # references is already bound. Constructing it earlier made the
         # handler raise UnboundLocalError on the first frame — which the
         # TestClient surfaces as a socket that closed before any ack.
-        replay_controller = ReplayController(
-            make_aggregator=_replay_aggregator,
-            emit_control=_replay_control,
-            emit_bar=_send_replay_bar,
-            emit_barrier=_replay_barrier,
-            await_ticks_idle=_await_ticks_idle,
-            load_candles=lambda params: _load_replay_candles(
-                params, metrics=getattr(session, "metrics", None)
-            ),
-            on_bar_frame=lambda frame: indicator_registry.handle_bar_frame(frame),
-            guard=replay_guard,
-            purge_run_frames=_drop_replay_frames,
-        )
+        if stream.replay_controller is None:
+            replay_controller = ReplayController(
+                make_aggregator=_replay_aggregator,
+                emit_control=_replay_control,
+                emit_bar=_send_replay_bar,
+                emit_barrier=_replay_barrier,
+                await_ticks_idle=_await_ticks_idle,
+                load_candles=lambda params: _load_replay_candles(
+                    params, metrics=getattr(session, "metrics", None)
+                ),
+                on_bar_frame=lambda frame: indicator_registry.handle_bar_frame(frame),
+                guard=replay_guard,
+                purge_run_frames=_drop_replay_frames,
+            )
+            stream.replay_controller = replay_controller
+        else:
+            replay_controller = stream.replay_controller
 
         status_tasks.append(asyncio.create_task(_feed_status_watch()))
+
+        if needs_cold_snapshot and stream.wanted:
+            await _snapshot(list(stream.wanted.values()))
 
         while True:
             text = await ws.receive_text()
@@ -1297,6 +1408,7 @@ async def ws_stream(
             await replay_controller.close()
         except Exception:
             log.exception("replay teardown failed")
+        stream.replay_controller = None
         # Cancel and drain the writer so no "task was destroyed but it is
         # pending" warning leaks on loop teardown (it may be parked in
         # ``outbound.get()`` when the client leaves).
@@ -1316,32 +1428,16 @@ async def ws_stream(
                 pass
         if registry is not None:
             try:
-                if wanted:
-                    registry.unsubscribe(list(wanted.values()))
+                registry.release()  # last attached client stops the shared feed
             except Exception:  # pragma: no cover – defensive
                 pass
-            try:
-                registry.release()  # last client stops the shared feed
-            except Exception:  # pragma: no cover – defensive
-                pass
-        # Give the process-level indicator tail/series caches their end of
-        # life. The registry holds reference counts on them, so without this
-        # a series' warm window would outlive every connection that ever
-        # subscribed to it.
+        # Detach, do not tear down: producers + buffer persist for the grace
+        # so a reconnect can resume from seq (OPEN-2 §3.3). Eviction after
+        # the grace runs stream.teardown_callback (feed unsubscribe,
+        # indicator close, producer disposal) exactly once.
         try:
-            indicator_registry.close()
+            if stream.attached_ws is ws:
+                stream.attached_ws = None
+            stream_store.detach(stream)
         except Exception:  # pragma: no cover – defensive
-            log.exception("indicator registry close failed")
-        # Cancel any live broker order-stream subscription for this client.
-        _unsubscribe_orders()
-        bar_aggregators.clear()
-        for d in bar_disposables:
-            try:
-                d.dispose()
-            except Exception:  # pragma: no cover – defensive
-                pass
-        for d in disposables:
-            try:
-                d.dispose()
-            except Exception:  # pragma: no cover – defensive
-                pass
+            log.exception("stream detach failed")
