@@ -21,7 +21,7 @@ def test_exactly_one_feed_state_enum() -> None:
 
 
 def test_feed_state_field_is_only_assigned_in_init_and_the_setter() -> None:
-    src = (ROOT / "gateway/src/tradex_gateway/live.py").read_text()
+    src = (ROOT / "market_data/src/tradex_market_data/feed/hub.py").read_text()
     bad = []
     for fn in [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef)]:
         if fn.name in ("__init__", "_set_feed_state"):
