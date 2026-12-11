@@ -232,16 +232,26 @@ class StreamRegistry:
 # (``market_feed._stream_bar_aggregators``) when a feed exists, else app-scoped.
 # Each subscriber registers an ``on_frame`` callback; the shared aggregator's
 # frames fan out to every registered callback. Handles delegate the
-# aggregator API (on_quote/seed_*/flush) but ``dispose`` releases only that
+# aggregator API (seed_*/flush) but ``dispose`` releases only that
 # subscriber — the shared aggregator is disposed when its last holder leaves.
 # Trade-off vs per-socket aggregators: seeding (subscribe_bars seeds) applies
 # to the shared bar state, so a second socket's seed affects the first.
+#
+# Exactly-once feeding (fix round): every subscriber's stream loop calls
+# ``handle.on_quote`` for the same bus quote, so feeding is gated to ONE
+# feeder per entry — the first registered holder. Non-feeder ``on_quote``
+# calls are no-ops; frames still fan out to all. When the feeder is
+# released, ownership transfers to the next holder. ``seed_*`` stays
+# ungated (seeding a shared aggregator is the documented semantics above);
+# ``flush`` stays ungated (its only caller is the sole-holder replay path).
 
 
 class _SharedAggregatorEntry:
     def __init__(self, aggregator: Any) -> None:
         self.aggregator = aggregator
         self.callbacks: dict[int, Callable[[Any], None]] = {}
+        #: id(callback) of the one holder allowed to feed quotes (exactly-once).
+        self.feeder_id: int | None = None
 
 
 class SharedBarAggregatorHandle:
@@ -262,6 +272,25 @@ class SharedBarAggregatorHandle:
     @property
     def shared_aggregator(self) -> Any:
         return object.__getattribute__(self, "_aggregator")
+
+    @property
+    def is_feeder(self) -> bool:
+        """Whether this holder is the entry's exactly-once quote feeder."""
+        return object.__getattribute__(self, "_registry").is_feeder(
+            object.__getattribute__(self, "_key"),
+            object.__getattribute__(self, "_callback"),
+        )
+
+    def on_quote(self, *args: Any, **kwargs: Any) -> Any:
+        """Feed one quote — honored only for the feeder holder.
+
+        Every subscriber's bus loop calls this for the same quote; gating
+        to the feeder keeps aggregation exactly-once (volume counted once)
+        while frames still fan out to all holders.
+        """
+        if not self.is_feeder:
+            return None
+        return object.__getattribute__(self, "_aggregator").on_quote(*args, **kwargs)
 
     def dispose(self, *, flush: bool = True) -> None:
         """Release this subscriber; dispose the shared aggregator if last."""
@@ -333,7 +362,18 @@ class SharedBarAggregatorRegistry:
                 )
                 self._entries[key] = entry
             entry.callbacks[id(on_frame)] = on_frame
+            if entry.feeder_id is None or entry.feeder_id not in entry.callbacks:
+                entry.feeder_id = id(on_frame)
         return SharedBarAggregatorHandle(self, key, on_frame, entry.aggregator)
+
+    def is_feeder(
+        self,
+        key: tuple[str, str, str | None],
+        callback: Callable[[Any], None],
+    ) -> bool:
+        with self._lock:
+            entry = self._entries.get(key)
+            return entry is not None and entry.feeder_id == id(callback)
 
     def release(
         self,
@@ -348,6 +388,9 @@ class SharedBarAggregatorRegistry:
             if entry is None:
                 return
             entry.callbacks.pop(id(callback), None)
+            if entry.feeder_id == id(callback):
+                # Ownership transfer: next holder becomes the feeder.
+                entry.feeder_id = next(iter(entry.callbacks), None)
             if not entry.callbacks:
                 del self._entries[key]
                 aggregator = entry.aggregator

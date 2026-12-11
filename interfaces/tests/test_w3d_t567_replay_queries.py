@@ -376,6 +376,149 @@ def test_shared_bar_aggregator_replay_run_is_separate_from_live() -> None:
     replay.dispose(flush=False)
 
 
+# --- T7 fix round: exactly-once feeding of the shared aggregator ------------
+
+
+def _closed_frames(frames: list) -> list:
+    return [f for f in frames if getattr(f, "closed", False)]
+
+
+def test_shared_aggregator_fed_exactly_once_with_two_subscribers() -> None:
+    """Two handles feeding the same quote must count its volume once.
+
+    Regression (review Critical): each stream's `_on_bar_quote` loop fed the
+    shared aggregator through its handle, so N subscribers counted every
+    tick N times (volume 20 vs baseline 10).
+    """
+    from datetime import timedelta
+
+    from tradex_interfaces.routes.stream_registry import (
+        SharedBarAggregatorRegistry,
+    )
+
+    registry = SharedBarAggregatorRegistry()
+    frames_a: list = []
+    frames_b: list = []
+    h1 = registry.get_or_create(
+        instrument_id="NSE:TEST", timeframe_value="1m", on_frame=frames_a.append
+    )
+    h2 = registry.get_or_create(
+        instrument_id="NSE:TEST", timeframe_value="1m", on_frame=frames_b.append
+    )
+    base = datetime(2026, 1, 5, 9, 15)
+
+    def feed_both(ts, price, vol):
+        # What two streams' _on_bar_quote loops do with one bus quote.
+        h1.on_quote(ts, price, vol)
+        h2.on_quote(ts, price, vol)
+
+    feed_both(base + timedelta(seconds=5), 100.0, 10.0)
+    feed_both(base + timedelta(seconds=30), 101.0, 5.0)
+    feed_both(base + timedelta(minutes=1, seconds=5), 102.0, 1.0)  # closes 09:15
+
+    closed = _closed_frames(frames_a)
+    assert closed, frames_a
+    assert closed[0].volume == 15.0, closed[0]
+    assert _closed_frames(frames_b)[0].volume == 15.0
+
+    # Detach subscriber A: B still receives bars, still exactly once.
+    h1.dispose(flush=False)
+    a_count = len(frames_a)
+    h2.on_quote(base + timedelta(minutes=1, seconds=30), 103.0, 7.0)
+    h2.on_quote(base + timedelta(minutes=2, seconds=5), 104.0, 1.0)  # closes 09:16
+    closed_b = _closed_frames(frames_b)
+    # 09:16 bucket: the 09:16:05 quote that closed 09:15 (vol 1) + vol 7.
+    assert closed_b[-1].volume == 8.0, closed_b
+    assert len(frames_a) == a_count
+
+    # Teardown + resubscribe: fresh entry, feeds and fans out again.
+    h2.dispose(flush=False)
+    assert len(registry) == 0
+    frames_c: list = []
+    h3 = registry.get_or_create(
+        instrument_id="NSE:TEST", timeframe_value="1m", on_frame=frames_c.append
+    )
+    h3.on_quote(base + timedelta(minutes=3, seconds=5), 105.0, 3.0)
+    assert frames_c, frames_c
+    h3.dispose(flush=False)
+
+
+def test_two_live_subscribers_share_one_aggregator_volume_once() -> None:
+    """Integration: two sockets, one bus tick stream, volume counted once."""
+    from datetime import timedelta
+    from decimal import Decimal
+    from unittest.mock import MagicMock
+    from zoneinfo import ZoneInfo
+
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price, Quantity
+    from tradex_interfaces.fastapi_app import create_app
+    from tradex_reactive.bus import ReactiveBus
+
+    bus = ReactiveBus()
+    session = MagicMock()
+    session.state = "READY"
+    session.bus = bus
+    client = TestClient(create_app(session=session))
+    ist = ZoneInfo("Asia/Kolkata")
+    base = datetime(2026, 1, 5, 10, 0).replace(tzinfo=ist)
+    inst = Equity.of("NSE", "TEST")
+
+    def publish(ts, price, vol):
+        bus.publish(Quote(
+            instrument=inst,
+            ltp=Price(Decimal(str(price))),
+            timestamp=ts,
+            volume=Quantity(Decimal(str(vol))),
+        ))
+        time.sleep(0.05)
+
+    def receive_type(ws, wanted: str, timeout: float = 5.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            msg = ws.receive_json()
+            if msg.get("type") == wanted:
+                return msg
+        raise AssertionError(f"never received {wanted!r}")
+
+    def receive_closed(ws, bucket: datetime, timeout: float = 5.0):
+        want = int(bucket.timestamp())
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            msg = ws.receive_json()
+            if msg.get("type") == "bar" and msg.get("closed") and msg.get("time") == want:
+                return msg
+        raise AssertionError(f"no closed bar for bucket {want}")
+
+    with (
+        client.websocket_connect("/ws/stream") as ws1,
+        client.websocket_connect("/ws/stream") as ws2,
+    ):
+        for ws in (ws1, ws2):
+            ws.send_json({
+                "type": "subscribe_bars",
+                "bars": [{"instrument": "NSE:TEST", "interval": "1m"}],
+            })
+            assert ws.receive_json()["type"] == "subscribed_bars"
+
+        publish(base + timedelta(seconds=5), 100, 10)
+        publish(base + timedelta(seconds=30), 101, 5)
+        publish(base + timedelta(minutes=1, seconds=5), 102, 1)  # closes 10:00
+
+        closed1 = receive_closed(ws1, base)
+        assert closed1["volume"] == 15.0, closed1  # bug: 30 (fed by both)
+
+        # Detach ws1: ws2 still receives bars exactly once.
+        ws1.send_json({"type": "unsubscribe_bars", "bars": ["NSE:TEST|1m"]})
+        receive_type(ws1, "unsubscribed_bars")  # forming bars may precede the ack
+        publish(base + timedelta(minutes=1, seconds=30), 103, 7)
+        publish(base + timedelta(minutes=2, seconds=5), 104, 1)  # closes 10:01
+        closed2 = receive_closed(ws2, base + timedelta(minutes=1))
+        # 10:01 bucket: closing quote of 10:00 (vol 1) + vol 7, counted once.
+        assert closed2["volume"] == 8.0, closed2
+
+
 def test_stream_module_has_no_direct_baraggregator_construction() -> None:
     """Source gate: stream.py constructs no BarAggregator (T7)."""
     import pathlib
