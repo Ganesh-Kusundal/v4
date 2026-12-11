@@ -544,6 +544,7 @@ def create_app(
             return getattr(self._real, name)
 
     @app.websocket("/ws/stream")
+    @app.websocket("/stream")  # canonical envelope path (W3D T2); /ws/stream kept for existing clients
     async def _ws_stream_endpoint(ws: WebSocket) -> None:
         from urllib.parse import parse_qs
 

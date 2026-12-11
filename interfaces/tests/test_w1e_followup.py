@@ -634,15 +634,7 @@ def test_sql_and_engine_screeners_agree(tmp_path, monkeypatch):
 # T5 -----------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "W1E T5 marker (fix is W3D, wave 3c): the socket snapshot in "
-        "routes/stream.py (_snapshot) writes paper quotes into the broker "
-        "via broker.set_quote — a read path mutating broker state. "
-        "Marker only in wave 1; no behaviour change here."
-    ),
-)
+# T5 fix landed in wave 3c (W3D T4, dc90189d): marker removed by INT at merge.
 def test_t5_snapshot_does_not_write_paper_quotes():
     import re
     from pathlib import Path
