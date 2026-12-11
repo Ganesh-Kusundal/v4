@@ -18,12 +18,13 @@
 | `.trae/skills` | 1 | - | untouched |
 | `Dependencies` | 5 | - | untouched |
 | `analytics` | 1 | W2B W3E W4C | modify |
-| `analytics/src/tradex_analytics` | 37 | W2B W3E W4C | modify |
-| `analytics/tests` | 11 | W2B W3E W4C | modify |
-| `analytics/tests/data` | 1 | W2B W3E W4C | modify |
+| `analytics/src/tradex_analytics` | 42 | W2B W3E W4C | modify |
+| `analytics/tests` | 12 | W2B W3E W4C | modify |
+| `analytics/tests/data` | 3 | W2B W3E W4C | modify |
 | `application` | 1 | W3A W4B | modify |
-| `application/src/tradex_application` | 4 | W3A W4B | modify |
-| `application/tests` | 3 | W3A W4B | modify |
+| `application/src/tradex_application` | 14 | W3A W4B | modify |
+| `application/tests` | 13 | W3A W4B | modify |
+| `application/tests/data` | 4 | W3A W4B | modify |
 | `benchmarks` | 4 | - | untouched |
 | `brokers` | 1 | W1D W5B | modify |
 | `brokers/src/tradex_brokers` | 67 | W1D W5B | modify |
@@ -85,19 +86,20 @@
 | `httputil/src/tradex_http` | 2 | - | untouched |
 | `httputil/tests` | 1 | - | untouched |
 | `interfaces` | 1 | W1E W4A | modify |
+| `interfaces/contracts` | 1 | W1E W4A | modify |
 | `interfaces/src/tradex_interfaces` | 7 | - | untouched |
 | `interfaces/src/tradex_interfaces` | 1 | INT | modify |
 | `interfaces/src/tradex_interfaces` | 1 | INT W3D W4F | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W1B | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W1E W3B W4A | modify |
 | `interfaces/src/tradex_interfaces` | 2 | W1E W3D W4A | modify |
-| `interfaces/src/tradex_interfaces` | 24 | W1E W4A | modify |
+| `interfaces/src/tradex_interfaces` | 30 | W1E W4A | modify |
 | `interfaces/src/tradex_interfaces` | 3 | W1E W4D | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W3D | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W3D W4A | modify |
 | `interfaces/src/tradex_interfaces` | 1 | W3D W4F | modify |
 | `interfaces/src/tradex_interfaces` | 13 | W4D | modify |
-| `interfaces/tests` | 18 | W1E W4A | modify |
+| `interfaces/tests` | 23 | W1E W4A | modify |
 | `interfaces/tests/agent` | 12 | W1E W4A | modify |
 | `interfaces/tests/agent_evals` | 2 | W1E W4A | modify |
 | `market_data` | 1 | W1B W3B W3F | modify |
@@ -157,7 +159,7 @@
 | `trading/tests/execution` | 112 | W1A W2D | modify |
 | `trading/tests/fixtures` | 3 | INT | modify |
 | `trading/tests/integration` | 4 | INT | modify |
-| `trading/tests/interface` | 84 | W1E W4A W4F | modify |
+| `trading/tests/interface` | 81 | W1E W4A W4F | modify |
 | `trading/tests/parity` | 27 | W3A | modify |
 | `trading/tests/reactive` | 8 | W5B | modify |
 | `trading/tests/replay` | 18 | W3A | modify |
@@ -189,3 +191,4 @@
 | `vibe-trading/public` | 3 | - | untouched |
 | `vibe-trading/public/fonts` | 15 | - | untouched |
 | `vibe-trading/shared` | 6 | W4A W4E | modify |
+| `vibe-trading/shared/generated` | 1 | W4A W4E | modify |
