@@ -1,5 +1,6 @@
 """Analytics module — technical indicators and performance reports."""
 
+from tradex_analytics import options
 from tradex_analytics._math import (
     sma,
 )
@@ -95,6 +96,7 @@ __all__ = [
     "macd",
     "max_drawdown",
     "oos_fills_in",
+    "options",
     "param_stability_share_of_grid",
     "parameter_set_hash",
     "require_min_oos_bars",
@@ -115,4 +117,3 @@ __all__ = [
     "total_return",
     "win_rate",
 ]
-
