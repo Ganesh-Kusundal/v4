@@ -30,7 +30,7 @@ def norm_cdf(x: float) -> float:
 
 
 def bsm_price_and_greeks(
-    option_type: OptionType, S: float, K: float, T: float, r: float, sigma: float, q: float = 0.0
+    option_type: OptionType, S: float, K: float, T: float, r: float, sigma: float, q: float
 ) -> dict[str, float]:
     """Price and Greeks (theta per day, vega/rho per 1 point); inputs never defaulted."""
     if option_type not in ("call", "put"):

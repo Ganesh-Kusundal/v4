@@ -1,5 +1,8 @@
 """Options maths parity with the TypeScript source (optionsMath.ts) and property tests.
 
+Regenerate ``data/options_ts_parity.json`` with ``data/capture_options_ts_parity.mjs`` (node, runs
+the original TypeScript; command in its header). Expected values never come from the Python port.
+
 ``options.json`` (end-of-wave-1 golden) covers only ``bsmPriceAndGreeks``; payoff, compare,
 surface and diagnostics are checked against ``data/options_ts_parity.json``, captured by
 running the pure functions of optionsMath.ts under node over fixed inputs.
@@ -13,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from tradex_analytics.options import (
+    _jsnum,
     analyze_options_payoff,
     bsm_price_and_greeks,
     compare_options_strategies,
@@ -39,6 +43,7 @@ BASE = dict(
     volatility=0.25,
     multiplier=50,
     commission_rate=0.001,
+    dividend_yield=0.0,
 )
 OBS = [
     {"strike": 90, "time_to_expiry": 0.1, "implied_volatility": 0.3},
@@ -107,9 +112,9 @@ def test_delta_bounds(K, q):
 
 def test_invalid_inputs_rejected_not_defaulted():
     with pytest.raises(ValueError):
-        bsm_price_and_greeks("call", float("nan"), 100, 0.5, 0.06, 0.2)
+        bsm_price_and_greeks("call", float("nan"), 100, 0.5, 0.06, 0.2, 0.0)
     with pytest.raises(ValueError):
-        bsm_price_and_greeks("straddle", 100, 100, 0.5, 0.06, 0.2)  # type: ignore[arg-type]
+        bsm_price_and_greeks("straddle", 100, 100, 0.5, 0.06, 0.2, 0.0)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         analyze_options_payoff(legs=LEGS_A, **{**BASE, "volatility": 0})
 
@@ -155,3 +160,53 @@ def test_diagnostics_match_ts():
     )
     _same(bad, TS["diag_bad"])
     assert bad["total_findings"] == 2
+
+
+# --- cases captured from the TypeScript for edge behaviour (T/sigma floors, q, ties, caps) ---
+
+
+@pytest.mark.parametrize("case", TS["bsm"], ids=lambda c: "-".join(map(str, c["args"])))
+def test_bsm_edge_cases_match_ts(case):
+    _same(bsm_price_and_greeks(*case["args"]), case["out"])
+
+
+@pytest.mark.parametrize("name", TS["payoff_cases"])
+def test_payoff_cases_match_ts(name):
+    c = TS["payoff_cases"][name]
+    _same(analyze_options_payoff(**c["input"], dividend_yield=0.0), c["output"])
+
+
+@pytest.mark.parametrize("name", TS["surface_cases"])
+def test_surface_cases_match_ts(name):
+    c = TS["surface_cases"][name]
+    _same(compute_volatility_surface(**c["input"]), c["output"])
+
+
+@pytest.mark.parametrize("name", TS["diag_cases"])
+def test_diag_cases_match_ts(name):
+    c = TS["diag_cases"][name]
+    got = diagnose_volatility_surface(**c["input"])
+    _same(got, c["output"])
+    if name == "cap_over_50":
+        assert got["total_findings"] > 50 and len(got["findings"]) == 50
+
+
+def test_empty_legs_is_underlying_only_analysis():
+    got = analyze_options_payoff(legs=[], **BASE, underlying_qty=-5)
+    assert got["summary"]["loss_unbounded"] is True
+
+
+def test_rounding_helpers_match_js():
+    for x, n, expected in TS["rounding"]["toFixed"]:
+        assert _jsnum.to_fixed_str(x, n) == expected
+        assert _jsnum.r(x, n) == float(expected)
+    for x, expected in TS["rounding"]["round"]:
+        assert _jsnum.js_round(x) == expected
+
+
+def test_dividend_yield_is_not_defaulted():
+    with pytest.raises(TypeError):
+        bsm_price_and_greeks("call", 100, 100, 0.5, 0.06, 0.2)  # type: ignore[call-arg]
+    base = {k: v for k, v in BASE.items() if k != "dividend_yield"}
+    with pytest.raises(TypeError):
+        analyze_options_payoff(legs=LEGS_A, **base)  # type: ignore[call-arg]

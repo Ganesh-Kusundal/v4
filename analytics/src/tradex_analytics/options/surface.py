@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from tradex_analytics.options._jsnum import r as _r
+from tradex_analytics.options._jsnum import to_fixed_str
 from tradex_analytics.options.bsm import _finite, bsm_price_and_greeks
 
 
@@ -37,7 +39,9 @@ def compute_volatility_surface(
     strikes = sorted(strikes) if strikes else sorted({o["strike"] for o in observations})
     expiries = sorted(expiries) if expiries else sorted({o["time_to_expiry"] for o in observations})
     obs_map = {
-        f"{o['strike']:.4f}_{o['time_to_expiry']:.6f}": o["implied_volatility"]
+        f"{to_fixed_str(o['strike'], 4)}_{to_fixed_str(o['time_to_expiry'], 6)}": o[
+            "implied_volatility"
+        ]
         for o in observations
     }
     avail = sorted(by_expiry)
@@ -58,7 +62,7 @@ def compute_volatility_surface(
     points = []
     for t in expiries:
         for k in strikes:
-            exact = obs_map.get(f"{k:.4f}_{t:.6f}")
+            exact = obs_map.get(f"{to_fixed_str(k, 4)}_{to_fixed_str(t, 6)}")
             source = "interpolated"
             if exact is not None:
                 iv, source = exact, "observed"
@@ -80,8 +84,8 @@ def compute_volatility_surface(
                 {
                     "strike": k,
                     "time_to_expiry": t,
-                    "implied_volatility": round(iv, 6),
-                    "total_variance": round(iv * iv * t, 6),
+                    "implied_volatility": _r(iv, 6),
+                    "total_variance": _r(iv * iv * t, 6),
                     "source": source,
                 }
             )
@@ -141,9 +145,9 @@ def diagnose_volatility_surface(
                         "kind": "vertical_spread_bounds",
                         "time_to_expiry": t,
                         "strikes": [k0, k1],
-                        "value": round(spread, 6),
+                        "value": _r(spread, 6),
                         "lower_bound": 0,
-                        "upper_bound": round(upper, 6),
+                        "upper_bound": _r(upper, 6),
                         "tolerance": tol,
                     }
                 )
@@ -156,7 +160,7 @@ def diagnose_volatility_surface(
                         "kind": "butterfly_convexity",
                         "time_to_expiry": t,
                         "strikes": [k1, k2, k3],
-                        "value": round(val, 6),
+                        "value": _r(val, 6),
                         "lower_bound": 0,
                         "upper_bound": None,
                         "tolerance": tol,

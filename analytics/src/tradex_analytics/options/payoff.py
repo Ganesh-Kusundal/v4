@@ -8,11 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from tradex_analytics.options._jsnum import js_round
+from tradex_analytics.options._jsnum import r as _r
 from tradex_analytics.options.bsm import _finite, bsm_price_and_greeks
-
-
-def _r(x: float, n: int) -> float:
-    return round(x, n)
 
 
 def analyze_options_payoff(
@@ -24,6 +22,7 @@ def analyze_options_payoff(
     volatility: float,
     multiplier: float,
     commission_rate: float,
+    dividend_yield: float,
     underlying_qty: float = 0.0,
     spot_min: float | None = None,
     spot_max: float | None = None,
@@ -39,6 +38,7 @@ def analyze_options_payoff(
         volatility=volatility,
         multiplier=multiplier,
         commission_rate=commission_rate,
+        dividend_yield=dividend_yield,
         underlying_qty=underlying_qty,
     )
     if entry_spot <= 0 or expiry_days <= 0 or volatility <= 0 or multiplier <= 0:
@@ -63,16 +63,18 @@ def analyze_options_payoff(
 
     priced = []
     for leg in legs:
-        bsm = bsm_price_and_greeks(leg["option_type"], s0, leg["strike"], big_t, r, vol)
+        bsm = bsm_price_and_greeks(
+            leg["option_type"], s0, leg["strike"], big_t, r, vol, dividend_yield
+        )
         prem = leg["premium"] if leg.get("premium") is not None else bsm["price"]
         priced.append({**leg, "premium": prem, "bsm": bsm})
 
     strikes = [leg["strike"] for leg in priced]
-    min_k = min(s0, *strikes)
-    max_k = max(s0, *strikes)
+    min_k = min([s0, *strikes])
+    max_k = max([s0, *strikes])
     lo = max(0.01, spot_min) if spot_min is not None else max(0.01, min_k * 0.65)
     hi = max(lo + 1, spot_max) if spot_max is not None else max_k * 1.35
-    n_pts = max(21, min(501, round(spot_points)))
+    n_pts = max(21, min(501, js_round(spot_points)))
 
     net_premium = 0.0
     gross = abs(uq) * s0 * mult
@@ -141,9 +143,9 @@ def analyze_options_payoff(
                 uq * (s - s0) * mult
                 + sum(
                     leg["qty"]
-                    * bsm_price_and_greeks(leg["option_type"], s, leg["strike"], mid_t, r, iv)[
-                        "price"
-                    ]
+                    * bsm_price_and_greeks(
+                        leg["option_type"], s, leg["strike"], mid_t, r, iv, dividend_yield
+                    )["price"]
                     * mult
                     for leg in priced
                 )
@@ -182,6 +184,7 @@ def analyze_options_payoff(
         volatility=volatility,
         multiplier=multiplier,
         commission_rate=commission_rate,
+        dividend_yield=dividend_yield,
         underlying_qty=underlying_qty,
         spot_min=spot_min,
         spot_max=spot_max,
