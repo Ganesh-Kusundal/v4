@@ -655,7 +655,9 @@ def _engine_with_costs(initial_capital: int):
     from tradex_execution.slippage import PercentageSlippageModel
     from tradex_replay.backtest import BacktestEngine
 
-    risk = RiskManager()
+    # Shorts on, as the research surface (agent.tools.build_backtest_engine) sets
+    # explicitly: the RiskManager default is allow_short=False since W2D.
+    risk = RiskManager(allow_short=True)
     risk.fail_closed_cash = True
     return BacktestEngine(
         initial_capital=initial_capital,
