@@ -63,13 +63,16 @@ def _quote(symbol: str = "RELIANCE", ltp: str = "1234.5") -> Quote:
     )
 
 
-def _position(symbol: str = "RELIANCE", qty: str = "10") -> Position:
+def _position(
+    symbol: str = "RELIANCE", qty: str = "10", strategy_id: str | None = None
+) -> Position:
     return Position(
         instrument=Equity.of("NSE", symbol),
         quantity=Quantity(value=Decimal(qty)),
         avg_price=Price(value=Decimal("100")),
         realized_pnl=_money("0"),
         unrealized_pnl=_money("0"),
+        strategy_id=strategy_id,
     )
 
 
@@ -218,7 +221,7 @@ def test_market_view_reads_engine_store_read_only() -> None:
 def test_strategy_reads_views_off_context() -> None:
     """A strategy on the bus sees position/portfolio/market via the context."""
     engine = _engine(
-        positions_provider=lambda: [_position()],
+        positions_provider=lambda: [_position(strategy_id="recording")],
         balance_provider=lambda: _money("50000"),
     )
     strategy = _RecordingStrategy()
@@ -234,3 +237,17 @@ def test_strategy_reads_views_off_context() -> None:
     assert bar_ctx.portfolio.balance == _money("50000")
     assert bar_ctx.market is not None
     assert bar_ctx.market.ltp(Equity.of("NSE", "RELIANCE")) == Price(value=Decimal("1234.5"))
+
+
+def test_two_strategies_one_symbol_see_own_position() -> None:
+    """A strategy sees the position it owns; an unowned or foreign one is invisible."""
+    owned = _position(strategy_id="a")
+    engine = _engine(positions_provider=lambda: [owned])
+    rel = Equity.of("NSE", "RELIANCE")
+
+    assert engine._make_context(instrument=rel, strategy_id="a").position is owned
+    assert engine._make_context(instrument=rel, strategy_id="b").position is None
+
+    unowned = _position()  # manual/legacy fill: strategy_id None -> belongs to none
+    engine = _engine(positions_provider=lambda: [unowned])
+    assert engine._make_context(instrument=rel, strategy_id="a").position is None

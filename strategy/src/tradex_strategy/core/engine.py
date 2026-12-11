@@ -236,9 +236,10 @@ class ReactiveStrategyEngine:
         ``portfolio``/``market`` overrides win over the computed views.
         """
         instrument = overrides.pop("instrument", None)
+        strategy_id = overrides.pop("strategy_id", None)
         views: dict[str, Any] = {"market": MarketView(self._latest_quotes)}
         if instrument is not None:
-            views["position"] = self._position_for(instrument)
+            views["position"] = self._position_for(instrument, strategy_id)
             views["portfolio"] = self._portfolio_view()
         # Merge rather than ``StrategyContext(**views, **overrides)``: an
         # override naming a computed key (market, or position/portfolio when
@@ -253,8 +254,8 @@ class ReactiveStrategyEngine:
             return self._sizer
 
         def held(instrument: Any) -> Decimal:
-            pos = self._position_for(instrument)
-            if pos is None or pos.strategy_id != strategy_id:
+            pos = self._position_for(instrument, strategy_id)
+            if pos is None:
                 return Decimal(0)
             return pos.quantity.value
 
@@ -263,13 +264,20 @@ class ReactiveStrategyEngine:
     def _pipeline_for(self, strategy_id: str) -> DecisionPipeline:
         return DecisionPipeline(self._sizer_for(strategy_id))
 
-    def _position_for(self, instrument: Any) -> Position | None:
-        """Open position for *instrument* from the wired provider, or None."""
+    def _position_for(self, instrument: Any, strategy_id: str | None = None) -> Position | None:
+        """Open position for *instrument* from the wired provider, or None.
+
+        With *strategy_id*, only a position that strategy owns: a strategy sees
+        its own position, never another's, and an unowned one (``strategy_id``
+        None: manual/legacy) belongs to none.
+        """
         if self._positions_provider is None:
             return None
         inst_id = getattr(instrument, "instrument_id", instrument)
         for position in self._positions_provider():
-            if position.instrument.instrument_id == inst_id:
+            if position.instrument.instrument_id == inst_id and (
+                strategy_id is None or position.strategy_id == strategy_id
+            ):
                 return position
         return None
 
@@ -381,6 +389,7 @@ class ReactiveStrategyEngine:
                 timestamp=getattr(candle, "timestamp", None),
                 analytics=view,
                 instrument=getattr(candle, "instrument", None),
+                strategy_id=strategy.strategy_id,
             )
             result = strategy.on_bar(ctx, candle)
             self._maybe_publish_order(result, strategy, candle)
@@ -611,6 +620,7 @@ class ReactiveStrategyEngine:
             ctx = self._make_context(
                 timestamp=getattr(quote, "timestamp", None),
                 instrument=getattr(quote, "instrument", None),
+                strategy_id=strategy.strategy_id,
             )
             result = strategy.on_quote(ctx, quote)
             self._maybe_publish_order(result, strategy, quote)
@@ -632,6 +642,7 @@ class ReactiveStrategyEngine:
             ctx = self._make_context(
                 timestamp=getattr(depth, "timestamp", None),
                 instrument=getattr(depth, "instrument", None),
+                strategy_id=strategy.strategy_id,
             )
             if hasattr(strategy, "on_depth"):
                 result = strategy.on_depth(ctx, depth)
@@ -649,7 +660,10 @@ class ReactiveStrategyEngine:
             # no strategy_id (manual/legacy) goes to all strategies.
             if fill.strategy_id is not None and fill.strategy_id != strategy.strategy_id:
                 return None
-            ctx = self._make_context(instrument=getattr(fill, "instrument", None))
+            ctx = self._make_context(
+                instrument=getattr(fill, "instrument", None),
+                strategy_id=strategy.strategy_id,
+            )
             return strategy.on_fill(ctx, fill)
         return handler
 
