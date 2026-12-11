@@ -57,12 +57,11 @@ def test_runtime_reports_its_registered_limiter_budget():
 
 
 def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
-    """The gateway boots via the light data-only entry (T19b severance).
+    """W3B T4: market_data must not import runtime.data_only.
 
-    ``boot_data_only`` has no tape-continuity gate, no strategy wiring and
-    no trading spine by construction, so there are no kwargs to pin: the
-    pin is that _boot_session goes through data_only.boot_data_only with
-    the serve config, never the full startup.boot.
+    The boot half is injected by the composition root (runtime owns it);
+    ``_boot_session`` only supplies the data-only serve config to the
+    injected callable, never the full ``startup.boot``.
     """
     from types import SimpleNamespace
 
@@ -77,12 +76,11 @@ def test_gateway_session_boot_skips_the_tape_continuity_gate(monkeypatch):
         seen["config"] = config
         return _Session()
 
-    monkeypatch.setattr("tradex_runtime.data_only.boot_data_only", fake_boot_data_only)
     monkeypatch.setattr(
         gateway_brokers,
         "_session_config",
         lambda name: SimpleNamespace(feed_instruments=None),
     )
 
-    assert gateway_brokers._boot_session("dhan") is not None
+    assert gateway_brokers._boot_session("dhan", boot=fake_boot_data_only) is not None
     assert seen["config"] is not None
