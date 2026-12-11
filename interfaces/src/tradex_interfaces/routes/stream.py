@@ -76,6 +76,7 @@ from tradex_interfaces.routes.stream_indicators import (
     IndicatorStream,
     IndicatorStreamRegistry,
 )
+from tradex_interfaces.routes.stream_registry import resolve_bar_aggregator_registry
 from tradex_interfaces.routes.stream_serializer import classify_drop
 
 log = logging.getLogger(__name__)
@@ -837,14 +838,16 @@ async def ws_stream(
 
         # --- Bar streaming (chart forming bars + replay) ----------------
         #
-        # One BarAggregator per (instrument, interval) per connection.
-        # Quotes reach the aggregator through a bus subscription filtered
-        # by the bar wanted-set; frames ride the ticks queue so a slow
-        # chart client drops old forming bars rather than stalling. The
-        # same aggregation path serves live quotes and (Task: replay)
-        # synthetic ones — the source only changes what gets published.
+        # W3D T7: aggregators are FeedService-owned — one shared instance
+        # per (instrument, timeframe) live, per (instrument, timeframe,
+        # run_id) for replay — instead of one per connection. This stream
+        # holds handles; disposing a handle releases only this stream's
+        # subscription. Quotes reach the aggregator through a bus
+        # subscription filtered by the bar wanted-set; frames ride the
+        # ticks queue so a slow chart client drops old forming bars.
         bar_aggregators = stream.bar_aggregators
         bar_disposables = stream.bar_disposables
+        bar_agg_registry = resolve_bar_aggregator_registry(app, session)
 
         def _normalize_ws_interval(interval: str) -> str:
             """REST daily is ``D``; domain Timeframe / WS is ``1d``.
@@ -943,12 +946,9 @@ async def ws_stream(
             run_id: str | None = None,
             provisional: bool = False,
         ) -> Any:
-            from tradex_domain.enums import Timeframe
-            from tradex_runtime.bar_aggregator import BarAggregator
-
-            return BarAggregator(
-                inst_id,
-                Timeframe(_normalize_ws_interval(interval)),
+            return bar_agg_registry.get_or_create(
+                instrument_id=inst_id,
+                timeframe_value=_normalize_ws_interval(interval),
                 on_frame=_send_bar_frame,
                 run_id=run_id,
                 provisional=provisional,
@@ -1064,7 +1064,12 @@ async def ws_stream(
                 else:
                     iid, _, interval = str(item).partition("|")
                     key = (iid, _normalize_ws_interval(interval))
-                bar_aggregators.pop(key, None)
+                _handle = bar_aggregators.pop(key, None)
+                if _handle is not None:
+                    try:
+                        _handle.dispose(flush=False)
+                    except Exception:  # noqa: BLE001 — release is best-effort
+                        pass
                 stream.bar_keys.discard(key)
             stream.note_selection_change()
 
@@ -1142,16 +1147,13 @@ async def ws_stream(
         ) -> Any:
             """Replay bars are SIM-sourced, so they get their own aggregator.
 
-            Deliberately not the live ``_make_aggregator``: that one stamps
-            ``source="live"``, and the live missing-bar integrity tracker would
-            treat a synthetic tick path as real market data.
+            Deliberately not the live key: the registry keys replay entries
+            by ``run_id``, so a synthetic tick path can never touch the
+            live aggregator the missing-bar integrity tracker watches.
             """
-            from tradex_domain.enums import Timeframe
-            from tradex_runtime.bar_aggregator import BarAggregator
-
-            return BarAggregator(
-                instrument,
-                Timeframe(_normalize_ws_interval(interval)),
+            return bar_agg_registry.get_or_create(
+                instrument_id=instrument,
+                timeframe_value=_normalize_ws_interval(interval),
                 on_frame=on_frame,
                 run_id=run_id,
             )
@@ -1349,6 +1351,11 @@ async def ws_stream(
                     try:
                         _handle.cancel()
                     except Exception:  # noqa: BLE001 — best-effort teardown
+                        pass
+                for _agg_handle in list(bar_aggregators.values()):
+                    try:
+                        _agg_handle.dispose(flush=False)
+                    except Exception:  # noqa: BLE001 — defensive teardown
                         pass
                 bar_aggregators.clear()
                 for _d in list(bar_disposables):

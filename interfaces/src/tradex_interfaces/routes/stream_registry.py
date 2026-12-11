@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -24,6 +26,8 @@ from tradex_interfaces.routes.stream_serializer import (
     DEFAULT_BUFFER_FRAMES,
     StreamSerializer,
 )
+
+log = logging.getLogger(__name__)
 
 #: Detach grace before a retained stream's producers are torn down (design §7
 #: suggested 120 s; INT fixes the final number). Overridable per app via
@@ -220,9 +224,177 @@ class StreamRegistry:
         return len(self._streams)
 
 
+# -- FeedService-owned shared bar aggregators (W3D T7) -----------------------
+#
+# One BarAggregator per (instrument, timeframe) for the live path and per
+# (instrument, timeframe, run_id) for replay runs, instead of one per socket.
+# The registry instance is stored on the session's FeedService
+# (``market_feed._stream_bar_aggregators``) when a feed exists, else app-scoped.
+# Each subscriber registers an ``on_frame`` callback; the shared aggregator's
+# frames fan out to every registered callback. Handles delegate the
+# aggregator API (on_quote/seed_*/flush) but ``dispose`` releases only that
+# subscriber — the shared aggregator is disposed when its last holder leaves.
+# Trade-off vs per-socket aggregators: seeding (subscribe_bars seeds) applies
+# to the shared bar state, so a second socket's seed affects the first.
+
+
+class _SharedAggregatorEntry:
+    def __init__(self, aggregator: Any) -> None:
+        self.aggregator = aggregator
+        self.callbacks: dict[int, Callable[[Any], None]] = {}
+
+
+class SharedBarAggregatorHandle:
+    """One subscriber's view of a shared aggregator."""
+
+    def __init__(
+        self,
+        registry: SharedBarAggregatorRegistry,
+        key: tuple[str, str, str | None],
+        callback: Callable[[Any], None],
+        aggregator: Any,
+    ) -> None:
+        object.__setattr__(self, "_registry", registry)
+        object.__setattr__(self, "_key", key)
+        object.__setattr__(self, "_callback", callback)
+        object.__setattr__(self, "_aggregator", aggregator)
+
+    @property
+    def shared_aggregator(self) -> Any:
+        return object.__getattribute__(self, "_aggregator")
+
+    def dispose(self, *, flush: bool = True) -> None:
+        """Release this subscriber; dispose the shared aggregator if last."""
+        object.__getattribute__(self, "_registry").release(
+            object.__getattribute__(self, "_key"),
+            object.__getattribute__(self, "_callback"),
+            flush=flush,
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(object.__getattribute__(self, "_aggregator"), name)
+
+
+class SharedBarAggregatorRegistry:
+    """Feed-owned ``(instrument, timeframe[, run_id]) -> BarAggregator`` map."""
+
+    def __init__(self) -> None:
+        self._entries: dict[tuple[str, str, str | None], _SharedAggregatorEntry] = {}
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    def aggregator_for(
+        self,
+        instrument_id: str,
+        timeframe_value: str,
+        *,
+        run_id: str | None = None,
+    ) -> Any | None:
+        with self._lock:
+            entry = self._entries.get((str(instrument_id), str(timeframe_value), run_id))
+        return entry.aggregator if entry is not None else None
+
+    def get_or_create(
+        self,
+        *,
+        instrument_id: str,
+        timeframe_value: str,
+        on_frame: Callable[[Any], None],
+        run_id: str | None = None,
+        provisional: bool = False,
+    ) -> SharedBarAggregatorHandle:
+        from tradex_domain.enums import Timeframe
+        from tradex_market_data.aggregator import BarAggregator
+
+        key = (str(instrument_id), str(timeframe_value), run_id)
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                entry = _SharedAggregatorEntry(None)
+
+                # Fan out through the entry so late subscribers join delivery
+                # without recreating the aggregator.
+                def _dispatch(frame: Any, _entry: _SharedAggregatorEntry = entry) -> None:
+                    for cb in list(_entry.callbacks.values()):
+                        try:
+                            cb(frame)
+                        except Exception:  # noqa: BLE001 — one bad subscriber
+                            log.exception("shared bar frame subscriber failed")
+
+                entry.aggregator = BarAggregator(
+                    str(instrument_id),
+                    Timeframe(str(timeframe_value)),
+                    on_frame=_dispatch,
+                    run_id=run_id,
+                    provisional=provisional,
+                )
+                self._entries[key] = entry
+            entry.callbacks[id(on_frame)] = on_frame
+        return SharedBarAggregatorHandle(self, key, on_frame, entry.aggregator)
+
+    def release(
+        self,
+        key: tuple[str, str, str | None],
+        callback: Callable[[Any], None],
+        *,
+        flush: bool = True,
+    ) -> None:
+        aggregator: Any | None = None
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return
+            entry.callbacks.pop(id(callback), None)
+            if not entry.callbacks:
+                del self._entries[key]
+                aggregator = entry.aggregator
+        if aggregator is not None:
+            aggregator.dispose(flush=flush)
+
+
+def resolve_bar_aggregator_registry(app: Any, session: Any) -> SharedBarAggregatorRegistry:
+    """The feed-owned shared aggregator registry for this session/app.
+
+    Stored on the ``FeedService`` instance (``session.market_feed``) when one
+    exists — the feed owns the one-per-(instrument, timeframe) aggregators —
+    else app-scoped (paper/no-feed test sessions).
+    """
+    feed = getattr(session, "market_feed", None)
+    if feed is not None:
+        # isinstance, not None-check: duck-typed fake sessions (MagicMock)
+        # auto-create this attribute as a mock, which must not be mistaken
+        # for a registry.
+        registry = getattr(feed, "_stream_bar_aggregators", None)
+        if isinstance(registry, SharedBarAggregatorRegistry):
+            return registry
+        registry = SharedBarAggregatorRegistry()
+        try:
+            feed._stream_bar_aggregators = registry  # noqa: SLF001
+            return registry
+        except Exception:  # noqa: BLE001 — frozen/fake feed: app scope
+            pass
+    state = getattr(app, "state", None)
+    if state is None:
+        return SharedBarAggregatorRegistry()
+    registry = getattr(state, "stream_bar_aggregators", None)
+    if not isinstance(registry, SharedBarAggregatorRegistry):
+        registry = SharedBarAggregatorRegistry()
+        try:
+            state.stream_bar_aggregators = registry
+        except Exception:  # noqa: BLE001 — proxy state may refuse
+            pass
+    return registry
+
+
 __all__ = [
     "DEFAULT_DETACH_GRACE_SECONDS",
     "STREAM_ID_RE",
     "LogicalStream",
+    "SharedBarAggregatorHandle",
+    "SharedBarAggregatorRegistry",
     "StreamRegistry",
+    "resolve_bar_aggregator_registry",
 ]

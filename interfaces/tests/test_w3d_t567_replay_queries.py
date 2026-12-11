@@ -301,3 +301,86 @@ def test_replay_stop_releases_run_and_live_orders_unaffected(monkeypatch) -> Non
         assert post.status_code == 200, post.text
 
     assert session.engine.calls == ["submit"]
+
+
+# --- T7: FeedService-owned shared bar aggregators ---------------------------
+
+
+def test_shared_bar_aggregator_one_instance_per_instrument_timeframe() -> None:
+    """One underlying BarAggregator per (instrument, timeframe) on the feed."""
+    from datetime import timedelta
+    from types import SimpleNamespace as NS
+
+    from tradex_interfaces.routes.stream_registry import (
+        resolve_bar_aggregator_registry,
+    )
+
+    feed = NS()
+    session = NS(market_feed=feed)
+    app = NS(state=NS())
+    registry = resolve_bar_aggregator_registry(app, session)
+    # Registry lives on the feed object (FeedService-owned storage).
+    assert resolve_bar_aggregator_registry(app, session) is registry
+    assert feed._stream_bar_aggregators is registry  # noqa: SLF001
+
+    frames_a: list = []
+    frames_b: list = []
+    h1 = registry.get_or_create(
+        instrument_id="NSE:TEST", timeframe_value="1m", on_frame=frames_a.append
+    )
+    h2 = registry.get_or_create(
+        instrument_id="NSE:TEST", timeframe_value="1m", on_frame=frames_b.append
+    )
+    assert h1.shared_aggregator is h2.shared_aggregator
+    assert len(registry) == 1
+
+    h1.on_quote(datetime(2026, 1, 5, 9, 15), 100.0, 10.0)
+    assert frames_a and frames_b, (frames_a, frames_b)
+    assert frames_a[0].instrument == frames_b[0].instrument == "NSE:TEST"
+
+    # A different timeframe is a different shared instance.
+    h3 = registry.get_or_create(
+        instrument_id="NSE:TEST", timeframe_value="5m", on_frame=frames_a.append
+    )
+    assert h3.shared_aggregator is not h1.shared_aggregator
+
+    # Releasing one subscriber keeps the shared aggregator for the other.
+    h1.dispose(flush=False)
+    count_b = len(frames_b)
+    h2.on_quote(datetime(2026, 1, 5, 9, 16) + timedelta(seconds=5), 101.0, 5.0)
+    assert len(frames_b) > count_b
+
+    h2.dispose(flush=False)
+    h3.dispose(flush=False)
+    assert len(registry) == 0
+
+
+def test_shared_bar_aggregator_replay_run_is_separate_from_live() -> None:
+    """Replay (run-scoped, SIM) aggregators never share the live instance."""
+    from tradex_interfaces.routes.stream_registry import (
+        SharedBarAggregatorRegistry,
+    )
+
+    registry = SharedBarAggregatorRegistry()
+    live = registry.get_or_create(
+        instrument_id="NSE:TEST", timeframe_value="1m", on_frame=lambda f: None
+    )
+    replay = registry.get_or_create(
+        instrument_id="NSE:TEST",
+        timeframe_value="1m",
+        on_frame=lambda f: None,
+        run_id="run-1",
+    )
+    assert replay.shared_aggregator is not live.shared_aggregator
+    live.dispose(flush=False)
+    replay.dispose(flush=False)
+
+
+def test_stream_module_has_no_direct_baraggregator_construction() -> None:
+    """Source gate: stream.py constructs no BarAggregator (T7)."""
+    import pathlib
+
+    from tradex_interfaces.routes import stream as stream_module
+
+    text = pathlib.Path(stream_module.__file__).read_text(encoding="utf-8")
+    assert "BarAggregator(" not in text
