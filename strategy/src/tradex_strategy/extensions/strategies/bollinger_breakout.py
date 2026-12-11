@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from tradex_analytics.indicators import bollinger
 from tradex_domain import OrderSide, Timeframe
 from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
@@ -39,6 +38,7 @@ class BollingerBreakoutStrategy(StudyStrategyBase):
         if std_dev <= 0:
             raise ValueError("std_dev must be positive")
         super().__init__(strategy_id, instrument, warmup=length)
+        self._track("b", "bollinger", period=length, num_std=std_dev)
         self._length = length
         self._std_dev = std_dev
 
@@ -50,7 +50,7 @@ class BollingerBreakoutStrategy(StudyStrategyBase):
                 "bollinger", period=self._length, num_std=self._std_dev
             )
         else:
-            result = bollinger(closes, self._length, self._std_dev)
+            result = self._tail("b")
         close = closes[-1]
         upper = result["upper"][-1]
         lower = result["lower"][-1]

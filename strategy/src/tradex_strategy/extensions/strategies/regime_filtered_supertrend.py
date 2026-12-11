@@ -23,7 +23,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from tradex_analytics.indicators import supertrend
 from tradex_domain import OrderSide, Timeframe
 from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
@@ -86,6 +85,7 @@ class RegimeFilteredSupertrendStrategy(StudyStrategyBase):
         if exit_bars <= 0:
             raise ValueError("exit_bars must be positive")
         super().__init__(strategy_id, instrument, warmup=period)
+        self._track("s", "supertrend", period=period, multiplier=multiplier)
         self._period = period
         self._multiplier = multiplier
         self._cooldown = LossCooldown(cooldown_bars)
@@ -151,7 +151,7 @@ class RegimeFilteredSupertrendStrategy(StudyStrategyBase):
             result = view.indicator("supertrend", period=self._period, multiplier=self._multiplier)
             self._view_adapter.view = view
         else:
-            result = supertrend(candles, self._period, self._multiplier)
+            result = self._tail("s")
             self._view_adapter.view = _LocalRegimeView(result)
         cur_dir = result["direction"][-1]
         ts = getattr(context, "timestamp", None)

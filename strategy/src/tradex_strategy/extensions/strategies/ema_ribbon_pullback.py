@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from tradex_analytics.indicators import sma_seeded_ema
 from tradex_domain import OrderSide, Timeframe
 from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
@@ -40,6 +39,8 @@ class EmaRibbonPullbackStrategy(StudyStrategyBase):
         if not all(lengths[i] < lengths[i + 1] for i in range(3)):
             raise ValueError("lengths must be strictly increasing")
         super().__init__(strategy_id, instrument, warmup=max(lengths) + 1)
+        for i, length in enumerate(lengths):
+            self._track(f"e{i}", "ema", period=length)
         self._lengths = tuple(int(length) for length in lengths)
 
     def _on_bar_ready(self, context, candles: list[Any]):
@@ -51,7 +52,7 @@ class EmaRibbonPullbackStrategy(StudyStrategyBase):
                 for length in self._lengths
             ]
         else:
-            emas = [sma_seeded_ema(closes, length) for length in self._lengths]
+            emas = [self._tail(f"e{i}")["value"] for i in range(len(self._lengths))]
         fast = emas[0]
         if any(e[-1] is None for e in emas):
             return None

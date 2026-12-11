@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from tradex_analytics.indicators import macd
 from tradex_domain import OrderSide, Timeframe
 from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
@@ -38,6 +37,7 @@ class MacdCrossStrategy(StudyStrategyBase):
         if min(fast, slow, signal) < 1 or fast >= slow:
             raise ValueError("need 1 <= fast < slow and signal >= 1")
         super().__init__(strategy_id, instrument, warmup=slow + signal)
+        self._track("m", "macd", fast=fast, slow=slow, signal=signal)
         self._fast = fast
         self._slow = slow
         self._signal = signal
@@ -50,8 +50,7 @@ class MacdCrossStrategy(StudyStrategyBase):
                 "macd", fast=self._fast, slow=self._slow, signal=self._signal
             )
         else:
-            closes = [float(c.ohlc.close.value) for c in candles]
-            result = macd(closes, self._fast, self._slow, self._signal)
+            result = self._tail("m")
         cur = (float(result["macd"][-1]), float(result["signal"][-1]))
         prev = (float(result["macd"][-2]), float(result["signal"][-2]))
         ts = getattr(context, "timestamp", None)
