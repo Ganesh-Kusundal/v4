@@ -1607,6 +1607,8 @@ def _boot_tail(
                     else None
                 ),
             )
+            if market_feed is not None:
+                market_feed.bind_bar_aggregator(bar_aggregator)
             if feed_recovery is not None:
                 # Task 10 (11): bind recovered-bar delivery now that the
                 # aggregator exists. The coordinator was composed earlier

@@ -636,6 +636,18 @@ class BarAggregator:
             raise ValueError("cannot mark a bar from another aggregator as filled")
         self._ledger.mark_filled((self._instrument_id, self._timeframe.value, int(frame.time)))
 
+    def freeze_last_closed(self) -> bool:
+        """Freeze the most recent closed bar (the one a fill acted on).
+
+        Returns False when no bar has closed yet (nothing to freeze).
+        """
+        if self._last_closed is None:
+            return False
+        self._ledger.mark_filled(
+            (self._instrument_id, self._timeframe.value, int(self._last_closed))
+        )
+        return True
+
     @property
     def booked_fill_ledger(self) -> BookedFillLedger:
         """The published/frozen record, for a caller wiring several aggregators."""
@@ -1283,6 +1295,11 @@ class SessionBarAggregator:
         if aggregator is None:
             raise KeyError(f"no aggregator for {frame.instrument!r}")
         aggregator.mark_filled(frame)
+
+    def freeze_last_closed(self, instrument_id: Any) -> bool:
+        """Freeze the last closed bar of *instrument_id* (a fill booked on it)."""
+        aggregator = self.aggregator_for(instrument_id)
+        return aggregator is not None and aggregator.freeze_last_closed()
 
     def flush(self) -> None:
         """Close every open bar. The caller does this at 15:30 or on teardown."""

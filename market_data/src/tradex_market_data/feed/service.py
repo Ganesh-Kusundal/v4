@@ -348,6 +348,23 @@ class FeedService:
         self.subscribe(instruments, depth=depth)
         return self._prove_cold_start()
 
+    def bind_bar_aggregator(self, aggregator: Any) -> None:
+        """Freeze bars on real fills: OrderFilled -> aggregator.freeze_last_closed.
+
+        Closes the gap where ``mark_filled`` had no production caller (W3B T5).
+        Rebinding replaces the previous subscription.
+        """
+        from tradex_domain.events import OrderFilled
+
+        previous, self._fill_sub = getattr(self, "_fill_sub", None), None
+        if previous is not None:
+            previous.dispose()
+
+        def _on_fill(event: Any) -> None:
+            aggregator.freeze_last_closed(event.fill.instrument.instrument_id)
+
+        self._fill_sub = self._bus.of_type(OrderFilled).subscribe(_on_fill)
+
     def subscribe(
         self,
         instruments: Sequence[Instrument],
