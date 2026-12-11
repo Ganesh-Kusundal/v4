@@ -13,7 +13,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
 
+from tradex_domain.constants import RECOVERY_TRIGGERS
 from tradex_domain.enums import Timeframe
+from tradex_domain.events import FeedGapDetected
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
 from tradex_domain.market_calendar import IST, to_ist_naive
@@ -21,8 +23,10 @@ from tradex_market_data.aggregator import BarAggregator, BarFrame, RevisedBar
 from tradex_market_data.feed.connection_manager import Connection, ConnectionManager
 from tradex_market_data.feed.connector_workers import ConnectorWorkers
 from tradex_market_data.feed.freshness import FreshnessTracker
-from tradex_market_data.feed.readiness import FeedState
+from tradex_market_data.feed.integrity import FeedIntegrityTracker
+from tradex_market_data.feed.readiness import FeedReadiness, FeedState
 from tradex_market_data.feed.rebalance_actor import RebalanceActor
+from tradex_market_data.feed.tape import TapeRecorder
 
 from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.config import GatewayConfig
@@ -344,7 +348,21 @@ class LiveHub:
         connections: ConnectionManager | None = None,
         wall_clock: Callable[[], datetime] | None = None,
         on_gauge: Callable[[str, float], None] | None = None,
+        bus: Any | None = None,
+        readiness: FeedReadiness | None = None,
+        recorder: TapeRecorder | None = None,
+        integrity: FeedIntegrityTracker | None = None,
+        recovery: Any | None = None,
     ) -> None:
+        # T2 grafts from the runtime stack (FeedService): bus publish, tape,
+        # integrity tracker, recovery with epochs, readiness flag. All
+        # optional so existing hub callers/tests are unchanged; when bound,
+        # every accepted quote/depth takes the same path as FeedService.
+        self._bus = bus
+        self._readiness = readiness
+        self._recorder = recorder
+        self._integrity = integrity
+        self._recovery = recovery
         self._config = config
         self._router = router
         self._directory = directory
@@ -517,6 +535,44 @@ class LiveHub:
             return bool(client is not None and client.close_requested)
 
     # -- fan-out ----------------------------------------------------------
+    # -- T2 grafts from the runtime feed stack -------------------------
+    def set_recovery(self, recovery: Any) -> None:
+        self._recovery = recovery
+
+    def request_recovery(self) -> bool:
+        """Trigger bound recovery (epoch-aware via the coordinator)."""
+        recovery = self._recovery
+        if recovery is None:
+            return False
+        try:
+            recovery.recover()
+        except TypeError:
+            recovery.recover()
+        return True
+
+    def _publish_violations(self, instrument: Any, violations: Any) -> None:
+        trigger = False
+        for kind in violations:
+            kind_str = str(getattr(kind, "value", kind))
+            if self._bus is not None:
+                self._bus.publish(FeedGapDetected(instrument=instrument, kind=kind_str))
+            if kind_str in RECOVERY_TRIGGERS:
+                trigger = True
+        if trigger and self._recovery is not None:
+            threading.Thread(target=self.request_recovery, daemon=True).start()
+
+    def _graft_quote(self, quote: Quote) -> None:
+        if self._bus is not None:
+            self._bus.publish(quote)
+        if self._readiness is not None and isinstance(quote.timestamp, datetime):
+            self._readiness.record_event(quote.timestamp)
+        if self._recorder is not None:
+            self._recorder.record(quote)
+        if self._integrity is not None:
+            self._publish_violations(
+                quote.instrument, self._integrity.on_quote(quote)
+            )
+
     def _publish_quote(self, quote: Quote, broker_name: str) -> None:
         instrument_id = str(quote.instrument.instrument_id)
         with self._lock:
@@ -530,6 +586,7 @@ class LiveHub:
                     received_at=datetime.now(UTC),
                 )
             clients = list(self._clients.values())
+        self._graft_quote(quote)
         payload = quote_payload(quote, broker_name)
         self._quote_sink(payload)
         bar_timeframes: set[str] = set()
@@ -562,6 +619,8 @@ class LiveHub:
         # A late tick arrives wrapped in RevisedBar (the corrected frame is
         # ``frame.frame``); unwrap so the payload reads BarFrame fields.
         frame = frame.frame if isinstance(frame, RevisedBar) else frame
+        if self._integrity is not None:
+            self._publish_violations(None, self._integrity.on_bar(frame))
         payload = _bar_payload(frame)
         with self._lock:
             clients = list(self._clients.values())
@@ -586,6 +645,10 @@ class LiveHub:
                 received_at=datetime.now(UTC),
             )
             clients = list(self._clients.values())
+        if self._bus is not None:
+            self._bus.publish(depth)
+        if self._integrity is not None:
+            self._publish_violations(depth.instrument, self._integrity.on_depth(depth))
         for client in clients:
             subscription = client.subscriptions.get(instrument_id)
             if subscription is None or subscription.mode != "depth":
