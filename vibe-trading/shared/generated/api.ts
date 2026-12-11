@@ -965,6 +965,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs_api_runs_get"];
+        put?: never;
+        /** Submit Run */
+        post: operations["submit_run_api_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_api_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Preview */
+        get: operations["get_run_preview_api_runs__run_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -3046,6 +3098,18 @@ export interface components {
             /** Trigger Price */
             trigger_price?: number | string | null;
         };
+        /**
+         * PlanStrategyBody
+         * @description The strategy leg of a research plan: a registered strategy id + params.
+         */
+        PlanStrategyBody: {
+            /** Id */
+            id: string;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+        };
         /** PositionResponse */
         PositionResponse: {
             /** Avg Price */
@@ -3163,6 +3227,170 @@ export interface components {
             session_id: string;
             /** Title */
             title: string;
+        };
+        /**
+         * ResearchPlanRequest
+         * @description POST /api/runs body — the wire shape of ``tradex_domain.PlanSpec``.
+         *
+         *     ``screen``/``scan`` are the domain objects' ``to_dict`` shapes (the route
+         *     rebuilds them with ``from_dict``); ``scan`` may instead be ``{"id": ...}``
+         *     naming a registered scanner definition. ``risk`` likewise is a
+         *     ``RiskLimits`` dict; absent means the explicit ``UNBOUNDED`` limits.
+         */
+        ResearchPlanRequest: {
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Fill Model
+             * @default simulated
+             */
+            fill_model: string;
+            /** From */
+            from?: number | null;
+            /** Initial Capital */
+            initial_capital?: number | null;
+            /**
+             * Interval
+             * @default D
+             */
+            interval: string;
+            /** Risk */
+            risk?: {
+                [key: string]: unknown;
+            } | null;
+            /** Scan */
+            scan?: {
+                [key: string]: unknown;
+            } | null;
+            /** Screen */
+            screen?: {
+                [key: string]: unknown;
+            } | null;
+            /** Sizing */
+            sizing?: {
+                [key: string]: unknown;
+            };
+            strategy: components["schemas"]["PlanStrategyBody"];
+            /** To */
+            to?: number | null;
+            /** Universe */
+            universe?: string[];
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+        };
+        /** ResearchRunListItem */
+        ResearchRunListItem: {
+            /** Created At */
+            created_at: string;
+            /** Fill Model */
+            fill_model: string;
+            /** Mode */
+            mode: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Sharpe */
+            sharpe?: number | null;
+            /** Status */
+            status: string;
+            /** Total Return */
+            total_return?: number | null;
+        };
+        /**
+         * ResearchRunPreviewResponse
+         * @description Node ``/runs/:id/preview`` equivalent: metrics + curve + honest gating.
+         */
+        ResearchRunPreviewResponse: {
+            /** Equity Curve */
+            equity_curve?: {
+                [key: string]: unknown;
+            }[];
+            /** Fill Model */
+            fill_model: string;
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mode */
+            mode: string;
+            /**
+             * Report Worthy
+             * @default false
+             */
+            report_worthy: boolean;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+        };
+        /**
+         * ResearchRunResponse
+         * @description One research run, read back by id (results-by-run).
+         */
+        ResearchRunResponse: {
+            /** Created At */
+            created_at: string;
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+            /** Fill Model */
+            fill_model: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Mode */
+            mode: string;
+            /**
+             * Report Worthy
+             * @default false
+             */
+            report_worthy: boolean;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * ResearchRunSubmitResponse
+         * @description 202 receipt for POST /api/runs.
+         */
+        ResearchRunSubmitResponse: {
+            /** Fill Model */
+            fill_model: string;
+            /** Mode */
+            mode: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /** Spec Hash */
+            spec_hash: string;
+            /** Status */
+            status: string;
         };
         /**
          * RestrictionsResponse
@@ -5141,6 +5369,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LakeSimulatePortfolioResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_run_api_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunSubmitResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_preview_api_runs__run_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunPreviewResponse"];
                 };
             };
             /** @description Validation Error */

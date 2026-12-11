@@ -694,6 +694,100 @@ class FutureChainResponse(VersionedResponse):
 
 
 # ---------------------------------------------------------------------------
+# Research runs (W4A T5): POST /api/runs takes a PlanSpec-shaped body and
+# answers 202 + run id; results are read back by run. ``mode`` says which
+# driver path ran: "screened" (fast ScannerEngine screen/scan) or
+# "backtested" (exact BacktestEngine replay); ``fill_model`` echoes the
+# plan's fill model so a result never travels without its cost basis.
+# ---------------------------------------------------------------------------
+
+
+class PlanStrategyBody(_Strict):
+    """The strategy leg of a research plan: a registered strategy id + params."""
+
+    id: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ResearchPlanRequest(_Strict):
+    """POST /api/runs body — the wire shape of ``tradex_domain.PlanSpec``.
+
+    ``screen``/``scan`` are the domain objects' ``to_dict`` shapes (the route
+    rebuilds them with ``from_dict``); ``scan`` may instead be ``{"id": ...}``
+    naming a registered scanner definition. ``risk`` likewise is a
+    ``RiskLimits`` dict; absent means the explicit ``UNBOUNDED`` limits.
+    """
+
+    universe: list[str] = Field(default_factory=list)
+    screen: dict[str, Any] | None = None
+    scan: dict[str, Any] | None = None
+    strategy: PlanStrategyBody
+    risk: dict[str, Any] | None = None
+    sizing: dict[str, Any] = Field(default_factory=dict)
+    fill_model: str = "simulated"
+    initial_capital: float | None = None
+    window_days: int = 30
+    as_of: str | None = None
+    interval: str = "D"
+    from_utc: int | None = Field(default=None, alias="from")
+    to_utc: int | None = Field(default=None, alias="to")
+
+
+class ResearchRunSubmitResponse(VersionedResponse):
+    """202 receipt for POST /api/runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    mode: str
+    fill_model: str
+    spec_hash: str
+
+
+class ResearchRunResponse(VersionedResponse):
+    """One research run, read back by id (results-by-run)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    mode: str
+    fill_model: str
+    spec_hash: str
+    created_at: str
+    finished_at: str | None = None
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+    report_worthy: bool = False
+
+
+class ResearchRunPreviewResponse(VersionedResponse):
+    """Node ``/runs/:id/preview`` equivalent: metrics + curve + honest gating."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    mode: str
+    fill_model: str
+    metrics: dict[str, Any] | None = None
+    equity_curve: list[dict[str, Any]] = Field(default_factory=list)
+    report_worthy: bool = False
+
+
+class ResearchRunListItem(VersionedResponse):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    mode: str
+    fill_model: str
+    created_at: str
+    total_return: float | None = None
+    sharpe: float | None = None
+
+
+# ---------------------------------------------------------------------------
 # WebSocket stream message DTOs (spec 0003 tranche 1)
 #
 # These model the JSON messages exchanged over /ws/stream. Each handler in
@@ -832,6 +926,12 @@ __all__ = [
     "WorkspaceDetail",
     "WorkspacePutResponse",
     "WorkspaceSummary",
+    "PlanStrategyBody",
+    "ResearchPlanRequest",
+    "ResearchRunListItem",
+    "ResearchRunPreviewResponse",
+    "ResearchRunResponse",
+    "ResearchRunSubmitResponse",
     "LakeBacktestIntradayScreenerResponse",
     "LakeBreadthResponse",
     "LakeCandlesResponse",

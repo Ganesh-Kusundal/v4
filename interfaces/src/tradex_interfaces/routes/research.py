@@ -1,0 +1,355 @@
+"""``/api/runs`` — research runs: submit a PlanSpec, read results by run (W4A T5).
+
+POST answers ``202 + run id`` immediately; execution runs on a worker thread
+through the W3A drivers (``BacktestEngine`` for backtested plans,
+``ScannerEngine`` for screened ones — the same engines the chart routes use)
+and the outcome is read back from a process-local run store, mirroring the
+Node run store this replaces (``/runs``, ``/runs/:id``, ``/runs/:id/preview``
+incl. the ``report_worthy`` gate). The response always states ``mode``
+(``screened`` fast path vs ``backtested`` exact path) and the plan's
+``fill_model``, so a result never travels without its cost basis.
+
+Registration: created by W4A, included by INT in ``fastapi_app`` at the 4a
+merge (``app.include_router(create_research_router(session))``); the
+module-level ``router`` (session-less) exists for schema export/tests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from tradex_domain.instruments import Equity
+
+from tradex_interfaces.auth.deps import require_auth
+from tradex_interfaces.contracts import (
+    ResearchPlanRequest,
+    ResearchRunListItem,
+    ResearchRunPreviewResponse,
+    ResearchRunResponse,
+    ResearchRunSubmitResponse,
+)
+from tradex_interfaces.routes.chart import (
+    _STRATEGY_FACTORIES,
+    _backtest_candles,
+    _backtest_driver_payload,
+    _backtest_engine,
+    _build_strategy,
+    _scanner_decision_instant,
+    _window,
+)
+
+_INVALID_SOURCES = {"synthetic", "unavailable", "unknown", "local_sim"}
+
+
+def _registered_scanner(name: str) -> Any | None:
+    from tradex_strategy.extensions import scanners as scanners_pkg
+
+    return next(
+        (
+            obj
+            for candidate in getattr(scanners_pkg, "__all__", ())
+            if candidate == name
+            and (obj := getattr(scanners_pkg, candidate, None)) is not None
+        ),
+        None,
+    )
+
+
+def _parse_instrument_id(raw: str) -> Equity:
+    text = raw.strip()
+    if ":" in text:
+        exchange, symbol = text.split(":", 1)
+        return Equity.of(exchange.strip().upper() or "NSE", symbol.strip().upper())
+    return Equity.of("NSE", text.upper())
+
+
+def _domain_plan(body: ResearchPlanRequest) -> Any:
+    """Rebuild the domain ``PlanSpec`` from the wire body (identity + hash)."""
+    from tradex_domain.plan import PlanSpec
+    from tradex_domain.research import ScreenSpec
+    from tradex_domain.risk_budget import UNBOUNDED, RiskLimits
+    from tradex_domain.strategy import ScannerDefinition, StrategySpec
+
+    screen = ScreenSpec.from_dict(body.screen) if body.screen else None
+    scan: Any = None
+    if body.scan:
+        if "conditions" in body.scan:
+            scan = ScannerDefinition.from_dict(body.scan)
+        elif body.scan.get("id"):
+            definition = _registered_scanner(str(body.scan["id"]))
+            if definition is not None:
+                universe = [_parse_instrument_id(u) for u in body.universe]
+                scan = ScannerDefinition(
+                    universe=universe or list(definition.universe),
+                    conditions=list(definition.conditions),
+                    rank_by=definition.rank_by,
+                    limit=definition.limit,
+                    timeframe=definition.timeframe,
+                    mode=definition.mode,
+                )
+    if body.risk:
+        risk = RiskLimits.from_dict(body.risk)
+    else:
+        risk = RiskLimits(
+            max_order_value=UNBOUNDED,
+            max_position_value=UNBOUNDED,
+            max_orders_per_minute=-1,
+            max_daily_loss_amt=UNBOUNDED,
+            max_drawdown_pct=UNBOUNDED,
+        )
+    return PlanSpec(
+        universe=tuple(body.universe),
+        screen=screen,
+        scan=scan,
+        strategy=StrategySpec(id=body.strategy.id),
+        risk=risk,
+        sizing=dict(body.sizing),
+        fill_model=body.fill_model,
+    )
+
+
+def _mode_of(body: ResearchPlanRequest) -> str:
+    return "screened" if (body.screen or body.scan) else "backtested"
+
+
+def _validate_submit(body: ResearchPlanRequest) -> tuple[Any, str]:
+    """422 here (synchronously) for plans no driver could ever run."""
+    mode = _mode_of(body)
+    try:
+        plan = _domain_plan(body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"invalid plan: {exc}") from exc
+    if mode == "screened":
+        # The decision clock is required (same rule as the chart scanner):
+        # a scan with no "as of" cannot say what its answer is as of.
+        _scanner_decision_instant(body.as_of)
+        if not 5 <= body.window_days <= 120:
+            raise HTTPException(status_code=422, detail="window_days must be 5..120")
+        if body.scan and "conditions" not in body.scan and plan.scan is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"unknown scanner {body.scan.get('id')!r}",
+            )
+    else:
+        if body.strategy.id not in _STRATEGY_FACTORIES:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"unknown strategy {body.strategy.id!r}; "
+                    f"one of {sorted(_STRATEGY_FACTORIES)}"
+                ),
+            )
+        from tradex_interfaces.routes.chart import INTERVAL_TIMEFRAME
+
+        if body.interval not in INTERVAL_TIMEFRAME:
+            raise HTTPException(
+                status_code=422,
+                detail=f"unsupported interval {body.interval!r}",
+            )
+    return plan, mode
+
+
+def _execute_backtested(body: ResearchPlanRequest) -> dict[str, Any]:
+    from tradex_interfaces.routes.chart import INTERVAL_TIMEFRAME
+
+    if not body.universe:
+        raise ValueError("universe is empty: a backtest needs an instrument")
+    instrument = _parse_instrument_id(body.universe[0])
+    tf = INTERVAL_TIMEFRAME[body.interval]
+    start, end = _window(body.from_utc, body.to_utc)
+    candles = _backtest_candles(instrument, tf, start - timedelta(days=1), end)
+    if not candles:
+        raise ValueError(
+            f"no bars for {instrument.instrument_id} in the requested window"
+        )
+    strategy = _build_strategy(body.strategy.id, instrument, body.strategy.params)
+    engine = _backtest_engine(body.initial_capital)
+    result = engine.run(strategy, candles)
+    payload = _backtest_driver_payload(result, candles)
+    payload["source"] = "datalake"
+    return payload
+
+
+def _execute_screened(body: ResearchPlanRequest, plan: Any) -> dict[str, Any]:
+    from tradex_market_data.market_provider import BulkPrefetchMarketProvider
+    from tradex_strategy.core.scanner import ScannerEngine
+
+    decision = _scanner_decision_instant(body.as_of)
+    instruments = [_parse_instrument_id(u) for u in body.universe]
+    if plan.scan is not None:
+        instruments = list(plan.scan.universe) or instruments
+    symbols = sorted({inst.symbol for inst in instruments})
+    market = BulkPrefetchMarketProvider(
+        symbols, decision - timedelta(days=body.window_days), decision
+    )
+    engine = ScannerEngine(
+        market,
+        window_days=body.window_days,
+        as_of=decision,
+        require_decision_clock=True,
+    )
+    if plan.scan is not None:
+        results = engine.run(plan.scan)
+    else:
+        results = engine.screen(plan.screen, instruments)
+    rows = [
+        {
+            "symbol": r.instrument.symbol,
+            "exchange": str(r.instrument.exchange.value),
+            "score": r.score,
+            "matched": r.matched_conditions,
+            "values": r.indicator_values,
+            "rank": r.rank,
+        }
+        for r in results
+    ]
+    return {
+        "source": "datalake",
+        "coverage": getattr(engine, "scan_coverage", {}),
+        "results": rows,
+    }
+
+
+def _is_report_worthy(record: dict[str, Any]) -> bool:
+    """Node ``isReportWorthy`` ported: completed on real (non-synthetic,
+    non-unavailable) data only."""
+    if record["status"] != "completed":
+        return False
+    result = record.get("result") or {}
+    if result.get("data_status") == "unavailable" or result.get("status") == "unavailable":
+        return False
+    sources = set()
+    by_symbol = result.get("source_by_symbol")
+    if isinstance(by_symbol, dict):
+        sources.update(str(v) for v in by_symbol.values())
+    if isinstance(result.get("source"), str):
+        sources.add(result["source"])
+    if not sources:
+        return result.get("report_worthy") is True
+    return not (sources & _INVALID_SOURCES)
+
+
+def create_research_router(session: Any | None = None) -> APIRouter:
+    """Build the research-runs router. ``session`` is accepted for symmetry
+    with the chart factory; execution reads the datalake directly."""
+    _ = session
+    router = APIRouter(prefix="/api", tags=["research"])
+    runs: dict[str, dict[str, Any]] = {}
+    lock = threading.Lock()
+
+    def _execute(record: dict[str, Any], body: ResearchPlanRequest, plan: Any) -> None:
+        try:
+            if record["mode"] == "screened":
+                result = _execute_screened(body, plan)
+            else:
+                result = _execute_backtested(body)
+            record["result"] = result
+            record["status"] = "completed"
+        except Exception as exc:  # a failed run is a result, not a 500
+            record["error"] = {"code": "run_failed", "message": str(exc)}
+            record["status"] = "failed"
+        record["finished_at"] = datetime.now(UTC).isoformat()
+        record["report_worthy"] = _is_report_worthy(record)
+
+    @router.post(
+        "/runs",
+        status_code=202,
+        dependencies=[Depends(require_auth)],
+        response_model=ResearchRunSubmitResponse,
+    )
+    async def submit_run(body: ResearchPlanRequest) -> ResearchRunSubmitResponse:
+        plan, mode = _validate_submit(body)
+        record: dict[str, Any] = {
+            "run_id": uuid.uuid4().hex,
+            "status": "running",
+            "mode": mode,
+            "fill_model": body.fill_model,
+            "spec_hash": plan.spec_hash(),
+            "created_at": datetime.now(UTC).isoformat(),
+            "finished_at": None,
+            "result": None,
+            "error": None,
+            "report_worthy": False,
+        }
+        with lock:
+            runs[record["run_id"]] = record
+        asyncio.create_task(asyncio.to_thread(_execute, record, body, plan))
+        return ResearchRunSubmitResponse(
+            run_id=record["run_id"],
+            status=record["status"],
+            mode=record["mode"],
+            fill_model=record["fill_model"],
+            spec_hash=record["spec_hash"],
+        )
+
+    @router.get(
+        "/runs",
+        dependencies=[Depends(require_auth)],
+        response_model=list[ResearchRunListItem],
+    )
+    async def list_runs(limit: int = 100) -> list[ResearchRunListItem]:
+        with lock:
+            records = sorted(
+                runs.values(), key=lambda r: r["created_at"], reverse=True
+            )[: max(1, limit)]
+        items: list[ResearchRunListItem] = []
+        for record in records:
+            metrics = ((record.get("result") or {}).get("metrics") or {})
+            items.append(
+                ResearchRunListItem(
+                    run_id=record["run_id"],
+                    status=record["status"],
+                    mode=record["mode"],
+                    fill_model=record["fill_model"],
+                    created_at=record["created_at"],
+                    total_return=metrics.get("total_return"),
+                    sharpe=metrics.get("sharpe"),
+                )
+            )
+        return items
+
+    @router.get(
+        "/runs/{run_id}",
+        dependencies=[Depends(require_auth)],
+        response_model=ResearchRunResponse,
+    )
+    async def get_run(run_id: str) -> ResearchRunResponse:
+        with lock:
+            record = runs.get(run_id)
+            snapshot = dict(record) if record else None
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail=f"run {run_id} not found")
+        return ResearchRunResponse(**snapshot)
+
+    @router.get(
+        "/runs/{run_id}/preview",
+        dependencies=[Depends(require_auth)],
+        response_model=ResearchRunPreviewResponse,
+    )
+    async def get_run_preview(run_id: str) -> ResearchRunPreviewResponse:
+        with lock:
+            record = runs.get(run_id)
+            snapshot = dict(record) if record else None
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail=f"run {run_id} not found")
+        result = snapshot.get("result") or {}
+        return ResearchRunPreviewResponse(
+            run_id=snapshot["run_id"],
+            mode=snapshot["mode"],
+            fill_model=snapshot["fill_model"],
+            metrics=result.get("metrics"),
+            equity_curve=result.get("equity_curve") or [],
+            report_worthy=snapshot["report_worthy"],
+        )
+
+    return router
+
+
+router = create_research_router()

@@ -378,6 +378,73 @@ def _validate_layout_id(layout_id: str) -> None:
         raise HTTPException(status_code=422, detail="layout_id must be 1..256 chars")
 
 
+def _backtest_driver_payload(result: Any, candles: list[Any]) -> dict[str, Any]:
+    """BacktestResult + candles -> the chart/research wire payload (one mapping).
+
+    Metrics, equity points and fill markers exactly as the chart backtest
+    route has always meant them; research runs (T5) and the lake simulator
+    driver path (T6) reuse this so every driver-backed route agrees.
+    """
+    # The engine's curve is the initial-capital seed followed by one
+    # mark per candle; drop the seed so point i rides candle i's time.
+    # Any other length is not that shape, so tail-align rather than guess.
+    curve = result.equity_curve
+    if len(curve) == len(candles) + 1:
+        curve = curve[1:]
+    equity_points = [
+        {"time": _ist_to_utc_seconds(c.timestamp), "value": float(v)}
+        for c, v in zip(candles[len(candles) - len(curve):], curve, strict=False)
+    ]
+    # Markers come from recorded FILLS (real prices/timestamps from the
+    # execution pipeline), not strategy signals — an unfilled or rejected
+    # signal has no price to draw. Rejections ride the same list flagged
+    # so the chart can render them as error markers.
+    ist = IST_ZONE
+
+    def _fill_time(ts: datetime) -> int:
+        naive = (
+            ts.replace(tzinfo=None)
+            if ts.tzinfo is None
+            else ts.astimezone(ist).replace(tzinfo=None)
+        )
+        return _ist_to_utc_seconds(naive)
+
+    trades = [
+        {
+            "time": _fill_time(f["time"]),
+            "side": f["side"],
+            "price": f["price"],
+            "qty": f.get("qty"),
+            "reason": f["reason"],
+            "rejected": f["rejected"],
+            # The protective legs the order carried, when the strategy
+            # declared them. `null` is not "no protection" — it is "this
+            # order declared none", and the chart draws only what is here
+            # rather than inventing a level.
+            "stop": f.get("stop"),
+            "target": f.get("target"),
+        }
+        for f in result.fills
+    ]
+    return {
+        "metrics": {
+            "total_return": float(result.total_return),
+            "sharpe": float(result.sharpe),
+            "max_drawdown": float(result.max_drawdown),
+            "num_trades": result.num_trades,
+            "num_rejected": result.num_rejected,
+            # Signals with no bar after the one they were decided on, so
+            # the run could not fill them (AC-1). Surfaced so a reviewer
+            # can see trades + unfilled + rejected accounts for the
+            # signals rather than quietly not.
+            "num_unfilled": result.num_unfilled,
+            "total_fees": float(result.total_fees),
+        },
+        "equity_curve": equity_points,
+        "trades": trades,
+    }
+
+
 def create_chart_router(
     session: Any | None, workspace_db_path: str | Path = ":memory:"
 ) -> APIRouter:
@@ -1096,64 +1163,8 @@ def create_chart_router(
                 "pay for the strategy's orders",
             )
 
-        # The engine's curve is the initial-capital seed followed by one
-        # mark per candle; drop the seed so point i rides candle i's time.
-        # Any other length is not that shape, so tail-align rather than guess.
-        curve = result.equity_curve
-        if len(curve) == len(candles) + 1:
-            curve = curve[1:]
-        equity_points = [
-            {"time": _ist_to_utc_seconds(c.timestamp), "value": float(v)}
-            for c, v in zip(candles[len(candles) - len(curve):], curve, strict=False)
-        ]
-        # Markers come from recorded FILLS (real prices/timestamps from the
-        # execution pipeline), not strategy signals — an unfilled or rejected
-        # signal has no price to draw. Rejections ride the same list flagged
-        # so the chart can render them as error markers.
-        ist = IST_ZONE
+        return BacktestResponse(**_backtest_driver_payload(result, candles))
 
-        def _fill_time(ts: datetime) -> int:
-            naive = (
-                ts.replace(tzinfo=None)
-                if ts.tzinfo is None
-                else ts.astimezone(ist).replace(tzinfo=None)
-            )
-            return _ist_to_utc_seconds(naive)
-
-        trades = [
-            {
-                "time": _fill_time(f["time"]),
-                "side": f["side"],
-                "price": f["price"],
-                "qty": f.get("qty"),
-                "reason": f["reason"],
-                "rejected": f["rejected"],
-                # The protective legs the order carried, when the strategy
-                # declared them. `null` is not "no protection" — it is "this
-                # order declared none", and the chart draws only what is here
-                # rather than inventing a level.
-                "stop": f.get("stop"),
-                "target": f.get("target"),
-            }
-            for f in result.fills
-        ]
-        return BacktestResponse(
-            metrics={
-                "total_return": float(result.total_return),
-                "sharpe": float(result.sharpe),
-                "max_drawdown": float(result.max_drawdown),
-                "num_trades": result.num_trades,
-                "num_rejected": result.num_rejected,
-                # Signals with no bar after the one they were decided on, so
-                # the run could not fill them (AC-1). Surfaced so a reviewer
-                # can see trades + unfilled + rejected accounts for the
-                # signals rather than quietly not.
-                "num_unfilled": result.num_unfilled,
-                "total_fees": float(result.total_fees),
-            },
-            equity_curve=equity_points,
-            trades=trades,
-        )
 
     @router.post(
         "/scanner/run",
