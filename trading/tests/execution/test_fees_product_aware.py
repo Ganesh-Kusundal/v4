@@ -46,6 +46,7 @@ from tradex_domain import (
     Signal,
     Timeframe,
 )
+from tradex_domain.value_objects import Money
 from tradex_domain.enums import OrderStatus, OrderType, ProductType, TimeInForce
 from tradex_domain.execution import Order
 from tradex_domain.serialization import from_dict, to_dict
@@ -418,6 +419,31 @@ class _OneInOneOut:
         pass
 
 
+class _ZeroFeeCalculator(FeeCalculator):
+    """The costs-off control under the wave-3 mandatory-fees ruling.
+
+    ``BacktestEngine()`` with no calculator now charges the schedule (there
+    is no fee-less default to compare against — see
+    ``test_backtest_fees.py``), so the flattering control is an explicit
+    calculator that prices every fill at zero. The engine, sizing, cash
+    gate and fill path are identical; only the price of a fill differs.
+    """
+
+    def calculate(self, fill) -> Money:  # noqa: ANN001 - FeeCalculator surface
+        return Money(amount=Decimal("0"))
+
+    def calculate_capped(self, fill, accrued_brokerage):  # noqa: ANN001
+        return Money(amount=Decimal("0")), accrued_brokerage
+
+
+#: Fee headroom, the sanctioned pattern in ``test_backtest_fees.py``: the
+#: default fallback notional (100k) is sized against this capital, so the
+#: cash gate's notional-plus-fee proof passes. At the 100k default capital
+#: the fallback order is sized to the whole account and the fee alone
+#: makes it unaffordable.
+_CAPITAL = Decimal("1000000")
+
+
 class TestControlDFeesReachTheBook:
     """CONTROL (d): costs are not computed and dropped."""
 
@@ -433,8 +459,12 @@ class TestControlDFeesReachTheBook:
 
     def test_the_same_backtest_is_cheaper_with_fees_on(self) -> None:
         data = self._data()
-        free = BacktestEngine().run(_OneInOneOut(), data)
-        charged = BacktestEngine(fee_calculator=FeeCalculator()).run(_OneInOneOut(), data)
+        free = BacktestEngine(
+            fee_calculator=_ZeroFeeCalculator(), initial_capital=_CAPITAL,
+        ).run(_OneInOneOut(), data)
+        charged = BacktestEngine(
+            fee_calculator=FeeCalculator(), initial_capital=_CAPITAL,
+        ).run(_OneInOneOut(), data)
 
         # Both runs must have traded, or the comparison is vacuous.
         assert free.num_trades == charged.num_trades == 2
@@ -458,7 +488,11 @@ class TestControlDFeesReachTheBook:
         from "fees computed and dropped".
         """
         data = self._data()
-        free = BacktestEngine().run(_OneInOneOut(), data)
-        charged = BacktestEngine(fee_calculator=FeeCalculator()).run(_OneInOneOut(), data)
+        free = BacktestEngine(
+            fee_calculator=_ZeroFeeCalculator(), initial_capital=_CAPITAL,
+        ).run(_OneInOneOut(), data)
+        charged = BacktestEngine(
+            fee_calculator=FeeCalculator(), initial_capital=_CAPITAL,
+        ).run(_OneInOneOut(), data)
         assert charged.equity_curve != free.equity_curve
         assert charged.total_return < free.total_return

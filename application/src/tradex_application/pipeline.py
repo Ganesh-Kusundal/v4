@@ -758,11 +758,15 @@ def build_pipeline(
         risk_manager.bind_cash_provider(cash_source)
         risk_manager.fail_closed_cash = True
     elif not getattr(risk_manager, "cash_provider_bound", False) and (
-        engine.cash_snapshot().cash is not None
+        not engine.cash_anchor_missing
     ):
         # Only bind the ledger provider when a ledger exists: an unanchored
         # engine (backtest-mode boot, cash seeded later by the root) must
-        # not read as a zero balance to the cash gate.
+        # not read as a zero balance to the cash gate. ``cash_snapshot()``
+        # returns a disabled ZERO snapshot when no ledger exists — never
+        # None — so the existence test must be the anchor flag, not the
+        # snapshot value; checking the snapshot bound a provider returning
+        # 0 and denied every BUY in an unanchored backtest boot.
         risk_manager.bind_cash_provider(lambda: engine.cash_snapshot().cash)
 
     # 4. Mark-to-market (the survivor: MarkToMarketService).

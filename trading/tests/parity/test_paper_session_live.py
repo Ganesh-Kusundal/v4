@@ -315,8 +315,11 @@ class TestPaperSessionLiveParity:
             assert session.state.value == "READY"
 
             # 15 strictly falling closes → RSI falls below the oversold
-            # level (30) on a transition → exactly one BUY.
-            closes = [24.0 - i for i in range(15)]
+            # level (30) on a transition → exactly one BUY. The 16th bar is
+            # the next_open fill bar: the strategy engine defers the signal
+            # to the following candle's open, so without it the order is
+            # placed but never fills (wave-3 fill model).
+            closes = [24.0 - i for i in range(15)] + [9.0]
             for day, close in enumerate(closes, start=1):
                 session.bus.publish(_candle(strategy.instrument, close, day))
 

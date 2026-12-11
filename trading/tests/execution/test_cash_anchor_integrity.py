@@ -126,10 +126,20 @@ def test_a_fill_bearing_log_without_an_anchor_is_not_anchored_from_broker_funds(
         session.stop()
 
     # Drop the anchor, leaving a log that has fills and no opening balance.
+    # This is the documented legitimate head truncation (see
+    # ``SQLiteEventStore._verify_chain``): delete everything up to and
+    # including the anchor so the first surviving row seeds the chain from
+    # its own recorded ``prev_hash``. Deleting only the anchor row would be
+    # an interior deletion — correctly detected as tampering at the next
+    # row (``DayAdvanced``), which is not the scenario under test.
     import sqlite3
 
     con = sqlite3.connect(db)
-    con.execute("DELETE FROM events WHERE event_type = 'CashAccountInitialized'")
+    con.execute(
+        "DELETE FROM events WHERE sequence <= "
+        "(SELECT MAX(sequence) FROM events "
+        " WHERE event_type = 'CashAccountInitialized')"
+    )
     con.commit()
     con.close()
 

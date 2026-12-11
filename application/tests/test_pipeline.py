@@ -72,6 +72,33 @@ def _pipeline(**overrides: object) -> object:
     return build_pipeline(**kwargs)  # type: ignore[arg-type]
 
 
+def test_unanchored_engine_does_not_bind_a_zero_cash_provider() -> None:
+    """An engine with no cash ledger must not read as a zero balance.
+
+    Regression (wave-3a gate): the ledger-existence test read
+    ``cash_snapshot().cash is not None``, but an unanchored snapshot is a
+    disabled ZERO — never None — so a backtest-mode boot bound a provider
+    returning 0 and the risk cash gate denied every BUY. The anchored
+    control pins the other side: a seeded opening balance still binds.
+    """
+    anchored = _pipeline()
+    try:
+        assert anchored.risk_manager.cash_provider_bound is True  # type: ignore[attr-defined]
+        assert anchored.risk_manager._cash_provider() == Decimal("100000")  # type: ignore[attr-defined]
+    finally:
+        anchored.close()  # type: ignore[attr-defined]
+
+    unanchored = _pipeline(
+        opening_cash=None,
+        guards=Guards.memory(fail_closed_cash=False),
+    )
+    try:
+        assert unanchored.engine.cash_anchor_missing is True  # type: ignore[attr-defined]
+        assert unanchored.risk_manager.cash_provider_bound is False  # type: ignore[attr-defined]
+    finally:
+        unanchored.close()  # type: ignore[attr-defined]
+
+
 def test_live_pipeline_has_every_guard(tmp_path: Path) -> None:
     """R8 gate: a live-shaped pipeline carries every Guards field, none None."""
     db = tmp_path / "live.db"

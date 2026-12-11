@@ -308,6 +308,47 @@ def test_detects_row_without_a_hash(tmp_path: Path) -> None:
         reopened.close()
 
 
+def test_interleaved_instances_extend_one_chain(tmp_path: Path) -> None:
+    """Two store instances on one file chain against each other, not themselves.
+
+    Regression (wave-3a gate): the engine and the trading-day machine both
+    journal to the same log file. If ``append`` derived ``prev_hash`` from
+    per-instance state, the second writer would link to its own last row and
+    the first verifying replay would report a break at the other writer's
+    first new row. ``append`` instead reads the chain head from the database
+    under its write lock, so interleaved appends from two instances (here:
+    engine ``OrderPlaced`` rows via one instance, day-machine
+    ``DayAdvanced`` rows via another) form one verifiable chain.
+    """
+    from datetime import date
+
+    from tradex_domain.enums import DayState
+    from tradex_domain.events import DayAdvanced
+
+    db = tmp_path / "events.db"
+    engine_store = SQLiteEventStore(db)
+    machine_store = SQLiteEventStore(db)
+    try:
+        for i in range(3):
+            engine_store.append(OrderPlaced(order=_order(f"o-{i}")))
+            machine_store.append(
+                DayAdvanced(
+                    from_state=DayState.PRE_OPEN,
+                    to_state=DayState.OPEN,
+                    trading_day=date(2026, 8, 3),
+                )
+            )
+        events = list(engine_store.replay("*"))
+    finally:
+        engine_store.close()
+        machine_store.close()
+
+    assert len(events) == 6
+    assert [type(e).__name__ for e in events] == [
+        "OrderPlaced", "DayAdvanced",
+    ] * 3
+
+
 def test_timestamps_survive_a_round_trip(tmp_path: Path) -> None:
     """A replayed event keeps the timestamp it was written with.
 

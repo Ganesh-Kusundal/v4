@@ -35,6 +35,9 @@ _ALLOWED = {
     "depth", "expired_options", "expired_futures", "expired_candles",
     "fundamentals_batch", "brokers", "history", "history_batch", "metrics",
     "news", "portfolio", "quote", "quotes", "stream",
+    # agent tool (interfaces/agent/tools.py, W1E T4) vs replay driver
+    # (replay/drivers.py, W3A): same verb, different layers by design.
+    "run_backtest",
 }
 
 

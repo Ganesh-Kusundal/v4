@@ -31,8 +31,8 @@ import pytest
 from starlette.testclient import TestClient
 from tradex_config.schema import AppConfig, RiskConfig
 from tradex_domain import UNBOUNDED
-from tradex_domain.enums import OrderSide, OrderType, ProductType
-from tradex_domain.execution import OrderRequest, Position
+from tradex_domain.enums import OrderSide
+from tradex_domain.execution import Position
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
 from tradex_interfaces.fastapi_app import create_app
@@ -79,34 +79,74 @@ def client(session: TradingSession) -> TestClient:
     return TestClient(create_app(session=session, api_key=None))
 
 
-def _seed_quote(session: TradingSession) -> None:
-    """Seed the OMS cache quote and the paper tape behind one MARKET order.
+class _OneBuyStrategy:
+    """Emit exactly one BUY of a stated quantity on its first bar."""
 
-    The risk gate prices a MARKET order off the cache quote
-    (``RiskManager._mark_price`` → ``cache.get_quote``), and the paper fill
-    source fills off the same cache LTP, so both halves need one quote.
-    """
-    from tradex_domain.market import Quote
+    strategy_id = "portfolio-live-state-buy"
+    version = "1.0.0"
 
-    quote = Quote(
+    def __init__(self, qty: Decimal) -> None:
+        self._qty = qty
+        self._done = False
+        self.signals: list = []
+
+    def on_bar(self, context, candle):
+        if self._done:
+            return None
+        self._done = True
+        from tradex_domain.strategy import Signal
+
+        signal = Signal(
+            instrument=candle.instrument,
+            direction=OrderSide.BUY,
+            strength=1.0,
+            reason="portfolio-live-state test buy",
+            quantity=Quantity(value=self._qty),
+            timestamp=candle.timestamp,
+        )
+        self.signals.append(signal)
+        return signal
+
+    def on_quote(self, context, quote) -> None:
+        pass
+
+    def on_fill(self, context, fill) -> None:
+        pass
+
+
+def _bar(price: str, ts: datetime):
+    from tradex_domain import OHLC, Candle, Timeframe
+
+    p = Price(value=Decimal(price))
+    return Candle(
         instrument=_INSTRUMENT,
-        ltp=Price(value=Decimal("100.25")),
-        bid=Price(value=Decimal("100.20")),
-        ask=Price(value=Decimal("100.30")),
-        timestamp=datetime.now(UTC),
+        timeframe=Timeframe.M1,
+        ohlc=OHLC(open=p, high=p, low=p, close=p),
+        volume=Quantity(value=Decimal("1000")),
+        timestamp=ts,
     )
-    session.engine.cache.update_quote(quote)
 
 
 def _buy_market(session: TradingSession, qty: Decimal) -> None:
-    session.engine.submit(
-        OrderRequest(
-            instrument=_INSTRUMENT,
-            side=OrderSide.BUY,
-            order_type=OrderType.MARKET,
-            quantity=Quantity(value=qty),
-            product_type=ProductType.INTRADAY,
-        )
+    """Buy *qty* through the real paper bar path (wave-3 ruling).
+
+    Paper fills now use the backtest fill model (``SimulatedFillSource``),
+    which fills a priced order: a bare MARKET submit has no price to fill
+    at and is rejected. The production door is bus Candle → strategy
+    engine (``next_open``: signal on bar N fills at bar N+1's open) →
+    ``engine.submit`` with the reference price stamped. Drive that —
+    register a one-shot BUY strategy on the session's strategy engine and
+    publish two bars at 100.25 — so the fill the assertions read is a real
+    fill, with the same quantity and price the old quote-seeded submit
+    produced.
+    """
+    strategy_engine = session.strategy_engine
+    assert strategy_engine is not None
+    strategy_engine.register(_OneBuyStrategy(qty))
+    t0 = datetime(2026, 8, 3, 10, 30, tzinfo=UTC)
+    session.bus.publish(_bar("100.25", t0))
+    session.bus.publish(
+        _bar("100.25", datetime(2026, 8, 3, 10, 31, tzinfo=UTC))
     )
 
 
@@ -118,7 +158,6 @@ def _buy_market(session: TradingSession, qty: Decimal) -> None:
 def test_positions_reflects_a_real_fill(session: TradingSession, client: TestClient):
     """A fill that lands in the live book is what ``/positions`` returns."""
     assert client.get("/positions").json() == []
-    _seed_quote(session)
     _buy_market(session, Decimal("10"))
 
     body = client.get("/positions").json()
@@ -140,7 +179,6 @@ def test_holdings_no_longer_reports_a_flat_account_for_a_filled_position(
     single assertion the lane exists for.
     """
     assert session.broker.get_holdings() == []
-    _seed_quote(session)
     _buy_market(session, Decimal("10"))
 
     assert client.get("/holdings").json() == [
@@ -237,7 +275,6 @@ def test_the_accessor_reads_the_oms_book_and_the_account(session: TradingSession
 
     assert get_session_portfolio(None).positions == []
 
-    _seed_quote(session)
     _buy_market(session, Decimal("10"))
     snapshot = get_session_portfolio(session)
 
@@ -263,7 +300,6 @@ def test_a_broker_that_cannot_read_its_account_still_serves_the_book(
     of its snapshot, which is the point of building the two halves
     independently in ``get_session_portfolio``.
     """
-    _seed_quote(session)
     _buy_market(session, Decimal("10"))
 
     def _boom() -> None:
