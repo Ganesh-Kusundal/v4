@@ -299,7 +299,6 @@ brokers/tests/common/test_resilience_wiring.py,W1D W5B,modify,1 5,brokers/tests/
 brokers/tests/common/test_runtime_root.py,W1D W5B,modify,1 5,brokers/tests/common/test_runtime_root.py,test,
 brokers/tests/common/test_shared_helpers.py,W1D W5B,modify,1 5,brokers/tests/common/test_shared_helpers.py,test,
 brokers/tests/common/test_status_code_chain.py,W1D W5B,modify,1 5,brokers/tests/common/test_status_code_chain.py,test,
-brokers/tests/common/test_streaming.py,W1D W5B,modify,1 5,brokers/tests/common/test_streaming.py,test,
 brokers/tests/common/test_submit_mutation_uncertain.py,W1D W5B,modify,1 5,brokers/tests/common/test_submit_mutation_uncertain.py,test,
 brokers/tests/common/test_token_lifecycle.py,W1D W5B,modify,1 5,brokers/tests/common/test_token_lifecycle.py,test,
 brokers/tests/common/test_totp_cooldown.py,W1D W5B,modify,1 5,brokers/tests/common/test_totp_cooldown.py,test,

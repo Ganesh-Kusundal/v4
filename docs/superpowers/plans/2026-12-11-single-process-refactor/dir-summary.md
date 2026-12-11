@@ -30,7 +30,7 @@
 | `brokers` | 1 | W1D W5B | modify |
 | `brokers/src/tradex_brokers` | 67 | W1D W5B | modify |
 | `brokers/tests` | 21 | W1D W5B | modify |
-| `brokers/tests/common` | 28 | W1D W5B | modify |
+| `brokers/tests/common` | 27 | W1D W5B | modify |
 | `brokers/tests/dhan` | 1 | W1D W5B | modify |
 | `brokers/tests/paper` | 1 | W1D W5B | modify |
 | `brokers/tests/support` | 3 | W1D W5B | modify |
