@@ -9,9 +9,9 @@ import time
 import pytest
 from gateway_support import FakeBroker, FakeClock, gateway_config
 from tradex_gateway.brokers import BrokerRuntime
-from tradex_gateway.connector_workers import ConnectorWorkers
+from tradex_market_data.feed.connector_workers import ConnectorWorkers
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.feed_supervisor import FeedSupervisor
+from tradex_market_data.feed.rebalance_actor import RebalanceActor
 from tradex_gateway.live import FeedState, LiveHub, _BrokerFeed
 from tradex_gateway.router import MarketDataRouter
 
@@ -107,7 +107,7 @@ def test_supervisor_rebalance_wait_is_bounded() -> None:
         def _monitor_cycle(self):
             pass
 
-    sup = FeedSupervisor(Hub(), 60.0, timeout=0.2)
+    sup = RebalanceActor(Hub(), 60.0, timeout=0.2)
     start = time.monotonic()
     try:
         with pytest.raises(TimeoutError):

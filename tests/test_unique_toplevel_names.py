@@ -25,7 +25,6 @@ _ALLOWED = {
     # Pre-existing at refactor-base (verified at HEAD 6f889923): gateway vs
     # runtime feed classes. Removed by W3B wave 3a renames (C1: gateway
     # FeedSupervisor -> RebalanceActor; runtime FeedSupervisor -> FeedReadiness).
-    "FeedSupervisor", "FeedState",
     # Added by W2A (domain types): remove "instrument_from_id" when W5B makes
     # the brokers copy a re-export. ("Trade" removed by W2B: analytics copy deleted.)
     "instrument_from_id",

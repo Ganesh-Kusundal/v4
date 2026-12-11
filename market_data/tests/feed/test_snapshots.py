@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from gateway_support import FakeClock
-from tradex_gateway.snapshots import QuoteSnapshots
+from tradex_market_data.feed.snapshots import QuoteSnapshots
 
 
 def _payload(ltp: float = 100.0) -> dict:

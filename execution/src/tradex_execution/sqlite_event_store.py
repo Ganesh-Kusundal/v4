@@ -447,6 +447,7 @@ ALLOWED_PICKLE_CLASSES: frozenset[tuple[str, str]] = frozenset({
     # -- tradex_runtime.bar_aggregator -----------------------------------------
     # BarRevised.frame is a BarFrame (plain float/str/bool leaf dataclass).
     ("tradex_runtime.bar_aggregator", "BarFrame"),
+    ("tradex_market_data.aggregator", "BarFrame"),  # W3B: module moved; old path kept so stored BarRevised replays
 
     # -- tradex_domain.value_objects -------------------------------------------
     # The scalar wrappers every instrument and order field is built from.

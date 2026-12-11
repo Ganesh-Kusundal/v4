@@ -45,7 +45,7 @@ from tradex_gateway.live import LiveHub
 from tradex_gateway.market import ChainService, DepthService, QuoteService
 from tradex_gateway.news import MIXED_SOURCES, NewsService
 from tradex_gateway.router import MarketDataRouter
-from tradex_gateway.snapshots import QuoteSnapshots
+from tradex_market_data.feed.snapshots import QuoteSnapshots
 from tradex_gateway.yahoo import YahooBroker, YahooConfig, YahooRuntime
 
 _AAPL = "YH:AAPL"

@@ -11,22 +11,22 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
 from typing import Any, cast
 
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
 from tradex_domain.market_calendar import IST, to_ist_naive
-from tradex_runtime.bar_aggregator import BarAggregator, BarFrame, RevisedBar
+from tradex_market_data.aggregator import BarAggregator, BarFrame, RevisedBar
+from tradex_market_data.feed.connection_manager import Connection, ConnectionManager
+from tradex_market_data.feed.connector_workers import ConnectorWorkers
+from tradex_market_data.feed.freshness import FreshnessTracker
+from tradex_market_data.feed.readiness import FeedState
+from tradex_market_data.feed.rebalance_actor import RebalanceActor
 
 from tradex_gateway.brokers import BrokerRuntime
 from tradex_gateway.config import GatewayConfig
-from tradex_gateway.connection_manager import Connection, ConnectionManager
-from tradex_gateway.connector_workers import ConnectorWorkers
 from tradex_gateway.directory import InstrumentDirectory
-from tradex_gateway.feed_supervisor import FeedSupervisor
-from tradex_gateway.freshness import FreshnessTracker
 from tradex_gateway.market import CachedDepth, depth_payload, quote_payload
 from tradex_gateway.router import MarketDataRouter
 
@@ -318,23 +318,9 @@ class _BrokerFeed:
 
 
 
-class FeedState(Enum):
-    """Explicit feed state machine (C11). The hub is the single transition
-    authority: every client-visible status broadcast is derived from a
-    transition through `_set_feed_state`, never broadcast ad hoc."""
-
-    INIT = "init"
-    CONNECTING = "connecting"
-    READY = "ready"
-    DEGRADED = "degraded"
-    SWITCHING = "switching"
-    NO_FEED = "no_feed"
-    HALTED = "halted"
-
-
 #: Client-wire state per FSM state (existing op vocabulary, unchanged).
 _CLIENT_STATE: dict[FeedState, str] = {
-    FeedState.INIT: "halted",
+    FeedState.NEW: "halted",
     FeedState.CONNECTING: "switching",
     FeedState.READY: "ready",
     FeedState.DEGRADED: "degraded",
@@ -385,12 +371,12 @@ class LiveHub:
         self._switch_lock = threading.RLock()
         self._lock = threading.RLock()
         self._stop = threading.Event()
-        self._supervisor: FeedSupervisor | None = None
+        self._supervisor: RebalanceActor | None = None
         self._workers = ConnectorWorkers(timeout=config.request_timeout)
         self._next_switch_at = 0.0
         self._stale_snapshot: set[str] = set()
         self._switch_level = 0
-        self._feed_state = FeedState.INIT
+        self._feed_state = FeedState.NEW
         self._halted_since: float | None = None
         self._halt_broadcast = False
         self._last_active: str | None = None
@@ -941,10 +927,12 @@ class LiveHub:
         *,
         stale: list[str] | None = None,
         force: bool = False,
+        silent: bool = False,
     ) -> None:
         """Single transition authority: log + broadcast exactly once per
-        actual transition (or when forced, e.g. a changed stale list)."""
-        changed = to_state is not self._feed_state or force
+        actual transition (or when forced, e.g. a changed stale list).
+        ``silent`` records the state without a log/broadcast (idle reset)."""
+        changed = (to_state is not self._feed_state or force) and not silent
         self._feed_state = to_state
         if to_state is FeedState.HALTED:
             self._halt_broadcast = True
@@ -1127,8 +1115,8 @@ class LiveHub:
                 self._active = None
                 # No subscriptions remain: back to INIT (status reports
                 # halted while idle, as before) without a broadcast.
-                if self._feed_state is not FeedState.INIT:
-                    self._feed_state = FeedState.INIT
+                if self._feed_state is not FeedState.NEW:
+                    self._set_feed_state(FeedState.NEW, None, "idle", silent=True)
                     self._halted_since = None
                     self._halt_broadcast = False
         if feed is not None:
@@ -1143,10 +1131,10 @@ class LiveHub:
     def _supervisor_thread(self) -> threading.Thread | None:
         return self._supervisor.thread if self._supervisor is not None else None
 
-    def _ensure_supervisor(self) -> FeedSupervisor:
+    def _ensure_supervisor(self) -> RebalanceActor:
         if self._supervisor is None:
             interval = max(1.0, min(2.0, self._config.stale_after_seconds / 3))
-            self._supervisor = FeedSupervisor(
+            self._supervisor = RebalanceActor(
                 self, interval, timeout=2 * self._config.request_timeout
             )
         self._supervisor.start()

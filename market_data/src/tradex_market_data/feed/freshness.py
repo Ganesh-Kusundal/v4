@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterable
-from datetime import datetime, time as _time_of_day
+from datetime import datetime
+from datetime import time as _time_of_day
 
 from tradex_domain.instruments import Instrument
 from tradex_domain.market_calendar import IST, NSETradingCalendar

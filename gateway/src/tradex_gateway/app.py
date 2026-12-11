@@ -42,7 +42,7 @@ from tradex_gateway.routes import (
     stream,
 )
 from tradex_gateway.routes.deps import _run, _run_history
-from tradex_gateway.snapshots import QuoteSnapshots
+from tradex_market_data.feed.snapshots import QuoteSnapshots
 from tradex_gateway.yahoo import YahooConfig, build_yahoo_runtime
 
 log = logging.getLogger(__name__)

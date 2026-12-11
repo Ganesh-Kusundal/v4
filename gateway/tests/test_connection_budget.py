@@ -17,7 +17,7 @@ import asyncio
 
 from gateway_support import FakeBroker, FakeClock, equity, gateway_config, make_quote
 from tradex_gateway.brokers import BrokerRuntime
-from tradex_gateway.connection_manager import ConnectionManager
+from tradex_market_data.feed.connection_manager import ConnectionManager
 from tradex_gateway.directory import InstrumentDirectory
 from tradex_gateway.live import LiveHub
 from tradex_gateway.router import MarketDataRouter

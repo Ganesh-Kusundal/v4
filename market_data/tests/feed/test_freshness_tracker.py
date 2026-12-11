@@ -9,7 +9,7 @@ from datetime import datetime
 
 from gateway_support import FakeClock, equity, index, option
 from tradex_domain.market_calendar import IST
-from tradex_gateway.freshness import FreshnessTracker
+from tradex_market_data.feed.freshness import FreshnessTracker
 
 
 def _tracker(clock, wall):

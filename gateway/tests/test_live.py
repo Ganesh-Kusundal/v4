@@ -24,7 +24,7 @@ from tradex_gateway.live import LiveHub
 from tradex_gateway.market import CachedDepth
 from tradex_gateway.router import MarketDataRouter
 from tradex_domain.market_calendar import IST
-from tradex_gateway.snapshots import QuoteSnapshots
+from tradex_market_data.feed.snapshots import QuoteSnapshots
 
 
 async def _drain(queue: asyncio.Queue) -> list[dict]:

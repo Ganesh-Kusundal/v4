@@ -1,4 +1,4 @@
-"""FeedSupervisor: single-owner actor for feed-state transitions (C11).
+"""RebalanceActor: single-owner actor for feed-state transitions (C11).
 
 Strangler step from the gateway reliability workstream (T34): all
 feed-selection work (rebalance on subscribe/unsubscribe, periodic stale
@@ -27,7 +27,7 @@ class _RebalanceRequest:
     future: Future | None = None
 
 
-class FeedSupervisor:
+class RebalanceActor:
     """Serializes rebalance + monitor-cycle execution onto one thread."""
 
     def __init__(self, hub: Any, interval: float, timeout: float = 60.0) -> None:
