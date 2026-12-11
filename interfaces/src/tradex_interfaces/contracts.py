@@ -62,6 +62,28 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ApiErrorDetail(BaseModel):
+    """One error object inside the ``{error: {...}}`` envelope (W4A T4 prep).
+
+    Prepared here so the schema snapshot describes the target shape
+    ``{error: {code, message, correlation_id}}``; INT applies it in
+    ``fastapi_app``'s handlers at the 4a merge (W4A does not edit that file).
+    ``code`` stays free-form here — the closed machine-readable set is
+    ``tradex_interfaces.models.ErrorCode``. ``correlation_id`` is optional so
+    handlers predating its minting still validate.
+    """
+
+    code: str
+    message: str
+    correlation_id: str | None = None
+
+
+class ApiErrorResponse(BaseModel):
+    """The one error envelope every route answers with (INT T4 at merge)."""
+
+    error: ApiErrorDetail
+
+
 class VersionedResponse(BaseModel):
     """Base for every top-level response: carries the wire-contract version.
 
@@ -763,6 +785,8 @@ class WSReplaySpeedRequest(_Strict):
 
 
 __all__ = [
+    "ApiErrorDetail",
+    "ApiErrorResponse",
     "MAX_SERIES_BARS",
     "MAX_SUBSCRIBE_BARS",
     "MAX_SUBSCRIBE_INSTRUMENTS",
