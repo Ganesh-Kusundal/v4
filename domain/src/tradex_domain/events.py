@@ -7,8 +7,8 @@ All events inherit from ``DomainEvent`` which provides ``timestamp`` and
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
@@ -40,7 +40,7 @@ class DomainEvent:
                 f"{cls.__name__} must declare stream = 'orders' or 'system'"
             )
 
-    timestamp: datetime
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
     correlation_id: CorrelationId | None = None
 
 
