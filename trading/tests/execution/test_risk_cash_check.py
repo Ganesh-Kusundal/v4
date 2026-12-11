@@ -60,7 +60,7 @@ def _risk_with_cash(cash: Decimal) -> RiskManager:
     The new `cash_provider` parameter is the GREEN step's seam.
     """
     ledger = CashLedger(initial=cash, allow_negative=False)
-    rm = RiskManager()
+    rm = RiskManager(allow_short=True)
     rm.bind_cash_provider(lambda: ledger.cash)
     return rm, ledger
 

@@ -19,7 +19,12 @@ from typing import TYPE_CHECKING, Any
 from tradex_domain.enums import OrderSide, OrderStatus
 from tradex_domain.execution import OrderRequest
 from tradex_domain.protocols import Clock
-from tradex_domain.risk_budget import RiskBudget, resolve_strategy_id
+from tradex_domain.risk_budget import (
+    RiskBudget,
+    RiskLimits,
+    is_unbounded,
+    resolve_strategy_id,
+)
 
 if TYPE_CHECKING:
     from tradex_domain.execution import Order, Position
@@ -56,10 +61,9 @@ class RiskManager:
         #: Short-selling policy. When False, a SELL that would open or
         #: grow a short position is denied; a SELL that only trims or
         #: closes a long stays allowed (flattening is never blocked).
-        #: Class-level default True preserves every existing direct
-        #: constructor; ``boot()`` binds ``RiskConfig.allow_short``
-        #: (default False) so the platform boundary is safe by default.
-        allow_short: bool = True,
+        #: Fail closed: defaults to False here and in ``RiskConfig`` (INT
+        #: ruling), so a manager built without a policy refuses shorts.
+        allow_short: bool = False,
         positions_provider: Callable[[], list[Position]] | None = None,
         price_provider: Callable[[Any], Quote | None] | None = None,
         reject_unknown_market_value: bool = False,
@@ -84,7 +88,23 @@ class RiskManager:
         #: residual against every exposure cap until a confirmed
         #: terminal status. Bound by startup to ``engine.cache.all_orders``.
         orders_provider: Callable[[], list[Order]] | None = None,
+        limits: RiskLimits | None = None,
     ) -> None:
+        # Dual constructor (shim until INT drops the legacy limit kwargs):
+        # ``limits=`` wins over the same-named kwargs; UNBOUNDED -> None (no cap).
+        if limits is not None:
+            def _cap(v: Any) -> Any:
+                return None if is_unbounded(v) else v
+
+            max_order_value = _cap(limits.max_order_value)
+            max_position_value = _cap(limits.max_position_value)
+            max_orders_per_minute = _cap(limits.max_orders_per_minute)
+            max_daily_loss_amt = _cap(limits.max_daily_loss_amt)
+            max_drawdown_pct = _cap(limits.max_drawdown_pct)
+            max_gross_exposure = limits.max_gross_exposure
+            max_net_exposure = limits.max_net_exposure
+            require_fresh_marks = limits.require_fresh_marks
+            max_mark_age_seconds = limits.max_mark_age_seconds
         self._max_order_value = max_order_value
         self._max_position_value = max_position_value
         self._max_orders_per_minute = max_orders_per_minute
@@ -178,7 +198,7 @@ class RiskManager:
         #: and exposure/drawdown/daily-loss gauges.
         self._metrics: MetricsRegistry | None = metrics
         #: C3: last deny reason string (set under _lock in _deny()).
-        #: ponytail: TOCTOU race if check_order() called concurrently; check()
+        #: ponytail: TOCTOU race if _last_deny_reason is read concurrently; check()
         #: (the production path in the engine) is not affected.
         self._last_deny_reason: str = ""
 
@@ -1318,14 +1338,3 @@ class RiskManager:
         with self._lock:
             self._recent_orders.clear()
             self._rejected_count = 0
-
-    def check_order(
-        self, request: OrderRequest, context: object = None,
-        *, exclude_order_id: str | None = None,
-    ) -> RiskCheckResult:
-        """v3-parity risk check returning rich result with the actual deny reason."""
-        approved = self.check(request, exclude_order_id=exclude_order_id)
-        return RiskCheckResult(
-            approved=approved,
-            reason="" if approved else self._last_deny_reason,
-        )
