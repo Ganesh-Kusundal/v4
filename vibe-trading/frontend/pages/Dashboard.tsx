@@ -95,8 +95,10 @@ function formatSignedPct(value: number | null, decimals = 2): string {
 
 function formatRunReturn(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  const pct = Math.abs(value) <= 3 ? value * 100 : value;
-  return formatSignedPct(pct, 1);
+  // Server `total_return` is a fraction (0.12 = +12%), the same unit the
+  // formatters' PCT_KEYS path renders. Convert by that documented unit —
+  // never guess magnitude.
+  return formatSignedPct(value * 100, 1);
 }
 
 function formatShortDate(iso: string | undefined): string {
