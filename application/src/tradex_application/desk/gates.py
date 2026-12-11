@@ -6,6 +6,7 @@ arguments (``Candidate`` + ``MarketView``); the desk reads no market data itself
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -13,6 +14,23 @@ from tradex_application.desk._num import to_fixed
 from tradex_application.desk.types import Candidate, MarketView
 
 _MIN_TOP_BOOK_COVERAGE = 3
+
+
+def _fin(*xs: float) -> bool:
+    return all(math.isfinite(x) for x in xs)
+
+
+def _fixed(x: float) -> float:
+    """``Number(x.toFixed(2))`` that passes NaN/inf through, as JS does."""
+    return to_fixed(x, 2) if math.isfinite(x) else x
+
+
+def _js_str(x: float) -> str:
+    return (
+        f"{x:.2f}"
+        if math.isfinite(x)
+        else ("NaN" if math.isnan(x) else "Infinity" if x > 0 else "-Infinity")
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +54,9 @@ class GateResult:
 
 
 def _liquidity(m: MarketView, price: float, planned_qty: int) -> list[str]:
+    if not _fin(m.price, m.bid_price, m.ask_price, m.avg_daily_volume):
+        # Unlike the TS (NaN compares false, so it passes), unverifiable liquidity rejects.
+        return ["Gate 1: Non-finite price/bid/ask/volume (liquidity unverifiable)"]
     reasons: list[str] = []
     spread = to_fixed(max(0.0, m.ask_price - m.bid_price), 2)
     if m.avg_daily_volume < 100_000:
@@ -53,17 +74,21 @@ def _liquidity(m: MarketView, price: float, planned_qty: int) -> list[str]:
 
 def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
     c, m = candidate, market
-    price = max(0.05, m.price)
-    spread = to_fixed(max(0.0, m.ask_price - m.bid_price), 2)
+    price = max(0.05, m.price) if math.isfinite(m.price) else math.nan
+    spread = (
+        _fixed(max(0.0, m.ask_price - m.bid_price)) if _fin(m.bid_price, m.ask_price) else math.nan
+    )
     g1 = _liquidity(m, price, c.planned_quantity)
 
-    atr_pct = to_fixed(m.atr14 / price * 100, 2)
+    atr_pct = _fixed(m.atr14 / price * 100)
     min_atr, max_atr = (0.35, 2.5) if m.atr_timeframe == "15m" else (1.0, 5.5)
     vol_ok = min_atr <= atr_pct <= max_atr
 
     hard = c.is_circuit_prone is True or c.is_t2t is True or c.is_low_free_float is True
     unknown = c.is_circuit_prone is None or c.is_t2t is None
-    drop_unverified = m.day_change_pct <= -15 and c.corporate_action_verified is not True
+    drop_unverified = (
+        not math.isfinite(m.day_change_pct) or m.day_change_pct <= -15
+    ) and c.corporate_action_verified is not True
     restr_ok = not hard and not unknown and not drop_unverified
 
     catalyst_ok = c.catalyst_type != "None" and c.is_fresh_news
@@ -76,9 +101,9 @@ def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
     reasons: list[str] = list(g1)
     if not vol_ok:
         reasons.append(
-            f"Gate 2: Stagnant / dead stock (ATR {atr_pct:.2f}%)"
+            f"Gate 2: Stagnant / dead stock (ATR {_js_str(atr_pct)}%)"
             if atr_pct < min_atr
-            else f"Gate 2: Extreme volatility (ATR {atr_pct:.2f}%)"
+            else f"Gate 2: Extreme volatility (ATR {_js_str(atr_pct)}%)"
         )
     if not restr_ok:
         if c.is_circuit_prone is True:
@@ -91,7 +116,9 @@ def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
             reasons.append("Gate 3: T2T status unverified (core directory did not say)")
         if c.is_low_free_float is True:
             reasons.append("Gate 3: Low public free-float stock")
-        if drop_unverified:
+        if not math.isfinite(m.day_change_pct):
+            reasons.append("Gate 3: Day change non-finite (corporate action unverifiable)")
+        elif drop_unverified:
             reasons.append("Gate 3: Unverified ~20% drop — check split/bonus corporate action")
 
     warnings: list[str] = []
@@ -105,7 +132,7 @@ def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
         )
     if c.catalyst_type != "None" and not c.is_fresh_news:
         warnings.append("Catalyst freshness check failed: move may already be priced in.")
-    if m.beta is None:
+    if m.beta is None or not math.isfinite(m.beta):
         warnings.append("Beta unverified: insufficient aligned history vs Nifty 50.")
     elif m.beta < 1.0:
         warnings.append("Beta below 1.0: historically moves less than Nifty.")

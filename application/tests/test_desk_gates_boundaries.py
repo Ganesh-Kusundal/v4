@@ -10,7 +10,7 @@ from tradex_application.desk import Candidate, evaluate_gates, plan_position
 
 FX = json.loads((Path(__file__).parent / "data/desk_ts_parity.json").read_text())
 # TS passes these silently (NaN compares false); fail-closed is pinned in test_desk_nonfinite.py.
-_NF_DIVERGES = {"nf-bid-nan", "nf-volume-nan", "nf-daychange-nan", "nf-price-nan"}
+_NF_DIVERGES = {"nf-bid-nan", "nf-ask-inf", "nf-volume-nan", "nf-daychange-nan", "nf-price-nan"}
 
 
 @pytest.mark.parametrize(
