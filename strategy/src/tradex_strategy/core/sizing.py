@@ -110,7 +110,7 @@ from tradex_domain.enums import AssetClass, OrderSide
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
 
-from tradex_strategy.core.brackets import declared_levels, is_valid_bracket
+from tradex_strategy.core.brackets import is_valid_bracket, signal_levels
 
 log = logging.getLogger(__name__)
 
@@ -603,7 +603,7 @@ class PositionSizer:
                 f"{self._label}: stated quantity {stated} of {symbol} rounds to no "
                 f"whole lot of {lot}"
             )
-        stop, target = declared_levels(getattr(signal, "metadata", None))
+        stop, target = signal_levels(signal)
         distance = (
             abs(price - stop.value)
             if stop is not None and _declared_bracket_ok(signal, price, stop, target)
@@ -628,7 +628,7 @@ class PositionSizer:
     ) -> SizingDecision:
         """The risk formula against the declared stop, or the honest fallback."""
         equity = self.equity()
-        stop, target = declared_levels(getattr(signal, "metadata", None))
+        stop, target = signal_levels(signal)
         distance = abs(price - stop.value) if stop is not None else None
         missing: list[str] = []
         if self._risk_fraction is None:

@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from tradex_domain import OrderSide, Signal
+from tradex_domain.strategy import Bracket
+from tradex_strategy.core.brackets import STOP_KEY, TARGET_KEY, _as_price
 
 
 def build_signal(
@@ -19,9 +21,14 @@ def build_signal(
     metadata: dict[str, Any] | None = None,
 ) -> Signal:
     meta = dict(metadata) if metadata else {}
+    bracket = None
     if stop is not None and target is not None:
-        meta["stop_loss_price"] = stop
-        meta["target_price"] = target
+        lo, hi = _as_price(stop, STOP_KEY), _as_price(target, TARGET_KEY)
+        if lo is not None and hi is not None:
+            bracket = Bracket(stop=lo, target=hi)
+        else:  # unusable value: old metadata path, so the order drops it loudly
+            meta[STOP_KEY] = stop
+            meta[TARGET_KEY] = target
     return Signal(
         instrument=instrument,
         direction=direction,
@@ -29,6 +36,7 @@ def build_signal(
         reason=reason,
         metadata=meta,
         timestamp=timestamp,
+        bracket=bracket,
     )
 
 

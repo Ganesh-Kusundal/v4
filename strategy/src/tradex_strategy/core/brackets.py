@@ -102,6 +102,18 @@ def declared_levels(metadata: Any) -> tuple[Price | None, Price | None]:
     )
 
 
+def signal_levels(signal: Any) -> tuple[Price | None, Price | None]:
+    """``(stop, target)`` a signal declares: typed ``Signal.bracket`` first.
+
+    shortcut: falls back to the deprecated metadata price keys (W2A keeps them
+    readable one wave); delete the fallback with the last metadata writer.
+    """
+    bracket = getattr(signal, "bracket", None)
+    if bracket is not None:
+        return (bracket.stop, bracket.target)
+    return declared_levels(getattr(signal, "metadata", None))
+
+
 def is_valid_bracket(side: OrderSide, entry: Price, stop: Price, target: Price) -> bool:
     """Whether the pair protects *entry* on the side being traded.
 
@@ -135,10 +147,13 @@ def protective_request(
     gets the order it would have built before, plus the legs when there are legs
     to carry.
     """
-    stop, target = declared_levels(getattr(signal, "metadata", None))
+    stop, target = signal_levels(signal)
     metadata = getattr(signal, "metadata", None)
+    bracket = getattr(signal, "bracket", None)
     trailing = (
-        _as_price(metadata.get(TRAILING_KEY), TRAILING_KEY)
+        bracket.trail
+        if bracket is not None and bracket.trail is not None
+        else _as_price(metadata.get(TRAILING_KEY), TRAILING_KEY)
         if isinstance(metadata, dict)
         else None
     )

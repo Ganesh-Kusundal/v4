@@ -137,3 +137,53 @@ def test_declared_levels_reads_each_key_independently(
     metadata: dict, expected: tuple
 ) -> None:
     assert declared_levels(metadata) == expected
+
+
+# --- W2C T1: the typed ``Signal.bracket`` is the declaration path ------------
+
+from hypothesis import given, settings  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+from tradex_domain.strategy import Bracket  # noqa: E402
+
+
+def _typed(side: OrderSide, stop: str, target: str) -> Signal:
+    return Signal(
+        instrument=Equity.of("NSE", "RELIANCE"),
+        direction=side,
+        strength=1.0,
+        reason="test",
+        bracket=Bracket(stop=Price(value=Decimal(stop)), target=Price(value=Decimal(target))),
+    )
+
+
+def test_protective_request_uses_bracket() -> None:
+    request = _request(_typed(OrderSide.BUY, "2450", "2600"))
+
+    assert isinstance(request, BracketOrderRequest)
+    assert request.stop_loss_price == Price(value=Decimal("2450"))
+    assert request.target_price == Price(value=Decimal("2600"))
+
+
+def test_bracket_wins_over_metadata() -> None:
+    signal = Signal(
+        instrument=Equity.of("NSE", "RELIANCE"), direction=OrderSide.BUY, strength=1.0,
+        reason="t", metadata={STOP_KEY: 1.0, TARGET_KEY: 2.0},
+        bracket=Bracket(stop=Price(value=Decimal("2450")), target=Price(value=Decimal("2600"))),
+    )
+    assert _request(signal).stop_loss_price == Price(value=Decimal("2450"))
+
+
+_px = st.decimals(min_value=Decimal("1"), max_value=Decimal("5000"), places=2)
+
+
+@settings(max_examples=100, deadline=None)
+@given(side=st.sampled_from(list(OrderSide)), entry=_px, stop=_px, target=_px)
+def test_bracket_geometry_property(
+    side: OrderSide, entry: Decimal, stop: Decimal, target: Decimal
+) -> None:
+    """Valid pair at the fill price is protected; anything else degrades, never raises."""
+    request = _request(_typed(side, str(stop), str(target)), entry=str(entry))
+    valid = (stop < entry < target) if side is OrderSide.BUY else (target < entry < stop)
+    assert isinstance(request, BracketOrderRequest) is valid
+    if not valid:
+        assert request.stop_loss_price is None and request.target_price is None
