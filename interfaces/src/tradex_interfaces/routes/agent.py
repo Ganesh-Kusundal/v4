@@ -269,6 +269,52 @@ def list_sessions(store: AgentStore = Depends(get_agent_store)) -> list[dict[str
     return store.list_sessions()
 
 
+class SessionRename(BaseModel):
+    title: str
+
+
+@router.patch("/sessions/{session_id}", dependencies=[Depends(require_csrf_if_session)])
+def rename_session(
+    session_id: str, body: SessionRename, store: AgentStore = Depends(get_agent_store)
+) -> dict[str, Any]:
+    _require_session(store, session_id)
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="title must be non-empty")
+    store.rename_session(session_id, title)
+    return _require_session(store, session_id)
+
+
+@router.delete(
+    "/sessions/{session_id}",
+    status_code=204,
+    dependencies=[Depends(require_csrf_if_session)],
+)
+def delete_session(session_id: str, store: AgentStore = Depends(get_agent_store)) -> None:
+    _require_session(store, session_id)
+    store.delete_session(session_id)
+
+
+@router.post("/sessions/{session_id}/cancel", dependencies=[Depends(require_csrf_if_session)])
+def cancel_run(
+    session_id: str, request: Request, store: AgentStore = Depends(get_agent_store)
+) -> dict[str, Any]:
+    """Ask the session's running turn to stop at its next step boundary."""
+    _require_session(store, session_id)
+    flag = _cancel_flags(request).get(session_id)
+    if flag is None:
+        return {"cancelled": False}
+    flag.set()
+    return {"cancelled": True}
+
+
+def _cancel_flags(request: Request) -> dict[str, threading.Event]:
+    flags = getattr(request.app.state, "agent_cancels", None)
+    if flags is None:
+        flags = request.app.state.agent_cancels = {}
+    return flags
+
+
 @router.get("/sessions/{session_id}/messages")
 def list_messages(
     session_id: str, store: AgentStore = Depends(get_agent_store)
@@ -375,6 +421,9 @@ async def post_message(
     model = get_agent_model(request, body.model)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Event | None] = asyncio.Queue()
+    flags = _cancel_flags(request)
+    cancel_flag = flags.setdefault(session_id, threading.Event())
+    cancel_flag.clear()
 
     def emit(event: Event) -> None:
         stored = store.append_event(session_id, event)
@@ -393,10 +442,12 @@ async def post_message(
                 user_text=text,
                 model=model,
                 emit=emit,
+                cancel=cancel_flag.is_set,
             )
         except Exception as exc:  # last resort: the stream must be terminated
             emit(TurnError(message=str(exc) or type(exc).__name__))
         finally:
+            flags.pop(session_id, None)
             try:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
             except RuntimeError:

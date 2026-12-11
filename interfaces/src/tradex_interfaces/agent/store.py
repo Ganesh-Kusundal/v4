@@ -202,6 +202,31 @@ class AgentStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def delete_session(self, session_id: str) -> bool:
+        """Delete a session; messages, calls, runs, events and reports cascade."""
+        with self._lock:
+            cursor = self._conn.execute("DELETE FROM agent_sessions WHERE id = ?", (session_id,))
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def rename_session(self, session_id: str, title: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE agent_sessions SET title = ?, updated_at = ? WHERE id = ?",
+                (title, _now(), session_id),
+            )
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def title_if_empty(self, session_id: str, title: str) -> None:
+        """Auto-title: only ever fills a blank title, so a user's name is never overwritten."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_sessions SET title = ? WHERE id = ? AND title = ''",
+                (title, session_id),
+            )
+            self._conn.commit()
+
     # -- provider keys ----------------------------------------------------
     def set_provider_key(self, provider: str, api_key: str | None) -> None:
         """Store (or, with ``None``/empty, clear) the API key for a provider."""
