@@ -205,7 +205,7 @@ def _caps(runtime: Any) -> Any:
     response_model=CompatHealthResponse,
     response_model_exclude_none=True,
 )
-async def health(request: Request) -> CompatHealthResponse:
+async def compat_health(request: Request) -> CompatHealthResponse:
     runtimes_now = request.app.state.runtimes or {}
     ready = any(r.available for r in runtimes_now.values() if not r.exclusive)
     hub = getattr(request.app.state, "hub", None)
