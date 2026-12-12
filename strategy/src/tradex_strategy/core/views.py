@@ -37,12 +37,28 @@ class MarketView:
     facade over a live cache.)
     """
 
-    __slots__ = ("_quotes",)
+    __slots__ = ("_quotes", "_bars")
 
-    def __init__(self, quotes: Mapping[Any, Quote]) -> None:
+    def __init__(
+        self,
+        quotes: Mapping[Any, Quote],
+        *,
+        bars: Mapping[Any, Iterable[Any]] | None = None,
+    ) -> None:
         # No copy: the proxy wraps the engine's own dict, so a later quote is
         # visible and no per-event allocation scales with the symbol count.
         self._quotes: Mapping[Any, Quote] = MappingProxyType(quotes)
+        # Bar series by instrument, when the caller has them (W6A T3). The
+        # series are snapshotted as tuples because a bar append during a run
+        # must not silently change what an earlier ``at()`` call meant.
+        self._bars: dict[Any, tuple[Any, ...]] | None = (
+            None
+            if bars is None
+            else {
+                getattr(key, "instrument_id", key): tuple(series)
+                for key, series in bars.items()
+            }
+        )
 
     def quote(self, instrument: Any) -> Quote | None:
         """Latest quote for *instrument*, or None if none was seen."""
@@ -52,6 +68,40 @@ class MarketView:
         """Last traded price for *instrument*, or None if none was seen."""
         quote = self.quote(instrument)
         return None if quote is None else quote.ltp
+
+    def at(self, ts: Any) -> dict[Any, Any]:
+        """Every linked instrument's last bar at or before *ts*, keyed by id.
+
+        This is the cross-instrument read a derivative strategy needs: an option
+        bar at ``ts`` may be read against its underlying's state at ``ts``, and
+        the underlying's *next* bar is never visible. Causality is enforced by
+        the comparison, not by the caller's discipline, and a bar stamped
+        exactly at ``ts`` counts as seen.
+
+        An instrument with no bar at or before *ts* is absent from the result,
+        not present with a ``None``: "no bar yet" and "a bar whose value is
+        unknown" are different answers, and a strategy that could not tell them
+        apart would read an unwarmed series as a zero.
+
+        Order is by instrument id so two runs agree. Naive against aware
+        timestamps raises ``ValueError`` instead of comparing wall clocks from
+        two different timescales.
+        """
+        if not self._bars:
+            return {}
+        out: dict[Any, Any] = {}
+        for key in sorted(self._bars, key=str):
+            bar = _last_at_or_before(self._bars[key], ts)
+            if bar is not None:
+                out[key] = bar
+        return out
+
+    def bar_at(self, instrument: Any, ts: Any) -> Any | None:
+        """*instrument*'s last bar at or before *ts*, or None."""
+        if not self._bars:
+            return None
+        key = getattr(instrument, "instrument_id", instrument)
+        return _last_at_or_before(self._bars.get(key, ()), ts)
 
     def __contains__(self, instrument_id: Any) -> bool:
         return instrument_id in self._quotes
@@ -90,6 +140,32 @@ class PortfolioView:
             if position.instrument.instrument_id == inst_id:
                 return position
         return None
+
+
+def _last_at_or_before(bars: tuple[Any, ...], ts: Any) -> Any | None:
+    """The last bar in *bars* stamped at or before *ts* (a binary search).
+
+    Bars are stored in time order by every producer, so the last one that is
+    not later than *ts* is the answer — a bisect, not a scan, because this runs
+    per instrument per event.
+    """
+
+    if not bars:
+        return None
+    first_stamp = bars[0].timestamp
+    if (first_stamp.tzinfo is None) != (getattr(ts, "tzinfo", None) is None):
+        raise ValueError(
+            "at() was given a timestamp on a different timescale than the bars "
+            f"(bar {first_stamp!r}, query {ts!r})"
+        )
+    lo, hi = 0, len(bars)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if bars[mid].timestamp <= ts:
+            lo = mid + 1
+        else:
+            hi = mid
+    return bars[lo - 1] if lo else None
 
 
 __all__ = ["MarketView", "PortfolioView"]

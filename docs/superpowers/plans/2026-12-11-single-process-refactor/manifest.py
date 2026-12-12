@@ -17,7 +17,8 @@ WAVE = {"W0": "0", "W0V": "0", "W1A": "1", "W1B": "1", "W1C": "1", "W1D": "1", "
         "W2A": "2a", "W2B": "2b", "W2C": "2b", "W2D": "2b",
         "W3B": "3a", "W3A": "3b", "W3C": "3c", "W3D": "3c", "W3E": "6", "W3F": "6", "W3G": "6",  # D8: platform features run after the refactor
         "W4A": "4a", "W4B": "4a", "W4C": "4a", "W4D": "4a", "W4E": "4b", "W4F": "4c",
-        "W5A": "5", "W5B": "5", "W5D": "5"}  # D9: W5C (moving tests) dropped
+        "W5A": "5", "W5B": "5", "W5D": "5",  # D9: W5C (moving tests) dropped
+        "W6A": "6"}  # D8: derivatives, own sub-plan; registered by INT before wave 6 (W6A OPEN 1)
 # INT (the integrator) runs alone between waves, so it never conflicts.
 I = "interfaces/src/tradex_interfaces/"
 R = "runtime/src/tradex_runtime/"
@@ -56,6 +57,14 @@ RULES = [
     ("execution/src/tradex_execution/slippage.py", "W1A W3G W5B", "modify"), ("execution/src/tradex_execution/sqlite_event_store.py", "W1A W3B W5B", "modify"),
     ("execution/src/tradex_execution/research_run_store.py", "W3A", "modify"), ("execution/", "W1A W5B", "modify"),
     ("brokers/", "W1D W5B", "modify"),
+    # W6A (derivatives, D8): the contract key and the lake partition are its own files; the
+    # cross-instrument read is added to the existing view (INT registration, W6A OPEN 1).
+    # These come before the directory rules because the first match wins, and W6A is wave 6
+    # while W3F already owns wave 6 in market_data — a prefix rule would collide.
+    ("market_data/src/tradex_market_data/derivatives.py", "W6A", "create"),
+    ("market_data/tests/test_derivatives.py", "W6A", "create"),
+    ("strategy/src/tradex_strategy/core/views.py", "W2C W5B W6A", "modify"),
+    ("strategy/tests/test_market_view_at.py", "W6A", "create"),
     ("market_data/", "W1B W3B W3F", "modify"),
     ("analytics/src/tradex_analytics/goldens/", "W2B", "delete"), ("analytics/src/tradex_analytics/sensitivity.py", "W2B", "delete"),
     ("analytics/tests/test_sensitivity.py", "W2B", "delete"), ("analytics/", "W2B W3E W4C", "modify"),

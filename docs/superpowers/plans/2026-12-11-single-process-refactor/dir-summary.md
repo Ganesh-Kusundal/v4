@@ -14,12 +14,12 @@
 | `.github/workflows` | 2 | INT | modify |
 | `.pi/skills` | 1 | - | untouched |
 | `.qoder/skills` | 1 | - | untouched |
-| `.run-logs` | 4 | - | untouched |
+| `.run-logs` | 5 | - | untouched |
 | `.trae/skills` | 1 | - | untouched |
 | `Dependencies` | 5 | - | untouched |
 | `analytics` | 1 | W2B W3E W4C | modify |
-| `analytics/src/tradex_analytics` | 42 | W2B W3E W4C | modify |
-| `analytics/tests` | 12 | W2B W3E W4C | modify |
+| `analytics/src/tradex_analytics` | 44 | W2B W3E W4C | modify |
+| `analytics/tests` | 13 | W2B W3E W4C | modify |
 | `analytics/tests/data` | 3 | W2B W3E W4C | modify |
 | `application` | 1 | W3A W4B | modify |
 | `application/src/tradex_application` | 14 | W3A W4B | modify |
@@ -64,7 +64,7 @@
 | `docs/specs/0006-intraday-edge-rebuild` | 3 | W5D | modify |
 | `docs/specs/0007-vibe-trading-full-app-blueprint` | 4 | W5D | modify |
 | `docs/superpowers/briefs` | 1 | W5D | modify |
-| `docs/superpowers/plans` | 96 | W5D | modify |
+| `docs/superpowers/plans` | 98 | W5D | modify |
 | `docs/superpowers/specs` | 28 | W5D | modify |
 | `domain` | 1 | W2A | modify |
 | `domain/src/tradex_domain` | 1 | W1A W2A | modify |
@@ -78,7 +78,7 @@
 | `execution/src/tradex_execution` | 1 | W1A W3G W5B | modify |
 | `execution/src/tradex_execution` | 20 | W1A W5B | modify |
 | `execution/src/tradex_execution` | 1 | W3A | modify |
-| `execution/tests` | 21 | W1A W5B | modify |
+| `execution/tests` | 22 | W1A W5B | modify |
 | `httputil` | 1 | - | untouched |
 | `httputil/src/tradex_http` | 2 | - | untouched |
 | `httputil/tests` | 1 | - | untouched |
@@ -100,23 +100,25 @@
 | `interfaces/tests/agent` | 12 | W1E W4A | modify |
 | `interfaces/tests/agent_evals` | 2 | W1E W4A | modify |
 | `market_data` | 1 | W1B W3B W3F | modify |
-| `market_data/src/tradex_market_data` | 50 | W1B W3B W3F | modify |
-| `market_data/tests` | 33 | W1B W3B W3F | modify |
+| `market_data/src/tradex_market_data` | 51 | W1B W3B W3F | modify |
+| `market_data/src/tradex_market_data` | 1 | W6A | create |
+| `market_data/tests` | 34 | W1B W3B W3F | modify |
+| `market_data/tests` | 1 | W6A | create |
 | `market_data/tests/feed` | 27 | W1B W3B W3F | modify |
 | `node_modules/.vite/vitest` | 2 | - | untouched |
 | `node_modules/.vitest-cache` | 7 | - | untouched |
 | `observability` | 1 | W5A | modify |
 | `observability/src/tradex_observability` | 4 | W5A | modify |
 | `observability/tests` | 1 | W4F W5A | modify |
-| `observability/tests` | 4 | W5A | modify |
+| `observability/tests` | 6 | W5A | modify |
 | `reactive` | 1 | W5B | modify |
 | `reactive/src/tradex_reactive` | 4 | W5B | modify |
 | `reactive/tests` | 4 | W5B | modify |
 | `replay` | 1 | W3A W3F | modify |
 | `replay/src/tradex_replay` | 1 | W3A | delete |
-| `replay/src/tradex_replay` | 8 | W3A W3F | modify |
+| `replay/src/tradex_replay` | 9 | W3A W3F | modify |
 | `replay/tests` | 1 | W3A | delete |
-| `replay/tests` | 15 | W3A W3F | modify |
+| `replay/tests` | 16 | W3A W3F | modify |
 | `runtime` | 1 | W3A W5B | modify |
 | `runtime/src/tradex_runtime` | 1 | W1A W3B W3A W3C | modify |
 | `runtime/src/tradex_runtime` | 3 | W3A | delete |
@@ -127,7 +129,7 @@
 | `runtime/src/tradex_runtime` | 6 | W3B | move |
 | `runtime/src/tradex_runtime` | 3 | W3C | modify |
 | `runtime/tests` | 11 | W3A W5B | modify |
-| `scripts` | 14 | - | untouched |
+| `scripts` | 15 | - | untouched |
 | `scripts` | 3 | INT | modify |
 | `scripts` | 2 | W5B | modify |
 | `scripts/tests` | 1 | - | untouched |
@@ -136,9 +138,11 @@
 | `services/duckdb-analytics/tests` | 8 | W4D | modify |
 | `skills/system/run-workflow` | 1 | - | untouched |
 | `strategy` | 1 | W2C W5B | modify |
-| `strategy/src/tradex_strategy` | 38 | W2C W5B | modify |
+| `strategy/src/tradex_strategy` | 37 | W2C W5B | modify |
+| `strategy/src/tradex_strategy` | 1 | W2C W5B W6A | modify |
 | `strategy/tests` | 9 | W2C W5B | modify |
-| `tests` | 15 | INT | modify |
+| `strategy/tests` | 1 | W6A | create |
+| `tests` | 16 | INT | modify |
 | `tests/domain` | 8 | W2A | modify |
 | `tests/golden` | 5 | W0 | modify |
 | `tests/golden/days` | 6 | W0 | modify |

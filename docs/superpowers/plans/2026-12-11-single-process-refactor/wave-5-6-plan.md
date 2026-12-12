@@ -173,3 +173,42 @@ audit_symbol_resolution,reconcile_bars}.py` are `FileNotFoundError`: W1B moved
   code starts.
 - Which environment runs the lanes: this session has no subagent tool, so the
   batches run either inline (one lane at a time) or in a client with subagents.
+
+## 5. Close-out record (2026-12-12)
+
+Waves 5 and 6 are complete except the owner-only items listed in §3b. Both lanes ran inline in
+one session (`executing-plans`; no sub-agent tool was available).
+
+**Wave 5** — `refactor-wave-5` tagged at the W5D closeout commit. W5A recorded stage latency
+(`PipelineMetrics`, 12 tests) and deliberately asserts no CI latency budget: a timing gate on a
+shared runner measures the runner. W5B took the broad-handler count from 355 to 346 by
+extraction and wired the ratchet into the gate, proved by an injected handler failing it. W5D
+fixed three real paths and five dead commands in `CLAUDE.md`, dropped every `path:NNN`, and
+removed the false `_DHAN_INTRADAY_MAX_DAYS` claim; `README`, `ARCHITECTURE` and the diagrams
+lost the gateway rows that no longer exist. The three red root tests were fixed properly (a
+declared `duckdb` dependency, a public `FeedService` seam instead of a foreign private write,
+and a packaging-authority skip for `.worktrees/`).
+
+**Wave 6** — three platform features and derivatives:
+- W3G (`65b85a5a`) — `ModelledDepthFillSource` and `fill_model_name` stamped on every fill;
+  the golden digests were re-pinned with the reason written down (event counts identical, only
+  `Fill.fill_model` became non-null).
+- W3E (`f4095713`) — set-wise research screen, held equal to the pipeline stage by a parity test
+  that runs both implementations on the same bars, including a moving-average feature. The lake
+  arrives through a `LakePort` because `analytics` may not import `market_data`.
+- W3F (`5b2ce546`) — `run_sharded` returns results in shard order, never completion order, and
+  refuses to pretend a shared-cash book can be split; `FeatureCache` keys on every input
+  including a digest of the bars. **The timing check does not support sharding yet**: four
+  golden days took 43.8 ms with 4 workers against 39.2 ms serially (0.90x). Recorded, not
+  hidden.
+- W6A (`wave-6a-derivatives.md`) — derivative lake partitions keyed by the full contract id,
+  expired contracts included, and `MarketView.at(ts)` enforcing causality by construction. Its
+  T1 coverage check **ran and was blocked at resolution**: a contract id minted from a guessed
+  expiry does not exist in Dhan's master (`InstrumentNotFoundError`), and the instrument
+  registry exposes no enumeration API to list the contracts it does know. No broker derivative
+  history is claimed. That listing method is wave 6's first open item.
+
+**Full suite at close-out**: 8 failed, 9443 passed, 19 skipped, 40 xfailed, 21 xpassed in 10:07.
+Every failure is a carried one: four tape-parity, two fee/P&L property (T13, owner), and two
+lake-momentum parity that pass alone and fail in-module — an order-dependent flake, not a
+regression from these waves.
