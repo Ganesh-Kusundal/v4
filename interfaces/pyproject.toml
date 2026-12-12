@@ -27,6 +27,12 @@ dependencies = [
     # Top-level pydantic imports (models/contracts/routes); previously arrived
     # only transitively via fastapi (F9).
     "pydantic>=2,<3",
+    # DuckDB is imported directly by cli_lake.py and routes/lake_query.py +
+    # routes/lake_simulator.py (read-only lake SQL). It used to arrive only
+    # transitively through tradex-market-data, which is not a declaration
+    # (test_dependency_coverage caught it). Same range as market_data and
+    # services/duckdb-analytics.
+    "duckdb>=0.10,<2",
     "fastapi>=0.110,<1",
     "uvicorn>=0.29,<1",
     "httpx>=0.27,<1",

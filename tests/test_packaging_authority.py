@@ -16,9 +16,15 @@ def test_the_shared_tree_is_gone() -> None:
 
 
 def test_nothing_imports_tradex_shared() -> None:
+    """No Python source in this checkout imports the retired shim.
+
+    ``.worktrees/`` and ``.git/`` are skipped: a worktree is a second checkout
+    of this repo with its own history, so it is not source this tree ships, and
+    scanning it makes the test depend on what somebody else left on disk.
+    """
     offenders: list[str] = []
     for path in _ROOT.rglob("*.py"):
-        if "__pycache__" in path.parts or ".venv" in path.parts:
+        if {"__pycache__", ".venv", ".worktrees", ".git"} & set(path.parts):
             continue
         if path.resolve() == _SELF:
             continue

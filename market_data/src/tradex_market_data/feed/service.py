@@ -108,6 +108,15 @@ class FeedService:
     client can inspect. Level choice is bounded by broker capability.
     """
 
+    #: Public seam for the interface layer's shared bar-aggregator registry.
+    #: Opaque on purpose: the registry type lives in ``tradex_interfaces``, and
+    #: ``market_data`` may not import it. The interface layer creates, attaches
+    #: and disposes it; the feed holds the one instance so every stream of a
+    #: session shares the same aggregators instead of building its own. It was
+    #: a private ``_stream_bar_aggregators`` set from the interface layer, which
+    #: is the foreign-private-write the guardrail refuses (REF-5).
+    stream_bar_aggregators: object | None = None
+
     def __init__(
         self,
         broker: BrokerAdapter,

@@ -321,7 +321,7 @@ def test_shared_bar_aggregator_one_instance_per_instrument_timeframe() -> None:
     registry = resolve_bar_aggregator_registry(app, session)
     # Registry lives on the feed object (FeedService-owned storage).
     assert resolve_bar_aggregator_registry(app, session) is registry
-    assert feed._stream_bar_aggregators is registry  # noqa: SLF001
+    assert feed.stream_bar_aggregators is registry
 
     frames_a: list = []
     frames_b: list = []

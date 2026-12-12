@@ -2074,6 +2074,7 @@ name = "tradex-interfaces"
 version = "0.1.0"
 source = { editable = "interfaces" }
 dependencies = [
+    { name = "duckdb" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
@@ -2102,6 +2103,7 @@ agent = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", marker = "extra == 'agent'", specifier = ">=0.40,<1" },
+    { name = "duckdb", specifier = ">=0.10,<2" },
     { name = "fastapi", specifier = ">=0.110,<1" },
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "openai", marker = "extra == 'agent'", specifier = ">=1,<3" },

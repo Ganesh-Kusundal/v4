@@ -229,7 +229,7 @@ class StreamRegistry:
 # One BarAggregator per (instrument, timeframe) for the live path and per
 # (instrument, timeframe, run_id) for replay runs, instead of one per socket.
 # The registry instance is stored on the session's FeedService
-# (``market_feed._stream_bar_aggregators``) when a feed exists, else app-scoped.
+# (``market_feed.stream_bar_aggregators``) when a feed exists, else app-scoped.
 # Each subscriber registers an ``on_frame`` callback; the shared aggregator's
 # frames fan out to every registered callback. Handles delegate the
 # aggregator API (seed_*/flush) but ``dispose`` releases only that
@@ -410,12 +410,12 @@ def resolve_bar_aggregator_registry(app: Any, session: Any) -> SharedBarAggregat
         # isinstance, not None-check: duck-typed fake sessions (MagicMock)
         # auto-create this attribute as a mock, which must not be mistaken
         # for a registry.
-        registry = getattr(feed, "_stream_bar_aggregators", None)
+        registry = getattr(feed, "stream_bar_aggregators", None)
         if isinstance(registry, SharedBarAggregatorRegistry):
             return registry
         registry = SharedBarAggregatorRegistry()
         try:
-            feed._stream_bar_aggregators = registry  # noqa: SLF001
+            feed.stream_bar_aggregators = registry
             return registry
         except Exception:  # noqa: BLE001 — frozen/fake feed: app scope
             pass
