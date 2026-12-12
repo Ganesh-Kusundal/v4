@@ -143,6 +143,8 @@ class SimulatedFillSource(FillModel):
     reaches_venue = False
     #: Owns no OMS projection, so the engine applies position and cash itself.
     position_projection_owned = False
+    #: The label every fill from this source carries (W3G T2).
+    fill_model_name = "simulated"
 
     def __init__(
         self,
@@ -272,6 +274,113 @@ class SimulatedFillSource(FillModel):
         """No-op for simulated fills — backtest orders fill immediately."""
 
 
+class ModelledDepthFillSource(SimulatedFillSource):
+    """Backtest/paper fill source that charges a modelled spread from the bar.
+
+    A fill at the bar's own traded price assumes the order crossed no spread,
+    which is the single largest optimism left in a simulated run. This source
+    prices a buy above the bar's mid and a sell below it by half the modelled
+    spread, then holds the result to what the bar actually printed: a buy is
+    never filled below the bar's low and a sell never above its high, because a
+    price better than anything the bar traded at is a discount, not a model of
+    depth.
+
+    The spread comes from the bar the order is priced against, so a quiet bar
+    fills near its price and a wide one fills worse:
+
+        width      = high - low
+        half_slip  = width * spread_fraction_of_range / 2
+
+    Nothing else is re-implemented (Q4). Impact is the existing ``slippage``
+    family — ``MarketImpactSlippageModel`` over the order's participation when
+    one is supplied — and the liquidity cap is ``SimulatedFillSource``'s
+    ``volume_provider`` + ``max_fill_fraction``. A limit price the bar never
+    reached does not fill: the order is returned resting, with no fill, rather
+    than being filled at a level the market did not offer.
+    """
+
+    #: The label every fill from this source carries (W3G T2).
+    fill_model_name = "modelled_depth"
+
+    def __init__(
+        self,
+        *,
+        bar_provider: Any,
+        spread_fraction_of_range: Decimal | float | str = Decimal("0.1"),
+        portfolio_state: object | None = None,
+        slippage_model: object | None = None,
+        clock: object | None = None,
+        require_reference_timestamp: bool = True,
+        max_fill_fraction: Decimal | float | str = Decimal("1"),
+        volume_provider: Any | None = None,
+    ) -> None:
+        super().__init__(
+            portfolio_state,
+            slippage_model,
+            clock=clock,
+            require_reference_timestamp=require_reference_timestamp,
+            max_fill_fraction=max_fill_fraction,
+            volume_provider=volume_provider,
+        )
+        #: ``(instrument, timestamp) -> Candle | None``: the bar the order is
+        #: priced against. No bar means no spread to model, and the fill falls
+        #: back to the requested price with the label still attached.
+        self._bar_provider = bar_provider
+        self._spread_fraction = Decimal(str(spread_fraction_of_range))
+        if self._spread_fraction < 0:
+            raise ValueError("spread_fraction_of_range must be non-negative")
+
+    def _bar_for(self, request: OrderRequest) -> Candle | None:
+        if self._bar_provider is None:
+            return None
+        return self._bar_provider(request.instrument, request.reference_timestamp)
+
+    def _spread_priced(self, request: OrderRequest, bar: Candle) -> Price:
+        """The bar's mid, moved against the order by half the modelled spread."""
+        mid = bar.ohlc.close
+        half = (bar.ohlc.high.value - bar.ohlc.low.value) * self._spread_fraction / 2
+        if half <= 0:
+            return mid
+        value = mid.value + half if request.side == OrderSide.BUY else mid.value - half
+        return Price(value=value)
+
+    def resolve_fill_price(
+        self, request: OrderRequest, market_price: Price | None = None
+    ) -> Price:
+        """Spread-priced reference, then the shared slippage + limit rules."""
+        bar = self._bar_for(request)
+        reference = market_price
+        if reference is None and bar is not None:
+            reference = self._spread_priced(request, bar)
+        filled = super().resolve_fill_price(request, market_price=reference)
+        if bar is None:
+            return filled
+        # Never better than the bar's own range (W3G T1 proof).
+        if request.side == OrderSide.BUY and filled.value < bar.ohlc.low.value:
+            return bar.ohlc.low
+        if request.side == OrderSide.SELL and filled.value > bar.ohlc.high.value:
+            return bar.ohlc.high
+        return filled
+
+    def submit(self, request: OrderRequest) -> tuple[Order, Fill | None]:
+        """Fill at the modelled depth, or rest when the bar never reached it."""
+        bar = self._bar_for(request)
+        if (
+            bar is not None
+            and request.order_type == OrderType.LIMIT
+            and request.price is not None
+            and (
+                (request.side == OrderSide.BUY and request.price.value < bar.ohlc.low.value)
+                or (
+                    request.side == OrderSide.SELL
+                    and request.price.value > bar.ohlc.high.value
+                )
+            )
+        ):
+            return _make_order(request, status=OrderStatus.ACK), None
+        return super().submit(request)
+
+
 class PaperFillSource(FillModel):
     """Paper fill source — immediate fill at latest quote or request price.
 
@@ -297,6 +406,8 @@ class PaperFillSource(FillModel):
     reaches_venue = False
     #: Owns no OMS projection, so the engine applies position and cash itself.
     position_projection_owned = False
+    #: The label every fill from this source carries (W3G T2).
+    fill_model_name = "paper"
 
     def __init__(
         self,
@@ -381,6 +492,8 @@ class BrokerFillSource(FillModel):
     #: request never crossed. Declared on the class (not the instance) because
     #: it is a property of the source, not of one attempt.
     reaches_venue = True
+    #: The label every fill the venue reports carries (W3G T2).
+    fill_model_name = "broker"
 
     @property
     def submission_boundary_crossed(self) -> bool:

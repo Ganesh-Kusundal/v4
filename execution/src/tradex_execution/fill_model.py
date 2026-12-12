@@ -24,6 +24,14 @@ class FillModel:
     deterministic Fill construction here.
     """
 
+    #: The name every fill this model builds carries in ``Fill.fill_model``.
+    #: Declared on each concrete source (``simulated``, ``paper``, ``broker``,
+    #: ``modelled_depth``) so a result can be labelled with the model that
+    #: produced it instead of being labelled after the fact by whoever reads it.
+    #: ``None`` means "this source did not say", and the fill stays unlabelled
+    #: rather than receiving an invented name.
+    fill_model_name: str | None = None
+
     def __init__(
         self,
         slippage_model: object | None = None,
@@ -130,6 +138,11 @@ class FillModel:
             # Same reason: attribution is only knowable from the order, so it
             # is stamped here rather than inferred downstream.
             strategy_id=order.strategy_id,
+            # And the model that priced it: this is the one place every fill
+            # source builds its Fill, so the label cannot be forgotten on a new
+            # source — a source that does not set ``fill_model_name`` leaves it
+            # ``None``, which reads as "unlabelled", never as a guessed name.
+            fill_model=self.fill_model_name,
         )
 
 

@@ -75,17 +75,23 @@ def test_hash_survives_process_restart() -> None:
 # fail-closed cash (C6) — the supplied engine ran allow_negative_cash=True
 # with no risk manager; (4) the protective-exit model now fires on the run
 # bus (gap-through-stop: 9 -> 16 events, the stop-market exit journalled).
+# W3G (wave 6, 2026-12-12): digests re-pinned because fills now carry the model
+# that produced them. Every scenario keeps its event COUNT (13/18/13/13/13/16) —
+# only the fill payload moved: `Fill.fill_model` was declared nullable by W2A and
+# left empty, and the harness hashes a nullable field only while it is None. So
+# this is a label arriving, not a behaviour change; a price or quantity change
+# would have moved the counts or a PnL assertion too.
 EXPECTED_DIGESTS = {
-    "trend": ("0c9d5c7a483fcb052b83dad157f3ce1290cc001c8ca40e9a8604bc7fdd5b2705", 13),
+    "trend": ("59f3674f94607bc130c9ceb7c49e354fe13186b800649935f1c526446007c0ba", 13),
     "gap-through-stop": (
-        "bed505c5b50da7a51f01b34cacdb47ac6d0ea3e40ec260eb7d5fb7c202e7b41b",
+        "a17328f85a21b496db70c3ee624577b34eb4b89d9aca107052afeb3efd3ccd63",
         18,
     ),
-    "circuit": ("afc625f1e8e8742ccade6e579153dc98f66c574f804fb8be09c1acea8eb90984", 13),
-    "half-day": ("c792a6f3e706e1903ec39492a05d5b7afd58cc7fea4d7e4fe582a545b14f0407", 13),
-    "feed-drop": ("2b43e503cc602598fa8d4fd516359ab44ad19924b1dbe65cac36e91998a6c22c", 13),
+    "circuit": ("5b50483602a09db0525e0bc5b8fefc8bce2f33ce63c6fc2f7d032abc9e2a5e0c", 13),
+    "half-day": ("455c64948cae9d214e66111ef54d9422485a155c292a879216e35e055287c886", 13),
+    "feed-drop": ("8f4128e399fecb470c43badc27817b09b6fdaaf03e0754210ec115330170bafb", 13),
     "restart-mid-day": (
-        "163f9bcb9b14e3e52db7405d40a8fff57bdcba1e7e2e9705c08687ed19f5c164",
+        "716cb50d9e932db1c7a1adf20945567daf035800c1c27334d07153721b86f531",
         16,
     ),
 }
