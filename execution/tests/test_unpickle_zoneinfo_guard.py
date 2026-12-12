@@ -8,7 +8,6 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-
 from tradex_execution.sqlite_event_store import (
     ALLOWED_PICKLE_CLASSES,
     UnpickleSecurityError,

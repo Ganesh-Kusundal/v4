@@ -11297,7 +11297,7 @@
     },
     "/v1/health": {
       "get": {
-        "operationId": "health_v1_health_get",
+        "operationId": "compat_health_v1_health_get",
         "responses": {
           "200": {
             "content": {
@@ -11310,7 +11310,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Health"
+        "summary": "Compat Health"
       }
     },
     "/v1/news": {

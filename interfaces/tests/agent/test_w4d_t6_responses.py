@@ -7,7 +7,6 @@ import inspect
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-
 from tradex_interfaces.agent.events import ToolCallStarted
 from tradex_interfaces.agent.llm import ChatMessage
 from tradex_interfaces.agent.store import AgentStore

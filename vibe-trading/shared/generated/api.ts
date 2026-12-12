@@ -1823,8 +1823,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Health */
-        get: operations["health_v1_health_get"];
+        /** Compat Health */
+        get: operations["compat_health_v1_health_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7825,7 +7825,7 @@ export interface operations {
             };
         };
     };
-    health_v1_health_get: {
+    compat_health_v1_health_get: {
         parameters: {
             query?: never;
             header?: never;

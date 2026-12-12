@@ -24,7 +24,7 @@ _ALLOWED = {
     # W4B desk types collide with domain/strategy names (Quote, MarketView,
     # TradingDay, EquityPoint) — rename pass owed (W5B). HistoryRequest:
     # gateway models vs compat router copy (shell dies 4c).
-    "Quote", "MarketView", "TradingDay", "EquityPoint", 
+    "Quote", "MarketView", "TradingDay", "EquityPoint",
     "get_session", "map_order_status", "parse_timestamp",
     # Pre-existing at refactor-base (verified at HEAD 6f889923): gateway vs
     # runtime feed classes. Removed by W3B wave 3a renames (C1: gateway

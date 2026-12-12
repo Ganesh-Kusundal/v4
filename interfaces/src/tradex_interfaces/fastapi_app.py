@@ -42,6 +42,7 @@ from tradex_interfaces.queueing import (  # noqa: F401  (re-exported)
     _enqueue_control,
     _enqueue_drop_oldest,
 )
+
 log = logging.getLogger(__name__)
 
 #: Hard cap on HTTP request-body size, enforced before any body parse.
@@ -254,14 +255,14 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
     from functools import partial
 
     try:
+        from tradex_market_data.config import GatewayConfig
+        from tradex_market_data.feed.broker_runtime import BrokerRuntime
+
         from tradex_interfaces.routes._compat_v1 import (
-            _Metrics,
             _run,
             _run_history,
             wire_compat_state,
         )
-        from tradex_market_data.config import GatewayConfig
-        from tradex_market_data.feed.broker_runtime import BrokerRuntime
 
         cfg = GatewayConfig.from_env()
         if cfg.api_key is None and not cfg.allow_anon:

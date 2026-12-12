@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date, time
+from datetime import date, datetime, time
 from pathlib import Path
 
 import pandas as pd
 import tradex_domain.market_calendar as cal
-from datetime import datetime
-
 from tradex_market_data.gap_detector import _session_grid
 from tradex_market_data.parquet_storage import ParquetStorage
 
