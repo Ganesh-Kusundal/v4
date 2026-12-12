@@ -90,7 +90,8 @@ tree (uncommitted).
   for wave 1 (W1D/W3B lanes); G1 High is the first fix candidate there.
   **L0.3 complete 2026-12-11: all 5 groups reported, no blockers to
   committing; every finding above is recorded with a wave-1 home.**
-- [ ] **L0.3 — Independent review of the uncommitted diff, per package:**
+- [x] **L0.3 — Independent review of the uncommitted diff, per package** (same
+  item as the entry above; kept as the dispatch scope):
   brokers stream fold (R12, R13, subscription API) · runtime R01/R02 ·
   strategy R03/R04/R08 · execution R05/R06/R11 · lake scripts R10/R15 ·
   scanner R16/R17 · gateway G1 · BFF R07/A5. Fresh reviewer subagent per
@@ -133,8 +134,12 @@ tree (uncommitted).
   26bb02f8 bff → f7a5ba04 docs → abd9c1fe manifest regen). Ruff baseline
   deliberately reset (P2 above; ratchet OK at 133). Manifest regenerated:
   2,174 files, `--check` clean (0 conflicts/collisions/unassigned).
-  Tag **`refactor-base` = `abd9c1fe9e74e35ea4bb8961cdcab16a949b6e73`**
-  (recorded in ledger; BASE for all SDD review packages).
+  Tag **`refactor-base`** — the L0 content commit is
+  `abd9c1fe9e74e35ea4bb8961cdcab16a949b6e73`; the tag points at the docs
+  commit that follows it, `470660b6ad8cf8f649c638fb1c8984ae87f6ecc5`
+  ("docs: record L0 completion evidence"). Verified 2026-12-12 with
+  `git rev-parse refactor-base^{commit}`. BASE for all SDD review packages is
+  the tag, so the base to quote is `470660b6`.
   Known reds carried into the tag, all recorded above: L0.5 cash-gate test
   (wave 1), 4 tape-parity tests (W3A lane).
 
@@ -151,9 +156,17 @@ tree (uncommitted).
   137; fixed 4 net-new F841/E741 → **133** (net −3 vs HEAD). Remaining
   wall is mostly E501 in tests — W5B wave 5 owns shrinking it. Ratchet: OK
   at baseline.
-- [ ] **P3** Push `main` so CI runs on the base commit (was 547 ahead).
-- [ ] **P4** TS type-generator dev dependency approved — **recorded yes (D6)**;
-  INT adds it at wave 4a setup, not now.
+- [x] **P3** ✅ 2026-12-12: pushed. `git push origin main` moved `origin/main`
+  `90b13a0d` → `df7ff9a7` (195 commits); `git rev-list --count
+  origin/main..main` = **0**. ⚠️ **CI did not run on it.** Both gates failed
+  in 2 s with every job unstarted — `quality-gate` 48965621822,
+  `parity-gate` 48965621866, each job reporting "The job was not started
+  because your account is locked due to a billing issue". The 2026-12-11 run
+  failed the same way. The push is done; the gate stays off until that
+  billing issue is fixed.
+- [x] **P4** ✅ 2026-12-12: present. `openapi-typescript` is a dev dependency
+  (`vibe-trading/package.json:64`), pinned by
+  `vibe-trading/frontend/__tests__/viteProxy.test.ts:41-42`. Approved as D6.
 
 ## Execution setup once L0 is tagged
 

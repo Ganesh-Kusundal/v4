@@ -61,7 +61,7 @@ No delete, no move, no manifest note. New directories: none. Not owned: `.claude
 |---|---|
 | Review B tests: 547 mentions of `trading/tests` in 61 doc files, to change with the W5C move | dropped: D9 removed the move; the remainder is task 4 |
 | Review B tests / domain-support E25: golden generator scripts name old paths and have no owner | OPEN (question 2) |
-| Review B brokers: docstring-only mixins, "text to docs, W5D" | task 5 |
+| Review B brokers: docstring-only mixins, "text to docs, W5D" | task 5 — **no-op 2026-12-12**: neither file was deleted, so the condition did not happen (`mixins/orders.py` and `mixins/marketdata.py` still hold the REF-8 record) |
 | Review C1: wave labels disagree between plan §5 headings, §0.4 and the manifest | INT (plan upkeep before wave 0); not rewritten in wave 5 |
 | Review C9: stale numbers in plan §3 | INT (plan upkeep); not rewritten in wave 5 |
 | Review C10: plan §5 "Files" lines contradict the manifest | INT (plan upkeep); the briefs carry the manifest's view |

@@ -20,23 +20,38 @@ Counted from the briefs in `ws/` and checked against the tree.
 | W5B T3 | Commit the lower count and hold it | **done** | `scripts/broad_handler_baseline.json`, the CI step in `quality-gate.yml`, `predeploy_gate.sh`, and the `tests/test_broad_handler_baseline.py` pin |
 | W5B T4 | `scripts/mypy_ratchet.py` target list | **done** | `:36` records the gateway removal; 101 errors at baseline |
 | W5B T5 | Stale path comments | no-op | the four comments name tests that still exist (D9) |
-| W5D T1–T5 | Living docs, `CLAUDE.md` path check, diagrams, removed mentions, mixin text | open (4); **T2 done** | `CLAUDE.md` paths and commands checked 2026-12-12 (§3b) |
-| W3E T1–T3 | Set-wise screen, parity hold-together, universe label | open (3) | wave 6 |
-| W3F T1–T3 | Sharded exact run, feature cache, baseline check | open (3) | wave 6 |
-| W3G T1–T3 | Modelled-depth fills, `fill_model` label, spread property | open (3) | wave 6 |
-| W6A sub-plan + T1–T3 | Broker coverage, derivative partitions, `MarketView.at` | open (4) | no manifest rows yet |
+| W5D T1–T5 | Living docs, `CLAUDE.md` path check, diagrams, removed mentions, mixin text | **done**; T5 no-op | T1/T3/T4 landed in `f9b1a925` (the `refactor-wave-5` tag commit, an ancestor of `4bacf524`): the Intraday Edge paragraph now names the Python core, the `tradex_gateway` rows left `README.md` / `docs/ARCHITECTURE.md`, and the diagram sublabel is `vibe-trading/frontend`. T2: §3b. T5: its condition did not happen — `brokers/src/tradex_brokers/common/mixins/orders.py` and `marketdata.py` were never deleted and still hold the REF-8 decision record, so there is no text to move |
+| W3E T1–T3 | Set-wise screen, parity hold-together, universe label | **done** | `37e4a88c` (screen's own two names) and `51da915b` (momentum top-list symbol tie-break); inside `refactor-wave-6` = `9dca8867` |
+| W3F T1–T3 | Sharded exact run, feature cache, baseline check | **done, and slower than serial** | inside `refactor-wave-6` = `9dca8867`; measured 4 workers 43.8 ms vs 39.2 ms serial = **0.90x**, so sharding is not a speedup on this machine and must not be quoted as one |
+| W3G T1–T3 | Modelled-depth fills, `fill_model` label, spread property | **done** | inside `refactor-wave-6` = `9dca8867` |
+| W6A sub-plan + T1–T3 | Broker coverage, derivative partitions, `MarketView.at` | **done, except expired contracts** | 5 `W6A` rows in `file-manifest.csv`; `wave-6a-derivatives.md` names a test per task; T1 = `6db68f8e`. Still open: no master lists an expired contract (earliest expiry 2026-12-15), so that measurement needs a source |
 | W6B T1–T3 | Point-in-time universe | **deferred** (3) | owner deferral; source unverified |
 
-**Total: 17 open tasks, plus 3 deferred.** Wave 5 owns 4 open (W5D T1, T3, T4,
-T5); wave 6 owns 13 open and 3 deferred. W5B T2/T3 and W5A T1–T4 closed on
-2026-12-12 (see §3a and §3b); nothing is partial any more.
+**Total at `4bacf524` (when this table was written): 17 open, plus 3 deferred.
+Total at `df7ff9a7` (2026-12-12, after wave 6): **1 open — the expired-contract
+measurement — plus 3 deferred (W6B).** No W5D task is open: T1/T3/T4 are in
+`f9b1a925`, T2 in `4585a58e`, and T5 is a no-op (condition not met, row above). W3E, W3F, W3G and W6A T1–T3
+landed before `refactor-wave-6` (`9dca8867`). W5B T2/T3 and W5A T1–T4 closed on
+2026-12-12 (see §3a and §3b).
 
 Also pending, not tasks:
 
-- 5 owner decisions: push (`main` is 181 ahead), T13 fee schedules,
-  the circuit-prone predicate, provider-key storage, the 2027 holiday list.
-- 6 carried red tests: 4 tape-parity (`W3A` lane), 2 fee/P&L property (T13).
-- 1 order-dependent flake class (`t13` auth, momentum).
+- 4 owner decisions: T13 fee schedules, the circuit-prone predicate,
+  provider-key storage, the 2027 holiday list. **Push is done** (2026-12-12):
+  `origin/main` = `df7ff9a7`, 195 commits sent, 0 ahead. CI did not run on it —
+  every job of both gates failed in 2 s with "your account is locked due to a
+  billing issue" — so the gates are off until that is paid.
+- Carried reds, re-measured 2026-12-12 at `df7ff9a7`: the tape-parity group
+  now passes (`test_live_tape_parity.py` + `test_backtest_live_tape_parity.py`
+  = 17 passed) and `test_property_parity.py` = 5 passed over 3 runs. The
+  property file was red for two wiring reasons, both in the test: its
+  generated ladders could need more cash than the backtest's 100,000, and the
+  backtest charges fees (default `FeeCalculator`) that the reactive engine
+  was never given. The last full-suite red count (7) predates `37e4a88c` and
+  is not re-measured here.
+- The momentum flake is fixed (§6.1, `51da915b`). The `t13` auth half of that
+  line did not reproduce on 2026-12-12: `test_lake_momentum_parity.py` +
+  `test_t13_compute_auth.py` = 28 passed in 153.43 s, both files, one process.
 
 ## 2. Dependency graph
 

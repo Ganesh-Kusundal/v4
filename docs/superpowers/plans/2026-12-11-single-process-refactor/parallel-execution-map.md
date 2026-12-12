@@ -5,6 +5,14 @@ Sources: master plan §4 graph, ledger (`.superpowers/sdd/progress.md` lines 138
 wave or on proven-disjoint files from a stated base; anything touching
 `startup.py`, `engine.py` gates, or the pipeline is serialized by the graph.
 
+> **Superseded 2026-12-12 — read `wave-5-6-plan.md` for what is pending.**
+> Waves 0–6 are tagged, ending at `refactor-wave-6` = `9dca8867`, and `main`
+> was pushed on 2026-12-12 (`origin/main` = `df7ff9a7`, 0 ahead). The node
+> inventory and the batch lists below are kept as the dispatch plan they were
+> on 2026-12-12, not as a list of open work: every "running", "gate", "lane"
+> and "wave 6" row has since closed. The owner-decision list at the end is
+> current except "push of local commits", which happened.
+
 ## Wave chain (critical path)
 
 ```mermaid
