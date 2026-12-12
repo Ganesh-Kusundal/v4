@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from tradex_interfaces.agent.events import (
     Event,
@@ -38,8 +40,10 @@ from tradex_interfaces.agent.schemas import TOOL_SPECS
 from tradex_interfaces.agent.store import AgentStore
 from tradex_interfaces.agent.ui import frame_for, metrics_frame
 
-#: Model rounds (each dispatching one or more tools) a single turn may take.
-MAX_STEPS = 6
+#: Tool calls a single turn may make. Counted per call, not per model round, so
+#: one round of parallel calls spends several: 6 was exhausted by a single
+#: confused round of searches before any data tool ran.
+MAX_STEPS = 12
 
 #: Transcript messages replayed into a turn's context.
 MAX_HISTORY_MESSAGES = 40
@@ -162,7 +166,11 @@ def run_turn(
     store.append_message(session_id, "user", user_text)
     store.title_if_empty(session_id, " ".join(user_text.split())[:MAX_TITLE_CHARS])
 
-    history: list[ChatMessage] = [ChatMessage(role="system", content=system_prompt)]
+    # The model has no clock: without this "yesterday" cannot be resolved to a date.
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A %Y-%m-%d")
+    history: list[ChatMessage] = [
+        ChatMessage(role="system", content=f"{system_prompt}\n\nToday is {today} (IST).")
+    ]
     history.extend(
         ChatMessage(role=str(m["role"]), content=str(m["content"]))
         for m in store.list_messages(session_id, limit=MAX_HISTORY_MESSAGES)

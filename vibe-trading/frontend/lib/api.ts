@@ -1213,11 +1213,12 @@ export const api = {
       }),
     ),
   listLLMModels: async (settings?: ListLLMModelsRequest): Promise<LLMModelsResponse> => {
-    const wire = await getJson<S["ProviderModelsOut"]>(`/api/agent/settings/llm/models${qs({ provider: settings?.provider })}`);
+    const wire = await getJson<S["ProviderModelsOut"]>(`/api/agent/settings/llm/models${qs({ provider: settings?.provider, refresh: settings?.refresh ? "1" : undefined })}`);
     return {
       provider: wire.provider,
+      free_models: (wire.models ?? []).filter((m) => m.free).map((m) => m.id),
       models: (wire.models ?? []).map((m) => m.id),
-      source: "default",
+      source: "provider",
       model_details: Object.fromEntries(
         (wire.models ?? []).map((m) => [
           m.id,
@@ -1225,10 +1226,12 @@ export const api = {
             id: m.id,
             name: m.name,
             context_length: m.context,
-            is_free: false,
-            supports_reasoning: false,
-            input_modalities: [],
+            is_free: m.free ?? false,
+            supports_reasoning: m.reasoning ?? false,
+            input_modalities: m.input_modalities ?? [],
             output_modalities: [],
+            pricing_prompt: m.pricing_prompt ?? undefined,
+            pricing_completion: m.pricing_completion ?? undefined,
           } satisfies LLMModelDetail,
         ]),
       ),

@@ -3669,13 +3669,53 @@
             "title": "Context",
             "type": "integer"
           },
+          "free": {
+            "default": false,
+            "title": "Free",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
           },
+          "input_modalities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Input Modalities",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "pricing_completion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricing Completion"
+          },
+          "pricing_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricing Prompt"
+          },
+          "reasoning": {
+            "default": false,
+            "title": "Reasoning",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7811,6 +7851,16 @@
               ],
               "title": "Provider"
             }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -9872,14 +9922,14 @@
     "/auth/session": {
       "get": {
         "description": "Return non-secret session metadata.\n\nSafe to call on every page load or tab focus.  The response body never\ncontains the raw session ID, API key, or CSRF secret.\n\nWhen authenticated the response includes a ``csrf_token`` safe to hold\nin JavaScript memory (not localStorage/sessionStorage) for use as\n``X-CSRF-Token`` on mutations.",
-        "operationId": "get_session_auth_session_get",
+        "operationId": "read_session_auth_session_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Get Session Auth Session Get",
+                  "title": "Response Read Session Auth Session Get",
                   "type": "object"
                 }
               }
@@ -9887,7 +9937,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Get Session",
+        "summary": "Read Session",
         "tags": [
           "auth"
         ]

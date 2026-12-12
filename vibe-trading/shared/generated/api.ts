@@ -1197,7 +1197,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Session
+         * Read Session
          * @description Return non-secret session metadata.
          *
          *     Safe to call on every page load or tab focus.  The response body never
@@ -1207,7 +1207,7 @@ export interface paths {
          *     in JavaScript memory (not localStorage/sessionStorage) for use as
          *     ``X-CSRF-Token`` on mutations.
          */
-        get: operations["get_session_auth_session_get"];
+        get: operations["read_session_auth_session_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3492,10 +3492,29 @@ export interface components {
         ModelEntry: {
             /** Context */
             context: number;
+            /**
+             * Free
+             * @default false
+             */
+            free: boolean;
             /** Id */
             id: string;
+            /**
+             * Input Modalities
+             * @default []
+             */
+            input_modalities: string[];
             /** Name */
             name: string;
+            /** Pricing Completion */
+            pricing_completion?: string | null;
+            /** Pricing Prompt */
+            pricing_prompt?: string | null;
+            /**
+             * Reasoning
+             * @default false
+             */
+            reasoning: boolean;
         };
         /** ModelsOut */
         ModelsOut: {
@@ -5364,6 +5383,7 @@ export interface operations {
         parameters: {
             query?: {
                 provider?: string | null;
+                refresh?: boolean;
             };
             header?: never;
             path?: never;
@@ -6760,7 +6780,7 @@ export interface operations {
             };
         };
     };
-    get_session_auth_session_get: {
+    read_session_auth_session_get: {
         parameters: {
             query?: never;
             header?: never;

@@ -27,6 +27,11 @@ class ModelEntry(BaseModel):
     id: str
     name: str
     context: int
+    free: bool = False
+    reasoning: bool = False
+    pricing_prompt: str | None = None
+    pricing_completion: str | None = None
+    input_modalities: list[str] = []
 
 
 class ModelsOut(BaseModel):
