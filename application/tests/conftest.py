@@ -7,7 +7,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from tradex_application.desk import Candidate, MarketView
+from tradex_application.desk import Candidate, MarketEvidence
 from tradex_domain.risk_budget import RiskLimits
 
 _NF = {"NaN": math.nan, "Infinity": math.inf, "-Infinity": -math.inf}
@@ -17,7 +17,7 @@ def _n(v):
     return _NF.get(v, v) if isinstance(v, str) else v
 
 
-def build(p: dict) -> tuple[Candidate, MarketView]:
+def build(p: dict) -> tuple[Candidate, MarketEvidence]:
     p = {k: _n(v) for k, v in p.items()}
     cand = Candidate(
         symbol="X",
@@ -35,7 +35,7 @@ def build(p: dict) -> tuple[Candidate, MarketView]:
         orb_breakout_with_volume=p["orbBreakoutWithVolume"],
         relative_strength_vs_nifty=p["relativeStrengthVsNifty"],
     )
-    mv = MarketView(
+    mv = MarketEvidence(
         price=p["price"],
         day_change_pct=p["dayChangePct"],
         avg_daily_volume=p["avgDailyVolume"],

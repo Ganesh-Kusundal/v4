@@ -28,7 +28,7 @@ from tradex_application.desk.proposals import (
     ProposalStateError,
     ProposalUncertainError,
 )
-from tradex_application.desk.types import Candidate, MarketView
+from tradex_application.desk.types import Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
     DeskState,
     HeatmapSector,
@@ -180,7 +180,7 @@ def create_desk_router(
     )
     async def evaluate(body: DeskEvaluateRequest) -> GateResultResponse:
         candidate = Candidate(**body.candidate.model_dump())
-        market = MarketView(**body.market.model_dump())
+        market = MarketEvidence(**body.market.model_dump())
         return _gate_wire(evaluate_gates(candidate, market))
 
     @router.get(

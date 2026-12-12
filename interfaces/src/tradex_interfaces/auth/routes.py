@@ -64,7 +64,7 @@ def _clear_session_cookie(response: Response) -> None:
 
 
 @router.get("/session")
-async def get_session(request: Request) -> dict[str, Any]:
+async def read_session(request: Request) -> dict[str, Any]:
     """Return non-secret session metadata.
 
     Safe to call on every page load or tab focus.  The response body never

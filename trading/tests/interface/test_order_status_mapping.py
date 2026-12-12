@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from tradex_domain.enums import OrderStatus, OrderType
-from tradex_interfaces.routes.chart import _map_order_type, map_order_status
+from tradex_interfaces.routes.chart import _map_order_type, chart_order_status
 
 
 class TestExhaustiveMapping:
@@ -31,7 +31,7 @@ class TestExhaustiveMapping:
             "UNKNOWN": "unknown",
         }
         for member in OrderStatus:
-            assert map_order_status(member) == expected[member.value], member
+            assert chart_order_status(member) == expected[member.value], member
 
     def test_unknown_is_not_rendered_as_rejected(self):
         """F-44 negative control: the two states are not the same answer.
@@ -43,8 +43,8 @@ class TestExhaustiveMapping:
         The backend already carries the distinction (``/api/charts/safety``
         ages UNKNOWN rows) and the chart was the one surface collapsing it.
         """
-        assert map_order_status(OrderStatus.UNKNOWN) == "unknown"
-        assert map_order_status(OrderStatus.UNKNOWN) != map_order_status(
+        assert chart_order_status(OrderStatus.UNKNOWN) == "unknown"
+        assert chart_order_status(OrderStatus.UNKNOWN) != chart_order_status(
             OrderStatus.REJECTED
         )
 
@@ -53,17 +53,17 @@ class TestExhaustiveMapping:
             value = "SOME_FUTURE_STATUS"
 
         with pytest.raises(ValueError, match="unmapped OrderStatus"):
-            map_order_status(FakeStatus())
+            chart_order_status(FakeStatus())
 
     def test_plain_string_input_accepted(self):
-        assert map_order_status("FILLED") == "filled"
-        assert map_order_status("filled") == "filled"
+        assert chart_order_status("FILLED") == "filled"
+        assert chart_order_status("filled") == "filled"
 
     def test_working_set_matches_chart_isWorking(self):
         """The statuses the chart treats as 'live in the book' must be exactly
         what our working-ish states map to — otherwise lines linger or vanish."""
         chart_working = {"pending", "working", "partial"}
-        ours = {map_order_status(s) for s in OrderStatus} & chart_working
+        ours = {chart_order_status(s) for s in OrderStatus} & chart_working
         assert ours == chart_working
 
 

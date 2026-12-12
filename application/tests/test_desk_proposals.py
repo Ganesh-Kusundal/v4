@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from tradex_application.desk import Candidate, MarketView
+from tradex_application.desk import Candidate, MarketEvidence
 from tradex_application.desk.proposals import (
     ConfirmRejectedError,
     Desk,
@@ -83,7 +83,7 @@ def _request():
     )
 
 
-def _market(price: float = 500.0, **kw) -> MarketView:
+def _market(price: float = 500.0, **kw) -> MarketEvidence:
     base = dict(
         price=price,
         day_change_pct=1.0,
@@ -93,7 +93,7 @@ def _market(price: float = 500.0, **kw) -> MarketView:
         atr14=7.5,
         beta=1.1,
     )
-    return MarketView(**{**base, **kw})
+    return MarketEvidence(**{**base, **kw})
 
 
 _CAND = Candidate(
@@ -113,7 +113,7 @@ _CAND = Candidate(
 )
 
 
-def _desk(market: MarketView | None = None, engine: Engine | None = None):
+def _desk(market: MarketEvidence | None = None, engine: Engine | None = None):
     j, c, e = Journal(), Clock(), engine or Engine()
     state = {"market": market or _market()}
     desk = Desk(

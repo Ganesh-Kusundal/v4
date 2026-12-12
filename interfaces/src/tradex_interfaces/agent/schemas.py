@@ -22,9 +22,25 @@ from tradex_interfaces.contracts import BacktestConfig
 # Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
 ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "backtest",
+    "backtest_intraday_screener",
     "data_coverage",
+    "get_fundamentals",
+    "get_futures_contracts",
+    "get_market_breadth",
+    "get_market_news",
+    "get_market_overview",
+    "get_options_chain",
+    "get_portfolio",
+    "get_quote",
+    "get_system_health",
+    "get_top_movers",
     "list_strategies",
     "market_history",
+    "propose_order",
+    "query_datalake_sql",
+    "run_intraday_screener",
+    "screen_universe_momentum",
+    "search_instruments",
 )
 
 # Any tool name containing one of these tokens is treated as order-capable and
@@ -331,11 +347,151 @@ class ListStrategiesArgs(_ToolArgs):
     pass
 
 
+# -- the ported Node tools (W4D T2) ------------------------------------------
+
+#: Rows one search or one batch tool returns unless a caller asks for fewer.
+DEFAULT_SEARCH_LIMIT: int = 20
+MAX_SEARCH_LIMIT: int = 50
+
+
+class SearchInstrumentsArgs(_ToolArgs):
+    query: str
+    asset_class: str | None = None
+    limit: int = DEFAULT_SEARCH_LIMIT
+
+
+class GetQuoteArgs(_ToolArgs):
+    symbol: str
+    exchange: str = "NSE"
+    broker: str | None = None
+
+
+class GetFundamentalsArgs(_ToolArgs):
+    symbols: list[str]
+    fields: list[str] | None = None
+    source: str | None = None
+    refresh: bool = False
+
+
+class GetOptionsChainArgs(_ToolArgs):
+    underlying: str
+    expiry: str | None = None
+    exchange: str = "NSE"
+    live: bool = False
+
+
+class GetFuturesContractsArgs(_ToolArgs):
+    underlying: str
+    exchange: str = "NSE"
+
+
+class GetMarketOverviewArgs(_ToolArgs):
+    range: str = "3M"
+    market: str = "IN"
+
+
+class GetMarketNewsArgs(_ToolArgs):
+    symbols: list[str]
+    page_size: int | None = None
+    broker: str | None = None
+
+
+class GetPortfolioArgs(_ToolArgs):
+    broker: str | None = None
+
+
+class GetSystemHealthArgs(_ToolArgs):
+    pass
+
+
+class ScreenUniverseMomentumArgs(_ToolArgs):
+    lookback_days: int = 63
+    direction: str = "strong"
+    limit: int = 15
+    min_price: float = 20
+    only_above_sma50: bool = False
+
+
+class GetMarketBreadthArgs(_ToolArgs):
+    dma: int = 50
+    days: int = 10
+
+
+class GetTopMoversArgs(_ToolArgs):
+    date: str | None = None
+    direction: str = "gainers"
+    limit: int = 15
+
+
+class QueryDatalakeSqlArgs(_ToolArgs):
+    sql: str
+    limit: int = 100
+
+
+class RunIntradayScreenerArgs(_ToolArgs):
+    scan_time: str | None = None
+    vol_lookback_days: int = 14
+    above_sma_days: int | None = None
+    gap_min_pct: float | None = None
+    gap_max_pct: float | None = None
+    pre_ret_min_pct: float | None = None
+    pre_ret_max_pct: float | None = None
+    rel_vol_min: float | None = None
+    close_pos_min: float | None = None
+    min_price: float = 50
+    max_price: float | None = None
+    direction: str = "long"
+    rank_by: str = "rel_vol"
+    max_picks: int = 15
+    as_of_date: str = ""
+
+
+class BacktestIntradayScreenerArgs(_ToolArgs):
+    scan_time: str | None = None
+    entry_time: str | None = None
+    exit_time: str | None = None
+    lookback_days: int = 30
+    vol_lookback_days: int = 14
+    above_sma_days: int | None = None
+    gap_min_pct: float | None = None
+    gap_max_pct: float | None = None
+    pre_ret_min_pct: float | None = None
+    pre_ret_max_pct: float | None = None
+    rel_vol_min: float | None = None
+    close_pos_min: float | None = None
+    min_price: float = 50
+    max_price: float | None = None
+    direction: str = "long"
+    rank_by: str = "rel_vol"
+    top_k_per_day: int = 5
+    stop_loss_pct: float | None = None
+
+
+class ProposeOrderArgs(_ToolArgs):
+    candidate_id: str
+
+
 TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "backtest": BacktestArgs,
+    "backtest_intraday_screener": BacktestIntradayScreenerArgs,
     "data_coverage": DataCoverageArgs,
+    "get_fundamentals": GetFundamentalsArgs,
+    "get_futures_contracts": GetFuturesContractsArgs,
+    "get_market_breadth": GetMarketBreadthArgs,
+    "get_market_news": GetMarketNewsArgs,
+    "get_market_overview": GetMarketOverviewArgs,
+    "get_options_chain": GetOptionsChainArgs,
+    "get_portfolio": GetPortfolioArgs,
+    "get_quote": GetQuoteArgs,
+    "get_system_health": GetSystemHealthArgs,
     "list_strategies": ListStrategiesArgs,
     "market_history": MarketHistoryArgs,
+    "propose_order": ProposeOrderArgs,
+    "get_top_movers": GetTopMoversArgs,
+    "query_datalake_sql": QueryDatalakeSqlArgs,
+    "run_intraday_screener": RunIntradayScreenerArgs,
+    "screen_universe_momentum": ScreenUniverseMomentumArgs,
+    "search_instruments": SearchInstrumentsArgs,
 }
 
 
@@ -447,6 +603,341 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 },
                 "exchange": {"type": "string", "default": "NSE"},
             },
+        },
+    },
+    # -- the ported Node tools (W4D T2) --------------------------------------
+    {
+        "name": "search_instruments",
+        "description": (
+            "Search the broker instrument masters by symbol or name. Returns the "
+            "matching instruments with their canonical id, asset class and lot "
+            "size. Exact symbol matches sort first."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Symbol or name fragment."},
+                "asset_class": {
+                    "type": "string",
+                    "description": "Optional filter, e.g. equity, index, option.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": DEFAULT_SEARCH_LIMIT,
+                    "minimum": 1,
+                    "maximum": MAX_SEARCH_LIMIT,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "get_quote",
+        "description": (
+            "Live last-traded price and quote fields for one instrument, from the "
+            "same QuoteService the REST route uses. Returns the quote payload and "
+            "the broker or source that answered."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "exchange": {"type": "string", "default": "NSE"},
+                "broker": {
+                    "type": "string",
+                    "description": "Optional broker to pin; default is the routed one.",
+                },
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "name": "get_fundamentals",
+        "description": (
+            "Stored reference fundamentals for one or more instruments, filled from "
+            "the configured providers when the store is cold. Returns one payload "
+            "per requested instrument, in request order."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbols": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Canonical ids or trading symbols, e.g. NSE:TCS.",
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional field subset; all fields when omitted.",
+                },
+                "source": {"type": "string", "description": "Optional provider name."},
+                "refresh": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Re-read from the providers instead of the store.",
+                },
+            },
+            "required": ["symbols"],
+        },
+    },
+    {
+        "name": "get_options_chain",
+        "description": (
+            "Option chain for one underlying, nearest expiry unless one is named. "
+            "Returns strikes, sides and the chain metadata the REST chain route "
+            "returns. Greeks are present only when the chain service enriches them."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "underlying": {"type": "string"},
+                "expiry": {"type": "string", "description": "ISO expiry date."},
+                "exchange": {"type": "string", "default": "NSE"},
+                "live": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Quote every leg instead of the cached chain.",
+                },
+            },
+            "required": ["underlying"],
+        },
+    },
+    {
+        "name": "get_futures_contracts",
+        "description": (
+            "Futures contracts for one underlying, front month first, with expiry, "
+            "lot size and tick size."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "underlying": {"type": "string"},
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["underlying"],
+        },
+    },
+    {
+        "name": "get_market_overview",
+        "description": (
+            "Market overview tiles for Indian or global benchmarks and sectors, over "
+            "the chosen range, computed from datalake series by the application "
+            "service. Returns the same payload as the overview route."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "range": {
+                    "type": "string",
+                    "default": "3M",
+                    "description": "1W, 1M, 3M, 6M or 1Y.",
+                },
+                "market": {
+                    "type": "string",
+                    "default": "IN",
+                    "description": "IN for Indian benchmarks, GLOBAL otherwise.",
+                },
+            },
+        },
+    },
+    {
+        "name": "get_market_news",
+        "description": (
+            "Recent news articles for one or more instruments, newest first, "
+            "deduplicated by link. Returns the items and the broker that answered."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbols": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Canonical ids or trading symbols.",
+                },
+                "page_size": {"type": "integer"},
+                "broker": {"type": "string", "description": "Optional broker to pin."},
+            },
+            "required": ["symbols"],
+        },
+    },
+    {
+        "name": "get_portfolio",
+        "description": (
+            "Holdings, positions and funds from the brokers the app is configured "
+            "with, priced from quotes. Returns the same payload as the portfolio "
+            "route."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "broker": {"type": "string", "description": "Optional broker name."},
+            },
+        },
+    },
+    {
+        "name": "get_system_health",
+        "description": (
+            "Readiness of the running app: session state, feed state and whether the "
+            "feed is ready. Answers 'ok' with no session bound."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "screen_universe_momentum",
+        "description": (
+            "Rank the stored universe by momentum over a lookback window. Returns the "
+            "ranking rows, the lake date they were measured on and whether the lake "
+            "has a gap."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lookback_days": {"type": "integer", "default": 63},
+                "direction": {
+                    "type": "string",
+                    "default": "strong",
+                    "description": "strong or weak.",
+                },
+                "limit": {"type": "integer", "default": 15},
+                "min_price": {"type": "number", "default": 20},
+                "only_above_sma50": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "get_market_breadth",
+        "description": (
+            "Breadth of the stored universe against a moving average: how many "
+            "symbols are above it, and the advance/decline split."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dma": {"type": "integer", "default": 50, "description": "Moving-average days."},
+                "days": {"type": "integer", "default": 10},
+            },
+        },
+    },
+    {
+        "name": "get_top_movers",
+        "description": (
+            "Top gainers or losers of the stored Nifty 500 universe for one trading "
+            "day: close-to-close % change against the previous stored session. Use "
+            "this for any 'top gainers/losers on <day>' question. Returns the day "
+            "used, the previous day, how many symbols had both days "
+            "(symbols_compared) and the day's last stored bar — say so when the "
+            "coverage is partial or the lake does not reach the day asked for."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string",
+                    "description": "Trading day YYYY-MM-DD (IST). Omit for the latest stored day.",
+                },
+                "direction": {
+                    "type": "string",
+                    "default": "gainers",
+                    "description": "gainers or losers.",
+                },
+                "limit": {"type": "integer", "default": 15, "maximum": 50},
+            },
+        },
+    },
+    {
+        "name": "query_datalake_sql",
+        "description": (
+            "Run one read-only SQL statement against the datalake views through the "
+            "guarded DuckDB service. The guard parses the statement and rejects "
+            "writes, PRAGMA/SET, file functions and multi-statement input. Only two "
+            "views exist: ohlcv (09:15-15:30 session bars) and ohlcv_raw (all bars). "
+            "Columns: symbol, exchange, kind, timeframe, timestamp (tz-naive IST), "
+            "open, high, low, close, volume — 1-minute NSE equity bars of the Nifty "
+            "500 universe. Daily close = last bar of the day (cast timestamp to DATE); "
+            "check max(timestamp) first, the lake may end before yesterday."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sql": {"type": "string", "description": "One SELECT statement."},
+                "limit": {"type": "integer", "default": 100, "maximum": 500},
+            },
+            "required": ["sql"],
+        },
+    },
+    {
+        "name": "run_intraday_screener",
+        "description": (
+            "Run the intraday screener over the stored universe at a scan time: gap, "
+            "relative volume, pre-market move and close position filters, ranked by "
+            "the chosen field. Returns the picks with their evidence."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scan_time": {"type": "string", "default": "09:45", "description": "HH:MM IST."},
+                "vol_lookback_days": {"type": "integer", "default": 14},
+                "above_sma_days": {"type": "integer"},
+                "gap_min_pct": {"type": "number"},
+                "gap_max_pct": {"type": "number"},
+                "pre_ret_min_pct": {"type": "number"},
+                "pre_ret_max_pct": {"type": "number"},
+                "rel_vol_min": {"type": "number"},
+                "close_pos_min": {"type": "number"},
+                "min_price": {"type": "number", "default": 50},
+                "max_price": {"type": "number"},
+                "direction": {"type": "string", "default": "long"},
+                "rank_by": {"type": "string", "default": "rel_vol"},
+                "max_picks": {"type": "integer", "default": 15},
+                "as_of_date": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "backtest_intraday_screener",
+        "description": (
+            "Backtest the intraday screener: scan each stored session, enter after "
+            "the scan bar and exit at the exit time. Entry time must be later than "
+            "the scan time or the run is refused as look-ahead."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scan_time": {"type": "string", "default": "09:45"},
+                "entry_time": {"type": "string", "default": "09:50"},
+                "exit_time": {"type": "string", "default": "15:15"},
+                "lookback_days": {"type": "integer", "default": 30},
+                "vol_lookback_days": {"type": "integer", "default": 14},
+                "above_sma_days": {"type": "integer"},
+                "gap_min_pct": {"type": "number"},
+                "gap_max_pct": {"type": "number"},
+                "pre_ret_min_pct": {"type": "number"},
+                "pre_ret_max_pct": {"type": "number"},
+                "rel_vol_min": {"type": "number"},
+                "close_pos_min": {"type": "number"},
+                "min_price": {"type": "number", "default": 50},
+                "max_price": {"type": "number"},
+                "direction": {"type": "string", "default": "long"},
+                "rank_by": {"type": "string", "default": "rel_vol"},
+                "top_k_per_day": {"type": "integer", "default": 5},
+                "stop_loss_pct": {"type": "number"},
+            },
+        },
+    },
+    {
+        "name": "propose_order",
+        "description": (
+            "Ask the desk to create an order proposal for a candidate id. The "
+            "proposal expires in five minutes and a person confirms it in the desk "
+            "pane; no tool here confirms, modifies or cancels an order."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "candidate_id": {"type": "string"},
+            },
+            "required": ["candidate_id"],
         },
     },
 ]

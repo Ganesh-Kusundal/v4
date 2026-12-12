@@ -9,15 +9,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from tradex_application.desk.types import Candidate, MarketView
+from tradex_application.desk.types import Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
     ArchivedDay,
+    DeskDay,
     DeskState,
     GuardrailView,
     HydratableCandidate,
     JournalEntry,
     MacroContext,
-    TradingDay,
     apply_intents,
     build_blank_fresh_day,
     cancel_candidate_order,
@@ -164,7 +164,7 @@ def _passing_candidate() -> Candidate:
     )
 
 
-def _market(**kw) -> MarketView:
+def _market(**kw) -> MarketEvidence:
     d = dict(
         price=100,
         day_change_pct=1,
@@ -177,10 +177,10 @@ def _market(**kw) -> MarketView:
         bid_depth_qty=1000,
     )
     d.update(kw)
-    return MarketView(**d)
+    return MarketEvidence(**d)
 
 
-def _state(status: str, candidate: Candidate, market: MarketView) -> DeskState:
+def _state(status: str, candidate: Candidate, market: MarketEvidence) -> DeskState:
     rec = HydratableCandidate(
         id="c1",
         symbol="AAA",
@@ -192,7 +192,7 @@ def _state(status: str, candidate: Candidate, market: MarketView) -> DeskState:
         day_change_pct=market.day_change_pct,
     )
     return DeskState(
-        trading_day=TradingDay(
+        trading_day=DeskDay(
             date="2026-12-04",
             macro_context=MacroContext(us_markets_change_pct=1.0, gift_nifty_bias="Positive"),
         ),
@@ -328,7 +328,7 @@ def _cancel_state() -> DeskState:
     rec = HydratableCandidate(
         id="c1", symbol="AAA", sector="Banking", status="ACTIVE_TRADE", order_id="O1"
     )
-    return DeskState(trading_day=TradingDay(date="2026-12-04"), candidates=(rec,))
+    return DeskState(trading_day=DeskDay(date="2026-12-04"), candidates=(rec,))
 
 
 def test_cancel_mints_key_once_and_uncertain_then_success() -> None:

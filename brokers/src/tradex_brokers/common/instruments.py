@@ -20,7 +20,7 @@ from typing import Any
 
 from tradex_domain import InstrumentNotFoundError, SDKError
 from tradex_domain.enums import AssetClass
-from tradex_domain.instruments import Equity, Future, Index, Instrument, Option
+from tradex_domain.instruments import Equity, Future, Instrument, Option, instrument_from_id
 from tradex_domain.options import OptionChain
 from tradex_domain.utils import as_decimal as _domain_as_decimal
 from tradex_domain.value_objects import InstrumentId, Price
@@ -147,25 +147,6 @@ def build_instrument_from_row(row: Mapping[str, Any]) -> Instrument:
         except ValueError:
             pass
     return Equity.of(exchange, symbol)
-
-
-def instrument_from_id(instrument_id: InstrumentId) -> Instrument:
-    """Build a domain Instrument from an InstrumentId."""
-    if instrument_id.right in {"CE", "PE"} and instrument_id.expiry is not None:
-        if instrument_id.strike is None:
-            raise ValueError(f"option id has no strike: {instrument_id}")
-        return Option.of(
-            instrument_id.exchange,
-            instrument_id.underlying,
-            instrument_id.expiry,
-            instrument_id.strike,
-            instrument_id.right,
-        )
-    if instrument_id.right == "FUT" and instrument_id.expiry is not None:
-        return Future.of(instrument_id.exchange, instrument_id.underlying, instrument_id.expiry)
-    if instrument_id.exchange == "IDX":
-        return Index.of(instrument_id.exchange, instrument_id.underlying)
-    return Equity.of(instrument_id.exchange, instrument_id.underlying)
 
 
 def provider_key(registry: InstrumentRegistry, instrument_id: InstrumentId) -> str:

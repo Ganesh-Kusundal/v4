@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from tradex_interfaces.agent import server as agent_server
 from tradex_interfaces.agent.events import parse_sse_block
 from tradex_interfaces.agent.llm import AgentConfigError, ToolCall
-from tradex_interfaces.agent.schemas import TOOL_SPECS
+from tradex_interfaces.agent.schemas import ALLOWED_TOOL_NAMES, TOOL_SPECS
 from tradex_interfaces.agent.store import AgentStore
 from tradex_interfaces.routes.agent import MAX_MESSAGE_CHARS, router
 
@@ -169,7 +169,10 @@ def test_tools_are_the_read_only_specs(client) -> None:
     body = client.get("/api/agent/tools").json()
     assert body["tools"] == TOOL_SPECS
     names = {spec["name"] for spec in body["tools"]}
-    assert names == {"backtest", "data_coverage", "list_strategies", "market_history"}
+    # The registry equals the W4D T2 inventory: the four wave-1 tools plus the
+    # ported Node tools, with no confirm, arm or write tool among them.
+    assert names == set(ALLOWED_TOOL_NAMES)
+    assert {"search_instruments", "get_quote", "propose_order"} <= names
 
 
 def test_models_are_static_and_defaulted(client, monkeypatch) -> None:

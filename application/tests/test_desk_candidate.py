@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 from tradex_application.desk.candidate import (
     CandidateInputs,
+    CandidateQuote,
     ExistingCandidate,
     NewsItem,
-    Quote,
     RestrictionsInput,
     assemble_candidate,
     compute_session_vwap_orb,
@@ -154,12 +154,13 @@ def test_session_day_weekend_stamp_snaps_to_bars() -> None:
     bars = [_daily(day="2026-12-04")]
     sunday = datetime(2026, 12, 6, 4, 30, tzinfo=UTC).timestamp()  # Sun 10:00 IST
     assert session_day_from_bars(bars, sunday) == "2026-12-04"
-    assert resolve_quote_session_day(bars, Quote(ltp=100, ts=sunday)) == "2026-12-04"
+    assert resolve_quote_session_day(bars, CandidateQuote(ltp=100, ts=sunday)) == "2026-12-04"
     # Newer weekday stamp with a differing live price keeps its own day.
     monday = datetime(2026, 12, 7, 4, 30, tzinfo=UTC).timestamp()
-    assert resolve_quote_session_day(bars, Quote(ltp=105, prev_close=99, ts=monday)) == "2026-12-07"
+    newer = CandidateQuote(ltp=105, prev_close=99, ts=monday)
+    assert resolve_quote_session_day(bars, newer) == "2026-12-07"
     # Weekday repeat of the last close with no prev_close snaps back to bars.
-    assert resolve_quote_session_day(bars, Quote(ltp=100, ts=monday)) == "2026-12-04"
+    assert resolve_quote_session_day(bars, CandidateQuote(ltp=100, ts=monday)) == "2026-12-04"
 
 
 def test_circuit_prone_never_derived_from_series() -> None:
@@ -220,7 +221,7 @@ def test_news_freshness_needs_after_prior_close_and_mention() -> None:
 
 @pytest.mark.parametrize(("rs_day_last", "expected"), [(100.35, "Strong Outperformer")])
 def test_relative_strength_threshold_both_sides(rs_day_last, expected) -> None:
-    quote = Quote(ltp=101, prev_close=100)  # day change +1.00
+    quote = CandidateQuote(ltp=101, prev_close=100)  # day change +1.00
     nifty = (_daily(day="2026-12-03"), _daily(close=rs_day_last, day="2026-12-04"))
     # nifty change +0.35 -> spread +0.65, exactly the threshold.
     at = assemble_candidate(_inputs(quote=quote, nifty_bars=nifty), LIMITS)
@@ -234,7 +235,7 @@ def test_relative_strength_threshold_both_sides(rs_day_last, expected) -> None:
     )  # -1.35 -> spread -2.35... use next
     strong_neg = assemble_candidate(
         _inputs(
-            quote=Quote(ltp=99, prev_close=100),
+            quote=CandidateQuote(ltp=99, prev_close=100),
             nifty_bars=(_daily(day="2026-12-03"), _daily(close=100.35, day="2026-12-04")),
         ),
         LIMITS,
@@ -255,7 +256,7 @@ def test_stop_geometry_without_intraday_metrics() -> None:
     # 16 daily bars, every TR = 2 -> daily ATR mean 2.0; slDist = max(1, 2*0.5)=1.
     daily = tuple(_daily(day=f"2026-11-{d:02d}") for d in range(1, 17))
     out = assemble_candidate(
-        _inputs(daily_bars=daily, quote=Quote(ltp=100, prev_close=100)), LIMITS
+        _inputs(daily_bars=daily, quote=CandidateQuote(ltp=100, prev_close=100)), LIMITS
     )
     assert out.daily_atr14 == 2.0
     assert out.plan.planned_stop_loss == 99.0
@@ -271,7 +272,7 @@ def test_stop_geometry_with_15m_atr() -> None:
         _inputs(
             daily_bars=daily,
             session_bars=tuple(_bars(bars)),
-            quote=Quote(ltp=108, prev_close=100),
+            quote=CandidateQuote(ltp=108, prev_close=100),
         ),
         LIMITS,
     )
@@ -302,7 +303,7 @@ def test_incomplete_opening_range_forces_no_or_breakout_and_pace_wired() -> None
         _inputs(
             session_bars=tuple(_bars(late)),
             prior_session_bars=tuple(_bars(bars)),
-            quote=Quote(ltp=108, prev_close=100),
+            quote=CandidateQuote(ltp=108, prev_close=100),
             now_minutes_ist=555 + 60,
             session_bar_timeframe="15m",
         ),
@@ -315,13 +316,14 @@ def test_incomplete_opening_range_forces_no_or_breakout_and_pace_wired() -> None
 
 
 def test_chasing_confirmed_default_threshold() -> None:
-    at10 = assemble_candidate(_inputs(quote=Quote(ltp=110, prev_close=100)), LIMITS)
+    at10 = assemble_candidate(_inputs(quote=CandidateQuote(ltp=110, prev_close=100)), LIMITS)
     assert at10.day_change_pct == 10.0 and at10.candidate.chasing_confirmed is False
-    at999 = assemble_candidate(_inputs(quote=Quote(ltp=109.99, prev_close=100)), LIMITS)
+    at999 = assemble_candidate(_inputs(quote=CandidateQuote(ltp=109.99, prev_close=100)), LIMITS)
     assert at999.candidate.chasing_confirmed is True
     kept = assemble_candidate(
         _inputs(
-            quote=Quote(ltp=110, prev_close=100), existing=ExistingCandidate(chasing_confirmed=True)
+            quote=CandidateQuote(ltp=110, prev_close=100),
+            existing=ExistingCandidate(chasing_confirmed=True),
         ),
         LIMITS,
     )
@@ -335,7 +337,7 @@ def test_near_52w_threshold_both_sides() -> None:
             Bar("2026-12-04", 100, high, 90, 100, 1000),
         )
         return assemble_candidate(
-            _inputs(daily_bars=daily, quote=Quote(ltp=ltp, prev_close=100)), LIMITS
+            _inputs(daily_bars=daily, quote=CandidateQuote(ltp=ltp, prev_close=100)), LIMITS
         )
 
     assert with_high(103, 100).near_52week_extreme is True  # 3/103 = 2.91% <= 3%

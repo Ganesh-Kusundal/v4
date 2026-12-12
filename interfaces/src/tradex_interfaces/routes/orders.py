@@ -67,7 +67,7 @@ from tradex_interfaces.contracts import (
     PlaceOrderRequest,
 )
 from tradex_interfaces.models import OrderResponse
-from tradex_interfaces.routes.chart import map_order_status
+from tradex_interfaces.routes.chart import chart_order_status
 from tradex_interfaces.routes.deps import get_session, require_session
 
 log = logging.getLogger(__name__)
@@ -109,7 +109,7 @@ def _map_receipt(receipt: OrderReceipt) -> Any:
     """
     if receipt.message == IDEMPOTENCY_IN_FLIGHT:
         raise HTTPException(status_code=409, detail="idempotency key is being processed")
-    status = map_order_status(receipt.status)
+    status = chart_order_status(receipt.status)
     if status == "rejected":
         return JSONResponse(
             status_code=422,
@@ -230,7 +230,7 @@ async def list_orders(
         return []
     orders = session.engine.all_orders()
     result = [
-        OrderResponse(order_id=str(o.order_id), status=map_order_status(o.status))
+        OrderResponse(order_id=str(o.order_id), status=chart_order_status(o.status))
         for o in orders
     ]
     if status is not None:
@@ -248,7 +248,7 @@ async def get_order(
     try:
         oid = order_id if isinstance(order_id, OrderId) else OrderId(value=str(order_id))
         order = lookup_order(session.engine, session.broker, oid)
-        return OrderResponse(order_id=str(order.order_id), status=map_order_status(order.status))
+        return OrderResponse(order_id=str(order.order_id), status=chart_order_status(order.status))
     except Exception as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
@@ -363,7 +363,7 @@ async def modify_order(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         order = app_modify_order(session.engine, oid, order_request)
-        return OrderResponse(order_id=str(order.order_id), status=map_order_status(order.status))
+        return OrderResponse(order_id=str(order.order_id), status=chart_order_status(order.status))
     except HTTPException:
         raise
     except IdempotencyKeyReuseMismatch as exc:
@@ -398,7 +398,7 @@ async def cancel_order(
     try:
         oid = order_id if isinstance(order_id, OrderId) else OrderId(value=str(order_id))
         order = app_cancel_order(session.engine, oid, correlation_id)
-        return OrderResponse(order_id=str(order.order_id), status=map_order_status(order.status))
+        return OrderResponse(order_id=str(order.order_id), status=chart_order_status(order.status))
     except HTTPException:
         raise
     except IdempotencyKeyReuseMismatch as exc:

@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from tradex_application.desk import Candidate, MarketView, evaluate_gates, plan_position
+from tradex_application.desk import Candidate, MarketEvidence, evaluate_gates, plan_position
 from tradex_domain.risk_budget import RiskLimits
 
 BIG = Decimal(10**12)
@@ -75,7 +75,7 @@ def test_evaluate_gates_matches_fixture(case: dict) -> None:
         orb_breakout_with_volume=tech["orbBreakoutWithVolume"],
         relative_strength_vs_nifty=tech["relativeStrengthVsNifty"],
     )
-    mv = MarketView(
+    mv = MarketEvidence(
         price=i["currentPrice"],
         day_change_pct=i["dayChangePct"],
         avg_daily_volume=liq["avgDailyVolume"],

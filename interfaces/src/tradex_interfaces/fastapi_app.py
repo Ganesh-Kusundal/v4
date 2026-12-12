@@ -573,6 +573,9 @@ def create_app(
     from tradex_interfaces.routes.desk import create_desk_router
 
     app.include_router(create_desk_router(_desk))
+    # The agent's `propose_order` tool reaches the same desk the routes do
+    # (W4D T2), so the instance is published rather than only bound to a router.
+    app.state.desk = _desk
     app.state.session = session
     app.state.api_key = api_key
 

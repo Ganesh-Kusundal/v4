@@ -1,4 +1,4 @@
-"""Candidate assembly (T4): raw market evidence in, ``Candidate``/``MarketView`` out.
+"""Candidate assembly (T4): raw market evidence in, ``Candidate``/``MarketEvidence`` out.
 
 Ports ``buildIndianCandidateFromMarket`` (marketData.ts) merged with the
 draft half of ``buildLiveCandidateDraft`` (intradayEdge.ts), plus
@@ -35,7 +35,7 @@ from tradex_application.desk.indicators import (
     wilder_atr,
 )
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Candidate, MarketView
+from tradex_application.desk.types import Candidate, MarketEvidence
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -104,7 +104,7 @@ def session_day_from_bars(bars: list[Bar], quote_ts: float | None = None) -> str
 
 
 @dataclass(frozen=True, slots=True)
-class Quote:
+class CandidateQuote:
     ltp: float | None = None
     prev_close: float | None = None
     ts: float | None = None  # epoch seconds (or ms): broker feeds mix both
@@ -113,7 +113,7 @@ class Quote:
 
 def resolve_quote_session_day(
     bars: list[Bar],
-    quote: Quote | None = None,
+    quote: CandidateQuote | None = None,
     *,
     quote_ts: float | None = None,
 ) -> str | None:
@@ -154,7 +154,7 @@ def prev_session_close(bars: list[Bar], session_day: str | None) -> float | None
 
 
 def day_baseline_pct(
-    last: float, bars: list[Bar], quote: Quote | None, session_day: str | None
+    last: float, bars: list[Bar], quote: CandidateQuote | None, session_day: str | None
 ) -> float | None:
     prev_close = quote.prev_close if quote and _finite_pos(quote.prev_close) else None
     quote_open = quote.open if quote and _finite_pos(quote.open) else None
@@ -456,7 +456,7 @@ class CandidateInputs:
     session_bars: tuple[Bar, ...] = ()
     prior_session_bars: tuple[Bar, ...] = ()
     session_bar_timeframe: Literal["5m", "15m"] = "15m"
-    quote: Quote | None = None
+    quote: CandidateQuote | None = None
     bid_price: float | None = None
     ask_price: float | None = None
     bid_depth_qty: float | None = None
@@ -478,7 +478,7 @@ class CandidateInputs:
 @dataclass(frozen=True, slots=True)
 class AssembledCandidate:
     candidate: Candidate
-    market: MarketView
+    market: MarketEvidence
     plan: PositionPlan
     symbol: str
     sector: str
@@ -780,7 +780,7 @@ def assemble_candidate(inputs: CandidateInputs, limits: RiskLimits) -> Assembled
         orb_breakout_with_volume=metrics.orb_breakout_with_volume if metrics else False,
         relative_strength_vs_nifty=rs,
     )
-    market = MarketView(
+    market = MarketEvidence(
         price=last_price,
         day_change_pct=day_change,
         avg_daily_volume=avg_daily,

@@ -13,14 +13,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import datetime
 from typing import Any
 
 from tradex_domain import (
     AuthenticationError,
     SDKError,
 )
-from tradex_domain.serialization import parse_timestamp as _domain_parse_timestamp
+from tradex_domain.serialization import parse_timestamp
 
 from tradex_brokers.common.instruments import (
     as_decimal,
@@ -135,22 +134,6 @@ def require_success(response: dict) -> dict:
             )
 
     return response
-
-
-def parse_timestamp(value: str | int | float) -> datetime:
-    """Parse a timestamp from various formats into a timezone-aware datetime.
-
-    Thin wrapper over the canonical ladder in
-    :func:`tradex_domain.serialization.parse_timestamp` (REF-11: one timestamp
-    parsing entry point). Kept as a named wrapper so every broker call site and
-    the ``tradex_brokers.common`` re-export keep their public name, signature
-    and error contract unchanged.
-
-    Supports Unix epoch seconds/milliseconds (int > 1e12), ISO 8601 strings,
-    and the common broker wire formats; naive string hits are pinned to UTC.
-    Raises ``SDKError`` if the value cannot be parsed.
-    """
-    return _domain_parse_timestamp(value)
 
 
 def first_mapping(value: object) -> Mapping[str, Any]:

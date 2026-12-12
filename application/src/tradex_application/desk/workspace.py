@@ -22,7 +22,7 @@ from tradex_application.desk._num import to_fixed
 from tradex_application.desk.candidate import format_inr
 from tradex_application.desk.gates import GateResult, classify_macro_sentiment, evaluate_gates
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Candidate, MarketView
+from tradex_application.desk.types import Candidate, MarketEvidence
 
 # Thresholds (each pinned on both sides by test_desk_workspace.py).
 LOW_PRICE_PCT_LABEL = 50.0
@@ -75,7 +75,7 @@ class RoutineProgress:
 
 
 @dataclass(frozen=True, slots=True)
-class TradingDay:
+class DeskDay:
     date: str
     macro_context: MacroContext = MacroContext()
     routine_progress: RoutineProgress = RoutineProgress()
@@ -155,7 +155,7 @@ class HydratableCandidate:
     sector: str
     status: str = "RAW"
     candidate: Candidate | None = None
-    market: MarketView | None = None
+    market: MarketEvidence | None = None
     current_price: float = 0.0
     day_change_pct: float = 0.0
     position_plan: PositionPlan | None = None
@@ -167,7 +167,7 @@ class HydratableCandidate:
 @dataclass(frozen=True, slots=True)
 class DeskState:
     active_demo: str = "custom"
-    trading_day: TradingDay | None = None
+    trading_day: DeskDay | None = None
     news_events: tuple[Any, ...] = ()
     sectors: tuple[SectorPerformance, ...] = ()
     candidates: tuple[HydratableCandidate, ...] = ()
@@ -303,7 +303,7 @@ class JournalBreakdownRow:
 
 
 @dataclass(frozen=True, slots=True)
-class EquityPoint:
+class JournalEquityPoint:
     date: str
     cumulative_pnl: float
 
@@ -319,7 +319,7 @@ class JournalAnalytics:
     avg_loss: float
     payoff_ratio: float | None
     expectancy_per_trade: float
-    equity_curve: tuple[EquityPoint, ...]
+    equity_curve: tuple[JournalEquityPoint, ...]
     followed: JournalBreakdownRow
     skipped: JournalBreakdownRow
     by_catalyst: tuple[JournalBreakdownRow, ...]
@@ -351,11 +351,11 @@ def compute_journal_analytics(entries: Sequence[JournalEntry]) -> JournalAnalyti
     )
     # Stable date sort (JS sorts with an index tie-break).
     ordered = [e for _, e in sorted(enumerate(trades), key=lambda p: (p[1].date, p[0]))]
-    curve: list[EquityPoint] = []
+    curve: list[JournalEquityPoint] = []
     running = 0.0
     for e in ordered:
         running += e.pnl
-        curve.append(EquityPoint(e.date, running))
+        curve.append(JournalEquityPoint(e.date, running))
 
     by_catalyst = tuple(
         row
@@ -408,7 +408,7 @@ def build_blank_fresh_day(
 ) -> DeskState:
     return DeskState(
         active_demo="custom",
-        trading_day=TradingDay(date=today_iso),
+        trading_day=DeskDay(date=today_iso),
         sectors=_DEFAULT_SECTORS,
         journal_entries=tuple(prev_journal),
         archived_days=tuple(archived_days),
@@ -477,7 +477,7 @@ class HydratedWorkspace:
 
 def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace:
     """Re-evaluate gates and re-derive plans server-side; D11 status rule."""
-    td = state.trading_day or TradingDay(date="")
+    td = state.trading_day or DeskDay(date="")
     macro = td.macro_context
     sentiment = classify_macro_sentiment(
         macro.us_markets_change_pct,
@@ -487,7 +487,7 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
     )
     evaluations: list[tuple[str, GateResult]] = []
     hydrated: list[HydratedCandidate] = []
-    pairs: list[tuple[Candidate, MarketView]] = []
+    pairs: list[tuple[Candidate, MarketEvidence]] = []
     for rec in state.candidates:
         gate: GateResult | None = None
         plan: PositionPlan | None = None
@@ -728,7 +728,7 @@ def _new_candidate_from_put(raw: Mapping[str, Any], cid: str) -> HydratableCandi
         sector=sector,
         status=status if isinstance(status, str) and status in _CANDIDATE_STATUSES else "RAW",
         candidate=candidate,
-        market=MarketView(
+        market=MarketEvidence(
             price=price,
             day_change_pct=0.0,
             avg_daily_volume=0.0,

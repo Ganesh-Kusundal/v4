@@ -101,7 +101,7 @@ _ORDER_STATUS_MAP: dict[str, str] = {
 }
 
 
-def map_order_status(status: Any) -> str:
+def chart_order_status(status: Any) -> str:
     """Map one domain OrderStatus to the chart's status union.
 
     Raises on unmapped values so a new enum member fails at this seam, not
@@ -901,7 +901,7 @@ def create_chart_router(
                     "filledQty": filled,
                     "price": float(o.price.value) if o.price is not None else 0.0,
                     "triggerPrice": trigger,
-                    "status": map_order_status(o.status),
+                    "status": chart_order_status(o.status),
                 })
             except AttributeError as exc:
                 raise HTTPException(status_code=500, detail=f"malformed order row: {exc}") from exc

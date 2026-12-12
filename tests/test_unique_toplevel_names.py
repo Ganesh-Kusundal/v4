@@ -21,17 +21,14 @@ _ALLOWED = {
     "main",  # one per deployable ("create_app" resolved at W3B: gateway app deleted)
     "cancel_order", "modify_order",  # route handler vs application use case
     "StrategyRegistry", "as_decimal", "as_price",
-    # W4B desk types collide with domain/strategy names (Quote, MarketView,
-    # TradingDay, EquityPoint) — rename pass owed (W5B). HistoryRequest:
-    # gateway models vs compat router copy (shell dies 4c).
-    "Quote", "MarketView", "TradingDay", "EquityPoint",
-    "get_session", "map_order_status", "parse_timestamp",
+    # HistoryRequest: gateway models vs compat router copy (shell dies 4c).
+    # The W4B desk types now carry desk names (CandidateQuote, MarketEvidence,
+    # DeskDay, JournalEquityPoint); get_session, map_order_status and
+    # parse_timestamp were renamed or made a re-export in the 2026-12-12 pass.
     # Pre-existing at refactor-base (verified at HEAD 6f889923): gateway vs
     # runtime feed classes. Removed by W3B wave 3a renames (C1: gateway
     # FeedSupervisor -> RebalanceActor; runtime FeedSupervisor -> FeedReadiness).
-    # Added by W2A (domain types): remove "instrument_from_id" when W5B makes
-    # the brokers copy a re-export. ("Trade" removed by W2B: analytics copy deleted.)
-    "instrument_from_id",
+    # ("Trade" removed by W2B: analytics copy deleted.)
     # agent tool (interfaces/agent/tools.py, W1E T4) vs replay driver
     # (replay/drivers.py, W3A): same verb, different layers by design.
     "run_backtest",

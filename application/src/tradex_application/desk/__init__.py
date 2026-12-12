@@ -3,9 +3,9 @@
 from tradex_application.desk.candidate import (
     AssembledCandidate,
     CandidateInputs,
+    CandidateQuote,
     ExistingCandidate,
     NewsItem,
-    Quote,
     RestrictionsInput,
     SessionMetrics,
     assemble_candidate,
@@ -22,10 +22,11 @@ from tradex_application.desk.gates import (
 )
 from tradex_application.desk.proposals import Desk, DeskCandidate, Proposal
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Candidate, MarketView
+from tradex_application.desk.types import Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
     ArchivedDay,
     CancelResult,
+    DeskDay,
     DeskState,
     GuardrailAlert,
     HeatmapSector,
@@ -35,7 +36,6 @@ from tradex_application.desk.workspace import (
     JournalEntry,
     MacroContext,
     SectorPerformance,
-    TradingDay,
     apply_intents,
     build_blank_fresh_day,
     cancel_candidate_order,
@@ -64,15 +64,15 @@ __all__ = [
     "JournalAnalytics",
     "JournalEntry",
     "MacroContext",
-    "MarketView",
+    "MarketEvidence",
     "NewsItem",
     "PositionPlan",
     "Proposal",
-    "Quote",
+    "CandidateQuote",
     "RestrictionsInput",
     "SectorPerformance",
     "SessionMetrics",
-    "TradingDay",
+    "DeskDay",
     "apply_intents",
     "assemble_candidate",
     "build_blank_fresh_day",

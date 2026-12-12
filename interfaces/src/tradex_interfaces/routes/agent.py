@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -35,6 +36,7 @@ from tradex_interfaces.agent.llm import (
     get_chat_model,
 )
 from tradex_interfaces.agent.loop import run_turn
+from tradex_interfaces.agent.services import install_from_state
 from tradex_interfaces.agent.reports import render_report
 from tradex_interfaces.agent.schemas import tool_specs
 from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
@@ -71,6 +73,46 @@ _MODEL_CATALOG: dict[str, list[dict[str, Any]]] = {
 }
 
 _STORE_LOCK = threading.Lock()
+
+_OR_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_OR_TTL_S = 300.0
+
+
+def _or_entry(r: dict[str, Any]) -> dict[str, Any]:
+    pr = r.get("pricing") or {}
+    arch = r.get("architecture") or {}
+    return {
+        "id": r["id"],
+        "name": r.get("name") or r["id"],
+        "context": int(r.get("context_length") or 0),
+        "free": r["id"].endswith(":free") or (pr.get("prompt") == "0" and pr.get("completion") == "0"),
+        "reasoning": "reasoning" in (r.get("supported_parameters") or []),
+        "pricing_prompt": pr.get("prompt"),
+        "pricing_completion": pr.get("completion"),
+        "input_modalities": list(arch.get("input_modalities") or []),
+    }
+
+
+def _models_for(key: str, refresh: bool = False) -> list[dict[str, Any]]:
+    """Static catalogue, except OpenRouter: its public /models list (free ones included).
+
+    shortcut: process-local 5min cache (``refresh`` bypasses it), any fetch failure falls back to the static list.
+    """
+    global _OR_CACHE
+    if key != "openrouter":
+        return _MODEL_CATALOG[key]
+    now = time.monotonic()
+    if refresh or _OR_CACHE is None or now - _OR_CACHE[0] > _OR_TTL_S:
+        try:
+            import httpx
+
+            base = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+            rows = httpx.get(f"{base}/models", timeout=10).raise_for_status().json()["data"]
+            live = [_or_entry(r) for r in rows]
+            _OR_CACHE = (now, live or _MODEL_CATALOG[key])
+        except Exception:  # noqa: BLE001 — the picker must still work offline
+            return _OR_CACHE[1] if _OR_CACHE else _MODEL_CATALOG[key]
+    return _OR_CACHE[1]
 
 router = APIRouter(
     prefix="/api/agent",
@@ -179,7 +221,7 @@ def _catalog_key(provider: str) -> str:
 def list_models(store: AgentStore = Depends(get_agent_store)) -> R.ModelsOut:
     choice = _llm_choice(store)
     key = _catalog_key(choice.get("provider") or configured_provider())
-    models = _MODEL_CATALOG[key]
+    models = _models_for(key)
     default = choice.get("model") or os.getenv("TRADEX_AGENT_MODEL") or models[0]["id"]
     return {"models": models, "default": default, "provider": key}
 
@@ -198,7 +240,7 @@ def _llm_settings(store: AgentStore) -> dict[str, Any]:
     for name in (p for p in PROVIDERS if p != "echo"):
         key = store.get_provider_key(name)
         keys[name] = {"configured": key is not None, "hint": key[-4:] if key else ""}
-    models = _MODEL_CATALOG[provider]
+    models = _models_for(provider)
     return {
         "provider": provider,
         "model": choice.get("model") or os.getenv("TRADEX_AGENT_MODEL") or models[0]["id"],
@@ -220,7 +262,7 @@ def put_llm_settings(
     provider = body.provider.strip().lower()
     if provider not in PROVIDERS:
         raise HTTPException(status_code=422, detail=f"unknown provider {provider!r}")
-    if body.model is not None and body.model not in {m["id"] for m in _MODEL_CATALOG[provider]}:
+    if body.model is not None and body.model not in {m["id"] for m in _models_for(provider)}:
         raise HTTPException(
             status_code=422, detail=f"model {body.model!r} is not offered by {provider!r}"
         )
@@ -237,9 +279,11 @@ def put_llm_settings(
 
 
 @router.get("/settings/llm/models")
-def list_provider_models(provider: str | None = None) -> R.ProviderModelsOut:
+def list_provider_models(
+    provider: str | None = None, refresh: bool = False
+) -> R.ProviderModelsOut:
     key = _catalog_key(provider or configured_provider())
-    return {"provider": key, "models": _MODEL_CATALOG[key]}
+    return {"provider": key, "models": _models_for(key, refresh)}
 
 
 @router.post("/settings/llm/test", dependencies=[Depends(require_csrf_if_session)])
@@ -437,6 +481,9 @@ async def post_message(
             pass
 
     def work() -> None:
+        # The ported tools answer from the app's own services (quotes, chains,
+        # news, portfolio, desk), so the graph is bound for this turn here.
+        install_from_state(request.app.state)
         try:
             run_turn(
                 store=store,

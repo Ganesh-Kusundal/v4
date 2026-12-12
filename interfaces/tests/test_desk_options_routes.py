@@ -18,7 +18,7 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
-from tradex_application.desk import Candidate, MarketView  # noqa: E402
+from tradex_application.desk import Candidate, MarketEvidence  # noqa: E402
 from tradex_application.desk.proposals import Desk, DeskCandidate  # noqa: E402
 from tradex_application.desk.workspace import DeskState  # noqa: E402
 from tradex_application.orders import build_bracket_request  # noqa: E402
@@ -175,8 +175,8 @@ def _candidate() -> Candidate:
     )
 
 
-def _market() -> MarketView:
-    return MarketView(
+def _market() -> MarketEvidence:
+    return MarketEvidence(
         price=500.0,
         day_change_pct=1.0,
         avg_daily_volume=5_000_000.0,

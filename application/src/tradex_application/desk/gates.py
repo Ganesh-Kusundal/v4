@@ -1,7 +1,7 @@
 """``evaluate_gates`` — port of ``evaluateCandidateFilters`` (intradayEdge.ts:480).
 
 Fail-closed: an unknown circuit/T2T status rejects. Gate inputs arrive as
-arguments (``Candidate`` + ``MarketView``); the desk reads no market data itself.
+arguments (``Candidate`` + ``MarketEvidence``); the desk reads no market data itself.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from tradex_application.desk._num import to_fixed
-from tradex_application.desk.types import Candidate, MarketView
+from tradex_application.desk.types import Candidate, MarketEvidence
 
 _MIN_TOP_BOOK_COVERAGE = 3
 
@@ -53,7 +53,7 @@ class GateResult:
         return self.passed_count == 5
 
 
-def _liquidity(m: MarketView, price: float, planned_qty: int) -> list[str]:
+def _liquidity(m: MarketEvidence, price: float, planned_qty: int) -> list[str]:
     if not _fin(m.price, m.bid_price, m.ask_price, m.avg_daily_volume):
         # Unlike the TS (NaN compares false, so it passes), unverifiable liquidity rejects.
         return ["Gate 1: Non-finite price/bid/ask/volume (liquidity unverifiable)"]
@@ -72,7 +72,7 @@ def _liquidity(m: MarketView, price: float, planned_qty: int) -> list[str]:
     return reasons
 
 
-def evaluate_gates(candidate: Candidate, market: MarketView) -> GateResult:
+def evaluate_gates(candidate: Candidate, market: MarketEvidence) -> GateResult:
     c, m = candidate, market
     price = max(0.05, m.price) if math.isfinite(m.price) else math.nan
     spread = (
@@ -189,7 +189,7 @@ def classify_macro_sentiment(
 
 
 def compute_no_trade_day_verdict(
-    candidates: Sequence[tuple[Candidate, MarketView]], *, manual_no_trade_override: bool
+    candidates: Sequence[tuple[Candidate, MarketEvidence]], *, manual_no_trade_override: bool
 ) -> bool:
     """Port of ``computeNoTradeDayVerdict`` (:1116): no trade day when overridden, or
     when there are candidates and none passes all five gates."""

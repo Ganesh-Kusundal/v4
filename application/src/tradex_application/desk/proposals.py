@@ -27,7 +27,7 @@ from tradex_domain.ports import Clock, JournalPort
 from tradex_domain.value_objects import CorrelationId, OrderId
 
 from tradex_application.desk.gates import evaluate_gates
-from tradex_application.desk.types import Candidate, MarketView
+from tradex_application.desk.types import Candidate, MarketEvidence
 from tradex_application.orders import cancel_order, submit_bracket_order
 
 PROPOSAL_TTL = timedelta(minutes=5)  # Node route #64
@@ -58,7 +58,7 @@ class DeskCandidate:
     """What the desk needs for one candidate id, supplied by the caller (R7)."""
 
     candidate: Candidate
-    market: MarketView
+    market: MarketEvidence
     request: BracketOrderRequest
 
 

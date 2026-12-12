@@ -695,7 +695,7 @@ class FutureChainResponse(VersionedResponse):
 
 # ---------------------------------------------------------------------------
 # Desk routes (W4A T7): thin delegations to tradex_application.desk (W4B).
-# Candidate/MarketView bodies mirror the desk() dataclasses field-for-field.
+# Candidate/MarketEvidence bodies mirror the desk() dataclasses field-for-field.
 # ---------------------------------------------------------------------------
 
 

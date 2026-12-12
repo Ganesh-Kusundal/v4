@@ -15,6 +15,7 @@ from typing import Any, TextIO
 
 from tradex_interfaces.agent.schemas import (
     ALLOWED_TOOL_NAMES,
+    TOOL_ARG_MODELS,
     is_order_capable_name,
     parse_tool_args,
     tool_specs,
@@ -24,9 +25,25 @@ from tradex_interfaces.agent.schemas import (
 )
 from tradex_interfaces.agent.tools import (
     backtest,
+    backtest_intraday_screener,
     data_coverage,
+    get_fundamentals,
+    get_futures_contracts,
+    get_market_breadth,
+    get_market_news,
+    get_options_chain,
+    get_portfolio,
+    get_system_health,
+    get_top_movers,
+    instrument_quote,
+    instrument_search,
     list_strategies,
     market_history,
+    market_overview_tiles,
+    propose_order,
+    query_datalake_sql,
+    run_intraday_screener,
+    screen_universe_momentum,
 )
 
 _PROTOCOL_VERSION = "2024-11-05"
@@ -52,12 +69,112 @@ def _call_data_coverage(arguments: dict[str, Any]) -> Any:
     return data_coverage(**validate_data_coverage_args(parse_tool_args("data_coverage", arguments)))
 
 
+# -- the ported Node tools (W4D T2) ------------------------------------------
+
+
+def _call_search_instruments(arguments: dict[str, Any]) -> Any:
+    return instrument_search(**parse_tool_args("search_instruments", arguments))
+
+
+def _call_get_quote(arguments: dict[str, Any]) -> Any:
+    return instrument_quote(**parse_tool_args("get_quote", arguments))
+
+
+def _call_get_fundamentals(arguments: dict[str, Any]) -> Any:
+    return get_fundamentals(**parse_tool_args("get_fundamentals", arguments))
+
+
+def _call_get_options_chain(arguments: dict[str, Any]) -> Any:
+    return get_options_chain(**parse_tool_args("get_options_chain", arguments))
+
+
+def _call_get_futures_contracts(arguments: dict[str, Any]) -> Any:
+    return get_futures_contracts(**parse_tool_args("get_futures_contracts", arguments))
+
+
+def _call_get_market_overview(arguments: dict[str, Any]) -> Any:
+    # ``range`` is the tool's own keyword, so it is renamed on the way in rather
+    # than shadowed: the argument model already refused any other key.
+    args = parse_tool_args("get_market_overview", arguments)
+    return market_overview_tiles(
+        range_input=str(args.get("range", "3M")), market=str(args.get("market", "IN"))
+    )
+
+
+def _call_get_market_news(arguments: dict[str, Any]) -> Any:
+    return get_market_news(**parse_tool_args("get_market_news", arguments))
+
+
+def _call_get_portfolio(arguments: dict[str, Any]) -> Any:
+    return get_portfolio(**parse_tool_args("get_portfolio", arguments))
+
+
+def _call_get_system_health(arguments: dict[str, Any]) -> Any:
+    parse_tool_args("get_system_health", arguments)  # takes no arguments
+    return get_system_health()
+
+
+def _call_screen_universe_momentum(arguments: dict[str, Any]) -> Any:
+    return screen_universe_momentum(**parse_tool_args("screen_universe_momentum", arguments))
+
+
+def _call_get_market_breadth(arguments: dict[str, Any]) -> Any:
+    return get_market_breadth(**parse_tool_args("get_market_breadth", arguments))
+
+
+def _call_get_top_movers(arguments: dict[str, Any]) -> Any:
+    return get_top_movers(**parse_tool_args("get_top_movers", arguments))
+
+
+def _call_query_datalake_sql(arguments: dict[str, Any]) -> Any:
+    return query_datalake_sql(**parse_tool_args("query_datalake_sql", arguments))
+
+
+def _screener_args(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Shape the screener arguments exactly as the REST body is shaped.
+
+    The route validates its request model and passes ``model_dump(exclude_none)
+    `` on, defaults included. Doing the same here is what keeps the tool and the
+    route from running with different filter defaults.
+    """
+    model = TOOL_ARG_MODELS[tool].model_validate(arguments)
+    return model.model_dump(exclude_none=True)
+
+
+def _call_run_intraday_screener(arguments: dict[str, Any]) -> Any:
+    return run_intraday_screener(**_screener_args("run_intraday_screener", arguments))
+
+
+def _call_backtest_intraday_screener(arguments: dict[str, Any]) -> Any:
+    return backtest_intraday_screener(**_screener_args("backtest_intraday_screener", arguments))
+
+
+def _call_propose_order(arguments: dict[str, Any]) -> Any:
+    return propose_order(**parse_tool_args("propose_order", arguments))
+
+
 # Explicit allowlist map: dispatch is only possible for these read-only tools.
 TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "backtest": _call_backtest,
+    "backtest_intraday_screener": _call_backtest_intraday_screener,
     "data_coverage": _call_data_coverage,
+    "get_fundamentals": _call_get_fundamentals,
+    "get_futures_contracts": _call_get_futures_contracts,
+    "get_market_breadth": _call_get_market_breadth,
+    "get_market_news": _call_get_market_news,
+    "get_market_overview": _call_get_market_overview,
+    "get_options_chain": _call_get_options_chain,
+    "get_portfolio": _call_get_portfolio,
+    "get_quote": _call_get_quote,
+    "get_system_health": _call_get_system_health,
     "list_strategies": _call_list_strategies,
     "market_history": _call_market_history,
+    "propose_order": _call_propose_order,
+    "get_top_movers": _call_get_top_movers,
+    "query_datalake_sql": _call_query_datalake_sql,
+    "run_intraday_screener": _call_run_intraday_screener,
+    "screen_universe_momentum": _call_screen_universe_momentum,
+    "search_instruments": _call_search_instruments,
 }
 
 

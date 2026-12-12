@@ -484,7 +484,7 @@ def test_lake_simulator_unavailable_is_not_200(tmp_path, monkeypatch):
 
 
 def test_order_status_is_one_vocabulary():
-    from tradex_interfaces.routes.chart import map_order_status
+    from tradex_interfaces.routes.chart import chart_order_status
 
     engine = _FakeEngine()
     engine._orders["o-ack"] = _order("o-ack", "ACK")
@@ -497,22 +497,22 @@ def test_order_status_is_one_vocabulary():
         headers={"Idempotency-Key": "w1e-vocab-1"},
     )
     assert placed.status_code == 200, placed.text
-    assert placed.json()["status"] == map_order_status("SUBMITTED")
+    assert placed.json()["status"] == chart_order_status("SUBMITTED")
 
     listed = client.get("/orders")
     assert listed.status_code == 200, listed.text
     rows = {r["order_id"]: r["status"] for r in listed.json()}
-    assert rows["o-ack"] == map_order_status("ACK")
+    assert rows["o-ack"] == chart_order_status("ACK")
 
     fetched = client.get("/orders/o-ack")
     assert fetched.status_code == 200, fetched.text
-    assert fetched.json()["status"] == map_order_status("ACK")
+    assert fetched.json()["status"] == chart_order_status("ACK")
 
     cancelled = client.delete(
         "/orders/o-ack", headers={"Idempotency-Key": "w1e-vocab-cancel"}
     )
     assert cancelled.status_code == 200, cancelled.text
-    assert cancelled.json()["status"] == map_order_status("CANCELLED")
+    assert cancelled.json()["status"] == chart_order_status("CANCELLED")
 
     for value in (
         placed.json()["status"],

@@ -16,9 +16,13 @@ from tradex_market_data.window_loader import MarketWindowLoader
 
 from tradex_interfaces.agent.schemas import (
     DEFAULT_HISTORY_LIMIT,
+    DEFAULT_SEARCH_LIMIT,
+    MAX_SEARCH_LIMIT,
     validate_backtest_args,
     validate_data_coverage_args,
+    validate_exchange,
     validate_market_history_args,
+    validate_symbol,
 )
 from tradex_interfaces.agent.schemas import TOOL_SPECS as TOOL_SPECS
 
@@ -383,3 +387,293 @@ def data_coverage(*, symbol: str | None = None, exchange: str = "NSE") -> dict[s
     out["last"] = stamps.max().isoformat()
     out["sessions"] = int(stamps.dt.normalize().nunique())
     return out
+
+
+# ---------------------------------------------------------------------------
+# The ported Node tools (W4D T2)
+#
+# Every one of these is an adapter: validate the arguments, call the service the
+# REST route calls, return JSON. The services come from the running app
+# (``agent.services``), so a tool never builds an engine, a store or a broker of
+# its own. The four lake tools call the lake route's own functions, because that
+# module is the only place their SQL and window logic exists.
+# ---------------------------------------------------------------------------
+
+
+# Three of the ported tools answer to a registry name a module-level function
+# already owns (`get_quote` and `search_instruments` in `routes/market_data.py`,
+# `get_market_overview` in `tradex_application.market_overview`). The tool
+# function carries a distinct name; the tool the model sees keeps the Node name.
+
+
+def _canonical_id(symbol: str, exchange: str = "NSE") -> str:
+    """``RELIANCE`` + ``NSE`` -> ``NSE:RELIANCE`` (the services resolve that form)."""
+    return f"{validate_exchange(exchange)}:{validate_symbol(symbol)}"
+
+
+def _with_index_fallback(call: Any, canonical: str, symbol: str) -> Any:
+    """Retry an unknown ``EXCHANGE:SYMBOL`` as an index before giving up.
+
+    An index is not listed under the equity exchange: the Dhan master holds
+    ``NIFTY`` as ``IDX:NIFTY``, so ``NSE:NIFTY`` is unknown and a caller who
+    simply said "NIFTY" got "unknown instrument". A caller who already passed a
+    canonical id is not second-guessed.
+    """
+    from tradex_market_data.errors import InstrumentNotFound
+
+    try:
+        return call(canonical)
+    except InstrumentNotFound:
+        if ":" in str(symbol):
+            raise
+        return call(f"IDX:{validate_symbol(symbol)}")
+
+
+def _service(name: str) -> Any:
+    """The app service a tool answers from; refuses with a stated reason when unbound."""
+    from tradex_interfaces.agent.services import require
+
+    return require(name)
+
+
+def _lake() -> Any:
+    """The lake route module, imported at call time (it pulls in the DuckDB service)."""
+    from tradex_interfaces.routes import lake_query
+
+    return lake_query
+
+
+def instrument_search(
+    *, query: str, asset_class: str | None = None, limit: int = DEFAULT_SEARCH_LIMIT
+) -> dict[str, Any]:
+    """MCP tool: search the broker instrument masters."""
+    text = str(query or "").strip()
+    if not text:
+        raise ValueError("invalid query: must be non-empty")
+    capped = max(1, min(MAX_SEARCH_LIMIT, int(limit)))
+    rows = _service("directory").search(text, asset_class=asset_class, limit=capped)
+    return {"query": text, "count": len(rows), "results": rows, "source": "instruments"}
+
+
+def instrument_quote(
+    *, symbol: str, exchange: str = "NSE", broker: str | None = None
+) -> dict[str, Any]:
+    """MCP tool: the routed live quote for one instrument."""
+    quotes = _service("quotes")
+    payload = _with_index_fallback(
+        lambda iid: quotes.quote(iid, broker), _canonical_id(symbol, exchange), symbol
+    )
+    return dict(payload)
+
+
+def get_fundamentals(
+    *,
+    symbols: list[str],
+    fields: list[str] | None = None,
+    source: str | None = None,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """MCP tool: stored reference fundamentals, filled from providers when cold."""
+    wanted = [str(s).strip() for s in symbols if str(s).strip()]
+    if not wanted:
+        raise ValueError("invalid symbols: must name at least one instrument")
+    items = _service("fundamentals").fundamentals(
+        wanted, fields=fields, source=source, refresh=refresh
+    )
+    return {"count": len(items), "items": items, "source": "fundamentals"}
+
+
+def get_options_chain(
+    *,
+    underlying: str,
+    expiry: str | None = None,
+    exchange: str = "NSE",
+    live: bool = False,
+) -> dict[str, Any]:
+    """MCP tool: the option chain for one underlying (nearest expiry by default)."""
+    chains = _service("chains")
+    payload = _with_index_fallback(
+        lambda iid: chains.option_chain(iid, expiry=expiry, live=live),
+        _canonical_id(underlying, exchange),
+        underlying,
+    )
+    return dict(payload)
+
+
+def get_futures_contracts(*, underlying: str, exchange: str = "NSE") -> dict[str, Any]:
+    """MCP tool: futures contracts for one underlying, front month first."""
+    chains = _service("chains")
+    payload = _with_index_fallback(
+        chains.futures, _canonical_id(underlying, exchange), underlying
+    )
+    return dict(payload)
+
+
+def market_overview_tiles(*, range_input: str = "3M", market: str = "IN") -> dict[str, Any]:
+    """MCP tool: benchmark and sector tiles over a range.
+
+    The computation is ``tradex_application.market_overview`` and the loader is
+    the overview route's own datalake loader, so the tool and the route answer
+    from one series source and one implementation.
+    """
+    from tradex_application.market_overview import get_market_overview as compute
+
+    from tradex_interfaces.routes.market_overview import datalake_loader
+
+    return compute(datalake_loader, range_input=range_input, market_input=market)
+
+
+def get_market_news(
+    *, symbols: list[str], page_size: int | None = None, broker: str | None = None
+) -> dict[str, Any]:
+    """MCP tool: recent news for one or more instruments, newest first."""
+    wanted = [str(s).strip() for s in symbols if str(s).strip()]
+    if not wanted:
+        raise ValueError("invalid symbols: name at least one instrument")
+    return dict(_service("news").news(wanted, broker=broker, page_size=page_size))
+
+
+def get_portfolio(*, broker: str | None = None) -> dict[str, Any]:
+    """MCP tool: holdings, positions and funds across the configured brokers."""
+    return dict(_service("portfolio").portfolio(broker))
+
+
+def get_system_health() -> dict[str, Any]:
+    """MCP tool: readiness of the running app (session and feed state)."""
+    from tradex_interfaces._helpers import readiness
+    from tradex_interfaces.agent.services import current
+
+    return dict(readiness(current().session).model_dump(exclude_none=True))
+
+
+def screen_universe_momentum(
+    *,
+    lookback_days: int = 63,
+    direction: str = "strong",
+    limit: int = 15,
+    min_price: float = 20,
+    only_above_sma50: bool = False,
+) -> dict[str, Any]:
+    """MCP tool: rank the stored universe by momentum over a lookback window."""
+    lookback = max(10, min(252, int(lookback_days)))
+    way = "weak" if str(direction).strip().lower() == "weak" else "strong"
+    capped = max(1, min(50, int(limit)))
+    return dict(
+        _lake()._run_momentum(  # noqa: SLF001 - the route's own implementation
+            lookback, way, capped, max(0.0, float(min_price)), bool(only_above_sma50)
+        )
+    )
+
+
+def get_market_breadth(*, dma: int = 50, days: int = 10) -> dict[str, Any]:
+    """MCP tool: how many stored symbols are above a moving average."""
+    window = max(5, min(200, int(dma)))
+    span = max(1, min(60, int(days)))
+    return dict(_lake()._run_breadth(window, span))
+
+
+def get_top_movers(
+    *, date: str | None = None, direction: str = "gainers", limit: int = 15
+) -> dict[str, Any]:
+    """MCP tool: close-to-close top gainers/losers of the stored universe for one day."""
+    lake = _lake()
+    latest = lake._run_query(  # noqa: SLF001 - the route's own implementation
+        "SELECT CAST(max(timestamp) AS DATE) FROM ohlcv", 1
+    )
+    if not latest.get("ok") or not latest["rows"] or not latest["rows"][0][0]:
+        return {"ok": False, "error": "lake_empty", "detail": latest.get("detail")}
+    latest_day = str(latest["rows"][0][0])[:10]
+    # fromisoformat is the injection guard: ``day`` is interpolated into the SQL below.
+    day = datetime.fromisoformat(str(date).strip()[:10]).date() if date else None
+    day_s = day.isoformat() if day else latest_day
+    order = "ASC" if str(direction).strip().lower().startswith("los") else "DESC"
+    capped = max(1, min(50, int(limit)))
+    res = lake._run_query(  # noqa: SLF001
+        f"""WITH d AS (
+              SELECT symbol, CAST(timestamp AS DATE) AS day,
+                     arg_max(close, timestamp) AS close, max(timestamp) AS last_ts
+              FROM ohlcv
+              WHERE timestamp >= DATE '{day_s}' - INTERVAL 10 DAY
+                AND timestamp < DATE '{day_s}' + INTERVAL 1 DAY
+              GROUP BY 1, 2),
+            r AS (
+              SELECT symbol, day, close, last_ts,
+                     lag(close) OVER (PARTITION BY symbol ORDER BY day) AS prev_close,
+                     lag(day) OVER (PARTITION BY symbol ORDER BY day) AS prev_day
+              FROM d)
+            SELECT symbol, prev_close, close,
+                   round((close / prev_close - 1) * 100, 2) AS pct_change,
+                   prev_day, count(*) OVER () AS n, max(last_ts) OVER () AS last_bar
+            FROM r
+            WHERE day = DATE '{day_s}'
+              -- a symbol missing the previous session would report a multi-day move
+              AND prev_day = (SELECT max(day) FROM d WHERE day < DATE '{day_s}')
+            ORDER BY pct_change {order}, symbol""",
+        capped,
+    )
+    if not res.get("ok"):
+        return dict(res)
+    rows = res["rows"]
+    out: dict[str, Any] = {
+        "ok": True,
+        "source": "datalake",
+        "day": day_s,
+        "direction": "losers" if order == "ASC" else "gainers",
+        "lake_latest_day": latest_day,
+        "symbols_compared": int(rows[0][5]) if rows else 0,
+        "prev_day": str(rows[0][4])[:10] if rows else None,
+        "day_last_bar": rows[0][6] if rows else None,
+        "rows": [
+            {"symbol": r[0], "prev_close": r[1], "close": r[2], "pct_change": r[3]} for r in rows
+        ],
+    }
+    if not rows:
+        out["note"] = (
+            f"no stored bars for {day_s} with a previous session; the lake's latest day is "
+            f"{latest_day}"
+        )
+    return out
+
+
+def query_datalake_sql(*, sql: str, limit: int = 100) -> dict[str, Any]:
+    """MCP tool: one read-only SQL statement through the guarded DuckDB service."""
+    text = str(sql or "").strip()
+    if not text:
+        raise ValueError("invalid sql: must be non-empty")
+    return dict(_lake()._run_query(text, max(1, min(500, int(limit)))))
+
+
+def run_intraday_screener(**params: Any) -> dict[str, Any]:
+    """MCP tool: run the intraday screener over the stored universe.
+
+    Arguments arrive as the route's own request body does, so the tool and the
+    route cannot diverge on a filter default.
+    """
+    return dict(_lake()._run_run_intraday_screener(dict(params)))
+
+
+def backtest_intraday_screener(**params: Any) -> dict[str, Any]:
+    """MCP tool: backtest the intraday screener over the stored sessions."""
+    return dict(_lake()._run_backtest_intraday_screener(dict(params)))
+
+
+def propose_order(*, candidate_id: str) -> dict[str, Any]:
+    """MCP tool: ask the desk for an order proposal. There is no confirming sibling.
+
+    The proposal is not an order: it expires in five minutes and a person
+    confirms it in the desk pane. That split is why this tool is allowed on a
+    surface that must never arm or send a bracket.
+    """
+    cid = str(candidate_id or "").strip()
+    if not cid:
+        raise ValueError("invalid candidate_id: must be non-empty")
+    proposal = _service("desk").propose(cid)
+    return {
+        "proposal_id": proposal.proposal_id,
+        "candidate_id": proposal.candidate_id,
+        "state": proposal.state.value,
+        "expires_at": proposal.expires_at.isoformat(),
+        "order_id": None,
+        "fee_schedule": proposal.fee_schedule,
+        "requires_confirmation": True,
+    }

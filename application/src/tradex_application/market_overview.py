@@ -21,7 +21,7 @@ from typing import Any
 
 from tradex_application.desk._num import to_fixed
 from tradex_application.desk.candidate import (
-    Quote,
+    CandidateQuote,
     day_baseline_pct,
     resolve_quote_session_day,
     session_day_from_bars,
@@ -129,14 +129,14 @@ def _calc_rolling_vol(closes: list[float], window: int = 20) -> list[float | Non
     return out
 
 
-def _live_ltp(quote: Quote | None) -> float | None:
+def _live_ltp(quote: CandidateQuote | None) -> float | None:
     if quote is None:
         return None
     ltp = quote.ltp
     return ltp if (ltp is not None and ltp > 0 and math.isfinite(ltp)) else None
 
 
-def _gateway_tile(spec: _Spec, live_ltp: float, quote: Quote | None) -> dict[str, Any]:
+def _gateway_tile(spec: _Spec, live_ltp: float, quote: CandidateQuote | None) -> dict[str, Any]:
     prev = quote.prev_close if quote else None
     if not (prev is not None and prev > 0 and math.isfinite(prev)):
         qopen = quote.open if quote else None
@@ -165,7 +165,7 @@ def get_market_overview(
     *,
     range_input: str = "3M",
     market_input: str = "IN",
-    quotes: Mapping[str, Quote] | None = None,
+    quotes: Mapping[str, CandidateQuote] | None = None,
 ) -> dict[str, Any]:
     """Port of ``getMarketOverview(range, market)`` over an injected loader."""
     range_name = range_input if range_input in OVERVIEW_RANGES else "3M"
@@ -178,7 +178,7 @@ def get_market_overview(
     anchor_symbol = "^GSPC" if market == "GLOBAL" else "NIFTY"
     secondary_vol_symbol = "^IXIC" if market == "GLOBAL" else "BANKNIFTY"
     vix_symbol = "^VIX" if market == "GLOBAL" else "INDIAVIX"
-    quote_map: Mapping[str, Quote] = quotes or {}
+    quote_map: Mapping[str, CandidateQuote] = quotes or {}
 
     loaded: dict[str, tuple[list[Bar], str]] = {}
     for symbol in dict.fromkeys(
@@ -450,10 +450,10 @@ class IndianHeatmap:
 def compute_indian_heatmap(
     loader: SeriesLoader,
     *,
-    quotes: Mapping[str, Quote] | None = None,
+    quotes: Mapping[str, CandidateQuote] | None = None,
 ) -> IndianHeatmap:
     """Sector tiles + benchmarks; ``sectors`` feed desk ``sync_heatmap``."""
-    quote_map: Mapping[str, Quote] = quotes or {}
+    quote_map: Mapping[str, CandidateQuote] = quotes or {}
     # Node keys quotes by gateway id (^NSEI etc.); the Python loader keys by
     # the index symbol directly, and so do its quotes.
     symbols = ["^NSEI", "^BSESN"] + [spec[1] for spec in _HEATMAP_SECTORS]

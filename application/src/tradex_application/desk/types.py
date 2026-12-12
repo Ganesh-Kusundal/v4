@@ -1,4 +1,4 @@
-"""Desk inputs: ``Candidate`` and ``MarketView`` (limits are domain ``RiskLimits``)."""
+"""Desk inputs: ``Candidate`` and ``MarketEvidence`` (limits are domain ``RiskLimits``)."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ class Candidate:
 
 
 @dataclass(frozen=True, slots=True)
-class MarketView:
+class MarketEvidence:
     price: float
     day_change_pct: float
     avg_daily_volume: float
