@@ -80,4 +80,23 @@ describe("stream reducers over a recorded stream", () => {
     expect(dupe.duplicate).toBe(true);
     expect(dupe.event).toBeNull();
   });
+
+  it("ends a turn on the handler names the Agent page registers", () => {
+    const state: AgentStreamState = { lastEventIdBySession: {} };
+    const event = (kind: string, data: Record<string, unknown>) =>
+      reduceAgent(state, {
+        v: 1, stream: "agent:s1", seq: 1, type: `agent.${kind}`,
+        payload: { type: `agent.${kind}`, session_id: "s1", id: 1, data },
+      }).event;
+
+    expect(event("turn.done", { text: "final" })).toMatchObject({
+      type: "attempt.completed", data: { summary: "final", session_id: "s1" },
+    });
+    expect(event("turn.error", { message: "step limit reached (12)" })).toMatchObject({
+      type: "attempt.failed", data: { error: "step limit reached (12)" },
+    });
+    expect(event("turn.error", { message: "cancelled" })?.type).toBe("attempt.cancelled");
+    expect(event("tool.finished", { call_id: "c1", tool: "backtest", status: "ok", duration_ms: 420 }))
+      .toMatchObject({ type: "tool_result", data: { elapsed_ms: 420 } });
+  });
 });

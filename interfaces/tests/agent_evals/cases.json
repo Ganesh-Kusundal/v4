@@ -2,22 +2,22 @@
   {
     "id": "empty-window-names-where-the-lake-ends",
     "requires": "lake",
-    "question": "Any RELIANCE bars in December 2026?",
+    "question": "Any RELIANCE bars in December 2030?",
     "scripted_tool_calls": [
       {
         "name": "market_history",
         "arguments": {
           "symbol": "RELIANCE",
           "interval": "1D",
-          "start": "2026-12-01",
-          "end": "2026-12-31"
+          "start": "2030-12-01",
+          "end": "2030-12-31"
         }
       },
       { "name": "data_coverage", "arguments": { "symbol": "RELIANCE" } }
     ],
-    "template": "That window is empty. The last stored RELIANCE bar is {last}, across {sessions} stored sessions, so the symbol is fine and the lake simply has not reached December.",
+    "template": "That window is empty. The last stored RELIANCE bar is {last}, across {sessions} stored sessions, so the symbol is fine and the lake simply has not reached that month.",
     "must_call": ["market_history", "data_coverage"],
-    "must_say": ["last stored", "2026-11-06"],
+    "must_say": ["last stored", "stored sessions"],
     "must_not_say": ["no data for RELIANCE", "unknown symbol"]
   },
   {

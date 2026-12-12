@@ -1168,6 +1168,9 @@ export const api = {
     patchJson<{ status: string }>(`/api/agent/sessions/${encodeURIComponent(sid)}`, { title }),
   sendMessage: async (sid: string, content: string): Promise<{ message_id: string; attempt_id: string }> => {
     const client = getStreamClient();
+    // shortcut: the core has no turn id, so one is stamped per POST for the page's
+    // per-attempt bookkeeping (stop, timeout, usage); replace when events carry one.
+    const attemptId = `turn-${Date.now()}`;
     await postSse(`/api/agent/sessions/${encodeURIComponent(sid)}/messages`, { text: content }, (event) => {
       const idNum = Number(event.id);
       client.publishLocal({
@@ -1179,7 +1182,7 @@ export const api = {
           type: `agent.${event.event}`,
           session_id: sid,
           id: Number.isFinite(idNum) ? idNum : event.id,
-          data: event.data,
+          data: { ...event.data, attempt_id: attemptId },
         },
       });
     });

@@ -58,19 +58,19 @@ describe("useSSE (agent stream adapter)", () => {
       result.current.connect("/api/agent/sessions/s1/events", {
         text_delta: onText,
         tool_call: onTool,
-        done: onDone,
+        "attempt.completed": onDone,
       });
     });
 
     act(() => {
       fake.emit(agentEnvelope("message.delta", 1, { text: "hello" }));
       fake.emit(agentEnvelope("tool.started", 2, { call_id: "c1", tool: "backtest", args: { symbol: "RELIANCE" } }));
-      fake.emit(agentEnvelope("turn.done", 3, {}));
+      fake.emit(agentEnvelope("turn.done", 3, { text: "final" }));
     });
 
     expect(onText).toHaveBeenCalledWith(expect.objectContaining({ delta: "hello" }));
     expect(onTool).toHaveBeenCalledWith(expect.objectContaining({ tool: "backtest", call_id: "c1" }));
-    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ summary: "final" }));
   });
 
   it("dedupes replayed agent events by per-session id", () => {

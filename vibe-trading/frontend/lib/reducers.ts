@@ -171,12 +171,23 @@ export function agentEnvelopeToLegacyEvent(envelope: Envelope): AgentLegacyEvent
           call_id: stringField(data.call_id) ?? "",
           status: stringField(data.status) ?? "",
           preview: stringField(data.error) ?? "",
+          elapsed_ms: data.duration_ms,
         },
       };
+    // The page ends a turn on the attempt.* names; `turn.done.text` is the
+    // stored reply, so it is the answer the page keeps.
     case "turn.done":
-      return { type: "done", data: { ...data, session_id: sessionId } };
-    case "turn.error":
-      return { type: "done", data: { ...data, error: stringField(data.message) ?? "", session_id: sessionId } };
+      return {
+        type: "attempt.completed",
+        data: { ...data, summary: stringField(data.text) ?? "", session_id: sessionId },
+      };
+    case "turn.error": {
+      const message = stringField(data.message) ?? "";
+      return {
+        type: message === "cancelled" ? "attempt.cancelled" : "attempt.failed",
+        data: { ...data, error: message, session_id: sessionId },
+      };
+    }
     case "usage":
       return { type: "llm_usage", data };
     case "run.saved":

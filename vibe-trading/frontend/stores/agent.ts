@@ -341,7 +341,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         status: d.status === "ok" ? "ok" : "error",
         preview: typeof d.preview === "string" ? d.preview : undefined,
       });
-    } else if (event.type === "done") {
+    } else if (event.type.startsWith("attempt.")) {
       set({ status: "idle", streamingSessionId: null });
     }
   },

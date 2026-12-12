@@ -1084,7 +1084,8 @@ export function Agent() {
 
   useEffect(() => {
     api.getLLMSettings().then((s) => {
-      sseTimeoutMsRef.current = s.sse_timeout_seconds * 1000;
+      // The core has no such setting and reports 0; 0 would time every turn out.
+      if (s.sse_timeout_seconds > 0) sseTimeoutMsRef.current = s.sse_timeout_seconds * 1000;
       setLlmSettings(s);
     }).catch(() => {});
   }, []);
@@ -1363,7 +1364,7 @@ export function Agent() {
         runtimeReasoningEffort={visibleRuntimeIdentity.reasoningEffort}
         onSettingsUpdated={(updated) => {
           setLlmSettings(updated);
-          sseTimeoutMsRef.current = updated.sse_timeout_seconds * 1000;
+          if (updated.sse_timeout_seconds > 0) sseTimeoutMsRef.current = updated.sse_timeout_seconds * 1000;
           if (urlSessionId) {
             setRuntimeIdentity({
               sessionId: urlSessionId,
