@@ -2052,7 +2052,7 @@ def _run_momentum(
         SELECT l.*, s.evaluated_symbols, s.stale_symbols_count, s.min_symbol_last_date
         FROM latest l
         CROSS JOIN stale_stats s
-        ORDER BY l.momentum_score {order_dir}
+        ORDER BY l.momentum_score {order_dir}, l.symbol ASC
         LIMIT {limit}
         """
 

@@ -329,6 +329,34 @@ class TestLakeMomentumParity:
         dropped = [row["symbol"] for row in strong["rows"] if row["dist_sma50_pct"] <= 0]
         assert not set(dropped) & sma50_symbols
 
+    def test_identical_calls_return_identical_bodies(self) -> None:
+        """D-E: a ``LIMIT`` landing on a tie must not pick by physical row order.
+
+        ``momentum_score`` is rounded to 2 decimals, so two names can tie at the
+        last kept position. Before the tie-break, two identical calls over
+        byte-identical parquets returned different 5th rows (``RRKABEL`` and
+        ``KIRLOSENG``, both at ``-28.36``) — the reference scenario asks for a
+        **stable** top list, so a coin flip is not acceptable.
+        """
+        with lake_client() as client:
+            first = client.post("/api/lake/momentum", json=WEAK_PAYLOAD).json()
+            second = client.post("/api/lake/momentum", json=WEAK_PAYLOAD).json()
+        assert first == second
+        assert [row["symbol"] for row in first["rows"]] == [
+            row["symbol"] for row in golden_case("weak")["rows"]
+        ]
+
+    def test_tied_scores_are_ordered_by_symbol(self) -> None:
+        """Inside a tie group the order is the sort key, not the engine's."""
+        body = momentum(CLAMP_PAYLOAD, "clamps")
+        groups: dict[float, list[str]] = {}
+        for row in body["rows"]:
+            groups.setdefault(row["momentum_score"], []).append(row["symbol"])
+        tied = {score: names for score, names in groups.items() if len(names) > 1}
+        assert tied, "no tie group in the clamped list, so this proves nothing"
+        for score, names in tied.items():
+            assert names == sorted(names), f"tie at {score} is not in symbol order: {names}"
+
     def test_route_clamps_match_golden(self) -> None:
         body = momentum(CLAMP_PAYLOAD, "clamps")
         assert body == golden_case("clamps")

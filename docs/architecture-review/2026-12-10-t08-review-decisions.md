@@ -342,7 +342,14 @@ cosmetic, and the cheapest honest version is the sort key plus the double-call t
 the engineer wants one review for all three sites; C and D both leave the platform returning different
 answers to the same question.
 
-**Decision:** ______
+**Decision: A, applied 2026-12-12.** `interfaces/src/tradex_interfaces/routes/lake_query.py` now orders
+momentum by `l.momentum_score {order_dir}, l.symbol ASC`. The other two sites had already been fixed in a
+later edit — `order_expr` at `:648`/`:651` and `l.rank_score DESC, l.symbol ASC` at `:911` both carry a
+`symbol` key — so momentum was the only one left. Proof: two uncached identical `WEAK_PAYLOAD` calls now
+return byte-equal bodies (`test_identical_calls_return_identical_bodies`), and a tie group comes back in
+symbol order (`test_tied_scores_are_ordered_by_symbol`). The tied slot at the limit boundary flips from
+`RRKABEL` to `KIRLOSENG` (both at `-28.36`), so `golden/momentum.json` was re-captured: the diff is that
+one row plus the provenance hash, and the deterministic answer is the one now frozen.
 
 ---
 

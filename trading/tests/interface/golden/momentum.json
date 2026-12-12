@@ -6,7 +6,7 @@
     },
     "capture_command": "python trading/tests/interface/capture_lake_goldens.py momentum",
     "datalake_root": "/Users/apple/Downloads/v2-cleanup-remove-dead-temp-legacy-2026-07-31/v4/data",
-    "lake_query_sha256": "efe89f04d645ad27e918b4684417590c261db613011302c36cbeda8624ef5dd7",
+    "lake_query_sha256": "8673e51e73e9a60a371c669263904a5757dc600cb492017e98d79f5c354a2f30",
     "pinned_as_of": "2026-09-30T20:00:00",
     "recorded_ceiling": "2026-12-09",
     "recorded_session": "2026-09-30",
@@ -1160,17 +1160,17 @@
         "vol_ratio": 1.24
       },
       {
-        "dist_sma50_pct": -21.62,
-        "last_close": 1923.0,
+        "dist_sma50_pct": -23.75,
+        "last_close": 1575.3,
         "last_date": "2026-11-06",
         "ma_regime": "Bearish",
         "momentum_score": -28.36,
-        "ret_1m_pct": -29.46,
-        "ret_window_pct": -30.4,
-        "sma20": 2276.15,
-        "sma50": 2453.3,
-        "symbol": "RRKABEL",
-        "vol_ratio": 1.49
+        "ret_1m_pct": -29.41,
+        "ret_window_pct": -29.58,
+        "sma20": 1902.55,
+        "sma50": 2065.95,
+        "symbol": "KIRLOSENG",
+        "vol_ratio": 2.1
       }
     ],
     "source": "datalake",
