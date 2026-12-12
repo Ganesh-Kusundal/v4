@@ -23,6 +23,9 @@ from __future__ import annotations
 import math
 import re
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 #: Default cumulative histogram bucket upper bounds, in seconds (the
@@ -410,6 +413,102 @@ class _Histogram(_Metric[_HistogramSeries]):
                 lines.append(f"{base}_sum{_labels(key)} {_value_text(series.sum)}")
                 lines.append(f"{base}_count{_labels(key)} {series.count}")
             return lines
+
+
+def _require_stage(stage: str) -> None:
+    """Refuse a stage name that would produce an unaddressable series.
+
+    A blank or whitespace-only label is the one value that cannot be found
+    again on ``/metrics``: ``stage=""`` renders as a legal line and matches no
+    query. Every other name is the pipeline's to choose.
+    """
+    if not isinstance(stage, str) or not stage.strip():
+        raise ValueError(
+            "pipeline stage name must be a non-empty string; a blank label "
+            "makes the series unaddressable on /metrics"
+        )
+
+
+class PipelineMetrics:
+    """Record the one pipeline's stage latency and its three counters.
+
+    The stage names belong to ``build_pipeline``, so this class deliberately
+    holds no list of them: a tuple here would be a second declaration of the
+    pipeline's own structure, and the first rename in one place and not the
+    other would appear as a split graph rather than as an error.
+
+    Downstream reading: ``pipeline_stage_latency_seconds`` is a cumulative
+    histogram labelled ``stage``, so ``histogram_quantile(0.95, ...)`` answers
+    p95 per stage; ``pipeline_stage_rejected_total`` carries ``stage`` and
+    ``reason``; ``pipeline_frames_dropped_total`` carries ``reason``; and
+    ``pipeline_journal_lag_seconds`` is a gauge, because a lag that recovers
+    must be able to go back down.
+
+    This is a recorder, not a gate. Nothing here asserts a latency budget: a
+    timing threshold on a shared CI runner is a flake source, and a flaky gate
+    that measures speed stops being run (W5A ruling, 2026-12-12).
+    """
+
+    def __init__(self, registry: MetricsRegistry) -> None:
+        self._registry = registry
+
+    @property
+    def registry(self) -> MetricsRegistry:
+        """The registry these series are recorded into."""
+        return self._registry
+
+    def observe_stage(self, stage: str, seconds: float) -> None:
+        """Record one completed run of *stage*, in seconds.
+
+        Raises :class:`ValueError` for a blank stage name or an impossible
+        duration — both are programming errors, not tape conditions, and the
+        :meth:`stage` context manager cannot produce either.
+        """
+        _require_stage(stage)
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError(
+                f"stage {stage!r} duration must be a finite, non-negative "
+                f"number of seconds, got {seconds!r}"
+            )
+        self._registry.histogram(
+            METRIC_STAGE_LATENCY, "Seconds spent in one pipeline stage"
+        ).observe(seconds, stage=stage)
+
+    def frame_dropped(self, reason: str) -> None:
+        """Count one market-data frame that never reached a stage."""
+        self._registry.counter(
+            METRIC_FRAMES_DROPPED, "Market-data frames dropped before a stage"
+        ).inc(reason=reason)
+
+    def stage_rejected(self, stage: str, reason: str) -> None:
+        """Count one item *stage* refused, and why."""
+        _require_stage(stage)
+        self._registry.counter(
+            METRIC_STAGE_REJECTED, "Items a pipeline stage refused"
+        ).inc(stage=stage, reason=reason)
+
+    def journal_lag(self, seconds: float) -> None:
+        """Set how far the journal trails the live pipeline, in seconds."""
+        if not math.isfinite(seconds):
+            raise ValueError(f"journal lag must be finite seconds, got {seconds!r}")
+        self._registry.gauge(
+            METRIC_JOURNAL_LAG, "Seconds the journal trails the live pipeline"
+        ).set(seconds)
+
+    @contextmanager
+    def stage(self, stage: str) -> Iterator[None]:
+        """Time one run of *stage* and record it, success or failure.
+
+        A stage that raises still spent that time, so the observation is taken
+        in ``finally`` and the exception propagates unchanged: measurement must
+        not become the reason a failing stage looks fast.
+        """
+        _require_stage(stage)
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.observe_stage(stage, time.perf_counter() - started)
 
 
 def _series_total(series: _Series | _HistogramSeries) -> float:

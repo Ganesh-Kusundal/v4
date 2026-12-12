@@ -128,6 +128,38 @@ quarantined partition replaces it, so no manual delete is needed.
 
 ---
 
+## Pipeline stage metrics (W5A)
+
+Recorded by `tradex_observability.PipelineMetrics`. The stage names are the
+pipeline's (`build_pipeline`), so this package holds no list of them: a second
+declaration here would drift from the real sequence and show up as a split graph
+instead of an error.
+
+| Metric | Type | Labels | Meaning | Suggested alert |
+|--------|------|--------|---------|-----------------|
+| `pipeline_stage_latency_seconds` | histogram | `stage` | Seconds spent in one stage run; a run that raises is still timed | p95 per stage over its own baseline |
+| `pipeline_frames_dropped_total` | counter | `reason` | Frames that never reached a stage | rate > 0 |
+| `pipeline_stage_rejected_total` | counter | `stage`, `reason` | Items a stage refused | any rise gives the reason |
+| `pipeline_journal_lag_seconds` | gauge | none | Seconds the journal trails the pipeline | > 5s sustained |
+
+Recording API and the one rule it enforces: a stage label must be non-empty,
+because `stage=""` renders as a legal line and matches no query afterwards.
+
+**Golden-day record, 2026-12-12.** A modelled session — 375 one-minute bars
+(09:15-15:29) through the six stages `universe`, `screen`, `scan`, `strategy`,
+`risk`, `execution` — records 375 observations per stage and 2,250 in the family,
+with no losses. The record is a **shape** record, not a latency claim: those
+numbers come from a loop that does nothing, and a synthetic loop's p95 says
+nothing about a live day. Production p95 per stage is whatever `/metrics` shows
+on that day.
+
+**No CI budget is asserted on latency** (W5A ruling, 2026-12-12). A timing
+threshold on a shared runner is a flake source, and a speed gate that flakes is
+a gate people stop running. The four series are recorded; the budget is read by
+a human from `/metrics`.
+
+---
+
 ## Alert routing (recommended)
 
 | Priority | Condition | Action |

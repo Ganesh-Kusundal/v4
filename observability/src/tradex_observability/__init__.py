@@ -12,6 +12,7 @@ from .metrics import (
     METRIC_STAGE_LATENCY,
     METRIC_STAGE_REJECTED,
     MetricsRegistry,
+    PipelineMetrics,
 )
 from .tracing import (
     CorrelationIdFilter,
@@ -35,6 +36,7 @@ __all__ = [
     "METRIC_STAGE_LATENCY",
     "METRIC_STAGE_REJECTED",
     "MetricsRegistry",
+    "PipelineMetrics",
     "get_correlation_id",
     "reset_correlation_id",
     "set_correlation_id",
