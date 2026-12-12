@@ -630,6 +630,20 @@ class ExecutionEngine:
             return False
         return True
 
+    def _publish_live_orders_flag(self, enabled: bool) -> None:
+        """Push the armed state onto the risk engine, when one is wired.
+
+        A risk stand-in may refuse the set (frozen, or a double without the
+        attribute). That must not undo an arm/disarm that is already
+        journaled, so the refusal is swallowed here and only here.
+        """
+        if self._risk is None:
+            return
+        try:
+            self._risk.live_orders_enabled = enabled
+        except Exception:  # noqa: BLE001 — a risk double may refuse the set
+            pass
+
     def _rebuild_safety_state(self) -> None:
         """Rebuild tripped/armed state from the journal's safety events (T2).
 
@@ -680,13 +694,7 @@ class ExecutionEngine:
             self._kill_switch.set()
         elif self._kill_switch.active:
             self._kill_switch.clear()
-        if self._risk is not None:
-            try:
-                self._risk.live_orders_enabled = bool(
-                    self._live_armed and not tripped
-                )
-            except Exception:  # noqa: BLE001 — a risk double may refuse the set
-                pass
+        self._publish_live_orders_flag(bool(self._live_armed and not tripped))
 
     @staticmethod
     def _last_safety_is_reset(events: list) -> bool:
@@ -790,21 +798,13 @@ class ExecutionEngine:
         if not self._journal_safety(LiveOrdersArmed()):
             raise JournalUnavailable("live-orders arm was not durably journaled")
         self._live_armed = True
-        if self._risk is not None:
-            try:
-                self._risk.live_orders_enabled = True
-            except Exception:  # noqa: BLE001
-                pass
+        self._publish_live_orders_flag(True)
 
     def disarm_live(self) -> None:
         """Disarm live order entry (T8). Takes effect even if journaling fails."""
         journaled = self._journal_safety(LiveOrdersDisarmed())
         self._live_armed = False
-        if self._risk is not None:
-            try:
-                self._risk.live_orders_enabled = False
-            except Exception:  # noqa: BLE001
-                pass
+        self._publish_live_orders_flag(False)
         if not journaled:
             raise JournalUnavailable("live-orders disarm was not durably journaled")
 

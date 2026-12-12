@@ -49,6 +49,9 @@ uv run --no-sync python scripts/ruff_ratchet.py
 echo "==> mypy ratchet"
 uv run --no-sync python scripts/mypy_ratchet.py
 
+echo "==> broad-handler ratchet"
+uv run --no-sync python scripts/broad_handler_ratchet.py --check scripts/broad_handler_baseline.json
+
 echo "==> import-linter"
 uv run --no-sync lint-imports
 

@@ -30,6 +30,7 @@ from tradex_brokers.common.ws_reconnect import AutoReconnectMixin
 from tradex_brokers.common.ws_shared import (
     cached_instrument,
     default_ws_factory,
+    fan_out_handlers,
     row_to_quote,
 )
 from tradex_brokers.common.ws_subscriptions import SubscriptionLedger
@@ -196,11 +197,7 @@ class DhanOrderStreamBackend(AutoReconnectMixin):
             except Exception:  # noqa: BLE001
                 log.warning("dhan_order_update_unmapped", exc_info=True)
                 continue
-            for handler in tuple(self._order_handlers.values()):
-                try:
-                    handler(order)
-                except Exception:  # noqa: BLE001
-                    log.warning("stream_handler_failed", exc_info=True)
+            fan_out_handlers(self._order_handlers, order, logger=log)
 
 
 # ---------------------------------------------------------------------------
@@ -393,11 +390,7 @@ class DhanMarketDataStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
         if instrument is None:
             return
         quote = row_to_quote(instrument, row, provider="dhan")
-        for handler in tuple(self._quote_handlers.values()):
-            try:
-                handler(quote)
-            except Exception:  # noqa: BLE001
-                log.warning("stream_handler_failed", exc_info=True)
+        fan_out_handlers(self._quote_handlers, quote, logger=log)
 
     # ``_handle_server_disconnect`` lives in AutoReconnectMixin (shared with
     # the depth backend, T7).
@@ -445,11 +438,7 @@ class DhanMarketDataStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
             return
         row = _shape_dhan_quote_row(msg)
         quote = row_to_quote(instrument, row, provider="dhan")
-        for handler in tuple(self._quote_handlers.values()):
-            try:
-                handler(quote)
-            except Exception:  # noqa: BLE001
-                log.warning("stream_handler_failed", exc_info=True)
+        fan_out_handlers(self._quote_handlers, quote, logger=log)
 
 
 class DhanDepthStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
@@ -605,11 +594,7 @@ class DhanDepthStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
                 bids_raw=[{"price": p.value, "quantity": q.value} for p, q in sides["bids"]],
                 asks_raw=[{"price": p.value, "quantity": q.value} for p, q in sides["asks"]],
             )
-            for handler in tuple(self._depth_handlers.values()):
-                try:
-                    handler(depth)
-                except Exception:  # noqa: BLE001
-                    log.warning("stream_handler_failed", exc_info=True)
+            fan_out_handlers(self._depth_handlers, depth, logger=log)
 
 
 __all__ = [

@@ -16,8 +16,8 @@ Counted from the briefs in `ws/` and checked against the tree.
 | W5A T3 | Structured logs with correlation id; remove `print` | open | call sites outside `observability/` unowned (open question 2) |
 | W5A T4 | Keep `test_deploy_artifacts.py` true | open | file exists, no wave-5 pass |
 | W5B T1 | `scripts/broad_handler_ratchet.py` | **done** | `scripts/broad_handler_ratchet.py` runs; 302 handlers now |
-| W5B T2 | Clear the order path first, then owned `src/` | open | 302 is unratcheted |
-| W5B T3 | Commit the lower count and hold it | open | no `.broad_handler_baseline`; not in `quality-gate.yml` |
+| W5B T2 | Clear the order path first, then owned `src/` | **done** | one fan-out helper + one armed-state helper; total 355 → 346 (brokers 51 → 44, execution 40 → 38) |
+| W5B T3 | Commit the lower count and hold it | **done** | `scripts/broad_handler_baseline.json`, the CI step in `quality-gate.yml`, `predeploy_gate.sh`, and the `tests/test_broad_handler_baseline.py` pin |
 | W5B T4 | `scripts/mypy_ratchet.py` target list | **done** | `:36` records the gateway removal; 101 errors at baseline |
 | W5B T5 | Stale path comments | no-op | the four comments name tests that still exist (D9) |
 | W5D T1–T5 | Living docs, `CLAUDE.md` path check, diagrams, removed mentions, mixin text | open (5) | `branch refactor/W5D` holds no commits |
@@ -27,8 +27,9 @@ Counted from the briefs in `ws/` and checked against the tree.
 | W6A sub-plan + T1–T3 | Broker coverage, derivative partitions, `MarketView.at` | open (4) | no manifest rows yet |
 | W6B T1–T3 | Point-in-time universe | **deferred** (3) | owner deferral; source unverified |
 
-**Total: 24 open tasks + 1 partial, plus 3 deferred.**
-Wave 5 owns 11 open and 1 partial; wave 6 owns 13 open and 3 deferred.
+**Total: 22 open tasks + 1 partial, plus 3 deferred.**
+Wave 5 owns 9 open and 1 partial; wave 6 owns 13 open and 3 deferred.
+W5B T2 and T3 closed on 2026-12-12 (see §5).
 
 Also pending, not tasks:
 
@@ -117,6 +118,27 @@ W6B stays deferred. It un-defers only on a written source/coverage verdict
 ### Batch 4 — wave 6 close
 
 Full suite, `manifest` regen, tag `refactor-wave-6`, then the owner's push decision.
+
+## 3a. Wave 5 lane A (W5B) — closed 2026-12-12
+
+- **The ratchet now runs in the gate.** `quality-gate.yml` and
+  `scripts/predeploy_gate.sh` both run `--check scripts/broad_handler_baseline.json`.
+  It was a script with no caller before; a count nothing enforces is not a ratchet.
+- **The baseline is a recording, and a test holds it.**
+  `tests/test_broad_handler_baseline.py` fails when the file and the tree
+  disagree, the same pin `.ruff_baseline` has. Proof the ratchet bites: one
+  injected `except Exception:` in `execution/src` took the count 38 → 39 and
+  the check exited 1.
+- **The count fell by behaviour-preserving extraction, not by narrowing.**
+  Eight copies of the stream fan-out became one `fan_out_handlers` in
+  `brokers/common/ws_shared.py`, and three copies of the risk armed-state push
+  became `ExecutionEngine._publish_live_orders_flag`. Both keep the broad
+  handler, deliberately: subscriber isolation and a risk double that refuses
+  the set are the documented contract.
+- **The `interfaces` row rose 74 → 96, and that is recorded, not hidden.** The
+  file was last written at wave 3a; waves 3c and 4 added routes whose handlers
+  are HTTP error translation. W5B does not own those files. The rise is in the
+  commit message; the pin holds 96 from now on.
 
 ## 4. Open questions this plan does not settle
 

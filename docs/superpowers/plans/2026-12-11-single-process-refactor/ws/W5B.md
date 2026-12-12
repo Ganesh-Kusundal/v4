@@ -95,4 +95,12 @@ Listed individually:
 ## 9. Open questions
 
 1. **No W0 count exists.** The gate is "lower than at W0", but no wave-0 task records a broad-handler count. Either INT records it at wave 0 with the definition of "broad", or the baseline is taken at the 4c tag.
+   **Ruled 2026-12-12:** no W0 count exists, so the wave-5 base count is the
+   reference. Measured 355 at `eee17845`; W5B took it to 346 and recorded that.
+   The `interfaces` row went 74 → 96 because the file was last written at wave
+   3a and waves 3c/4 added route handlers W5B does not own; that rise is stated
+   in the commit, and `tests/test_broad_handler_baseline.py` holds 96 from now on.
 2. **"Stream modules" and `pipeline.py`.** Plan §5 names them as the order path to clear first. `application/src/tradex_application/pipeline.py` is W3A's and `interfaces/.../routes/stream*.py` are W3D's and W4A's. Does "stream modules" mean the broker socket modules W5B owns (`brokers/.../common/streaming.py`, `dhan/ws_streams.py`, `upstox/ws_streams.py`), and who clears `pipeline.py`?
+   **Ruled 2026-12-12:** yes — the broker socket modules W5B owns. `pipeline.py`
+   and the route modules stay with their owners (W3A, W3D, W4A); W5B did not
+   edit them, so their handlers remain in the baseline as recorded.

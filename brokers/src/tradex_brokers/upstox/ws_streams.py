@@ -28,6 +28,7 @@ from tradex_brokers.common.ws_reconnect import AutoReconnectMixin, authorize_ws_
 from tradex_brokers.common.ws_shared import (
     cached_instrument,
     default_ws_factory,
+    fan_out_handlers,
     row_to_quote,
 )
 from tradex_brokers.common.ws_subscriptions import SubscriptionLedger
@@ -159,11 +160,7 @@ class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
             except Exception:  # noqa: BLE001
                 log.warning("upstox_order_update_unmapped", exc_info=True)
                 return
-            for handler in tuple(self._order_handlers.values()):
-                try:
-                    handler(order)
-                except Exception:  # noqa: BLE001
-                    log.warning("stream_handler_failed", exc_info=True)
+            fan_out_handlers(self._order_handlers, order, logger=log)
         elif "position" in update_type and self._map_position is not None:
             try:
                 position = self._map_position(payload)
@@ -171,11 +168,7 @@ class UpstoxPortfolioStreamBackend(AutoReconnectMixin):
                 log.warning("upstox_position_update_unmapped", exc_info=True)
                 return
             if position is not None:
-                for pos_handler in tuple(self._position_handlers.values()):
-                    try:
-                        pos_handler(position)
-                    except Exception:  # noqa: BLE001
-                        log.warning("stream_handler_failed", exc_info=True)
+                fan_out_handlers(self._position_handlers, position, logger=log)
 
 
 class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
@@ -435,17 +428,9 @@ class UpstoxMarketDataStreamBackend(AutoReconnectMixin):
             if instrument is None:
                 continue
             quote = row_to_quote(instrument, row, provider="upstox")
-            for handler in tuple(self._quote_handlers.values()):
-                try:
-                    handler(quote)
-                except Exception:  # noqa: BLE001
-                    log.warning("stream_handler_failed", exc_info=True)
+            fan_out_handlers(self._quote_handlers, quote, logger=log)
             if quote.depth is not None:
-                for depth_handler in tuple(self._depth_handlers.values()):
-                    try:
-                        depth_handler(quote.depth)
-                    except Exception:  # noqa: BLE001
-                        log.warning("stream_handler_failed", exc_info=True)
+                fan_out_handlers(self._depth_handlers, quote.depth, logger=log)
 
 
 __all__ = [

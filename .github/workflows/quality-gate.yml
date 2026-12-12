@@ -61,6 +61,17 @@ jobs:
       - name: Mypy ratchet (no new type errors)
         run: uv run --no-sync python scripts/mypy_ratchet.py
 
+      # Broad exception handlers are the failure mode the ratchet exists for:
+      # an `except Exception:` that logs and continues turns a real error into
+      # a silent success. Counted per package by AST against a committed
+      # baseline, so the number can only fall. Narrowing a handler lowers the
+      # count and the baseline follows in the same commit; a new broad handler
+      # fails here.
+      - name: Broad-handler ratchet (no new broad handlers)
+        run: >-
+          uv run --no-sync python scripts/broad_handler_ratchet.py
+          --check scripts/broad_handler_baseline.json
+
       - name: Import-linter (boundary contracts)
         run: uv run --no-sync lint-imports
 

@@ -6,6 +6,8 @@ to avoid code duplication.
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -40,6 +42,28 @@ def default_ws_factory(url: str) -> Any:
         ping_interval=WS_PING_INTERVAL,
         ping_timeout=WS_PING_TIMEOUT,
     )
+
+
+def fan_out_handlers(
+    handlers: Mapping[str, Callable[[Any], None]],
+    item: Any,
+    *,
+    logger: logging.Logger,
+) -> None:
+    """Call every registered stream handler with *item*, isolating failures.
+
+    One subscriber raising must not stop the fan-out to the other
+    subscribers, and must not kill the socket's reader thread. That
+    isolation is the contract, so this is the one place a broad handler is
+    deliberate: a narrow one here would turn a bad subscriber into a dead
+    feed. The handler set is snapshotted first, because a handler may
+    unsubscribe while it runs.
+    """
+    for handler in tuple(handlers.values()):
+        try:
+            handler(item)
+        except Exception:  # noqa: BLE001 — isolation is the contract
+            logger.warning("stream_handler_failed", exc_info=True)
 
 
 def level_pair(raw: dict[str, Any]) -> tuple[Price, Quantity]:
@@ -146,6 +170,7 @@ __all__ = [
     "WS_PING_TIMEOUT",
     "cached_instrument",
     "default_ws_factory",
+    "fan_out_handlers",
     "level_pair",
     "row_to_quote",
 ]
