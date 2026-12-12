@@ -157,8 +157,9 @@ SESSION: tuple[tuple[str, str], ...] = (
 #: A signal on bar N fills at bar N+1's open, so the bar-9 signal has no bar
 #: to fill against on EITHER path and is the shared "unfilled" case. Sizes
 #: come from ``Signal.quantity``. This plan yields a trend leg (BUY 5, BUY 3),
-#: two partial closes (SELL 4, SELL 4) that FIFO-decompose, a reversal into a
-#: short and back (SELL 2, BUY 3), and a non-flat terminal position.
+#: two partial closes (SELL 4, SELL 4) that FIFO-decompose, a short (SELL 2)
+#: whose reversing BUY 3 is trimmed to BUY 2 by the held-position clamp, and a
+#: non-flat terminal position.
 PLAN: dict[int, tuple[str, str]] = {
     1: ("BUY", "5"),
     2: ("BUY", "3"),
@@ -170,6 +171,12 @@ PLAN: dict[int, tuple[str, str]] = {
     8: ("BUY", "2"),
     9: ("BUY", "1"),
 }
+
+#: Bar 6 asks for BUY 3 against a held short of 2. ``HeldClampSizer`` caps a
+#: reversing order at the held quantity, so BOTH paths send BUY 2: the exit is
+#: honoured and the flip is refused by policy, not by a fill difference. That
+#: clamp is a parity property in its own right — an engine wired without a
+#: positions provider cannot see the held quantity and would send BUY 3.
 
 
 # ---------------------------------------------------------------------------
@@ -354,8 +361,9 @@ def _run_live(
 
     ``TradingSession.paper`` supplies the production ``ExecutionEngine`` and its
     ``PaperFillSource``; the ``ReactiveStrategyEngine`` here is the same class
-    the backtest uses, with the same ``next_open`` reference and the SAME sizer
-    object, so the two paths differ only in the fill source.
+    the backtest uses, with the same ``next_open`` reference, the SAME sizer
+    object, and the same position/balance providers ``build_pipeline`` wires —
+    so the two paths differ only in the fill source.
     """
     bus = ReactiveBus()
     session = TradingSession.paper(
@@ -363,9 +371,18 @@ def _run_live(
         config=AppConfig(risk=permissive_risk(), runtime_dir=tempfile.mkdtemp(prefix="tape-run"),
             execution=ExecutionConfig(fees_enabled=True)),
     )
+    # The SAME wiring ``build_pipeline`` gives its strategy engine (the one
+    # ``TradingSession.paper`` uses). The position and balance providers are
+    # not decoration: ``_sizer_for`` wraps the sizer in ``HeldClampSizer`` only
+    # when a positions provider is bound, so an engine built without one sizes
+    # a reversing exit as a fresh entry and flips the position in one order.
+    # Omitting them here made the two paths differ in POLICY, not in fills —
+    # measured as backtest 3 shares versus live 4 on the terminal position.
     strategy_engine = ReactiveStrategyEngine(
         session.bus, session.engine.submit,
         fill_reference="next_open", sizer=sizer,
+        positions_provider=lambda: session.engine.cache.all_positions(),
+        balance_provider=lambda: Money(amount=session.engine.cash_snapshot().cash),
     )
     strategy_engine.register(_TapeParityStrategy())
     fills: list[Fill] = []
@@ -622,7 +639,7 @@ def test_both_paths_reach_the_same_terminal_position(
 
     Quantity is exact, avg_price within one paisa, and realized P&L within
     0.05% of the oracle's absolute net. The session deliberately ends NON-flat
-    (long 4 @ ~107.5), so this is a real open-lot comparison, not a flat run
+    (long 3 @ ~108.33), so this is a real open-lot comparison, not a flat run
     where every number is trivially zero.
     """
     bt_pos = bt_run.position_for(INSTRUMENT)

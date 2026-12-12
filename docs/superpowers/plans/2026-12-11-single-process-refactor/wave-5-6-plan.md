@@ -251,6 +251,19 @@ unmeasured**: the master is live-only (earliest listed expiry 2026-12-15), so no
 be named through this seam. That is the one W6A item still open, and it needs a master source rather
 than code.
 
+**6.4 The four red tape-parity tests were a test-wiring gap, not a fill-path defect.**
+`trading/tests/parity/test_backtest_live_tape_parity.py` built its live-shaped engine as
+`ReactiveStrategyEngine(bus, submit, fill_reference="next_open", sizer=sizer)` — without
+`positions_provider`. Production (`build_pipeline`, `application/src/tradex_application/pipeline.py`)
+always binds it, and `ReactiveStrategyEngine._sizer_for` wraps the sizer in `HeldClampSizer` **only when
+that provider is bound**: a reversing exit is then capped at the held quantity. So on bar 6 (BUY 3
+against a held short of 2) the backtest sent BUY 2 and the test's live path sent BUY 3 and flipped the
+position. Measured: terminal quantity backtest 3 vs live 4, total fees 1.27 vs 1.31 — one cause for all
+four red cases. The fix is in the test: the live engine now gets the same two providers the pipeline
+wires (`positions_provider`, `balance_provider`). No production code changed. 8 passed.
+The same experiment on `test_property_parity.py` (adding the provider there too) left its two failures
+with identical numbers, so those are **not** this cause and stay the T13 owner item.
+
 **6.3 W3E had two duplicate top-level names, and `tests/test_unique_toplevel_names.py` caught it.**
 `analytics/…/research/screen.py` defined `LakePort` while `domain/src/tradex_domain/ports.py`
 already owned that name with a different surface (`read`/`symbols`/`date_range`, not `bars`), and
