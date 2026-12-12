@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from tradex_domain import OHLC, Candle, OrderSide, Signal, Timeframe
 from tradex_domain.events import OrderFilled
@@ -44,6 +44,33 @@ _shares_st = st.decimals(min_value="1", max_value="100", places=1)
 
 # Number of bars: 3–30 (enough for at least one BUY+SELL round trip)
 _n_bars_st = st.integers(min_value=3, max_value=30)
+
+#: The backtest's starting capital (``DEFAULT_INITIAL_CAPITAL``).
+#:
+#: A ladder that needs more than this is not a parity input, and treating one as
+#: a parity input is what turned this module red: the backtest refuses the order
+#: (its risk manager answers ``Risk check failed``) or its cash ledger raises
+#: ``FillCashRefused`` and the driver discards the whole run, while the reactive
+#: engine these tests wire carries no ledger at all and fills it. Both answers
+#: are correct — they answer *may this order be paid for*, not *what price does
+#: it fill at* — so the generated inputs stay inside the budget the two paths
+#: are compared under. ``_affordable`` is that guard.
+STARTING_CAPITAL = Decimal("100000")
+
+#: Headroom for the fees the backtest charges on the same orders (its default
+#: ``FeeCalculator`` is always present). A ladder that fits the capital but not
+#: the capital plus its own fees would still be refused on one path only.
+_FEE_HEADROOM = Decimal("0.005")
+
+
+def _affordable(candles, plan) -> bool:
+    """True when *plan* and its fees fit inside ``STARTING_CAPITAL``."""
+    worst_price = max(c.ohlc.high.value for c in candles)
+    bought = sum(
+        (Decimal(shares) for side, shares in plan if side is OrderSide.BUY),
+        Decimal(0),
+    )
+    return bought * worst_price * (1 + _FEE_HEADROOM) <= STARTING_CAPITAL
 
 
 @st.composite
@@ -174,18 +201,28 @@ class TestPropertyBasedParity:
         candles = data.draw(candle_series())
         plan = data.draw(ladder_plan())
 
-        # Ensure we have enough candles for the plan
-        if len(candles) < len(plan) + 1:
-            return  # skip — not enough bars for fills
+        # Enough bars for the plan's fills, and a plan the account can pay for.
+        assume(len(candles) >= len(plan) + 1)
+        assume(_affordable(candles, plan))
+
+        # One fee calculator for both paths. The backtest always charges fees —
+        # its pipeline defaults to ``FeeCalculator()`` when given none — so a
+        # reactive engine built without one is compared fee-free against a
+        # fee-netted curve, and that difference lands inside what this test
+        # calls rounding. It is not rounding: a 1-paisa minimum brokerage on a
+        # flat 16.67 round trip is 0.02 across two fills, twice the stated
+        # bound. The same calculator on both sides leaves only the
+        # quantization term the bound is derived from.
+        fees = FeeCalculator()
 
         # --- Path A: BacktestEngine ---
-        bt = BacktestEngine().run(
+        bt = BacktestEngine(fee_calculator=fees).run(
             _PropertyLadder(INSTRUMENT, plan), list(candles),
         )
 
         # --- Path B: reactive pipeline ---
         bus = ReactiveBus()
-        engine = ExecutionEngine(bus, SimulatedFillSource())
+        engine = ExecutionEngine(bus, SimulatedFillSource(), fee_calculator=fees)
         strategy_engine = ReactiveStrategyEngine(bus, engine.submit)
         fills = []
         bus.of_type(OrderFilled).subscribe(fills.append)
@@ -209,7 +246,7 @@ class TestPropertyBasedParity:
 
         # Convergence: backtest equity gain ≈ reactive realized P&L, to the
         # bound the 2dp average-price quantization puts on the second number.
-        bt_pnl = Decimal(str(bt.equity_curve[-1])) - Decimal("100000")
+        bt_pnl = Decimal(str(bt.equity_curve[-1])) - STARTING_CAPITAL
         tolerance = _pnl_tolerance(plan)
         assert abs(bt_pnl - reactive_pnl) <= tolerance, (
             f"backtest P&L {bt_pnl} != reactive P&L {reactive_pnl} "
@@ -224,8 +261,8 @@ class TestPropertyBasedParity:
         candles = data.draw(candle_series())
         plan = data.draw(ladder_plan())
 
-        if len(candles) < len(plan) + 1:
-            return
+        assume(len(candles) >= len(plan) + 1)
+        assume(_affordable(candles, plan))
 
         bt = BacktestEngine().run(
             _PropertyLadder(INSTRUMENT, plan), list(candles),
@@ -256,8 +293,8 @@ class TestPropertyBasedParity:
         candles = data.draw(candle_series())
         plan = data.draw(ladder_plan())
 
-        if len(candles) < len(plan) + 1:
-            return
+        assume(len(candles) >= len(plan) + 1)
+        assume(_affordable(candles, plan))
 
         bt = BacktestEngine().run(
             _PropertyLadder(INSTRUMENT, plan), list(candles),
@@ -300,8 +337,8 @@ class TestPropertySlippageParity:
         candles = data.draw(candle_series())
         plan = data.draw(ladder_plan())
 
-        if len(candles) < len(plan) + 1:
-            return
+        assume(len(candles) >= len(plan) + 1)
+        assume(_affordable(candles, plan))
 
         slippage = PercentageSlippageModel(Decimal("0.001"))  # 10 bps
 
@@ -352,8 +389,8 @@ class TestPropertyFeeParity:
         candles = data.draw(candle_series())
         plan = data.draw(ladder_plan())
 
-        if len(candles) < len(plan) + 1:
-            return
+        assume(len(candles) >= len(plan) + 1)
+        assume(_affordable(candles, plan))
 
         fees = FeeCalculator()
 
@@ -383,7 +420,7 @@ class TestPropertyFeeParity:
             strategy_engine.dispose_all()
             engine.shutdown()
 
-        bt_pnl = Decimal(str(bt.equity_curve[-1])) - Decimal("100000")
+        bt_pnl = Decimal(str(bt.equity_curve[-1])) - STARTING_CAPITAL
         tolerance = _pnl_tolerance(plan)
         assert abs(bt_pnl - reactive_pnl) <= tolerance, (
             f"fee-adjusted backtest P&L {bt_pnl} != reactive {reactive_pnl} "
