@@ -35,7 +35,6 @@ kernel; no package may import upward past its declared boundary, enforced by
 | `interfaces/` | `tradex_interfaces` | FastAPI/WS routes and the `tradex` CLI |
 | `runtime/` | `tradex_runtime` | Composition root (`boot`), `TradingSession`, feed supervision |
 | `services/duckdb-analytics/` | `duck_analytics` | Read-only DuckDB service over the parquet datalake |
-| `gateway/` | `tradex_gateway` | Separate read-only data-plane service for an external app (see `docs/superpowers/specs/2026-11-06-broker-data-gateway-design.md`) |
 
 ### Key design decisions
 

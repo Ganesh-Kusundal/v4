@@ -468,7 +468,7 @@ market_data/     → `tradex_market_data` (parquet storage, parallel fetcher)
 analytics/       → `tradex_analytics` (indicators)
 execution/       → `tradex_execution` (engine, sqlite event store)
 interfaces/      → `tradex_interfaces` (FastAPI routes, WS, the `tradex` CLI)
-httputil/        → `tradex_http` (leaf: `keys_match`, the one constant-time API-key check for gateway + interfaces)
+httputil/        → `tradex_http` (leaf: `keys_match`, the one constant-time API-key check used by the core API)
 ```
 
 **Dependency direction:** `domain` ← `brokers` ← the extracted packages (`config`,
@@ -476,14 +476,20 @@ httputil/        → `tradex_http` (leaf: `keys_match`, the one constant-time AP
 `trading/` is a downstream consumer — tests and legacy scripts — and no longer owns
 source for any of these names.
 
-**Intraday Edge (spec 0006, landed 2026-12-08):** session day comes from bars
-(`sessionDayFromBars` in `marketData.ts`); candidate import measures VWAP, opening
-range completeness, pace, beta, tick and news evidence from gateway/core session
-bars (`loadIntradayBars`, `intradayIndicators.ts`); the screener covers the core
-Nifty 500 universe with elapsed-window pace; the sizer is fee-net with Python-parity
-legs (`intradayFees.ts`); workspace persists in the core blob store with revision
-checks; bracket execution goes propose → confirm → core `POST /orders/bracket`.
-Full-app blueprint: `docs/specs/0007-vibe-trading-full-app-blueprint/`.
+**Intraday Edge (spec 0006):** the session day comes from the bars, not the wall
+clock; a candidate measures VWAP, opening-range completeness, pace, beta, tick and
+news evidence from core session bars; the screener covers the Nifty 500 universe
+with elapsed-window pace; the sizer is fee-net and matches the Python fee legs;
+workspace state persists in the core blob store with a revision check; and bracket
+execution goes propose → confirm → core `POST /orders/bracket`.
+
+> **Correction (W5D, 2026-12-12).** This paragraph used to name the TypeScript
+> implementations (`marketData.ts`, `intradayIndicators.ts`, `intradayFees.ts`)
+> and a gateway service. The Node backend was deleted in wave 4c, so those files
+> do not exist. What remains is `vibe-trading/frontend/` (the product UI, W4F)
+> and the Python core that now computes every one of those numbers.
+>
+> Full-app blueprint: `docs/specs/0007-vibe-trading-full-app-blueprint/`.
 
 ---
 

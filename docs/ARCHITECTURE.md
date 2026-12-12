@@ -2922,17 +2922,21 @@ flowchart TB
 | `tradex_domain` | 36 | 6,286 | Pure kernel: value objects, enums, events, instruments, calendar, position math. **Zero internal deps.** (incl. unreleased `clocks.py` WIP) |
 | `tradex_market_data` | 11 | 3,257 | Parquet datalake, instrument catalog, gap detection, PIT backtest loader |
 | `tradex_replay` | 7 | 2,949 | Backtest engine, walk-forward OOS, grid optimization |
-| `tradex_gateway` | 25 | 3,006 | Read-only data-plane service for an external app (gateway/); imported by no package above |
 | `tradex_duckdb` | 13 | 1,713 | Read-only DuckDB analytics service over the datalake |
 | `tradex_config` | 5 | 1,046 | App config schema, env loading, secret-file permission checks |
 | `tradex_reactive` | 4 | 786 | RxPY bus, thread-safe bus, SQL event log |
 | `tradex_observability` | 3 | 680 | Metrics registry, tracing |
 | `tradex_application` | 2 | 212 | Order use-cases above the engine |
-| **Total** | **325** | **80,209** | (excludes generated `_pb2`; includes unreleased owner WIP listed below) |
+| **Total** | **300** | **77,203** | (excludes generated `_pb2`; the audit snapshot minus the deleted `tradex_gateway` row) |
 
 Test weight: **~117k LOC across 528 test files** (excluding `.venv`), mostly under `trading/tests/`.
 
-Unreleased WIP on this branch (owner-owned, not numbered packages): analytics `screening.py`/`sensitivity.py`, runtime `clocks.py`/`environments.py`, strategy `base.py`, domain `clocks.py`, plus modified `events.py`/`stream.py`/`market_data.py` and user gateway edits.
+**Correction (W5D, 2026-12-12).** The `tradex_gateway` row was removed from the
+table above when the package was deleted at the 4c closeout; the two totals were
+reduced by that row's figures rather than re-measured. The old "unreleased WIP"
+list named `screening.py`/`sensitivity.py` (deleted at L0.6), `strategy/base.py`
+and `gateway` edits (gone with their packages); only `runtime/clocks.py` remains,
+and it is ordinary source now.
 
 ---
 
@@ -2983,36 +2987,30 @@ which is a subset of what `tests/test_import_boundaries.py` *permits*.
 |---|---|
 | `domain` | — |
 | `observability` | — |
-| `research` | — |
 | `brokers` | domain |
 | `config` | domain |
 | `reactive` | domain |
 | `analytics` | domain |
 | `application` | domain, execution |
 | `strategy` | analytics, domain |
-| `market_data` | brokers, domain, observability, research |
+| `market_data` | brokers, domain, observability |
 | `execution` | domain, observability, reactive |
 | `replay` | analytics, domain, execution, market_data, reactive, strategy |
 | `runtime` | brokers, config, domain, execution, market_data, observability, reactive, strategy |
 | `interfaces` | analytics, application, brokers, config, domain, execution, market_data, reactive, replay, runtime, strategy |
-| `gateway` | brokers, config, domain, market_data, runtime |
 
 `tradex_duckdb` (`services/duckdb-analytics`) sits outside this graph — it is a
 standalone read-only service, imported by no package above.
 
-`tradex_gateway` (`gateway/`) also sits outside this graph — it is a read-only
-data-plane service for an external app, imported by no package above.
-
 ### 4.2 Layer reading
 
 ```
-L0  kernel        domain, observability, research
+L0  kernel        domain, observability
 L1  adapters      reactive, config, brokers, analytics
 L2  engines       execution, application, strategy
 L3  data & replay market_data, replay
 L4  composition   runtime
 L5  interfaces    interfaces   (the `tradex` binary)
-    data plane    gateway       (read-only data-plane service for an external app)
 ```
 
 `domain` is the floor: it imports **no** internal package, so it cannot create
