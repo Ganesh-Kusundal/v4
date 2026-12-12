@@ -20,7 +20,7 @@ What it does not do is compute fills, fees or PnL. A screen selects candidates;
 pricing them is the backtest's job, and doing it here would put a second
 economics implementation beside the one pipeline (Q4).
 
-The lake arrives through :class:`LakePort`, not an import of ``market_data``:
+The lake arrives through :class:`BarHistoryPort`, not an import of ``market_data``:
 ``analytics`` may not import ``market_data`` (the import contract), and a port
 is also what lets a test hand in bars without a lake on disk.
 
@@ -49,7 +49,7 @@ from tradex_analytics.engine import AnalyticsEngine
 
 
 @runtime_checkable
-class LakePort(Protocol):
+class BarHistoryPort(Protocol):
     """The lake surface a research pass needs: bars, and nothing else."""
 
     def bars(
@@ -59,7 +59,7 @@ class LakePort(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class Candidate:
+class ScreenCandidate:
     """One symbol that passed the screen, with the values that decided it."""
 
     instrument: Any
@@ -74,7 +74,7 @@ class Candidate:
 class ScreenOutcome:
     """A ranked candidate set, labelled with where it came from."""
 
-    candidates: tuple[Candidate, ...]
+    candidates: tuple[ScreenCandidate, ...]
     spec_id: str
     spec_version: str
     #: ``screened`` for ``evaluate_screen``, ``scanned`` for ``evaluate_scan``.
@@ -86,7 +86,7 @@ class ScreenOutcome:
     #: membership of that window.
     survivorship_biased: bool = True
     #: Feature ids the spec declares, in declaration order — the columns of
-    #: :attr:`Candidate.values`.
+    #: :attr:`ScreenCandidate.values`.
     feature_ids: tuple[str, ...] = field(default_factory=tuple)
 
     @property
@@ -179,7 +179,7 @@ def _rank_key(spec: ScreenSpec, row: tuple[Any, dict[str, float | None]]) -> tup
 def _evaluate(
     spec: ScreenSpec,
     *,
-    lake: LakePort,
+    lake: BarHistoryPort,
     universe: Iterable[Any],
     start: datetime,
     end: datetime,
@@ -199,11 +199,11 @@ def _evaluate(
 
     first = spec.rank_terms[0].feature_id
     limit = len(rows) if top_n is None else top_n
-    built: list[Candidate] = []
+    built: list[ScreenCandidate] = []
     for index, (instrument, values) in enumerate(rows[:limit]):
         first_value = values.get(first)
         built.append(
-            Candidate(
+            ScreenCandidate(
                 instrument=instrument,
                 rank=index + 1,
                 score=0.0 if first_value is None else float(first_value),
@@ -229,7 +229,7 @@ def _evaluate(
 def evaluate_screen(
     spec: ScreenSpec,
     *,
-    lake: LakePort,
+    lake: BarHistoryPort,
     universe: Iterable[Any],
     start: datetime,
     end: datetime,
@@ -259,7 +259,7 @@ def evaluate_screen(
 def evaluate_scan(
     spec: ScreenSpec,
     *,
-    lake: LakePort,
+    lake: BarHistoryPort,
     universe: Iterable[Any],
     start: datetime,
     end: datetime,
@@ -287,8 +287,8 @@ def evaluate_scan(
 
 
 __all__ = [
-    "Candidate",
-    "LakePort",
+    "BarHistoryPort",
+    "ScreenCandidate",
     "ScreenOutcome",
     "evaluate_scan",
     "evaluate_screen",

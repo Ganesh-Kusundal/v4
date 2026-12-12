@@ -195,7 +195,9 @@ and a packaging-authority skip for `.worktrees/`).
   `Fill.fill_model` became non-null).
 - W3E (`f4095713`) — set-wise research screen, held equal to the pipeline stage by a parity test
   that runs both implementations on the same bars, including a moving-average feature. The lake
-  arrives through a `LakePort` because `analytics` may not import `market_data`.
+  arrives through a `BarHistoryPort` because `analytics` may not import `market_data` (the port was
+  called `LakePort` until §6.3; `domain.ports.LakePort` already owns that name and has a different
+  surface).
 - W3F (`5b2ce546`) — `run_sharded` returns results in shard order, never completion order, and
   refuses to pretend a shared-cash book can be split; `FeatureCache` keys on every input
   including a digest of the bars. **The timing check does not support sharding yet**: four
@@ -248,3 +250,11 @@ Dhan serves 1m derivative history on the same intraday path as equities. **Expir
 unmeasured**: the master is live-only (earliest listed expiry 2026-12-15), so no expired contract can
 be named through this seam. That is the one W6A item still open, and it needs a master source rather
 than code.
+
+**6.3 W3E had two duplicate top-level names, and `tests/test_unique_toplevel_names.py` caught it.**
+`analytics/…/research/screen.py` defined `LakePort` while `domain/src/tradex_domain/ports.py`
+already owned that name with a different surface (`read`/`symbols`/`date_range`, not `bars`), and
+`Candidate` while `application/src/tradex_application/desk/types.py` already owned it. The port is
+now `BarHistoryPort` and the row is `ScreenCandidate`; `analytics` must not import `application`, so
+sharing was not an option. The gate was red at close-out and the §5 breakdown of "8 failed" did not
+name it — a reminder that a count is not a list. `analytics/tests` 184 passed.
