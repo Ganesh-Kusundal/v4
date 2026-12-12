@@ -11,25 +11,25 @@ Counted from the briefs in `ws/` and checked against the tree.
 | Lane | Task | State | Evidence |
 |---|---|---|---|
 | W5A T1 | Pipeline metric names | **done** | `observability/src/tradex_observability/metrics.py` (commit `ba629152`) |
-| W5A T1 (recording) | Stage latencies recorded on a golden day | partial | metric names exist, no record in `tests/golden/` |
-| W5A T2 | Assert the latency budget on a golden day | open | open question 1 in `ws/W5A.md` is unruled |
-| W5A T3 | Structured logs with correlation id; remove `print` | open | call sites outside `observability/` unowned (open question 2) |
-| W5A T4 | Keep `test_deploy_artifacts.py` true | open | file exists, no wave-5 pass |
+| W5A T1 (recording) | Stage latencies recorded on a golden day | **done** | `PipelineMetrics` + shape record in `docs/operations/metrics-catalog.md` |
+| W5A T2 | Assert the latency budget on a golden day | **done (ruled: record, no budget)** | `ws/W5A.md` §9.1 ruled 2026-12-12 |
+| W5A T3 | Structured logs with correlation id; remove `print` | **done as scoped** | no `print` in `observability/`; 20 runtime logging tests pass; call sites stay with their owners |
+| W5A T4 | Keep `test_deploy_artifacts.py` true | **done** | `observability/tests` 110 passed |
 | W5B T1 | `scripts/broad_handler_ratchet.py` | **done** | `scripts/broad_handler_ratchet.py` runs; 302 handlers now |
 | W5B T2 | Clear the order path first, then owned `src/` | **done** | one fan-out helper + one armed-state helper; total 355 → 346 (brokers 51 → 44, execution 40 → 38) |
 | W5B T3 | Commit the lower count and hold it | **done** | `scripts/broad_handler_baseline.json`, the CI step in `quality-gate.yml`, `predeploy_gate.sh`, and the `tests/test_broad_handler_baseline.py` pin |
 | W5B T4 | `scripts/mypy_ratchet.py` target list | **done** | `:36` records the gateway removal; 101 errors at baseline |
 | W5B T5 | Stale path comments | no-op | the four comments name tests that still exist (D9) |
-| W5D T1–T5 | Living docs, `CLAUDE.md` path check, diagrams, removed mentions, mixin text | open (5) | `branch refactor/W5D` holds no commits |
+| W5D T1–T5 | Living docs, `CLAUDE.md` path check, diagrams, removed mentions, mixin text | open (4); **T2 done** | `CLAUDE.md` paths and commands checked 2026-12-12 (§3b) |
 | W3E T1–T3 | Set-wise screen, parity hold-together, universe label | open (3) | wave 6 |
 | W3F T1–T3 | Sharded exact run, feature cache, baseline check | open (3) | wave 6 |
 | W3G T1–T3 | Modelled-depth fills, `fill_model` label, spread property | open (3) | wave 6 |
 | W6A sub-plan + T1–T3 | Broker coverage, derivative partitions, `MarketView.at` | open (4) | no manifest rows yet |
 | W6B T1–T3 | Point-in-time universe | **deferred** (3) | owner deferral; source unverified |
 
-**Total: 22 open tasks + 1 partial, plus 3 deferred.**
-Wave 5 owns 9 open and 1 partial; wave 6 owns 13 open and 3 deferred.
-W5B T2 and T3 closed on 2026-12-12 (see §5).
+**Total: 17 open tasks, plus 3 deferred.** Wave 5 owns 4 open (W5D T1, T3, T4,
+T5); wave 6 owns 13 open and 3 deferred. W5B T2/T3 and W5A T1–T4 closed on
+2026-12-12 (see §3a and §3b); nothing is partial any more.
 
 Also pending, not tasks:
 
@@ -139,6 +139,29 @@ Full suite, `manifest` regen, tag `refactor-wave-6`, then the owner's push decis
   file was last written at wave 3a; waves 3c and 4 added routes whose handlers
   are HTTP error translation. W5B does not own those files. The rise is in the
   commit message; the pin holds 96 from now on.
+
+## 3b. Wave 5 lane C (W5D T2) — the `CLAUDE.md` check, 2026-12-12
+
+The check is mechanical, so it is a record rather than a claim. Two findings,
+both fixed in `CLAUDE.md`:
+
+- **9 paths did not resolve**, and 3 of them were real: `analytics/profiles.py`,
+  `datalake/paths.py` (twice) and `extensions/strategies/bracket_breakout.py`.
+  All 17 repo paths named in the file now exist.
+- **Five documented commands did not exist at all.**
+  `python trading/scripts/{backfill_parquet,clean_datalake,datalake_stats,
+audit_symbol_resolution,reconcile_bars}.py` are `FileNotFoundError`: W1B moved
+  them into `tradex_market_data.{backfill,lake_stats,lake_writer,reconcile}` and
+  `tradex_interfaces.cli_lake`. The file now documents `tradex lake
+  stats|audit|clean|reconcile|backfill`, and all six were run (`--help`, plus a
+  real `tradex lake stats --json` against the live lake: 27,129 files, 501
+  symbols).
+- **Every `path:NNN` was dropped.** Six line numbers had drifted by 100+ lines
+  (`boot` claimed `:158`, real `:454`). The file now names the symbol and leaves
+  the line to `git grep` — the standing lesson is that a line number is true for
+  one commit.
+- **One claim was simply false.** `_DHAN_INTRADAY_MAX_DAYS = 90` never existed;
+  the cap is `_chunk_cap_for()` over `BROKER_LIMITS.dhan_max_days`.
 
 ## 4. Open questions this plan does not settle
 

@@ -79,7 +79,8 @@ def test_the_scan_covers_every_workspace_source_root() -> None:
     # that have a src/ directory:
     #   domain, brokers, config, observability, analytics, reactive, execution,
     #   strategy, replay, application, market_data, interfaces, runtime,
-    #   services/duckdb-analytics, gateway
+    #   services/duckdb-analytics
+    # (gateway was deleted at the 4c closeout, so its root is gone with it.)
     expected = {
         _ROOT / "domain/src",
         _ROOT / "brokers/src",
@@ -96,7 +97,6 @@ def test_the_scan_covers_every_workspace_source_root() -> None:
         _ROOT / "interfaces/src",
         _ROOT / "runtime/src",
         _ROOT / "services/duckdb-analytics/src",
-        _ROOT / "gateway/src",
     }
     assert set(_SRC_DIRS) == expected, (
         f"scan covers {len(_SRC_DIRS)} roots but expected {len(expected)}; "

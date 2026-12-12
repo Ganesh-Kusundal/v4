@@ -84,4 +84,17 @@ Measure the one pipeline: latency per stage, and counters for dropped frames, re
 ## 9. Open questions
 
 1. **Assert or record.** Plan §5 says the budget is "asserted on a golden day"; the wave-5 gate in §4 says "recorded"; the review calls CI budgets over-scoped and no decision settles it. Which one is the gate, and what is the budget?
+   **Ruled 2026-12-12: record, no CI budget.** A timing threshold on a shared
+   runner is a flake source, and a speed gate that flakes is a gate people stop
+   running. The record is a shape record (375 bars x 6 stages, no losses) in
+   `docs/operations/metrics-catalog.md`; a production p95 is read by a human
+   from `/metrics`. Cost if wrong: nobody is alerted automatically to a slow
+   stage, so a regression is found by an operator reading the dashboard.
 2. **Who edits the call sites.** R10 gives "structured logs with correlation id and removal of `print`" to W5A, but W5A owns `observability/**` only. `print` calls and the stage instrumentation points sit in files of W3A, W5B, W3D and INT. Either W5A ships the logging and metrics API and the owners call it, or the manifest grants W5A those files.
+   **Ruled 2026-12-12: W5A ships the API; owners call it.** W5A changed no file
+   outside `observability/**`. `PipelineMetrics` and the correlation-id filter
+   are the surface; the call sites in `application/.../pipeline.py` (W3A),
+   `execution/` and `runtime/` (W5B) remain unwired, and that is the hand-off.
+   Cost if wrong: the four series stay at zero in production until a caller
+   exists, which reads as "nothing happening" rather than as "not wired" —
+   hence this note.

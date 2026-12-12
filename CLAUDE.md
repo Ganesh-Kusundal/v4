@@ -34,10 +34,16 @@ broker.close()
 > `import tradex_trading` raises `ModuleNotFoundError`. The shim tree that used
 > to re-export these names is gone, so the old paths do not merely warn, they do
 > not import. Evidence: `git grep -n "def load_env_file" -- '*.py'` →
-> `config/src/tradex_config/env.py:138`; `git grep -n "def build_broker_from_env"`
-> → `runtime/src/tradex_runtime/live.py:565`; and
+> `config/src/tradex_config/env.py`; `git grep -n "def build_broker_from_env"`
+> → `runtime/src/tradex_runtime/live.py`; and
 > `.venv/bin/python -c "import tradex_trading"` →
 > `ModuleNotFoundError: No module named 'tradex_trading'`.
+>
+> **Line numbers were removed here on 2026-12-12 (W5D).** Every `path:NNN` this
+> file used to carry had drifted — six of them by 100+ lines. A line number is
+> true for one commit, and this file is read before the code, so a wrong one
+> sends the next reader to a different function. The check is `git grep -n`
+> against the tree, or read the module.
 
 **Alternative: Full session boot** (includes strategy engine, bus, etc.)
 ```python
@@ -52,18 +58,18 @@ session.stop()
 ```
 
 **`session.market` does not exist.** The accessor is `session.broker`
-(`runtime/src/tradex_runtime/session_impl.py:373`), which returns the
-`BrokerAdapter`; `history`/`ltp` live on it. There is no `market` property — the
-closest name is `market_feed` (`:524`), and that is the live tick feed, not a
-history surface. The `boot()` signature above is the real one
-(`runtime/src/tradex_runtime/startup.py:158`): it takes `config`, `bus`,
-`broker`, `wire_strategies`, `feed_instruments`, `validation_report_store`.
+(the `broker` property in `runtime/src/tradex_runtime/session_impl.py`), which
+returns the `BrokerAdapter`; `history`/`ltp` live on it. There is no `market`
+property — the closest name is `market_feed`, and that is the live tick feed, not
+a history surface. The `boot()` signature above is the real one (`boot` in
+`runtime/src/tradex_runtime/startup.py`): it takes `config`, `bus`, `broker`,
+`wire_strategies`, `feed_instruments`, `validation_report_store`.
 
 **Key points:**
 - `build_broker_from_env()` handles ALL auth: TOTP generation, token minting, token persistence, refresh
 - Credentials come from `.env.local` (DHAN_CLIENT_ID, DHAN_ACCESS_TOKEN, DHAN_PIN, DHAN_TOTP_SECRET, etc.)
 - Timestamps from broker are UTC tz-aware — convert to IST before storing: `ts.astimezone(IST).replace(tzinfo=None)`
-- Dhan `/charts/intraday` serves up to 90 days per request; `ParallelHistoryFetcher` **auto-chunks** long intraday ranges into ≤90-day windows rather than failing — `_DHAN_INTRADAY_MAX_DAYS = 90` and `_chunk_cap_for()` at `market_data/src/tradex_market_data/parallel_fetcher.py:35` / `:56`. (It raises `ValueError`, not `SDKError`, and only for the wrong broker count: "requires exactly one broker".)
+- Dhan `/charts/intraday` serves up to 90 days per request; `ParallelHistoryFetcher` **auto-chunks** long intraday ranges into ≤90-day windows rather than failing — the cap comes from `_chunk_cap_for()` and `BROKER_LIMITS.dhan_max_days` in `market_data/src/tradex_market_data/parallel_fetcher.py` (there is no `_DHAN_INTRADAY_MAX_DAYS`; that name was never in the tree). It raises `ValueError`, not `SDKError`, and only for the wrong broker count: "requires exactly one broker".
 - Dhan returns phantom post-market bars (16:00-20:00) — filter to 9:15-15:30 IST
 
 ### Datalake Operations (Parquet Storage, Backfill, Sync)
@@ -81,20 +87,26 @@ symbols = store.symbols()  # ['360ONE', '3MINDIA', ...]
 store.date_range('RELIANCE')  # (min_timestamp, max_timestamp)
 ```
 
-**Backfill/sync script** (handles auth, fetch, IST conversion, upsert):
+**Datalake commands live in the `tradex` CLI, not in scripts.** The five
+`trading/scripts/{backfill_parquet,clean_datalake,datalake_stats,
+audit_symbol_resolution,reconcile_bars}.py` files were deleted (W1B); their
+logic is `tradex_market_data.{backfill,lake_stats,lake_writer,reconcile}` and
+`tradex_interfaces.cli_lake` exposes it. `python trading/scripts/<name>.py` is
+a `FileNotFoundError`, so do not document or re-add them.
+
 ```bash
-# Sync missing days for Nifty 500
-python trading/scripts/backfill_parquet.py \
-  --universe nifty500 --timeframe 1m --months 1 \
+# Backfill missing days for Nifty 500 (handles auth, fetch, IST, upsert)
+tradex lake backfill --universe nifty500 --timeframe 1m --months 1 \
   --broker dhan --skip-existing
 
 # Dry run (no API calls)
-python trading/scripts/backfill_parquet.py --dry-run --limit 5
-```
+tradex lake backfill --dry-run --limit 5
 
-**Clean phantom data** (strip post-market bars):
-```bash
-python trading/scripts/clean_datalake.py --data-root data/
+# Strip phantom post-market bars
+tradex lake clean --data-root data/
+
+# Turnover-preserving price/volume repair (see below)
+tradex lake reconcile --symbols IRB,ANANDRATHI           # dry run
 ```
 
 **Gap detection: two things are not gaps, and one of them used to be.**
@@ -168,11 +180,12 @@ them the ones requested.
 > `ParallelHistoryFetcher` validates responses against the requested window via
 > `_clipped_tail` and cross-broker tail-merges via `_merge_candles`. **Neither
 > name exists** — `git grep -n "_clipped_tail\|_merge_candles" -- '*.py'` returns
-> nothing, and the module docstring says the opposite:
-> `market_data/src/tradex_market_data/parallel_fetcher.py:4-7` — *"No failover, no
-> clipped-tail merge — those lived here when multi-broker sync was the path; sync
-> is Dhan-only now, and Upstox tail repair is a separate script."* The fetcher's
-> real post-fetch work is `_stitch_windows` (`:306`), which concatenates
+> nothing, and the module docstring of
+> `market_data/src/tradex_market_data/parallel_fetcher.py` says the opposite —
+> *"No failover, no clipped-tail merge — those lived here when multi-broker sync
+> was the path; sync is Dhan-only now, and Upstox tail repair is a separate
+> script."* The fetcher's
+> real post-fetch work is `_stitch_windows` in the same module, which concatenates
 > auto-chunked windows and dedupes by timestamp; it has no coverage check and no
 > cross-broker path. Gap repair now lives in `tradex sync`
 > (`SyncService.converge`). The 15-minute Dhan hole is real and is
@@ -235,7 +248,7 @@ npm install && npm run build
 ```
 
 **`TRADEX_DATALAKE_ROOT`** points the datalake somewhere other than `<repo>/data`
-(`datalake/paths.py`, default unchanged). Use it to run a server against a
+(`market_data/src/tradex_market_data/paths.py`, default unchanged). Use it to run a server against a
 fixture: seed a scratch root, serve with the override, and the real lake is never
 touched.
 
@@ -257,7 +270,7 @@ git diff --stat trading/tests/analytics/goldens   # the diff IS the review
 The pin bump to v2.3.2 (be7418e) was not plumbing: it changed indicator input defaults
 (`sma.length` 20 → 9, `stochastic.kSmoothing` 3 → 1), dropped `supertrend`'s
 `bodyMid` plot, and added fields to the footprint result (implemented in
-`analytics/profiles.py`). A fixture captured under the old defaults is
+`analytics/src/tradex_analytics/profiles.py`). A fixture captured under the old defaults is
 self-consistent and tests nothing about the new ones, because the gate takes its
 parameters from each golden's own recorded settings — so a green parity run is not
 evidence that the fixtures reflect the pin.
@@ -327,7 +340,7 @@ to a lot that already existed at the ex-date — so a pre-split stop is never
 compared against a post-split market, and a lot opened after the ex-date is not
 re-based at all. A drawn bracket is therefore evidence of what the model did, not
 only of what the strategy declared; the reference producer is
-`extensions/strategies/bracket_breakout.py`.
+`strategy/src/tradex_strategy/extensions/strategies/bracket_breakout.py`.
 
 ---
 
@@ -357,9 +370,9 @@ measurement written into prose is wrong the moment the next backfill lands, and
 no gate notices. Ask the lake instead:
 
 ```bash
-python trading/scripts/datalake_stats.py            # coverage + density anomalies
-python trading/scripts/datalake_stats.py --json     # same, machine-readable
-python trading/scripts/datalake_stats.py --root /mnt/lake --top 10
+tradex lake stats                   # coverage + density anomalies
+tradex lake stats --json            # same, machine-readable
+tradex lake stats --root /mnt/lake --top 10
 ```
 
 It walks the parquet files: file count, bytes, rows, symbols, first/last
@@ -375,8 +388,8 @@ Those two measure whether bars are *there*. They cannot tell you whether they
 are the *right bars*, which is a third question and the one that bit hardest:
 
 ```bash
-python trading/scripts/audit_symbol_resolution.py                   # offline
-python trading/scripts/audit_symbol_resolution.py --verify-source 5 # + cross-check
+tradex lake audit                   # offline
+tradex lake audit --verify-source 5 # + cross-check against both masters
 ```
 
 It checks, for every universe symbol, that `NSE:<symbol>` resolves to the
@@ -394,9 +407,11 @@ Detection is only half of it. When a stored day is *wrong* rather than missing,
 no other tool can replace it — they all fetch gaps, and a wrong bar is not a gap:
 
 ```bash
-python trading/scripts/reconcile_bars.py --symbols IRB,ANANDRATHI          # dry run
-python trading/scripts/reconcile_bars.py --symbols IRB,ANANDRATHI --apply
+tradex lake reconcile --symbols IRB,ANANDRATHI          # dry run
+tradex lake reconcile --symbols IRB,ANANDRATHI --apply
 ```
+
+(`--broker` defaults to `upstox` on this one; `--data-root` selects the lake.)
 
 It compares each stored day's high close against the broker's and rewrites only
 the days that disagree. Both real defects it was written for were of this kind.
@@ -419,7 +434,8 @@ wrong for months.
 
 What follows are the invariants, which do not drift:
 
-- **Root:** `<repo>/data/ohlcv/`, anchored by `datalake/paths.py` — never
+- **Root:** `<repo>/data/ohlcv/`, anchored by
+  `market_data/src/tradex_market_data/paths.py` — never
   cwd-relative (`TRADEX_DATALAKE_ROOT` overrides it). `trading/data/` is **not**
   a data root; nothing reads it.
 - **Layout:** Hive-partitioned `symbol=X/year=Y/month=M/data.parquet`, pruned by
@@ -434,7 +450,7 @@ What follows are the invariants, which do not drift:
   guardrailed read-only SQL surface (memory/row/statement caps, MCP server),
   and ad-hoc scripts call `read_parquet(...)` over the same glob.
 - **Not in git:** `data/` is gitignored, so CI and fresh clones have no lake
-  (`seed_e2e_datalake.py` gives the E2E suite a synthetic one).
+  (`trading/scripts/seed_e2e_datalake.py` gives the E2E suite a synthetic one).
 
 ---
 

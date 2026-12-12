@@ -90,4 +90,10 @@ No delete, no move, no manifest note. New directories: none. Not owned: `.claude
 ## 9. Open questions
 
 1. **Which docs are living.** The manifest marks all 255 rows `modify`. Plan §5 says "rewrite to the new structure" without saying which of the audits, archives, specs, past plans and this plan's own folder are records to leave alone. Task 1 lists the living set it assumes; confirm or extend it.
+   **Ruled 2026-12-12: the living set is `CLAUDE.md`, `README.md`,
+   `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/api/`, `docs/operations/` and
+   both runbook folders.** Everything under `docs/audits/`, `docs/archive/`,
+   `docs/design/`, `docs/specs/`, `docs/superpowers/` and this plan folder is a
+   record: history is not rewritten to look tidy. Cost if wrong: a stale
+   sentence survives in a document nobody is expected to act on.
 2. **Golden generator scripts.** `scripts/generate_goldens*.mjs`, `scripts/regenerate-goldens.sh` and `openalgo-charts.pin` are untouched rows with no owner, and `CLAUDE.md` documents them. If their paths change, who edits the scripts? W5D can only document the result.
