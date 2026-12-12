@@ -133,6 +133,17 @@ class InstrumentRegistry:
     def meta(self, instrument_id: InstrumentId) -> dict[str, object]:
         return dict(self._state.by_instrument.get(instrument_id, {}))
 
+    def instruments(self) -> list[InstrumentId]:
+        """Every instrument this registry can resolve, ordered by ``str(id)``.
+
+        A read-only listing, not a search: without it a caller can only *guess*
+        a contract (an expiry plus a strike) and learn that the guess is not
+        registered, which is the same answer as "the venue has nothing".
+        ``str()`` is the sort key because ``InstrumentId`` is not orderable and
+        the string is unique per contract.
+        """
+        return sorted(self._state.by_instrument, key=str)
+
     def resolve(self, name: str) -> InstrumentId | None:
         stripped = name.strip()
         state = self._state

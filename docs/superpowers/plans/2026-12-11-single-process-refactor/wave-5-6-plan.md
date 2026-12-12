@@ -203,12 +203,48 @@ and a packaging-authority skip for `.worktrees/`).
   hidden.
 - W6A (`wave-6a-derivatives.md`) — derivative lake partitions keyed by the full contract id,
   expired contracts included, and `MarketView.at(ts)` enforcing causality by construction. Its
-  T1 coverage check **ran and was blocked at resolution**: a contract id minted from a guessed
-  expiry does not exist in Dhan's master (`InstrumentNotFoundError`), and the instrument
-  registry exposes no enumeration API to list the contracts it does know. No broker derivative
-  history is claimed. That listing method is wave 6's first open item.
+  T1 coverage check first **ran and was blocked at resolution**: a contract id minted from a
+  guessed expiry does not exist in Dhan's master (`InstrumentNotFoundError`), and the instrument
+  registry exposed no way to list the contracts it does know. That gap was then closed (see §6),
+  and the check measured derivative history on Dhan.
 
 **Full suite at close-out**: 8 failed, 9443 passed, 19 skipped, 40 xfailed, 21 xpassed in 10:07.
 Every failure is a carried one: four tape-parity, two fee/P&L property (T13, owner), and two
 lake-momentum parity that pass alone and fail in-module — an order-dependent flake, not a
-regression from these waves.
+regression from these waves. §6 below fixes that flake, so it is no longer pending.
+
+## 6. Post-close-out — the two items §5 left open (2026-12-12)
+
+The table in §1 is a pre-close snapshot; this section and §5 are the state.
+
+**6.1 The momentum flake was a real defect, not a test-order accident.** The two red
+`test_lake_momentum_parity` cases had one cause, decision **D-E** in
+`docs/architecture-review/2026-12-10-t08-review-decisions.md`: `POST /api/lake/momentum` ordered by
+`momentum_score` alone, so a `LIMIT` landing on a rounded-score tie kept whichever tied row DuckDB's
+physical order reached first. Two identical calls over byte-identical parquets returned different
+5th rows (`RRKABEL` vs `KIRLOSENG`, both `-28.36`). The fix is a second sort key,
+`l.symbol ASC`; the two other `ORDER BY` sites already had one.
+- New tests: `test_identical_calls_return_identical_bodies` (two uncached calls, byte-equal) and
+  `test_tied_scores_are_ordered_by_symbol`. Suite: 10 passed (was 8 passed, 2 failed).
+- `golden/momentum.json` re-captured. The diff is exactly the tied row (`RRKABEL` → `KIRLOSENG`,
+  the deterministic winner) plus `lake_query_sha256`. Nothing else in the payload moved.
+
+**6.2 W6A T1 is measured on Dhan.** `InstrumentRegistry.instruments()` was added — a read-only
+listing ordered by `str(id)`, because `provider_key`/`resolve`/`meta` could answer only "is this
+guessed contract registered", never "what does this master know".
+`scripts/check_derivative_coverage.py` now takes every contract id from that list, chooses the
+nearest listed expiry, and refuses a `--day` outside the master's contract horizon instead of
+printing a bare `0 bars`. Measured 2026-12-12 against Dhan for `--day 2026-12-11`:
+
+```
+master carries 87926 NFO contracts, expiries 2026-12-15 .. 2036-11-27
+index future  NFO:NIFTY:20261229:FUT       -> 376 bars
+index option  NFO:NIFTY:20261215:25600:CE  -> 376 bars
+stock future  NFO:RELIANCE:20261229:FUT    -> 376 bars
+stock option  NFO:RELIANCE:20261229:1340:CE -> 376 bars
+```
+
+Dhan serves 1m derivative history on the same intraday path as equities. **Expired contracts remain
+unmeasured**: the master is live-only (earliest listed expiry 2026-12-15), so no expired contract can
+be named through this seam. That is the one W6A item still open, and it needs a master source rather
+than code.

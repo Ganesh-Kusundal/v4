@@ -235,3 +235,34 @@ class TestProviderKeyTagByAssetClass:
         iid = InstrumentId.equity("NSE", "TCS")
         registry.register(iid, {})
         assert registry.resolve("NSE_EQ|TCS") == iid
+
+
+class TestInstrumentListing:
+    """W6A T1: what the master knows can be asked, not only guessed.
+
+    A derivative probe that mints a contract from an expiry and a strike is
+    answered "not registered", which reads the same as "the venue serves
+    nothing". The listing is the seam that lets a probe take its contract ids
+    from the master.
+    """
+
+    def test_lists_every_registered_instrument(self) -> None:
+        registry = InstrumentRegistry()
+        equity = _nse_equity()
+        option = _mcx_option()
+        registry.register(equity, {"key": "NSE:2885"})
+        registry.register(option, {"key": "MCX:560977"})
+
+        assert registry.instruments() == sorted([equity, option], key=str)
+
+    def test_listing_is_empty_before_any_master_load(self) -> None:
+        assert InstrumentRegistry().instruments() == []
+
+    def test_listing_keeps_an_alias_only_registration(self) -> None:
+        """A second key for one instrument lists it once, not twice."""
+        registry = InstrumentRegistry()
+        iid = _mcx_option()
+        registry.register(iid, {"key": "MCX:560977"})
+        registry.register(iid, {"key": "560977"})
+
+        assert registry.instruments() == [iid]

@@ -58,7 +58,8 @@ re-inventing it.
 
 ## T1 findings — what each broker serves, measured not assumed
 
-Run against Dhan on 2026-12-12 (read-only, live credentials from `.env.local`):
+**Run 1 (2026-12-12, before the listing seam) — blocked at resolution.** Contracts were minted from a
+guessed expiry and strike:
 
 ```
 index future (NFO)          NFO:NIFTY:20260702:FUT           -> InstrumentNotFoundError: no provider key
@@ -67,7 +68,22 @@ stock future (NFO)          NFO:RELIANCE:20260702:FUT        -> InstrumentNotFou
 stock option 1400 CE        NFO:RELIANCE:20260702:1400:CE    -> InstrumentNotFoundError: no provider key
 ```
 
-**Finding 1 — the check failed for the right reason, and it is a finding in itself.** Every
+**Run 2 (2026-12-12, after the seam) — Dhan serves all four.** `InstrumentRegistry.instruments()`
+(`domain/src/tradex_domain/wire.py`) lists what the loaded master knows, and the probe now takes its
+contract ids from that list instead of inventing them. Against Dhan on `--day 2026-12-11`:
+
+```
+master carries 87926 NFO contracts, expiries 2026-12-15 .. 2036-11-27
+index future (NFO)     NFO:NIFTY:20261229:FUT     -> 376 bars
+index option CE (NFO)  NFO:NIFTY:20261215:25600:CE -> 376 bars
+stock future (NFO)     NFO:RELIANCE:20261229:FUT  -> 376 bars
+stock option CE (NFO)  NFO:RELIANCE:20261229:1340:CE -> 376 bars
+```
+
+So **Dhan does serve one-minute derivative history** for index and stock futures and options, on the
+same `/charts/intraday` path as equities.
+
+**Finding 1 — the first check failed for the right reason, and it is a finding in itself.** Every
 contract was refused at *resolution*, not at fetch: a contract id minted from a guessed expiry
 and strike is not in the master, so there is no provider key for it and no request was made.
 This is the same class of mistake the equity lake paid weeks for (see CLAUDE.md's contested
@@ -75,19 +91,24 @@ symbols): an unresolved id and an empty series look identical downstream, and on
 type tells them apart. **A derivative coverage measurement must take its contract ids from the
 broker's master, never from a constructed expiry/strike pair.**
 
-**Finding 2 — the registry has no enumeration API.** `InstrumentRegistry` exposes
-`provider_key`, `resolve` and `meta`; it does not expose the set of registered instruments, and
-neither does `BaseBroker`. So "list the contracts this master knows for NIFTY near this date"
-cannot be asked through a public seam today — it needs the master file itself, or a new
-read-only listing method. **That method is the first thing wave 6 needs**, and it is not a
-W6A number: it changes a domain/brokers surface this lane does not own, so it is recorded here
-rather than added by a derivatives module.
+**Finding 2 — the registry had no enumeration API, and that was the real blocker.**
+`InstrumentRegistry` exposed `provider_key`, `resolve` and `meta`; it did not expose the set of
+registered instruments, and neither did `BaseBroker` (`broker.registry` was already reachable).
+The seam is now `InstrumentRegistry.instruments()`, a read-only listing ordered by `str(id)`. It
+is a listing, not a search: it answers "what does this master know", which is the question a
+coverage probe needs.
+
+**Finding 3 — the master is live-only, so old days cannot be probed from it.** Earliest listed
+NFO expiry was 2026-12-15, so a June probe against a December contract returns `0 bars` for a
+reason that has nothing to do with venue history. The script now refuses a `--day` older than the
+earliest listed expiry minus `CONTRACT_HORIZON_DAYS` (100) and says so, rather than printing a
+bare zero.
 
 **What is claimed, and what is not.** The storage and read path are implemented and tested
-(T2/T3, 18 tests). **No derivative history from any broker is claimed**: the measurement was
-attempted and blocked at resolution, and the owner's first wave-6 action is
-`python scripts/check_derivative_coverage.py --broker dhan --day <a real trading day>` once the
-contract ids come from the master.
+(T2/T3, 18 tests), and **Dhan's serving of live-contract 1m history is measured** (run 2 above).
+What is still not claimed: **expired-contract history**. The live master carries no expired
+contracts, so that question needs another master source; `--day` inside the listed horizon is the
+boundary of this probe.
 
 ## Gates
 
