@@ -54,6 +54,13 @@ _UPSTOX_LAST_1M = dt_time(15, 29)
 _STEP = timedelta(minutes=1)
 #: A run this long is a whole missing session, not a hole inside one.
 _SESSION_RUN = timedelta(minutes=300)
+#: Holes this close together ride in one request. One call carries a multi-day
+#: span (measured 2026-12-13: Dhan 9 sessions in 1.8s, Upstox in 0.12s) while a
+#: call per missing session made a 9-session catch-up cost 9 requests a symbol:
+#: ~43 min for 500 symbols against ~8. 5 days bridges a weekend plus holidays;
+#: holes further apart stay separate so a sparse symbol does not pull the weeks
+#: between them. The fetcher still chunks a span past the broker's cap.
+_FETCH_JOIN = timedelta(days=5)
 
 
 def _resolve_last_1m(broker: Any, broker_name: str) -> dt_time:
@@ -595,7 +602,12 @@ class SyncService:
                         failed[inst.symbol] = "budget_exhausted"
                 break
             batches = bi
-            batch_ranges = {str(i.instrument_id): clipped[str(i.instrument_id)] for i in batch}
+            # Only the request is widened: ``_covers`` and ``_keep`` below still
+            # judge the per-day ``clipped`` holes, so the rows written are the same.
+            batch_ranges = {
+                str(i.instrument_id): _merge_ranges(clipped[str(i.instrument_id)], _FETCH_JOIN)
+                for i in batch
+            }
             results = self._fetch_bounded(
                 fetcher, list(batch), fetch_start, fetch_end, deadline, batch_ranges,
             )

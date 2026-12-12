@@ -79,9 +79,15 @@ def _cap_for_broker(broker: Any, broker_name: str, timeframe: Timeframe | str) -
 
 
 def _default_workers(broker_name: str) -> int:
-    """Provider-aware concurrency: Dhan burst walls sit below 5/s after ~100 calls."""
+    """Provider-aware concurrency, from measurement (2026-12-13, 40 symbols).
+
+    Dhan: a call takes 1.1-2.4s, so 2 workers reached ~1 req/s and never met
+    the 4/s limiter; 8 reached it (3.2 req/s) but drew a 429, 12 gained nothing.
+    6 sits at the limiter with margin. Upstox answers in ~0.1s and plateaus at
+    ~14 req/s from 4 workers up.
+    """
     if broker_name == "dhan":
-        return 2
+        return 6
     return 4
 
 

@@ -105,13 +105,19 @@ UPSTOX_RATE_TABLE: RateTable = {
         # Historical Candles = 50 req/s, 500/min, 2000/30min. The per-second cap
         # is NOT the binding one for a bulk sync — 500/min (8.3/s) is. capacity
         # 80 -> 50 to match the documented per-second burst (80 exceeded it).
-        # The 500/min + 2000/30min caps are not enforced here; a row that adds
-        # them must also set pace_windows or its backfill fails fast.
+        # Both windows are enforced with the quotes row's ~5% margin, and paced:
+        # sync runs on Upstox now (tradex sync --broker upstox), and at the
+        # measured ~14 req/s a 500-symbol pass meets the 500/min cap in ~35s.
+        # A caller waits for the minute window; the 30-minute one outlasts the
+        # fetcher's acquire timeout, so that quota ends the run resumable
+        # instead of collecting 429s.
         "rate_per_second": 50.0,
         "capacity": 50,
         "min_interval": 0.02,
         "cooldown_seconds": 60.0,
         "wait_cooldown": True,
+        "extra_windows": ((475, 60.0), (1900, 1800.0)),
+        "pace_windows": True,
     },
     "option_chain": {
         "rate_per_second": 50.0,

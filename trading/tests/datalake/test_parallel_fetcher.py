@@ -220,8 +220,8 @@ class TestRangedFetch:
         assert dhan.history.call_count == 2
 
 
-def test_default_workers_dhan_is_conservative() -> None:
-    assert _default_workers("dhan") == 2
+def test_default_workers_follow_the_measured_ceilings() -> None:
+    assert _default_workers("dhan") == 6
     assert _default_workers("upstox") == 4
 
 

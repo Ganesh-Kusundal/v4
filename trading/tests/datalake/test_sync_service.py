@@ -454,12 +454,20 @@ def test_a_covered_hole_is_written_when_its_sibling_is_short() -> None:
     later = (datetime(2026, 8, 3, 11, 0), datetime(2026, 8, 3, 11, 5))
 
     class _MorningOnly:
+        """Serves nothing after 11:00, however the request is shaped (both holes
+        ride in one request since the fetch spans were coalesced)."""
+
         rate_limiter = None
 
         def history(self, inst, timeframe, start, end):
-            if start.hour == 10:
-                return _full_series(inst, start, end)
-            return _full_series(inst, start, start)
+            full = _full_series(inst, start, end)
+            return HistoricalSeries(
+                instrument=inst,
+                timeframe=Timeframe.M1,
+                candles=[c for c in full.candles if to_ist_naive(c.timestamp) <= later[0]],
+                start=start,
+                end=end,
+            )
 
     report = _service(_MorningOnly()).sync(
         [inst], START, END,
@@ -623,3 +631,41 @@ def test_fallback_broker_uses_its_own_limits(tmp_path) -> None:
     report = svc.sync([inst], START, END)
     assert report.failed.get("X") == "partial_response"
     assert report.written == 0
+
+
+def test_holes_on_neighbouring_days_ride_in_one_request() -> None:
+    """One call carries a multi-day span; a call per missing session made a
+    9-session catch-up cost 9 requests a symbol (measured 2026-12-13: ~43 min
+    for 500 symbols against ~8). What is written is still only the holes."""
+    broker = _RecordingBroker()
+    svc = _service(broker)
+    inst = _eq("X")
+    holes = [
+        (datetime(2026, 8, 3, 9, 15), datetime(2026, 8, 3, 15, 14)),
+        (datetime(2026, 8, 4, 9, 15), datetime(2026, 8, 4, 15, 14)),
+        (datetime(2026, 8, 5, 10, 0), datetime(2026, 8, 5, 10, 5)),
+    ]
+    report = svc.sync(
+        [inst], holes[0][0], datetime(2026, 8, 5, 15, 14),
+        ranges={str(inst.instrument_id): holes},
+    )
+    assert broker.windows == [(datetime(2026, 8, 3, 9, 15), datetime(2026, 8, 5, 10, 5))]
+    assert report.failed == {}
+    assert report.written == 360 + 360 + 6
+
+
+def test_holes_far_apart_stay_separate_requests() -> None:
+    """A sparse symbol must not pull the weeks between its holes."""
+    broker = _RecordingBroker()
+    svc = _service(broker)
+    inst = _eq("X")
+    holes = [
+        (datetime(2026, 8, 3, 10, 0), datetime(2026, 8, 3, 10, 5)),
+        (datetime(2026, 8, 12, 10, 0), datetime(2026, 8, 12, 10, 5)),
+    ]
+    report = svc.sync(
+        [inst], datetime(2026, 8, 3, 9, 15), datetime(2026, 8, 12, 15, 14),
+        ranges={str(inst.instrument_id): holes},
+    )
+    assert sorted(broker.windows) == holes
+    assert report.written == 12

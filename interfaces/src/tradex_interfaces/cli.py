@@ -122,9 +122,16 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["nifty50", "nifty100", "nifty200", "nifty500"],
         help="Universe to sync (default: nifty500)")
     sync_parser.add_argument("--timeframe", default="1m", choices=["1m"],
-                             help="Bar resolution (Dhan 1-minute only)")
-    sync_parser.add_argument("--workers", type=int, default=2,
-                             help="Concurrent fetch threads (default: 2)")
+                             help="Bar resolution (1-minute only)")
+    sync_parser.add_argument(
+        "--broker", default="dhan", choices=["dhan", "upstox", "auto"],
+        help="History source (default: dhan). upstox is ~4x faster for gaps up to "
+             "30 days but capped at 2000 calls per 30 minutes; dhan serves 90 days "
+             "a call and suits deep history. auto picks upstox for a window of 30 "
+             "days or less (dhan if upstox cannot connect), else dhan")
+    sync_parser.add_argument("--workers", type=int, default=None,
+                             help="Concurrent fetch threads (default: 6 for dhan, "
+                                  "4 for upstox)")
     sync_parser.add_argument("--batch-size", type=int, default=20,
                              help="Symbols per batch (default: 20)")
     sync_parser.add_argument("--skip-existing", action="store_true", default=True,
@@ -612,6 +619,10 @@ def _run_sync(args: Any) -> int:
               "tradex_domain.market_calendar first.")
         return 1
 
+    broker_name = args.broker
+    if broker_name == "auto":
+        broker_name = "upstox" if (end - start).days <= 30 else "dhan"
+
     from tradex_brokers import DhanBroker, PaperBroker, UpstoxBroker
 
     broker: PaperBroker | DhanBroker | UpstoxBroker
@@ -619,13 +630,24 @@ def _run_sync(args: Any) -> int:
         broker = PaperBroker()
         logging.info("connected: paper (dry-run)")
     else:
-        try:
-            broker = build_broker_from_env("dhan")
-            broker.connect()
-            logging.info("connected: dhan")
-        except Exception as e:
-            print(f"error: dhan unavailable: {e}")
-            return 1
+        # One broker owns the whole run: the venues' bars are close but not
+        # identical, so there is no per-symbol failover (see the Dhan-only
+        # sync design, 2026-09-22). auto only chooses before the run starts.
+        candidates = [broker_name]
+        if args.broker == "auto" and broker_name == "upstox":
+            candidates.append("dhan")
+        for attempt, name in enumerate(candidates):
+            try:
+                broker = build_broker_from_env(name)
+                broker.connect()
+                broker_name = name
+                logging.info("connected: %s", name)
+                break
+            except Exception as e:
+                if attempt == len(candidates) - 1:
+                    print(f"error: {name} unavailable: {e}")
+                    return 1
+                logging.warning("%s unavailable (%s) — using %s", name, e, candidates[-1])
 
     # Load universe
     instruments = load_universe(args.universe)
@@ -654,6 +676,7 @@ def _run_sync(args: Any) -> int:
     print(f"Window:   {start.date()} -> {end.date()} ({args.timeframe})")
 
     from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
+    from tradex_market_data.parallel_fetcher import _default_workers
     from tradex_market_data.sync_service import SyncConfig, SyncService
 
     svc = SyncService(
@@ -661,13 +684,14 @@ def _run_sync(args: Any) -> int:
         SyncConfig(
             timeframe=args.timeframe,
             batch_size=args.batch_size,
-            max_workers=args.workers,
+            max_workers=args.workers or _default_workers(broker_name),
             min_gap_stamps=args.min_gap_stamps,
             tail_days=args.tail_days,
             include_open_stamps=not args.no_open_stamps,
             budget_seconds=args.budget,
             initial_backoff_s=args.backoff_base,
         ),
+        broker_name=broker_name,
     )
 
     if args.skip_existing:

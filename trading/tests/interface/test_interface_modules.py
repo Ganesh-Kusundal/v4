@@ -81,7 +81,9 @@ class TestBuildParser:
         assert args.universe == "nifty500"
         assert args.timeframe == "1m"
         assert args.min_gap_stamps == 1
-        assert args.workers == 2
+        assert args.broker == "dhan"
+        # No contender means the fetcher picks the measured ceiling per broker.
+        assert args.workers is None
         assert args.batch_size == 20
         assert args.skip_existing is True
         assert args.dry_run is False
@@ -221,9 +223,9 @@ class TestRunCli:
         seen: dict = {}
         real_init = SyncService.__init__
 
-        def _capture_init(self, broker, store, config):
+        def _capture_init(self, broker, store, config, **kw):
             seen["broker"] = broker
-            real_init(self, broker, store, config)
+            real_init(self, broker, store, config, **kw)
 
         with patch.object(SyncService, "__init__", _capture_init), patch.object(
             SyncService, "converge"
