@@ -72,13 +72,15 @@ GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
 PIN_AS_OF = datetime(2026, 9, 30, 20, 0)
 #: What that pinned instant makes the calendar report as the last closed session.
 RECORDED_SESSION = "2026-09-30"
-#: Newest recorded bar in the lake, measured 2026-12-10. ``_latest_lake_date``
-#: reads it from the data, not from the clock, so it is part of the anchor set.
-RECORDED_CEILING = "2026-12-09"
-#: Anchor partitions re-counted on every run (measured off the lake 2026-12-10).
+#: Newest recorded bar in the lake, measured 2026-12-13 after the sync that
+#: brought all 500 symbols to 2026-12-11. ``_latest_lake_date`` reads it from the
+#: data, not from the clock, so it is part of the anchor set — and so every sync
+#: that adds a session moves it: re-measure both values here, then re-capture.
+RECORDED_CEILING = "2026-12-11"
+#: Anchor partitions re-counted on every run (measured off the lake 2026-12-13).
 ANCHOR_ROWS: dict[str, int] = {
     "symbol=RELIANCE/year=2026/month=09/data.parquet": 7785,
-    "symbol=IGIL/year=2026/month=12/data.parquet": 2449,
+    "symbol=IGIL/year=2026/month=12/data.parquet": 3240,
 }
 #: Universe size counted by directory listing, as ``_latest_lake_date`` counts it.
 SYMBOL_DIRS = sorted(p.name.split("=", 1)[1] for p in LAKE_ROOT.glob("symbol=*") if p.is_dir())
@@ -227,6 +229,18 @@ def recorded_momentum(symbol: str, lookback: int, max_date: str) -> dict:
         "dist_sma50_pct": sql_round(dist_sma50, 2),
         "momentum_score": sql_round(score, 2),
         "ma_regime": regime,
+        # Unrounded, for the tie rule in the row test: a value sitting on a
+        # half-cent (SAILIFE sma20 = 1718.385 exactly, 2026-12-11) rounds either
+        # way depending on float summation order, which SQL and pandas do not share.
+        "_raw": {
+            "last_close": close,
+            "sma20": float(sma20.iloc[-1]),
+            "sma50": sma50_last,
+            "ret_1m_pct": ret_1m,
+            "ret_window_pct": ret_window,
+            "dist_sma50_pct": dist_sma50,
+            "momentum_score": score,
+        },
     }
 
 
@@ -280,7 +294,9 @@ class TestLakeMomentumParity:
         """Every field of the top rows re-derived from the parquets in pandas."""
         body = momentum(STRONG_PAYLOAD, "strong")
         for row in body["rows"][:5]:
-            expected = recorded_momentum(row["symbol"], body["lookback_days"], body["data_max_date"])
+            expected = recorded_momentum(
+                row["symbol"], body["lookback_days"], body["data_max_date"]
+            )
             assert expected["bar_count"] >= 64, (
                 f"{row['symbol']}: the recorded window holds {expected['bar_count']} sessions, "
                 "below the route's bar_count floor"
@@ -297,7 +313,12 @@ class TestLakeMomentumParity:
                 "momentum_score",
                 "ma_regime",
             ):
-                assert row[field] == expected[field], (
+                raw = expected["_raw"].get(field)
+                # Equal, or a valid rounding of the same unrounded number: within
+                # half a unit plus float noise. A real disagreement still fails.
+                assert row[field] == expected[field] or (
+                    raw is not None and abs(row[field] - raw) <= 0.005 + 1e-6
+                ), (
                     f"{row['symbol']} {field}: route {row[field]!r} versus recorded bars "
                     f"{expected[field]!r}"
                 )

@@ -133,7 +133,12 @@ count session-edge shortfalls, and `sub_threshold_stamps` counts what
   (a daily top-up), and a hole older than that is then never detected.
 
 **Syncing and repairing a backlog.** `tradex sync --start 2026-07-23 --budget 480`
-is the one path (Dhan, 1-minute only). It scans, fetches only the holes, and
+is the one path (1-minute only; Dhan by default). `--broker upstox` is the fast
+source for gaps up to 30 days (500 symbols x 9 sessions: 103s against Dhan's 250s,
+measured 2026-12-13) but is capped at 2,000 calls per 30 minutes, so deep history
+stays on Dhan's 90-day windows; `--broker auto` picks by window length. One broker
+owns a whole run — the venues' bars differ in ~40% of minutes by a few bps, so there
+is no per-symbol failover. It scans, fetches only the holes, and
 re-scans until the lake is clean or the budget is spent. Holes go worst first:
 partial-day holes, then whole missing sessions, then bare 09:15 opens. Exit 0
 means every servable minute in the window is present; a spent budget exits 1

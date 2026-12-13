@@ -669,3 +669,40 @@ def test_holes_far_apart_stay_separate_requests() -> None:
     )
     assert sorted(broker.windows) == holes
     assert report.written == 12
+
+
+def test_the_next_batch_is_fetched_while_this_one_is_written() -> None:
+    """Fetch and write overlap: writing a batch must not stall the venue.
+
+    Measured 2026-12-13 on 500 symbols: ~3s of lake write per 20-symbol batch,
+    ~75s of every run, during which nothing was being fetched. The write stays
+    on the calling thread (it holds the lake lock); the *next fetch* runs
+    beside it. The store here blocks its first write until the broker has been
+    asked for the second symbol — sequential code never asks, and times out."""
+    import threading
+
+    second_requested = threading.Event()
+    overlapped: list[bool] = []
+
+    class _Broker(FakeBroker):
+        def history(self, inst, timeframe, start, end):
+            if inst.symbol == "B":
+                second_requested.set()
+            return super().history(inst, timeframe, start, end)
+
+    class _SlowStore(_Store):
+        def upsert(self, df: pd.DataFrame, *, conflict: str = "replace") -> int:
+            if not overlapped:
+                overlapped.append(second_requested.wait(timeout=2.0))
+            return super().upsert(df)
+
+    svc = SyncService(
+        _Broker(),
+        _SlowStore(),
+        SyncConfig(timeframe="1m", batch_size=1, max_workers=1, budget_seconds=30,
+                   initial_backoff_s=0),
+    )
+    report = svc.sync([_eq("A"), _eq("B"), _eq("C")], START, END)
+    assert overlapped == [True]
+    assert report.failed == {}
+    assert report.fetched == 3

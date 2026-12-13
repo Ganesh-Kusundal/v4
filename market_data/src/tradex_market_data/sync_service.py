@@ -409,7 +409,7 @@ class SyncService:
                 t += _STEP
         return required > 0
 
-    def _fetch_bounded(
+    def _start_fetch(
         self,
         fetcher: ParallelHistoryFetcher,
         batch: list,
@@ -417,17 +417,16 @@ class SyncService:
         end: datetime,
         deadline: float,
         ranges: dict[str, list[tuple[datetime, datetime]]] | None = None,
-    ) -> dict[str, HistoricalSeries]:
-        """Fetch one batch, giving up when the budget is spent.
+    ) -> tuple[threading.Thread, dict[str, Any], int] | None:
+        """Start fetching one batch; ``None`` when the budget is already spent.
 
         A blocked socket cannot be cancelled. The call runs on a daemon
         thread so a timeout returns and process exit drops the socket.
         shortcut: one in-flight request can outlive the budget, upgrade
         when the HTTP client grows a cancel token.
         """
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return {}
+        if deadline - time.monotonic() <= 0:
+            return None
         box: dict[str, Any] = {}
 
         def run() -> None:
@@ -448,11 +447,22 @@ class SyncService:
 
         thread = threading.Thread(target=run, name="sync-batch", daemon=True)
         thread.start()
-        thread.join(remaining)
+        return thread, box, len(batch)
+
+    def _finish_fetch(
+        self,
+        handle: tuple[threading.Thread, dict[str, Any], int] | None,
+        deadline: float,
+    ) -> dict[str, HistoricalSeries]:
+        """Wait for a started batch, giving up when the budget is spent."""
+        if handle is None:
+            return {}
+        thread, box, size = handle
+        thread.join(max(0.0, deadline - time.monotonic()))
         if thread.is_alive():
             log.warning(
                 "sync: budget exhausted mid-batch — abandoning %d symbol(s)",
-                len(batch),
+                size,
             )
             return {}
         if "error" in box:
@@ -593,8 +603,29 @@ class SyncService:
         fetch_start = min(r[0] for rs in clipped.values() for r in rs)
         fetch_end = max(r[1] for rs in clipped.values() for r in rs)
         batches_list = list(batched(work, self._config.batch_size))
+
+        def launch(index: int):
+            # Only the request is widened: ``_covers`` and ``_keep`` below still
+            # judge the per-day ``clipped`` holes, so the rows written are the same.
+            ahead = batches_list[index]
+            return self._start_fetch(
+                fetcher, list(ahead), fetch_start, fetch_end, deadline,
+                {
+                    str(i.instrument_id): _merge_ranges(
+                        clipped[str(i.instrument_id)], _FETCH_JOIN
+                    )
+                    for i in ahead
+                },
+            )
+
+        # The next batch is fetched while this one is validated and written
+        # (measured 2026-12-13: ~3s of lake write per batch, ~75s of a 500-symbol
+        # run, with the venue idle). Writes stay on this thread — it holds the
+        # lake lock, and a writer thread would deadlock on it — so it is the
+        # fetch that runs ahead, one batch at most.
+        pending = launch(0)
         for bi, batch in enumerate(batches_list, 1):
-            if time.monotonic() >= deadline:
+            if pending is None and time.monotonic() >= deadline:
                 # T4: budget expiry is a failure the operator must rerun,
                 # not a skip — skipped reads as "not this run's fault".
                 for rest in batches_list[bi - 1:]:
@@ -602,15 +633,8 @@ class SyncService:
                         failed[inst.symbol] = "budget_exhausted"
                 break
             batches = bi
-            # Only the request is widened: ``_covers`` and ``_keep`` below still
-            # judge the per-day ``clipped`` holes, so the rows written are the same.
-            batch_ranges = {
-                str(i.instrument_id): _merge_ranges(clipped[str(i.instrument_id)], _FETCH_JOIN)
-                for i in batch
-            }
-            results = self._fetch_bounded(
-                fetcher, list(batch), fetch_start, fetch_end, deadline, batch_ranges,
-            )
+            results = self._finish_fetch(pending, deadline)
+            pending = launch(bi) if bi < len(batches_list) else None
             abandoned = time.monotonic() >= deadline and not results
             frames: list[pd.DataFrame] = []
             for inst in batch:
