@@ -8,11 +8,11 @@ import time
 
 import pytest
 from gateway_support import FakeBroker, FakeClock, gateway_config
+from tradex_market_data.directory import InstrumentDirectory
 from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.connector_workers import ConnectorWorkers
-from tradex_market_data.directory import InstrumentDirectory
-from tradex_market_data.feed.rebalance_actor import RebalanceActor
 from tradex_market_data.feed.hub import FeedState, LiveHub, _BrokerFeed
+from tradex_market_data.feed.rebalance_actor import RebalanceActor
 from tradex_market_data.feed.router import MarketDataRouter
 
 
@@ -179,6 +179,10 @@ def test_failed_subscribe_leaves_no_client_state_behind() -> None:
     try:
         assert hub.subscribe("c1", ["NSE:RELIANCE"], "quote", 5)["op"] == "error"
         client = hub._clients["c1"]
-        assert client.subscriptions == {} and client.subscription_map == {} and client.instruments == {}
+        assert (
+            client.subscriptions == {}
+            and client.subscription_map == {}
+            and client.instruments == {}
+        )
     finally:
         hub.stop()

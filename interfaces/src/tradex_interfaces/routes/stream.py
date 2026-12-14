@@ -310,7 +310,7 @@ async def ws_stream(
     if stream.attached_ws is not None and stream.attached_ws is not ws:
         try:
             await stream.attached_ws.close(code=1000, reason="superseded")
-        except Exception:  # noqa: BLE001 — old socket already gone
+        except (ConnectionError, RuntimeError):  # old socket already gone
             pass
     stream_store.attach(stream)
     stream.attached_ws = ws
@@ -364,7 +364,7 @@ async def ws_stream(
         if ticks.full():
             try:
                 oldest = ticks._queue[0]  # noqa: SLF001 — peek before eviction
-            except Exception:  # noqa: BLE001 — peek is best-effort
+            except IndexError:  # peek is best-effort
                 oldest = None
         n = _enqueue_drop_oldest(ticks, payload)
         if n and oldest is not None and not classify_drop(oldest):

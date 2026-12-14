@@ -461,7 +461,8 @@ class TestMarketDataDelegation:
         transport.get_option_chain.assert_called_once()
 
     def test_get_option_chain_mcx_master_fallback_when_rest_returns_empty(self):
-        """An empty MCX REST chain (e.g. near future expiry) falls back to the master when it has strikes."""
+        """An empty MCX REST chain (e.g. near future expiry) falls back to the master
+        when it has strikes."""
         from datetime import date
 
         broker, transport = _make_broker()

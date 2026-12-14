@@ -415,7 +415,8 @@ class TestMarketDataDelegation:
         transport.get_option_chain.assert_called_once()
 
     def test_get_option_chain_nse_equity_uses_rest_even_with_loaded_master(self):
-        """NSE/BSE equities must use the live REST chain (for Greeks) even when NFO master rows exist."""
+        """NSE/BSE equities must use the live REST chain (for Greeks) even when NFO
+        master rows exist."""
         broker, transport = _make_broker()
         tcs = Equity.of("NSE", "TCS")
         rows = [

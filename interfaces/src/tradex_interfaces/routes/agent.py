@@ -89,7 +89,8 @@ def _or_entry(r: dict[str, Any]) -> dict[str, Any]:
         "id": r["id"],
         "name": r.get("name") or r["id"],
         "context": int(r.get("context_length") or 0),
-        "free": r["id"].endswith(":free") or (pr.get("prompt") == "0" and pr.get("completion") == "0"),
+        "free": r["id"].endswith(":free")
+        or (pr.get("prompt") == "0" and pr.get("completion") == "0"),
         "reasoning": "reasoning" in (r.get("supported_parameters") or []),
         "pricing_prompt": pr.get("prompt"),
         "pricing_completion": pr.get("completion"),
@@ -100,7 +101,8 @@ def _or_entry(r: dict[str, Any]) -> dict[str, Any]:
 def _models_for(key: str, refresh: bool = False) -> list[dict[str, Any]]:
     """Static catalogue, except OpenRouter: its public /models list (free ones included).
 
-    shortcut: process-local 5min cache (``refresh`` bypasses it), any fetch failure falls back to the static list.
+    shortcut: process-local 5min cache (``refresh`` bypasses it), any fetch failure falls
+    back to the static list.
     """
     global _OR_CACHE
     if key != "openrouter":

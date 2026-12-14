@@ -587,7 +587,10 @@ def test_safety_flow_against_real_engine(tmp_path):
     engine = _real_engine(tmp_path)
     client = _safety_client(_FakeSession(engine))  # type: ignore[arg-type]
 
-    assert client.post("/safety/kill-switch", json={"action": "trip", "reason": "t"}).status_code == 200
+    assert (
+        client.post("/safety/kill-switch", json={"action": "trip", "reason": "t"}).status_code
+        == 200
+    )
     assert engine.kill_switch is True
     assert client.post("/safety/live-orders", json={"action": "arm"}).status_code == 409
     assert client.post("/safety/kill-switch", json={"action": "reset"}).status_code == 200

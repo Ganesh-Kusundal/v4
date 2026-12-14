@@ -76,6 +76,7 @@ extend-exclude = [
     "benchmarks",   # benchmark harness
     "graphify-out", # generated knowledge graph
     ".kilo",        # agent worktrees — a full second copy of the tree
+    ".run-logs",    # untracked local scratch — swept in by a bare `ruff check` otherwise
     "vibe-trading", # third-party reference clone (HKUDS/Vibe-Trading), not our code
 ]
 

@@ -984,7 +984,9 @@ class LiveHub:
         runtime.health.record_failure("live", cooldown, message)
         self._healthy_since.pop(broker_name, None)
 
-    def _log_transition(self, state: str, broker: str | None, reason: str, stale_count: int = 0) -> None:
+    def _log_transition(
+        self, state: str, broker: str | None, reason: str, stale_count: int = 0
+    ) -> None:
         halted_for = self._clock() - self._halted_since if self._halted_since is not None else 0.0
         log.warning(
             "live_state_change state=%s broker=%s reason=%s stale=%d halted_for_s=%.1f ts=%s",
@@ -1268,7 +1270,9 @@ class LiveHub:
         freshest = self._freshness.freshest_tick()
         self._on_gauge(
             "live_tick_age_seconds",
-            float(now - freshest) if freshest is not None else float(self._config.stale_after_seconds),
+            float(now - freshest)
+            if freshest is not None
+            else float(self._config.stale_after_seconds),
         )
         self._on_gauge(
             "live_halted_seconds",
@@ -1339,7 +1343,9 @@ class LiveHub:
         else:
             # No healthy alternative: keep serving the stale feed (clients
             # fail-safe on stale data) instead of flapping to halted.
-            self._log_transition("degraded", stale_broker, "stale_feed_no_healthy_broker", len(stale))
+            self._log_transition(
+                "degraded", stale_broker, "stale_feed_no_healthy_broker", len(stale)
+            )
 
     def stop(self) -> None:
         self._stop.set()

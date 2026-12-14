@@ -331,7 +331,9 @@ class TestDurableEventLog:
         try:
             request = _request(instrument, qty=10)
             receipt = engine.submit(request)
-            bus.publish(OrderFilled(fill=_venue_fill(receipt.order_id, request, fill_id="T1", qty=10)))
+            bus.publish(
+                OrderFilled(fill=_venue_fill(receipt.order_id, request, fill_id="T1", qty=10))
+            )
 
             filled = [e for e in store.replay("orders") if isinstance(e, OrderFilled)]
             match = [f for f in filled if f.fill.order_id.value == receipt.order_id.value]

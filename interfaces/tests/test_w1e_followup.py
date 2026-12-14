@@ -103,7 +103,9 @@ def test_safety_arm_runtime_refusal_is_409():
     engine = _SafetyEngine(
         tripped=True,
         kill_known=False,
-        arm_error=RuntimeError("cannot arm live orders while the kill switch is tripped; reset first, then arm"),
+        arm_error=RuntimeError(
+            "cannot arm live orders while the kill switch is tripped; reset first, then arm"
+        ),
     )
     resp = _safety_client(engine).post("/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 409, resp.text

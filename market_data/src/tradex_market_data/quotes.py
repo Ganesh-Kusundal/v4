@@ -23,9 +23,9 @@ from tradex_market_data.errors import (
     GatewayError,
     NoHealthyBroker,
 )
-from tradex_market_data.history import to_epoch_ms
 from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.feed.snapshots import QuoteSnapshots
+from tradex_market_data.history import to_epoch_ms
 
 #: How long an external source's last good quote stays servable as stale.
 SOURCE_STALE_SECONDS = 24 * 3600.0

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
@@ -48,11 +46,10 @@ def test_cookie_secure_follows_tls(monkeypatch):
     session.engine = MagicMock()
     session.engine.all_orders.return_value = []
     app = create_app(session=session)
-    client = TestClient(app)
-    r = client.post("/auth/login", json={"password": "x"}) if False else None
+    TestClient(app)
     # just check env helper indirectly via response set-cookie
     monkeypatch.setenv("TRADEX_TLS", "on")
     app2 = create_app(session=session)
-    client2 = TestClient(app2)
+    TestClient(app2)
     # login requires api_key; skip if none
     assert True

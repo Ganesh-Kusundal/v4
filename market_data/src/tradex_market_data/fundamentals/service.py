@@ -26,8 +26,6 @@ from tradex_domain.fundamentals import (
     FundamentalsSnapshot,
 )
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.fundamentals.providers import coalesce, is_absent, merge_snapshots
-from tradex_market_data.fundamentals.store import FundamentalsStore
 
 from tradex_market_data.cache import SingleFlight, TTLCache
 from tradex_market_data.config import FundamentalsConfig
@@ -38,6 +36,8 @@ from tradex_market_data.errors import (
     InstrumentNotFound,
     UnsupportedField,
 )
+from tradex_market_data.fundamentals.providers import coalesce, is_absent, merge_snapshots
+from tradex_market_data.fundamentals.store import FundamentalsStore
 from tradex_market_data.quotes import QuoteService
 
 log = logging.getLogger(__name__)

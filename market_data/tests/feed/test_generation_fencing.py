@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 
-from tradex_domain.market_calendar import IST
 from gateway_support import (
     FakeBroker,
     FakeClock,
@@ -27,8 +26,9 @@ from gateway_support import (
     make_quote,
     option,
 )
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
+from tradex_domain.market_calendar import IST
 from tradex_market_data.directory import InstrumentDirectory
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.hub import LiveHub
 from tradex_market_data.feed.router import MarketDataRouter
 
@@ -45,7 +45,10 @@ def _hub(dhan, upstox, clock, events):
     }
     config = gateway_config(stale_after_seconds=15.0)
     router = MarketDataRouter(config, runtimes, clock=clock)
-    hub = LiveHub(config, router, InstrumentDirectory(runtimes), runtimes, clock=clock, on_event=events.append, wall_clock=lambda: _OPEN_WALL)
+    hub = LiveHub(
+        config, router, InstrumentDirectory(runtimes), runtimes, clock=clock,
+        on_event=events.append, wall_clock=lambda: _OPEN_WALL,
+    )
     return hub
 
 

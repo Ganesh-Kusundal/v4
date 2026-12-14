@@ -46,10 +46,10 @@ from tradex_domain import (
     Signal,
     Timeframe,
 )
-from tradex_domain.value_objects import Money
 from tradex_domain.enums import OrderStatus, OrderType, ProductType, TimeInForce
 from tradex_domain.execution import Order
 from tradex_domain.serialization import from_dict, to_dict
+from tradex_domain.value_objects import Money
 from tradex_execution.fees import (
     SCHEDULES,
     FeeCalculator,

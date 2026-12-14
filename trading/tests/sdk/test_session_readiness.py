@@ -44,11 +44,13 @@ def _reconcilable_history(monkeypatch) -> None:
     ``trading/tests/runtime/test_feed_cold_boot.py`` does it, so what is under
     test here is the session's wiring and not the calendar.
     """
-    from tradex_runtime.bar_aggregator import BarFrame
     # W3B T7: startup wires HistoryServiceHistoryProvider (parent class);
     # ParquetHistoryProvider is now only its deprecated alias subclass, so
     # patching the alias no longer intercepts the boot path (INT merge fix).
-    from tradex_market_data.feed.recovery import HistoryServiceHistoryProvider as ParquetHistoryProvider
+    from tradex_market_data.feed.recovery import (
+        HistoryServiceHistoryProvider as ParquetHistoryProvider,
+    )
+    from tradex_runtime.bar_aggregator import BarFrame
 
     bars = [
         BarFrame(

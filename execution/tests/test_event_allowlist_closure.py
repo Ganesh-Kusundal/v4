@@ -80,7 +80,9 @@ def _factories() -> dict[type, object]:
         ev.LiveOrdersDisarmed: lambda: ev.LiveOrdersDisarmed(timestamp=TS),
         ev.RiskDecision: lambda: ev.RiskDecision(request=_request(), timestamp=TS),
         ev.BrokerOrderRequested: lambda: ev.BrokerOrderRequested(request=_request(), timestamp=TS),
-        ev.BrokerOrderAcknowledged: lambda: ev.BrokerOrderAcknowledged(order=_order(), timestamp=TS),
+        ev.BrokerOrderAcknowledged: lambda: ev.BrokerOrderAcknowledged(
+            order=_order(), timestamp=TS
+        ),
         ev.CancelRequested: lambda: ev.CancelRequested(order_id="o-1", timestamp=TS),
         ev.UnknownSubmission: lambda: ev.UnknownSubmission(request=_request(), timestamp=TS),
         ev.ReconciliationResult: lambda: ev.ReconciliationResult(timestamp=TS),
@@ -150,7 +152,9 @@ def test_factory_covers_every_domain_event_subclass():
     assert set(_factories()) == set(_all_subclasses(ev.DomainEvent))
 
 
-@pytest.mark.parametrize("cls", sorted(_factories(), key=lambda c: c.__name__), ids=lambda c: c.__name__)
+@pytest.mark.parametrize(
+    "cls", sorted(_factories(), key=lambda c: c.__name__), ids=lambda c: c.__name__
+)
 def test_every_event_appends_and_replays_equal(cls):
     original = _factories()[cls]()
     store = SQLiteEventStore(":memory:")

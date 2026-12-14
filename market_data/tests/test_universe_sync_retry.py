@@ -1,5 +1,4 @@
-from datetime import UTC, datetime, timedelta, timezone
-from unittest.mock import MagicMock
+from datetime import UTC, datetime, timedelta
 
 from tradex_market_data.universe_sync import FailureRecord, UniverseSyncManager
 

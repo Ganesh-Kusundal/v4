@@ -20,16 +20,16 @@ import logging
 
 import pytest
 from gateway_support import FakeBroker, gateway_config
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.directory import InstrumentDirectory
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.hub import (
     _CONTROL_QUEUE_MAX,
     _TICK_QUEUE_MAX,
     LiveHub,
 )
-from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.feed.hub import _CONTROL_QUEUE_MAX as STREAM_CONTROL_MAX
 from tradex_market_data.feed.hub import _TICK_QUEUE_MAX as STREAM_TICK_MAX
+from tradex_market_data.feed.router import MarketDataRouter
 from tradex_reactive.bus import ReactiveBus
 
 # ---------------------------------------------------------------------------

@@ -465,7 +465,6 @@ def test_the_coverage_validator_defaults_the_exchange_when_it_is_omitted() -> No
 
 def test_the_mcp_dispatch_reaches_data_coverage_with_no_exchange(monkeypatch) -> None:
     import pandas as pd
-
     from tradex_interfaces.agent.server import handle_request
 
     _bare_store(monkeypatch, pd.DataFrame({"timestamp": pd.Series([], dtype="datetime64[ns]")}))

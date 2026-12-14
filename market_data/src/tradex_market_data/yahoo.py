@@ -35,7 +35,6 @@ from tradex_domain.rate_limiting import (
 )
 from tradex_domain.value_objects import InstrumentId, Price, Quantity
 
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.budget import (
     REQUEST_BUDGET_SECONDS,
     current_budget,
@@ -43,6 +42,7 @@ from tradex_market_data.budget import (
 )
 from tradex_market_data.cache import SingleFlight, TTLCache
 from tradex_market_data.config import _as_bool, _as_positive_int
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.history import MAX_BARS
 
 # Process-wide: one Yahoo per process, whichever service asks.

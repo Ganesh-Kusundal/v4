@@ -4,11 +4,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-import pytest
 from tradex_config.schema import AppConfig
 from tradex_domain import OHLC, Candle, Equity, OrderPlaced, Price, Quantity, Timeframe
-from tradex_domain.events import OrderFilled
-from tradex_reactive.bus import ReactiveBus
 from tradex_runtime.startup import boot
 from trading.tests.risk_support import permissive_risk
 
@@ -62,7 +59,10 @@ def test_replay_session_never_reaches_venue() -> None:
                 timeframe=Timeframe.M1,
                 ohlc=OHLC(open=price, high=price, low=price, close=price),
                 volume=Quantity(value=Decimal("1000")),
-                timestamp=__import__("datetime").datetime(2026, 8, 5, 9, 15 + i, tzinfo=__import__("datetime").timezone.utc),
+                timestamp=__import__("datetime").datetime(
+                    2026, 8, 5, 9, 15 + i,
+                    tzinfo=__import__("datetime").timezone.utc,
+                ),
             )
             bus.publish(candle)
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from tradex_domain import OrderSide, Timeframe
+from tradex_domain import OrderSide
 from tradex_domain.enums import OrderType
 from tradex_domain.execution import OrderRequest
 from tradex_domain.instruments import Equity

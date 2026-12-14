@@ -120,7 +120,8 @@ def test_live_and_paper_boot_bind_readiness_with_require_feed(
             assert isinstance(session.feed_supervisor, FeedReadiness)
             assert session.engine._feed_supervisor is session.feed_supervisor  # noqa: SLF001
             assert session.engine._require_feed is True  # noqa: SLF001
-            assert session.feed_supervisor.ready, (session.mode, session.feed_supervisor.state)  # READY via recovery, not by default
+            # READY via recovery, not by default
+            assert session.feed_supervisor.ready, (session.mode, session.feed_supervisor.state)
     finally:
         paper.stop()
         live.stop()

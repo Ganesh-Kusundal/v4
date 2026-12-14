@@ -8,7 +8,6 @@ because the alternative is a test that sleeps until the cash close.
 from __future__ import annotations
 
 import tempfile
-
 from datetime import UTC, datetime
 from decimal import Decimal
 

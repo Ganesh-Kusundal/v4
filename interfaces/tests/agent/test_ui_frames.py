@@ -166,7 +166,6 @@ def test_the_coverage_route_is_the_tool_the_agent_calls(monkeypatch) -> None:
 @pytest.mark.parametrize("name", ["market_history", "data_coverage"])
 def test_the_route_rejects_a_bad_exchange_with_422(name: str, monkeypatch) -> None:
     from fastapi import HTTPException
-
     from tradex_interfaces.routes import agent as agent_routes
 
     with pytest.raises(HTTPException) as caught:

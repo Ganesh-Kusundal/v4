@@ -92,7 +92,11 @@ def _write(name: str, payloads: dict) -> None:
 
 def capture_candles() -> None:
     module = candles_suite
-    out: dict = {"_provenance": _provenance(module, "trading/tests/interface/capture_lake_goldens.py candles")}
+    out: dict = {
+        "_provenance": _provenance(
+            module, "trading/tests/interface/capture_lake_goldens.py candles"
+        )
+    }
     with module.lake_client() as client:
         for interval in ("1m", "5m", "15m"):
             out[f"intraday_{interval}"] = module.post_candles(

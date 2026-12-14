@@ -63,10 +63,10 @@ negative control proves the 0.05% tolerance fails on a wrong slippage constant
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-import tempfile
 from decimal import Decimal
 from pathlib import Path
 from typing import Any

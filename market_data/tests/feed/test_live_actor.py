@@ -11,8 +11,8 @@ import asyncio
 import threading
 
 from gateway_support import FakeBroker, FakeClock, gateway_config
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.directory import InstrumentDirectory
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.hub import LiveHub
 from tradex_market_data.feed.router import MarketDataRouter
 

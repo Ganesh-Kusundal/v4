@@ -7,16 +7,15 @@ health books, so monitor cycles are stepped explicitly instead of sleeping.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 import logging
+from datetime import datetime
 
-from tradex_domain.market_calendar import IST
 from gateway_support import FakeBroker, FakeClock, equity, gateway_config, make_quote
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
+from tradex_domain.market_calendar import IST
 from tradex_market_data.directory import InstrumentDirectory
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.hub import LiveHub
 from tradex_market_data.feed.router import MarketDataRouter
-
 
 _OPEN_WALL = datetime(2026, 12, 10, 11, 0, tzinfo=IST)  # Thu 11:00 IST, NSE open
 
@@ -29,7 +28,10 @@ def _hub(fake_dhan, fake_upstox, clock, events, **config_overrides):
     directory = InstrumentDirectory(runtimes)
     config = gateway_config(stale_after_seconds=15.0, **config_overrides)
     router = MarketDataRouter(config, runtimes, clock=clock)
-    hub = LiveHub(config, router, directory, runtimes, clock=clock, on_event=events.append, wall_clock=lambda: _OPEN_WALL)
+    hub = LiveHub(
+        config, router, directory, runtimes, clock=clock, on_event=events.append,
+        wall_clock=lambda: _OPEN_WALL,
+    )
     return hub
 
 
@@ -128,7 +130,7 @@ def test_state_transitions_emit_one_structured_log_line_each():
         events: list[str] = []
         dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
         hub = _hub(dhan, upstox, clock, events)
-        queue = await _client(hub)
+        await _client(hub)
         records: list[logging.LogRecord] = []
 
         class _Capture(logging.Handler):
@@ -202,7 +204,7 @@ def test_live_health_resets_on_fresh_ticks_and_records_once_per_episode():
         events: list[str] = []
         dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
         hub = _hub(dhan, upstox, clock, events)
-        queue = await _client(hub)
+        await _client(hub)
         hub.subscribe("c1", ["NSE:RELIANCE"], "quote", 5)
         dhan.quote_handlers[-1](make_quote(equity()))
         await asyncio.sleep(0)
@@ -218,7 +220,7 @@ def test_live_health_resets_on_fresh_ticks_and_records_once_per_episode():
         upstox.quote_handlers[-1](make_quote(equity()))
         clock.advance(1)
         hub._monitor_cycle()
-        upstox_health = hub._runtimes["upstox"].health.state("live")
+        _ = hub._runtimes["upstox"].health.state("live")
         # (failure recorded below in episode 2, then cleared by ticks)
 
         # Episode 2: silence again -> switch happens, upstox records once.

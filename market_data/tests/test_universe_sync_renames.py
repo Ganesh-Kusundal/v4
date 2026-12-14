@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 from tradex_domain.enums import ExchangeId
 from tradex_domain.universe import Equity
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.universe_sync import RenameCandidate, UniverseSyncManager
+from tradex_market_data.universe_sync import UniverseSyncManager
 
 
 def make_equity(symbol: str, isin: str | None = None) -> Equity:
@@ -28,7 +28,6 @@ def test_detect_rename_same_isin_different_symbol():
     old_inst = make_equity("HEG", isin="INE545A01024")
 
     # New symbol HEGAM in broker master with same ISIN
-    new_iid = MagicMock()
     registry.provider_key.return_value = "NSE_EQ|INE545A01024"
     registry.meta.return_value = {"isin": "INE545A01024"}
 
@@ -66,7 +65,6 @@ def test_detect_rename_conflict_both_have_data():
     old_inst = make_equity("HEG", isin="INE545A01024")
 
     # New symbol HEGAM in broker master with same ISIN
-    new_iid = MagicMock()
     registry.provider_key.return_value = "NSE_EQ|INE545A01024"
     registry.meta.return_value = {"isin": "INE545A01024"}
 
@@ -101,7 +99,6 @@ def test_detect_rename_old_symbol_not_in_datalake():
     old_inst = make_equity("HEG", isin="INE545A01024")
 
     # New symbol HEGAM in broker master with same ISIN
-    new_iid = MagicMock()
     registry.provider_key.return_value = "NSE_EQ|INE545A01024"
     registry.meta.return_value = {"isin": "INE545A01024"}
 

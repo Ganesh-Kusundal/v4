@@ -82,7 +82,9 @@ def _fill(template: str, facts: dict[str, Any]) -> str:
     needed = {name for _, name, _, _ in Formatter().parse(template) if name}
     missing = sorted(name for name in needed if name not in facts)
     if missing:
-        raise LookupError(f"tool payloads never carried {missing}; the turn cannot ground that answer")
+        raise LookupError(
+            f"tool payloads never carried {missing}; the turn cannot ground that answer"
+        )
     return template.format(**{name: facts[name] for name in needed})
 
 

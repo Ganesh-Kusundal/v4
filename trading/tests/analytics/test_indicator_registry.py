@@ -1299,7 +1299,11 @@ class TestIndicatorRegistryContract:
         )
 
         reg = IndicatorRegistry()
-        spec = IndicatorSpec(id="stub", name="stub", category="t", placement="pane", params=(("period", "int", 14),), plots=(("value", "line", "V"),), fn=lambda series, period=14: [float(c) for c in series])
+        spec = IndicatorSpec(
+            id="stub", name="stub", category="t", placement="pane",
+            params=(("period", "int", 14),), plots=(("value", "line", "V"),),
+            fn=lambda series, period=14: [float(c) for c in series],
+        )
         reg.register("stub", spec)
         assert reg.get("stub") is spec
 
@@ -1317,9 +1321,18 @@ class TestIndicatorRegistryContract:
         )
 
         reg = IndicatorRegistry()
-        a = IndicatorSpec(id="a", name="a", category="t", placement="pane", params=(), plots=(("value", "line", "V"),), fn=lambda s: s)
-        b = IndicatorSpec(id="b", name="b", category="t", placement="pane", params=(), plots=(("value", "line", "V"),), fn=lambda s: s)
-        c = IndicatorSpec(id="c", name="c", category="t", placement="pane", params=(), plots=(("value", "line", "V"),), fn=lambda s: s)
+        a = IndicatorSpec(
+            id="a", name="a", category="t", placement="pane", params=(),
+            plots=(("value", "line", "V"),), fn=lambda s: s,
+        )
+        b = IndicatorSpec(
+            id="b", name="b", category="t", placement="pane", params=(),
+            plots=(("value", "line", "V"),), fn=lambda s: s,
+        )
+        c = IndicatorSpec(
+            id="c", name="c", category="t", placement="pane", params=(),
+            plots=(("value", "line", "V"),), fn=lambda s: s,
+        )
         reg.register("a", a)
         reg.register("b", b)
         reg.register("c", c)
@@ -1342,7 +1355,11 @@ class TestIndicatorRegistryContract:
         reg = IndicatorRegistry()
         reg.register(
             "spy",
-            IndicatorSpec(id="spy", name="spy", category="t", placement="pane", params=(("period", "int", 14),), plots=(("value", "line", "V"),), fn=compute_fn),
+            IndicatorSpec(
+                id="spy", name="spy", category="t", placement="pane",
+                params=(("period", "int", 14),), plots=(("value", "line", "V"),),
+                fn=compute_fn,
+            ),
         )
         result = reg.compute("spy", [1.0, 2.0, 3.0], period=7)
         assert result["value"] == [1.0, 2.0, 3.0]

@@ -145,7 +145,8 @@ class SQLiteIdempotencyGuard:
                         )
                     else:
                         self._conn.execute(
-                            "INSERT INTO idempotency (correlation_id, status) VALUES (?, 'reserved')",
+                            "INSERT INTO idempotency (correlation_id, status) "
+                            "VALUES (?, 'reserved')",
                             (key,),
                         )
                 return None  # fresh reservation

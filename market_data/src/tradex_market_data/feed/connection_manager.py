@@ -97,7 +97,9 @@ class ConnectionManager:
             if previous is not None:
                 del self._current[(broker, kind)]
             self._generation += 1
-            connection = Connection(broker=broker, kind=kind, generation=self._generation, sockets=cost)
+            connection = Connection(
+                broker=broker, kind=kind, generation=self._generation, sockets=cost
+            )
             self._current[(broker, kind)] = connection
             return connection
 

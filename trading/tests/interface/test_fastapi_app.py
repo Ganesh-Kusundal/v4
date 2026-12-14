@@ -644,12 +644,12 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
     import tradex_domain
     import tradex_market_data.parquet_storage as parquet_storage
     from tradex_domain.enums import Timeframe
-    from tradex_runtime.session_impl import TradingSession
 
     # Fake lake so the WS replay run below can actually start.
     from tradex_domain.instruments import Equity
     from tradex_domain.market import OHLC, Candle
     from tradex_domain.value_objects import Price, Quantity
+    from tradex_runtime.session_impl import TradingSession
 
     _candles = [
         Candle(

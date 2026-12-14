@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI, WebSocket
 from fastapi.testclient import TestClient
-
 from tradex_interfaces.fastapi_app import mount_ui_static
 
 INDEX_HTML = "<!doctype html><html><body>ui-shell</body></html>"
