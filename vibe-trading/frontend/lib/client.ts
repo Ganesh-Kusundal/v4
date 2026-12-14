@@ -213,7 +213,10 @@ export async function postSse(
   opts: RequestOptions = {},
 ): Promise<void> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  // An idle limit, not a total one: it restarts on every chunk, so a turn that
+  // keeps sending frames may run for minutes while a silent stream still ends.
+  const idleMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  let timer = setTimeout(() => controller.abort(), idleMs);
   const abort = () => controller.abort(opts.signal?.reason);
   if (opts.signal?.aborted) abort();
   else opts.signal?.addEventListener("abort", abort, { once: true });
@@ -240,6 +243,8 @@ export async function postSse(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), idleMs);
       buffer += decoder.decode(value, { stream: true });
       let boundary = buffer.indexOf("\n\n");
       while (boundary >= 0) {

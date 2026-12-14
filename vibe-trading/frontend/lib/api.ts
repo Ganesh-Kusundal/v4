@@ -1181,7 +1181,9 @@ export const api = {
         payload: {
           type: `agent.${event.event}`,
           session_id: sid,
-          id: Number.isFinite(idNum) ? idNum : event.id,
+          // Keep-alive frames (llm_waiting, tool_heartbeat) carry no id: left
+          // undefined so the id dedupe does not swallow every one after the first.
+          id: event.id === "" ? undefined : Number.isFinite(idNum) ? idNum : event.id,
           data: { ...event.data, attempt_id: attemptId },
         },
       });

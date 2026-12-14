@@ -108,6 +108,12 @@ def _openai_complete(
     if tools:
         kwargs["tools"] = _openai_tools(tools)
     response = client.chat.completions.create(**kwargs)
+    if not getattr(response, "choices", None):
+        # OpenRouter answers 200 with {"error": ...} and no choices (rate limit,
+        # model unavailable); indexing it surfaced as a NoneType TypeError.
+        err = getattr(response, "error", None)
+        detail = err.get("message") if isinstance(err, dict) else err
+        raise RuntimeError(f"the model provider returned no answer: {detail or 'empty response'}")
     message = response.choices[0].message
     calls = [
         ToolCall(
@@ -129,6 +135,9 @@ def _openai_complete(
     )
 
 
+_REQUEST_TIMEOUT_S = 120.0
+
+
 def _build_client(provider: str, api_key: str) -> Any:
     try:
         import openai  # optional dependency
@@ -138,9 +147,10 @@ def _build_client(provider: str, api_key: str) -> Any:
             "(pip install 'tradex-interfaces[agent]')"
         ) from exc
     base_url = _DEFAULT_BASE_URL.get(provider)
+    # The SDK default is 10 minutes per attempt; a hung provider held the turn that long.
     if base_url:
-        return openai.OpenAI(api_key=api_key, base_url=base_url)
-    return openai.OpenAI(api_key=api_key)
+        return openai.OpenAI(api_key=api_key, base_url=base_url, timeout=_REQUEST_TIMEOUT_S)
+    return openai.OpenAI(api_key=api_key, timeout=_REQUEST_TIMEOUT_S)
 
 
 class OpenAIChatModel:

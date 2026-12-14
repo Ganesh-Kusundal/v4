@@ -37,6 +37,7 @@ from tradex_interfaces.agent.events import (
 from tradex_interfaces.agent.llm import ChatMessage, ChatModel, ToolCall
 from tradex_interfaces.agent.prompt import SYSTEM_PROMPT
 from tradex_interfaces.agent.schemas import TOOL_SPECS
+from tradex_interfaces.agent.services import runtime_note
 from tradex_interfaces.agent.store import AgentStore
 from tradex_interfaces.agent.ui import frame_for, metrics_frame
 
@@ -50,16 +51,50 @@ MAX_HISTORY_MESSAGES = 40
 
 #: Characters of a tool result fed back to the model. The full result is kept
 #: in the run record; the model only needs enough to answer.
-MAX_TOOL_RESULT_CHARS = 4000
+MAX_TOOL_RESULT_CHARS = 12000
+
+#: Sent when the step limit is reached, in place of another tool round.
+_WRAP_UP = (
+    "You have used every tool step allowed for this turn. Do not call another tool. "
+    "Answer now from the results you already have, and say plainly what you could not check."
+)
 
 #: Auto-title length (the first user message, whitespace-collapsed).
 MAX_TITLE_CHARS = 60
 
 
 def _clip(result: Any) -> str:
+    """The tool result as the model sees it: whole when it fits, else its head.
+
+    An oversized result keeps every scalar field and as many leading items of
+    its largest list as fit, so what the model reads is still valid JSON and
+    says how much was left out. A cut-off string of JSON read as "the data".
+    """
     raw = json.dumps(result, default=str)
     if len(raw) <= MAX_TOOL_RESULT_CHARS:
         return raw
+    if isinstance(result, dict):
+        sizes = {
+            k: len(json.dumps(v, default=str)) for k, v in result.items() if isinstance(v, list)
+        }
+        key = max(sizes, key=lambda k: sizes[k], default=None)
+        if key is not None:
+            budget = MAX_TOOL_RESULT_CHARS - (len(raw) - sizes[key]) - 300
+            kept: list[Any] = []
+            for item in result[key]:
+                budget -= len(json.dumps(item, default=str)) + 2
+                if budget < 0:
+                    break
+                kept.append(item)
+            if kept:
+                note = {
+                    "field": key,
+                    "shown": len(kept),
+                    "total": len(result[key]),
+                    "hint": "only the first items fit; aggregate with query_datalake_sql "
+                    "or ask for a narrower window instead of reading rows",
+                }
+                return json.dumps({**result, key: kept, "truncated": note}, default=str)
     return json.dumps(
         {"truncated": True, "chars": len(raw), "preview": raw[:MAX_TOOL_RESULT_CHARS]}
     )
@@ -86,6 +121,13 @@ def _dispatch_call(
         # handler lookup, so the loop cannot reach past the read-only registry.
         result: Any = _dispatch(call.name, dict(call.arguments))
         status, error = "ok", None
+        if isinstance(result, dict) and result.get("ok") is False:
+            # A tool that answers {"ok": false} failed; "ok" here told the UI
+            # and the run log that a timed-out query had succeeded.
+            status = "error"
+            error = ": ".join(
+                str(result[k]) for k in ("error", "detail") if result.get(k)
+            ) or "tool reported failure"
     except KeyError:
         result, status = None, "error"
         error = f"unknown tool: {call.name!r}"
@@ -113,7 +155,7 @@ def _dispatch_call(
         run_id = store.save_run(session_id, call_id, call.arguments, result)
         emit(RunSaved(run_id=run_id))
         emit(UiFrame(lang=metrics_frame(run_id)))
-    if status != "ok":
+    if result is None:
         return _clip({"error": error})
     return _clip(result)
 
@@ -169,7 +211,10 @@ def run_turn(
     # The model has no clock: without this "yesterday" cannot be resolved to a date.
     today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A %Y-%m-%d")
     history: list[ChatMessage] = [
-        ChatMessage(role="system", content=f"{system_prompt}\n\nToday is {today} (IST).")
+        ChatMessage(
+            role="system",
+            content=f"{system_prompt}\n\nToday is {today} (IST). {runtime_note()}".rstrip(),
+        )
     ]
     history.extend(
         ChatMessage(role=str(m["role"]), content=str(m["content"]))
@@ -246,6 +291,31 @@ def run_turn(
             if cancelled():
                 return
             if steps >= max_steps:
+                # Out of steps, but not out of evidence: ask once for the answer
+                # the results so far support. Twelve good tool results used to
+                # end in "narrow the question" with nothing shown for them.
+                for unrun in calls[calls.index(call) :]:
+                    history.append(
+                        ChatMessage(
+                            role="tool",
+                            content='{"error": "not run: the step limit was reached"}',
+                            tool_call_id=unrun.id,
+                        )
+                    )
+                history.append(ChatMessage(role="user", content=_WRAP_UP))
+                try:
+                    final = model.complete(history, TOOL_SPECS)
+                except Exception:
+                    final = None
+                if final is not None and final.content and not final.tool_calls:
+                    input_tokens += int(final.usage.input_tokens or 0)
+                    output_tokens += int(final.usage.output_tokens or 0)
+                    emit(MessageDelta(text=final.content))
+                    text = "\n\n".join(part for part in [*said, final.content] if part).strip()
+                    store.append_message(session_id, "assistant", text)
+                    _emit_usage(emit, input_tokens, output_tokens)
+                    emit(TurnDone(text=text))
+                    return
                 _stop(
                     store=store,
                     session_id=session_id,

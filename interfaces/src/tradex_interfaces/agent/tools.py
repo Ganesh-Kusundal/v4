@@ -8,7 +8,7 @@ truth — these tools only serialize and adapt.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from tradex_analytics import ValidationReportError, round_trips_from_fills
@@ -452,7 +452,26 @@ def instrument_search(
         raise ValueError("invalid query: must be non-empty")
     capped = max(1, min(MAX_SEARCH_LIMIT, int(limit)))
     rows = _service("directory").search(text, asset_class=asset_class, limit=capped)
-    return {"query": text, "count": len(rows), "results": rows, "source": "instruments"}
+    if rows:
+        return {"query": text, "count": len(rows), "results": rows, "source": "instruments"}
+    # No master loaded (the paper broker has none): answer from the symbols the
+    # lake stores, so a symbol check still works. Six empty searches in a row is
+    # what the model did with a bare [] here.
+    needle = (text.upper().split(":")[-1].split() or [""])[0]
+    stored = sorted(
+        p.name.split("=", 1)[1] for p in _lake()._ohlcv_base_path().glob("symbol=*")  # noqa: SLF001
+    )
+    hits = [s for s in stored if needle and needle in s][:capped]
+    return {
+        "query": text,
+        "count": len(hits),
+        "results": [
+            {"instrument_id": f"NSE:{s}", "symbol": s, "exchange": "NSE", "asset_class": "equity"}
+            for s in hits
+        ],
+        "source": "datalake",
+        "note": "the instrument master is not loaded; matched against stored datalake symbols",
+    }
 
 
 def instrument_quote(
@@ -576,18 +595,31 @@ def get_top_movers(
     *, date: str | None = None, direction: str = "gainers", limit: int = 15
 ) -> dict[str, Any]:
     """MCP tool: close-to-close top gainers/losers of the stored universe for one day."""
-    lake = _lake()
-    latest = lake._run_query(  # noqa: SLF001 - the route's own implementation
-        "SELECT CAST(max(timestamp) AS DATE) FROM ohlcv", 1
+    # Identical calls (a model retrying, two turns asking the same thing) share
+    # one scan through the lake routes' single-flight cache.
+    key = ("agent_top_movers", str(date or "")[:10], str(direction).strip().lower()[:3], int(limit))
+    return dict(
+        _lake()._cached_lake_call(  # noqa: SLF001 - the route's own cache
+            key, lambda: _top_movers(date=date, direction=direction, limit=limit)
+        )
     )
-    if not latest.get("ok") or not latest["rows"] or not latest["rows"][0][0]:
-        return {"ok": False, "error": "lake_empty", "detail": latest.get("detail")}
-    latest_day = str(latest["rows"][0][0])[:10]
+
+
+def _top_movers(*, date: str | None, direction: str, limit: int) -> dict[str, Any]:
+    from duck_analytics.config import months_between
+
+    lake = _lake()
+    latest_day, _ = lake._latest_lake_date()  # noqa: SLF001 - the route's own implementation
+    if not latest_day:
+        return {"ok": False, "error": "lake_empty", "detail": "no stored session bars"}
+    latest_day = str(latest_day)[:10]
     # fromisoformat is the injection guard: ``day`` is interpolated into the SQL below.
     day = datetime.fromisoformat(str(date).strip()[:10]).date() if date else None
     day_s = day.isoformat() if day else latest_day
     order = "ASC" if str(direction).strip().lower().startswith("los") else "DESC"
     capped = max(1, min(50, int(limit)))
+    end = datetime.fromisoformat(day_s).date()
+    # Only the months the comparison reads: 18s over the whole-lake view, ~1s scoped.
     res = lake._run_query(  # noqa: SLF001
         f"""WITH d AS (
               SELECT symbol, CAST(timestamp AS DATE) AS day,
@@ -610,10 +642,11 @@ def get_top_movers(
               AND prev_day = (SELECT max(day) FROM d WHERE day < DATE '{day_s}')
             ORDER BY pct_change {order}, symbol""",
         capped,
+        months=months_between(end - timedelta(days=10), end),
     )
-    if not res.get("ok"):
+    if not res.get("ok") and res.get("error") != "empty_scope":
         return dict(res)
-    rows = res["rows"]
+    rows = res.get("rows") or []
     out: dict[str, Any] = {
         "ok": True,
         "source": "datalake",
@@ -635,12 +668,50 @@ def get_top_movers(
     return out
 
 
-def query_datalake_sql(*, sql: str, limit: int = 100) -> dict[str, Any]:
-    """MCP tool: one read-only SQL statement through the guarded DuckDB service."""
+def query_datalake_sql(
+    *,
+    sql: str,
+    limit: int = 100,
+    symbols: list[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, Any]:
+    """MCP tool: one read-only SQL statement through the guarded DuckDB service.
+
+    ``symbols`` and ``start``/``end`` scope the views to those partitions: the
+    statement then sees only that part of the lake and runs in a fraction of
+    the time. They narrow what is read; the SQL still does its own filtering.
+    """
+    from duck_analytics.config import months_between
+
     text = str(sql or "").strip()
     if not text:
         raise ValueError("invalid sql: must be non-empty")
-    return dict(_lake()._run_query(text, max(1, min(500, int(limit)))))
+    capped = max(1, min(500, int(limit)))
+    scope = tuple(sorted({str(s).strip().upper() for s in symbols or [] if str(s).strip()}))
+    months: tuple[tuple[int, int], ...] = ()
+    if start:
+        first = datetime.fromisoformat(str(start).strip()[:10]).date()
+        last = datetime.now().date()
+        if end:
+            last = datetime.fromisoformat(str(end).strip()[:10]).date()
+        if last < first:
+            raise ValueError("invalid window: end is before start")
+        months = months_between(first, last)
+    lake = _lake()
+    # Single-flight on the exact statement: a model that re-sends a slow query
+    # waits for the first run instead of starting a second scan beside it.
+    result = dict(
+        lake._cached_lake_call(  # noqa: SLF001
+            ("agent_sql", text, capped, scope, months),
+            lambda: lake._run_query(text, capped, symbols=scope, months=months),  # noqa: SLF001
+        )
+    )
+    if not scope and not months:
+        result["hint"] = (
+            "this read the whole lake; pass symbols and/or start/end to make it fast"
+        )
+    return result
 
 
 def run_intraday_screener(**params: Any) -> dict[str, Any]:
@@ -655,6 +726,190 @@ def run_intraday_screener(**params: Any) -> dict[str, Any]:
 def backtest_intraday_screener(**params: Any) -> dict[str, Any]:
     """MCP tool: backtest the intraday screener over the stored sessions."""
     return dict(_lake()._run_backtest_intraday_screener(dict(params)))
+
+
+_API_TIMEOUT_S = 120.0
+
+
+def _api(method: str, path: str, *, body: Any = None) -> Any:
+    """Call one of the app's own read routes in-process.
+
+    The indicator, scanner and seasonality logic lives inside the route
+    handlers, so the tool runs the route itself: the chat then answers with
+    exactly what the chart or the screener page would show. Paths are fixed by
+    the callers below; nothing here is reachable with a model-chosen path.
+    """
+    import asyncio
+
+    import httpx
+
+    from tradex_interfaces.agent.services import current
+
+    services = current()
+    app, loop = services.service("app"), services.service("loop")
+    key = getattr(app.state, "api_key", None)
+    headers = {"X-API-Key": str(key)} if key else {}
+
+    async def call() -> Any:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            return await client.request(
+                method, path, json=body, headers=headers, timeout=_API_TIMEOUT_S
+            )
+
+    response = asyncio.run_coroutine_threadsafe(call(), loop).result(_API_TIMEOUT_S + 5)
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {"detail": response.text[:300]}
+    if response.status_code >= 400:
+        err = payload.get("error") if isinstance(payload, dict) else None
+        detail = (
+            err.get("message") if isinstance(err, dict) else (payload or {}).get("detail")
+        ) or payload
+        return {"ok": False, "error": f"http_{response.status_code}", "detail": detail}
+    return payload
+
+
+def _ist_epoch(day: str, *, end_of_day: bool = False) -> int:
+    """A YYYY-MM-DD IST day as the chart routes' epoch seconds."""
+    from zoneinfo import ZoneInfo
+
+    stamp = datetime.fromisoformat(str(day).strip()[:10]).replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+    return int((stamp + timedelta(days=1 if end_of_day else 0)).timestamp())
+
+
+def _ist_text(epoch: Any) -> Any:
+    """Chart time (epoch seconds) as readable IST text.
+
+    Measured, not assumed: the last 5m bar of a session comes back as 09:40 UTC,
+    which is 15:10 IST, so the routes send real epochs.
+    """
+    from zoneinfo import ZoneInfo
+
+    try:
+        stamp = datetime.fromtimestamp(int(epoch), ZoneInfo("Asia/Kolkata"))
+    except (TypeError, ValueError, OverflowError):
+        return epoch
+    return stamp.replace(tzinfo=None).isoformat()
+
+
+def list_indicators() -> dict[str, Any]:
+    """MCP tool: the indicator registry, compacted to ids and parameter defaults."""
+    data = _api("GET", "/api/charts/indicators")
+    if data.get("ok") is False:
+        return dict(data)
+    return {
+        "source": "analytics registry",
+        "indicators": [
+            {
+                "id": i.get("id"),
+                "name": i.get("name"),
+                "category": i.get("category"),
+                "params": {p.get("name"): p.get("default") for p in i.get("params") or []},
+            }
+            for i in data.get("indicators") or []
+        ],
+    }
+
+
+def compute_indicator(
+    *,
+    symbol: str,
+    indicator: str,
+    interval: str = "1D",
+    params: dict[str, Any] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    tail: int = 30,
+    exchange: str = "NSE",
+) -> dict[str, Any]:
+    """MCP tool: one registered indicator over stored bars, last ``tail`` points."""
+    body: dict[str, Any] = {
+        "id": str(indicator).strip().lower(),
+        "exchange": exchange,
+        "symbol": str(symbol).strip().upper(),
+        "interval": interval,
+        "params": params or {},
+    }
+    if end:
+        body["to"] = _ist_epoch(end, end_of_day=True)
+    if start:
+        body["from"] = _ist_epoch(start)
+    elif str(interval).lower().endswith("d"):
+        # The route's default window is 10 days: too few daily bars for most indicators.
+        anchor = datetime.fromisoformat(str(end)[:10]) if end else datetime.now()
+        body["from"] = _ist_epoch((anchor - timedelta(days=500)).date().isoformat())
+    data = _api("POST", "/api/charts/indicators/compute", body=body)
+    if data.get("ok") is False:
+        return dict(data)
+    points = data.get("points") or []
+    shown = points[-max(1, min(200, int(tail))) :]
+    return {
+        "indicator": data.get("id"),
+        "symbol": body["symbol"],
+        "interval": interval,
+        "params": (data.get("meta") or {}).get("params", body["params"]),
+        "source": (data.get("meta") or {}).get("source"),
+        "count": len(points),
+        "points": [{**pt, "time": _ist_text(pt.get("time"))} for pt in shown],
+    }
+
+
+def list_scanners() -> dict[str, Any]:
+    """MCP tool: the scanner ids ``run_scanner`` accepts."""
+    from tradex_strategy.extensions import scanners
+
+    return {"scanners": list(getattr(scanners, "__all__", ()))}
+
+
+def run_scanner(*, scanner: str, as_of: str, window_days: int = 30) -> dict[str, Any]:
+    """MCP tool: run one registered scanner over its universe as of an instant."""
+    data = _api(
+        "POST",
+        "/api/charts/scanner/run",
+        body={"id": scanner, "as_of": as_of, "window_days": int(window_days)},
+    )
+    return {**data, "as_of": as_of, "source": "datalake"} if data.get("ok") is not False else data
+
+
+def get_seasonality(
+    *, symbol: str, start_year: int | None = None, exchange: str = "NSE"
+) -> dict[str, Any]:
+    """MCP tool: the monthly seasonality table for one symbol from daily bars."""
+    first = int(start_year) if start_year else datetime.now().year - 5
+    body = {
+        "exchange": exchange,
+        "symbol": str(symbol).strip().upper(),
+        "interval": "1D",
+        "from": _ist_epoch(f"{first}-01-01"),
+        "params": {"startYear": first},
+    }
+    data = _api("POST", "/api/charts/seasonality", body=body)
+    if data.get("ok") is False:
+        return dict(data)
+    return {"symbol": body["symbol"], "table": data.get("table"), **(data.get("meta") or {})}
+
+
+def get_correlation(
+    *, symbols: list[str], days: int = 180, method: str = "pearson"
+) -> dict[str, Any]:
+    """MCP tool: correlation of daily returns between stored symbols."""
+    codes = [str(s).strip().upper() for s in symbols if str(s).strip()]
+    if len(codes) < 2:
+        raise ValueError("invalid symbols: give at least two")
+    return dict(
+        _api(
+            "POST",
+            "/api/lake/correlation",
+            body={"codes": codes, "days": int(days), "method": method, "include_regime": False},
+        )
+    )
+
+
+def get_trading_state() -> dict[str, Any]:
+    """MCP tool: the safety gates and the trading-day state (read-only)."""
+    return {"safety": _api("GET", "/safety"), "day": _api("GET", "/day-state")}
 
 
 def propose_order(*, candidate_id: str) -> dict[str, Any]:

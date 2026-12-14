@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 from tradex_interfaces.agent import server as agent_server
 from tradex_interfaces.agent.llm import AgentConfigError, TokenUsage, ToolCall
-from tradex_interfaces.agent.loop import MAX_STEPS, run_turn
+from tradex_interfaces.agent.loop import MAX_STEPS, MAX_TOOL_RESULT_CHARS, run_turn
 from tradex_interfaces.agent.store import AgentStore
 
 
@@ -207,8 +209,12 @@ def test_a_large_tool_result_is_clipped_for_the_model_but_kept_in_the_run(
     events: list = []
     run_turn(store=store, session_id=sid, user_text="go", model=model, emit=events.append)
     tool_message = model.seen[1][-1]
-    assert len(tool_message.content) < 5000
-    assert '"truncated": true' in tool_message.content
+    # What the model reads is still valid JSON, and says how much was left out.
+    seen = json.loads(tool_message.content)
+    assert len(tool_message.content) <= MAX_TOOL_RESULT_CHARS
+    assert seen["truncated"]["field"] == "equity_curve"
+    assert seen["truncated"]["total"] == 50_000
+    assert len(seen["equity_curve"]) == seen["truncated"]["shown"] > 0
     run = store.get_run(next(e for e in events if e.kind == "run.saved").run_id)
     assert run is not None and len(run["result"]["equity_curve"]) == 50_000
 
@@ -231,3 +237,67 @@ def test_a_second_turn_replays_the_first_from_the_store(tmp_path, scripted) -> N
         ("assistant", "answer one"),
         ("user", "second"),
     ]
+
+
+def test_a_tool_that_answers_ok_false_is_reported_as_failed(
+    tmp_path, scripted, monkeypatch
+) -> None:
+    """A timed-out lake query returns {"ok": false}; it used to be logged as a success."""
+    store = _store(tmp_path)
+    sid = store.create_session("t")
+    failed = {"ok": False, "error": "query_failed", "detail": "INTERRUPT Error: Interrupted!"}
+    monkeypatch.setitem(agent_server.TOOL_DISPATCH, "query_datalake_sql", lambda args: failed)
+    model = scripted([ToolCall("query_datalake_sql", {"sql": "select 1"})], "it timed out")
+    events: list = []
+    run_turn(store=store, session_id=sid, user_text="go", model=model, emit=events.append)
+    finished = next(e for e in events if e.kind == "tool.finished")
+    assert finished.status == "error" and "Interrupted" in finished.error
+    # The model still sees the tool's own failure body, not a bare error string.
+    assert json.loads(model.seen[1][-1].content) == failed
+
+
+def test_the_system_prompt_says_when_quotes_are_simulated(tmp_path, scripted) -> None:
+    from types import SimpleNamespace
+
+    from tradex_interfaces.agent import services
+
+    store = _store(tmp_path)
+    sid = store.create_session("t")
+    model = scripted([], "ok")
+    services.install(services.AgentServices(session=SimpleNamespace(broker_id="PAPER")))
+    try:
+        run_turn(store=store, session_id=sid, user_text="price?", model=model, emit=lambda e: None)
+    finally:
+        services.install(None)
+    assert "PAPER broker" in model.seen[0][0].content
+
+
+def test_at_the_step_limit_the_model_answers_from_what_it_has(tmp_path) -> None:
+    """Twelve good results must not end in "narrow the question" with no answer."""
+    from tradex_interfaces.agent.llm import ChatMessage
+
+    class _Greedy:
+        """Asks for a tool every round until it is told the steps are spent."""
+
+        def __init__(self) -> None:
+            self.seen: list[ChatMessage] = []
+
+        def complete(self, messages, tools):
+            self.seen = list(messages)
+            if "every tool step" in messages[-1].content:
+                return ChatMessage(role="assistant", content="here is what I found")
+            return ChatMessage(
+                role="assistant", content="", tool_calls=[ToolCall("list_strategies", {})]
+            )
+
+    store = _store(tmp_path)
+    sid = store.create_session("t")
+    events: list = []
+    model = _Greedy()
+    run_turn(store=store, session_id=sid, user_text="dig", model=model, emit=events.append)
+    assert events[-1].kind == "turn.done" and events[-1].text == "here is what I found"
+    assert sum(e.kind == "tool.started" for e in events) == MAX_STEPS
+    assert store.list_messages(sid)[-1]["content"] == "here is what I found"
+    # The call that was asked for but not run still gets a result message:
+    # a provider rejects a tool call left without one.
+    assert model.seen[-2].role == "tool" and "not run" in model.seen[-2].content

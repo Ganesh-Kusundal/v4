@@ -148,7 +148,7 @@ def _load_daily_bars(
     if not sym_dir.is_dir():
         return []
     start_year = max(2020, datetime.now().year - max(1, (limit_days // 220) + 2))
-    cat, svc = _make_query_service()
+    cat, svc = _make_query_service(symbols=(sym,))
     try:
         where_end = f"AND timestamp::DATE <= DATE '{end_date}'" if end_date else ""
         sql = f"""

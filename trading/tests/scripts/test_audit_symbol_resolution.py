@@ -18,6 +18,7 @@ these tests hand it synthetic bytes instead.
 from __future__ import annotations
 
 import json
+from datetime import date
 
 import pytest
 from tradex_interfaces import cli_lake as audit
@@ -140,3 +141,23 @@ class TestVerdict:
         """ANANDRATHI's post-split day differs by 80 paise across brokers."""
         assert _agrees(1811.40, 1810.60)
         assert not _agrees(22.67, 11.35)
+
+
+def test_plausibility_reads_only_the_ohlcv_tree(tmp_path) -> None:
+    """A non-OHLCV parquet beside the lake (fundamentals) must not break the audit."""
+    import pandas as pd
+
+    part = tmp_path / "ohlcv" / "symbol=AAA" / "year=2026" / "month=01"
+    part.mkdir(parents=True)
+    stamps = pd.to_datetime(["2026-01-05 10:00", "2026-01-06 10:00"])
+    pd.DataFrame({"timestamp": stamps, "close": [100.0, 50.0], "volume": [10, 20]}).to_parquet(
+        part / "data.parquet")
+    (tmp_path / "fundamentals").mkdir()
+    pd.DataFrame({"symbol": ["AAA"], "pe": [1.0]}).to_parquet(
+        tmp_path / "fundamentals" / "fundamentals.parquet")
+
+    report = audit._lake_plausibility(
+        tmp_path, "nifty500", min_turnover=0.0, jump=0.4, holidays={date(2026, 1, 26)})
+
+    assert report["symbols"] == 1
+    assert [j["symbol"] for j in report["jumps"]] == ["AAA"]

@@ -196,7 +196,7 @@ def _lake_plausibility(store: Path, universe: str, *, min_turnover: float,
                arg_max(prev_day, abs(ln(dc / prev))) AS jump_prev_day
         FROM lagged WHERE prev IS NOT NULL GROUP BY symbol
         """,
-        [str(store / "**" / "*.parquet"), sorted(holidays)],
+        [str(store / "ohlcv" / "**" / "*.parquet"), sorted(holidays)],
     ).df()
     thin = df[df.med_turnover < min_turnover]
     jumpy = df[df.max_jump > jump].sort_values("max_jump", ascending=False)
@@ -290,7 +290,7 @@ def _verify_against_source(cases: list[dict[str, Any]], store: Path, limit: int)
             lake = con.execute(
                 """SELECT round(max(close), 2) FROM read_parquet(?, hive_partitioning=true)
                    WHERE symbol = ? AND CAST(timestamp AS DATE) = ?""",
-                [str(store / "**" / "*.parquet"), symbol, day],
+                [str(store / "ohlcv" / "**" / "*.parquet"), symbol, day],
             ).fetchone()
             cells, per_broker = [], []
             for name, broker in brokers.items():

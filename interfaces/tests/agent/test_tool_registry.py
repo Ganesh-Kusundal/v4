@@ -123,30 +123,100 @@ def test_every_ported_tool_rejects_an_unknown_key(tool: str) -> None:
         TOOL_ARG_MODELS[tool].model_validate({"bogus": 1})
 
 
-def test_top_movers_compares_against_the_previous_session_only(monkeypatch) -> None:
-    """Shape and guards of ``get_top_movers``; the SQL itself runs on the real lake service."""
+def test_top_movers_compares_against_the_previous_session_only(tmp_path, monkeypatch) -> None:
+    """``get_top_movers`` on a real (tiny) lake: the SQL runs, the guards hold."""
+    import pandas as pd
     from tradex_interfaces.agent import tools
 
-    seen: list[str] = []
+    def write(symbol: str, month: int, bars: list[tuple[str, float]]) -> None:
+        part = tmp_path / f"symbol={symbol}" / "year=2026" / f"month={month}"
+        part.mkdir(parents=True)
+        frame = pd.DataFrame(
+            {"timestamp": pd.to_datetime([t for t, _ in bars]), "close": [c for _, c in bars]}
+        )
+        frame.to_parquet(part / "data.parquet")
 
-    class _Lake:
-        @staticmethod
-        def _run_query(sql: str, limit: int) -> dict:
-            seen.append(sql)
-            if "max(timestamp) AS DATE" in sql:
-                return {"ok": True, "rows": [["2026-12-04"]]}
-            return {
-                "ok": True,
-                "rows": [["CUB", 225.4, 212.45, -5.75, "2026-12-03", 280, "2026-12-04T15:14:00"]],
-            }
+    # The previous session sits in the month before: both partitions must be read.
+    write("CUB", 11, [("2026-11-30 15:14", 225.4)])
+    # A post-market bar is not the close.
+    day = [("2026-12-01 09:15", 220.0), ("2026-12-01 15:14", 212.45), ("2026-12-01 18:00", 999.0)]
+    write("CUB", 12, day)
+    write("UP", 11, [("2026-11-30 15:14", 100.0)])
+    write("UP", 12, [("2026-12-01 15:14", 110.0)])
+    write("NEW", 12, [("2026-12-01 15:14", 50.0)])  # no previous session: not compared
+    # The real lake routes over a tiny lake: the scoped views and the SQL both run.
+    from tradex_interfaces.routes import lake_query
 
-    monkeypatch.setattr(tools, "_lake", lambda: _Lake)
-    out = tools.get_top_movers(date="2026-12-04'; DROP TABLE x", direction="losers", limit=999)
-    assert out["day"] == "2026-12-04" and out["direction"] == "losers"
-    assert out["symbols_compared"] == 280 and out["prev_day"] == "2026-12-03"
+    monkeypatch.setattr(lake_query, "_ohlcv_base_path", lambda: tmp_path)
+    lake_query._invalidate_lake_cache()
+
+    out = tools.get_top_movers(date="2026-12-01'; DROP TABLE x", direction="losers", limit=999)
+    assert out["day"] == "2026-12-01" and out["direction"] == "losers"
+    assert out["lake_latest_day"] == "2026-12-01" and out["prev_day"] == "2026-11-30"
+    assert out["symbols_compared"] == 2 and out["day_last_bar"] == "2026-12-01T15:14:00"
     assert out["rows"] == [
-        {"symbol": "CUB", "prev_close": 225.4, "close": 212.45, "pct_change": -5.75}
+        {"symbol": "CUB", "prev_close": 225.4, "close": 212.45, "pct_change": -5.75},
+        {"symbol": "UP", "prev_close": 100.0, "close": 110.0, "pct_change": 10.0},
     ]
-    assert "DROP" not in seen[-1] and "ASC" in seen[-1]
+    assert [r["symbol"] for r in tools.get_top_movers(limit=1)["rows"]] == ["UP"]
+    assert tools.get_top_movers(date="2026-06-01")["rows"] == []  # no such partition
+
+    # Model SQL is scoped by its arguments: only the named partitions are visible,
+    # and the zero-padded month directories read as integers.
+    seen = tools.query_datalake_sql(
+        sql="SELECT symbol, month, count(*) FROM ohlcv_raw GROUP BY 1, 2 ORDER BY 1, 2",
+        symbols=["cub"],
+        start="2026-12-01",
+        end="2026-12-31",
+    )
+    assert seen["rows"] == [["CUB", 12, 3]] and "hint" not in seen
+    none = tools.query_datalake_sql(sql="SELECT 1 FROM ohlcv", symbols=["NOPE"])
+    assert none["ok"] is False and none["error"] == "empty_scope"
     with pytest.raises(ValueError):
         tools.get_top_movers(date="yesterday")
+
+
+def test_instrument_search_falls_back_to_stored_symbols(tmp_path, monkeypatch) -> None:
+    """No master loaded (paper broker): a symbol check still answers from the lake."""
+    from types import SimpleNamespace
+
+    from tradex_interfaces.agent import services, tools
+
+    for name in ("RELIANCE", "RELINFRA", "TCS"):
+        (tmp_path / f"symbol={name}").mkdir()
+    monkeypatch.setattr(tools, "_lake", lambda: SimpleNamespace(_ohlcv_base_path=lambda: tmp_path))
+    services.install(services.AgentServices(directory=SimpleNamespace(search=lambda *a, **k: [])))
+    try:
+        out = tools.instrument_search(query="Reliance Industries")
+    finally:
+        services.install(None)
+    assert out["source"] == "datalake" and [r["symbol"] for r in out["results"]] == ["RELIANCE"]
+
+
+def test_compute_indicator_returns_the_tail_with_ist_times(monkeypatch) -> None:
+    from tradex_interfaces.agent import tools
+
+    sent: dict = {}
+
+    def fake_api(method: str, path: str, *, body=None):
+        sent.update(path=path, body=body)
+        # 1796982000 is 2026-12-11 09:40 UTC, i.e. the 15:10 IST bar.
+        points = [{"time": 1796982000 - 300 * (99 - i), "rsi": float(i)} for i in range(100)]
+        return {"id": "rsi", "points": points, "meta": {"source": "datalake"}}
+
+    monkeypatch.setattr(tools, "_api", fake_api)
+    out = tools.compute_indicator(symbol="reliance", indicator="RSI", interval="1D", tail=3)
+    assert sent["path"] == "/api/charts/indicators/compute"
+    assert sent["body"]["symbol"] == "RELIANCE" and sent["body"]["id"] == "rsi"
+    assert "from" in sent["body"]  # daily bars get a window long enough to compute on
+    assert out["count"] == 100 and [p["rsi"] for p in out["points"]] == [97.0, 98.0, 99.0]
+    assert out["points"][-1]["time"] == "2026-12-11T15:10:00"
+
+
+def test_a_failed_route_call_is_a_failed_tool(monkeypatch) -> None:
+    from tradex_interfaces.agent import tools
+
+    refused = {"ok": False, "error": "http_422", "detail": "unknown indicator"}
+    monkeypatch.setattr(tools, "_api", lambda *a, **k: refused)
+    assert tools.compute_indicator(symbol="TCS", indicator="nope") == refused
+    assert tools.run_scanner(scanner="x", as_of="2026-12-11T15:30:00") == refused

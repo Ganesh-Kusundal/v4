@@ -426,11 +426,20 @@ def _cached_lake_call(
         return dict(result) if isinstance(result, dict) else result
 
 
-def _make_query_service():
+def _make_query_service(
+    symbols: tuple[str, ...] = (), months: tuple[tuple[int, int], ...] = ()
+):
+    """A query service over the lake, or over only ``symbols``/``months`` of it.
+
+    Scope it whenever the caller knows what it reads: the unscoped views list
+    every file in the lake before a filter can prune them (seconds per query),
+    while a scoped one names the partitions and answers in a fraction of that.
+    Raises ``FileNotFoundError`` when the scope holds no partition at all.
+    """
     from duck_analytics import AnalyticsConfig, DuckDBCatalog
     from duck_analytics.query import QueryService
 
-    cfg = AnalyticsConfig(base_path=_ohlcv_base_path())
+    cfg = AnalyticsConfig(base_path=_ohlcv_base_path(), symbols=symbols, months=months)
     cat = DuckDBCatalog(cfg)
     cat.connection.execute("SET enable_progress_bar = false;")
     cat.connection.execute("SET threads TO 4;")
@@ -1860,7 +1869,10 @@ def _run_candles(symbol_raw: str, days_arg: Any, interval_raw: str) -> dict[str,
             con.close()
 
     start_year = max(2020, datetime.now().year - max(1, (days // 220) + 1))
-    cat, svc = _make_query_service()
+    # Scoped to the one symbol when it is stored; an unknown one keeps the wide
+    # (slow, empty) read so the "unavailable" answer below is unchanged.
+    stored = (_ohlcv_base_path() / f"symbol={sym}").is_dir()
+    cat, svc = _make_query_service(symbols=(sym,) if stored else ())
     try:
         sql = f"""
         SELECT time, open, high, low, close, volume
@@ -1913,22 +1925,47 @@ def _run_candles(symbol_raw: str, days_arg: Any, interval_raw: str) -> dict[str,
         cat.close()
 
 
-def _latest_lake_date(svc) -> tuple[str | None, int]:
+def _newest_month() -> tuple[int, int] | None:
+    """The newest (year, month) partition any symbol holds, from directory names."""
+    base = _ohlcv_base_path()
+    years = {int(p.name[5:]) for p in base.glob("symbol=*/year=*") if p.name[5:].isdigit()}
+    if not years:
+        return None
+    year = max(years)
+    months = {
+        int(p.name[6:])
+        for p in base.glob(f"symbol=*/year={year}/month=*")
+        if p.name[6:].isdigit()
+    }
+    return (year, max(months)) if months else None
+
+
+def _latest_lake_date(svc=None) -> tuple[str | None, int]:
+    """The last stored session day and the symbol count, read from the newest
+    month partition only (the whole-lake scan this replaces took 10s+)."""
     ohlcv_dir = _ohlcv_base_path()
     existing_symbols = [
         p.name.split("=", 1)[1]
         for p in ohlcv_dir.glob("symbol=*")
         if p.is_dir() and "=" in p.name
     ]
-    cur_year = datetime.now().year
-    res = svc.execute(
-        f"SELECT max(timestamp)::DATE::VARCHAR AS max_date "
-        f"FROM ohlcv WHERE year >= {cur_year - 1}",
-        limit=1,
-    )
+    sql = "SELECT max(timestamp)::DATE::VARCHAR AS max_date FROM ohlcv"
     max_date: str | None = None
-    if res.rows and res.rows[0] and res.rows[0][0] is not None:
-        max_date = str(res.rows[0][0])
+    newest = _newest_month()
+    if newest is not None:
+        cat, scoped = _make_query_service(months=(newest,))
+        try:
+            res = scoped.execute(sql, limit=1)
+        finally:
+            cat.close()
+        if res.rows and res.rows[0] and res.rows[0][0] is not None:
+            max_date = str(res.rows[0][0])
+    if max_date is None and svc is not None:
+        # The newest month held no session bar (only phantom post-market ones):
+        # fall back to the wide read rather than report an empty lake.
+        res = svc.execute(f"{sql} WHERE year >= {datetime.now().year - 1}", limit=1)
+        if res.rows and res.rows[0] and res.rows[0][0] is not None:
+            max_date = str(res.rows[0][0])
     return max_date, len(existing_symbols)
 
 
@@ -1939,25 +1976,26 @@ def _run_momentum(
     min_price: float,
     only_above_sma50: bool,
 ) -> dict[str, Any]:
-    cat, svc = _make_query_service()
-    try:
-        max_date_str, universe_count = _latest_lake_date(svc)
-        expected_date_str, has_gap = _gap_metadata(max_date_str)
-        if not max_date_str:
-            return {
-                "ok": False,
-                "error": "empty_datalake",
-                "universe_count": universe_count,
-                "data_max_date": None,
-                "expected_last_closed_date": expected_date_str,
-                "has_gap": True,
-                "rows": [],
-            }
+    from duck_analytics.config import months_between
 
-        end_dt = datetime.fromisoformat(max_date_str)
-        # Need ~1.6x calendar days + warmup for 50 SMA + lookback
-        cal_days = max(int(lookback * 1.65) + 120, 220)
-        start_dt = end_dt - timedelta(days=cal_days)
+    max_date_str, universe_count = _latest_lake_date()
+    expected_date_str, has_gap = _gap_metadata(max_date_str)
+    if not max_date_str:
+        return {
+            "ok": False,
+            "error": "empty_datalake",
+            "universe_count": universe_count,
+            "data_max_date": None,
+            "expected_last_closed_date": expected_date_str,
+            "has_gap": True,
+            "rows": [],
+        }
+    end_dt = datetime.fromisoformat(max_date_str)
+    # Need ~1.6x calendar days + warmup for 50 SMA + lookback
+    cal_days = max(int(lookback * 1.65) + 120, 220)
+    start_dt = end_dt - timedelta(days=cal_days)
+    cat, svc = _make_query_service(months=months_between(start_dt.date(), end_dt.date()))
+    try:
         min_year = start_dt.year
         start_iso = start_dt.date().isoformat()
         order_dir = "DESC" if direction == "strong" else "ASC"
@@ -2089,10 +2127,23 @@ def _run_momentum(
         cat.close()
 
 
-def _run_query(sql: str, limit: int) -> dict[str, Any]:
+def _run_query(
+    sql: str,
+    limit: int,
+    symbols: tuple[str, ...] = (),
+    months: tuple[tuple[int, int], ...] = (),
+) -> dict[str, Any]:
     from duck_analytics.query import QueryNotAllowedError
 
-    cat, svc = _make_query_service()
+    try:
+        # Unscoped calls pass no arguments, as they always have.
+        cat, svc = (
+            _make_query_service(symbols=symbols, months=months)
+            if symbols or months
+            else _make_query_service()
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        return {"ok": False, "error": "empty_scope", "detail": str(exc)}
     try:
         res = svc.execute(sql, limit=limit)
         return {

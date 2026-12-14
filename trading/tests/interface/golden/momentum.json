@@ -6,7 +6,7 @@
     },
     "capture_command": "python trading/tests/interface/capture_lake_goldens.py momentum",
     "datalake_root": "/Users/apple/Downloads/v2-cleanup-remove-dead-temp-legacy-2026-07-31/v4/data",
-    "lake_query_sha256": "8673e51e73e9a60a371c669263904a5757dc600cb492017e98d79f5c354a2f30",
+    "lake_query_sha256": "73b018c473b5a9534b36c083b49caab9b5618f5e0398eb94152f33c667c03869",
     "pinned_as_of": "2026-09-30T20:00:00",
     "recorded_ceiling": "2026-12-11",
     "recorded_session": "2026-09-30",
@@ -721,7 +721,7 @@
         "momentum_score": 39.02,
         "ret_1m_pct": 44.13,
         "ret_window_pct": 41.4,
-        "sma20": 1718.39,
+        "sma20": 1718.38,
         "sma50": 1606.49,
         "symbol": "SAILIFE",
         "vol_ratio": 0.88
@@ -931,7 +931,7 @@
         "momentum_score": 39.02,
         "ret_1m_pct": 44.13,
         "ret_window_pct": 41.4,
-        "sma20": 1718.39,
+        "sma20": 1718.38,
         "sma50": 1606.49,
         "symbol": "SAILIFE",
         "vol_ratio": 0.88

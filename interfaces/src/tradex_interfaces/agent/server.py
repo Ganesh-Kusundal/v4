@@ -26,23 +26,30 @@ from tradex_interfaces.agent.schemas import (
 from tradex_interfaces.agent.tools import (
     backtest,
     backtest_intraday_screener,
+    compute_indicator,
     data_coverage,
+    get_correlation,
     get_fundamentals,
     get_futures_contracts,
     get_market_breadth,
     get_market_news,
     get_options_chain,
     get_portfolio,
+    get_seasonality,
     get_system_health,
     get_top_movers,
+    get_trading_state,
     instrument_quote,
     instrument_search,
+    list_indicators,
+    list_scanners,
     list_strategies,
     market_history,
     market_overview_tiles,
     propose_order,
     query_datalake_sql,
     run_intraday_screener,
+    run_scanner,
     screen_universe_momentum,
 )
 
@@ -126,6 +133,11 @@ def _call_get_top_movers(arguments: dict[str, Any]) -> Any:
     return get_top_movers(**parse_tool_args("get_top_movers", arguments))
 
 
+def _call_tool(tool: str, fn: Any) -> Any:
+    """The plain shape: validate against the tool's model, call it with the result."""
+    return lambda arguments: fn(**parse_tool_args(tool, arguments))
+
+
 def _call_query_datalake_sql(arguments: dict[str, Any]) -> Any:
     return query_datalake_sql(**parse_tool_args("query_datalake_sql", arguments))
 
@@ -171,6 +183,13 @@ TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "market_history": _call_market_history,
     "propose_order": _call_propose_order,
     "get_top_movers": _call_get_top_movers,
+    "compute_indicator": _call_tool("compute_indicator", compute_indicator),
+    "get_correlation": _call_tool("get_correlation", get_correlation),
+    "get_seasonality": _call_tool("get_seasonality", get_seasonality),
+    "get_trading_state": _call_tool("get_trading_state", get_trading_state),
+    "list_indicators": _call_tool("list_indicators", list_indicators),
+    "list_scanners": _call_tool("list_scanners", list_scanners),
+    "run_scanner": _call_tool("run_scanner", run_scanner),
     "query_datalake_sql": _call_query_datalake_sql,
     "run_intraday_screener": _call_run_intraday_screener,
     "screen_universe_momentum": _call_screen_universe_momentum,

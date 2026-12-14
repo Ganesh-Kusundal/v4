@@ -15,6 +15,7 @@ exactly what a dropped connection missed.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
 import time
@@ -26,7 +27,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from tradex_interfaces.agent import responses as R
-from tradex_interfaces.agent.events import Event, TurnError
+from tradex_interfaces.agent.events import Event, ToolCallFinished, ToolCallStarted, TurnError
 from tradex_interfaces.agent.llm import (
     PROVIDERS,
     AgentConfigError,
@@ -36,9 +37,9 @@ from tradex_interfaces.agent.llm import (
     get_chat_model,
 )
 from tradex_interfaces.agent.loop import run_turn
-from tradex_interfaces.agent.services import install_from_state
 from tradex_interfaces.agent.reports import render_report
 from tradex_interfaces.agent.schemas import tool_specs
+from tradex_interfaces.agent.services import install_from_state
 from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
 from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 
@@ -47,6 +48,9 @@ from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 MAX_MESSAGE_CHARS = 8000
 
 _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+#: Seconds of silence on a turn stream before a keep-alive frame is sent.
+_KEEPALIVE_S = 10.0
 
 #: Static catalogue. No network call: the picker must work offline, and an
 #: unreachable provider's own /models endpoint is not a dependency of the UI.
@@ -463,10 +467,23 @@ async def post_message(
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Event | None] = asyncio.Queue()
     flags = _cancel_flags(request)
-    cancel_flag = flags.setdefault(session_id, threading.Event())
-    cancel_flag.clear()
+    if session_id in flags:
+        # A second turn beside a running one doubled every lake scan and
+        # interleaved two answers into one transcript.
+        raise HTTPException(
+            status_code=409,
+            detail="this chat is still answering the previous message; stop it or wait",
+        )
+    cancel_flag = flags[session_id] = threading.Event()
+
+    # The tool the worker is inside, for the keep-alive below: (name, call_id, since).
+    running: list[tuple[str, str, float]] = []
 
     def emit(event: Event) -> None:
+        if isinstance(event, ToolCallStarted):
+            running[:] = [(event.tool, event.call_id, time.monotonic())]
+        elif isinstance(event, ToolCallFinished):
+            running.clear()
         stored = store.append_event(session_id, event)
         # One-stream contract: also hand the event to the app's stream hook, which
         # W3D installs as ``app.state.stream_publish``. Absent until then.
@@ -483,7 +500,8 @@ async def post_message(
     def work() -> None:
         # The ported tools answer from the app's own services (quotes, chains,
         # news, portfolio, desk), so the graph is bound for this turn here.
-        install_from_state(request.app.state)
+        services = install_from_state(request.app.state)
+        services.app, services.loop = request.app, loop
         try:
             run_turn(
                 store=store,
@@ -507,12 +525,31 @@ async def post_message(
         # are all blocking), so it runs on a worker and hands events back to
         # this generator through the queue. Running it inline would freeze the
         # loop for every other request in the process.
-        loop.run_in_executor(None, work)
         while True:
-            item = await queue.get()
+            try:
+                item = await asyncio.wait_for(queue.get(), _KEEPALIVE_S)
+            except TimeoutError:
+                # A model round or a lake scan can be silent for minutes. These
+                # frames are not stored: they say the turn is alive, using the
+                # two names the chat page already keeps a turn open on.
+                if running:
+                    tool, call_id, since = running[0]
+                    beat = {
+                        "tool": tool,
+                        "call_id": call_id,
+                        "elapsed_s": int(time.monotonic() - since),
+                    }
+                    yield f"event: tool_heartbeat\ndata: {json.dumps(beat)}\n\n"
+                else:
+                    yield "event: llm_waiting\ndata: {}\n\n"
+                continue
             if item is None:
                 break
             yield item.to_sse()
+
+    # Started here, not inside the generator: a client that drops before the
+    # body is read would otherwise leave the session marked as running forever.
+    loop.run_in_executor(None, work)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers=_SSE_HEADERS)
 

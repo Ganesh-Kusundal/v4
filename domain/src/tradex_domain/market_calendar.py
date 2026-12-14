@@ -51,13 +51,29 @@ DHAN_SEGMENT_CLOSE: dict[str, str] = {"MCX_COMM": "23:30:00", "NSE_COMM": "23:30
 #: circular (Maharashtra Day, Ganesh Chaturthi, Gandhi Jayanti, Dussehra)
 #: plus empirical datalake confirmations (Bakri Id, Muharram).  Extend as
 #: new closures are confirmed — do not guess.
+#: The nine dates before May and in November were added 2026-12-14 on lake
+#: evidence: no bar for any of the 500 universe symbols, and 10/24 Nov came
+#: back empty from both Dhan and Upstox. Without them every sync over those
+#: days asked for sessions no venue can serve and never converged. They, and
+#: 25 Dec, match the 16-date list published for circular NSE/CMTR/71775
+#: (amended by NSE/CMTR/72260 for 15 Jan), read from third-party copies.
 NSE_HOLIDAYS_2026: frozenset = frozenset({
+    date(2026, 1, 15),
+    date(2026, 1, 26),
+    date(2026, 3, 3),
+    date(2026, 3, 26),
+    date(2026, 3, 31),
+    date(2026, 4, 3),
+    date(2026, 4, 14),
     date(2026, 5, 1),
     date(2026, 5, 28),
     date(2026, 6, 26),
     date(2026, 9, 14),
     date(2026, 10, 2),
     date(2026, 10, 20),
+    date(2026, 11, 10),
+    date(2026, 11, 24),
+    date(2026, 12, 25),
 })
 
 #: Calendar years ``NSE_HOLIDAYS_2026`` speaks for. A sync over any other year

@@ -31,6 +31,9 @@ class AgentServices:
     fundamentals: Any = None
     desk: Any = None
     session: Any = None
+    #: The running ASGI app and its event loop, for tools that call the app's own routes.
+    app: Any = None
+    loop: Any = None
 
     def service(self, name: str) -> Any:
         """Return one bound service, or refuse with the reason it is missing."""
@@ -67,6 +70,24 @@ def install_from_state(state: Any) -> AgentServices:
     )
     install(services)
     return services
+
+
+def runtime_note() -> str:
+    """What the live tools are reading from, for the system prompt.
+
+    On the paper broker a quote is a simulated price and the instrument master,
+    chains and portfolio are empty; without this the model reports them as market data.
+    """
+    broker = getattr(current().session, "broker_id", None)
+    name = str(getattr(broker, "value", broker) or "").upper()
+    if name == "PAPER":
+        return (
+            "The app is running on the PAPER broker. `get_quote` prices are simulated, "
+            "and `get_portfolio`, `get_options_chain` and `get_futures_contracts` are "
+            "empty or unavailable: never present them as market data. Use the datalake "
+            "tools for every real price, and say the last stored day is the latest you have."
+        )
+    return f"Live market tools read the {name} broker." if name else ""
 
 
 def current() -> AgentServices:

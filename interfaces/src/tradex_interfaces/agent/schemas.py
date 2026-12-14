@@ -23,7 +23,9 @@ from tradex_interfaces.contracts import BacktestConfig
 ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "backtest",
     "backtest_intraday_screener",
+    "compute_indicator",
     "data_coverage",
+    "get_correlation",
     "get_fundamentals",
     "get_futures_contracts",
     "get_market_breadth",
@@ -32,13 +34,18 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "get_options_chain",
     "get_portfolio",
     "get_quote",
+    "get_seasonality",
     "get_system_health",
     "get_top_movers",
+    "get_trading_state",
+    "list_indicators",
+    "list_scanners",
     "list_strategies",
     "market_history",
     "propose_order",
     "query_datalake_sql",
     "run_intraday_screener",
+    "run_scanner",
     "screen_universe_momentum",
     "search_instruments",
 )
@@ -423,9 +430,45 @@ class GetTopMoversArgs(_ToolArgs):
     limit: int = 15
 
 
+class NoArgs(_ToolArgs):
+    pass
+
+
+class ComputeIndicatorArgs(_ToolArgs):
+    symbol: str
+    indicator: str
+    interval: str = "1D"
+    params: dict[str, Any] | None = None
+    start: str | None = None
+    end: str | None = None
+    tail: int = 30
+    exchange: str = "NSE"
+
+
+class RunScannerArgs(_ToolArgs):
+    scanner: str
+    as_of: str
+    window_days: int = 30
+
+
+class GetSeasonalityArgs(_ToolArgs):
+    symbol: str
+    start_year: int | None = None
+    exchange: str = "NSE"
+
+
+class GetCorrelationArgs(_ToolArgs):
+    symbols: list[str]
+    days: int = 180
+    method: str = "pearson"
+
+
 class QueryDatalakeSqlArgs(_ToolArgs):
     sql: str
     limit: int = 100
+    symbols: list[str] | None = None
+    start: str | None = None
+    end: str | None = None
 
 
 class RunIntradayScreenerArgs(_ToolArgs):
@@ -488,6 +531,13 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "market_history": MarketHistoryArgs,
     "propose_order": ProposeOrderArgs,
     "get_top_movers": GetTopMoversArgs,
+    "compute_indicator": ComputeIndicatorArgs,
+    "get_correlation": GetCorrelationArgs,
+    "get_seasonality": GetSeasonalityArgs,
+    "get_trading_state": NoArgs,
+    "list_indicators": NoArgs,
+    "list_scanners": NoArgs,
+    "run_scanner": RunScannerArgs,
     "query_datalake_sql": QueryDatalakeSqlArgs,
     "run_intraday_screener": RunIntradayScreenerArgs,
     "screen_universe_momentum": ScreenUniverseMomentumArgs,
@@ -846,6 +896,118 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "list_indicators",
+        "description": (
+            "The technical indicators the analytics registry can compute, with each "
+            "one's parameter names and defaults. Call this before compute_indicator "
+            "when you are not sure of an id or a parameter name."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "compute_indicator",
+        "description": (
+            "Compute one registered indicator (rsi, sma, ema, macd, supertrend, "
+            "bollinger, atr, vwap ...) over stored bars for a symbol, with the same "
+            "engine the charts use. Returns the last `tail` points (time in IST plus "
+            "one value per plot) and how many points were computed. Use this instead "
+            "of deriving an indicator in SQL."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "indicator": {"type": "string", "description": "Indicator id, e.g. rsi."},
+                "interval": {
+                    "type": "string",
+                    "default": "1D",
+                    "description": "Bar interval: 1m, 5m, 15m, 1h, 1D ...",
+                },
+                "params": {
+                    "type": "object",
+                    "description": "Indicator parameters, e.g. {\"length\": 14}. "
+                    "Omitted ones take the registry default.",
+                },
+                "start": {"type": "string", "description": "YYYY-MM-DD (IST). Optional."},
+                "end": {"type": "string", "description": "YYYY-MM-DD (IST). Optional."},
+                "tail": {"type": "integer", "default": 30, "maximum": 200},
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbol", "indicator"],
+        },
+    },
+    {
+        "name": "list_scanners",
+        "description": "The registered universe scanners run_scanner can run.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "run_scanner",
+        "description": (
+            "Run one registered scanner across its universe on stored bars as of a "
+            "decision instant. Returns the matches and a coverage object saying how "
+            "much of the universe was actually readable: quote the coverage when "
+            "results are empty or it is partial."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scanner": {"type": "string", "description": "Id from list_scanners."},
+                "as_of": {
+                    "type": "string",
+                    "description": "Decision instant in IST, e.g. 2026-12-11T15:30:00. "
+                    "Must be a time the datalake has bars for.",
+                },
+                "window_days": {"type": "integer", "default": 30, "minimum": 5, "maximum": 120},
+            },
+            "required": ["scanner", "as_of"],
+        },
+    },
+    {
+        "name": "get_seasonality",
+        "description": (
+            "Monthly seasonality table for one symbol from stored daily bars: the "
+            "return of each calendar month by year, with averages."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "start_year": {"type": "integer", "description": "First year. Optional."},
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "name": "get_correlation",
+        "description": (
+            "Correlation matrix of daily returns between 2 or more stored symbols "
+            "over the last `days` sessions, with the coverage each symbol had."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "array", "items": {"type": "string"}, "minItems": 2},
+                "days": {"type": "integer", "default": 180, "minimum": 30, "maximum": 730},
+                "method": {
+                    "type": "string",
+                    "default": "pearson",
+                    "description": "pearson or spearman.",
+                },
+            },
+            "required": ["symbols"],
+        },
+    },
+    {
+        "name": "get_trading_state",
+        "description": (
+            "Whether orders are allowed right now and why not: the kill switch, the "
+            "live-order arming state and the trading-day state. Read-only."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "query_datalake_sql",
         "description": (
             "Run one read-only SQL statement against the datalake views through the "
@@ -854,14 +1016,32 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "views exist: ohlcv (09:15-15:30 session bars) and ohlcv_raw (all bars). "
             "Columns: symbol, exchange, kind, timeframe, timestamp (tz-naive IST), "
             "open, high, low, close, volume — 1-minute NSE equity bars of the Nifty "
-            "500 universe. Daily close = last bar of the day (cast timestamp to DATE); "
-            "check max(timestamp) first, the lake may end before yesterday."
+            "500 universe, plus the partition columns year and month (integers). "
+            "Daily close = last bar of the day (cast timestamp to DATE). ALWAYS pass "
+            "`symbols` and/or `start`/`end`: the views then hold only those "
+            "partitions and the statement takes about a second. Without them it "
+            "reads ~230 million rows and is cut off at 60 seconds."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "sql": {"type": "string", "description": "One SELECT statement."},
                 "limit": {"type": "integer", "default": 100, "maximum": 500},
+                "symbols": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Symbols the statement reads, e.g. [\"RELIANCE\"]. "
+                    "Rows of other symbols are not visible to it.",
+                },
+                "start": {
+                    "type": "string",
+                    "description": "First day the statement reads, YYYY-MM-DD (IST). "
+                    "Whole months from this one on are visible.",
+                },
+                "end": {
+                    "type": "string",
+                    "description": "Last day the statement reads. Defaults to today.",
+                },
             },
             "required": ["sql"],
         },
