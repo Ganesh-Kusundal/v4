@@ -69,7 +69,7 @@ For each targeted `except Exception:` in `routes/stream.py`/`stream_connection.p
 
 - [ ] **Step 6: Fix the duplicate OpenAPI operation ID**
 
-`routes/artifacts.py` registers two operations whose generated ID collides (`get_artifact...`). Add explicit `operation_id=` to the two `@router.get` decorators in `artifacts.py` (lines ~315 compare/export region and ~380 `get_artifact`) with distinct ids (`get_artifact_compare`, `get_artifact_export`, keeping `get_artifact` for the `/{artifact_id}` route). Verify: `pytest interfaces/tests -q` runs with no `Duplicate Operation ID` UserWarning.
+**Corrected during execution (Task 1, commit `6707af59`):** the collision was not artifacts-specific. `tradex_interfaces.export_schema.build_schema()` called `create_app()` — which already registers all five W4A routers (desk/options/research/market_overview/artifacts) — and then included the same five routers a second time via `_extra_routers()`, duplicating every operation ID. Explicit `operation_id=` cannot fix double inclusion. Fix applied in `export_schema.py`: skip extra routers whose (path, method) pairs are already in the app's OpenAPI document (schema-neutral). Verify: `build_schema()` under `-W error::UserWarning` produces zero duplicate-operation warnings and zero duplicate operationIds; `test_schema_snapshot_matches` passes.
 
 - [ ] **Step 7: Verify all three ratchets + boundary tests**
 
