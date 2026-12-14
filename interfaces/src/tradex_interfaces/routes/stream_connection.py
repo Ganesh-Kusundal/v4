@@ -97,7 +97,7 @@ async def run_writer(
             return
         try:
             await ws.send_json(frame)
-        except (ConnectionError, RuntimeError):  # socket closed; receive loop cleans up
+        except (OSError, RuntimeError):  # socket closed; receive loop cleans up
             return
 
     async def _get_tagged(q: asyncio.Queue, priority: int) -> tuple[int, dict[str, Any]]:
@@ -109,7 +109,7 @@ async def run_writer(
                 code=WS_CLOSE_CONTROL_OVERFLOW,
                 reason="control queue overflow; reconnect to resync",
             )
-        except (ConnectionError, RuntimeError):  # socket already gone; receive loop cleans up
+        except (OSError, RuntimeError):  # socket already gone; receive loop cleans up
             pass
 
     while True:

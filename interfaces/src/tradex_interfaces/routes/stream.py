@@ -310,7 +310,7 @@ async def ws_stream(
     if stream.attached_ws is not None and stream.attached_ws is not ws:
         try:
             await stream.attached_ws.close(code=1000, reason="superseded")
-        except (ConnectionError, RuntimeError):  # old socket already gone
+        except (OSError, RuntimeError):  # old socket already gone
             pass
     stream_store.attach(stream)
     stream.attached_ws = ws
