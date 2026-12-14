@@ -492,11 +492,75 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
     return 0
 
 
+#: Market Overview benchmarks outside the equity universe: lake symbol ->
+#: Dhan master instrument. Lake symbols carry no spaces (partition names).
+_INDEX_UNIVERSE: dict[str, tuple[str, str]] = {
+    "NIFTY": ("IDX", "NIFTY"),
+    "BANKNIFTY": ("IDX", "BANKNIFTY"),
+    "SENSEX": ("IDX", "SENSEX"),
+    "INDIAVIX": ("IDX", "INDIA VIX"),
+    "NIFTYIT": ("IDX", "NIFTYIT"),
+    "NIFTYAUTO": ("IDX", "NIFTY AUTO"),
+    "NIFTYPHARMA": ("IDX", "NIFTY PHARMA"),
+    "NIFTYFMCG": ("IDX", "NIFTY FMCG"),
+    "NIFTYMETAL": ("IDX", "NIFTY METAL"),
+    "NIFTYENERGY": ("IDX", "NIFTY ENERGY"),
+    "GOLDBEES": ("NSE", "GOLDBEES"),
+}
+
+
+def _backfill_indices(args: argparse.Namespace, start: Any, end: Any) -> int:
+    """Index + ETF benchmarks from Dhan (the only broker with the ids mapped)."""
+    import pandas as pd
+    from tradex_domain import Equity, Timeframe
+    from tradex_domain.market_calendar import IST
+    from tradex_market_data.backfill import clip_to_closed
+    from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
+    from tradex_market_data.parquet_storage import CONFLICT_REPLACE
+    from tradex_market_data.sync_service import series_to_frame
+
+    if args.dry_run:
+        print(f"backfill (dry run): would backfill {len(_INDEX_UNIVERSE)} "
+              f"benchmark(s) {start.date()}..{end.date()}")
+        return 0
+    broker = _build_broker("dhan")
+    try:
+        # Dhan's master types index rows as Equity on exchange IDX.
+        by_id = {
+            str(Equity.of(exch, name).instrument_id): (lake, exch, Equity.of(exch, name))
+            for lake, (exch, name) in _INDEX_UNIVERSE.items()
+        }
+        results, _errors = ParallelHistoryFetcher({"dhan": broker}, max_workers=args.workers).fetch(
+            [inst for _, _, inst in by_id.values()], Timeframe(args.timeframe), start, end
+        )
+    finally:
+        broker.close()
+    frames = []
+    for inst_id, (lake, exch, _inst) in by_id.items():
+        series = results.get(inst_id)
+        frame = series_to_frame(series, lake) if series is not None else pd.DataFrame()
+        if frame.empty:
+            print(f"backfill: {lake}: no data")
+            continue
+        if exch == "IDX":
+            # An index has no traded volume; 0 is the truth, not a missing value.
+            frame["kind"], frame["volume"] = "index", frame["volume"].fillna(0.0)
+        frames.append(frame)
+    if not frames:
+        return 1
+    combined = clip_to_closed(pd.concat(frames, ignore_index=True), datetime.now(IST))
+    written = _writer(args).store.upsert(combined, conflict=CONFLICT_REPLACE)
+    print(f"backfill: {written} rows written for {len(frames)}/{len(by_id)} benchmark(s)")
+    return 0 if len(frames) == len(by_id) else 1
+
+
 def _cmd_backfill(args: argparse.Namespace) -> int:
     from tradex_domain.universe import load_universe
     from tradex_market_data.backfill import date_args
 
     start, end = date_args(args.months, args.start, args.end)
+    if args.universe == "indices":
+        return _backfill_indices(args, start, end)
     instruments = load_universe(args.universe)
     if args.limit > 0:
         instruments = instruments[:args.limit]
@@ -620,7 +684,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p = sub.choices["backfill"]
     p.add_argument("--universe", default="nifty50",
-                   choices=["nifty50", "nifty100", "nifty200", "nifty500"])
+                   choices=["nifty50", "nifty100", "nifty200", "nifty500", "indices"])
     p.add_argument("--timeframe", default="1m")
     p.add_argument("--months", type=int, default=3)
     p.add_argument("--start", default=None)

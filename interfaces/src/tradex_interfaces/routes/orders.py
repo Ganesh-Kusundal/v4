@@ -56,11 +56,6 @@ from tradex_execution.engine import (
 )
 
 from tradex_interfaces._helpers import engine_order_gate
-from tradex_interfaces.auth import (
-    audit_identity,
-    require_auth,
-    require_csrf_if_session,
-)
 from tradex_interfaces.contracts import (
     BracketOrderRequestDto,
     OrderUpdateRequest,
@@ -417,7 +412,7 @@ def _make_audit_dep(action: str):
     """
 
     def _audit(request: Request) -> None:
-        identity = audit_identity(request)
+        identity = f"ip:{request.client.host if request.client else 'unknown'}"
         log.info(
             "audit.order action=%s identity=%s path=%s",
             action,
@@ -438,14 +433,9 @@ def create_orders_router() -> APIRouter:
     app_router.include_router(_run_queries_router)
 
     # Mutation dependencies for every state-changing order route:
-    #   1. require_auth      — valid session/API key when one is configured
-    #                          (fail-open only in no-key paper/dev mode)
-    #   2. require_csrf_if_session — CSRF enforcement when authenticated via session
-    #   3. _make_audit_dep     — structured audit log with caller identity
+    #   _make_audit_dep    #   3. _make_audit_dep     — structured audit log with caller identity
     def _mut_deps(action: str) -> list:
         return [
-            Depends(require_auth),
-            Depends(require_csrf_if_session),
             Depends(_make_audit_dep(action)),
         ]
 

@@ -14,8 +14,6 @@ from tradex_interfaces.routes.agent import router
 def app(tmp_path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = AgentStore(tmp_path / "agent.db")
     return app
 

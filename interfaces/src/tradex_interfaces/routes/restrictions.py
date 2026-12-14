@@ -18,7 +18,6 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from tradex_market_data.corporate_actions import CorporateActionStore
 
-from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import RestrictionsResponse
 from tradex_interfaces.routes.deps import require_session
 
@@ -73,7 +72,6 @@ def _t2t_state(series: str | None, instrument: Any) -> str:
 
 @router.get(
     "/restrictions/{exchange}:{symbol}",
-    dependencies=[Depends(require_auth)],
     response_model=RestrictionsResponse,
 )
 async def get_restrictions(

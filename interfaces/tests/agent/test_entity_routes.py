@@ -17,8 +17,6 @@ def db_path(tmp_path):
 def _app(db_path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = AgentStore(db_path)
     return app
 

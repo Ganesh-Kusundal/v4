@@ -44,7 +44,7 @@ class _StopCountingSession:
 def test_app_lifespan_stops_the_session_on_shutdown() -> None:
     """create_app must own teardown, so it cannot be bypassed by a signal."""
     session = _StopCountingSession()
-    app = create_app(session, api_key=None)
+    app = create_app(session)
 
     with TestClient(app):
         assert session.stopped == 0, "session stopped before shutdown"
@@ -58,7 +58,7 @@ def test_app_lifespan_stops_the_session_on_shutdown() -> None:
 def test_lifespan_shutdown_is_idempotent() -> None:
     """Re-entering shutdown must not double-stop (uvicorn may call it twice)."""
     session = _StopCountingSession()
-    app = create_app(session, api_key=None)
+    app = create_app(session)
     with TestClient(app):
         pass
     first = session.stopped

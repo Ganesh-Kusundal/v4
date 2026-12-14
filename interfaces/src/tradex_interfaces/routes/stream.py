@@ -21,7 +21,6 @@ import math
 import secrets
 from datetime import UTC
 from typing import Any
-from urllib.parse import parse_qs
 
 from fastapi import WebSocket, WebSocketDisconnect
 from tradex_domain.bar_source import BarSource
@@ -37,7 +36,6 @@ from tradex_domain.constants import (
 from tradex_domain.errors import CapabilityNotSupportedError
 from tradex_domain.timeframe import to_timeframe
 from tradex_domain.timezones import IST_ZONE
-from tradex_http import keys_match
 from tradex_runtime.replay_controller import (
     ReplayController,
     ReplayStartParams,
@@ -275,18 +273,6 @@ async def ws_stream(
                     CONTROL_QUEUE_MAX,
                     payload.get("type"),
                 )
-
-    # Auth gate — browsers cannot set headers on a WebSocket, so the key is
-    # delivered as ?api_key=<value> in the connect URL and validated here,
-    # BEFORE accept(), so an anonymous client never completes the handshake.
-    # Constant-time compare. When no key is configured (paper/dev) the WS
-    # stays open as before.
-    _expected = getattr(app.state, "api_key", None)
-    if _expected is not None:
-        _provided = parse_qs(ws.url.query).get("api_key", [None])[0]
-        if not keys_match(_provided, str(_expected)):
-            await ws.close(code=1008, reason="invalid api key")
-            return
 
     # OPEN-2: stream/from_seq select seq namespace + resume point only.
     stream_id_param, from_seq, seq_error = parse_stream_params(ws.url.query)

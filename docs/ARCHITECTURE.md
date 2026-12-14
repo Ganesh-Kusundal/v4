@@ -3352,7 +3352,7 @@ and live. `trading/tests/parity` + `trading/tests/contracts` is that gate
 ### 7.8 HTTP API — `tradex serve`
 
 ```
-tradex serve [--host --port --broker PAPER|DHAN|UPSTOX --api-key --workers --reload]
+tradex serve [--host --port --broker PAPER|DHAN|UPSTOX --workers --reload]
    │
    ├─ refuses to bind unless the session is READY
    ├─ builds the reconciliation monitor it starts
@@ -3367,9 +3367,8 @@ FastAPI (tradex_interfaces/fastapi_app.py)
    │    /health/ready  (session READY; 503 otherwise)               │
    │    /positions  /orders  /quotes  /option-chain  /chart  …      │
    │                                                               │
-   └── POST/PUT/DELETE /orders/* ── gated by X-API-Key ───────────┘
-        with --api-key set: missing/wrong → 403
-        without:            writes are unauthenticated
+   └── POST/PUT/DELETE /orders/* ── no login, no key ─────────────┘
+        loopback bind + UI-origin CORS are the only gates
 ```
 
 `serve` is **session-bound** — an in-memory `TradingSession` cannot be pickled

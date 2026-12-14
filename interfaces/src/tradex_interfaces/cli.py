@@ -84,9 +84,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Broker to serve, case-insensitive (default PAPER; live brokers require credentials)",
     )
     serve_parser.add_argument(
-        "--api-key", default=None, help="Optional API key required on requests"
-    )
-    serve_parser.add_argument(
         "--workers",
         type=int,
         default=1,
@@ -475,7 +472,6 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
     from tradex_runtime.startup import boot
 
     from tradex_interfaces.fastapi_app import (
-        _require_api_key_for_live,
         _require_loopback_bind,
         start_fastapi_server,
     )
@@ -485,7 +481,6 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
     reused = broker_id is BrokerId.PAPER and runtime is not None
     session: Any = None
     try:
-        _require_api_key_for_live(mode, args.api_key)
         _require_loopback_bind(broker_id, mode, args.host)
         if reused:
             session = getattr(runtime, "session", None)
@@ -514,7 +509,6 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
             session,
             host=args.host,
             port=args.port,
-            api_key=args.api_key,
             workers=args.workers,
             reload=args.reload,
         )

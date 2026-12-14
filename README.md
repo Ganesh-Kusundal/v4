@@ -111,13 +111,12 @@ simulated session it stays `ACK` until filled.
 ### Live trading
 
 Live mode is entered through `tradex serve`; the explicit CLI invocation is
-the confirmation gate. It requires credentials, an API key and a complete risk
+the confirmation gate. It requires credentials and a complete risk
 policy in the environment, plus the tape the session must stream:
 
 ```bash
 export DHAN_CLIENT_ID=...
 export DHAN_ACCESS_TOKEN=...
-export TRADEX_SERVE_API_KEY=...
 export TRADEX_FEED_INSTRUMENTS=NSE:RELIANCE,NSE:INFY
 export TRADEX_RISK_MAX_ORDER_VALUE=100000
 export TRADEX_RISK_MAX_POSITION_VALUE=500000
@@ -125,7 +124,7 @@ export TRADEX_RISK_MAX_ORDERS_PER_MINUTE=10
 export TRADEX_RISK_MAX_DAILY_LOSS=5000
 export TRADEX_RISK_MAX_DRAWDOWN_PCT=5
 
-tradex serve --broker DHAN --api-key "$TRADEX_SERVE_API_KEY"
+tradex serve --broker DHAN
 ```
 
 A limit left unset refuses the boot with `MissingRiskLimitError`; a live
@@ -154,17 +153,14 @@ Expose the session over HTTP (FastAPI + uvicorn):
 ```bash
 tradex serve                 # paper session on 127.0.0.1:8080
 tradex serve --port 9090 --broker UPSTOX   # live broker (needs credentials)
-tradex serve --api-key sk-…  # gate write routes behind X-API-Key
 ```
 
-Options: `--host`, `--port`, `--broker PAPER|DHAN|UPSTOX`, `--api-key`,
+Options: `--host`, `--port`, `--broker PAPER|DHAN|UPSTOX`,
 `--workers N`, `--reload`.
 
-**Auth** — the `X-API-Key` header is required on **write routes only**
-(`POST/PUT/DELETE /orders/*`). When `--api-key` is set, requests without it
-(or with a wrong value) get `403`. All `GET` endpoints (`/health`, `/positions`,
-`/orders`, `/quotes`, `/option-chain`, …) are public, so readiness probes and
-read-only dashboards need no key. With no `--api-key`, writes are unauthenticated.
+**Auth** — none. The app has no login and no API key; it binds loopback only
+(`127.0.0.1`, `::1`, `localhost`) and browsers are limited to the UI origin
+(`TRADEX_UI_ORIGIN`) by CORS and the WebSocket origin check.
 
 **Readiness** — `/health/live` (process up) and `/health/ready` (session
 READY). `serve` refuses to bind unless the session is READY, and `/health/ready`

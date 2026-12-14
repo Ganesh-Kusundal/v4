@@ -21,11 +21,10 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import (
     LakeBacktestIntradayScreenerResponse,
     LakeBreadthResponse,
@@ -2165,7 +2164,6 @@ def _run_query(
 
 @router.post(
     "/query",
-    dependencies=[Depends(require_auth)],
     response_model=LakeQueryResponse,
 )
 async def lake_query(body: LakeQueryRequest) -> Any:
@@ -2180,7 +2178,6 @@ async def lake_query(body: LakeQueryRequest) -> Any:
 
 @router.post(
     "/breadth",
-    dependencies=[Depends(require_auth)],
     response_model=LakeBreadthResponse,
 )
 async def lake_breadth(body: LakeBreadthRequest) -> Any:
@@ -2197,7 +2194,6 @@ async def lake_breadth(body: LakeBreadthRequest) -> Any:
 
 @router.post(
     "/momentum",
-    dependencies=[Depends(require_auth)],
     response_model=LakeMomentumResponse,
 )
 async def lake_momentum(body: LakeMomentumRequest) -> Any:
@@ -2217,7 +2213,6 @@ async def lake_momentum(body: LakeMomentumRequest) -> Any:
 
 @router.post(
     "/intraday-screener",
-    dependencies=[Depends(require_auth)],
     response_model=LakeIntradayScreenerResponse,
 )
 async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> Any:
@@ -2235,7 +2230,6 @@ async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> Any:
 
 @router.post(
     "/intraday-screener/run",
-    dependencies=[Depends(require_auth)],
     response_model=LakeRunIntradayScreenerResponse,
 )
 async def lake_run_intraday_screener(
@@ -2250,7 +2244,6 @@ async def lake_run_intraday_screener(
 
 @router.post(
     "/intraday-screener/backtest",
-    dependencies=[Depends(require_auth)],
     response_model=LakeBacktestIntradayScreenerResponse,
 )
 async def lake_backtest_intraday_screener(
@@ -2265,7 +2258,6 @@ async def lake_backtest_intraday_screener(
 
 @router.post(
     "/candles",
-    dependencies=[Depends(require_auth)],
     response_model=LakeCandlesResponse,
 )
 async def lake_candles(body: LakeCandlesRequest) -> Any:
@@ -2278,7 +2270,6 @@ async def lake_candles(body: LakeCandlesRequest) -> Any:
 
 @router.post(
     "/gap-sync",
-    dependencies=[Depends(require_auth)],
     response_model=LakeGapSyncResponse,
     response_model_exclude_none=True,
 )
@@ -2325,7 +2316,6 @@ async def lake_gap_sync(body: LakeGapSyncRequest) -> Any:
 
 @router.get(
     "/gap-sync/status",
-    dependencies=[Depends(require_auth)],
     response_model=LakeGapSyncStatusResponse,
 )
 async def lake_gap_sync_status() -> LakeGapSyncStatusResponse:

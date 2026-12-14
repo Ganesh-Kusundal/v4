@@ -19,12 +19,11 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from tradex_domain.instruments import Equity
 
-from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import (
     LakeCorrelationResponse,
     LakeSimulatePortfolioResponse,
@@ -367,7 +366,6 @@ def _simulate_response(result: dict[str, Any]) -> Any:
 
 @router.post(
     "/simulate",
-    dependencies=[Depends(require_auth)],
     response_model=LakeSimulateResponse,
 )
 async def lake_simulate(body: LakeSimulateRequest) -> Any:
@@ -452,7 +450,6 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
 
 @router.post(
     "/simulate-portfolio",
-    dependencies=[Depends(require_auth)],
     response_model=LakeSimulatePortfolioResponse,
 )
 async def lake_simulate_portfolio(body: LakePortfolioRequest) -> LakeSimulatePortfolioResponse:
@@ -654,7 +651,6 @@ def _run_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
 
 @router.post(
     "/correlation",
-    dependencies=[Depends(require_auth)],
     response_model=LakeCorrelationResponse,
 )
 async def lake_correlation(body: LakeCorrelationRequest) -> LakeCorrelationResponse:

@@ -53,8 +53,6 @@ def test_a_turn_is_also_published_to_the_stream_hook(tmp_path) -> None:
 
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = AgentStore(tmp_path / "a.db")
     app.state.agent_model = Says()
     published: list[dict] = []

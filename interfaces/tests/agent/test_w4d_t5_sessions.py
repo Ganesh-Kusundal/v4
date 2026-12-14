@@ -31,8 +31,6 @@ def store(tmp_path) -> AgentStore:
 def client(store) -> TestClient:
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = store
     return TestClient(app)
 

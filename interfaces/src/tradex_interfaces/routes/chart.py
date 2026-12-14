@@ -21,7 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
 from tradex_domain.enums import Timeframe
@@ -31,7 +31,6 @@ from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 from tradex_domain.timezones import IST_ZONE
 from tradex_execution.projection import execution_projection
 
-from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     BacktestRequest,
     BacktestResponse,
@@ -627,16 +626,9 @@ def create_chart_router(
         indicators = await asyncio.to_thread(indicator_catalogue)
         return IndicatorCatalogueResponse(indicators=indicators)
 
-    # Compute POSTs below require auth when a key is configured
-    # (require_auth is fail-open with no key configured, so keyless local
-    # behaviour is unchanged). They are read-shaped but CPU/lake-expensive;
-    # anonymous callers must not spend that work once auth is turned on.
-    # No CSRF dep: these mutate no state, and the browser chart posts them
-    # on a session cookie without a CSRF token.
     @router.post(
         "/indicators/compute",
         response_model=IndicatorComputeResponse,
-        dependencies=[Depends(require_auth)],
     )
     async def compute_indicator_endpoint(
         body: IndicatorComputeRequest,
@@ -721,7 +713,6 @@ def create_chart_router(
     @router.post(
         "/transforms/{transform_id}",
         response_model=SeriesTransformResponse,
-        dependencies=[Depends(require_auth)],
     )
     async def compute_transform_endpoint(
         transform_id: str, body: SeriesComputeRequest
@@ -753,7 +744,6 @@ def create_chart_router(
     @router.post(
         "/profiles/{profile_id}",
         response_model=ProfileResponse,
-        dependencies=[Depends(require_auth)],
     )
     async def compute_profile_endpoint(
         profile_id: str, body: SeriesComputeRequest
@@ -790,7 +780,6 @@ def create_chart_router(
     @router.post(
         "/seasonality",
         response_model=SeasonalityResponse,
-        dependencies=[Depends(require_auth)],
     )
     async def compute_seasonality_endpoint(
         body: SeasonalityRequest,
@@ -1075,7 +1064,6 @@ def create_chart_router(
 
     @router.post(
         "/backtest",
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
         response_model=BacktestResponse,
     )
     async def run_backtest(body: BacktestRequest) -> BacktestResponse:
@@ -1168,7 +1156,6 @@ def create_chart_router(
 
     @router.post(
         "/scanner/run",
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
         response_model=ScannerRunResponse,
     )
     async def run_scanner(body: ScannerRunRequest) -> ScannerRunResponse:
@@ -1362,16 +1349,6 @@ def create_chart_router(
 
     workspace = WorkspaceStore(workspace_db_path)
 
-    # Reads stay unauthenticated; writes carry `require_auth` +
-    # `require_csrf_if_session`. `require_auth` is fail-open in paper/dev (no
-    # API key configured -> allowed), preserving local behaviour, and fails
-    # closed with 401 the moment a key is configured — an anonymous caller
-    # must never be able to write state the moment a deployment turns auth on.
-    # WorkspaceStore serialises every statement on one lock over a
-    # check_same_thread=False connection, so its calls are thread-safe by
-    # construction; the handlers below still run it off the event loop
-    # (sqlite + JSON (de)serialisation of the blob is blocking work).
-
     @router.get("/workspace", response_model=list[WorkspaceSummary])
     async def list_workspaces() -> list[WorkspaceSummary]:
         """Workspace metadata (no blobs): layout ids with revision + updated_at."""
@@ -1387,7 +1364,6 @@ def create_chart_router(
 
     @router.put(
         "/workspace/{layout_id}",
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
         response_model=WorkspacePutResponse,
     )
     async def put_workspace(layout_id: str, body: WorkspacePutBody) -> WorkspacePutResponse:
@@ -1421,7 +1397,6 @@ def create_chart_router(
     @router.delete(
         "/workspace/{layout_id}",
         status_code=204,
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     )
     async def delete_workspace(layout_id: str) -> None:
         _validate_layout_id(layout_id)

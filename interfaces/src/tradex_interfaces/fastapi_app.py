@@ -13,7 +13,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
-from tradex_http import keys_match
 
 #: One origin policy for the whole app: the CORS allow-list below and the CSRF
 #: guard in ``auth.deps`` both read this, so they cannot drift apart.
@@ -265,13 +264,10 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         )
 
         cfg = GatewayConfig.from_env()
-        if cfg.api_key is None and not cfg.allow_anon:
-            # Core posture (D10): no gateway key configured in the core
-            # process — the core app is loopback-bound, so compat routes
-            # run anon rather than failing wiring entirely.
-            from dataclasses import replace as _dc_replace
+        # No app-level auth: the core app is loopback-bound, compat routes run anon.
+        from dataclasses import replace as _dc_replace
 
-            cfg = _dc_replace(cfg, allow_anon=True)
+        cfg = _dc_replace(cfg, api_key=None, allow_anon=True)
         cfg = cfg.validate()
         broker_id = getattr(session, "broker_id", "paper")
         name = str(getattr(broker_id, "value", broker_id)).lower()
@@ -310,7 +306,7 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
 
 #: Paths/API namespaces that must never be answered with the SPA shell:
 #: an unmatched request under one of these is a real 404, not a client route.
-_UI_RESERVED_PREFIXES = ("/api/", "/ws/", "/v1/", "/health", "/metrics", "/desk/", "/auth/")
+_UI_RESERVED_PREFIXES = ("/api/", "/ws/", "/v1/", "/health", "/metrics", "/desk/")
 
 
 def default_ui_dist_dir() -> Any:
@@ -366,7 +362,6 @@ def mount_ui_static(app: FastAPI, dist_dir: Any = None) -> bool:
 
 def create_app(
     session: Any | None = None,
-    api_key: str | None = None,
     outbound_max: int = OUTBOUND_QUEUE_MAX,
     max_body_bytes: int = MAX_REQUEST_BODY_BYTES,
 ) -> FastAPI:
@@ -392,7 +387,7 @@ def create_app(
     _STATUS_CODE_MAP: dict[int, str] = {
         400: "validation_error",
         401: "auth_invalid",
-        403: "csrf_missing",
+        403: "forbidden",
         404: "not_found",
         409: "conflict",
         413: "payload_too_large",
@@ -408,15 +403,7 @@ def create_app(
         request: Request, exc: HTTPException
     ) -> JSONResponse:
         detail = exc.detail
-        if exc.status_code == 401:
-            code = (
-                str(detail)
-                if str(detail) in {"auth_missing", "auth_invalid"}
-                else "auth_invalid"
-            )
-        elif exc.status_code == 403:
-            code = "csrf_missing"
-        elif exc.status_code == 409 and isinstance(detail, dict):
+        if exc.status_code == 409 and isinstance(detail, dict):
             if detail.get("message") == "stale revision":
                 code = "stale_revision"
             else:
@@ -577,24 +564,16 @@ def create_app(
     # (W4D T2), so the instance is published rather than only bound to a router.
     app.state.desk = _desk
     app.state.session = session
-    app.state.api_key = api_key
 
-    # -- Session store and auth routes (B8) ------------------------------------
-    # Always created; when no api_key is configured the store is present but
-    # the login endpoint returns 503 (no credentials configured).
     from tradex_interfaces.auth.rate_limit import InMemoryRateLimiter
-    from tradex_interfaces.auth.routes import router as _auth_router
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
 
-    app.state.session_store = InMemorySessionStore()
     # The one origin for this app. Assigned before the first request, which is
     # when Starlette builds the middleware stack and resolves the CORS
-    # allow-list — so CORS and CSRF read the same string.
+    # allow-list — so CORS and the WS origin check read the same string.
     app.state.ui_origin = resolve_ui_origin(app.state)
     # C5: rate limiter for money commands; stored on app.state so tests get an
     # isolated instance per app and the dep reads it at request time.
     app.state.rate_limiter = InMemoryRateLimiter()
-    app.include_router(_auth_router)
     # Per-app refcounting registry: shares the session's live MarketFeed
     # across every /ws/stream connection. None for paper/no-feed sessions.
     app.state.feed_registry = None
@@ -657,59 +636,12 @@ def create_app(
     # --- WebSocket (ReactiveBus bridge) ----------------------------------------
     # Delegated to routes.stream.ws_stream — closure state is now explicit.
     #
-    # B8 auth gate: authentication is evaluated HERE, before calling ws_stream,
-    # so stream.py (owned by B6) does not need modification.
-    #
-    # Three paths (checked in order):
-    #   1. Session cookie (new)   — validated against app.state.session_store
-    #   2. ?api_key= query param  — legacy/loopback-dev, constant-time compare
-    #   3. No auth configured     — dev/paper mode, allow through
-    #
-    # When path (1) succeeds, ws_stream is called via _AuthProxyApp which
-    # presents api_key=None — this prevents stream.py's own redundant key check
-    # from closing a legitimately session-authenticated connection.  All other
-    # app state (session, feed_registry, metrics, …) is delegated unchanged.
-    #
-    # B6 integration note: stream.py currently contains its own api_key check
-    # (lines 88–95 of routes/stream.py).  That check is harmless when the
-    # legacy path is used (both layers validate the same key) and is bypassed
-    # via _AuthProxyApp when the session path is used.  When B6 refactors
-    # stream.py, it should replace that check with a call to
-    # ``auth.ws_validate(app, ws)`` and remove the query-string credential path.
-
-    class _AuthProxyState:
-        """Delegate all state attributes but override api_key to None.
-
-        Used to tell stream.py's internal auth check that auth was already
-        handled at the gateway layer (session-cookie path).
-        """
-
-        def __init__(self, real_state: Any) -> None:
-            self._real = real_state
-
-        @property
-        def api_key(self) -> None:  # noqa: D401 – property, not function
-            return None  # auth already validated; stream.py should skip its check
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._real, name)
-
-    class _AuthProxyApp:
-        """Minimal app proxy that exposes api_key=None to stream.py."""
-
-        def __init__(self, real_app: Any) -> None:
-            self._real = real_app
-            self.state = _AuthProxyState(real_app.state)
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._real, name)
+    # No login: the origin check below is the only gate.
 
     @app.websocket("/ws/stream")
     # canonical envelope path (W3D T2); /ws/stream kept for existing clients
     @app.websocket("/stream")
     async def _ws_stream_endpoint(ws: WebSocket) -> None:
-        from urllib.parse import parse_qs
-
         # WS Origin check before accept. Cross-origin browser handshakes are
         # rejected; non-browser clients without an Origin header are allowed
         # only when TRADEX_UI_ORIGIN is unset (dev/paper default).
@@ -724,36 +656,8 @@ def create_app(
 
         from tradex_interfaces.routes.stream import ws_stream
 
-        _store = getattr(app.state, "session_store", None)
-        _expected_key = getattr(app.state, "api_key", None)
-        _authenticated = False
-        _via_session = False
-
-        # Path 1: session cookie (browser same-origin upgrade sends it automatically)
-        if _store is not None:
-            _raw_id = ws.cookies.get("tradex_session")
-            if _raw_id:
-                _record = _store.lookup(_raw_id)
-                if _record is not None:
-                    _authenticated = True
-                    _via_session = True
-
-        # Path 2: legacy API key in query string (loopback-dev / programmatic)
-        if not _authenticated and _expected_key is not None:
-            _provided = parse_qs(ws.url.query).get("api_key", [None])[0]
-            if keys_match(_provided, str(_expected_key)):
-                _authenticated = True
-
-        # Reject when auth is configured but neither credential was valid
-        if not _authenticated and _expected_key is not None:
-            await ws.close(code=1008, reason="authentication required")
-            return
-
-        # Use proxy app for session-cookie path so stream.py skips its redundant check
-        _effective_app = _AuthProxyApp(app) if _via_session else app
-
         await ws_stream(
-            _effective_app,
+            app,
             ws,
             session=app.state.session,
             registry=app.state.feed_registry,
@@ -780,20 +684,11 @@ def create_app(
     async def _metrics_endpoint(request: Request) -> Response:
         from fastapi import HTTPException
 
-        from tradex_interfaces.auth.deps import require_auth
-
-        expected_key = getattr(request.app.state, "api_key", None)
-        try:
-            require_auth(request)
-        except HTTPException:
-            raise
-        # Bind restriction: when no auth is configured, only loopback clients
-        # may read metrics.
-        if expected_key is None:
-            client = request.client
-            host = client.host if client else None
-            if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-                raise HTTPException(status_code=403, detail="metrics restricted to loopback")
+        # Only loopback clients may read metrics.
+        client = request.client
+        host = client.host if client else None
+        if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+            raise HTTPException(status_code=403, detail="metrics restricted to loopback")
         return Response(
             content=app.state.metrics.render_prometheus(),
             media_type="text/plain; version=0.0.4",
@@ -833,7 +728,6 @@ from tradex_interfaces._helpers import (  # noqa: E402
 #: an in-memory TradingSession object is not (it holds threads/sockets).
 _SERVE_ENV_BROKER = "TRADEX_SERVE_BROKER"
 _SERVE_ENV_MODE = "TRADEX_SERVE_MODE"
-_SERVE_ENV_API_KEY = "TRADEX_SERVE_API_KEY"
 _SERVE_ENV_HOST = "TRADEX_SERVE_HOST"
 
 
@@ -846,15 +740,6 @@ def _normalize_session_mode(mode: str | None) -> str:
 
 def _normalize_bind_host(host: str) -> str:
     return host.strip().lower()
-
-
-def _require_api_key_for_live(mode: str | None, api_key: str | None) -> None:
-    """Require authentication for live mode, independent of broker identity."""
-    if _normalize_session_mode(mode) == "live" and not api_key:
-        raise ValueError(
-            "live mode requires an API key (set TRADEX_SERVE_API_KEY / "
-            "pass api_key=)"
-        )
 
 
 def _require_loopback_bind(
@@ -904,9 +789,7 @@ def serve_app() -> FastAPI:
 
     broker = os.environ.get(_SERVE_ENV_BROKER, "PAPER").strip().upper()
     mode = _normalize_session_mode(os.environ.get(_SERVE_ENV_MODE, "live"))
-    api_key = os.environ.get(_SERVE_ENV_API_KEY) or None
     host = _normalize_bind_host(os.environ.get(_SERVE_ENV_HOST, "127.0.0.1"))
-    _require_api_key_for_live(mode, api_key)
     _require_loopback_bind(broker, mode, host)
 
     # Every mode builds its config from ``from_env`` rather than a literal
@@ -933,14 +816,13 @@ def serve_app() -> FastAPI:
         session = boot(
             config, wire_strategies=False,
         )
-    return create_app(session, api_key=api_key)
+    return create_app(session)
 
 
 def start_fastapi_server(
     session: Any = None,
     host: str = "127.0.0.1",
     port: int = 8080,
-    api_key: str | None = None,
     workers: int = 1,
     reload: bool = False,
 ) -> None:
@@ -965,7 +847,6 @@ def start_fastapi_server(
     raw_mode = getattr(session, "mode", None) if session is not None else "paper"
     mode = _normalize_session_mode(raw_mode if isinstance(raw_mode, str) else "live")
     normalized_host = _normalize_bind_host(host)
-    _require_api_key_for_live(mode, api_key)
     _require_loopback_bind(broker_id, mode, normalized_host)
     if (workers > 1 or reload) and mode == "live":
         # Every spawned worker/reload process rebuilds its own session via
@@ -994,10 +875,6 @@ def start_fastapi_server(
         os.environ[_SERVE_ENV_BROKER] = broker_id
         os.environ[_SERVE_ENV_MODE] = mode
         os.environ[_SERVE_ENV_HOST] = normalized_host
-        if api_key is not None:
-            os.environ[_SERVE_ENV_API_KEY] = api_key
-        else:
-            os.environ.pop(_SERVE_ENV_API_KEY, None)
         uvicorn.run(
             "tradex_interfaces.fastapi_app:serve_app",
             factory=True,
@@ -1012,7 +889,6 @@ def start_fastapi_server(
     # so a later factory-mode serve in this process cannot read a stale spec.
     os.environ.pop(_SERVE_ENV_BROKER, None)
     os.environ.pop(_SERVE_ENV_MODE, None)
-    os.environ.pop(_SERVE_ENV_API_KEY, None)
     os.environ.pop(_SERVE_ENV_HOST, None)
-    app = create_app(session, api_key=api_key)
+    app = create_app(session)
     uvicorn.run(app, host=normalized_host, port=port)

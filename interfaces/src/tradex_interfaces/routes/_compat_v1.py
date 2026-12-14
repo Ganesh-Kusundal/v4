@@ -24,13 +24,11 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from tradex_http import keys_match
 from tradex_market_data.config import FundamentalsConfig, GatewayConfig
 from tradex_market_data.errors import (
     BadRequest,
     FundamentalsUnavailable,
     GatewayError,
-    Unauthorized,
 )
 
 from tradex_interfaces.contracts import (
@@ -68,15 +66,6 @@ class _Metrics:
                 )
             ]
         return "\n".join(rows) + "\n"
-
-
-def _check_api_key(provided: str | None, config: GatewayConfig) -> None:
-    if config.api_key is None:
-        if config.allow_anon:
-            return
-        raise Unauthorized("gateway API key is not configured")
-    if provided is None or not keys_match(provided, config.api_key):
-        raise Unauthorized("invalid API key")
 
 
 async def _run_in_executor(state: Any, executor: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
@@ -214,10 +203,6 @@ async def compat_health(request: Request) -> CompatHealthResponse:
         if feed_status["state"] == "halted" and feed_status["instruments"] > 0:
             ready = False
     summary = {"status": "ok" if ready else "degraded", "ready": ready}
-    try:
-        _check_api_key(request.headers.get("x-api-key"), request.app.state.config)
-    except GatewayError:
-        return CompatHealthResponse.model_validate(summary)
     return CompatHealthResponse.model_validate(
         {
             **summary,

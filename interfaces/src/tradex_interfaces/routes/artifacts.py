@@ -22,7 +22,6 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from tradex_interfaces.agent.store import AgentStore
-from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     ArtifactCompareEnvelope,
     ArtifactComparisonResponse,
@@ -211,7 +210,7 @@ def _find_pair(
     return frm, to
 
 
-@router.get("", dependencies=[Depends(require_auth)], response_model=ResearchArtifactListResponse)
+@router.get("", response_model=ResearchArtifactListResponse)
 async def list_artifacts(
     query: str = "", store: AgentStore = Depends(get_agent_store)
 ) -> ResearchArtifactListResponse:
@@ -232,7 +231,6 @@ async def list_artifacts(
 
 @router.post(
     "",
-    dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     response_model=ResearchArtifactCreateResponse,
 )
 async def create_artifact(
@@ -281,7 +279,6 @@ async def create_artifact(
 
 @router.get(
     "/revision/{revision_id}",
-    dependencies=[Depends(require_auth)],
     response_model=ResearchArtifactCreateResponse,
 )
 async def get_revision(
@@ -297,7 +294,6 @@ async def get_revision(
 
 @router.get(
     "/{artifact_id}/compare",
-    dependencies=[Depends(require_auth)],
     response_model=ArtifactCompareEnvelope,
 )
 async def compare_revisions(
@@ -314,7 +310,6 @@ async def compare_revisions(
 
 @router.get(
     "/{artifact_id}/export",
-    dependencies=[Depends(require_auth)],
     response_model=ArtifactExportResponse,
 )
 async def export_artifact(
@@ -374,7 +369,6 @@ async def export_artifact(
 
 @router.get(
     "/{artifact_id}",
-    dependencies=[Depends(require_auth)],
     response_model=ResearchArtifactOneResponse,
 )
 async def get_artifact(

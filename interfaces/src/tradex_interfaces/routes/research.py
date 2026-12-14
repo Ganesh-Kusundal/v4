@@ -22,10 +22,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from tradex_domain.instruments import Equity
 
-from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import (
     ResearchPlanRequest,
     ResearchRunListItem,
@@ -261,7 +260,6 @@ def create_research_router(session: Any | None = None) -> APIRouter:
     @router.post(
         "/runs",
         status_code=202,
-        dependencies=[Depends(require_auth)],
         response_model=ResearchRunSubmitResponse,
     )
     async def submit_run(body: ResearchPlanRequest) -> ResearchRunSubmitResponse:
@@ -291,7 +289,6 @@ def create_research_router(session: Any | None = None) -> APIRouter:
 
     @router.get(
         "/runs",
-        dependencies=[Depends(require_auth)],
         response_model=list[ResearchRunListItem],
     )
     async def list_runs(limit: int = 100) -> list[ResearchRunListItem]:
@@ -317,7 +314,6 @@ def create_research_router(session: Any | None = None) -> APIRouter:
 
     @router.get(
         "/runs/{run_id}",
-        dependencies=[Depends(require_auth)],
         response_model=ResearchRunResponse,
     )
     async def get_run(run_id: str) -> ResearchRunResponse:
@@ -330,7 +326,6 @@ def create_research_router(session: Any | None = None) -> APIRouter:
 
     @router.get(
         "/runs/{run_id}/preview",
-        dependencies=[Depends(require_auth)],
         response_model=ResearchRunPreviewResponse,
     )
     async def get_run_preview(run_id: str) -> ResearchRunPreviewResponse:

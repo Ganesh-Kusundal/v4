@@ -747,14 +747,12 @@ def _api(method: str, path: str, *, body: Any = None) -> Any:
 
     services = current()
     app, loop = services.service("app"), services.service("loop")
-    key = getattr(app.state, "api_key", None)
-    headers = {"X-API-Key": str(key)} if key else {}
 
     async def call() -> Any:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
             return await client.request(
-                method, path, json=body, headers=headers, timeout=_API_TIMEOUT_S
+                method, path, json=body, timeout=_API_TIMEOUT_S
             )
 
     response = asyncio.run_coroutine_threadsafe(call(), loop).result(_API_TIMEOUT_S + 5)

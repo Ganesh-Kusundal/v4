@@ -5,10 +5,7 @@ per-identity request cap on unsafe HTTP methods (POST/PUT/DELETE/PATCH).
 Only money-command routes (orders) need this; it is wired at the include_router
 level in fastapi_app.py so orders.py (owned by C2) is not touched.
 
-Identity resolution order (mirrors audit_identity):
-  1. Session cookie → ``session:<subject>``
-  2. X-API-Key header → ``api_key``
-  3. Client IP → ``ip:<host>``  (anonymous / dev / paper mode)
+Identity is the client IP (``ip:<host>``); the app has no login.
 
 Storage: in-memory deque per identity key; one ``InMemoryRateLimiter`` instance
 lives on ``app.state.rate_limiter`` (wired in create_app).
@@ -33,7 +30,6 @@ from tradex_domain.constants import (
 from tradex_domain.constants import (
     RATE_LIMIT_WINDOW as _DEFAULT_WINDOW,
 )
-from tradex_http import keys_match
 
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 
@@ -109,25 +105,7 @@ class InMemoryRateLimiter:
 
 
 def _identity_key(request: Request) -> str:
-    """Derive a rate-limit identity key from the request.
-
-    Replicates the resolution logic of ``audit_identity`` without importing
-    it to avoid a dependency cycle. Reads app.state directly.
-    """
-    store = getattr(request.app.state, "session_store", None)
-    if store is not None:
-        raw_id = request.cookies.get("tradex_session")
-        if raw_id:
-            record = store.lookup(raw_id)
-            if record is not None:
-                return f"session:{record.subject}"
-
-    expected = getattr(request.app.state, "api_key", None)
-    if expected is not None:
-        provided = request.headers.get("X-API-Key", "")
-        if provided and keys_match(provided, str(expected)):
-            return "api_key"
-
+    """Rate-limit identity key: the client IP."""
     client = request.client
     return f"ip:{client.host if client else 'unknown'}"
 

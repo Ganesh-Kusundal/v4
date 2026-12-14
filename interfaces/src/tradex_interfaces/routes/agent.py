@@ -41,7 +41,6 @@ from tradex_interfaces.agent.reports import render_report
 from tradex_interfaces.agent.schemas import tool_specs
 from tradex_interfaces.agent.services import install_from_state
 from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
-from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 
 #: Longest user turn accepted. Beyond this the text is a paste, not a question,
 #: and it would spend a turn's whole context budget on itself.
@@ -123,7 +122,6 @@ def _models_for(key: str, refresh: bool = False) -> list[dict[str, Any]]:
 router = APIRouter(
     prefix="/api/agent",
     tags=["agent"],
-    dependencies=[Depends(require_auth)],
 )
 
 
@@ -261,7 +259,7 @@ def get_llm_settings(store: AgentStore = Depends(get_agent_store)) -> R.LlmSetti
     return _llm_settings(store)
 
 
-@router.put("/settings/llm", dependencies=[Depends(require_csrf_if_session)])
+@router.put("/settings/llm")
 def put_llm_settings(
     body: LlmSettingsIn, store: AgentStore = Depends(get_agent_store)
 ) -> R.LlmSettingsOut:
@@ -292,7 +290,7 @@ def list_provider_models(
     return {"provider": key, "models": _models_for(key, refresh)}
 
 
-@router.post("/settings/llm/test", dependencies=[Depends(require_csrf_if_session)])
+@router.post("/settings/llm/test")
 def test_llm(request: Request) -> R.LlmTestOut:
     """One tiny completion with the selected model; failure is a result, not a 5xx."""
     try:
@@ -304,7 +302,7 @@ def test_llm(request: Request) -> R.LlmTestOut:
     return {"ok": True}
 
 
-@router.post("/sessions", status_code=201, dependencies=[Depends(require_csrf_if_session)])
+@router.post("/sessions", status_code=201)
 def create_session(
     payload: SessionCreate | None = Body(default=None),
     store: AgentStore = Depends(get_agent_store),
@@ -322,7 +320,7 @@ class SessionRename(BaseModel):
     title: str
 
 
-@router.patch("/sessions/{session_id}", dependencies=[Depends(require_csrf_if_session)])
+@router.patch("/sessions/{session_id}")
 def rename_session(
     session_id: str, body: SessionRename, store: AgentStore = Depends(get_agent_store)
 ) -> R.SessionOut:
@@ -337,14 +335,13 @@ def rename_session(
 @router.delete(
     "/sessions/{session_id}",
     status_code=204,
-    dependencies=[Depends(require_csrf_if_session)],
 )
 def delete_session(session_id: str, store: AgentStore = Depends(get_agent_store)) -> None:
     _require_session(store, session_id)
     store.delete_session(session_id)
 
 
-@router.post("/sessions/{session_id}/cancel", dependencies=[Depends(require_csrf_if_session)])
+@router.post("/sessions/{session_id}/cancel")
 def cancel_run(
     session_id: str, request: Request, store: AgentStore = Depends(get_agent_store)
 ) -> R.CancelOut:
@@ -407,7 +404,6 @@ def get_entity(
 
 @router.put(
     "/entities/{kind}/{entity_id}",
-    dependencies=[Depends(require_csrf_if_session)],
 )
 def put_entity(
     kind: str,
@@ -436,7 +432,6 @@ def put_entity(
 @router.delete(
     "/entities/{kind}/{entity_id}",
     status_code=204,
-    dependencies=[Depends(require_csrf_if_session)],
 )
 def delete_entity(kind: str, entity_id: str, store: AgentStore = Depends(get_agent_store)) -> None:
     _validate_entity_key(kind)
@@ -446,7 +441,6 @@ def delete_entity(kind: str, entity_id: str, store: AgentStore = Depends(get_age
 
 @router.post(
     "/sessions/{session_id}/messages",
-    dependencies=[Depends(require_csrf_if_session)],
 )
 async def post_message(
     session_id: str,
@@ -614,7 +608,7 @@ class ReportIn(BaseModel):
     run_ids: list[str] = []
 
 
-@router.post("/reports", dependencies=[Depends(require_csrf_if_session)])
+@router.post("/reports")
 def create_report(
     body: ReportIn, store: AgentStore = Depends(get_agent_store)
 ) -> R.ReportCreatedOut:

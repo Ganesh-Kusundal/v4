@@ -16,7 +16,7 @@ import dataclasses
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from tradex_application.desk.gates import GateResult, evaluate_gates
 from tradex_application.desk.proposals import (
@@ -37,7 +37,6 @@ from tradex_application.desk.workspace import (
 )
 from tradex_domain.risk_budget import RiskLimits
 
-from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     DeskCancelRequest,
     DeskCancelResponse,
@@ -103,7 +102,6 @@ def create_desk_router(
 
     @router.post(
         "/propose",
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
         response_model=ProposalResponse,
     )
     async def propose(body: DeskProposeRequest) -> ProposalResponse:
@@ -114,7 +112,6 @@ def create_desk_router(
 
     @router.get(
         "/proposals/{proposal_id}",
-        dependencies=[Depends(require_auth)],
         response_model=ProposalResponse,
     )
     async def get_proposal(proposal_id: str) -> ProposalResponse:
@@ -125,7 +122,6 @@ def create_desk_router(
 
     @router.post(
         "/proposals/{proposal_id}/confirm",
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
         response_model=DeskConfirmResponse,
     )
     async def confirm_proposal(proposal_id: str) -> Any:
@@ -160,7 +156,6 @@ def create_desk_router(
 
     @router.post(
         "/orders/{order_id}/cancel",
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
         response_model=DeskCancelResponse,
     )
     async def cancel_order(
@@ -175,7 +170,6 @@ def create_desk_router(
 
     @router.post(
         "/evaluate",
-        dependencies=[Depends(require_auth)],
         response_model=GateResultResponse,
     )
     async def evaluate(body: DeskEvaluateRequest) -> GateResultResponse:
@@ -185,7 +179,6 @@ def create_desk_router(
 
     @router.get(
         "/state",
-        dependencies=[Depends(require_auth)],
         response_model=DeskWorkspaceResponse,
     )
     async def desk_state() -> DeskWorkspaceResponse:
@@ -203,7 +196,6 @@ def create_desk_router(
 
     @router.post(
         "/workspace/heatmap",
-        dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
         response_model=HeatmapSyncResponse,
     )
     async def sync_heatmap_route(body: HeatmapSyncRequest) -> HeatmapSyncResponse:

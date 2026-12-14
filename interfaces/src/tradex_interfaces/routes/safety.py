@@ -19,7 +19,6 @@ from pydantic import BaseModel, ConfigDict
 from tradex_domain.constants import NO_SESSION_BOUND
 
 from tradex_interfaces._helpers import engine_order_gate
-from tradex_interfaces.auth import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     SafetyKillSwitchResponse,
     SafetyLiveOrdersResponse,
@@ -136,7 +135,7 @@ def _run_command(engine: Any, names: tuple[str, ...], *args: Any) -> Any:
 
 
 @router.get(
-    "", dependencies=[Depends(require_auth)], response_model=SafetyStatusResponse
+    "", response_model=SafetyStatusResponse
 )
 async def safety_status(
     session: Any | None = Depends(get_session),
@@ -148,7 +147,6 @@ async def safety_status(
 
 @router.post(
     "/kill-switch",
-    dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     response_model=SafetyKillSwitchResponse,
 )
 async def safety_kill_switch(
@@ -170,7 +168,6 @@ async def safety_kill_switch(
 
 @router.post(
     "/live-orders",
-    dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     response_model=SafetyLiveOrdersResponse,
 )
 async def safety_live_orders(

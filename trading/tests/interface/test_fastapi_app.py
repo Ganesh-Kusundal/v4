@@ -271,7 +271,7 @@ def test_account_response_model():
 # ---------------------------------------------------------------------------
 
 def test_auth_no_key_configured():
-    """When no api_key is set, POST should succeed (no auth required)."""
+    """POST needs no credentials."""
     app = create_app()
     client = TestClient(app)
     r = client.post(
@@ -286,25 +286,9 @@ def test_auth_no_key_configured():
 
 
 
-def test_auth_key_configured_accepts_correct():
-    """When api_key is set, correct key should pass auth."""
-    app = create_app(api_key="secret-key")
-    client = TestClient(app)
-    r = client.post(
-        "/orders",
-        json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
-        headers={"X-API-Key": "secret-key", "Idempotency-Key": "post-auth-ok"},
-    )
-    assert r.status_code == 503
-
-
-
-
-
-
 def test_keyless_server_still_serves_everything():
-    """require_auth is a no-op unkeyed, so paper/dev is unaffected."""
-    app = create_app(api_key=None)
+    """No login: nothing answers 401/403."""
+    app = create_app()
     client = TestClient(app)
     for path in ("/health", "/orders", "/positions", "/api/charts/strategies"):
         r = client.get(path)
@@ -702,8 +686,8 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
         )
     )
     try:
-        client = TestClient(create_app(session=session, api_key="secret"))
-        with client.websocket_connect("/ws/stream?api_key=secret") as ws:
+        client = TestClient(create_app(session=session))
+        with client.websocket_connect("/ws/stream") as ws:
             ws._receive_timeout = 8
             ws.send_json({
                 "type": "replay-start",
@@ -740,7 +724,6 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
                     "price": "100.25",
                 },
                 headers={
-                    "X-API-Key": "secret",
                     "Idempotency-Key": "replay-run-order-1",
                 },
             )
@@ -1527,7 +1510,6 @@ class TestStartFastapiServer:
         pytest.importorskip("uvicorn")
         monkeypatch.delenv("TRADEX_SERVE_BROKER", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_MODE", raising=False)
-        monkeypatch.delenv("TRADEX_SERVE_API_KEY", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_HOST", raising=False)
 
     @staticmethod
@@ -1588,17 +1570,6 @@ class TestStartFastapiServer:
         assert uvicorn_run.call_args.args[0] == "tradex_interfaces.fastapi_app:serve_app"
         assert uvicorn_run.call_args.kwargs["factory"] is True
         assert uvicorn_run.call_args.kwargs["reload"] is True
-
-    def test_factory_forwards_api_key_in_env(self):
-        """The API key travels in the environment for spawned workers."""
-        import os
-
-        session = self._ready_session()
-        with patch("uvicorn.run") as uvicorn_run:
-            start_fastapi_server(session, workers=2, api_key="secret")
-        assert os.environ.get("TRADEX_SERVE_API_KEY") == "secret"
-        assert uvicorn_run.call_args.kwargs["factory"] is True
-
 
 # ---------------------------------------------------------------------------
 # End-to-end: real paper TradingSession through the served API
@@ -1747,7 +1718,6 @@ class TestStartFastapiServerGuards:
         pytest.importorskip("uvicorn")
         monkeypatch.delenv("TRADEX_SERVE_BROKER", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_MODE", raising=False)
-        monkeypatch.delenv("TRADEX_SERVE_API_KEY", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_HOST", raising=False)
 
     @staticmethod
@@ -1769,15 +1739,14 @@ class TestStartFastapiServerGuards:
         session.broker_id = "UPSTOX"
         with patch("uvicorn.run") as uvicorn_run:
             with pytest.raises(ValueError, match="live brokers re-authenticate"):
-                start_fastapi_server(session, workers=2, api_key="secret")
+                start_fastapi_server(session, workers=2)
             with pytest.raises(ValueError, match="live brokers re-authenticate"):
-                start_fastapi_server(session, reload=True, api_key="secret")
+                start_fastapi_server(session, reload=True)
         uvicorn_run.assert_not_called()
 
     def test_object_path_leaves_no_stale_spec(self, monkeypatch):
         """Single-process serve must not leak the serve spec into the env."""
         monkeypatch.setenv("TRADEX_SERVE_BROKER", "STALE")
-        monkeypatch.setenv("TRADEX_SERVE_API_KEY", "stale-key")
         session = self._ready_session()
         with patch("uvicorn.run"):
             start_fastapi_server(session, port=8081)
@@ -1785,17 +1754,15 @@ class TestStartFastapiServerGuards:
 
         assert os.environ.get("TRADEX_SERVE_BROKER") is None
         assert os.environ.get("TRADEX_SERVE_MODE") is None
-        assert os.environ.get("TRADEX_SERVE_API_KEY") is None
         assert os.environ.get("TRADEX_SERVE_HOST") is None
 
     def test_serve_app_factory_builds_ready_paper_session(self, monkeypatch):
         """serve_app() — the code that runs in each spawned worker — builds a
-        READY paper session app and forwards the env API key."""
+        READY paper session app."""
         from tradex_interfaces.fastapi_app import serve_app
 
         monkeypatch.setenv("TRADEX_SERVE_BROKER", "PAPER")
         monkeypatch.setenv("TRADEX_SERVE_MODE", "paper")
-        monkeypatch.setenv("TRADEX_SERVE_API_KEY", "worker-secret")
         monkeypatch.setenv("TRADEX_SERVE_HOST", "127.0.0.1")
         # AC-10: a boot needs a named risk policy, and from_env is the only
         # route that carries one into this factory (used by every spawned
@@ -1809,7 +1776,6 @@ class TestStartFastapiServerGuards:
         app = serve_app()
         assert isinstance(app, FastAPI)
         assert str(app.state.session.state) == "READY"
-        assert app.state.api_key == "worker-secret"
         # Stop the session this test booted. serve_app now builds a real
         # reconciliation monitor, whose polling thread is named
         # "reconciliation-monitor"; without this the thread outlives the test

@@ -63,7 +63,6 @@ fastapi = pytest.importorskip("fastapi")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from tradex_interfaces.auth.deps import require_auth  # noqa: E402
 from tradex_interfaces.routes import lake_query as lake  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -186,7 +185,6 @@ def lake_client(lake_root: Path = DATA_ROOT) -> Iterator[TestClient]:
     mp.setenv("TRADEX_DATALAKE_ROOT", str(lake_root))
     mp.setattr(lake, "datetime", PinnedClock)
     app = FastAPI()
-    app.dependency_overrides[require_auth] = lambda: None
     app.include_router(lake.router)
     try:
         yield TestClient(app)

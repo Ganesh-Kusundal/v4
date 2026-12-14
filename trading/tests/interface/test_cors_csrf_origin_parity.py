@@ -32,13 +32,13 @@ from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 
 
 # Mirrors the _make_app helper in test_csrf_enforcement.py.
-def _make_app(api_key: str | None = "test-key") -> Any:
+def _make_app() -> Any:
     session = MagicMock()
     session.state = "READY"
     session.mode = "paper"
     session.engine = MagicMock()
     session.engine.all_orders.return_value = []
-    return create_app(session=session, api_key=api_key)
+    return create_app(session=session)
 
 
 def _cors_allows(client: TestClient, origin: str) -> bool:

@@ -281,10 +281,8 @@ def test_the_router_ships_the_added_key_without_dropping_anything(
     """The bare-router wire check: ``coverage`` reaches the client, not just the dict."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from tradex_interfaces.auth.deps import require_auth
 
     app = FastAPI()
-    app.dependency_overrides[require_auth] = lambda: None
     app.include_router(lake.router)
     with TestClient(app) as client:
         resp = client.post(

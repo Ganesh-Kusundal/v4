@@ -76,7 +76,7 @@ def session(tmp_path) -> TradingSession:
 @pytest.fixture
 def client(session: TradingSession) -> TestClient:
     """The app bound to the live session (no API key — the paper posture)."""
-    return TestClient(create_app(session=session, api_key=None))
+    return TestClient(create_app(session=session))
 
 
 class _OneBuyStrategy:

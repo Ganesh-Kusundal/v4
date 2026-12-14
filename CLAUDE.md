@@ -473,7 +473,7 @@ market_data/     → `tradex_market_data` (parquet storage, parallel fetcher)
 analytics/       → `tradex_analytics` (indicators)
 execution/       → `tradex_execution` (engine, sqlite event store)
 interfaces/      → `tradex_interfaces` (FastAPI routes, WS, the `tradex` CLI)
-httputil/        → `tradex_http` (leaf: `keys_match`, the one constant-time API-key check used by the core API)
+httputil/        → `tradex_http` (leaf: `keys_match`, a constant-time key compare; unused by the core API since app-level auth was removed)
 ```
 
 **Dependency direction:** `domain` ← `brokers` ← the extracted packages (`config`,

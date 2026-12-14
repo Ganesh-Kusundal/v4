@@ -58,6 +58,10 @@ export default defineConfig(() => {
           ["/holdings", false],
           ["/safety", false],
           ["/account", false],
+          ["/quotes", false],
+          ["/option-chain", false],
+          // Only the status call: /runs/:runId itself is a page of the app.
+          ["^/runs/[^/]+/status$", false],
         ].map(([prefix, ws]) => [
           prefix,
           { target: process.env.VITE_CORE_URL || "http://127.0.0.1:8000", ws, changeOrigin: true },

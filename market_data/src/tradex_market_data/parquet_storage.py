@@ -1370,8 +1370,8 @@ class ParquetStorage:
     def symbol_exchanges(self, symbols: list[str]) -> list[tuple[str, str]]:
         """Distinct ``(symbol, exchange)`` pairs recorded for *symbols*.
 
-        Reads only the ``symbol``/``exchange`` columns (one projected pass
-        per partition through the quarantine chokepoint) instead of
+        Reads only the ``symbol``/``exchange`` columns of each symbol's newest
+        partition (through the quarantine chokepoint) instead of
         materialising every bar — the chart symbol type-ahead needs
         attribution, not history, and a full ``read()`` of the no-needle
         symbol set took minutes on a populated lake. Pairs may repeat
@@ -1381,7 +1381,14 @@ class ParquetStorage:
         if not symbols:
             return []
         pairs: list[tuple[str, str]] = []
+        # One partition per symbol, the newest: a symbol's exchange does not
+        # change month to month, and reading all of them took 77s on 27k files.
+        newest: dict[Path, Path] = {}
         for pdir in self._resolve_partitions(symbols, None, None):
+            sym_dir = pdir.parent.parent
+            if sym_dir not in newest or pdir > newest[sym_dir]:
+                newest[sym_dir] = pdir
+        for pdir in newest.values():
             table = self._read_partition(
                 pdir, columns=["symbol", "exchange"]
             )

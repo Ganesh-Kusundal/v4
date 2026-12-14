@@ -24,8 +24,6 @@ def _sse(text: str) -> list[dict]:
 def app(tmp_path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = AgentStore(tmp_path / "agent.db")
     return app
 
@@ -213,24 +211,6 @@ def test_a_run_is_listed_and_fetchable(client, app, scripted, monkeypatch) -> No
     detail = client.get(f"/api/agent/runs/{runs[0]['run_id']}").json()
     assert detail["result"]["metrics"]["sharpe"] == 0.9
     assert client.get("/api/agent/runs/nope").status_code == 404
-
-
-def test_a_configured_key_gates_every_agent_route(client, app, scripted) -> None:
-    app.state.api_key = "secret"
-    app.state.agent_model = scripted(text="hello")
-    assert client.get("/api/agent/tools").status_code == 401
-    sid = _new_session_auth(client)
-    r = client.post(
-        f"/api/agent/sessions/{sid}/messages",
-        json={"text": "hi"},
-        headers={"x-api-key": "secret"},
-    )
-    assert r.status_code == 200
-
-
-def _new_session_auth(client: TestClient) -> str:
-    r = client.post("/api/agent/sessions", json={}, headers={"x-api-key": "secret"})
-    return r.json()["session_id"]
 
 
 def test_the_real_app_mounts_the_agent_router(tmp_path, monkeypatch) -> None:

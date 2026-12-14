@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -234,35 +233,7 @@ def test_barrier_enqueue_never_evicts_and_reports_overflow() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_expired_session_not_counted_and_evicted_by_active_count() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
 
-    store = InMemorySessionStore()
-    raw_id, record = store.create("operator")
-    record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    assert store.active_count() == 0
-    assert record.session_id_hash not in store._records
-
-
-def test_expired_session_evicted_on_lookup() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
-
-    store = InMemorySessionStore()
-    raw_id, record = store.create("operator")
-    record.idle_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    assert store.lookup(raw_id) is None
-    assert record.session_id_hash not in store._records
-
-
-def test_expired_sessions_swept_on_create() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
-
-    store = InMemorySessionStore()
-    _, stale = store.create("operator")
-    stale.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    store.create("operator")
-    assert stale.session_id_hash not in store._records
-    assert store.active_count() == 1
 
 
 def test_drained_rate_bucket_removed() -> None:
@@ -276,12 +247,3 @@ def test_drained_rate_bucket_removed() -> None:
     assert "alice" not in limiter._buckets
     assert "bob" in limiter._buckets
 
-
-def test_unexpired_session_survives_sweeps() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
-
-    store = InMemorySessionStore()
-    raw_id, _ = store.create("operator")
-    store.create("operator")
-    assert store.lookup(raw_id) is not None
-    assert store.active_count() == 2
