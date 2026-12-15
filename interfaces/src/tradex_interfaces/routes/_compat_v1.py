@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from dataclasses import asdict, replace
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -148,24 +148,9 @@ def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
         app.state.fundamentals = None
 
 
+from tradex_interfaces.routes.deps import runtime_caps  # noqa: E402
+
 router = APIRouter()
-
-
-def _caps(runtime: Any) -> Any:
-    capabilities = runtime.capabilities
-    if capabilities is None:
-        return None
-    if isinstance(capabilities, (list, tuple)):
-        return list(capabilities)
-    try:
-        data = asdict(capabilities)
-    except TypeError:
-        return {
-            key: getattr(capabilities, key)
-            for key in dir(capabilities) if not key.startswith("_")
-            and not callable(getattr(capabilities, key, None))
-        }
-    return {k: list(v) if isinstance(v, tuple) else v for k, v in data.items()}
 
 
 @router.get(
@@ -201,7 +186,8 @@ async def brokers(request: Request) -> CompatBrokersResponse:
             "brokers": [
                 {
                     "name": name, "available": r.available, "error": r.error,
-                    "capabilities": _caps(r), "health": r.health.snapshot(), "budget": r.budget(),
+                    "capabilities": runtime_caps(r),
+                    "health": r.health.snapshot(), "budget": r.budget(),
                 }
                 for name, r in runtimes_now.items()
             ],

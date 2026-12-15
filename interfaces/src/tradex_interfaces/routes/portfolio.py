@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 from tradex_execution.projection import execution_projection
 
 from tradex_interfaces._helpers import serialize_position
@@ -140,3 +143,61 @@ async def get_holdings(session: Any = Depends(require_session(400))) -> list[Hol
         for position in portfolio.positions
         if float(position.quantity.value) != 0.0
     ]
+
+
+class PortfolioAccount(BaseModel):
+    balance: float
+    margin: float
+    equity: float
+    currency: str
+
+
+class PortfolioPosition(BaseModel):
+    instrument: str
+    quantity: float
+    avg_price: float
+    realized_pnl: float
+    unrealized_pnl: float
+    mark_price: float | None = None
+    ts: int | None = None
+    mark_source: str | None = None
+
+
+class PortfolioResponse(BaseModel):
+    account: PortfolioAccount | None = None
+    positions: list[PortfolioPosition]
+
+
+@router.get("/api/portfolio", response_model=PortfolioResponse, tags=["portfolio"])
+async def get_portfolio(session: Any | None = Depends(get_session)) -> PortfolioResponse:
+    """The session's own book and its account in one read, on the one wire
+    convention: numbers, ``ts`` in epoch milliseconds. Replaces ``/positions``,
+    ``/holdings`` and ``/account``."""
+    if session is None:
+        return PortfolioResponse(positions=[])
+    acct = await asyncio.to_thread(session.broker.get_account)
+    return PortfolioResponse(
+        account=PortfolioAccount(
+            balance=float(acct.balance.amount),
+            margin=float(acct.margin.amount),
+            equity=float(acct.equity.amount),
+            currency=acct.balance.currency,
+        ),
+        positions=[
+            PortfolioPosition(
+                instrument=row.instrument,
+                quantity=float(row.quantity),
+                avg_price=float(row.avg_price),
+                realized_pnl=float(row.realized_pnl),
+                unrealized_pnl=float(row.unrealized_pnl),
+                mark_price=float(row.mark_price) if row.mark_price is not None else None,
+                ts=(
+                    int(datetime.fromisoformat(row.marked_at).timestamp() * 1000)
+                    if row.marked_at is not None
+                    else None
+                ),
+                mark_source=row.mark_source,
+            )
+            for row in _position_rows(session)
+        ],
+    )

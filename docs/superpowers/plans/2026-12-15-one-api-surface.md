@@ -513,3 +513,30 @@ Supersedes the single `data_broker` wording above.
   in 8 s from Upstox.
 - Not covered: Dhan's adapter answers a rate-limited option chain from its master
   file instead of raising, so the router never sees that failure.
+
+### Phase 3 built (2026-12-15, uncommitted)
+
+- **One table**: `interfaces/src/tradex_interfaces/api_namespace.py` holds old
+  path -> new path. `include_router(app, router)` adds each route again at its
+  new path (same handler, same dependencies) and marks the old one deprecated.
+  57 old paths are deprecated; every live route is under `/api/` except
+  `/health/live`, `/health/ready`, `/metrics`.
+- **Alias metric**: `api_alias_hits_total{path=...}` on `/metrics`, counted by
+  a plain ASGI middleware (REST) and in the stream handshake (`/stream`,
+  `/ws/stream`).
+- **New routes on the wire convention** (`routes/surface.py`, `portfolio.py`):
+  `/api/market/quotes/{instrument}`, `/api/market/history/{instrument}`,
+  `/api/portfolio`, `/api/system/status`, and `WS /api/stream`.
+- **Decisions taken as recommended**: 1 (`/api/`, unversioned). Decision 4 is
+  NOT taken: `/api/lake/*` keeps its `{"ok": false}` error body, because those
+  paths do not move and there is no alias to protect a caller.
+- **My calls, not in section 3.3**: `/day-state` -> `/api/system/day-state`;
+  `/api/charts/workspace*` left where it is (decision 3).
+- **Not done**: routes that only moved keep their old response shapes
+  (instruments, chains, orders, desk, analytics, research, safety); history
+  bars use `t`, not `ts`; `/api/stream` frames are unchanged (prices are still
+  strings).
+- `vibe-trading/shared/generated/api.ts` is regenerated with the locked
+  `openapi-typescript@7.13.0` through `npx` (`npm run gen:api`). `npm install`
+  itself fails on an older conflict: `@testing-library/jest-dom@8` wants
+  vitest 5, the project pins vitest 3.

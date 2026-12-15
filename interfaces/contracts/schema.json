@@ -3464,6 +3464,67 @@
         "title": "LlmTestOut",
         "type": "object"
       },
+      "MarketHistory": {
+        "additionalProperties": true,
+        "description": "``HistoryService`` wire dict. Each bar is ``{t, o, h, l, c, v}`` with\n``t`` in epoch milliseconds.",
+        "properties": {
+          "bars": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Bars",
+            "type": "array"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "coverage": {
+            "additionalProperties": true,
+            "title": "Coverage",
+            "type": "object"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument",
+          "timeframe",
+          "source",
+          "bars",
+          "coverage"
+        ],
+        "title": "MarketHistory",
+        "type": "object"
+      },
       "MarketOverviewResponse": {
         "additionalProperties": true,
         "properties": {
@@ -3532,6 +3593,130 @@
           "breadth"
         ],
         "title": "MarketOverviewResponse",
+        "type": "object"
+      },
+      "MarketQuote": {
+        "additionalProperties": true,
+        "description": "``QuoteService`` payload, returned whole (``greeks``/``iv`` when present).",
+        "properties": {
+          "ask": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask"
+          },
+          "bid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "ltp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ltp"
+          },
+          "ohlc": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ohlc"
+          },
+          "oi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oi"
+          },
+          "prev_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Close"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          }
+        },
+        "required": [
+          "instrument"
+        ],
+        "title": "MarketQuote",
         "type": "object"
       },
       "MarketViewBody": {
@@ -4624,6 +4809,126 @@
           "id"
         ],
         "title": "PlanStrategyBody",
+        "type": "object"
+      },
+      "PortfolioAccount": {
+        "properties": {
+          "balance": {
+            "title": "Balance",
+            "type": "number"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "equity": {
+            "title": "Equity",
+            "type": "number"
+          },
+          "margin": {
+            "title": "Margin",
+            "type": "number"
+          }
+        },
+        "required": [
+          "balance",
+          "margin",
+          "equity",
+          "currency"
+        ],
+        "title": "PortfolioAccount",
+        "type": "object"
+      },
+      "PortfolioPosition": {
+        "properties": {
+          "avg_price": {
+            "title": "Avg Price",
+            "type": "number"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "mark_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark Price"
+          },
+          "mark_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark Source"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "realized_pnl": {
+            "title": "Realized Pnl",
+            "type": "number"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          },
+          "unrealized_pnl": {
+            "title": "Unrealized Pnl",
+            "type": "number"
+          }
+        },
+        "required": [
+          "instrument",
+          "quantity",
+          "avg_price",
+          "realized_pnl",
+          "unrealized_pnl"
+        ],
+        "title": "PortfolioPosition",
+        "type": "object"
+      },
+      "PortfolioResponse": {
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortfolioAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioPosition"
+            },
+            "title": "Positions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "positions"
+        ],
+        "title": "PortfolioResponse",
         "type": "object"
       },
       "PositionResponse": {
@@ -6494,6 +6799,55 @@
         "title": "SymbolsResponse",
         "type": "object"
       },
+      "SystemStatus": {
+        "description": "Readiness, the data brokers with their health, who is asked first per\ncapability, the order venue's capability flags, and the live feed.",
+        "properties": {
+          "brokers": {
+            "items": {
+              "$ref": "#/components/schemas/CompatBrokerRow"
+            },
+            "title": "Brokers",
+            "type": "array"
+          },
+          "capabilities": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "feed": {
+            "additionalProperties": true,
+            "title": "Feed",
+            "type": "object"
+          },
+          "primaries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Primaries",
+            "type": "object"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "ready",
+          "brokers",
+          "primaries",
+          "capabilities",
+          "feed"
+        ],
+        "title": "SystemStatus",
+        "type": "object"
+      },
       "ToolsOut": {
         "properties": {
           "tools": {
@@ -6953,6 +7307,7 @@
   "paths": {
     "/account": {
       "get": {
+        "deprecated": true,
         "operationId": "get_account_account_get",
         "responses": {
           "200": {
@@ -7946,8 +8301,473 @@
         ]
       }
     },
+    "/api/analytics/backtest": {
+      "post": {
+        "description": "Backtest one strategy over a datalake window via BacktestEngine.\n\nBody: {exchange, symbol, interval, from?, to?, strategy, params?,\ninitial_capital?}. The engine is the SAME spine live uses\n(ExecutionEngine + PositionAccountant + fees); this endpoint only wires\ndatalake bars into it. Trades come back as chart markers; the equity\ncurve as an overlayable line.\n\nThe engine is built by :func:`_backtest_engine`, so fees, slippage and\nthe cash gate are always on. A run whose capital cannot pay for a fill\nraises out of the engine and is answered 422 with the typed error\nenvelope \u2014 the alternative, which is what this route used to do, is a\n200 carrying a curve that flatters the strategy (AC-2).\n\nThe engine grinds the window bar by bar, so ``run`` is handed to a\nworker thread: ``/ws/stream`` shares this event loop, and a backtest\nleft on it stalls the live feed for its whole duration.",
+        "operationId": "run_backtest_api_analytics_backtest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BacktestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacktestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Backtest",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
+    "/api/analytics/indicators": {
+      "get": {
+        "description": "The whole indicator catalogue: ids, param schemas, plot shapes.\n\nThe frontend builds its indicator menu entirely from this; adding an\nentry to the backend registry is the entire act of shipping an\nindicator to the UI.",
+        "operationId": "list_indicators_api_analytics_indicators_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorCatalogueResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Indicators",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
+    "/api/analytics/indicators/compute": {
+      "post": {
+        "description": "Compute one registered indicator over the SAME bar window the\nchart holds, so returned points are index-aligned with its bars.\n\nBody: {exchange, symbol, interval, from?, to?, id, params?}.\nPoints carry null (never NaN \u2014 json.dumps would emit a bare NaN and\nbreak JSON parsing) wherever the indicator has no value yet.",
+        "operationId": "compute_indicator_endpoint_api_analytics_indicators_compute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndicatorComputeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndicatorComputeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compute Indicator Endpoint",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
+    "/api/analytics/profiles/{profile_id}": {
+      "post": {
+        "description": "Compute one profile study (or the seasonality table) over the bar\nwindow the chart holds (stateless).\n\nBody: {id, params?, bars: [{time, open, high, low, close, volume}]}.\nSeasonality dispatches to ``compute_seasonality`` (it returns a table,\nnot a profile); every other id routes to ``compute_profile``. No\ndatalake or session is touched \u2014 bars come from the request body.",
+        "operationId": "compute_profile_endpoint_api_analytics_profiles__profile_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesComputeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compute Profile Endpoint",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
+    "/api/analytics/scanner/run": {
+      "post": {
+        "description": "Run one discovered scanner across its universe via ScannerEngine.\n\nBody: {id, window_days?, as_of?}. The engine is the same one the strategy\nruntime uses; the market provider reads the datalake, so scanning is\noffline and deterministic (no broker calls). The scan is CPU/IO bound\nover every universe partition, so it runs in a worker thread \u2014 the\nevent loop must stay free for bar streaming while it grinds.\n\n``as_of`` is the decision instant: the clock the scan is made at,\nand the end of the provider read window.  It is required \u2014 a scan\nwith no clock has no \"as of\", and the old behaviour (a wall-clock\nwindow that the engine never even received, so every scan read\nnothing and reported a successful empty result) is the defect this\nreplaces.\n\nThree answers, and the status says which one it is:\n\n* 200 with ``results`` and a ``coverage`` object \u2014 the scan ran.\n  Coverage states how many instruments were readable, how many held\n  no bar, and how many of those held none because a read raised.  An\n  empty ``results`` here is the honest \"nothing matched\", and it is\n  only believed because the coverage beside it says the universe was\n  actually read.\n* 422 \u2014 the named window is one the datalake has nothing in.  The\n  caller chose an instant the record cannot answer.\n* 502 \u2014 the route's own input failed: a provider read raised, or the\n  scanner's universe was empty, so nothing could be read at all.  Not\n  the caller's request being wrong, and not this endpoint being\n  unavailable; the rationale is at the ``except`` below.",
+        "operationId": "run_scanner_api_analytics_scanner_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScannerRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScannerRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Scanner",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
+    "/api/analytics/seasonality": {
+      "post": {
+        "description": "Monthly seasonality heatmap over a datalake bar window.\n\nBody: {exchange, symbol, interval, from?, to?, params?}. ``params``\naccepts the engine's camelCase settings (startYear, cutoffPercent,\n...) or snake_case; the query params above override the same keys\nwhen present. Bars come from the parquet datalake (offline, like\nthe compute endpoint) already in the {time, close} shape\n``compute_seasonality`` tabulates. An unknown symbol yields an\nempty table, never a 500.",
+        "operationId": "compute_seasonality_endpoint_api_analytics_seasonality_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "startYear",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Startyear"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ignoredMonths",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ignoredmonths"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cutoffPercent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cutoffpercent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tablePosition",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tableposition"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tableWidth",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tablewidth"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tableHeight",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tableheight"
+            }
+          },
+          {
+            "in": "query",
+            "name": "showAvg",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Showavg"
+            }
+          },
+          {
+            "in": "query",
+            "name": "showStDev",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Showstdev"
+            }
+          },
+          {
+            "in": "query",
+            "name": "showPos",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Showpos"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeasonalityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compute Seasonality Endpoint",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
+    "/api/analytics/strategies": {
+      "get": {
+        "description": "Auto-discovered strategies (extensions package) + scanners.",
+        "operationId": "list_strategies_api_analytics_strategies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategiesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Strategies",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
+    "/api/analytics/transforms/{transform_id}": {
+      "post": {
+        "description": "Rebucket a bar window through one series transform (stateless).\n\nBody: {id, params?, bars: [{time, open, high, low, close, volume}]}.\nNo datalake or session is touched \u2014 the chart posts its visible\nwindow and gets the transformed bars back verbatim.",
+        "operationId": "compute_transform_endpoint_api_analytics_transforms__transform_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transform_id",
+            "required": true,
+            "schema": {
+              "title": "Transform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesComputeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesTransformResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compute Transform Endpoint",
+        "tags": [
+          "charts"
+        ]
+      }
+    },
     "/api/charts/account": {
       "get": {
+        "deprecated": true,
         "description": "Account snapshot for the chart host's account panel.\n\nReturns balance, margin, net P&L and the positions the engine is\ncurrently holding. Paper mode reports the paper broker's cash + positions;\nlive brokers report whatever ``get_account`` returns. No session means\nan empty snapshot (the panel shows its empty state).",
         "operationId": "get_account_api_charts_account_get",
         "responses": {
@@ -7970,6 +8790,7 @@
     },
     "/api/charts/backtest": {
       "post": {
+        "deprecated": true,
         "description": "Backtest one strategy over a datalake window via BacktestEngine.\n\nBody: {exchange, symbol, interval, from?, to?, strategy, params?,\ninitial_capital?}. The engine is the SAME spine live uses\n(ExecutionEngine + PositionAccountant + fees); this endpoint only wires\ndatalake bars into it. Trades come back as chart markers; the equity\ncurve as an overlayable line.\n\nThe engine is built by :func:`_backtest_engine`, so fees, slippage and\nthe cash gate are always on. A run whose capital cannot pay for a fill\nraises out of the engine and is answered 422 with the typed error\nenvelope \u2014 the alternative, which is what this route used to do, is a\n200 carrying a curve that flatters the strategy (AC-2).\n\nThe engine grinds the window bar by bar, so ``run`` is handed to a\nworker thread: ``/ws/stream`` shares this event loop, and a backtest\nleft on it stalls the live feed for its whole duration.",
         "operationId": "run_backtest_api_charts_backtest_post",
         "requestBody": {
@@ -8012,6 +8833,7 @@
     },
     "/api/charts/book": {
       "get": {
+        "deprecated": true,
         "description": "Chart-shaped working book: orders + positions in the trade tier's\nvocabulary (openalgo-charts Order/Position). Read-only; writes go\nthrough the existing /orders endpoints so they traverse the same\nexecution spine as every other client.",
         "operationId": "get_book_api_charts_book_get",
         "responses": {
@@ -8034,6 +8856,7 @@
     },
     "/api/charts/history/{exchange}:{symbol}": {
       "get": {
+        "deprecated": true,
         "description": "Closed OHLCV bars for the chart, oldest first.\n\nSource precedence: parquet datalake first (offline, deterministic),\nbroker history as fallback when the datalake has nothing in-window.\nResponse carries ``last_closed_time`` so the live subscription knows\nwhere to take over \u2014 the server-side half of the never-cache-the-\nforming-bar rule.",
         "operationId": "get_history_api_charts_history__exchange___symbol__get",
         "parameters": [
@@ -8139,6 +8962,7 @@
     },
     "/api/charts/indicators": {
       "get": {
+        "deprecated": true,
         "description": "The whole indicator catalogue: ids, param schemas, plot shapes.\n\nThe frontend builds its indicator menu entirely from this; adding an\nentry to the backend registry is the entire act of shipping an\nindicator to the UI.",
         "operationId": "list_indicators_api_charts_indicators_get",
         "responses": {
@@ -8161,6 +8985,7 @@
     },
     "/api/charts/indicators/compute": {
       "post": {
+        "deprecated": true,
         "description": "Compute one registered indicator over the SAME bar window the\nchart holds, so returned points are index-aligned with its bars.\n\nBody: {exchange, symbol, interval, from?, to?, id, params?}.\nPoints carry null (never NaN \u2014 json.dumps would emit a bare NaN and\nbreak JSON parsing) wherever the indicator has no value yet.",
         "operationId": "compute_indicator_endpoint_api_charts_indicators_compute_post",
         "requestBody": {
@@ -8203,6 +9028,7 @@
     },
     "/api/charts/profiles/{profile_id}": {
       "post": {
+        "deprecated": true,
         "description": "Compute one profile study (or the seasonality table) over the bar\nwindow the chart holds (stateless).\n\nBody: {id, params?, bars: [{time, open, high, low, close, volume}]}.\nSeasonality dispatches to ``compute_seasonality`` (it returns a table,\nnot a profile); every other id routes to ``compute_profile``. No\ndatalake or session is touched \u2014 bars come from the request body.",
         "operationId": "compute_profile_endpoint_api_charts_profiles__profile_id__post",
         "parameters": [
@@ -8256,6 +9082,7 @@
     },
     "/api/charts/safety": {
       "get": {
+        "deprecated": true,
         "description": "The whole safety picture in one call (AC-17).\n\nFeed state and last-event age, unresolved UNKNOWN orders with their age\nand correlation id, reconciliation drift counted by *derived* severity\nwith the time it was last checked, and per strategy its lifecycle\nstate, promotion status, report id and any promotion failures.\n\nThe handler is a shell: ``safety.build_safety_report`` derives every\nnumber, including the severity rule, so none of it can be tested only\nthrough HTTP. A session is optional and its absence is reported as\nabsent \u2014 an unbooted server is itself a safety fact, not a 500.",
         "operationId": "get_safety_api_charts_safety_get",
         "responses": {
@@ -8278,6 +9105,7 @@
     },
     "/api/charts/scanner/run": {
       "post": {
+        "deprecated": true,
         "description": "Run one discovered scanner across its universe via ScannerEngine.\n\nBody: {id, window_days?, as_of?}. The engine is the same one the strategy\nruntime uses; the market provider reads the datalake, so scanning is\noffline and deterministic (no broker calls). The scan is CPU/IO bound\nover every universe partition, so it runs in a worker thread \u2014 the\nevent loop must stay free for bar streaming while it grinds.\n\n``as_of`` is the decision instant: the clock the scan is made at,\nand the end of the provider read window.  It is required \u2014 a scan\nwith no clock has no \"as of\", and the old behaviour (a wall-clock\nwindow that the engine never even received, so every scan read\nnothing and reported a successful empty result) is the defect this\nreplaces.\n\nThree answers, and the status says which one it is:\n\n* 200 with ``results`` and a ``coverage`` object \u2014 the scan ran.\n  Coverage states how many instruments were readable, how many held\n  no bar, and how many of those held none because a read raised.  An\n  empty ``results`` here is the honest \"nothing matched\", and it is\n  only believed because the coverage beside it says the universe was\n  actually read.\n* 422 \u2014 the named window is one the datalake has nothing in.  The\n  caller chose an instant the record cannot answer.\n* 502 \u2014 the route's own input failed: a provider read raised, or the\n  scanner's universe was empty, so nothing could be read at all.  Not\n  the caller's request being wrong, and not this endpoint being\n  unavailable; the rationale is at the ``except`` below.",
         "operationId": "run_scanner_api_charts_scanner_run_post",
         "requestBody": {
@@ -8320,6 +9148,7 @@
     },
     "/api/charts/seasonality": {
       "post": {
+        "deprecated": true,
         "description": "Monthly seasonality heatmap over a datalake bar window.\n\nBody: {exchange, symbol, interval, from?, to?, params?}. ``params``\naccepts the engine's camelCase settings (startYear, cutoffPercent,\n...) or snake_case; the query params above override the same keys\nwhen present. Bars come from the parquet datalake (offline, like\nthe compute endpoint) already in the {time, close} shape\n``compute_seasonality`` tabulates. An unknown symbol yields an\nempty table, never a 500.",
         "operationId": "compute_seasonality_endpoint_api_charts_seasonality_post",
         "parameters": [
@@ -8508,6 +9337,7 @@
     },
     "/api/charts/strategies": {
       "get": {
+        "deprecated": true,
         "description": "Auto-discovered strategies (extensions package) + scanners.",
         "operationId": "list_strategies_api_charts_strategies_get",
         "responses": {
@@ -8530,6 +9360,7 @@
     },
     "/api/charts/symbols": {
       "get": {
+        "deprecated": true,
         "description": "Symbols available to chart, type-ahead ready.\n\n``source=datalake`` (default): every symbol actually in the datalake \u2014\nthe chart can only render what exists, so this is the honest list.\n``source=universe``: the universe CSV members (pre-datalake fallback).\nSearch (``q``) is a case-insensitive substring filter over the result.",
         "operationId": "list_symbols_api_charts_symbols_get",
         "parameters": [
@@ -8600,6 +9431,7 @@
     },
     "/api/charts/transforms/{transform_id}": {
       "post": {
+        "deprecated": true,
         "description": "Rebucket a bar window through one series transform (stateless).\n\nBody: {id, params?, bars: [{time, open, high, low, close, volume}]}.\nNo datalake or session is touched \u2014 the chart posts its visible\nwindow and gets the transformed bars back verbatim.",
         "operationId": "compute_transform_endpoint_api_charts_transforms__transform_id__post",
         "parameters": [
@@ -8802,8 +9634,237 @@
         ]
       }
     },
+    "/api/desk/evaluate": {
+      "post": {
+        "operationId": "evaluate_api_desk_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateResultResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "get_proposal_api_desk_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Proposal",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/proposals/{proposal_id}/confirm": {
+      "post": {
+        "operationId": "confirm_proposal_api_desk_proposals__proposal_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskConfirmResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Proposal",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/propose": {
+      "post": {
+        "operationId": "propose_api_desk_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/state": {
+      "get": {
+        "operationId": "desk_state_api_desk_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Desk State",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/workspace/heatmap": {
+      "post": {
+        "operationId": "sync_heatmap_route_api_desk_workspace_heatmap_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeatmapSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeatmapSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Heatmap Route",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
     "/api/intraday/restrictions/{exchange}:{symbol}": {
       "get": {
+        "deprecated": true,
         "description": "Restriction facts for one instrument, or 404 when unknown.",
         "operationId": "get_restrictions_api_intraday_restrictions__exchange___symbol__get",
         "parameters": [
@@ -8897,6 +9958,7 @@
     },
     "/api/lake/candles": {
       "post": {
+        "deprecated": true,
         "operationId": "lake_candles_api_lake_candles_post",
         "requestBody": {
           "content": {
@@ -9326,8 +10388,169 @@
         ]
       }
     },
+    "/api/market/future-chain/{underlying}": {
+      "get": {
+        "description": "Future contracts on an underlying, derived from the loaded master.",
+        "operationId": "get_future_chain_api_market_future_chain__underlying__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "underlying",
+            "required": true,
+            "schema": {
+              "title": "Underlying",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FutureChainResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Future Chain"
+      }
+    },
+    "/api/market/heatmap": {
+      "get": {
+        "operationId": "indian_heatmap_api_market_heatmap_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndianHeatmapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Indian Heatmap",
+        "tags": [
+          "market-overview"
+        ]
+      }
+    },
+    "/api/market/history/{instrument}": {
+      "get": {
+        "description": "Bars, datalake first then broker. Without ``from`` the window is the\nlast 365 days for daily and longer bars, else the last 30 days.",
+        "operationId": "market_history_api_market_history__instrument__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument",
+            "required": true,
+            "schema": {
+              "title": "Instrument",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeframe",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "title": "Timeframe",
+              "type": "string"
+            }
+          },
+          {
+            "description": "epoch ms; default below",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "epoch ms; default below",
+              "title": "From"
+            }
+          },
+          {
+            "description": "epoch ms; default now",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "epoch ms; default now",
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market History",
+        "tags": [
+          "market"
+        ]
+      }
+    },
     "/api/market/indian-heatmap": {
       "get": {
+        "deprecated": true,
         "operationId": "indian_heatmap_api_market_indian_heatmap_get",
         "responses": {
           "200": {
@@ -9345,6 +10568,190 @@
         "tags": [
           "market-overview"
         ]
+      }
+    },
+    "/api/market/instruments": {
+      "get": {
+        "description": "Search instruments by query string.",
+        "operationId": "search_instruments_api_market_instruments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SearchResultItem"
+                  },
+                  "title": "Response Search Instruments Api Market Instruments Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Instruments"
+      }
+    },
+    "/api/market/news": {
+      "get": {
+        "operationId": "news_api_market_news_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "instruments",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Instruments",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatNewsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "News"
+      }
+    },
+    "/api/market/option-chain/{underlying}": {
+      "get": {
+        "description": "Option chain for an underlying.\n\n``underlying`` accepts ``EXCHANGE:SYMBOL`` (e.g. ``MCX:GOLD``), a\nregistry alias/key, or a bare symbol resolved from the loaded master.\nNFO/BFO chains come from the live REST endpoint (OI/volume/greeks);\nMCX and other non-NFO exchanges are derived from the instrument master.\nAn optional ``expiry`` (YYYY-MM-DD) filters to a single expiry.\n``live=true`` enriches the nearest expiry's strikes with real-time\nLTP / OI / volume (best-effort batch quotes for the ATM region).",
+        "operationId": "get_option_chain_api_market_option_chain__underlying__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "underlying",
+            "required": true,
+            "schema": {
+              "title": "Underlying",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expiry",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expiry"
+            }
+          },
+          {
+            "in": "query",
+            "name": "live",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Live",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionChainResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Option Chain"
       }
     },
     "/api/market/overview": {
@@ -9400,8 +10807,645 @@
         ]
       }
     },
+    "/api/market/quotes/{instrument}": {
+      "get": {
+        "description": "One quote: 1 s cache, single flight, broker failover.",
+        "operationId": "market_quote_api_market_quotes__instrument__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument",
+            "required": true,
+            "schema": {
+              "title": "Instrument",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketQuote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Quote",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/restrictions/{exchange}:{symbol}": {
+      "get": {
+        "description": "Restriction facts for one instrument, or 404 when unknown.",
+        "operationId": "get_restrictions_api_market_restrictions__exchange___symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "exchange",
+            "required": true,
+            "schema": {
+              "title": "Exchange",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestrictionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Restrictions",
+        "tags": [
+          "intraday"
+        ]
+      }
+    },
+    "/api/options/payoff": {
+      "post": {
+        "operationId": "options_payoff_api_options_payoff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionsPayoffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsPayoffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Options Payoff",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/options/strategy-compare": {
+      "post": {
+        "operationId": "options_compare_api_options_strategy_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionsCompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsCompareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Options Compare",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/options/volatility-surface": {
+      "post": {
+        "operationId": "volatility_surface_api_options_volatility_surface_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolSurfaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolSurfaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Volatility Surface",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/options/volatility-surface/diagnostics": {
+      "post": {
+        "operationId": "volatility_surface_diagnostics_api_options_volatility_surface_diagnostics_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolSurfaceDiagnosticsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolSurfaceDiagnosticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Volatility Surface Diagnostics",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/orders": {
+      "get": {
+        "operationId": "list_orders_api_orders_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrderResponse"
+                  },
+                  "title": "Response List Orders Api Orders Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orders"
+      },
+      "post": {
+        "operationId": "place_order_api_orders_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceOrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Place Order"
+      }
+    },
+    "/api/orders/bracket": {
+      "post": {
+        "operationId": "place_bracket_order_api_orders_bracket_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BracketOrderRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Place Bracket Order"
+      }
+    },
+    "/api/orders/{order_id}": {
+      "delete": {
+        "operationId": "cancel_order_api_orders__order_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Order"
+      },
+      "get": {
+        "operationId": "get_order_api_orders__order_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Order"
+      },
+      "put": {
+        "operationId": "modify_order_api_orders__order_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Modify Order"
+      }
+    },
+    "/api/portfolio": {
+      "get": {
+        "description": "The session's own book and its account in one read, on the one wire\nconvention: numbers, ``ts`` in epoch milliseconds. Replaces ``/positions``,\n``/holdings`` and ``/account``.",
+        "operationId": "get_portfolio_api_portfolio_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Portfolio",
+        "tags": [
+          "portfolio"
+        ]
+      }
+    },
+    "/api/portfolio/export.csv": {
+      "get": {
+        "description": "CSV export over the canonical position rows (Node /api/portfolio/export.csv).\n\nSame header/columns as the Node desk export; values come from the core\nprojection rows, never a second book. Exempt from the response-model\nguard: a CSV download is not a JSON wire shape.",
+        "operationId": "export_portfolio_csv_api_portfolio_export_csv_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {},
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Portfolio positions as CSV"
+          }
+        },
+        "summary": "Export Portfolio Csv"
+      }
+    },
     "/api/research-artifacts": {
       "get": {
+        "deprecated": true,
         "operationId": "list_artifacts_api_research_artifacts_get",
         "parameters": [
           {
@@ -9443,6 +11487,7 @@
         ]
       },
       "post": {
+        "deprecated": true,
         "operationId": "create_artifact_api_research_artifacts_post",
         "requestBody": {
           "content": {
@@ -9484,6 +11529,7 @@
     },
     "/api/research-artifacts/revision/{revision_id}": {
       "get": {
+        "deprecated": true,
         "operationId": "get_revision_api_research_artifacts_revision__revision_id__get",
         "parameters": [
           {
@@ -9526,6 +11572,7 @@
     },
     "/api/research-artifacts/{artifact_id}": {
       "get": {
+        "deprecated": true,
         "operationId": "get_artifact_api_research_artifacts__artifact_id__get",
         "parameters": [
           {
@@ -9568,6 +11615,7 @@
     },
     "/api/research-artifacts/{artifact_id}/compare": {
       "get": {
+        "deprecated": true,
         "operationId": "compare_revisions_api_research_artifacts__artifact_id__compare_get",
         "parameters": [
           {
@@ -9630,6 +11678,7 @@
     },
     "/api/research-artifacts/{artifact_id}/export": {
       "get": {
+        "deprecated": true,
         "operationId": "export_artifact_api_research_artifacts__artifact_id__export_get",
         "parameters": [
           {
@@ -9712,8 +11761,530 @@
         ]
       }
     },
+    "/api/research/artifacts": {
+      "get": {
+        "operationId": "list_artifacts_api_api_research_artifacts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Query",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Artifacts Api",
+        "tags": [
+          "research-artifacts"
+        ]
+      },
+      "post": {
+        "operationId": "create_artifact_api_api_research_artifacts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchArtifactCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Artifact Api",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research/artifacts/revision/{revision_id}": {
+      "get": {
+        "operationId": "get_revision_api_api_research_artifacts_revision__revision_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Revision Api",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research/artifacts/{artifact_id}": {
+      "get": {
+        "operationId": "get_artifact_api_api_research_artifacts__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchArtifactOneResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Api",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research/artifacts/{artifact_id}/compare": {
+      "get": {
+        "operationId": "compare_revisions_api_api_research_artifacts__artifact_id__compare_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_revision_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "From Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_revision_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "To Revision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCompareEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare Revisions Api",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research/artifacts/{artifact_id}/export": {
+      "get": {
+        "operationId": "export_artifact_api_api_research_artifacts__artifact_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Revision Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Artifact Api",
+        "tags": [
+          "research-artifacts"
+        ]
+      }
+    },
+    "/api/research/runs": {
+      "get": {
+        "operationId": "list_runs_api_research_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ResearchRunListItem"
+                  },
+                  "title": "Response List Runs Api Research Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "research"
+        ]
+      },
+      "post": {
+        "operationId": "submit_run_api_research_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchRunSubmitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Run",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/api/research/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_research_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/api/research/runs/{run_id}/preview": {
+      "get": {
+        "operationId": "get_run_preview_api_research_runs__run_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchRunPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Preview",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/api/research/runs/{run_id}/status": {
+      "get": {
+        "operationId": "run_status_api_research_runs__run_id__status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Status"
+      }
+    },
     "/api/runs": {
       "get": {
+        "deprecated": true,
         "operationId": "list_runs_api_runs_get",
         "parameters": [
           {
@@ -9759,6 +12330,7 @@
         ]
       },
       "post": {
+        "deprecated": true,
         "operationId": "submit_run_api_runs_post",
         "requestBody": {
           "content": {
@@ -9800,6 +12372,7 @@
     },
     "/api/runs/{run_id}": {
       "get": {
+        "deprecated": true,
         "operationId": "get_run_api_runs__run_id__get",
         "parameters": [
           {
@@ -9842,6 +12415,7 @@
     },
     "/api/runs/{run_id}/preview": {
       "get": {
+        "deprecated": true,
         "operationId": "get_run_preview_api_runs__run_id__preview_get",
         "parameters": [
           {
@@ -9882,8 +12456,151 @@
         ]
       }
     },
+    "/api/safety": {
+      "get": {
+        "operationId": "safety_status_api_safety_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafetyStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Safety Status",
+        "tags": [
+          "safety"
+        ]
+      }
+    },
+    "/api/safety/kill-switch": {
+      "post": {
+        "operationId": "safety_kill_switch_api_safety_kill_switch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillSwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafetyKillSwitchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Safety Kill Switch",
+        "tags": [
+          "safety"
+        ]
+      }
+    },
+    "/api/safety/live-orders": {
+      "post": {
+        "operationId": "safety_live_orders_api_safety_live_orders_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveOrdersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafetyLiveOrdersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Safety Live Orders",
+        "tags": [
+          "safety"
+        ]
+      }
+    },
+    "/api/system/day-state": {
+      "get": {
+        "operationId": "day_state_api_system_day_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Day State"
+      }
+    },
+    "/api/system/status": {
+      "get": {
+        "operationId": "system_status_api_system_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "System Status",
+        "tags": [
+          "system"
+        ]
+      }
+    },
     "/day-state": {
       "get": {
+        "deprecated": true,
         "operationId": "day_state_day_state_get",
         "responses": {
           "200": {
@@ -9902,6 +12619,7 @@
     },
     "/desk/evaluate": {
       "post": {
+        "deprecated": true,
         "operationId": "evaluate_desk_evaluate_post",
         "requestBody": {
           "content": {
@@ -9943,6 +12661,7 @@
     },
     "/desk/orders/{order_id}/cancel": {
       "post": {
+        "deprecated": true,
         "operationId": "cancel_order_desk_orders__order_id__cancel_post",
         "parameters": [
           {
@@ -9995,6 +12714,7 @@
     },
     "/desk/proposals/{proposal_id}": {
       "get": {
+        "deprecated": true,
         "operationId": "get_proposal_desk_proposals__proposal_id__get",
         "parameters": [
           {
@@ -10037,6 +12757,7 @@
     },
     "/desk/proposals/{proposal_id}/confirm": {
       "post": {
+        "deprecated": true,
         "operationId": "confirm_proposal_desk_proposals__proposal_id__confirm_post",
         "parameters": [
           {
@@ -10079,6 +12800,7 @@
     },
     "/desk/propose": {
       "post": {
+        "deprecated": true,
         "operationId": "propose_desk_propose_post",
         "requestBody": {
           "content": {
@@ -10120,6 +12842,7 @@
     },
     "/desk/state": {
       "get": {
+        "deprecated": true,
         "operationId": "desk_state_desk_state_get",
         "responses": {
           "200": {
@@ -10141,6 +12864,7 @@
     },
     "/desk/workspace/heatmap": {
       "post": {
+        "deprecated": true,
         "operationId": "sync_heatmap_route_desk_workspace_heatmap_post",
         "requestBody": {
           "content": {
@@ -10182,6 +12906,7 @@
     },
     "/extensions": {
       "get": {
+        "deprecated": true,
         "description": "List broker capability flags.",
         "operationId": "list_extensions_extensions_get",
         "responses": {
@@ -10201,6 +12926,7 @@
     },
     "/future-chain/{underlying}": {
       "get": {
+        "deprecated": true,
         "description": "Future contracts on an underlying, derived from the loaded master.",
         "operationId": "get_future_chain_future_chain__underlying__get",
         "parameters": [
@@ -10241,6 +12967,7 @@
     },
     "/health": {
       "get": {
+        "deprecated": true,
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -10295,6 +13022,7 @@
     },
     "/history/{instrument_id}": {
       "get": {
+        "deprecated": true,
         "description": "Get historical bars for an instrument.",
         "operationId": "get_history_history__instrument_id__get",
         "parameters": [
@@ -10359,6 +13087,7 @@
     },
     "/holdings": {
       "get": {
+        "deprecated": true,
         "description": "Get holdings (long-term positions).",
         "operationId": "get_holdings_holdings_get",
         "responses": {
@@ -10398,6 +13127,7 @@
     },
     "/option-chain/{underlying}": {
       "get": {
+        "deprecated": true,
         "description": "Option chain for an underlying.\n\n``underlying`` accepts ``EXCHANGE:SYMBOL`` (e.g. ``MCX:GOLD``), a\nregistry alias/key, or a bare symbol resolved from the loaded master.\nNFO/BFO chains come from the live REST endpoint (OI/volume/greeks);\nMCX and other non-NFO exchanges are derived from the instrument master.\nAn optional ``expiry`` (YYYY-MM-DD) filters to a single expiry.\n``live=true`` enriches the nearest expiry's strikes with real-time\nLTP / OI / volume (best-effort batch quotes for the ATM region).",
         "operationId": "get_option_chain_option_chain__underlying__get",
         "parameters": [
@@ -10464,6 +13194,7 @@
     },
     "/options/payoff": {
       "post": {
+        "deprecated": true,
         "operationId": "options_payoff_options_payoff_post",
         "requestBody": {
           "content": {
@@ -10505,6 +13236,7 @@
     },
     "/options/strategy-compare": {
       "post": {
+        "deprecated": true,
         "operationId": "options_compare_options_strategy_compare_post",
         "requestBody": {
           "content": {
@@ -10546,6 +13278,7 @@
     },
     "/options/volatility-surface": {
       "post": {
+        "deprecated": true,
         "operationId": "volatility_surface_options_volatility_surface_post",
         "requestBody": {
           "content": {
@@ -10587,6 +13320,7 @@
     },
     "/options/volatility-surface/diagnostics": {
       "post": {
+        "deprecated": true,
         "operationId": "volatility_surface_diagnostics_options_volatility_surface_diagnostics_post",
         "requestBody": {
           "content": {
@@ -10628,6 +13362,7 @@
     },
     "/orders": {
       "get": {
+        "deprecated": true,
         "operationId": "list_orders_orders_get",
         "parameters": [
           {
@@ -10696,6 +13431,7 @@
         "summary": "List Orders"
       },
       "post": {
+        "deprecated": true,
         "operationId": "place_order_orders_post",
         "parameters": [
           {
@@ -10752,6 +13488,7 @@
     },
     "/orders/bracket": {
       "post": {
+        "deprecated": true,
         "operationId": "place_bracket_order_orders_bracket_post",
         "parameters": [
           {
@@ -10808,6 +13545,7 @@
     },
     "/orders/{order_id}": {
       "delete": {
+        "deprecated": true,
         "operationId": "cancel_order_orders__order_id__delete",
         "parameters": [
           {
@@ -10861,6 +13599,7 @@
         "summary": "Cancel Order"
       },
       "get": {
+        "deprecated": true,
         "operationId": "get_order_orders__order_id__get",
         "parameters": [
           {
@@ -10898,6 +13637,7 @@
         "summary": "Get Order"
       },
       "put": {
+        "deprecated": true,
         "operationId": "modify_order_orders__order_id__put",
         "parameters": [
           {
@@ -10963,6 +13703,7 @@
     },
     "/portfolio/export.csv": {
       "get": {
+        "deprecated": true,
         "description": "CSV export over the canonical position rows (Node /api/portfolio/export.csv).\n\nSame header/columns as the Node desk export; values come from the core\nprojection rows, never a second book. Exempt from the response-model\nguard: a CSV download is not a JSON wire shape.",
         "operationId": "export_portfolio_csv_portfolio_export_csv_get",
         "responses": {
@@ -10983,6 +13724,7 @@
     },
     "/positions": {
       "get": {
+        "deprecated": true,
         "operationId": "get_positions_positions_get",
         "parameters": [
           {
@@ -11033,6 +13775,7 @@
     },
     "/quotes/{exchange}:{symbol}": {
       "get": {
+        "deprecated": true,
         "description": "Get real-time quote for an instrument.",
         "operationId": "get_quote_quotes__exchange___symbol__get",
         "parameters": [
@@ -11082,6 +13825,7 @@
     },
     "/runs/{run_id}/status": {
       "get": {
+        "deprecated": true,
         "operationId": "run_status_runs__run_id__status_get",
         "parameters": [
           {
@@ -11121,6 +13865,7 @@
     },
     "/safety": {
       "get": {
+        "deprecated": true,
         "operationId": "safety_status_safety_get",
         "responses": {
           "200": {
@@ -11142,6 +13887,7 @@
     },
     "/safety/kill-switch": {
       "post": {
+        "deprecated": true,
         "operationId": "safety_kill_switch_safety_kill_switch_post",
         "requestBody": {
           "content": {
@@ -11183,6 +13929,7 @@
     },
     "/safety/live-orders": {
       "post": {
+        "deprecated": true,
         "operationId": "safety_live_orders_safety_live_orders_post",
         "requestBody": {
           "content": {
@@ -11224,6 +13971,7 @@
     },
     "/search": {
       "get": {
+        "deprecated": true,
         "description": "Search instruments by query string.",
         "operationId": "search_instruments_search_get",
         "parameters": [
@@ -11268,6 +14016,7 @@
     },
     "/v1/brokers": {
       "get": {
+        "deprecated": true,
         "operationId": "brokers_v1_brokers_get",
         "responses": {
           "200": {
@@ -11286,6 +14035,7 @@
     },
     "/v1/health": {
       "get": {
+        "deprecated": true,
         "operationId": "compat_health_v1_health_get",
         "responses": {
           "200": {
@@ -11304,6 +14054,7 @@
     },
     "/v1/news": {
       "get": {
+        "deprecated": true,
         "operationId": "news_v1_news_get",
         "parameters": [
           {

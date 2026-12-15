@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Account */
+        /**
+         * Get Account
+         * @deprecated
+         */
         get: operations["get_account_account_get"];
         put?: never;
         post?: never;
@@ -342,6 +345,237 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analytics/backtest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Backtest
+         * @description Backtest one strategy over a datalake window via BacktestEngine.
+         *
+         *     Body: {exchange, symbol, interval, from?, to?, strategy, params?,
+         *     initial_capital?}. The engine is the SAME spine live uses
+         *     (ExecutionEngine + PositionAccountant + fees); this endpoint only wires
+         *     datalake bars into it. Trades come back as chart markers; the equity
+         *     curve as an overlayable line.
+         *
+         *     The engine is built by :func:`_backtest_engine`, so fees, slippage and
+         *     the cash gate are always on. A run whose capital cannot pay for a fill
+         *     raises out of the engine and is answered 422 with the typed error
+         *     envelope — the alternative, which is what this route used to do, is a
+         *     200 carrying a curve that flatters the strategy (AC-2).
+         *
+         *     The engine grinds the window bar by bar, so ``run`` is handed to a
+         *     worker thread: ``/ws/stream`` shares this event loop, and a backtest
+         *     left on it stalls the live feed for its whole duration.
+         */
+        post: operations["run_backtest_api_analytics_backtest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Indicators
+         * @description The whole indicator catalogue: ids, param schemas, plot shapes.
+         *
+         *     The frontend builds its indicator menu entirely from this; adding an
+         *     entry to the backend registry is the entire act of shipping an
+         *     indicator to the UI.
+         */
+        get: operations["list_indicators_api_analytics_indicators_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/indicators/compute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Indicator Endpoint
+         * @description Compute one registered indicator over the SAME bar window the
+         *     chart holds, so returned points are index-aligned with its bars.
+         *
+         *     Body: {exchange, symbol, interval, from?, to?, id, params?}.
+         *     Points carry null (never NaN — json.dumps would emit a bare NaN and
+         *     break JSON parsing) wherever the indicator has no value yet.
+         */
+        post: operations["compute_indicator_endpoint_api_analytics_indicators_compute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Profile Endpoint
+         * @description Compute one profile study (or the seasonality table) over the bar
+         *     window the chart holds (stateless).
+         *
+         *     Body: {id, params?, bars: [{time, open, high, low, close, volume}]}.
+         *     Seasonality dispatches to ``compute_seasonality`` (it returns a table,
+         *     not a profile); every other id routes to ``compute_profile``. No
+         *     datalake or session is touched — bars come from the request body.
+         */
+        post: operations["compute_profile_endpoint_api_analytics_profiles__profile_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/scanner/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Scanner
+         * @description Run one discovered scanner across its universe via ScannerEngine.
+         *
+         *     Body: {id, window_days?, as_of?}. The engine is the same one the strategy
+         *     runtime uses; the market provider reads the datalake, so scanning is
+         *     offline and deterministic (no broker calls). The scan is CPU/IO bound
+         *     over every universe partition, so it runs in a worker thread — the
+         *     event loop must stay free for bar streaming while it grinds.
+         *
+         *     ``as_of`` is the decision instant: the clock the scan is made at,
+         *     and the end of the provider read window.  It is required — a scan
+         *     with no clock has no "as of", and the old behaviour (a wall-clock
+         *     window that the engine never even received, so every scan read
+         *     nothing and reported a successful empty result) is the defect this
+         *     replaces.
+         *
+         *     Three answers, and the status says which one it is:
+         *
+         *     * 200 with ``results`` and a ``coverage`` object — the scan ran.
+         *       Coverage states how many instruments were readable, how many held
+         *       no bar, and how many of those held none because a read raised.  An
+         *       empty ``results`` here is the honest "nothing matched", and it is
+         *       only believed because the coverage beside it says the universe was
+         *       actually read.
+         *     * 422 — the named window is one the datalake has nothing in.  The
+         *       caller chose an instant the record cannot answer.
+         *     * 502 — the route's own input failed: a provider read raised, or the
+         *       scanner's universe was empty, so nothing could be read at all.  Not
+         *       the caller's request being wrong, and not this endpoint being
+         *       unavailable; the rationale is at the ``except`` below.
+         */
+        post: operations["run_scanner_api_analytics_scanner_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/seasonality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Seasonality Endpoint
+         * @description Monthly seasonality heatmap over a datalake bar window.
+         *
+         *     Body: {exchange, symbol, interval, from?, to?, params?}. ``params``
+         *     accepts the engine's camelCase settings (startYear, cutoffPercent,
+         *     ...) or snake_case; the query params above override the same keys
+         *     when present. Bars come from the parquet datalake (offline, like
+         *     the compute endpoint) already in the {time, close} shape
+         *     ``compute_seasonality`` tabulates. An unknown symbol yields an
+         *     empty table, never a 500.
+         */
+        post: operations["compute_seasonality_endpoint_api_analytics_seasonality_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/strategies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategies
+         * @description Auto-discovered strategies (extensions package) + scanners.
+         */
+        get: operations["list_strategies_api_analytics_strategies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analytics/transforms/{transform_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Transform Endpoint
+         * @description Rebucket a bar window through one series transform (stateless).
+         *
+         *     Body: {id, params?, bars: [{time, open, high, low, close, volume}]}.
+         *     No datalake or session is touched — the chart posts its visible
+         *     window and gets the transformed bars back verbatim.
+         */
+        post: operations["compute_transform_endpoint_api_analytics_transforms__transform_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/charts/account": {
         parameters: {
             query?: never;
@@ -351,6 +585,7 @@ export interface paths {
         };
         /**
          * Get Account
+         * @deprecated
          * @description Account snapshot for the chart host's account panel.
          *
          *     Returns balance, margin, net P&L and the positions the engine is
@@ -378,6 +613,7 @@ export interface paths {
         put?: never;
         /**
          * Run Backtest
+         * @deprecated
          * @description Backtest one strategy over a datalake window via BacktestEngine.
          *
          *     Body: {exchange, symbol, interval, from?, to?, strategy, params?,
@@ -412,6 +648,7 @@ export interface paths {
         };
         /**
          * Get Book
+         * @deprecated
          * @description Chart-shaped working book: orders + positions in the trade tier's
          *     vocabulary (openalgo-charts Order/Position). Read-only; writes go
          *     through the existing /orders endpoints so they traverse the same
@@ -435,6 +672,7 @@ export interface paths {
         };
         /**
          * Get History
+         * @deprecated
          * @description Closed OHLCV bars for the chart, oldest first.
          *
          *     Source precedence: parquet datalake first (offline, deterministic),
@@ -461,6 +699,7 @@ export interface paths {
         };
         /**
          * List Indicators
+         * @deprecated
          * @description The whole indicator catalogue: ids, param schemas, plot shapes.
          *
          *     The frontend builds its indicator menu entirely from this; adding an
@@ -487,6 +726,7 @@ export interface paths {
         put?: never;
         /**
          * Compute Indicator Endpoint
+         * @deprecated
          * @description Compute one registered indicator over the SAME bar window the
          *     chart holds, so returned points are index-aligned with its bars.
          *
@@ -512,6 +752,7 @@ export interface paths {
         put?: never;
         /**
          * Compute Profile Endpoint
+         * @deprecated
          * @description Compute one profile study (or the seasonality table) over the bar
          *     window the chart holds (stateless).
          *
@@ -536,6 +777,7 @@ export interface paths {
         };
         /**
          * Get Safety
+         * @deprecated
          * @description The whole safety picture in one call (AC-17).
          *
          *     Feed state and last-event age, unresolved UNKNOWN orders with their age
@@ -568,6 +810,7 @@ export interface paths {
         put?: never;
         /**
          * Run Scanner
+         * @deprecated
          * @description Run one discovered scanner across its universe via ScannerEngine.
          *
          *     Body: {id, window_days?, as_of?}. The engine is the same one the strategy
@@ -616,6 +859,7 @@ export interface paths {
         put?: never;
         /**
          * Compute Seasonality Endpoint
+         * @deprecated
          * @description Monthly seasonality heatmap over a datalake bar window.
          *
          *     Body: {exchange, symbol, interval, from?, to?, params?}. ``params``
@@ -642,6 +886,7 @@ export interface paths {
         };
         /**
          * List Strategies
+         * @deprecated
          * @description Auto-discovered strategies (extensions package) + scanners.
          */
         get: operations["list_strategies_api_charts_strategies_get"];
@@ -662,6 +907,7 @@ export interface paths {
         };
         /**
          * List Symbols
+         * @deprecated
          * @description Symbols available to chart, type-ahead ready.
          *
          *     ``source=datalake`` (default): every symbol actually in the datalake —
@@ -689,6 +935,7 @@ export interface paths {
         put?: never;
         /**
          * Compute Transform Endpoint
+         * @deprecated
          * @description Rebucket a bar window through one series transform (stateless).
          *
          *     Body: {id, params?, bars: [{time, open, high, low, close, volume}]}.
@@ -741,6 +988,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/desk/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate */
+        post: operations["evaluate_api_desk_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desk/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proposal */
+        get: operations["get_proposal_api_desk_proposals__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desk/proposals/{proposal_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Proposal */
+        post: operations["confirm_proposal_api_desk_proposals__proposal_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desk/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose */
+        post: operations["propose_api_desk_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desk/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Desk State */
+        get: operations["desk_state_api_desk_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desk/workspace/heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Heatmap Route */
+        post: operations["sync_heatmap_route_api_desk_workspace_heatmap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/intraday/restrictions/{exchange}:{symbol}": {
         parameters: {
             query?: never;
@@ -750,6 +1099,7 @@ export interface paths {
         };
         /**
          * Get Restrictions
+         * @deprecated
          * @description Restriction facts for one instrument, or 404 when unknown.
          */
         get: operations["get_restrictions_api_intraday_restrictions__exchange___symbol__get"];
@@ -787,7 +1137,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Lake Candles */
+        /**
+         * Lake Candles
+         * @deprecated
+         */
         post: operations["lake_candles_api_lake_candles_post"];
         delete?: never;
         options?: never;
@@ -965,7 +1318,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/market/indian-heatmap": {
+    "/api/market/future-chain/{underlying}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Future Chain
+         * @description Future contracts on an underlying, derived from the loaded master.
+         */
+        get: operations["get_future_chain_api_market_future_chain__underlying__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/heatmap": {
         parameters: {
             query?: never;
             header?: never;
@@ -973,7 +1346,113 @@ export interface paths {
             cookie?: never;
         };
         /** Indian Heatmap */
+        get: operations["indian_heatmap_api_market_heatmap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/history/{instrument}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market History
+         * @description Bars, datalake first then broker. Without ``from`` the window is the
+         *     last 365 days for daily and longer bars, else the last 30 days.
+         */
+        get: operations["market_history_api_market_history__instrument__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/indian-heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Indian Heatmap
+         * @deprecated
+         */
         get: operations["indian_heatmap_api_market_indian_heatmap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/instruments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Instruments
+         * @description Search instruments by query string.
+         */
+        get: operations["search_instruments_api_market_instruments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** News */
+        get: operations["news_api_market_news_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/option-chain/{underlying}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Option Chain
+         * @description Option chain for an underlying.
+         *
+         *     ``underlying`` accepts ``EXCHANGE:SYMBOL`` (e.g. ``MCX:GOLD``), a
+         *     registry alias/key, or a bare symbol resolved from the loaded master.
+         *     NFO/BFO chains come from the live REST endpoint (OI/volume/greeks);
+         *     MCX and other non-NFO exchanges are derived from the instrument master.
+         *     An optional ``expiry`` (YYYY-MM-DD) filters to a single expiry.
+         *     ``live=true`` enriches the nearest expiry's strikes with real-time
+         *     LTP / OI / volume (best-effort batch quotes for the ATM region).
+         */
+        get: operations["get_option_chain_api_market_option_chain__underlying__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -999,6 +1478,214 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/quotes/{instrument}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market Quote
+         * @description One quote: 1 s cache, single flight, broker failover.
+         */
+        get: operations["market_quote_api_market_quotes__instrument__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/restrictions/{exchange}:{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Restrictions
+         * @description Restriction facts for one instrument, or 404 when unknown.
+         */
+        get: operations["get_restrictions_api_market_restrictions__exchange___symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/options/payoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Options Payoff */
+        post: operations["options_payoff_api_options_payoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/options/strategy-compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Options Compare */
+        post: operations["options_compare_api_options_strategy_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/options/volatility-surface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Volatility Surface */
+        post: operations["volatility_surface_api_options_volatility_surface_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/options/volatility-surface/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Volatility Surface Diagnostics */
+        post: operations["volatility_surface_diagnostics_api_options_volatility_surface_diagnostics_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Orders */
+        get: operations["list_orders_api_orders_get"];
+        put?: never;
+        /** Place Order */
+        post: operations["place_order_api_orders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orders/bracket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Place Bracket Order */
+        post: operations["place_bracket_order_api_orders_bracket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orders/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Order */
+        get: operations["get_order_api_orders__order_id__get"];
+        /** Modify Order */
+        put: operations["modify_order_api_orders__order_id__put"];
+        post?: never;
+        /** Cancel Order */
+        delete: operations["cancel_order_api_orders__order_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Portfolio
+         * @description The session's own book and its account in one read, on the one wire
+         *     convention: numbers, ``ts`` in epoch milliseconds. Replaces ``/positions``,
+         *     ``/holdings`` and ``/account``.
+         */
+        get: operations["get_portfolio_api_portfolio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Portfolio Csv
+         * @description CSV export over the canonical position rows (Node /api/portfolio/export.csv).
+         *
+         *     Same header/columns as the Node desk export; values come from the core
+         *     projection rows, never a second book. Exempt from the response-model
+         *     guard: a CSV download is not a JSON wire shape.
+         */
+        get: operations["export_portfolio_csv_api_portfolio_export_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/research-artifacts": {
         parameters: {
             query?: never;
@@ -1006,10 +1693,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Artifacts */
+        /**
+         * List Artifacts
+         * @deprecated
+         */
         get: operations["list_artifacts_api_research_artifacts_get"];
         put?: never;
-        /** Create Artifact */
+        /**
+         * Create Artifact
+         * @deprecated
+         */
         post: operations["create_artifact_api_research_artifacts_post"];
         delete?: never;
         options?: never;
@@ -1024,7 +1717,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Revision */
+        /**
+         * Get Revision
+         * @deprecated
+         */
         get: operations["get_revision_api_research_artifacts_revision__revision_id__get"];
         put?: never;
         post?: never;
@@ -1041,7 +1737,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Artifact */
+        /**
+         * Get Artifact
+         * @deprecated
+         */
         get: operations["get_artifact_api_research_artifacts__artifact_id__get"];
         put?: never;
         post?: never;
@@ -1058,7 +1757,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Compare Revisions */
+        /**
+         * Compare Revisions
+         * @deprecated
+         */
         get: operations["compare_revisions_api_research_artifacts__artifact_id__compare_get"];
         put?: never;
         post?: never;
@@ -1075,8 +1777,166 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export Artifact */
+        /**
+         * Export Artifact
+         * @deprecated
+         */
         get: operations["export_artifact_api_research_artifacts__artifact_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Artifacts Api */
+        get: operations["list_artifacts_api_api_research_artifacts_get"];
+        put?: never;
+        /** Create Artifact Api */
+        post: operations["create_artifact_api_api_research_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/artifacts/revision/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Revision Api */
+        get: operations["get_revision_api_api_research_artifacts_revision__revision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact Api */
+        get: operations["get_artifact_api_api_research_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/artifacts/{artifact_id}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare Revisions Api */
+        get: operations["compare_revisions_api_api_research_artifacts__artifact_id__compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/artifacts/{artifact_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Artifact Api */
+        get: operations["export_artifact_api_api_research_artifacts__artifact_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs_api_research_runs_get"];
+        put?: never;
+        /** Submit Run */
+        post: operations["submit_run_api_research_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_api_research_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/runs/{run_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Preview */
+        get: operations["get_run_preview_api_research_runs__run_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/research/runs/{run_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run Status */
+        get: operations["run_status_api_research_runs__run_id__status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1092,10 +1952,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Runs */
+        /**
+         * List Runs
+         * @deprecated
+         */
         get: operations["list_runs_api_runs_get"];
         put?: never;
-        /** Submit Run */
+        /**
+         * Submit Run
+         * @deprecated
+         */
         post: operations["submit_run_api_runs_post"];
         delete?: never;
         options?: never;
@@ -1110,7 +1976,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Run */
+        /**
+         * Get Run
+         * @deprecated
+         */
         get: operations["get_run_api_runs__run_id__get"];
         put?: never;
         post?: never;
@@ -1127,8 +1996,96 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Run Preview */
+        /**
+         * Get Run Preview
+         * @deprecated
+         */
         get: operations["get_run_preview_api_runs__run_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/safety": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Safety Status */
+        get: operations["safety_status_api_safety_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/safety/kill-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Safety Kill Switch */
+        post: operations["safety_kill_switch_api_safety_kill_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/safety/live-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Safety Live Orders */
+        post: operations["safety_live_orders_api_safety_live_orders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/day-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Day State */
+        get: operations["day_state_api_system_day_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** System Status */
+        get: operations["system_status_api_system_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1144,7 +2101,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Day State */
+        /**
+         * Day State
+         * @deprecated
+         */
         get: operations["day_state_day_state_get"];
         put?: never;
         post?: never;
@@ -1163,7 +2123,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Evaluate */
+        /**
+         * Evaluate
+         * @deprecated
+         */
         post: operations["evaluate_desk_evaluate_post"];
         delete?: never;
         options?: never;
@@ -1180,7 +2143,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel Order */
+        /**
+         * Cancel Order
+         * @deprecated
+         */
         post: operations["cancel_order_desk_orders__order_id__cancel_post"];
         delete?: never;
         options?: never;
@@ -1195,7 +2161,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Proposal */
+        /**
+         * Get Proposal
+         * @deprecated
+         */
         get: operations["get_proposal_desk_proposals__proposal_id__get"];
         put?: never;
         post?: never;
@@ -1214,7 +2183,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm Proposal */
+        /**
+         * Confirm Proposal
+         * @deprecated
+         */
         post: operations["confirm_proposal_desk_proposals__proposal_id__confirm_post"];
         delete?: never;
         options?: never;
@@ -1231,7 +2203,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Propose */
+        /**
+         * Propose
+         * @deprecated
+         */
         post: operations["propose_desk_propose_post"];
         delete?: never;
         options?: never;
@@ -1246,7 +2221,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Desk State */
+        /**
+         * Desk State
+         * @deprecated
+         */
         get: operations["desk_state_desk_state_get"];
         put?: never;
         post?: never;
@@ -1265,7 +2243,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sync Heatmap Route */
+        /**
+         * Sync Heatmap Route
+         * @deprecated
+         */
         post: operations["sync_heatmap_route_desk_workspace_heatmap_post"];
         delete?: never;
         options?: never;
@@ -1282,6 +2263,7 @@ export interface paths {
         };
         /**
          * List Extensions
+         * @deprecated
          * @description List broker capability flags.
          */
         get: operations["list_extensions_extensions_get"];
@@ -1302,6 +2284,7 @@ export interface paths {
         };
         /**
          * Get Future Chain
+         * @deprecated
          * @description Future contracts on an underlying, derived from the loaded master.
          */
         get: operations["get_future_chain_future_chain__underlying__get"];
@@ -1320,7 +2303,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Health */
+        /**
+         * Health
+         * @deprecated
+         */
         get: operations["health_health_get"];
         put?: never;
         post?: never;
@@ -1373,6 +2359,7 @@ export interface paths {
         };
         /**
          * Get History
+         * @deprecated
          * @description Get historical bars for an instrument.
          */
         get: operations["get_history_history__instrument_id__get"];
@@ -1393,6 +2380,7 @@ export interface paths {
         };
         /**
          * Get Holdings
+         * @deprecated
          * @description Get holdings (long-term positions).
          */
         get: operations["get_holdings_holdings_get"];
@@ -1430,6 +2418,7 @@ export interface paths {
         };
         /**
          * Get Option Chain
+         * @deprecated
          * @description Option chain for an underlying.
          *
          *     ``underlying`` accepts ``EXCHANGE:SYMBOL`` (e.g. ``MCX:GOLD``), a
@@ -1458,7 +2447,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Options Payoff */
+        /**
+         * Options Payoff
+         * @deprecated
+         */
         post: operations["options_payoff_options_payoff_post"];
         delete?: never;
         options?: never;
@@ -1475,7 +2467,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Options Compare */
+        /**
+         * Options Compare
+         * @deprecated
+         */
         post: operations["options_compare_options_strategy_compare_post"];
         delete?: never;
         options?: never;
@@ -1492,7 +2487,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Volatility Surface */
+        /**
+         * Volatility Surface
+         * @deprecated
+         */
         post: operations["volatility_surface_options_volatility_surface_post"];
         delete?: never;
         options?: never;
@@ -1509,7 +2507,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Volatility Surface Diagnostics */
+        /**
+         * Volatility Surface Diagnostics
+         * @deprecated
+         */
         post: operations["volatility_surface_diagnostics_options_volatility_surface_diagnostics_post"];
         delete?: never;
         options?: never;
@@ -1524,10 +2525,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Orders */
+        /**
+         * List Orders
+         * @deprecated
+         */
         get: operations["list_orders_orders_get"];
         put?: never;
-        /** Place Order */
+        /**
+         * Place Order
+         * @deprecated
+         */
         post: operations["place_order_orders_post"];
         delete?: never;
         options?: never;
@@ -1544,7 +2551,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Place Bracket Order */
+        /**
+         * Place Bracket Order
+         * @deprecated
+         */
         post: operations["place_bracket_order_orders_bracket_post"];
         delete?: never;
         options?: never;
@@ -1559,12 +2569,21 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Order */
+        /**
+         * Get Order
+         * @deprecated
+         */
         get: operations["get_order_orders__order_id__get"];
-        /** Modify Order */
+        /**
+         * Modify Order
+         * @deprecated
+         */
         put: operations["modify_order_orders__order_id__put"];
         post?: never;
-        /** Cancel Order */
+        /**
+         * Cancel Order
+         * @deprecated
+         */
         delete: operations["cancel_order_orders__order_id__delete"];
         options?: never;
         head?: never;
@@ -1580,6 +2599,7 @@ export interface paths {
         };
         /**
          * Export Portfolio Csv
+         * @deprecated
          * @description CSV export over the canonical position rows (Node /api/portfolio/export.csv).
          *
          *     Same header/columns as the Node desk export; values come from the core
@@ -1602,7 +2622,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Positions */
+        /**
+         * Get Positions
+         * @deprecated
+         */
         get: operations["get_positions_positions_get"];
         put?: never;
         post?: never;
@@ -1621,6 +2644,7 @@ export interface paths {
         };
         /**
          * Get Quote
+         * @deprecated
          * @description Get real-time quote for an instrument.
          */
         get: operations["get_quote_quotes__exchange___symbol__get"];
@@ -1639,7 +2663,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Run Status */
+        /**
+         * Run Status
+         * @deprecated
+         */
         get: operations["run_status_runs__run_id__status_get"];
         put?: never;
         post?: never;
@@ -1656,7 +2683,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Safety Status */
+        /**
+         * Safety Status
+         * @deprecated
+         */
         get: operations["safety_status_safety_get"];
         put?: never;
         post?: never;
@@ -1675,7 +2705,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Safety Kill Switch */
+        /**
+         * Safety Kill Switch
+         * @deprecated
+         */
         post: operations["safety_kill_switch_safety_kill_switch_post"];
         delete?: never;
         options?: never;
@@ -1692,7 +2725,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Safety Live Orders */
+        /**
+         * Safety Live Orders
+         * @deprecated
+         */
         post: operations["safety_live_orders_safety_live_orders_post"];
         delete?: never;
         options?: never;
@@ -1709,6 +2745,7 @@ export interface paths {
         };
         /**
          * Search Instruments
+         * @deprecated
          * @description Search instruments by query string.
          */
         get: operations["search_instruments_search_get"];
@@ -1727,7 +2764,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Brokers */
+        /**
+         * Brokers
+         * @deprecated
+         */
         get: operations["brokers_v1_brokers_get"];
         put?: never;
         post?: never;
@@ -1744,7 +2784,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Compat Health */
+        /**
+         * Compat Health
+         * @deprecated
+         */
         get: operations["compat_health_v1_health_get"];
         put?: never;
         post?: never;
@@ -1761,7 +2804,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** News */
+        /**
+         * News
+         * @deprecated
+         */
         get: operations["news_v1_news_get"];
         put?: never;
         post?: never;
@@ -3327,6 +4373,41 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /**
+         * MarketHistory
+         * @description ``HistoryService`` wire dict. Each bar is ``{t, o, h, l, c, v}`` with
+         *     ``t`` in epoch milliseconds.
+         */
+        MarketHistory: {
+            /** Bars */
+            bars: {
+                [key: string]: unknown;
+            }[];
+            /** Broker */
+            broker?: string | null;
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+            /** Coverage */
+            coverage: {
+                [key: string]: unknown;
+            };
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /** Instrument */
+            instrument: string;
+            /** Source */
+            source: string;
+            /** Timeframe */
+            timeframe: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** MarketOverviewResponse */
         MarketOverviewResponse: {
             /** As Of */
@@ -3362,6 +4443,36 @@ export interface components {
             volatility_series: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * MarketQuote
+         * @description ``QuoteService`` payload, returned whole (``greeks``/``iv`` when present).
+         */
+        MarketQuote: {
+            /** Ask */
+            ask?: number | null;
+            /** Bid */
+            bid?: number | null;
+            /** Broker */
+            broker?: string | null;
+            /** Instrument */
+            instrument: string;
+            /** Ltp */
+            ltp?: number | null;
+            /** Ohlc */
+            ohlc?: {
+                [key: string]: number | null;
+            } | null;
+            /** Oi */
+            oi?: number | null;
+            /** Prev Close */
+            prev_close?: number | null;
+            /** Ts */
+            ts?: number | null;
+            /** Volume */
+            volume?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -3726,6 +4837,42 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             };
+        };
+        /** PortfolioAccount */
+        PortfolioAccount: {
+            /** Balance */
+            balance: number;
+            /** Currency */
+            currency: string;
+            /** Equity */
+            equity: number;
+            /** Margin */
+            margin: number;
+        };
+        /** PortfolioPosition */
+        PortfolioPosition: {
+            /** Avg Price */
+            avg_price: number;
+            /** Instrument */
+            instrument: string;
+            /** Mark Price */
+            mark_price?: number | null;
+            /** Mark Source */
+            mark_source?: string | null;
+            /** Quantity */
+            quantity: number;
+            /** Realized Pnl */
+            realized_pnl: number;
+            /** Ts */
+            ts?: number | null;
+            /** Unrealized Pnl */
+            unrealized_pnl: number;
+        };
+        /** PortfolioResponse */
+        PortfolioResponse: {
+            account?: components["schemas"]["PortfolioAccount"] | null;
+            /** Positions */
+            positions: components["schemas"]["PortfolioPosition"][];
         };
         /** PositionResponse */
         PositionResponse: {
@@ -4508,6 +5655,31 @@ export interface components {
             }[];
             /** Universe */
             universe?: string | null;
+        };
+        /**
+         * SystemStatus
+         * @description Readiness, the data brokers with their health, who is asked first per
+         *     capability, the order venue's capability flags, and the live feed.
+         */
+        SystemStatus: {
+            /** Brokers */
+            brokers: components["schemas"]["CompatBrokerRow"][];
+            /** Capabilities */
+            capabilities: {
+                [key: string]: boolean;
+            };
+            /** Feed */
+            feed: {
+                [key: string]: unknown;
+            };
+            /** Primaries */
+            primaries: {
+                [key: string]: string;
+            };
+            /** Ready */
+            ready: boolean;
+            /** Status */
+            status: string;
         };
         /** ToolsOut */
         ToolsOut: {
@@ -5380,6 +6552,258 @@ export interface operations {
             };
         };
     };
+    run_backtest_api_analytics_backtest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BacktestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_indicators_api_analytics_indicators_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndicatorCatalogueResponse"];
+                };
+            };
+        };
+    };
+    compute_indicator_endpoint_api_analytics_indicators_compute_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndicatorComputeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndicatorComputeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compute_profile_endpoint_api_analytics_profiles__profile_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesComputeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_scanner_api_analytics_scanner_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compute_seasonality_endpoint_api_analytics_seasonality_post: {
+        parameters: {
+            query?: {
+                startYear?: number | null;
+                ignoredMonths?: string | null;
+                cutoffPercent?: number | null;
+                tablePosition?: string | null;
+                tableWidth?: number | null;
+                tableHeight?: number | null;
+                showAvg?: boolean | null;
+                showStDev?: boolean | null;
+                showPos?: boolean | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeasonalityRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonalityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_strategies_api_analytics_strategies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategiesResponse"];
+                };
+            };
+        };
+    };
+    compute_transform_endpoint_api_analytics_transforms__transform_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transform_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesComputeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesTransformResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_account_api_charts_account_get: {
         parameters: {
             query?: never;
@@ -5877,6 +7301,187 @@ export interface operations {
             };
         };
     };
+    evaluate_api_desk_evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskEvaluateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateResultResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proposal_api_desk_proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_proposal_api_desk_proposals__proposal_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskConfirmResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_api_desk_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskProposeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    desk_state_api_desk_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskWorkspaceResponse"];
+                };
+            };
+        };
+    };
+    sync_heatmap_route_api_desk_workspace_heatmap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeatmapSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeatmapSyncResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_restrictions_api_intraday_restrictions__exchange___symbol__get: {
         parameters: {
             query?: never;
@@ -6292,6 +7897,95 @@ export interface operations {
             };
         };
     };
+    get_future_chain_api_market_future_chain__underlying__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                underlying: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FutureChainResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    indian_heatmap_api_market_heatmap_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndianHeatmapResponse"];
+                };
+            };
+        };
+    };
+    market_history_api_market_history__instrument__get: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                /** @description epoch ms; default below */
+                from?: number | null;
+                /** @description epoch ms; default now */
+                to?: number | null;
+                source?: string;
+            };
+            header?: never;
+            path: {
+                instrument: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     indian_heatmap_api_market_indian_heatmap_get: {
         parameters: {
             query?: never;
@@ -6308,6 +8002,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndianHeatmapResponse"];
+                };
+            };
+        };
+    };
+    search_instruments_api_market_instruments_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResultItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    news_api_market_news_get: {
+        parameters: {
+            query?: {
+                instruments?: string;
+                broker?: string | null;
+                page_size?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompatNewsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_option_chain_api_market_option_chain__underlying__get: {
+        parameters: {
+            query?: {
+                expiry?: string | null;
+                live?: boolean;
+            };
+            header?: never;
+            path: {
+                underlying: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionChainResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6340,6 +8132,446 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_quote_api_market_quotes__instrument__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instrument: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketQuote"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_restrictions_api_market_restrictions__exchange___symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exchange: string;
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestrictionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    options_payoff_api_options_payoff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionsPayoffRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionsPayoffResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    options_compare_api_options_strategy_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptionsCompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionsCompareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    volatility_surface_api_options_volatility_surface_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolSurfaceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolSurfaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    volatility_surface_diagnostics_api_options_volatility_surface_diagnostics_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolSurfaceDiagnosticsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolSurfaceDiagnosticsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_orders_api_orders_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_order_api_orders_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_bracket_order_api_orders_bracket_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BracketOrderRequestDto"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_order_api_orders__order_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    modify_order_api_orders__order_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_order_api_orders__order_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_portfolio_api_portfolio_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortfolioResponse"];
+                };
+            };
+        };
+    };
+    export_portfolio_csv_api_portfolio_export_csv_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portfolio positions as CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                    "text/plain": string;
                 };
             };
         };
@@ -6539,6 +8771,358 @@ export interface operations {
             };
         };
     };
+    list_artifacts_api_api_research_artifacts_get: {
+        parameters: {
+            query?: {
+                query?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_artifact_api_api_research_artifacts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchArtifactCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_revision_api_api_research_artifacts_revision__revision_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_api_api_research_artifacts__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchArtifactOneResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_revisions_api_api_research_artifacts__artifact_id__compare_get: {
+        parameters: {
+            query?: {
+                from_revision_id?: string;
+                to_revision_id?: string;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCompareEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_artifact_api_api_research_artifacts__artifact_id__export_get: {
+        parameters: {
+            query?: {
+                format?: string;
+                from_revision_id?: string | null;
+                to_revision_id?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactExportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_research_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_run_api_research_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunSubmitResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_research_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_preview_api_research_runs__run_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchRunPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_status_api_research_runs__run_id__status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_runs_api_runs_get: {
         parameters: {
             query?: {
@@ -6661,6 +9245,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    safety_status_api_safety_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyStatusResponse"];
+                };
+            };
+        };
+    };
+    safety_kill_switch_api_safety_kill_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KillSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyKillSwitchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    safety_live_orders_api_safety_live_orders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveOrdersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyLiveOrdersResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    day_state_api_system_day_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayStateResponse"];
+                };
+            };
+        };
+    };
+    system_status_api_system_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemStatus"];
                 };
             };
         };

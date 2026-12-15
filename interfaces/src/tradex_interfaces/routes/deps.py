@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any, cast
 
 from fastapi import HTTPException, Request
@@ -180,3 +181,21 @@ def get_session_portfolio(session: Any | None) -> PortfolioSnapshot:
 
 
 __all__ = ["get_session", "get_session_portfolio", "require_session"]
+
+
+def runtime_caps(runtime: Any) -> Any:
+    """A broker runtime's capability table as plain JSON values."""
+    capabilities = runtime.capabilities
+    if capabilities is None:
+        return None
+    if isinstance(capabilities, (list, tuple)):
+        return list(capabilities)
+    try:
+        data = asdict(capabilities)
+    except TypeError:
+        return {
+            key: getattr(capabilities, key)
+            for key in dir(capabilities) if not key.startswith("_")
+            and not callable(getattr(capabilities, key, None))
+        }
+    return {k: list(v) if isinstance(v, tuple) else v for k, v in data.items()}
