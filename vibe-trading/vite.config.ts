@@ -34,7 +34,7 @@ export default defineConfig(() => {
       // host exposure here is an explicit opt-in via VITE_DEV_HOST (e.g. a
       // container dev shell), never the default.
       host: process.env.VITE_DEV_HOST || "127.0.0.1",
-      port: 3000,
+      port: 3090,
       allowedHosts:
         process.env.VITE_DEV_HOST
           ? true

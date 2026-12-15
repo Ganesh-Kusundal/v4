@@ -132,14 +132,19 @@ export function Dashboard() {
   const headlineSymbolsForScope =
     marketScope === "GLOBAL" ? GLOBAL_HEADLINE_SYMBOLS : IN_HEADLINE_SYMBOLS;
 
-  const headlineLiveIds = useMemo(
+  // Every index on the page the broker can stream, not just the headline four.
+  const liveIds = useMemo(
     () =>
-      headlineSymbolsForScope
-        .map((sym) => gatewayLiveIndexId(sym))
-        .filter((id): id is string => id !== null),
-    [headlineSymbolsForScope],
+      Array.from(
+        new Set(
+          [...headlineSymbolsForScope, ...(market?.indices ?? []).map((i) => i.symbol)]
+            .map((sym) => gatewayLiveIndexId(sym))
+            .filter((id): id is string => id !== null),
+        ),
+      ),
+    [headlineSymbolsForScope, market],
   );
-  const { quotes: liveQuotes, status: liveStatus } = useLiveQuotes(headlineLiveIds, {
+  const { quotes: liveQuotes, status: liveStatus } = useLiveQuotes(liveIds, {
     enabled: marketScope === "IN",
   });
 
@@ -199,6 +204,15 @@ export function Dashboard() {
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, marketScope, refreshNonce]);
+
+  const indices = useMemo(
+    () =>
+      (market?.indices ?? []).map((item) => {
+        const gid = isSyntheticMarketRow(item) ? null : gatewayLiveIndexId(item.symbol);
+        return gid ? overlayLiveIndex(item, liveQuotes[gid]) : item;
+      }),
+    [market, liveQuotes],
+  );
 
   const headlineIndices = useMemo(() => {
     if (!market) return [];
@@ -605,7 +619,7 @@ export function Dashboard() {
           {/* Interactive Series Toggles */}
           {market && (
             <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-y border-border/60 py-2">
-              {market.indices.map((item) => {
+              {indices.map((item) => {
                 const isActive = activeSymbols.includes(item.symbol);
                 const isFocused = focusedSymbol === item.symbol;
                 return (
@@ -649,7 +663,7 @@ export function Dashboard() {
               <IndicesPerformanceChart
                 dates={market.performance_series.dates}
                 series={market.performance_series.series}
-                indices={market.indices}
+                indices={indices}
                 activeSymbols={activeSymbols}
                 scaleMode={scaleMode}
                 focusedSymbol={focusedSymbol}
@@ -692,7 +706,7 @@ export function Dashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/50">
-                  {market.indices.map((item) => {
+                  {indices.map((item) => {
                     const isFocused = focusedSymbol === item.symbol;
                     const isIncluded = activeSymbols.includes(item.symbol);
                     const synthetic = isSyntheticMarketRow(item);

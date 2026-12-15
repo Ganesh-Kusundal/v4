@@ -113,6 +113,12 @@ class MarketDataRouter:
         for name in (primary, *self._config.brokers):
             if name not in names:
                 names.append(name)
+        # A broker runtime the config does not name (the single session broker
+        # of the core app, e.g. ``paper``) still serves: without this the order
+        # is empty and every call answers "no broker is configured".
+        for name, runtime in self._runtimes.items():
+            if not runtime.exclusive and name not in names:
+                names.append(name)
         return [
             self._runtimes[name]
             for name in names

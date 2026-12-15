@@ -236,7 +236,7 @@ export function IntradayChartSidecar({
                 )}
               >
                 <Wifi className="h-2.5 w-2.5" aria-hidden="true" />
-                <span>{wsStatus === "live" ? "Live WS" : wsStatus === "connecting" ? "Connecting WS" : "60s Poll"}</span>
+                <span>{wsStatus === "live" ? "Live WS" : wsStatus === "connecting" ? "Connecting WS" : wsStatus === "delayed" ? "No live feed" : "60s Poll"}</span>
               </span>
               <span className="font-mono tabular-nums">
                 {mergedBars.length} bars

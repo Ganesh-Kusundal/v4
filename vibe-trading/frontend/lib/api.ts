@@ -968,20 +968,29 @@ export const api = {
     params: { region?: NewsRegion; topic?: NewsTopic; refresh?: boolean } = {},
     signal?: AbortSignal,
   ): Promise<GlobalMarketNewsResponse> => {
-    void params;
-    const wire = await getJson<Record<string, unknown>>(`/v1/news`, { signal });
+    // The route needs instruments; index ids give market-wide headlines and
+    // the Yahoo source answers on any session, paper included.
+    const india = ["YH:^NSEI", "YH:^BSESN"];
+    const global = ["YH:^GSPC", "YH:^IXIC"];
+    const ids = params.region === "india" ? india : params.region === "global" ? global : [...india, ...global];
+    const wire = await getJson<Record<string, unknown>>(`/v1/news${qs({ instruments: ids.join(","), page_size: "20" })}`, { signal });
     const rows = (Array.isArray(wire.articles) ? wire.articles : Array.isArray(wire.news) ? wire.news : Array.isArray(wire.items) ? wire.items : []) as Array<Record<string, unknown>>;
     const headlines: GlobalMarketNewsItem[] = rows.map((row, i) => ({
       id: str(row.id ?? row.article_link ?? row.heading, `news-${i}`),
       title: str(row.title ?? row.heading),
       publisher: str(row.publisher ?? row.source),
       url: str(row.url ?? row.article_link),
-      published_at: (row.published_at as string | null) ?? (row.published as string | null) ?? null,
+      published_at:
+        (row.published_at as string | null) ??
+        (row.published as string | null) ??
+        (typeof row.published_time === "number" ? new Date(row.published_time).toISOString() : null),
       related_tickers: Array.isArray(row.related_tickers) ? (row.related_tickers as string[]) : [],
       sentiment: (["bullish", "bearish"].includes(str(row.sentiment)) ? str(row.sentiment) : "neutral") as SentimentLabel,
       sentiment_score: Number(row.sentiment_score ?? 0),
       topic: ((["equities", "macro", "crypto", "commodities"].includes(str(row.topic)) ? str(row.topic) : "macro") as Exclude<NewsTopic, "all">),
-      region: "global",
+      region: (Array.isArray(row.instruments) ? (row.instruments as string[]) : []).some((id) => india.includes(id))
+        ? "india"
+        : "global",
     }));
     return {
       as_of: str(wire.as_of),
@@ -998,8 +1007,8 @@ export const api = {
         neutral_pct: 0,
         bearish_pct: 0,
       },
-      india_count: 0,
-      global_count: headlines.length,
+      india_count: headlines.filter((h) => h.region === "india").length,
+      global_count: headlines.filter((h) => h.region === "global").length,
       headlines,
     };
   },

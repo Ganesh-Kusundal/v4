@@ -17,19 +17,11 @@ import asyncio
 import logging
 import threading
 from dataclasses import asdict
-from datetime import date, datetime
 from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Query, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 from tradex_market_data.config import FundamentalsConfig, GatewayConfig
-from tradex_market_data.errors import (
-    BadRequest,
-    FundamentalsUnavailable,
-    GatewayError,
-)
 
 from tradex_interfaces.contracts import (
     CompatBrokersResponse,
@@ -88,16 +80,6 @@ async def _run(state: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
 async def _run_history(state: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
     executor = getattr(state, "history_executor", None) or state.executor
     return await _run_in_executor(state, executor, fn, *args, **kwargs)
-
-
-def _query_moment(value: str) -> datetime:
-    try:
-        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise BadRequest(f"invalid timestamp: {value!r}") from exc
-    if parsed.tzinfo is None:
-        raise BadRequest("timestamp must include a UTC offset")
-    return parsed
 
 
 def wire_compat_state(app: FastAPI) -> None:
@@ -240,59 +222,6 @@ async def brokers(request: Request) -> CompatBrokersResponse:
     )
 
 
-
-
-
-
-
-
-class QuotesRequest(BaseModel):
-    instruments: list[str] = Field(min_length=1, max_length=500)
-
-
-
-
-
-
-class HistoryRequest(BaseModel):
-    model_config = {"populate_by_name": True}
-
-    instrument_id: str
-    timeframe: str = "1m"
-    from_: str | None = Field(default=None, alias="from")
-    to: str | None = None
-    fill_gaps: bool | None = None
-    broker: str | None = None
-
-
-class HistoryBatchRequest(BaseModel):
-    requests: list[HistoryRequest] = Field(min_length=1, max_length=200)
-    fill_gaps: bool = False
-
-
-
-
-
-
-
-
-
-
-def _query_date(value: str | None, name: str) -> date:
-    if not value:
-        raise BadRequest(f"{name} is required (YYYY-MM-DD)")
-    try:
-        return date.fromisoformat(value.strip())
-    except ValueError as exc:
-        raise BadRequest(f"invalid {name}: {value!r}") from exc
-
-
-
-
-
-
-
-
 @router.get("/v1/news", response_model=CompatNewsResponse)
 async def news(
     request: Request, instruments: str = "", broker: str | None = None,
@@ -301,47 +230,6 @@ async def news(
     ids = [part.strip() for part in instruments.split(",") if part.strip()]
     payload = await request.app.state.run(request.app.state.news.news, ids, broker, page_size)
     return CompatNewsResponse.model_validate(payload)
-
-
-
-
-class _FundamentalsBatchBody(BaseModel):
-    instruments: list[str]
-    source: str | None = None
-    fields: str | None = None
-
-
-def _fund_service(request: Request) -> Any:
-    svc = getattr(request.app.state, "fundamentals", None)
-    if svc is None:
-        raise FundamentalsUnavailable("fundamentals disabled")
-    return svc
-
-
-def _field_subset(fields: str | None) -> list[str] | None:
-    subset = [part.strip() for part in (fields or "").split(",") if part.strip()]
-    return subset or None
-
-
-def _normalize_source(source: str | None) -> str | None:
-    return (source or "").strip().lower() or None
-
-
-
-
-
-
-
-
-
-
-def _json_error(exc: GatewayError) -> JSONResponse:
-    headers: dict[str, str] = {}
-    if exc.retry_after is not None:
-        headers["Retry-After"] = str(max(1, int(exc.retry_after + 0.999)))
-    return JSONResponse(exc.to_envelope(), status_code=exc.status, headers=headers)
-
-
 
 
 __all__ = ["router", "wire_compat_state", "_Metrics"]

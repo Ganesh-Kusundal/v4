@@ -52,7 +52,10 @@ export function normalizeEnvelope(raw: Record<string, unknown>): Envelope | null
 }
 
 type Listener = (envelope: Envelope) => void;
-type StatusListener = (status: "connecting" | "live" | "reconnecting" | "idle") => void;
+/** `delayed`: the socket is open but the server has no tick feed (paper), so
+ * prices are last-known values and nothing will stream. */
+export type StreamStatus = "connecting" | "live" | "delayed" | "reconnecting" | "idle";
+type StatusListener = (status: StreamStatus) => void;
 
 export class StreamClient {
   private ws: WebSocket | null = null;
@@ -70,11 +73,14 @@ export class StreamClient {
   private wanted = new Map<string, number>();
   /** Other commands issued while the socket was still opening. */
   private pending: string[] = [];
+  /** False once a subscribe ack says the server has no tick feed. */
+  private feedLive = true;
 
   constructor(private urlFactory: () => string) {}
 
-  get status(): "connecting" | "live" | "reconnecting" | "idle" {
-    return this.ws?.readyState === WebSocket.OPEN ? "live" : this.disposed ? "idle" : "connecting";
+  get status(): StreamStatus {
+    if (this.ws?.readyState === WebSocket.OPEN) return this.feedLive ? "live" : "delayed";
+    return this.disposed ? "idle" : "connecting";
   }
 
   on(listener: Listener): () => void {
@@ -92,7 +98,7 @@ export class StreamClient {
     };
   }
 
-  private emitStatus(status: "connecting" | "live" | "reconnecting" | "idle"): void {
+  private emitStatus(status: StreamStatus): void {
     for (const listener of this.statusListeners) listener(status);
   }
 
@@ -142,7 +148,7 @@ export class StreamClient {
       this.attempt = 0;
       if (!resuming) this.resubscribe();
       for (const message of this.pending.splice(0)) ws.send(message);
-      this.emitStatus("live");
+      this.emitStatus(this.status);
     };
     ws.onmessage = (event) => {
       if (this.ws !== ws) return;
@@ -160,6 +166,13 @@ export class StreamClient {
         // The server did not know our stream (restart, or the detach grace
         // ran out): it has no subscriptions for us, so send them again.
         if (envelope.payload.resumed === false) this.resubscribe();
+      }
+      if (envelope.type === "subscribed") {
+        const live = (envelope.payload.feed as { live?: unknown } | undefined)?.live;
+        if (typeof live === "boolean" && live !== this.feedLive) {
+          this.feedLive = live;
+          this.emitStatus(this.status);
+        }
       }
       const checked = checkSeq(this.seqs, envelope);
       this.seqs = checked.state;

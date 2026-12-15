@@ -19,13 +19,12 @@ import json
 import logging
 import math
 import secrets
-from datetime import UTC
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
+from tradex_brokers.common.streaming import StreamBackendMissing
 from tradex_domain.bar_source import BarSource
 from tradex_domain.constants import (
-    PAPER_SNAPSHOT_SPREAD,
     WS_INDICATOR_SUB,
     WS_INDICATOR_UNSUB,
     WS_REPLAY_PAUSE,
@@ -590,6 +589,7 @@ async def ws_stream(
                 iid = inst.instrument_id
                 wanted[iid] = inst
                 depth_mode[iid] = depth
+            live = registry is not None
             try:
                 if registry is not None:
                     # The broker call can open a WebSocket and, on Upstox, mint a
@@ -599,6 +599,11 @@ async def ws_stream(
                     await asyncio.to_thread(
                         registry.subscribe, instruments, depth=depth
                     )
+            except StreamBackendMissing:
+                # The broker has no tick stream (paper). Keep the selection so
+                # the snapshot still answers with the broker's last price, and
+                # say so: ``feed.live`` false means no ticks will follow.
+                live = False
             except Exception as exc:  # noqa: BLE001 — must not kill the socket
                 # Cap exceeded, depth requested on an exchange with no depth
                 # feed (NSE only), or a broker/socket failure: roll back the
@@ -622,6 +627,7 @@ async def ws_stream(
                     "max_stream_instruments": registry.feed.max_stream_instruments,
                 }
             feed_info["dropped"] = dropped[0]
+            feed_info["live"] = live
             # Feed gate for live order controls: the UI must not enable a
             # live order button while the feed is not READY.
             status = feed_status_payload(session)
@@ -1223,57 +1229,8 @@ async def ws_stream(
                     quote = session.broker.get_quote(inst)
                 except Exception:  # noqa: BLE001 — best-effort snapshot
                     quote = None
-                if quote is None or (
-                    getattr(session, "mode", None) == "paper" and float(quote.ltp.value) == 100.0
-                ):
-                    try:
-                        from datetime import datetime, timedelta
-                        from decimal import Decimal
-
-                        from tradex_domain.enums import Timeframe
-                        from tradex_domain.market import Quote
-                        from tradex_domain.value_objects import Price
-                        from tradex_market_data.market_provider import ParquetMarketProvider
-                        from tradex_market_data.parquet_storage import ParquetStorage
-                        from tradex_market_data.paths import datalake_root
-                        from tradex_market_data.window_loader import MarketWindowLoader
-
-                        store = ParquetStorage(
-                            datalake_root(), metrics=getattr(session, "metrics", None)
-                        )
-                        # Use MarketWindowLoader as the canonical data loading entry point.
-                        loader = MarketWindowLoader(
-                            provider=ParquetMarketProvider(store=store)
-                        )
-                        sym = getattr(inst, "symbol", None) or str(iid).split(":")[-1]
-                        rng = store.date_range(sym)
-                        if rng and rng[1]:
-                            series = loader.history(
-                                inst,
-                                Timeframe.M1,
-                                rng[1] - timedelta(days=2),
-                                rng[1],
-                            )
-                            if series.candles:
-                                last_c = Decimal(
-                                    str(round(float(series.candles[-1].ohlc.close.value), 2))
-                                )
-                                p_ltp = Price(last_c)
-                                p_bid = Price(last_c - PAPER_SNAPSHOT_SPREAD)
-                                p_ask = Price(last_c + PAPER_SNAPSHOT_SPREAD)
-                                quote = Quote(
-                                    instrument=inst,
-                                    ltp=p_ltp,
-                                    bid=p_bid,
-                                    ask=p_ask,
-                                    timestamp=datetime.now(UTC),
-                                    exchange=getattr(
-                                        getattr(inst, "exchange", None), "value", "NSE"
-                                    ),
-                                    provider="paper",
-                                )
-                    except Exception:
-                        pass
+                # A paper session answers with the lake's last close through
+                # the broker's own reference price (price_paper_from_lake).
                 if quote is not None and iid in wanted:
                     loop.call_soon_threadsafe(_send_quote, quote)
                 if depth_mode.get(iid, "off") != "off":

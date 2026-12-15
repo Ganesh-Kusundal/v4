@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from tradex_domain.errors import InstrumentNotFoundError
 
 from tradex_interfaces.contracts import (
@@ -33,8 +34,27 @@ async def get_quote(
     exchange: str,
     symbol: str,
     session: Any = Depends(require_session(404)),
+    request: Request = None,  # type: ignore[assignment]  # FastAPI injects it
 ) -> QuoteResponse:
     """Get real-time quote for an instrument."""
+    # The shared quote service (1 s cache, single-flight, broker health gate)
+    # is the one quote implementation; the assistant's tools use it too. Its
+    # typed errors render through the app's GatewayError handler.
+    service = getattr(request.app.state, "quotes", None) if request is not None else None
+    if service is not None:
+        payload = await asyncio.to_thread(service.quote, f"{exchange}:{symbol}")
+        ts = payload.get("ts")
+        return QuoteResponse(
+            instrument_id=str(payload["instrument"]),
+            symbol=symbol,
+            exchange=exchange,
+            last_price=payload.get("ltp"),
+            bid=payload.get("bid"),
+            ask=payload.get("ask"),
+            volume=payload.get("volume"),
+            timestamp=datetime.fromtimestamp(ts / 1000, UTC).isoformat() if ts else None,
+        )
+    # No service wired (a bare test app): ask the broker directly.
     try:
         from tradex_brokers.common.provider_common import instrument_from_id
         from tradex_domain.value_objects import InstrumentId
@@ -162,7 +182,8 @@ def _load_history_bars(
             close=float(bar.ohlc.close.value),
             volume=float(bar.volume.value) if bar.volume else 0,
         ))
-    return bars[:limit]
+    # Newest bars, as the chart history route does.
+    return bars[-limit:] if limit > 0 else []
 
 
 @router.get(

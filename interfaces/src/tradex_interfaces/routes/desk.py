@@ -35,6 +35,7 @@ from tradex_application.desk.workspace import (
     hydrate_workspace,
     sync_heatmap,
 )
+from tradex_application.orders import BrokerCapabilityError
 from tradex_domain.risk_budget import RiskLimits
 
 from tradex_interfaces.contracts import (
@@ -140,6 +141,10 @@ def create_desk_router(
                 status_code=422,
                 detail={"message": "confirm rejected", "reasons": exc.reasons},
             ) from exc
+        except BrokerCapabilityError as exc:
+            # The venue cannot take a bracket order: a client error, as on
+            # POST /orders/bracket, not a server fault.
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except ProposalUncertainError as exc:
             # Venue outcome unknown: the 202-class receipt (retry reconciles
             # under the same idempotency key) — mirrors Desk's own contract.

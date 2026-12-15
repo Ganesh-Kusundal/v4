@@ -1244,6 +1244,49 @@ def test_websocket_subscribe_acks_feed_capabilities():
         assert ack["feed"]["dropped"] == 0  # drop counter surfaced in the ack
 
 
+def test_websocket_subscribe_without_broker_stream_acks_not_live():
+    """A broker with no tick stream (paper): the subscribe is accepted, the
+    ack says ``live`` false, and the snapshot still carries its last price."""
+    import json as _json
+    from decimal import Decimal
+
+    from tradex_brokers.common.capabilities import dhan_capabilities
+    from tradex_brokers.common.streaming import StreamBackendMissing
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price
+
+    class _NoStreamBroker:
+        capabilities = dhan_capabilities()
+
+        def get_quote(self, instrument):
+            return Quote(instrument=instrument, ltp=Price(value=Decimal("7")))
+
+        def subscribe_quotes(self, instruments, handler):
+            raise StreamBackendMissing("stream backend not bound")
+
+        def unsubscribe(self, sub):
+            pass
+
+        def set_reconnect_hook(self, cb):
+            pass
+
+    session = _make_feed_session(_NoStreamBroker(), capabilities=dhan_capabilities())
+    client = TestClient(create_app(session=session))
+
+    with client.websocket_connect("/ws/stream") as ws:
+        ws.send_text(_json.dumps({
+            "type": "subscribe",
+            "instruments": ["NSE:RELIANCE"],
+            "snapshot": True,
+        }))
+        ack = ws.receive_json()
+        assert ack["type"] == "subscribed"
+        assert ack["feed"]["live"] is False
+        quote = ws.receive_json()
+        assert quote["type"] == "quote"
+        assert Decimal(str(quote["ltp"])) == Decimal("7")
+
+
 def test_websocket_subscribe_over_cap_errors_loudly():
     """Subscribing beyond the broker cap yields an error ack, not a silent drop."""
     import json as _json

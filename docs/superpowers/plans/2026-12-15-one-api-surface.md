@@ -1,0 +1,418 @@
+# One API surface, one market-data stack — refactor plan
+
+Date: 2026-12-15. Status: proposal, nothing implemented.
+Evidence: four read-only agent reviews (route inventory, UI call map, layering
+audit, flow traces) plus spot checks against the tree on this date. File names
+are given without line numbers on purpose; check with `git grep -n`.
+
+Sits beside `2026-12-14-architecture-remediation.md` (lake SQL through
+`QueryService`, agent extraction, god functions). That plan keeps every API
+shape unchanged; this one changes the API shape. Where they touch, it says so.
+
+## 1. What port 8100 was
+
+`tradex_gateway`: a separate FastAPI process that pooled Dhan, Upstox and Yahoo
+behind `/v1/*` (quotes, history, live stream, chains, news) with failover,
+cooldowns and stale-if-error caching. The Node layer on 3090 called it.
+
+Today nothing listens on 8100. The process and the Node layer were deleted. What
+is left:
+
+- `routes/_compat_v1.py` in the main app, serving three routes: `/v1/health`,
+  `/v1/brokers`, `/v1/news`.
+- The gateway's whole object graph is still built at startup (`_wire_compat`
+  in `fastapi_app.py`): `MarketDataRouter`, `QuoteService`, `HistoryService`,
+  `LiveHub`, `ChainService`, `DepthService`, `NewsService`, `PortfolioService`,
+  `FundamentalsService`, `InstrumentDirectory`.
+- Only the research assistant's tools and `/v1/health` read it. The UI reads
+  the same kinds of data through different code.
+
+So "8100" is no longer a port. It is a second market-data implementation living
+inside the one process.
+
+## 2. Current state
+
+### 2.1 Architecture today
+
+```mermaid
+flowchart TB
+  UI["React UI (Vite 3090 dev / served from dist)"]
+  subgraph API["One FastAPI app, port 8000 — ~105 HTTP operations, 1 WebSocket on 2 paths"]
+    direction TB
+    R1["bare root: /quotes /history /search /positions /holdings /account /orders /options /option-chain /safety /desk"]
+    R2["/api/charts/* /api/market/* /api/lake/* /api/runs /api/agent/* /api/research-artifacts"]
+    R3["/v1/health /v1/brokers /v1/news"]
+    WS["/stream and /ws/stream"]
+  end
+  subgraph CORE["Graph A — built by runtime boot (session)"]
+    FEED["FeedService + FeedRegistry"]
+    ENG["ExecutionEngine + fill source"]
+    HS1["HistoryService #1 (feed recovery only)"]
+  end
+  subgraph GW["Graph B — built by _wire_compat (old gateway)"]
+    QS["QuoteService (cache, stale-if-error)"]
+    HS2["HistoryService #2 (no reader)"]
+    HUB["LiveHub (failover, zero subscribers)"]
+    CH["ChainService / NewsService / PortfolioService / Directory"]
+  end
+  BR["session.broker (Paper / Dhan / Upstox)"]
+  LAKE[("Parquet lake")]
+  YH["Yahoo (two separate clients)"]
+
+  UI --> R1 & R2 & R3 & WS
+  R1 -- "direct broker calls, no cache" --> BR
+  R2 -- "ParquetStorage / raw DuckDB in routes" --> LAKE
+  R2 -- "broker fallback from the route" --> BR
+  R2 --> YH
+  WS --> FEED --> BR
+  R1 --> ENG
+  R3 --> GW
+  AGENT["Assistant tools"] --> GW
+  AGENT -- "lake directly" --> LAKE
+  GW --> BR
+  GW --> YH
+```
+
+### 2.2 Duplicates found
+
+| Capability | Ways it is served today | Used by |
+|---|---|---|
+| Quote | `/quotes/{id}` → `session.broker.get_quote` (no cache, no fallback) · `QuoteService` (1 s cache, single-flight, stale-if-error) · stream snapshot (own lake fallback) | UI: first and third. Assistant: second |
+| History | `/api/charts/history` (own 30 s cache, lake then direct broker) · `/history/{id}` (broker only) · `/api/lake/candles` (raw DuckDB) · `HistoryService` ×2 · assistant reads the lake directly | UI: first only. Second and third have no caller |
+| Live stream | `FeedService`/`FeedRegistry` on `/stream` and `/ws/stream` · `LiveHub` (never subscribed) | UI: `/stream` |
+| Instruments | `/search` · `/api/charts/symbols` · `InstrumentDirectory` · four more resolvers inside routes | UI: none of the routes |
+| Option chain | `/option-chain` (no cache) · `ChainService` (10 s cache, failover) | UI: route. Assistant: service |
+| Portfolio | `/positions` + `/holdings` + `/account` (engine book) · `/api/charts/account` · `/api/charts/book` · `PortfolioService` (broker's own book) | UI: first. Assistant: last — a different source |
+| Health | `/health` · `/health/live` · `/health/ready` · `/v1/health` · `/safety` · `/api/charts/safety` | UI: `/v1/health`, `/safety` |
+| Orders | `POST /orders`, `/orders/bracket` (rate limit, idempotency header, paper pricing, live gate) · `/desk/*` (none of those guards) | UI: desk only |
+| Backtest | six entry points across chart, lake, research and assistant | UI: `/api/runs` |
+| Paper pricing rule | four copies: `fastapi_app.py`, `routes/deps.py`, `routes/orders.py`, `routes/stream.py` | — |
+
+Conventions differ too:
+
+| Thing | Variants today |
+|---|---|
+| Path family | bare root, `/api/*`, `/v1/*`, `/desk/*`, `/stream` + `/ws/stream` |
+| Error body | `{"error":{code,message,correlation_id}}` · lake `{"ok":false,"error":...}` · `/search` returns `[]` on failure · raw exception text in 502s |
+| Timestamps | UTC seconds, epoch ms, ISO string, `str(datetime)`, IST `'YYYY-MM-DD HH:MM'` |
+| Instrument key | `instrument_id`, `instrument`, `symbol`+`exchange`, bare symbol |
+| Prices | floats on REST, strings on the stream |
+| Ports | CLI default 8080, dev stack 8000, Vite default 3000, launch config 3090 |
+
+### 2.3 Layering today
+
+Package-level rules are enforced and clean (`tests/test_import_boundaries.py`,
+import-linter). The break is inside `tradex_interfaces`, which has no contract:
+
+- `routes/` is 12,143 lines. `lake_query.py` (2,324), `chart.py` (1,497),
+  `stream.py` (1,435), `stream_indicators.py` (1,050), `lake_simulator.py`
+  (784) hold SQL, caches, threads, strategy construction and broker calls.
+- 20 of 23 route modules never call `tradex_application`.
+- Routes import each other's private functions, and the assistant imports
+  route modules.
+- Routes construct or type-check concrete brokers (`PaperBroker`,
+  `build_broker_from_env` inside `lake_query.py`).
+- Broker choice and order mode are one switch (`mode = "paper" if broker is
+  PAPER else "live"` in `cli.py`), so live prices cannot be combined with
+  simulated orders.
+
+### 2.4 Defects found on the way (fix in Phase 0)
+
+1. `/v1/news` always returns 400: the UI never sends `instruments`.
+2. Desk propose always returns 404: `Desk(source=lambda _cid: None)`. The
+   Intraday Edge order button cannot place an order.
+3. Desk bracket confirm on Paper or Upstox returns 500 instead of 422
+   (`BrokerCapabilityError` not mapped). Inferred from code, not run.
+4. Assistant `get_quote` on a paper session has no broker to ask
+   (runtime named `paper` is not in the router's order). Inferred, not run.
+5. `GET /api/market/indian-heatmap` writes desk state as a side effect.
+6. `deploy/compose.yml` passes `--host 0.0.0.0` and `--api-key`; the server
+   refuses the first and does not define the second.
+7. `/history/{id}` keeps the oldest bars when truncating; the chart route keeps
+   the newest.
+
+Phase 0 outcome (2026-12-15): 1, 3, 4 and 7 fixed with tests
+(`interfaces/tests/test_phase0_defects.py`); 4 was confirmed by a failing test
+first. Not fixed, each needs a decision or is its own feature:
+
+- 2 is a missing feature, not a bug: no route adds a candidate to desk state
+  and nothing calls `assemble_candidate`, so there is nothing to propose from.
+- 5 is deliberate (it is the only thing that fills desk-state sectors); left.
+- 6 needs a decision on how a container is reached now that the server only
+  binds loopback and has no API key.
+- Ports: Vite now defaults to 3090. The API default stays 8080 (a domain
+  constant the deploy files and tests agree on) while dev uses 8000.
+- The route snapshot test already existed
+  (`interfaces/tests/test_schema_snapshot_matches.py`).
+
+## 3. Proposed state
+
+### 3.1 Rules
+
+1. **One namespace.** Every REST route under `/api/`, the WebSocket at
+   `/api/stream`. Only `/health/live`, `/health/ready` and `/metrics` stay at
+   the root for probes. The SPA fallback reserves exactly one prefix, and Vite
+   proxies exactly one.
+2. **One implementation per capability.** A route, the stream and the
+   assistant all call the same service object.
+3. **One object graph.** Built once in `runtime.startup.boot`, carried on the
+   session. `_wire_compat` goes.
+4. **Routes are adapters.** Parse, call one service, map errors. No SQL, no
+   `ParquetStorage`, no broker object, no cache, no import of another route.
+5. **Data source and order venue are separate settings.**
+6. **One wire convention**: one error body, one timestamp format, one
+   instrument key.
+
+### 3.2 Architecture proposed
+
+```mermaid
+flowchart TB
+  UI["React UI — one client: lib/client.ts + lib/stream.ts, generated types only"]
+  subgraph IF["interfaces — thin adapters under /api/"]
+    direction LR
+    M["/api/market/*"]
+    S["/api/stream (WS)"]
+    O["/api/orders, /api/desk/*"]
+    P["/api/portfolio"]
+    A["/api/analytics/*, /api/options/*, /api/lake/*"]
+    RS["/api/research/*, /api/agent/*"]
+    SY["/api/system/status, /api/safety"]
+  end
+  subgraph SVC["services — one graph, built by runtime boot"]
+    direction LR
+    MD["MarketData: QuoteService, HistoryService, ChainService, NewsService, InstrumentDirectory (market_data)"]
+    FEED["FeedService + FeedRegistry (market_data)"]
+    APP["Use cases: orders, desk, portfolio, overview (application)"]
+    QRY["Lake queries: QueryService (duck_analytics)"]
+    ENG["ExecutionEngine (execution)"]
+  end
+  DATA["Data broker: Dhan / Upstox / none — read-only"]
+  VENUE["Order venue: simulated fills / live broker"]
+  LAKE[("Parquet lake")]
+  YH["Yahoo (one client)"]
+  AGENT["Assistant tools"]
+
+  UI --> IF
+  M --> MD
+  S --> FEED
+  O --> APP
+  P --> APP
+  A --> QRY
+  SY --> APP
+  AGENT --> MD & APP & QRY
+  APP --> ENG --> VENUE
+  APP --> MD
+  MD --> LAKE & DATA & YH
+  FEED --> DATA
+  QRY --> LAKE
+```
+
+### 3.3 Target route map
+
+| New path | Replaces | Service behind it |
+|---|---|---|
+| `GET /api/market/quotes/{id}` | `/quotes/{ex}:{sym}` | `QuoteService` |
+| `GET /api/market/history/{id}` | `/api/charts/history`, `/history/{id}`, `/api/lake/candles` | `HistoryService` |
+| `GET /api/market/instruments?q=` | `/search`, `/api/charts/symbols` | `InstrumentDirectory` |
+| `GET /api/market/option-chain/{u}`, `/future-chain/{u}` | `/option-chain`, `/future-chain` | `ChainService` |
+| `GET /api/market/news` | `/v1/news` | `NewsService` |
+| `GET /api/market/overview`, `/heatmap` | `/api/market/overview`, `/api/market/indian-heatmap` | application overview |
+| `GET /api/market/restrictions/{id}` | `/api/intraday/restrictions` | unchanged |
+| `WS /api/stream` | `/stream`, `/ws/stream` | `FeedRegistry` |
+| `/api/orders`, `/api/orders/bracket`, `/api/orders/{id}` | `/orders*`, `/desk/orders/{id}/cancel` | application orders |
+| `/api/desk/*` | `/desk/*` | application desk |
+| `GET /api/portfolio` (+ `/export.csv`) | `/positions`, `/holdings`, `/account`, `/api/charts/account`, `/api/charts/book` | one portfolio use case |
+| `/api/analytics/*` | `/api/charts/indicators*`, `transforms`, `profiles`, `seasonality`, `scanner/run`, `backtest`, `strategies` | analytics / strategy |
+| `/api/options/*` | `/options/*` | unchanged |
+| `/api/lake/*` | same paths, minus `candles` | `QueryService` (remediation plan Task 2) |
+| `/api/research/runs*`, `/api/research/artifacts*` | `/api/runs*`, `/runs/{id}/status`, `/api/research-artifacts*` | unchanged |
+| `/api/agent/*` | same | unchanged |
+| `GET /api/system/status` | `/v1/health`, `/v1/brokers`, `/extensions` | readiness + feed + broker capabilities |
+| `/api/safety*` | `/safety*`, `/api/charts/safety` | unchanged |
+| `/health/live`, `/health/ready`, `/metrics` | same (`/health` folds into `/health/live`) | unchanged |
+
+Wire convention: errors are always `{"error":{code,message,correlation_id}}`;
+market timestamps are epoch milliseconds UTC in a field named `ts`; the
+instrument key is `instrument` holding `EXCHANGE:SYMBOL`; prices are JSON
+numbers on REST and stream alike.
+
+### 3.4 Flows, today and proposed
+
+**Live tick**
+
+```mermaid
+sequenceDiagram
+  participant B as Broker socket
+  participant F as FeedService
+  participant Bus as Reactive bus
+  participant W as /api/stream
+  participant U as StreamClient → useLiveQuotes
+  B->>F: quote
+  F->>Bus: publish
+  Bus->>W: per-stream filter, queue, seq stamp
+  W->>U: quote frame
+  Note over B,U: Unchanged path. What changes — the data broker is real even when orders are simulated, the snapshot comes from QuoteService, and LiveHub is removed.
+```
+
+**Quote and history**
+
+```mermaid
+sequenceDiagram
+  participant U as UI / assistant / stream snapshot
+  participant R as /api/market/*
+  participant S as QuoteService / HistoryService
+  participant L as Lake
+  participant D as Data broker
+  U->>R: request
+  R->>S: one call
+  S->>S: fresh cache? single-flight
+  S->>L: history — lake first
+  S->>D: quote, or history the lake lacks (health-gated)
+  S-->>R: value + source + stale/coverage flags
+  R-->>U: one shape
+  Note over U,D: Today the UI path skips S entirely (route → broker, no cache, no fallback) and only the assistant gets S.
+```
+
+**Order**
+
+```mermaid
+sequenceDiagram
+  participant U as UI
+  participant R as /api/desk/* or /api/orders
+  participant A as application.orders (one submit use case)
+  participant E as ExecutionEngine
+  participant V as Venue (simulated or live)
+  U->>R: propose → confirm, or place
+  R->>A: request + idempotency key
+  A->>A: rate limit, mode gate, live-orders gate, reference price
+  A->>E: submit
+  E->>E: kill switch, feed gate, idempotency, risk
+  E->>V: fill source
+  V-->>U: order and fill events on /api/stream
+  Note over U,V: Today the guards on line 3 live in the /orders route only, so the desk path (the one the UI uses) skips them.
+```
+
+## 4. Phases
+
+Each phase ships on its own and leaves the app working.
+
+### Phase 0 — safety net and defects
+
+- Snapshot test of the full route list (method + path) from the OpenAPI
+  schema, so every later add or remove is a reviewed diff.
+- Fix defects 1–7 from section 2.4.
+- One port story: API 8000, UI dev 3090, as defaults in `cli.py`,
+  `vite.config.ts`, `dev_stack.sh`, compose.
+
+### Phase 1 — one market-data graph (no API change)
+
+- Build `QuoteService`, `HistoryService`, `ChainService`, `NewsService`,
+  `InstrumentDirectory`, `MarketDataRouter` once in `runtime.startup.boot`
+  (it already builds half of them for feed recovery) and expose them on the
+  session.
+- Point `/quotes`, `/api/charts/history`, `/option-chain`, `/search`, the
+  stream snapshot, paper marks and the assistant tools at those services.
+- Delete `_wire_compat`, `wire_compat_state`, the second `BrokerRuntime`, the
+  second Yahoo client, `app.state.history/depth/expired`, the dead helpers in
+  `_compat_v1.py`, and `chart.py`'s private history cache.
+- Paper reference price: one function in one place, used by all four sites.
+- `LiveHub`: remove (see decision 2).
+
+Phase 1 progress (2026-12-15):
+
+- Done: `/quotes` answers from `QuoteService`; the stream's own lake fallback
+  for paper quotes is gone (the broker's reference price is the one paper
+  price source); ten dead helpers removed from `_compat_v1.py`.
+- Moved to Phase 3: option chain, history and search. Each service returns a
+  different shape from its route, so switching now means writing a mapper that
+  Phase 3 throws away. They switch when the new `/api/market/*` paths land.
+- Correction: `app.state.history`, `depth` and `expired` have no production
+  reader but ~30 tests in `market_data/tests` reach the services through them
+  (`gateway_support.py`). Removing them means moving that construction into
+  the test support first.
+- Still open: build the graph once in `runtime.startup.boot` (today runtime
+  and `_wire_compat` each build a router and directory), the second Yahoo
+  client, and `LiveHub` (decision 2).
+
+### Phase 2 — split data source from order venue
+
+- `tradex serve --data dhan|upstox|none --orders paper|live`
+  (`--broker X` stays as shorthand for the two current combinations).
+- Data broker is built with order operations disabled. Paper cash comes from
+  the engine, never from the data broker's account.
+- Result: live prices in the UI with simulated orders. Replaces every
+  `isinstance(broker, PaperBroker)` in routes with a session property.
+
+### Phase 3 — the `/api/` namespace
+
+- Mount every router at its section 3.3 path. Keep each old path as an alias
+  to the same handler, marked deprecated in the schema and counted in a
+  metric.
+- Apply the wire convention to the new paths only; aliases keep old shapes.
+- Regenerate `interfaces/contracts/schema.json` and
+  `vibe-trading/shared/generated/api.ts`; add an `npm run gen:api` script.
+
+### Phase 4 — UI on the one surface
+
+- All calls through the `api` facade; `intradayEdge.ts` stops calling
+  `client.ts` directly.
+- Types from the generated file only; empty the `wireTypeExceptions` list.
+- Type path strings against the generated `paths` so a wrong path fails `tsc`.
+- Vite proxy: one `/api` entry with `ws: true`. The page-vs-API path
+  collisions (`/options`, `/portfolio`) disappear by construction.
+- Stop polling what the stream already delivers (chart sidecar 60 s, Intraday
+  Edge prices) while status is `live`.
+- Delete unused wrappers, unimported `shared/` modules, and "gateway" / "BFF" /
+  "Yahoo" names that no longer describe what the code does.
+
+### Phase 5 — remove the old surface
+
+- Delete aliases once the alias-hit metric reads zero in a full UI pass.
+- Delete endpoints with no caller (see decision 3).
+- Extend `tests/test_removed_surfaces.py`: no route outside `/api/`,
+  `/health/*`, `/metrics`.
+- SPA fallback reserves `/api/` only.
+
+### Phase 6 — thin routes, enforced
+
+- Move logic out of `chart.py`, `stream.py`, `stream_indicators.py`,
+  `lake_query.py`, `lake_simulator.py` into `market_data`, `analytics`,
+  `duck_analytics` and `application`. Coordinate with remediation plan Tasks
+  2, 3, 4, 6, which already cover the lake SQL and the assistant.
+- New architecture tests: a route module may not import `duckdb`,
+  `ParquetStorage`, a concrete broker class, or another route module; add an
+  import-linter contract for `tradex_interfaces.routes`.
+
+## 5. Decisions needed from the owner
+
+1. **Prefix.** `/api/...` unversioned (recommended: one user, one UI, shipped
+   together) or `/api/v1/...`.
+2. **Live path.** Keep `FeedService` and delete `LiveHub` (recommended: it is
+   the path in use, it is wired to the engine's feed gate and recovery, and
+   `CLAUDE.md` already records that venues disagree on ~40% of minute bars, so
+   mid-session broker switching is unwanted). The alternative is to move the
+   UI onto `LiveHub` to get cross-broker failover, which needs two data
+   brokers per session.
+3. **Endpoints nobody calls.** `/api/charts/backtest`, `workspace*`, `book`,
+   `account`, `transforms`, `profiles`, `strategies`, `/api/lake/query`,
+   `gap-sync*`, `momentum`, `intraday-screener/run|backtest`,
+   `simulate*`, `/future-chain`, `/extensions`, `/v1/brokers`,
+   `/api/agent/entities*`, `reports`. Recommended: delete the ones that
+   duplicate another route; keep compute endpoints the assistant or tests
+   use, under `/api/analytics/`.
+4. **Lake error body.** Moving `/api/lake/*` from `{"ok":false,...}` to the
+   standard error body contradicts the remediation plan's "no response shape
+   change" rule. Recommended: change it in Phase 3 and amend that rule.
+
+## 6. Risks
+
+- Timestamp change on history is the riskiest single edit: the chart code
+  assumes UTC seconds of IST wall clock. Covered by the alias period and one
+  conversion point in the UI client.
+- With a real data broker and simulated orders, anything that still asks the
+  broker for account, order book or bracket capability would show real
+  account data in a paper session. Phase 2 must route those to the engine.
+- `HistoryService` treats naive timestamps as UTC in one helper and IST in
+  another; settle that before it becomes the only history path.
+- Not verified by running: defects 3 and 4, pass/fail state of the
+  architecture gates today, and anything against a live broker.
