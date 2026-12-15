@@ -32,7 +32,7 @@ describe("generated client", () => {
     const { api } = await loadApiModule();
     const blob = await api.downloadPortfolioCsv();
     expect(await blob.text()).toContain("RELIANCE");
-    expect(fetchMock).toHaveBeenCalledWith("/portfolio/export.csv", expect.objectContaining({ method: "GET" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/portfolio/export.csv", expect.objectContaining({ method: "GET" }));
   });
 
   it("preserves the structured T4 error envelope (code, message, correlation_id)", async () => {

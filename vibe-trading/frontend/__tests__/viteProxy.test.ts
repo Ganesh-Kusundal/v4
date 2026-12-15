@@ -14,13 +14,12 @@ describe("Vite dev proxy to the Python core", () => {
     devDependencies: Record<string, string>;
   };
 
-  it("proxies API and stream namespaces to the core with ws enabled", () => {
-    expect(config).toContain("proxy");
-    expect(config).toContain("ws");
+  it("proxies the one /api namespace to the core with ws enabled", () => {
     expect(config).toContain("127.0.0.1:8000");
-    for (const prefix of ["/api", "/ws", "/stream"]) {
-      expect(config).toContain(`"${prefix}"`);
-    }
+    expect(config).toContain("ws: true");
+    const proxy = config.slice(config.indexOf("proxy: {"), config.indexOf("build: {"));
+    // One entry: every REST call and the stream live under /api.
+    expect(proxy.match(/^\s+"[^"]+": \{$/gm)?.map((line) => line.trim())).toEqual(['"/api": {']);
   });
 
   it("dev script is plain vite (no Node server)", () => {

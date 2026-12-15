@@ -41,33 +41,16 @@ export default defineConfig(() => {
           : ["localhost", "127.0.0.1", "[::1]"],
       hmr: process.env.DISABLE_HMR !== "true",
       watch: process.env.DISABLE_HMR === "true" ? null : {},
-      // W4F T2: the dev loop is Vite alone; every API/stream namespace is
-      // proxied to the Python core (ws:true for the stream socket).
-      proxy: Object.fromEntries(
-        [
-          ["/api", false],
-          ["/v1", false],
-          ["/ws", true],
-          ["/stream", true],
-          ["/health", false],
-          ["/metrics", false],
-          ["/desk", false],
-          // API paths only: /options and /portfolio themselves are pages of the app.
-          ["^/options/", false],
-          ["^/portfolio/", false],
-          ["/positions", false],
-          ["/holdings", false],
-          ["/safety", false],
-          ["/account", false],
-          ["/quotes", false],
-          ["/option-chain", false],
-          // Only the status call: /runs/:runId itself is a page of the app.
-          ["^/runs/[^/]+/status$", false],
-        ].map(([prefix, ws]) => [
-          prefix,
-          { target: process.env.VITE_CORE_URL || "http://127.0.0.1:8000", ws, changeOrigin: true },
-        ]),
-      ),
+      // The dev loop is Vite alone. The core serves everything the UI calls
+      // under one namespace, so one entry proxies it (ws for /api/stream) and
+      // no API path can collide with a page route.
+      proxy: {
+        "/api": {
+          target: process.env.VITE_CORE_URL || "http://127.0.0.1:8000",
+          ws: true,
+          changeOrigin: true,
+        },
+      },
     },
     build: {
       rollupOptions: {

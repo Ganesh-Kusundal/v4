@@ -22,7 +22,7 @@ describe("research comparison export", () => {
     await expect(api.exportResearchArtifactComparison("ra/1", "from/?", "to#", "markdown")).resolves.toEqual(payload);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/research-artifacts/ra%2F1/export?format=markdown&from_revision_id=from%2F%3F&to_revision_id=to%23",
+      "/api/research/artifacts/ra%2F1/export?format=markdown&from_revision_id=from%2F%3F&to_revision_id=to%23",
       expect.anything(),
     );
   });

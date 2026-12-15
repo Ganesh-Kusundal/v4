@@ -2,7 +2,7 @@
  * The one stream connection (W4E T1/T3). The only `WebSocket` site in the
  * frontend.
  *
- * Protocol (W3D): socket `/stream?stream=<id>&from_seq=<n>`; every frame is
+ * Protocol (W3D): socket `/api/stream?stream=<id>&from_seq=<n>`; every frame is
  * an envelope `{v, stream, seq, type, ts_event, ts_emit, source, payload}`
  * with a per-stream `seq`. Legacy bare fields are mirrored at top level by
  * the server until 4c, so this module normalises each frame to the envelope
@@ -309,7 +309,7 @@ export function getStreamClient(): StreamClient {
   if (!singleton) {
     singleton = new StreamClient(() => {
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      return `${proto}//${window.location.host}/stream`;
+      return `${proto}//${window.location.host}/api/stream`;
     });
   }
   return singleton;

@@ -540,3 +540,21 @@ Supersedes the single `data_broker` wording above.
   `openapi-typescript@7.13.0` through `npx` (`npm run gen:api`). `npm install`
   itself fails on an older conflict: `@testing-library/jest-dom@8` wants
   vitest 5, the project pins vitest 3.
+
+### Phase 4, first slice (2026-12-15, uncommitted)
+
+- Every UI call goes to an `/api/` path; the stream connects to `/api/stream`.
+  Quotes, portfolio and status use the new routes and shapes
+  (`/api/market/quotes`, `/api/portfolio`, `/api/system/status`).
+- `client.ts` types the path argument as `ApiUrl`, built from the generated
+  `paths`: a path outside `/api/` or not in the schema fails `tsc`.
+- Vite proxy is one entry, `/api` with `ws: true`.
+- Backend change this needed: `/desk/orders/{id}/cancel` now has the twin
+  `/api/desk/orders/{id}/cancel` (it was "no twin" in Phase 3).
+- A full pass of the dev UI (overview, portfolio, status, options, reports,
+  artifacts, Intraday Edge) hit no deprecated path except chart history.
+- Still open in Phase 4: chart history stays on `/api/charts/history` (the new
+  history route does not resample for charts); `intradayEdge.ts` still calls
+  `client.ts` directly; `wireTypeExceptions` is not empty; polling that the
+  stream already covers is not removed; unused wrappers are not deleted. The
+  built `vibe-trading/dist` is stale and still uses the old paths.

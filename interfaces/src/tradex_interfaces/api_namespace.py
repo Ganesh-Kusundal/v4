@@ -34,7 +34,6 @@ _EXACT: dict[str, str | None] = {
     "/future-chain/{underlying}": "/api/market/future-chain/{underlying}",
     "/v1/news": "/api/market/news",
     "/api/market/indian-heatmap": "/api/market/heatmap",
-    "/desk/orders/{order_id}/cancel": None,  # DELETE /api/orders/{order_id}
     "/positions": None,  # /api/portfolio
     "/holdings": None,  # /api/portfolio
     "/account": None,  # /api/portfolio

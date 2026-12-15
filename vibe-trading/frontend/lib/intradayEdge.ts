@@ -452,7 +452,7 @@ function deskCandidateToView(wire: DeskCandidateWire): StockCandidate {
 }
 
 export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload> {
-  const wire = await getJson<Record<string, unknown>>("/desk/state");
+  const wire = await getJson<Record<string, unknown>>("/api/desk/state");
   const candidatesWire = (Array.isArray(wire.candidates) ? wire.candidates : []) as DeskCandidateWire[];
   const sectorsWire = (Array.isArray(wire.sectors) ? wire.sectors : []) as Array<Record<string, unknown>>;
   const candidates = candidatesWire.map(deskCandidateToView);
@@ -589,6 +589,9 @@ export interface IndianScreenerResponse {
   currency: "INR";
   universeCount?: number;
   evaluatedSymbols?: number;
+  /** Last session the lake should hold; differs from as_of when the lake lags. */
+  expectedDate?: string;
+  hasGap?: boolean;
   benchmarks: {
     // Null means no session-correct baseline; render "—", never "+0.00%".
     nifty50: { symbol: string; name: string; last: number; changePct: number | null };
@@ -598,7 +601,7 @@ export interface IndianScreenerResponse {
 }
 
 export async function fetchIndianHeatmap(): Promise<IndianMarketHeatmapResponse> {
-  const wire = await getJson<Record<string, unknown>>("/api/market/indian-heatmap");
+  const wire = await getJson<Record<string, unknown>>("/api/market/heatmap");
   const benchmarks = (wire.benchmarks && typeof wire.benchmarks === "object" ? wire.benchmarks : {}) as Record<string, Record<string, unknown>>;
   const bench = (b: Record<string, unknown> | undefined) => ({
     symbol: wireStr(b?.symbol),
@@ -635,7 +638,7 @@ export async function syncIntradayHeatmap(): Promise<{
   heatmap: IndianMarketHeatmapResponse;
 }> {
   const heatmap = await fetchIndianHeatmap();
-  await postJson("/desk/workspace/heatmap", {
+  await postJson("/api/desk/workspace/heatmap", {
     as_of: heatmap.as_of,
     sectors: heatmap.sectors.map((s) => ({
       sector: s.sector,
@@ -686,6 +689,8 @@ export async function fetchIndianScreener(): Promise<IndianScreenerResponse> {
     currency: "INR",
     universeCount: wireNum(wire.universe_count),
     evaluatedSymbols: wireNum(wire.evaluated_symbols),
+    expectedDate: wireStr(wire.expected_last_closed_date),
+    hasGap: wire.has_gap === true,
     benchmarks: {
       nifty50: bench(benchmarks.nifty50),
       sensex: bench(benchmarks.sensex),
@@ -815,7 +820,7 @@ export async function proposeIntradayOrder(
   candidateId: string,
   candidate?: StockCandidate,
 ): Promise<IntradayOrderProposal> {
-  const wire = await postJson<Record<string, unknown>>("/desk/propose", { candidate_id: candidateId });
+  const wire = await postJson<Record<string, unknown>>("/api/desk/propose", { candidate_id: candidateId });
   const plan = candidate?.positionPlan;
   return {
     token: wireStr(wire.proposal_id),
@@ -839,7 +844,7 @@ export async function confirmIntradayOrder(token: string): Promise<{
   workspace: IntradayWorkspacePayload;
 }> {
   const wire = await postJson<Record<string, unknown>>(
-    `/desk/proposals/${encodeURIComponent(token)}/confirm`,
+    `/api/desk/proposals/${encodeURIComponent(token)}/confirm`,
     undefined,
   );
   const workspace = await fetchIntradayWorkspace();
@@ -852,7 +857,7 @@ export async function cancelIntradayOrder(candidateId: string): Promise<Intraday
   if (!candidate?.orderId) {
     throw new ApiError(`candidate ${candidateId} has no live order to cancel`, 404, "not_found");
   }
-  await postJson(`/desk/orders/${encodeURIComponent(candidate.orderId)}/cancel`, {
+  await postJson(`/api/desk/orders/${encodeURIComponent(candidate.orderId)}/cancel`, {
     idempotency_key: crypto.randomUUID(),
   });
   return fetchIntradayWorkspace();

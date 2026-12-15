@@ -33,7 +33,7 @@ it("posts the original observations to the core diagnostic endpoint with no stor
 
   expect(fetchMock).toHaveBeenCalledOnce();
   const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-  expect(path).toBe("/options/volatility-surface/diagnostics");
+  expect(path).toBe("/api/options/volatility-surface/diagnostics");
   expect(init.method).toBe("POST");
   expect(init.body).toBe(JSON.stringify(body));
   expect(JSON.stringify(init.headers ?? {})).not.toContain("surface-test-key");

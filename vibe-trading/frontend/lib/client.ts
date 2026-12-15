@@ -12,7 +12,16 @@ import type { components, paths } from "../../shared/generated/api";
 
 export type { components, paths };
 export type Schemas = components["schemas"];
-export type ApiPath = keyof paths;
+type Fill<P extends string> = P extends `${infer A}{${string}}${infer B}`
+  ? `${A}${string}${Fill<B>}`
+  : P;
+/**
+ * A path the server serves under `/api/`, path parameters filled in. It comes
+ * from the generated schema, so a path the server does not have fails `tsc`.
+ */
+export type ApiPath = Fill<Extract<keyof paths, `/api/${string}`>>;
+/** An `ApiPath`, optionally with a query string (see `qs`). */
+export type ApiUrl = ApiPath | `${ApiPath}?${string}`;
 
 const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
 const REQUEST_TIMEOUT_MS =
@@ -140,11 +149,11 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
-export function getJson<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+export function getJson<T>(path: ApiUrl, opts: RequestOptions = {}): Promise<T> {
   return perform(path, { method: "GET", signal: opts.signal }, (r) => readJson(r, path), opts.timeoutMs);
 }
 
-export function postJson<T>(path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+export function postJson<T>(path: ApiUrl, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   return perform(
     path,
     {
@@ -158,7 +167,7 @@ export function postJson<T>(path: string, body?: unknown, opts: RequestOptions =
   );
 }
 
-export function putJson<T>(path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+export function putJson<T>(path: ApiUrl, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   return perform(
     path,
     {
@@ -172,7 +181,7 @@ export function putJson<T>(path: string, body?: unknown, opts: RequestOptions = 
   );
 }
 
-export function patchJson<T>(path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+export function patchJson<T>(path: ApiUrl, body?: unknown, opts: RequestOptions = {}): Promise<T> {
   return perform(
     path,
     {
@@ -186,11 +195,11 @@ export function patchJson<T>(path: string, body?: unknown, opts: RequestOptions 
   );
 }
 
-export function deleteJson<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+export function deleteJson<T>(path: ApiUrl, opts: RequestOptions = {}): Promise<T> {
   return perform(path, { method: "DELETE", signal: opts.signal }, (r) => readJson(r, path), opts.timeoutMs);
 }
 
-export function downloadBlob(path: string, opts: RequestOptions = {}): Promise<Blob> {
+export function downloadBlob(path: ApiUrl, opts: RequestOptions = {}): Promise<Blob> {
   return perform(path, { method: "GET", signal: opts.signal }, (r) => r.blob(), opts.timeoutMs);
 }
 
@@ -207,7 +216,7 @@ export interface SseEvent {
  * publishes them onto the one stream connection's local dispatcher.
  */
 export async function postSse(
-  path: string,
+  path: ApiUrl,
   body: unknown,
   onEvent: (event: SseEvent) => void,
   opts: RequestOptions = {},
@@ -280,7 +289,9 @@ export async function postSse(
   }
 }
 
-export function qs(params: Record<string, string | number | boolean | undefined | null>): string {
+export function qs(
+  params: Record<string, string | number | boolean | undefined | null>,
+): "" | `?${string}` {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== "") search.set(key, String(value));

@@ -944,8 +944,8 @@ export const api = {
 
   getYahooQuote: async (symbol: string, market: MarketScope = "GLOBAL", signal?: AbortSignal) => {
     const [exchange, sym] = symbol.includes(":") ? symbol.split(":", 2) : [market === "IN" ? "NSE" : "NASDAQ", symbol];
-    const wire = await getJson<S["QuoteResponse"]>(
-      `/quotes/${encodeURIComponent(exchange)}:${encodeURIComponent(sym)}`,
+    const wire = await getJson<S["MarketQuote"]>(
+      `/api/market/quotes/${encodeURIComponent(exchange)}:${encodeURIComponent(sym)}`,
       { signal },
     ).catch(() => null);
     const view: YahooQuoteSummary = {
@@ -953,11 +953,11 @@ export const api = {
       name: sym,
       market,
       unit: "INR",
-      last: wire?.last_price ?? 0,
+      last: wire?.ltp ?? 0,
       change_1d_pct: null,
       change_period_pct: 0,
       ann_vol_pct: 0,
-      as_of: wire?.timestamp ?? "",
+      as_of: wire?.ts ? new Date(wire.ts).toISOString() : "",
       source: "core",
       sparkline: [],
     };
@@ -973,7 +973,7 @@ export const api = {
     const india = ["YH:^NSEI", "YH:^BSESN"];
     const global = ["YH:^GSPC", "YH:^IXIC"];
     const ids = params.region === "india" ? india : params.region === "global" ? global : [...india, ...global];
-    const wire = await getJson<Record<string, unknown>>(`/v1/news${qs({ instruments: ids.join(","), page_size: "20" })}`, { signal });
+    const wire = await getJson<Record<string, unknown>>(`/api/market/news${qs({ instruments: ids.join(","), page_size: "20" })}`, { signal });
     const rows = (Array.isArray(wire.articles) ? wire.articles : Array.isArray(wire.news) ? wire.news : Array.isArray(wire.items) ? wire.items : []) as Array<Record<string, unknown>>;
     const headlines: GlobalMarketNewsItem[] = rows.map((row, i) => ({
       id: str(row.id ?? row.article_link ?? row.heading, `news-${i}`),
@@ -1015,33 +1015,33 @@ export const api = {
 
   /** 202 + run id (W4A T5): submit a research run; read it back with getRun. */
   submitRun: (body: S["ResearchPlanRequest"], signal?: AbortSignal) =>
-    postJson<S["ResearchRunSubmitResponse"]>("/api/runs", body, { signal }),
+    postJson<S["ResearchRunSubmitResponse"]>("/api/research/runs", body, { signal }),
 
   getRunStatus: (runId: string, signal?: AbortSignal) =>
-    getJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/status`, { signal }),
+    getJson<{ run_id: string; status: string }>(`/api/research/runs/${encodeURIComponent(runId)}/status`, { signal }),
 
   /* research artifacts (W4A T8) */
   searchResearchArtifacts: async (params: { query?: string; subject?: string; universe?: string; hypothesis_id?: string; goal_id?: string; session_id?: string; run_id?: string; limit?: number } = {}) => {
-    const wire = await getJson<S["ResearchArtifactListResponse"]>(`/api/research-artifacts${qs({ ...params })}`);
+    const wire = await getJson<S["ResearchArtifactListResponse"]>(`/api/research/artifacts${qs({ ...params })}`);
     return { count: wire.count, artifacts: wire.artifacts as unknown as ResearchArtifactRevision[] };
   },
   compareResearchArtifactRevisions: async (artifactId: string, fromRevisionId: string, toRevisionId: string) => {
-    const wire = await getJson<{ comparison: S["ArtifactComparisonResponse"] }>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/compare${qs({ from_revision_id: fromRevisionId, to_revision_id: toRevisionId })}`);
+    const wire = await getJson<{ comparison: S["ArtifactComparisonResponse"] }>(`/api/research/artifacts/${encodeURIComponent(artifactId)}/compare${qs({ from_revision_id: fromRevisionId, to_revision_id: toRevisionId })}`);
     return { comparison: wire.comparison as unknown as ResearchArtifactComparison };
   },
   getResearchArtifact: async (artifactId: string) => {
-    const wire = await getJson<S["ResearchArtifactOneResponse"]>(`/api/research-artifacts/${encodeURIComponent(artifactId)}`);
+    const wire = await getJson<S["ResearchArtifactOneResponse"]>(`/api/research/artifacts/${encodeURIComponent(artifactId)}`);
     return {
       artifact: wire.artifact as unknown as ResearchArtifactRevision,
       revisions: wire.revisions as unknown as ResearchArtifactRevision[],
     };
   },
   exportResearchArtifact: (artifactId: string, format: "json" | "markdown" = "json") =>
-    getJson<S["ArtifactExportResponse"]>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export${qs({ format })}`),
+    getJson<S["ArtifactExportResponse"]>(`/api/research/artifacts/${encodeURIComponent(artifactId)}/export${qs({ format })}`),
   exportResearchArtifactComparison: (artifactId: string, fromRevisionId: string, toRevisionId: string, format: "json" | "markdown" = "json") =>
-    getJson<S["ArtifactExportResponse"]>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export${qs({ format, from_revision_id: fromRevisionId, to_revision_id: toRevisionId })}`),
+    getJson<S["ArtifactExportResponse"]>(`/api/research/artifacts/${encodeURIComponent(artifactId)}/export${qs({ format, from_revision_id: fromRevisionId, to_revision_id: toRevisionId })}`),
   saveResearchArtifact: async (body: SaveResearchArtifactRequest): Promise<ResearchArtifactSaveResult> => {
-    const wire = await postJson<S["ResearchArtifactCreateResponse"]>("/api/research-artifacts", body);
+    const wire = await postJson<S["ResearchArtifactCreateResponse"]>("/api/research/artifacts", body);
     return { revision: wire.revision as unknown as ResearchArtifactRevision, created: wire.created };
   },
 
@@ -1055,59 +1055,34 @@ export const api = {
 
   /* portfolio: server positions/holdings/account only (no totals math) */
   getPortfolio: async (): Promise<{ status: string; snapshot: PortfolioSnapshot | null }> => {
-    const [positionsWire, holdingsWire, accountWire] = await Promise.all([
-      getJson<S["PositionResponse"][]>("/positions").catch(() => [] as S["PositionResponse"][]),
-      getJson<S["HoldingRow"][]>("/holdings").catch(() => [] as S["HoldingRow"][]),
-      getJson<S["AccountResponse"]>("/account").catch(() => ({} as S["AccountResponse"])),
-    ]);
-    const positions: PortfolioPosition[] = [
-      ...positionsWire.map((p) => {
-        const [exchange, symbol] = p.instrument.includes(":") ? p.instrument.split(":", 2) : ["NSE", p.instrument];
-        const mark = numOrNull(p.mark_price);
-        return {
-          instrument: p.instrument,
-          position_kind: (p.is_short ? "position" : "holding") as PortfolioPosition["position_kind"],
-          broker: "core",
-          symbol,
-          name: symbol,
-          market: exchange,
-          currency: "INR",
-          quantity: Number(p.quantity),
-          cost_price: numOrNull(p.avg_price),
-          market_price: mark,
-          market_value: null,
-          unrealized_pnl: numOrNull(p.unrealized_pnl),
-          pnl_pct: null,
-          market_value_usd: null,
-          market_value_cny: null,
-          priced: mark !== null,
-          updated_at: p.marked_at ?? "",
-        };
-      }),
-      ...holdingsWire.map((h) => {
-        const [exchange, symbol] = h.instrument_id.includes(":") ? h.instrument_id.split(":", 2) : ["NSE", h.instrument_id];
-        return {
-          instrument: h.instrument_id,
-          position_kind: "holding" as const,
-          broker: "core",
-          symbol,
-          name: symbol,
-          market: exchange,
-          currency: "INR",
-          quantity: h.quantity,
-          cost_price: null,
-          market_price: null,
-          market_value: null,
-          unrealized_pnl: null,
-          pnl_pct: null,
-          market_value_usd: null,
-          market_value_cny: null,
-          priced: false,
-          updated_at: "",
-        };
-      }),
-    ];
-    const equity = numOrNull(accountWire.equity);
+    const wire = await getJson<S["PortfolioResponse"]>("/api/portfolio").catch(
+      () => ({ account: null, positions: [] }) as S["PortfolioResponse"],
+    );
+    const accountWire = wire.account;
+    const positions: PortfolioPosition[] = wire.positions.map((p) => {
+      const [exchange, symbol] = p.instrument.includes(":") ? p.instrument.split(":", 2) : ["NSE", p.instrument];
+      const mark = p.mark_price ?? null;
+      return {
+        instrument: p.instrument,
+        position_kind: (p.quantity < 0 ? "position" : "holding") as PortfolioPosition["position_kind"],
+        broker: "core",
+        symbol,
+        name: symbol,
+        market: exchange,
+        currency: "INR",
+        quantity: p.quantity,
+        cost_price: p.avg_price,
+        market_price: mark,
+        market_value: null,
+        unrealized_pnl: p.unrealized_pnl,
+        pnl_pct: null,
+        market_value_usd: null,
+        market_value_cny: null,
+        priced: mark !== null,
+        updated_at: p.ts ? new Date(p.ts).toISOString() : "",
+      };
+    });
+    const equity = accountWire?.equity ?? null;
     const snapshot: PortfolioSnapshot = {
       snapshot_id: "core",
       created_at: "",
@@ -1120,9 +1095,9 @@ export const api = {
           status: "ok",
           total_inr: equity,
           broker_account: {
-            balance: numOrNull(accountWire.balance),
+            balance: accountWire?.balance ?? null,
             equity,
-            margin: numOrNull(accountWire.margin),
+            margin: accountWire?.margin ?? null,
           },
           currency: "INR",
         },
@@ -1133,17 +1108,17 @@ export const api = {
     return { status: "ok", snapshot };
   },
   refreshPortfolio: async () => api.getPortfolio(),
-  downloadPortfolioCsv: () => downloadBlob("/portfolio/export.csv"),
+  downloadPortfolioCsv: () => downloadBlob("/api/portfolio/export.csv"),
 
   /* runs */
   listRuns: async (limit?: number): Promise<RunListItem[]> => {
-    const wire = await getJson<S["ResearchRunListItem"][]>(`/api/runs${qs({ limit })}`);
+    const wire = await getJson<S["ResearchRunListItem"][]>(`/api/research/runs${qs({ limit })}`);
     return wire;
   },
   getRun: async (id: string, _params: RunDetailParams = {}): Promise<RunData> =>
-    toRunData(await getJson<S["ResearchRunResponse"]>(`/api/runs/${encodeURIComponent(id)}`)),
+    toRunData(await getJson<S["ResearchRunResponse"]>(`/api/research/runs/${encodeURIComponent(id)}`)),
   getRunPreview: async (id: string): Promise<RunPreview> => {
-    const wire = await getJson<S["ResearchRunPreviewResponse"]>(`/api/runs/${encodeURIComponent(id)}/preview`);
+    const wire = await getJson<S["ResearchRunPreviewResponse"]>(`/api/research/runs/${encodeURIComponent(id)}/preview`);
     return {
       run_id: wire.run_id,
       mode: wire.mode,
@@ -1264,18 +1239,18 @@ export const api = {
 
   /* options (core routes) */
   analyzeOptionsPayoff: (body: OptionsPayoffRequest, signal?: AbortSignal) =>
-    postJson<OptionsPayoffResponse>("/options/payoff", body, { signal }),
+    postJson<OptionsPayoffResponse>("/api/options/payoff", body, { signal }),
   compareOptionsStrategies: (body: OptionsStrategyCompareRequest, signal?: AbortSignal) =>
-    postJson<OptionsStrategyCompareResponse>("/options/strategy-compare", body, { signal }),
+    postJson<OptionsStrategyCompareResponse>("/api/options/strategy-compare", body, { signal }),
   computeVolatilitySurface: (body: VolatilitySurfaceRequest, signal?: AbortSignal) =>
-    postJson<VolatilitySurfaceResponse>("/options/volatility-surface", body, { signal }),
+    postJson<VolatilitySurfaceResponse>("/api/options/volatility-surface", body, { signal }),
   diagnoseVolatilitySurface: (body: SurfaceDiagnosticsRequest, signal?: AbortSignal) =>
-    postJson<SurfaceDiagnosticsResponse>("/options/volatility-surface/diagnostics", body, { signal }),
+    postJson<SurfaceDiagnosticsResponse>("/api/options/volatility-surface/diagnostics", body, { signal }),
 
   getOptionsChain: async (ticker: string, expiration?: number, _nearSpotCount?: number, signal?: AbortSignal) => {
     void _nearSpotCount;
     const wire = await getJson<S["OptionChainResponse"]>(
-      `/option-chain/${encodeURIComponent(ticker)}${qs({ expiry: expiration })}`,
+      `/api/market/option-chain/${encodeURIComponent(ticker)}${qs({ expiry: expiration })}`,
       { signal },
     );
     // Core chain rows are broker-shaped; copy server fields into the table
@@ -1330,7 +1305,7 @@ export const api = {
 
   /* runtime health (core) */
   getLiveStatus: async (signal?: AbortSignal): Promise<LiveStatus> => {
-    const wire = await getJson<Record<string, unknown>>("/v1/health", { signal });
+    const wire = await getJson<S["SystemStatus"]>("/api/system/status", { signal });
     return {
       status: str(wire.status, "unknown"),
       ready: wire.ready === true,
@@ -1340,25 +1315,30 @@ export const api = {
   },
 
   /* safety (W1E T10) */
-  getSafety: (signal?: AbortSignal) => getJson<SafetyStatus>("/safety", { signal }),
+  getSafety: (signal?: AbortSignal) => getJson<SafetyStatus>("/api/safety", { signal }),
   safetyKillSwitch: (action: "trip" | "reset", reason = "", signal?: AbortSignal) =>
-    postJson<SafetyStatus>("/safety/kill-switch", { action, reason }, { signal }),
+    postJson<SafetyStatus>("/api/safety/kill-switch", { action, reason }, { signal }),
   safetyLiveOrders: (action: "arm" | "disarm", signal?: AbortSignal) =>
-    postJson<SafetyStatus>("/safety/live-orders", { action }, { signal }),
+    postJson<SafetyStatus>("/api/safety/live-orders", { action }, { signal }),
 
   /* desk confirm (chat proposal -> core desk proposal confirm) */
   confirmOrderProposal: async (proposal: ChatOrderProposal | string) => {
     const proposalId = typeof proposal === "string" ? proposal : proposal.proposal_id;
-    const wire = await postJson<S["DeskConfirmResponse"]>(`/desk/proposals/${encodeURIComponent(proposalId)}/confirm`, undefined);
+    const wire = await postJson<S["DeskConfirmResponse"]>(`/api/desk/proposals/${encodeURIComponent(proposalId)}/confirm`, undefined);
     return { order_id: wire.order_id, status: wire.status, proposal_id: proposalId, source: "desk" };
   },
 
   /* chart history (core route; used by sidecar + candle widget) */
-  getChartHistory: (exchangeSymbol: string, params: { interval?: string; from?: number; to?: number } = {}, signal?: AbortSignal) =>
-    getJson<S["HistoryResponse"]>(`/api/charts/history/${encodeURIComponent(exchangeSymbol)}${qs({ interval: params.interval, from: params.from, to: params.to })}`, { signal }),
+  getChartHistory: (exchangeSymbol: string, params: { interval?: string; from?: number; to?: number } = {}, signal?: AbortSignal) => {
+    const [exchange, symbol] = exchangeSymbol.split(":", 2);
+    return getJson<S["HistoryResponse"]>(
+      `/api/charts/history/${encodeURIComponent(exchange)}:${encodeURIComponent(symbol ?? "")}${qs({ interval: params.interval, from: params.from, to: params.to })}`,
+      { signal },
+    );
+  },
 
   getQuote: (exchangeSymbol: string, signal?: AbortSignal) =>
-    getJson<S["QuoteResponse"]>(`/quotes/${encodeURIComponent(exchangeSymbol)}`, { signal }),
+    getJson<S["MarketQuote"]>(`/api/market/quotes/${encodeURIComponent(exchangeSymbol)}`, { signal }),
 };
 
 export type Api = typeof api;
