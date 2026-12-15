@@ -558,3 +558,23 @@ Supersedes the single `data_broker` wording above.
   `client.ts` directly; `wireTypeExceptions` is not empty; polling that the
   stream already covers is not removed; unused wrappers are not deleted. The
   built `vibe-trading/dist` is stale and still uses the old paths.
+
+### Phase 4, second slice (2026-12-15, uncommitted)
+
+- Chart history reads `/api/market/history/{instrument}`. Checked against the
+  old chart route first: 5m 450/450, 15m 150/150, 1d 6/6 bars identical, and
+  `t/1000` equals the old `time` exactly (true UTC, no IST shift).
+- `lib/intradayEdge.ts` no longer calls `lib/client.ts`; its 8 calls go through
+  new thin `api.*` methods, so `lib/api.ts` is the one caller of the client.
+- Deleted: `shared/{marketView,openuiSpec,provenance,schemas}.ts` (no importers)
+  and the unused `api.getRunStatus`, `refreshPortfolio`, `getQuote`.
+- Not done, with the reason:
+  - `wireTypeExceptions` stays. Emptying it raises 9 violations, all UI
+    view-model interfaces over desk/lake responses the schema types as loose
+    objects. Needs typed desk/lake responses (Phase 6).
+  - The polls stay (sidecar bars every 60 s; Intraday Edge heatmap, screener,
+    breadth). The stream does not deliver that data today, so removing them
+    needs a stream-bar feature, not a cleanup.
+- Checks: tsc 0 errors, lint-ui clean, 703/703 frontend tests; on the dev UI the
+  Intraday Edge page loads from `/api/desk/state`, `/api/lake/*`,
+  `/api/market/heatmap` and history returns 1500 5m bars from the datalake.

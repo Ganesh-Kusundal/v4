@@ -1,5 +1,6 @@
 import { formatInrCurrency } from "../../shared/format.ts";
-import { getJson, postJson, ApiError } from "./client";
+import { api } from "./api";
+import { ApiError } from "./client";
 
 export type MacroSentiment = "Bullish" | "Mildly Positive" | "Flat" | "Bearish";
 export type TrendDirection = "Up" | "Flat" | "Down";
@@ -452,7 +453,7 @@ function deskCandidateToView(wire: DeskCandidateWire): StockCandidate {
 }
 
 export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload> {
-  const wire = await getJson<Record<string, unknown>>("/api/desk/state");
+  const wire = await api.getDeskState();
   const candidatesWire = (Array.isArray(wire.candidates) ? wire.candidates : []) as DeskCandidateWire[];
   const sectorsWire = (Array.isArray(wire.sectors) ? wire.sectors : []) as Array<Record<string, unknown>>;
   const candidates = candidatesWire.map(deskCandidateToView);
@@ -601,7 +602,7 @@ export interface IndianScreenerResponse {
 }
 
 export async function fetchIndianHeatmap(): Promise<IndianMarketHeatmapResponse> {
-  const wire = await getJson<Record<string, unknown>>("/api/market/heatmap");
+  const wire = await api.getSectorHeatmap();
   const benchmarks = (wire.benchmarks && typeof wire.benchmarks === "object" ? wire.benchmarks : {}) as Record<string, Record<string, unknown>>;
   const bench = (b: Record<string, unknown> | undefined) => ({
     symbol: wireStr(b?.symbol),
@@ -638,7 +639,7 @@ export async function syncIntradayHeatmap(): Promise<{
   heatmap: IndianMarketHeatmapResponse;
 }> {
   const heatmap = await fetchIndianHeatmap();
-  await postJson("/api/desk/workspace/heatmap", {
+  await api.saveDeskHeatmap({
     as_of: heatmap.as_of,
     sectors: heatmap.sectors.map((s) => ({
       sector: s.sector,
@@ -656,7 +657,7 @@ export async function syncIntradayHeatmap(): Promise<{
 
 export async function fetchIntradayBreadth(): Promise<IntradayMarketBreadthSnapshot> {
   // dma 20: the panel labels this figure "% > 20-DMA".
-  const wire = await postJson<Record<string, unknown>>("/api/lake/breadth", { days: 10, dma: 20 });
+  const wire = await api.getLakeBreadth({ days: 10, dma: 20 });
   // The counts live on the per-day rows, newest first; there are no top-level totals.
   const latest = (Array.isArray(wire.rows) ? wire.rows[0] : undefined) as Record<string, unknown> | undefined;
   const advances = wireNum(latest?.advances);
@@ -674,7 +675,7 @@ export async function fetchIntradayBreadth(): Promise<IntradayMarketBreadthSnaps
 }
 
 export async function fetchIndianScreener(): Promise<IndianScreenerResponse> {
-  const wire = await postJson<Record<string, unknown>>("/api/lake/intraday-screener", {});
+  const wire = await api.runIntradayScreener();
   const rows = (Array.isArray(wire.rows) ? wire.rows : []) as Array<Record<string, unknown>>;
   const benchmarks = (wire.benchmarks && typeof wire.benchmarks === "object" ? wire.benchmarks : {}) as Record<string, Record<string, unknown>>;
   const bench = (b: Record<string, unknown> | undefined) => ({
@@ -820,7 +821,7 @@ export async function proposeIntradayOrder(
   candidateId: string,
   candidate?: StockCandidate,
 ): Promise<IntradayOrderProposal> {
-  const wire = await postJson<Record<string, unknown>>("/api/desk/propose", { candidate_id: candidateId });
+  const wire = await api.proposeDeskOrder(candidateId);
   const plan = candidate?.positionPlan;
   return {
     token: wireStr(wire.proposal_id),
@@ -843,10 +844,7 @@ export async function confirmIntradayOrder(token: string): Promise<{
   status: string;
   workspace: IntradayWorkspacePayload;
 }> {
-  const wire = await postJson<Record<string, unknown>>(
-    `/api/desk/proposals/${encodeURIComponent(token)}/confirm`,
-    undefined,
-  );
+  const wire = await api.confirmDeskProposal(token);
   const workspace = await fetchIntradayWorkspace();
   return { orderId: wireStr(wire.order_id), status: wireStr(wire.status), workspace };
 }
@@ -857,8 +855,6 @@ export async function cancelIntradayOrder(candidateId: string): Promise<Intraday
   if (!candidate?.orderId) {
     throw new ApiError(`candidate ${candidateId} has no live order to cancel`, 404, "not_found");
   }
-  await postJson(`/api/desk/orders/${encodeURIComponent(candidate.orderId)}/cancel`, {
-    idempotency_key: crypto.randomUUID(),
-  });
+  await api.cancelDeskOrder(candidate.orderId);
   return fetchIntradayWorkspace();
 }

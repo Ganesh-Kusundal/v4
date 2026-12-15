@@ -35,7 +35,7 @@ describe("Vite dev proxy to the Python core", () => {
     for (const dep of ["@types/express", "@types/ws", "tsx"]) {
       expect(pkg.devDependencies[dep]).toBeUndefined();
     }
-    // zod stays: openui widgets and shared/schemas use it.
+    // zod stays: the openui widgets use it.
     expect(pkg.dependencies.zod).toBeDefined();
     // The client generator stays, pinned in the script: it cannot be a
     // devDependency because it requires TypeScript 5 and this project is on 7.

@@ -79,8 +79,7 @@ export function IntradayChartSidecar({
       void activeRange;
       const payload = await api.getChartHistory(`NSE:${cleanSymbol}`, { interval });
       if (reqId !== reqIdRef.current) return;
-      const rows = (Array.isArray(payload.bars) ? payload.bars : []) as Array<Record<string, unknown>>;
-      setBars(rows.map(toPriceBar));
+      setBars(payload.bars.map((bar) => toPriceBar({ ...bar })));
       setSource(payload.source || "unavailable");
       setLastFetchedAt(
         new Date().toLocaleTimeString("en-IN", {

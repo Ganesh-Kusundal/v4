@@ -838,6 +838,16 @@ export interface BacktestMonthlyReturn {
 
 /* ---------------------------------------------------------------- helpers */
 
+/** One chart bar: `time` in UTC seconds, as the chart components read it. */
+export interface ChartBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
 function numOrNull(raw: unknown): number | null {
   if (raw === null || raw === undefined || raw === "") return null;
   const n = Number(raw);
@@ -1017,9 +1027,6 @@ export const api = {
   submitRun: (body: S["ResearchPlanRequest"], signal?: AbortSignal) =>
     postJson<S["ResearchRunSubmitResponse"]>("/api/research/runs", body, { signal }),
 
-  getRunStatus: (runId: string, signal?: AbortSignal) =>
-    getJson<{ run_id: string; status: string }>(`/api/research/runs/${encodeURIComponent(runId)}/status`, { signal }),
-
   /* research artifacts (W4A T8) */
   searchResearchArtifacts: async (params: { query?: string; subject?: string; universe?: string; hypothesis_id?: string; goal_id?: string; session_id?: string; run_id?: string; limit?: number } = {}) => {
     const wire = await getJson<S["ResearchArtifactListResponse"]>(`/api/research/artifacts${qs({ ...params })}`);
@@ -1107,7 +1114,6 @@ export const api = {
     };
     return { status: "ok", snapshot };
   },
-  refreshPortfolio: async () => api.getPortfolio(),
   downloadPortfolioCsv: () => downloadBlob("/api/portfolio/export.csv"),
 
   /* runs */
@@ -1321,6 +1327,23 @@ export const api = {
   safetyLiveOrders: (action: "arm" | "disarm", signal?: AbortSignal) =>
     postJson<SafetyStatus>("/api/safety/live-orders", { action }, { signal }),
 
+  /* intraday desk + lake reads. Raw wire rows: lib/intradayEdge.ts maps them
+     to its view types and is the only caller. */
+  getDeskState: () => getJson<Record<string, unknown>>("/api/desk/state"),
+  saveDeskHeatmap: (body: S["HeatmapSyncRequest"]) => postJson<unknown>("/api/desk/workspace/heatmap", body),
+  proposeDeskOrder: (candidateId: string) =>
+    postJson<Record<string, unknown>>("/api/desk/propose", { candidate_id: candidateId }),
+  confirmDeskProposal: (proposalId: string) =>
+    postJson<Record<string, unknown>>(`/api/desk/proposals/${encodeURIComponent(proposalId)}/confirm`, undefined),
+  cancelDeskOrder: (orderId: string) =>
+    postJson<unknown>(`/api/desk/orders/${encodeURIComponent(orderId)}/cancel`, {
+      idempotency_key: crypto.randomUUID(),
+    }),
+  getSectorHeatmap: () => getJson<Record<string, unknown>>("/api/market/heatmap"),
+  getLakeBreadth: (body: S["LakeBreadthRequest"]) =>
+    postJson<Record<string, unknown>>("/api/lake/breadth", body),
+  runIntradayScreener: () => postJson<Record<string, unknown>>("/api/lake/intraday-screener", {}),
+
   /* desk confirm (chat proposal -> core desk proposal confirm) */
   confirmOrderProposal: async (proposal: ChatOrderProposal | string) => {
     const proposalId = typeof proposal === "string" ? proposal : proposal.proposal_id;
@@ -1328,17 +1351,35 @@ export const api = {
     return { order_id: wire.order_id, status: wire.status, proposal_id: proposalId, source: "desk" };
   },
 
-  /* chart history (core route; used by sidecar + candle widget) */
-  getChartHistory: (exchangeSymbol: string, params: { interval?: string; from?: number; to?: number } = {}, signal?: AbortSignal) => {
+  /* chart history (used by sidecar + candle widget). The one place that
+     turns the wire bar ({t ms, o, h, l, c, v}) into the chart's bar. */
+  getChartHistory: async (
+    exchangeSymbol: string,
+    params: { interval?: string; from?: number; to?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<{ source: string; bars: ChartBar[] }> => {
     const [exchange, symbol] = exchangeSymbol.split(":", 2);
-    return getJson<S["HistoryResponse"]>(
-      `/api/charts/history/${encodeURIComponent(exchange)}:${encodeURIComponent(symbol ?? "")}${qs({ interval: params.interval, from: params.from, to: params.to })}`,
+    // The chart speaks UTC seconds, the wire epoch milliseconds.
+    const wire = await getJson<S["MarketHistory"]>(
+      `/api/market/history/${encodeURIComponent(exchange)}:${encodeURIComponent(symbol ?? "")}${qs({
+        timeframe: params.interval,
+        from: params.from === undefined ? undefined : params.from * 1000,
+        to: params.to === undefined ? undefined : params.to * 1000,
+      })}`,
       { signal },
     );
+    return {
+      source: wire.source,
+      bars: (wire.bars as Array<Record<string, number>>).map((bar) => ({
+        time: bar.t / 1000, // lint-ok: unit conversion at the wire boundary
+        open: bar.o,
+        high: bar.h,
+        low: bar.l,
+        close: bar.c,
+        volume: bar.v,
+      })),
+    };
   },
-
-  getQuote: (exchangeSymbol: string, signal?: AbortSignal) =>
-    getJson<S["MarketQuote"]>(`/api/market/quotes/${encodeURIComponent(exchangeSymbol)}`, { signal }),
 };
 
 export type Api = typeof api;
