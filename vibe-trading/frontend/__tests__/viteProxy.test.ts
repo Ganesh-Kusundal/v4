@@ -38,8 +38,9 @@ describe("Vite dev proxy to the Python core", () => {
     }
     // zod stays: openui widgets and shared/schemas use it.
     expect(pkg.dependencies.zod).toBeDefined();
-    // openapi-typescript stays: it is the client generator.
-    expect(pkg.devDependencies["openapi-typescript"]).toBeDefined();
+    // The client generator stays, pinned in the script: it cannot be a
+    // devDependency because it requires TypeScript 5 and this project is on 7.
+    expect(pkg.scripts["gen:api"]).toContain("openapi-typescript@7.13.0");
   });
 
   it("the Node server and backend tree are gone", () => {
