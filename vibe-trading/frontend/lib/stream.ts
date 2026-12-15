@@ -64,6 +64,12 @@ export class StreamClient {
   private attempt = 0;
   private disposed = false;
   private seenAgentIds = new Set<string>();
+  /** Instruments the page wants, with how many holders each has. The socket
+   * is told only on 0 -> 1 and 1 -> 0, and the whole set is sent again
+   * whenever the server starts a stream that does not know it. */
+  private wanted = new Map<string, number>();
+  /** Other commands issued while the socket was still opening. */
+  private pending: string[] = [];
 
   constructor(private urlFactory: () => string) {}
 
@@ -127,10 +133,15 @@ export class StreamClient {
     const query = params.toString();
     const ws = new WebSocket(query ? `${base}?${query}` : base);
     this.ws = ws;
+    // A resumed stream still holds its subscriptions on the server; a
+    // connection without a stream id starts with none.
+    const resuming = this.streamId !== null;
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.attempt = 0;
+      if (!resuming) this.resubscribe();
+      for (const message of this.pending.splice(0)) ws.send(message);
       this.emitStatus("live");
     };
     ws.onmessage = (event) => {
@@ -146,6 +157,9 @@ export class StreamClient {
       if (envelope.stream) this.streamId = this.streamId ?? envelope.stream;
       if (envelope.type === "stream_opened" && typeof envelope.payload.stream === "string") {
         this.streamId = envelope.payload.stream;
+        // The server did not know our stream (restart, or the detach grace
+        // ran out): it has no subscriptions for us, so send them again.
+        if (envelope.payload.resumed === false) this.resubscribe();
       }
       const checked = checkSeq(this.seqs, envelope);
       this.seqs = checked.state;
@@ -172,18 +186,52 @@ export class StreamClient {
     };
   }
 
+  private get open(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
   send(message: Record<string, unknown>): void {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
+    const text = JSON.stringify(message);
+    if (this.open) this.ws!.send(text);
+    // Still opening: keep it for onopen instead of dropping it. Bounded, so
+    // a socket that never opens cannot grow this without limit.
+    else if (!this.disposed && this.pending.length < 100) this.pending.push(text);
+  }
+
+  private sendSubscribe(instruments: string[]): void {
+    if (instruments.length && this.open) {
+      this.ws!.send(JSON.stringify({ type: "subscribe", instruments, depth: "off", snapshot: true }));
     }
   }
 
+  private resubscribe(): void {
+    this.sendSubscribe([...this.wanted.keys()]);
+  }
+
   subscribe(instruments: string[]): void {
-    if (instruments.length) this.send({ type: "subscribe", instruments, depth: "off", snapshot: true });
+    const fresh: string[] = [];
+    for (const id of instruments) {
+      const holders = this.wanted.get(id) ?? 0;
+      this.wanted.set(id, holders + 1);
+      if (holders === 0) fresh.push(id);
+    }
+    // Not open yet: onopen sends the whole wanted set.
+    this.sendSubscribe(fresh);
   }
 
   unsubscribe(instruments: string[]): void {
-    if (instruments.length) this.send({ type: "unsubscribe", instruments });
+    const gone: string[] = [];
+    for (const id of instruments) {
+      const holders = this.wanted.get(id) ?? 0;
+      if (holders <= 1) {
+        if (this.wanted.delete(id)) gone.push(id);
+      } else {
+        this.wanted.set(id, holders - 1);
+      }
+    }
+    if (gone.length && this.open) {
+      this.ws!.send(JSON.stringify({ type: "unsubscribe", instruments: gone }));
+    }
   }
 
   subscribeBars(bars: Array<{ instrument: string; interval: string }>): void {
