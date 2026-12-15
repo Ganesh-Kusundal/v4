@@ -6,6 +6,7 @@ import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from tradex_domain.errors import InstrumentNotFoundError
 
 from tradex_interfaces.contracts import (
     FutureChainResponse,
@@ -82,6 +83,8 @@ async def get_quote(
             volume=float(quote.volume.value) if quote.volume is not None else None,
             timestamp=quote.timestamp.isoformat(),
         )
+    except InstrumentNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
 

@@ -492,23 +492,6 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
     return 0
 
 
-#: Market Overview benchmarks outside the equity universe: lake symbol ->
-#: Dhan master instrument. Lake symbols carry no spaces (partition names).
-_INDEX_UNIVERSE: dict[str, tuple[str, str]] = {
-    "NIFTY": ("IDX", "NIFTY"),
-    "BANKNIFTY": ("IDX", "BANKNIFTY"),
-    "SENSEX": ("IDX", "SENSEX"),
-    "INDIAVIX": ("IDX", "INDIA VIX"),
-    "NIFTYIT": ("IDX", "NIFTYIT"),
-    "NIFTYAUTO": ("IDX", "NIFTY AUTO"),
-    "NIFTYPHARMA": ("IDX", "NIFTY PHARMA"),
-    "NIFTYFMCG": ("IDX", "NIFTY FMCG"),
-    "NIFTYMETAL": ("IDX", "NIFTY METAL"),
-    "NIFTYENERGY": ("IDX", "NIFTY ENERGY"),
-    "GOLDBEES": ("NSE", "GOLDBEES"),
-}
-
-
 def _backfill_indices(args: argparse.Namespace, start: Any, end: Any) -> int:
     """Index + ETF benchmarks from Dhan (the only broker with the ids mapped)."""
     import pandas as pd
@@ -517,6 +500,7 @@ def _backfill_indices(args: argparse.Namespace, start: Any, end: Any) -> int:
     from tradex_market_data.backfill import clip_to_closed
     from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
     from tradex_market_data.parquet_storage import CONFLICT_REPLACE
+    from tradex_market_data.paths import BENCHMARK_SYMBOLS as _INDEX_UNIVERSE
     from tradex_market_data.sync_service import series_to_frame
 
     if args.dry_run:

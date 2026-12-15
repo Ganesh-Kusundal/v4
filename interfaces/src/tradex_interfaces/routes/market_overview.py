@@ -13,6 +13,7 @@ at the 4a merge; the module-level ``router`` serves schema export.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 
 from fastapi import APIRouter
@@ -23,6 +24,7 @@ from tradex_application.market_overview import (
     compute_indian_heatmap,
     get_market_overview,
 )
+from tradex_market_data.cache import SingleFlight, TTLCache
 
 from tradex_interfaces.contracts import IndianHeatmapResponse, MarketOverviewResponse
 
@@ -118,6 +120,24 @@ def create_market_overview_router(
     router = APIRouter(prefix="/api/market", tags=["market-overview"])
     load: SeriesLoader = loader or datalake_loader
 
+    overview_cache = TTLCache(maxsize=32)
+    overview_flights = SingleFlight()
+    overview_ttl = 60.0
+
+    def _cached_overview_sync(range: str, market: str) -> dict:
+        key = (range, market)
+        cached = overview_cache.get(key, time.monotonic())
+        if cached is not None:
+            return cached
+        with overview_flights.lock(key):
+            cached = overview_cache.get(key, time.monotonic())
+            if cached is None:
+                cached = get_market_overview(
+                    load, range_input=range, market_input=market
+                )
+                overview_cache.put(key, cached, overview_ttl, time.monotonic())
+        return cached
+
     @router.get(
         "/overview",
         response_model=MarketOverviewResponse,
@@ -125,9 +145,7 @@ def create_market_overview_router(
     async def market_overview(
         range: str = "3M", market: str = "IN"
     ) -> MarketOverviewResponse:
-        payload = await asyncio.to_thread(
-            get_market_overview, load, range_input=range, market_input=market
-        )
+        payload = await asyncio.to_thread(_cached_overview_sync, range, market)
         return MarketOverviewResponse(**payload)
 
     @router.get(

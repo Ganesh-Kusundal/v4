@@ -49,6 +49,7 @@ from tradex_domain.enums import OrderSide, OrderStatus, OrderType, ProductType, 
 from tradex_domain.errors import (
     BrokerUnavailableError,
     CapabilityNotSupportedError,
+    InstrumentNotFoundError,
     OrderRejectedError,
 )
 from tradex_domain.execution import (
@@ -262,6 +263,12 @@ class PaperBroker(BaseBroker):
         self._positions: dict[str, Position] = {}
         self._state_lock = threading.RLock()
         self._cache: TradingCacheProtocol = _PaperCache()
+        #: ``instrument -> (price, as_of) | None``: the last real price of an
+        #: instrument with no seeded tape. Unset (tests, replays) keeps the
+        #: synthetic quote; a served paper session sets it to the datalake.
+        self.reference_price: (
+            Callable[[Instrument], tuple[Decimal, datetime] | None] | None
+        ) = None
         self.connect()  # paper broker is connected on construction
 
     # ------------------------------------------------------------------
@@ -619,7 +626,22 @@ class PaperBroker(BaseBroker):
         with self._state_lock:
             quote = self._quotes.get(str(instrument.instrument_id))
         if quote is None:
-            return self._synthetic_quote(instrument)
+            if self.reference_price is None:
+                return self._synthetic_quote(instrument)
+            reference = self.reference_price(instrument)
+            if reference is None:
+                # A made-up price for a symbol nobody has data for is worse
+                # than no quote: it prices an order that could never trade.
+                raise InstrumentNotFoundError(
+                    f"paper has no stored price for {instrument.instrument_id}"
+                )
+            return Quote(
+                instrument=instrument,
+                ltp=Price(value=reference[0]),
+                timestamp=reference[1],
+                exchange=instrument.exchange.value,
+                provider="paper",
+            )
         return quote
 
     def ltp(self, instrument: Instrument) -> Price:

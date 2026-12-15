@@ -3854,6 +3854,7 @@
             "type": "number"
           },
           "dividend_yield": {
+            "default": 0.0,
             "title": "Dividend Yield",
             "type": "number"
           },
@@ -3953,7 +3954,6 @@
           "volatility",
           "multiplier",
           "commission_rate",
-          "dividend_yield",
           "strategies"
         ],
         "title": "OptionsCompareRequest",
@@ -4070,6 +4070,7 @@
             "type": "number"
           },
           "dividend_yield": {
+            "default": 0.0,
             "title": "Dividend Yield",
             "type": "number"
           },
@@ -4094,6 +4095,17 @@
               }
             ],
             "title": "Expiry Spot Values"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "legs": {
             "items": {
@@ -4169,7 +4181,6 @@
           "volatility",
           "multiplier",
           "commission_rate",
-          "dividend_yield",
           "legs"
         ],
         "title": "OptionsPayoffRequest",

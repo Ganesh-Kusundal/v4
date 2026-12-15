@@ -122,7 +122,7 @@ def _stub_datalake_read(monkeypatch):
 
 async def _post_backtest() -> httpx.Response:
     transport = httpx.ASGITransport(app=create_app(session=None))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         return await client.post("/api/charts/backtest", json=_BODY)
 
 

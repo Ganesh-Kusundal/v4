@@ -43,7 +43,7 @@ def _call(fn: object, **kwargs: object) -> dict:
     response_model=OptionsPayoffResponse,
 )
 async def options_payoff(body: OptionsPayoffRequest) -> OptionsPayoffResponse:
-    params = body.model_dump(exclude={"legs"})
+    params = body.model_dump(exclude={"legs", "label"})
     result = _call(analyze_options_payoff, legs=body.legs, **params)
     return OptionsPayoffResponse(**result)
 

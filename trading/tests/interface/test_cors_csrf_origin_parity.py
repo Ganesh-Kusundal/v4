@@ -128,7 +128,8 @@ def test_default_used_by_cors_and_csrf_when_nothing_configured(
 
     app = _make_app()
 
-    assert _cors_allow_list(app) == [DEFAULT_UI_ORIGIN]
+    # Both loopback names of the one dev server (the same page either way).
+    assert _cors_allow_list(app) == [DEFAULT_UI_ORIGIN, "http://127.0.0.1:5173"]
     assert _csrf_origin(app) == DEFAULT_UI_ORIGIN
     assert app.state.ui_origin == DEFAULT_UI_ORIGIN
     assert DEFAULT_UI_ORIGIN == "http://localhost:5173"
@@ -258,6 +259,9 @@ def test_cors_and_csrf_never_disagree(
     if state is not None:
         app.state.ui_origin = state
 
-    assert _cors_allow_list(app) == [expected]
+    assert _cors_allow_list(app)[0] == expected
+    assert _cors_allow_list(app)[1:] == (
+        ["http://127.0.0.1:5173"] if expected == DEFAULT_UI_ORIGIN else []
+    )
     assert _csrf_origin(app) == expected
     assert app.state.ui_origin == expected

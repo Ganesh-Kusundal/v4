@@ -52,8 +52,9 @@ export default defineConfig(() => {
           ["/health", false],
           ["/metrics", false],
           ["/desk", false],
-          ["/options", false],
-          ["/portfolio", false],
+          // API paths only: /options and /portfolio themselves are pages of the app.
+          ["^/options/", false],
+          ["^/portfolio/", false],
           ["/positions", false],
           ["/holdings", false],
           ["/safety", false],

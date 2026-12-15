@@ -357,3 +357,18 @@ def test_parallel_detect_matches_sequential(tmp_path):
     seq = {i.symbol: r for i, r in detector.detect(insts, max_workers=1, **kwargs)}
     par = {i.symbol: r for i, r in detector.detect(insts, max_workers=4, **kwargs)}
     assert seq == par
+
+
+def test_a_source_that_serves_the_tail_sees_it_as_a_gap(tmp_path):
+    """Upstox serves to 15:29, so a day stored only to Dhan's 15:14 has a hole."""
+    store = ParquetStorage(tmp_path)
+    store.upsert(_frame(_session_rows("2026-07-03", skip={dtime(15, 15)})))
+    kwargs = dict(start=datetime(2026, 7, 3, 9, 15), end=datetime(2026, 7, 3, 15, 30),
+                  timeframe="1m", bar_freq="30min")
+    insts = [_FakeInst("RELIANCE")]
+
+    assert GapDetector(store).scan(insts, **kwargs).gaps == []
+    found = GapDetector(store).scan(insts, last_1m=dtime(15, 29), **kwargs)
+    assert found.gaps[0][1] == [
+        (datetime(2026, 7, 3, 15, 15), datetime(2026, 7, 3, 15, 15))
+    ]

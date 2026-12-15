@@ -18,6 +18,7 @@ from starlette.responses import Response
 #: guard in ``auth.deps`` both read this, so they cannot drift apart.
 from tradex_interfaces.auth.origin import (  # noqa: E402  (cycle-free leaf)
     UI_ORIGIN_ENV_VAR,
+    allowed_ui_origins,
     resolve_ui_origin,
 )
 
@@ -78,9 +79,9 @@ class _StateResolvedCORSMiddleware(CORSMiddleware):
     def __init__(self, app: Any, origin_source: Any) -> None:
         super().__init__(
             app,
-            allow_origins=[
-                resolve_ui_origin(getattr(origin_source, "state", None))
-            ],
+            allow_origins=allowed_ui_origins(
+                getattr(origin_source, "state", None)
+            ),
             allow_methods=["*"],
             allow_headers=["*"],
         )
@@ -349,13 +350,22 @@ def mount_ui_static(app: FastAPI, dist_dir: Any = None) -> bool:
         # dotted-asset 404 below.
         candidate = (dist / full_path).resolve()
         if full_path and candidate.is_relative_to(dist_resolved) and candidate.is_file():
-            return FileResponse(candidate)
-        if "." in full_path.rsplit("/", 1)[-1]:
+            headers = {"Cache-Control": "no-cache"} if candidate == index.resolve() else None
+            return FileResponse(candidate, headers=headers)
+        # A page for navigations only. An API call to a path that does not
+        # exist used to get this page with 200, and the UI then failed on
+        # "expected JSON, got text/html" instead of on the missing route.
+        # The root always answers with the page (curl, health pokes).
+        if "." in full_path.rsplit("/", 1)[-1] or (
+            full_path and "text/html" not in request.headers.get("accept", "")
+        ):
             return JSONResponse(
                 status_code=404,
                 content={"error": {"code": "not_found", "message": "not found"}},
             )
-        return FileResponse(index)
+        # no-cache: the hashed assets it names change on every build, and a
+        # heuristically cached copy kept loading the previous build's files.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     return True
 
@@ -458,17 +468,54 @@ def create_app(
             headers=_headers,
         )
 
+    @app.exception_handler(Exception)
+    async def _unhandled_exception_handler(
+        request: Request, exc: Exception
+    ) -> JSONResponse:
+        # Same envelope as every other error, so the UI can parse it and the
+        # id on screen finds this log line. The message stays generic: the
+        # exception text belongs in the log, not in a response.
+        _cid = _request_correlation_id(request)
+        log.error(
+            "unhandled error %s %s correlation_id=%s",
+            request.method, request.url.path, _cid, exc_info=exc,
+        )
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": {
+                    "code": "internal",
+                    "message": "internal server error",
+                    "correlation_id": _cid,
+                }
+            },
+            headers={"X-Correlation-Id": _cid},
+        )
+
     @app.exception_handler(RequestValidationError)
     async def _validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         _cid = _request_correlation_id(request)
+        log.warning(
+            "request validation failed %s %s correlation_id=%s: %s",
+            request.method, request.url.path, _cid, exc,
+        )
+        parts: list[str] = []
+        for err in exc.errors():
+            loc = ".".join(
+                str(part)
+                for part in err.get("loc", ())
+                if part not in ("body", "query", "path", "header")
+            )
+            msg = str(err.get("msg", "invalid value"))
+            parts.append(f"{loc}: {msg}" if loc else msg)
         return JSONResponse(
             status_code=422,
             content={
                 "error": {
                     "code": "validation_error",
-                    "message": str(exc),
+                    "message": "; ".join(parts) or "invalid request",
                     "correlation_id": _cid,
                 }
             },
@@ -488,6 +535,15 @@ def create_app(
     # before CORS/router/body-parse work happens at all.
     app.add_middleware(_BodySizeLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(_StateResolvedCORSMiddleware, origin_source=app)
+    # Host check (outermost): with no login, a web page that re-points its own
+    # domain at 127.0.0.1 (DNS rebinding) would otherwise be same-origin with
+    # this API. "testserver" is Starlette's TestClient host, not resolvable.
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "localhost", "testserver"],
+    )
     # Chart data plane (closed-bar history, indicator compute, strategy
     # backtests): one router the openalgo-charts frontend is built against.
     # Workspace persistence lives under runtime/ (gitignored state).
@@ -525,7 +581,6 @@ def create_app(
 
     app.include_router(create_research_router(session))
     app.include_router(options_router)
-    app.include_router(create_market_overview_router())
     app.include_router(artifacts_router)
     # Desk: construct from the already-booted session (one journal/engine/
     # broker). Candidate source is not yet wired by runtime (W4B assembly
@@ -559,7 +614,36 @@ def create_app(
             )
     from tradex_interfaces.routes.desk import create_desk_router
 
-    app.include_router(create_desk_router(_desk))
+    # Desk workspace state: one in-process value, read by /desk/state and
+    # written by the heatmap syncs. Bound only when the operator's risk policy
+    # resolves (the sizer needs it); otherwise the routes keep answering 503.
+    # shortcut: in memory, lost on restart; persist it when the desk gains
+    # state worth keeping across restarts (journal, candidates).
+    _desk_state_provider = _desk_state_sink = None
+    try:
+        from tradex_application.desk.workspace import DeskState
+        from tradex_config.env import from_env as _from_env
+
+        _desk_limits = _from_env().risk.to_limits()
+        app.state.desk_state = DeskState()
+        _desk_state_provider = lambda: (app.state.desk_state, _desk_limits)  # noqa: E731
+
+        def _desk_state_sink(state: Any) -> None:
+            app.state.desk_state = state
+
+    except Exception:  # noqa: BLE001 - incomplete risk policy: desk state stays unbound
+        pass
+    app.include_router(
+        create_desk_router(
+            _desk, state_provider=_desk_state_provider, state_sink=_desk_state_sink
+        )
+    )
+    app.include_router(
+        create_market_overview_router(
+            state_provider=(lambda: app.state.desk_state) if _desk_state_provider else None,
+            state_sink=_desk_state_sink,
+        )
+    )
     # The agent's `propose_order` tool reaches the same desk the routes do
     # (W4D T2), so the instance is published rather than only bound to a router.
     app.state.desk = _desk
@@ -646,8 +730,10 @@ def create_app(
         # rejected; non-browser clients without an Origin header are allowed
         # only when TRADEX_UI_ORIGIN is unset (dev/paper default).
         _origin = ws.headers.get("origin")
-        _ui_origin = resolve_ui_origin(app.state)
-        if _origin is not None and _origin != _ui_origin:
+        # Same-origin (the built UI this server serves itself) is allowed
+        # too: its Host has already passed the loopback Host check.
+        _own = {f"http://{ws.headers.get('host')}", f"https://{ws.headers.get('host')}"}
+        if _origin is not None and _origin not in {*allowed_ui_origins(app.state), *_own}:
             await ws.close(code=1008, reason="origin not allowed")
             return
         if _origin is None and os.environ.get(UI_ORIGIN_ENV_VAR):
@@ -773,6 +859,50 @@ def _require_live_bind_loopback(
     _require_loopback_bind(broker, mode, host)
 
 
+def price_paper_from_lake(session: Any) -> None:
+    """Give a served paper broker the datalake's last bar as its market.
+
+    Paper has no feed, so without this every quote is a synthetic 100 and a
+    manual order fills at whatever price it names. Only the serve entry points
+    call this: a test or replay session keeps its own seeded tape.
+    """
+    import time
+    from decimal import Decimal
+
+    from tradex_brokers.paper.adapter import PaperBroker
+
+    broker = getattr(session, "broker", None)
+    if not isinstance(broker, PaperBroker):
+        return
+    # After the check: the storage import is heavy, and a non-paper serve
+    # should not pay for it before it binds.
+    from tradex_domain.market_calendar import IST
+    from tradex_market_data.cache import TTLCache
+    from tradex_market_data.parquet_storage import ParquetStorage
+    from tradex_market_data.paths import DATALAKE_ROOT
+
+    store = ParquetStorage(DATALAKE_ROOT)
+    cache = TTLCache()
+
+    def last_price(instrument: Any) -> tuple[Decimal, Any] | None:
+        symbol = str(instrument.symbol)
+        now = time.monotonic()
+        hit = cache.get(symbol, now)
+        if hit is None:
+            try:
+                bar = store.last_close(symbol)
+            except ValueError:  # not a storable symbol name
+                bar = None
+            hit = (bar,)
+            cache.put(symbol, hit, 60.0, now)  # a sync lands within a minute
+        if hit[0] is None:
+            return None
+        stamp, close = hit[0]
+        return Decimal(str(close)), stamp.replace(tzinfo=IST)
+
+    broker.reference_price = last_price
+
+
 def serve_app() -> FastAPI:
     """Build the spawned worker/reload app from the controlled serve spec.
 
@@ -816,6 +946,7 @@ def serve_app() -> FastAPI:
         session = boot(
             config, wire_strategies=False,
         )
+    price_paper_from_lake(session)
     return create_app(session)
 
 
@@ -890,5 +1021,6 @@ def start_fastapi_server(
     os.environ.pop(_SERVE_ENV_BROKER, None)
     os.environ.pop(_SERVE_ENV_MODE, None)
     os.environ.pop(_SERVE_ENV_HOST, None)
+    price_paper_from_lake(session)
     app = create_app(session)
     uvicorn.run(app, host=normalized_host, port=port)

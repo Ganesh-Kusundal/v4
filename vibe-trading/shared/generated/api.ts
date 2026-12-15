@@ -1137,85 +1137,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Login
-         * @description Bootstrap a server-side session.
-         *
-         *     Accepts ``{"password": "..."}`` in the request body.  During the
-         *     migration window the password is checked against the configured API key
-         *     (``app.state.api_key``).  A successful login:
-         *       - creates a fresh server-side session;
-         *       - writes an HttpOnly session cookie;
-         *       - returns a CSRF token for immediate client use.
-         *
-         *     The API key itself is never echoed in the response.
-         */
-        post: operations["login_auth_login_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/logout": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Logout
-         * @description Revoke the current session and clear the session cookie.
-         *
-         *     Idempotent: always clears the cookie regardless of whether a valid session
-         *     was found.  A revoked session is immediately invalid for HTTP and WebSocket.
-         */
-        post: operations["logout_auth_logout_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/session": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read Session
-         * @description Return non-secret session metadata.
-         *
-         *     Safe to call on every page load or tab focus.  The response body never
-         *     contains the raw session ID, API key, or CSRF secret.
-         *
-         *     When authenticated the response includes a ``csrf_token`` safe to hold
-         *     in JavaScript memory (not localStorage/sessionStorage) for use as
-         *     ``X-CSRF-Token`` on mutations.
-         */
-        get: operations["read_session_auth_session_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/day-state": {
         parameters: {
             query?: never;
@@ -3571,7 +3492,10 @@ export interface components {
             baseline_index: number;
             /** Commission Rate */
             commission_rate: number;
-            /** Dividend Yield */
+            /**
+             * Dividend Yield
+             * @default 0
+             */
             dividend_yield: number;
             /** Entry Spot */
             entry_spot: number;
@@ -3644,7 +3568,10 @@ export interface components {
             }[] | null;
             /** Commission Rate */
             commission_rate: number;
-            /** Dividend Yield */
+            /**
+             * Dividend Yield
+             * @default 0
+             */
             dividend_yield: number;
             /** Entry Spot */
             entry_spot: number;
@@ -3652,6 +3579,8 @@ export interface components {
             expiry_days: number;
             /** Expiry Spot Values */
             expiry_spot_values?: number[] | null;
+            /** Label */
+            label?: string | null;
             /** Legs */
             legs: {
                 [key: string]: unknown;
@@ -6732,72 +6661,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    login_auth_login_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    logout_auth_logout_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    read_session_auth_session_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
         };

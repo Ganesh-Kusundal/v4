@@ -30,10 +30,14 @@ class TTLCache:
 
     def put(self, key: Hashable, value: Any, ttl: float, now: float) -> None:
         with self._lock:
-            if len(self._entries) >= self._maxsize:
+            if key not in self._entries and len(self._entries) >= self._maxsize:
                 oldest = min(self._entries, key=lambda item: self._entries[item][0])
                 self._entries.pop(oldest, None)
             self._entries[key] = (now + ttl, value)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
 
 
 @dataclass

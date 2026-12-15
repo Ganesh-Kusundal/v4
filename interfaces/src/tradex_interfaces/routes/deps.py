@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any, cast
 
 from fastapi import HTTPException, Request
 from tradex_domain.constants import NO_SESSION_BOUND
 from tradex_domain.execution import Account, AccountId, PortfolioSnapshot, Position
+
+log = logging.getLogger(__name__)
 
 
 def get_session(request: Request) -> Any | None:
@@ -71,6 +74,46 @@ def _portfolio_from_cache(positions: Any, account: Any) -> PortfolioSnapshot:
     return PortfolioSnapshot(positions=position_list, account=account_snapshot)
 
 
+def _refresh_paper_marks(session: Any, cache: Any) -> None:
+    """Mark open paper positions from the broker's real reference quote.
+
+    Paper has no quote feed, so a filled position otherwise keeps the
+    markless row ``apply_fill`` produces and reports zero unrealized P&L.
+    A served paper broker carries the datalake last price as its reference;
+    reading it here keeps marks current without inventing a tape. Sessions
+    without a reference (tests, replays) keep their existing seeded marks.
+    """
+    broker = getattr(session, "broker", None)
+    if getattr(broker, "reference_price", None) is None:
+        return
+    try:
+        from tradex_brokers.paper.adapter import PaperBroker
+        from tradex_execution.mark_to_market import MarkToMarketService
+    except Exception:
+        return
+    if not isinstance(broker, PaperBroker):
+        return
+    try:
+        positions = list(cache.all_positions())
+    except Exception:
+        return
+    mark_service = MarkToMarketService(cache)
+    for position in positions:
+        quantity = getattr(getattr(position, "quantity", None), "value", None)
+        if quantity is not None and quantity == 0:
+            continue
+        try:
+            quote = broker.get_quote(position.instrument)
+        except Exception:  # noqa: BLE001 - one unknown symbol must not blank the book
+            log.warning(
+                "paper reference mark unavailable for %s",
+                getattr(getattr(position, "instrument", None), "instrument_id", "?"),
+                exc_info=True,
+            )
+            continue
+        mark_service.on_quote(quote)
+
+
 def get_session_portfolio(session: Any | None) -> PortfolioSnapshot:
     """The live portfolio the portfolio routes must serve.
 
@@ -107,6 +150,7 @@ def get_session_portfolio(session: Any | None) -> PortfolioSnapshot:
     cache = getattr(getattr(session, "engine", None), "cache", None)
     if cache is None or not hasattr(cache, "all_positions"):
         return _empty_portfolio()
+    _refresh_paper_marks(session, cache)
     try:
         positions = cache.all_positions()
     except Exception:

@@ -57,7 +57,6 @@ export interface OptionsPayoffRequest {
   multiplier?: number;
   /** Signed stock units per multiplier; 1 covers one option contract. */
   underlying_qty?: number;
-  price_as_of?: string;
   /** Fraction in [0, 1), default 0.001. */
   commission_rate?: number;
   spot_min?: number;

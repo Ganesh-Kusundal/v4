@@ -24,6 +24,7 @@ import duckdb
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from tradex_market_data.cache import SingleFlight, TTLCache
 
 from tradex_interfaces.contracts import (
     LakeBacktestIntradayScreenerResponse,
@@ -387,14 +388,14 @@ def _gap_sync_worker(args: dict[str, Any]) -> None:
 
 
 _LAKE_CACHE_TTL_S = 300.0
-_lake_result_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
-_lake_cache_lock = threading.Lock()
-_lake_flight_locks: dict[tuple[Any, ...], threading.Lock] = {}
+_LAKE_CACHE_MAXSIZE = 256
+
+_lake_result_cache = TTLCache(maxsize=_LAKE_CACHE_MAXSIZE)
+_lake_flights = SingleFlight()
 
 
 def _invalidate_lake_cache() -> None:
-    with _lake_cache_lock:
-        _lake_result_cache.clear()
+    _lake_result_cache.clear()
 
 
 def _cached_lake_call(
@@ -402,26 +403,16 @@ def _cached_lake_call(
     fn: Callable[[], dict[str, Any]],
     ttl_seconds: float = _LAKE_CACHE_TTL_S,
 ) -> dict[str, Any]:
-    now = time.monotonic()
-    with _lake_cache_lock:
-        cached = _lake_result_cache.get(key)
-        if cached is not None and now < cached[0]:
-            return dict(cached[1])
-        flight_lock = _lake_flight_locks.get(key)
-        if flight_lock is None:
-            flight_lock = threading.Lock()
-            _lake_flight_locks[key] = flight_lock
-
-    with flight_lock:
-        now = time.monotonic()
-        with _lake_cache_lock:
-            cached = _lake_result_cache.get(key)
-            if cached is not None and now < cached[0]:
-                return dict(cached[1])
+    cached = _lake_result_cache.get(key, time.monotonic())
+    if cached is not None:
+        return dict(cached)
+    with _lake_flights.lock(key):
+        cached = _lake_result_cache.get(key, time.monotonic())
+        if cached is not None:
+            return dict(cached)
         result = fn()
         if isinstance(result, dict) and result.get("ok") is True:
-            with _lake_cache_lock:
-                _lake_result_cache[key] = (time.monotonic() + ttl_seconds, result)
+            _lake_result_cache.put(key, result, ttl_seconds, time.monotonic())
         return dict(result) if isinstance(result, dict) else result
 
 
@@ -446,7 +437,7 @@ def _make_query_service(
 
 
 def _lake_universe_symbols() -> list[str]:
-    """Every ``symbol=*`` partition on disk, sorted.
+    """Every stock ``symbol=*`` partition on disk, sorted (benchmarks left out).
 
     One definition serves both the denominator the coverage floor divides by and
     the member set the ``coverage`` statement enumerates, so the two cannot drift
@@ -454,11 +445,14 @@ def _lake_universe_symbols() -> list[str]:
     membership source — which is exactly why the coverage policy shipped beside
     it says ``exploratory_named_subset``.
     """
+    from tradex_market_data.paths import BENCHMARK_SYMBOLS
+
     ohlcv_dir = _ohlcv_base_path()
     return sorted(
-        p.name.split("=", 1)[1]
+        name
         for p in ohlcv_dir.glob("symbol=*")
         if p.is_dir() and "=" in p.name
+        and (name := p.name.split("=", 1)[1]) not in BENCHMARK_SYMBOLS
     )
 
 
@@ -484,6 +478,14 @@ def _recent_parquet_files(
                 ohlcv_dir / sym_glob / f"year={y}" / f"month={m:02d}" / "*.parquet"
             )
             files.extend(glob.glob(pattern))
+    if not symbols:
+        # A whole-lake scan is a scan of the stock universe: indices and the
+        # gold ETF stored for Market Overview would count as advancers,
+        # movers and screener rows. A caller that names symbols gets them.
+        from tradex_market_data.paths import BENCHMARK_SYMBOLS
+
+        skip = tuple(f"{os.sep}symbol={b}{os.sep}" for b in BENCHMARK_SYMBOLS)
+        files = [f for f in files if not any(part in f for part in skip)]
     return sorted(files), len(existing_symbols)
 
 

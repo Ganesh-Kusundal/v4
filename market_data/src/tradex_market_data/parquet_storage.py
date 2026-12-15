@@ -1402,6 +1402,16 @@ class ParquetStorage:
             )
         return pairs
 
+    def last_close(self, symbol: str) -> tuple[datetime, float] | None:
+        """The newest stored bar's ``(timestamp, close)``, or ``None``."""
+        bounds = self.date_range(symbol)
+        if bounds is None:
+            return None
+        frame = self.read(symbols=[symbol], start=bounds[1], end=bounds[1])
+        if frame.empty:
+            return None
+        return bounds[1], float(frame["close"].iloc[-1])
+
     def _all_symbols(self) -> list[str]:
         if not self._ohlcv_root.exists():
             return []

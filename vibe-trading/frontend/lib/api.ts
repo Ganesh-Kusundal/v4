@@ -1,6 +1,6 @@
 /**
  * Facade over the one generated client (W4E T1/T2). Every method here maps
- * to a path in `interfaces/contracts/schema.json` (108 paths); methods whose
+ * to a path in `interfaces/contracts/schema.json`; methods whose
  * Node routes were dropped (D1) are gone, together with the orphaned calls
  * for dropped routes. Wire types are the generated `components` schemas;
  * the `*View` shapes below only rename server fields for existing screens

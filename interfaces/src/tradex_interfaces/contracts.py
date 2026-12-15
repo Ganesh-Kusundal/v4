@@ -830,7 +830,7 @@ class _OptionsParams(_Strict):
     volatility: float
     multiplier: float
     commission_rate: float
-    dividend_yield: float
+    dividend_yield: float = 0.0
     underlying_qty: float = 0.0
     spot_min: float | None = None
     spot_max: float | None = None
@@ -842,6 +842,8 @@ class _OptionsParams(_Strict):
 
 class OptionsPayoffRequest(_OptionsParams):
     legs: list[dict[str, Any]]
+    #: The UI's name for the primary strategy; display only, not computed on.
+    label: str | None = None
 
 
 class OptionsCompareRequest(_OptionsParams):

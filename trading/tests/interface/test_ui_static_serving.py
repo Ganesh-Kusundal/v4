@@ -54,9 +54,13 @@ def client(dist_dir: Path) -> TestClient:
 
 def test_deep_link_returns_index(client: TestClient) -> None:
     for path in ("/", "/runs/abc123", "/options", "/correlation", "/settings"):
-        resp = client.get(path)
+        # A navigation: the page is not served to API-style requests.
+        resp = client.get(path, headers={"Accept": "text/html"})
         assert resp.status_code == 200, path
         assert resp.text == INDEX_HTML, path
+        assert client.get(path, headers={"Accept": "application/json"}).status_code == (
+            200 if path == "/" else 404
+        ), path
 
 
 def test_static_asset_served(client: TestClient) -> None:

@@ -30,6 +30,7 @@ from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 from tradex_domain.timezones import IST_ZONE
 from tradex_execution.projection import execution_projection
+from tradex_market_data.cache import SingleFlight, TTLCache
 
 from tradex_interfaces.contracts import (
     BacktestRequest,
@@ -452,6 +453,10 @@ def create_chart_router(
 
     # ---------------------------------------------------------------- symbols
 
+    symbols_cache = TTLCache(maxsize=128)
+    symbols_flights = SingleFlight()
+    symbols_ttl = 60.0
+
     def _list_symbols_sync(
         q: str | None, source: str, universe: str
     ) -> SymbolsResponse:
@@ -508,6 +513,20 @@ def create_chart_router(
             results.append({"symbol": symbol, "exchange": exchange})
         return SymbolsResponse(symbols=results[:500], source="datalake")
 
+    def _cached_symbols_sync(q: str | None, source: str, universe: str) -> SymbolsResponse:
+        needle = (q or "").strip().upper()
+        key = (source, universe if source == "universe" else "", needle)
+        cached = symbols_cache.get(key, time.monotonic())
+        if cached is None:
+            with symbols_flights.lock(key):
+                cached = symbols_cache.get(key, time.monotonic())
+                if cached is None:
+                    cached = _list_symbols_sync(q, source, universe).model_dump(
+                        exclude_none=True
+                    )
+                    symbols_cache.put(key, cached, symbols_ttl, time.monotonic())
+        return SymbolsResponse(**cached)
+
     @router.get(
         "/symbols",
         response_model=SymbolsResponse,
@@ -526,7 +545,7 @@ def create_chart_router(
         ``source=universe``: the universe CSV members (pre-datalake fallback).
         Search (``q``) is a case-insensitive substring filter over the result.
         """
-        return await asyncio.to_thread(_list_symbols_sync, q, source, universe)
+        return await asyncio.to_thread(_cached_symbols_sync, q, source, universe)
 
     # ---------------------------------------------------------------- history
 
@@ -1413,6 +1432,12 @@ def create_chart_router(
 def _window(from_utc: int | None, to_utc: int | None) -> tuple[datetime, datetime]:
     """Chart UTC-seconds window -> naive datetimes (interpreted as IST)."""
     ist = IST_ZONE
+    for value in (from_utc, to_utc):
+        # Seconds, not milliseconds: Date.now() here is year 50,000-odd.
+        if value is not None and not 0 <= value < 4_102_444_800:  # 2100-01-01
+            raise HTTPException(
+                status_code=422, detail="from/to must be UTC seconds before 2100"
+            )
     if to_utc is not None:
         end = datetime.fromtimestamp(to_utc, tz=UTC).astimezone(ist).replace(tzinfo=None)
     else:

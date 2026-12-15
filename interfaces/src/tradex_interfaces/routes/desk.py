@@ -51,6 +51,7 @@ from tradex_interfaces.contracts import (
 )
 
 StateProvider = Callable[[], "tuple[DeskState, RiskLimits] | None"]
+StateSink = Callable[[DeskState], None]
 
 
 def _proposal_wire(p: Proposal) -> ProposalResponse:
@@ -86,6 +87,7 @@ def create_desk_router(
     desk: Desk | None = None,
     *,
     state_provider: StateProvider | None = None,
+    state_sink: StateSink | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/desk", tags=["desk"])
 
@@ -213,6 +215,8 @@ def create_desk_router(
             for raw in body.sectors
         ]
         synced = sync_heatmap(state, sectors, heatmap_as_of=body.as_of)
+        if state_sink is not None:
+            state_sink(synced)
         return HeatmapSyncResponse(
             as_of=body.as_of,
             sectors=[dataclasses.asdict(s) for s in synced.sectors],

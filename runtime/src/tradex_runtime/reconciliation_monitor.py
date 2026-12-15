@@ -76,6 +76,7 @@ from tradex_observability.metrics import METRIC_REFUSED as _METRIC_REFUSED
 from tradex_observability.metrics import METRIC_SKIPPED as _METRIC_SKIPPED
 
 log = logging.getLogger(__name__)
+_UNLOGGED = object()
 
 #: Reconcile this often. The venue's own position stream pushes updates, so this
 #: poll is the *correction* path, not the delivery path: it exists to catch the
@@ -156,6 +157,10 @@ class ReconciliationMonitor:
         #: ``None`` until the first poll. The safety surface's "last checked
         #: at" reads this rather than a wall-clock stamp taken elsewhere.
         self._last_checked_at: datetime | None = None
+        #: Signature of the outcome whose adoption verdict was last logged.
+        #: Identical consecutive outcomes (the 30s "no changes" poll) are not
+        #: re-logged; any change to the verdict/plan logs again.
+        self._last_adoption_log_signature: Any = _UNLOGGED
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -319,9 +324,55 @@ class ReconciliationMonitor:
         if outcome is None:
             return
         try:
+            signature = self._outcome_log_signature(outcome)
+            with self._lock:
+                if signature == self._last_adoption_log_signature:
+                    return
             self._write_outcome_log(outcome)
+            with self._lock:
+                self._last_adoption_log_signature = signature
         except Exception:  # noqa: BLE001 - a log must never kill the poll
             log.warning("reconciliation adoption log failed", exc_info=True)
+
+    def _outcome_log_signature(self, outcome: Any) -> Any:
+        """A stable fingerprint of everything :meth:`_write_outcome_log` emits."""
+        applied = bool(getattr(outcome, "applied", False))
+        read = getattr(outcome, "read", None)
+        read_dict = None
+        if read is not None:
+            as_dict = getattr(read, "as_log_dict", None)
+            read_dict = as_dict() if callable(as_dict) else None
+        read_sig = self._normalise_log_value(read_dict)
+        venue_count = len(getattr(read, "positions", ()) or ())
+        if not applied:
+            return ("refused", str(getattr(outcome, "refusal", "")), read_sig)
+        plan = getattr(outcome, "adoption", None)
+        if plan is None or bool(getattr(plan, "is_empty", False)):
+            return ("empty", venue_count, read_sig)
+        rows = getattr(plan, "as_log_rows", None)
+        row_sig = self._normalise_log_value(list(rows()) if callable(rows) else [])
+        counts = tuple(
+            self._len(plan, bucket)
+            for bucket in ("positions", "retained", "cleared", "skipped")
+        )
+        return ("applied", counts, row_sig, venue_count)
+
+    @staticmethod
+    def _normalise_log_value(value: Any) -> Any:
+        if isinstance(value, dict):
+            return tuple(
+                sorted(
+                    (str(key), ReconciliationMonitor._normalise_log_value(item))
+                    for key, item in value.items()
+                )
+            )
+        if isinstance(value, (list, tuple)):
+            return tuple(
+                ReconciliationMonitor._normalise_log_value(item) for item in value
+            )
+        if isinstance(value, (str, int, float, bool, type(None))):
+            return value
+        return repr(value)
 
     def _write_outcome_log(self, outcome: Any) -> None:
         applied = bool(getattr(outcome, "applied", False))

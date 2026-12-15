@@ -652,16 +652,21 @@ export async function syncIntradayHeatmap(): Promise<{
 }
 
 export async function fetchIntradayBreadth(): Promise<IntradayMarketBreadthSnapshot> {
-  const wire = await postJson<Record<string, unknown>>("/api/lake/breadth", { days: 10, dma: 50 });
+  // dma 20: the panel labels this figure "% > 20-DMA".
+  const wire = await postJson<Record<string, unknown>>("/api/lake/breadth", { days: 10, dma: 20 });
+  // The counts live on the per-day rows, newest first; there are no top-level totals.
+  const latest = (Array.isArray(wire.rows) ? wire.rows[0] : undefined) as Record<string, unknown> | undefined;
+  const advances = wireNum(latest?.advances);
+  const declines = wireNum(latest?.declines);
   return {
-    as_of: wireStr(wire.data_max_date ?? wire.latest_breadth_date),
+    as_of: wireStr(latest?.date ?? wire.data_max_date ?? wire.latest_breadth_date),
     universeCount: wireNum(wire.universe_count),
-    evaluatedSymbols: 0,
-    advances: wireNum((wire.rows as Array<Record<string, unknown>> | undefined)?.length ? wire.advances : wire.advances),
-    declines: wireNum(wire.declines),
-    adRatio: null,
-    pctAboveSma20: null,
-    source: wire.ok ? "datalake" : "unavailable",
+    evaluatedSymbols: wireNum(latest?.total_symbols),
+    advances,
+    declines,
+    adRatio: declines > 0 ? advances / declines : null,
+    pctAboveSma20: typeof latest?.pct_above_dma === "number" ? latest.pct_above_dma : null,
+    source: wire.ok && latest ? "datalake" : "unavailable",
   };
 }
 

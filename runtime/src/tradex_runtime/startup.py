@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from tradex_brokers import DhanBroker, PaperBroker, UpstoxBroker
@@ -1416,10 +1417,20 @@ def _boot_tail(
 
     # W3C T2: resolve the monitor before the session so it can be registered
     # as a machine task (first registered, so it starts first with the day).
+    # A simulated fill never reaches the broker object, so that broker holds
+    # no positions and every poll refused the read as partial ("the venue is
+    # missing what the book holds") - two warnings every 30s, forever. With no
+    # venue, the engine's own book is the only record there is to read.
+    _venue = (
+        broker
+        if getattr(fill_source, "reaches_venue", True)
+        else SimpleNamespace(get_positions=engine.cache.all_positions)
+    )
+    # An injected factory still gets the real broker: it chose its own seams.
     _recon_monitor = reconciliation_monitor or (
-        (reconciliation_monitor_factory or build_reconciliation_monitor)(
-            broker, engine.cache, engine, metrics
-        )
+        reconciliation_monitor_factory(broker, engine.cache, engine, metrics)
+        if reconciliation_monitor_factory is not None
+        else build_reconciliation_monitor(_venue, engine.cache, engine, metrics)
     )
     _register_day_task("reconciliation_monitor", _recon_monitor)
     _register_day_task("master_scheduler", master_scheduler)
