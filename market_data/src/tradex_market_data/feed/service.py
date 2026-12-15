@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -62,6 +62,7 @@ from tradex_domain.protocols import BrokerAdapter
 from tradex_observability.tracing import get_correlation_id
 
 from tradex_market_data.feed.integrity import FeedIntegrityTracker
+from tradex_market_data.feed.monitor import in_session_hours
 from tradex_market_data.feed.readiness import FeedReadiness, FeedState
 from tradex_market_data.feed.tape import TapeRecorder
 
@@ -129,6 +130,11 @@ class FeedService:
         recorder: TapeRecorder | None = None,
     ) -> None:
         self._broker = broker
+        # Every connected broker the stream may run on (see ``set_brokers``).
+        self._brokers: dict[str, BrokerAdapter] = {}
+        # Whether the CURRENT broker has delivered a tick; a switch needs it,
+        # so a silent standby is never left for another silent one.
+        self._ticked = False
         self._bus = bus
         self._supervisor = supervisor or FeedReadiness()
         self._integrity = integrity
@@ -542,6 +548,7 @@ class FeedService:
                 },
             )
             self._bus.publish(quote)
+            self._ticked = True
             received_at = datetime.now(UTC)
             with self._last_tick_lock:
                 self._last_tick[quote.instrument.instrument_id] = received_at
@@ -756,7 +763,68 @@ class FeedService:
                 stale.append(evt)
                 self._supervisor.mark_stale()
                 self._bus.publish(evt)
+        # The whole tape is silent in market hours: the broker's stream is
+        # dead, not one quiet symbol. Move to another connected broker.
+        ticked = sum(1 for iid, _ in snapshot if iid in self._instruments)
+        if stale and len(stale) == ticked and self._ticked and in_session_hours(now):
+            self._switch_broker()
         return stale
+
+    def set_brokers(self, brokers: Mapping[str, BrokerAdapter]) -> None:
+        """Name every connected broker the stream may run on (the current one
+        included). With more than one, a dead stream moves to the next."""
+        self._brokers = dict(brokers)
+
+    @property
+    def source(self) -> str | None:
+        """The name of the broker the stream runs on, when brokers were named."""
+        return next((n for n, b in self._brokers.items() if b is self._broker), None)
+
+    def _switch_broker(self) -> bool:
+        """Re-subscribe the wanted set on the first other broker that accepts
+        it. The old stream is dropped only after the new one is subscribed, so
+        a failed switch leaves the feed where it was."""
+        with self._stream_lock:
+            instruments = list(self._instruments.values())
+            depth = [i for i in instruments if i.instrument_id in self._depth_instruments]
+            old = self._broker
+            for name, new in self._brokers.items():
+                if new is old:
+                    continue
+                caps = getattr(new, "capabilities", None)
+                caps = caps if isinstance(caps, BrokerCapabilities) else None
+                cap = int(caps.max_stream_instruments or 0) if caps is not None else 0
+                if cap and len(instruments) > cap:
+                    log.warning("live feed cannot move to %s: %d symbols over its cap %d",
+                                name, len(instruments), cap)
+                    continue
+                try:
+                    sub = new.subscribe_quotes(instruments, self._quote_cb)
+                except (SDKError, OSError, ValueError, RuntimeError):
+                    log.warning("live feed cannot move to %s", name, exc_info=True)
+                    continue
+                for stale_sub in (self._quote_sub, self._depth_sub):
+                    if stale_sub is not None:
+                        try:
+                            old.unsubscribe(stale_sub)
+                        except (SDKError, OSError, ValueError, RuntimeError):
+                            log.warning("old feed unsubscribe failed", exc_info=True)
+                self._broker, self._quote_sub, self._ticked = new, sub, False
+                self._capabilities = caps
+                self._depth_levels = int(caps.depth_levels) if caps is not None else 0
+                self._max_stream_instruments = cap or None
+                self._depth_sub = self._depth_fn = None
+                self._depth_on = False
+                self._depth_instruments.clear()
+                if depth:
+                    try:
+                        self._ensure_depth(depth)
+                    except (SDKError, OSError, ValueError, RuntimeError):
+                        log.warning("depth did not move to %s", name, exc_info=True)
+                new.set_reconnect_hook(self._reconnect_cb)
+                log.warning("live feed silent on its broker; moved to %s", name)
+                return True
+        return False
 
 
 class FeedRegistry:

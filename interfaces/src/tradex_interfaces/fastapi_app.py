@@ -256,15 +256,20 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
             _run,
             wire_compat_state,
         )
+        from tradex_interfaces.routes.deps import data_broker, session_own
 
         # A booted session carries the one market-data graph (router,
         # directory, history) that feed recovery already uses: reuse it, so
         # the API and recovery share broker health state and caches.
-        graph = getattr(session, "market_graph", None)
+        graph = session_own(session, "market_graph")
         if graph is not None:
             cfg = graph.config
             app.state.config = cfg
             app.state.runtimes = graph.runtimes
+            if data_broker(session) is not session.broker:
+                app.state.book_runtimes = {
+                    "paper": BrokerRuntime("paper", session.broker)
+                }
         else:
             # A hand-built session (tests): build a private graph here.
             cfg = GatewayConfig.from_env()
@@ -870,6 +875,8 @@ def price_paper_from_lake(session: Any) -> None:
     from decimal import Decimal
 
     from tradex_brokers.paper.adapter import PaperBroker
+    from tradex_domain.errors import SDKError
+    from tradex_market_data.errors import GatewayError
 
     broker = getattr(session, "broker", None)
     if not isinstance(broker, PaperBroker):
@@ -900,7 +907,47 @@ def price_paper_from_lake(session: Any) -> None:
         stamp, close = hit[0]
         return Decimal(str(close)), stamp.replace(tzinfo=IST)
 
-    broker.reference_price = last_price
+    from tradex_interfaces.routes.deps import data_broker
+
+    data = data_broker(session)
+    if data is broker:
+        broker.reference_price = last_price
+        return
+
+    live_cache = TTLCache()
+    # The live feed's last tick per instrument: a streamed symbol is priced
+    # with no venue call at all (a position poll must not cost a REST round
+    # trip per holding).
+    ticks: dict[str, tuple[Decimal, Any, float]] = {}
+    bus = getattr(session, "bus", None)
+    if bus is not None:
+        from tradex_domain.market import Quote
+
+        def _remember(quote: Any) -> None:
+            ticks[str(quote.instrument.instrument_id)] = (
+                Decimal(str(quote.ltp.value)), quote.timestamp, time.monotonic(),
+            )
+
+        bus.of_type(Quote).subscribe(_remember)
+
+    def live_price(instrument: Any) -> tuple[Decimal, Any] | None:
+        """The data broker's last traded price; the lake's close if it fails."""
+        key = str(instrument.instrument_id)
+        now = time.monotonic()
+        tick = ticks.get(key)
+        if tick is not None and now - tick[2] < 5.0:
+            return tick[0], tick[1]
+        hit = live_cache.get(key, now)
+        if hit is None:
+            try:
+                quote = data.get_quote(instrument)
+                hit = (Decimal(str(quote.ltp.value)), quote.timestamp)
+            except (SDKError, GatewayError, OSError):  # a venue failure must not unprice paper
+                return last_price(instrument)
+            live_cache.put(key, hit, 5.0, now)  # one venue call per symbol per 5s
+        return hit
+
+    broker.reference_price = live_price
 
 
 def serve_app() -> FastAPI:

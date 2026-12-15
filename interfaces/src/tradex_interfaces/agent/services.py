@@ -80,6 +80,13 @@ def runtime_note() -> str:
     """
     broker = getattr(current().session, "broker_id", None)
     name = str(getattr(broker, "value", broker) or "").upper()
+    session = current().session
+    data = getattr(session, "__dict__", {}).get("_data_broker")
+    if name == "PAPER" and data is not None:
+        return (
+            "Orders are simulated on the PAPER broker; quotes, chains and history come "
+            "from a real data broker. `get_portfolio` is the simulated book."
+        )
     if name == "PAPER":
         return (
             "The app is running on the PAPER broker. `get_quote` prices are simulated, "

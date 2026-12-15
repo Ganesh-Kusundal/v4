@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from typing import Any
 
@@ -125,7 +125,14 @@ def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
     app.state.quotes = quotes
     app.state.chains = ChainService(directory, router, quotes)
     app.state.news = NewsService(directory, router)
-    app.state.portfolio = PortfolioService(cfg, runtimes, quotes)
+    # Holdings are the order venue's. When data comes from a separate broker
+    # (paper orders, live prices) its real account must not show up as the book.
+    book = getattr(app.state, "book_runtimes", None)
+    app.state.portfolio = (
+        PortfolioService(cfg, runtimes, quotes)
+        if book is None
+        else PortfolioService(replace(cfg, brokers=tuple(book)), book, quotes)
+    )
     fund_cfg = getattr(app.state, "fund_config", None) or FundamentalsConfig.from_env()
     if fund_cfg.enabled:
         from tradex_market_data.fundamentals.providers import build_providers

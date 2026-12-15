@@ -26,26 +26,78 @@ class MarketGraph:
     history: HistoryService
 
 
-def build_market_graph(broker_name: str, broker: Any) -> MarketGraph:
-    """Wrap an already-booted *broker* (no second session) plus Yahoo."""
+#: Broker method -> the router capability whose order, health and budget
+#: govern it. Anything not listed is not a data call and goes to one broker.
+_CAPABILITY = {
+    "get_quote": "quotes",
+    "ltp": "quotes",
+    "quote_batch": "quotes",
+    "search": "instruments",
+    "history": "history",
+    "depth": "depth",
+    "get_option_chain": "chain",
+    "future_chain": "chain",
+}
+
+
+class FailoverBroker:
+    """A broker-shaped front for the router: each data call goes to the
+    capability's preferred broker and falls over to the next healthy one.
+
+    Routes written against one broker (``broker.search``, ``.history`` ...)
+    get every available broker without changing shape. Not for orders: only
+    data methods are routed, the rest is read from *primary*.
+    """
+
+    def __init__(self, router: MarketDataRouter, primary: Any) -> None:
+        self._router = router
+        self._primary = primary
+
+    def __getattr__(self, name: str) -> Any:
+        capability = _CAPABILITY.get(name)
+        if capability is None:
+            return getattr(self._primary, name)
+
+        def routed(*args: Any, **kwargs: Any) -> Any:
+            return self._router.call(
+                capability, lambda broker: getattr(broker, name)(*args, **kwargs)
+            )[0]
+
+        return routed
+
+
+def build_market_graph(brokers: dict[str, Any]) -> MarketGraph:
+    """Wrap already-booted *brokers* (name -> adapter, no second session) plus
+    Yahoo. With several, the environment's per-capability primaries decide who
+    is asked first and the rest are the failover order."""
     from tradex_market_data.yahoo import YahooConfig, build_yahoo_runtime
 
-    name = broker_name.lower()
-    # Tunables come from the environment; the broker set is this session's one
-    # broker. Not ``validate()``d: that check is for the multi-broker gateway
-    # and refuses ``paper``.
+    names = [name.lower() for name in brokers]
+    env = GatewayConfig.from_env()
+    # Not ``validate()``d: that check is for the multi-broker gateway and
+    # refuses ``paper``.
+    ordered = (
+        *(n for n in env.brokers if n in names),
+        *(n for n in names if n not in env.brokers),
+    )
+
+    def primary(wanted: str) -> str:
+        return wanted if wanted in names else ordered[0]
+
     config = replace(
-        GatewayConfig.from_env(),
+        env,
         api_key=None,
         allow_anon=True,
-        brokers=(name,),
-        primary_live=name,
-        primary_quotes=name,
-        primary_history=name,
-        primary_depth=name,
-        primary_chain=name,
+        brokers=ordered,
+        primary_live=primary(env.primary_live),
+        primary_quotes=primary(env.primary_quotes),
+        primary_history=primary(env.primary_history),
+        primary_depth=primary(env.primary_depth),
+        primary_chain=primary(env.primary_chain),
     )
-    runtimes: dict[str, Any] = {name: BrokerRuntime(name, broker)}
+    runtimes: dict[str, Any] = {
+        name.lower(): BrokerRuntime(name.lower(), broker) for name, broker in brokers.items()
+    }
     yahoo = build_yahoo_runtime(YahooConfig.from_env())
     if yahoo is not None:
         runtimes["yahoo"] = yahoo

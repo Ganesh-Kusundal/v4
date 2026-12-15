@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import atexit
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from tradex_brokers import DhanBroker, PaperBroker, UpstoxBroker
-from tradex_domain import BrokerId, Mode, OrderRejectedError
+from tradex_domain import BrokerId, Mode, OrderRejectedError, SDKError
 from tradex_domain.constants import (
     BOOK_MATCHING,
     DEFAULT_BPS_DIVISOR,
@@ -155,6 +155,8 @@ def _compose_live_feed(
     metrics: MetricsRegistry,
     order_watchdog: Any,
     handles_sink: Any = None,
+    source_name: str | None = None,
+    graph_brokers: dict[str, Any] | None = None,
 ) -> _LiveFeedBundle:
     """Wire the feed services. Live and paper share this one path (W3B T3);
     backtest/replay skip it."""
@@ -177,8 +179,12 @@ def _compose_live_feed(
         raise RuntimeError(
             "boot missing FeedReadiness before FeedService wiring",
         )
+    # The broker the data comes from: the session's, or paper's data broker.
+    source = source_name or str(cfg.broker_id.value).lower()
     integrity = FeedIntegrityTracker(metrics=metrics)
-    tape_recorder = open_tape_recorder(broker=str(cfg.broker_id))
+    tape_recorder = open_tape_recorder(
+        broker=str(cfg.broker_id) if source_name is None else source
+    )
     # Fix round 1 (item 3 partial): register the tape AT CREATION. The
     # recorder opens its file here; every compose step below (feed,
     # monitors, recovery) can raise, and registering only after this
@@ -215,7 +221,7 @@ def _compose_live_feed(
         # already built - BrokerRuntime is a no-boot wrapper (T4).
         from tradex_market_data.graph import build_market_graph
 
-        market_graph = build_market_graph(str(cfg.broker_id.value), broker)
+        market_graph = build_market_graph(graph_brokers or {source: broker})
         history_provider: Any = HistoryServiceHistoryProvider(market_graph.history)
     except Exception:
         log.warning("live history provider unavailable", exc_info=True)
@@ -258,9 +264,7 @@ def _compose_live_feed(
     loader = getattr(broker, "master_loader", None)
     refresh_hook = getattr(broker, "ensure_master_fresh", None)
     if isinstance(loader, MasterLoader) and callable(refresh_hook):
-        master_scheduler = InstrumentRefreshScheduler(
-            cfg.broker_id.value.lower(), refresh_hook
-        )
+        master_scheduler = InstrumentRefreshScheduler(source, refresh_hook)
     return _LiveFeedBundle(
         market_feed=market_feed,
         master_scheduler=master_scheduler,
@@ -449,6 +453,7 @@ def boot(
     feed_instruments: Sequence[Instrument] | None = None,
     cold_start_feed: bool = True,
     data_only: bool = False,
+    data_brokers: Mapping[str, Any] | None = None,
     validation_report_store: Any = None,
     reconciliation_monitor: Any = None,
     reconciliation_monitor_factory: Any = None,
@@ -482,6 +487,15 @@ def boot(
         the boot no longer depends on intraday datalake history. Refused when
         ``live_orders_enabled`` is true — a session that can trade never gets
         the gate waived.
+    data_brokers : Mapping[str, Any] | None
+        Paper only: read-only brokers by name ("dhan", "upstox") that market
+        data comes from while ``broker`` stays the simulated order venue. The
+        caller builds them with order operations disabled; boot connects them
+        (one that fails to connect is dropped while another remains) and the
+        session closes them. Data calls go through the market graph's router,
+        which prefers a broker per capability and fails over to the next
+        healthy one. The live feed runs on one of them and has its own
+        readiness, so a stale or closed market never blocks a paper order.
     data_only : bool
         Structural data-plane boot (the gateway): compose ONLY broker + bus
         into a ``TradingSession`` (``engine``/``cache``/``event_store`` are
@@ -573,6 +587,11 @@ def boot(
     # Resolve the mode once into named predicates; the rest of boot reads intent
     # (ctx.is_live, ctx.is_online, …) instead of re-comparing the enum.
     ctx = RuntimeContext.from_config(cfg)
+    if data_brokers and (data_only or cfg.mode != Mode.PAPER):
+        raise ValueError(
+            "data_brokers is for paper mode only: a live session's order broker "
+            "is already its data source"
+        )
     if data_only:
         # Structural isolation for read-only data planes (arch gap C): the
         # gateway used to boot the full live spine behind a single flag and
@@ -734,7 +753,7 @@ def boot(
                 fill_source=fill_source, metrics=metrics, guard=guard,
                 fee_calculator=fee_calculator,
                 event_store=event_store, feed_instruments=feed_instruments,
-                cold_start_feed=cold_start_feed,
+                cold_start_feed=cold_start_feed, data_brokers=data_brokers,
                 validation_report_store=durability.validation_report_store,
                 baseline_store=durability.baseline_store,
                 reconciliation_monitor=reconciliation_monitor,
@@ -762,7 +781,7 @@ def boot(
             fill_source=fill_source, metrics=metrics, guard=guard,
             fee_calculator=fee_calculator,
             event_store=event_store, feed_instruments=feed_instruments,
-            cold_start_feed=cold_start_feed,
+            cold_start_feed=cold_start_feed, data_brokers=data_brokers,
             validation_report_store=durability.validation_report_store,
             baseline_store=durability.baseline_store,
             reconciliation_monitor=reconciliation_monitor,
@@ -971,6 +990,7 @@ def _boot_tail(
     baseline_store: Any = None,
     feed_instruments: Sequence[Instrument] | None = None,
     cold_start_feed: bool = True,
+    data_brokers: Mapping[str, Any] | None = None,
     validation_report_store: Any = None,
     reconciliation_monitor: Any = None,
     reconciliation_monitor_factory: Any = None,
@@ -1223,6 +1243,29 @@ def _boot_tail(
 
     # 7. Connect broker (loads instruments/registry for live brokers)
     broker.connect()
+    data: dict[str, Any] = {}
+    for _name, _data_broker in (data_brokers or {}).items():
+        # Registered first so a failed connect is still closed by the rollback.
+        _register_handle(_data_broker)
+        try:
+            _data_broker.connect()
+        # One dead venue must not stop the others.
+        except (SDKError, OSError, ValueError, RuntimeError):
+            log.warning("data broker %s failed to connect; continuing without it",
+                        _name, exc_info=True)
+            continue
+        data[_name.lower()] = _data_broker
+    if data_brokers and not data:
+        raise RuntimeError("no data broker could connect")
+    # The live feed streams from one broker: the configured live primary when
+    # it connected, else the first that did.
+    feed_name = feed_broker = None
+    if data:
+        from tradex_market_data.config import GatewayConfig
+
+        _live = GatewayConfig.from_env().primary_live
+        feed_name = _live if _live in data else next(iter(data))
+        feed_broker = data[feed_name]
     # Live must prove wire auth before the session is READY. connect() only
     # loads instruments; a locally-unexpired JWT can still 401 at the venue.
     if cfg.mode == Mode.LIVE:
@@ -1386,14 +1429,22 @@ def _boot_tail(
     if cfg.mode in (Mode.PAPER, Mode.LIVE):
         live = _compose_live_feed(
             cfg=cfg,
-            broker=broker,
+            # With a data broker the feed, graph and master refresh read from
+            # it, and its feed gets its OWN readiness: the engine's order gate
+            # keeps the paper verdict and never sees a stale data feed.
+            broker=broker if feed_broker is None else feed_broker,
+            source_name=feed_name,
+            graph_brokers=data or None,
             bus=bus,
-            feed_supervisor=feed_readiness,
+            feed_supervisor=feed_readiness if feed_broker is None else FeedReadiness(),
             metrics=metrics,
             order_watchdog=order_watchdog,
             handles_sink=_handles_sink,
         )
         market_feed = live.market_feed
+        if len(data) > 1:
+            # A dead stream moves to the next connected data broker.
+            market_feed.set_brokers(data)
         master_scheduler = live.master_scheduler
         feed_monitor = live.feed_monitor
         feed_recovery = live.feed_recovery
@@ -1440,6 +1491,9 @@ def _boot_tail(
                 fill_bridge=fill_bridge,
         market_feed=market_feed,
         market_graph=market_graph,
+        # Data calls go through the router (preferred broker per capability,
+        # failover to the next healthy one); without a graph, the feed broker.
+        data_broker=_data_front(market_graph, feed_broker),
         feed_supervisor=feed_readiness,
         master_scheduler=master_scheduler,
         metrics=metrics,
@@ -1474,6 +1528,9 @@ def _boot_tail(
     # leaves the machine, so it is bound in live only; paper keeps it open.
     live_orders_enabled=(cfg.live_orders_enabled or cfg.mode != Mode.LIVE),
     )
+
+    for _data_broker in data.values():
+        session.add_stop_hook(_data_broker.close, phase="after")
 
     if _session_sink is not None:
         try:
@@ -1672,7 +1729,11 @@ def _boot_tail(
                 cfg.feed_instruments if feed_instruments is None else feed_instruments
             )
             _cold_start_feed(session, market_feed, named_tape, paper=cfg.mode == Mode.PAPER,
-                         no_stream=cfg.broker_id == BrokerId.PAPER)
+                         no_stream=cfg.broker_id == BrokerId.PAPER and feed_broker is None)
+            if feed_broker is not None:
+                # The order gate's own readiness: nothing to prove on a
+                # simulated venue, same vacuous verdict as paper without data.
+                _vacuous_ready(feed_readiness)
 
         # 10. Start session, then the refresh daemon (started last so nothing
         # after it can strand it).
@@ -1741,6 +1802,23 @@ def _cold_start_instruments(
     return tuple(ordered.values())
 
 
+def _data_front(market_graph: Any, feed_broker: Any) -> Any:
+    """What ``session.data_broker`` is: the router front, or the bare feed
+    broker when the graph could not be built; ``None`` without a data broker."""
+    if feed_broker is None or market_graph is None:
+        return feed_broker
+    from tradex_market_data.graph import FailoverBroker
+
+    return FailoverBroker(market_graph.router, feed_broker)
+
+
+def _vacuous_ready(supervisor: Any) -> None:
+    """Take *supervisor* to READY with nothing to prove (no tape, no socket)."""
+    supervisor.connected()
+    epoch = supervisor.recovery_started()
+    supervisor.recovery_succeeded(last_event_at=None, recovered_through=None, epoch=epoch)
+
+
 def _cold_start_feed(
     session: Any,
     market_feed: Any,
@@ -1776,10 +1854,7 @@ def _cold_start_feed(
         # nothing named there is nothing to prove, so the verdict is vacuous
         # (live refuses here, because live money rides on the tape); the
         # in-process PaperBroker has no socket to subscribe at all.
-        sup = market_feed.supervisor
-        sup.connected()
-        epoch = sup.recovery_started()
-        sup.recovery_succeeded(last_event_at=None, recovered_through=None, epoch=epoch)
+        _vacuous_ready(market_feed.supervisor)
         return
     if not instruments:
         # Nothing named this process to stream anything, so there is nothing to

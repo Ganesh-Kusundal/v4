@@ -75,3 +75,76 @@ def test_quotes_route_uses_the_shared_quote_service() -> None:
     assert calls == ["RELIANCE"]  # second read came from the 1 s cache
     assert client.get("/quotes/NSE:NOPE123").status_code == 404
 
+
+
+def test_serve_flags_split_data_from_orders() -> None:
+    import pytest
+    from tradex_interfaces.cli import _serve_split
+
+    def ns(**kw):
+        return SimpleNamespace(**{"broker": "PAPER", "data": None, "orders": None, **kw})
+
+    assert _serve_split(ns()) == ("PAPER", None)
+    assert _serve_split(ns(broker="DHAN")) == ("DHAN", None)
+    assert _serve_split(ns(data="dhan")) == ("PAPER", "dhan")
+    assert _serve_split(ns(data="upstox", orders="paper")) == ("PAPER", "upstox")
+    assert _serve_split(ns(data="dhan", orders="live")) == ("DHAN", None)
+    assert _serve_split(ns(data="none", orders="paper")) == ("PAPER", None)
+    assert _serve_split(ns(data="auto")) == ("PAPER", "auto")
+    for bad in (
+        ns(orders="live"), ns(orders="live", data="auto"),
+        ns(broker="DHAN", data="upstox"), ns(data="dhan", workers=2),
+    ):
+        with pytest.raises(ValueError):
+            _serve_split(bad)
+
+
+def test_paper_with_a_data_broker_reads_data_from_it_and_books_on_paper() -> None:
+    """Quotes, the fill reference and the data routes use the data broker; the
+    portfolio stays the paper book."""
+    from tradex_interfaces.fastapi_app import price_paper_from_lake
+    from tradex_interfaces.routes.deps import data_broker
+    from tradex_market_data.graph import build_market_graph
+
+    paper, data = PaperBroker(), PaperBroker()
+    stamp = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+    data.reference_price = lambda inst: (Decimal("1300.5"), stamp)
+    session = SimpleNamespace(
+        broker=paper, data_broker=data, broker_id="paper",
+        market_graph=build_market_graph({"dhan": data}),
+    )
+    assert data_broker(session) is data
+    assert data_broker(SimpleNamespace(broker=paper)) is paper
+    app = create_app(session=session)
+    assert app.state.quotes.quote("NSE:RELIANCE")["ltp"] == 1300.5
+    assert list(app.state.book_runtimes) == ["paper"]
+    price_paper_from_lake(session)
+    from tradex_domain import Equity
+
+    inst = Equity.of("NSE", "RELIANCE")
+    assert paper.reference_price(inst)[0] == Decimal("1300.5")
+
+
+def test_paper_reference_prefers_the_feeds_last_tick_over_a_venue_call() -> None:
+    from tradex_domain import Equity
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price
+    from tradex_interfaces.fastapi_app import price_paper_from_lake
+    from tradex_reactive.bus import ReactiveBus
+
+    paper, data, bus = PaperBroker(), PaperBroker(), ReactiveBus()
+    calls: list[str] = []
+
+    def venue(inst):
+        calls.append(str(inst.instrument_id))
+        return Decimal("1300.5"), datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+
+    data.reference_price = venue
+    price_paper_from_lake(SimpleNamespace(broker=paper, data_broker=data, bus=bus))
+    inst = Equity.of("NSE", "RELIANCE")
+    bus.publish(Quote(
+        instrument=inst, ltp=Price(value=Decimal("1310")),
+        timestamp=datetime(2026, 12, 14, 9, 31, tzinfo=UTC),
+    ))
+    assert paper.reference_price(inst)[0] == Decimal("1310")
+    assert calls == []

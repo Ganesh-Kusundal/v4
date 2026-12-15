@@ -936,3 +936,77 @@ class TestAutoRecoveryTriggers:
         feed.on_bar_frame(
             BarFrame("NSE:RELIANCE", "1m", 1_774_000_000, 1.0, 1.0, 1.0, 1.0, 1.0, True)
         )
+
+
+class TestStreamFailover:
+    """A dead stream (the whole tape silent in market hours) moves to the next
+    connected broker; one quiet symbol, a closed market, or a standby that
+    refuses the subscription does not move it."""
+
+    @staticmethod
+    def _silent_feed(
+        monkeypatch: Any, *, in_session: bool = True, quiet: int = 2
+    ) -> tuple[MarketFeed, _FakeBroker, _FakeBroker, ReactiveBus]:
+        from datetime import UTC, datetime, timedelta
+
+        from tradex_market_data.feed import service
+
+        monkeypatch.setattr(service, "in_session_hours", lambda now: in_session)
+        a, b = _FakeBroker(), _FakeBroker()
+        bus = ReactiveBus()
+        feed = MarketFeed(broker=a, bus=bus, stale_after=30.0)
+        feed.set_brokers({"dhan": a, "upstox": b})
+        both = [_reliance(), _tcs()]
+        feed.subscribe(both)
+        for inst in both:
+            a.emit_quote(_quote(inst))
+        for inst in both[:quiet]:
+            feed._last_tick[inst.instrument_id] = datetime.now(UTC) - timedelta(seconds=60)
+        return feed, a, b, bus
+
+    def test_a_silent_tape_moves_to_the_standby_and_keeps_publishing(
+        self, monkeypatch: Any
+    ) -> None:
+        feed, a, b, bus = self._silent_feed(monkeypatch)
+        assert feed.source == "dhan"
+        feed.check_stale()
+        assert feed.source == "upstox"
+        assert [i.instrument_id for i in b.quote_subs[0][0]] == [
+            _reliance().instrument_id, _tcs().instrument_id,
+        ]
+        assert a.unsubscribed and b.reconnect_hook is not None
+        seen: list[Quote] = []
+        bus.of_type(Quote).subscribe(seen.append)
+        a.emit_quote(_quote(_reliance()))  # the old stream no longer feeds the bus
+        assert seen == []
+        b.emit_quote(_quote(_reliance(), "1320"))
+        assert len(seen) == 1
+
+    def test_a_standby_that_has_not_ticked_is_not_left_again(self, monkeypatch: Any) -> None:
+        feed, a, _b, _bus = self._silent_feed(monkeypatch)
+        feed.check_stale()
+        feed.check_stale()  # still silent: both venues quiet, no ping-pong
+        assert feed.source == "upstox"
+        assert len(a.quote_subs) == 1
+
+    def test_one_quiet_symbol_does_not_move_the_stream(self, monkeypatch: Any) -> None:
+        feed, _a, b, _bus = self._silent_feed(monkeypatch, quiet=1)
+        assert len(feed.check_stale()) == 1
+        assert feed.source == "dhan" and b.quote_subs == []
+
+    def test_a_closed_market_does_not_move_the_stream(self, monkeypatch: Any) -> None:
+        feed, _a, b, _bus = self._silent_feed(monkeypatch, in_session=False)
+        feed.check_stale()
+        assert feed.source == "dhan" and b.quote_subs == []
+
+    def test_a_standby_that_refuses_leaves_the_feed_where_it_was(
+        self, monkeypatch: Any
+    ) -> None:
+        feed, a, b, _bus = self._silent_feed(monkeypatch)
+
+        def refuse(instruments: Any, handler: Any) -> str:
+            raise OSError("standby socket down")
+
+        b.subscribe_quotes = refuse  # type: ignore[method-assign]
+        feed.check_stale()
+        assert feed.source == "dhan" and a.unsubscribed == []

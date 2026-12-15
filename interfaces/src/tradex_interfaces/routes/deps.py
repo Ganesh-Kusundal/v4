@@ -13,6 +13,19 @@ from tradex_domain.execution import Account, AccountId, PortfolioSnapshot, Posit
 log = logging.getLogger(__name__)
 
 
+def session_own(session: Any, name: str) -> Any:
+    """An attribute the session really carries, else ``None``. Read from the
+    instance dict because a mock session answers any ``getattr`` with a mock."""
+    return getattr(session, "__dict__", {}).get(name)
+
+
+def data_broker(session: Any) -> Any:
+    """The broker market data is read from: a paper session's data broker when
+    it has one, else the session broker. Orders never go through this."""
+    own = session_own(session, "_data_broker") or session_own(session, "data_broker")
+    return own or session.broker
+
+
 def get_session(request: Request) -> Any | None:
     """Return ``app.state.session`` for the current request.
 

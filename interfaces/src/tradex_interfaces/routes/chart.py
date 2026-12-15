@@ -55,6 +55,7 @@ from tradex_interfaces.contracts import (
     WorkspacePutResponse,
     WorkspaceSummary,
 )
+from tradex_interfaces.routes.deps import data_broker
 from tradex_interfaces.safety import build_safety_report
 
 #: Interval codes the chart may request, mapped to canonical Timeframes.
@@ -1357,7 +1358,7 @@ def create_chart_router(
         if session is None:
             return [], None
         try:
-            series = session.broker.history(instrument, tf, start, end)
+            series = data_broker(session).history(instrument, tf, start, end)
         except Exception:  # noqa: BLE001 — fallback must degrade, not error the chart
             return [], None
         return _serialize_series(series, limit)

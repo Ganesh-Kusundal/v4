@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends
 from tradex_market_data.corporate_actions import CorporateActionStore
 
 from tradex_interfaces.contracts import RestrictionsResponse
-from tradex_interfaces.routes.deps import require_session
+from tradex_interfaces.routes.deps import data_broker, require_session
 
 router = APIRouter(prefix="/api/intraday", tags=["intraday"])
 
@@ -83,7 +83,7 @@ async def get_restrictions(
     from fastapi import HTTPException
 
     wanted = symbol.strip().upper()
-    results = await asyncio.to_thread(session.broker.search, wanted)
+    results = await asyncio.to_thread(data_broker(session).search, wanted)
     instrument = next(
         (item for item in results if str(getattr(item, "symbol", "")).upper() == wanted),
         None,

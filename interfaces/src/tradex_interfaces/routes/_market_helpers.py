@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from tradex_interfaces.routes.deps import data_broker, session_own
+
 
 def resolve_underlying_instrument(session: Any, raw: str) -> Any:
     """Resolve a user-provided underlying string to a domain Instrument.
@@ -28,14 +30,14 @@ def resolve_underlying_instrument(session: Any, raw: str) -> Any:
             return instrument_from_id(InstrumentId.parse(stripped))
         except ValueError:
             pass
-    broker = getattr(session, "_broker", None)
+    broker = session_own(session, "_data_broker") or getattr(session, "_broker", None)
     registry = getattr(broker, "registry", None)
     if registry is not None:
         iid = registry.resolve(stripped)
         if iid is not None:
             return instrument_from_id(iid)
     try:
-        results = list(session.broker.search(stripped))
+        results = list(data_broker(session).search(stripped))
     except Exception:  # noqa: BLE001 — search is best-effort resolution
         results = []
     for inst in results:
@@ -98,7 +100,7 @@ def enrich_chain_live(session: Any, chain: Any, max_strikes: int = 11) -> dict:
     quotes: dict[Any, Any] = {}
     if batch_supported:
         try:
-            quotes = session.broker.quote_batch(instruments)
+            quotes = data_broker(session).quote_batch(instruments)
         except Exception:  # noqa: BLE001 — live enrichment is best-effort
             quotes = {}
     by_id = {str(iid): quote for iid, quote in quotes.items()}
@@ -114,7 +116,7 @@ def enrich_chain_live(session: Any, chain: Any, max_strikes: int = 11) -> dict:
         if quote is None and not batch_supported:
             # MCX: no REST batch quotes — fetch LTP per-leg (ATM window only).
             try:
-                quote = session.broker.ltp(inst)
+                quote = data_broker(session).ltp(inst)
             except Exception:  # noqa: BLE001 — best-effort LTP
                 return None
             return {"ltp": str(quote.value)}

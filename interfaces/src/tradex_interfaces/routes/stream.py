@@ -62,6 +62,7 @@ from tradex_interfaces.queueing import (
     _enqueue_drop_oldest,
     outbound_queue_stats,
 )
+from tradex_interfaces.routes.deps import data_broker
 from tradex_interfaces.routes.run_queries import record_run_status
 from tradex_interfaces.routes.stream_connection import (
     parse_stream_params,
@@ -1226,7 +1227,7 @@ async def ws_stream(
             def _fetch(inst: Any) -> None:
                 iid = inst.instrument_id
                 try:
-                    quote = session.broker.get_quote(inst)
+                    quote = data_broker(session).get_quote(inst)
                 except Exception:  # noqa: BLE001 — best-effort snapshot
                     quote = None
                 # A paper session answers with the lake's last close through
@@ -1235,7 +1236,7 @@ async def ws_stream(
                     loop.call_soon_threadsafe(_send_quote, quote)
                 if depth_mode.get(iid, "off") != "off":
                     try:
-                        depth = session.broker.depth(inst)
+                        depth = data_broker(session).depth(inst)
                     except Exception:  # noqa: BLE001 — best-effort snapshot
                         return
                     if iid in wanted:

@@ -446,3 +446,70 @@ Phase 1 progress (2026-12-15):
   `market_data/tests/gateway_support.py`, not in `_wire_compat`.
 - Still open from the graph move: the shared router does not feed the `/v1`
   event counters.
+
+### Phase 2 built (2026-12-15, uncommitted, not yet run against a real broker)
+
+- `tradex serve --data dhan|upstox|none --orders paper|live`; `--broker X`
+  alone keeps its meaning. `--orders paper --data dhan` is the new
+  combination; it runs in one process (no `--workers`/`--reload`).
+- `boot(data_broker=...)`, paper only. The data broker is built with order
+  operations disabled; the live feed, the market graph and the instrument
+  master refresh read from it. `session.data_broker` is it, or the session
+  broker when there is none.
+- **Owner decision: paper orders stay open.** The data feed has its own
+  `FeedReadiness`; the engine's order gate keeps paper's vacuous READY, so a
+  stale feed or a closed market never refuses a paper order.
+- Data routes (`search`, option/future chain, history fallback, stream
+  snapshot and depth, restrictions) read `data_broker(session)`.
+- Paper fills price from the data broker's last trade (2 s cache), the lake's
+  close when the venue call fails.
+- The portfolio stays the paper book: the data broker's real account is not
+  shown as holdings.
+- Not done: the three `isinstance(broker, PaperBroker)` checks in
+  `fastapi_app.py`, `deps.py` and `orders.py` stay, because they ask "are
+  orders simulated", which is still answered by the order broker's type.
+
+### Phase 2 manual run (2026-12-15, market open)
+
+Run against both brokers through `build_broker_from_env` (auth handled by it),
+`--orders paper --data upstox` then `--data dhan`:
+
+- Both: `/quotes` live with bid/ask/volume, search, option and future chains,
+  `/v1/health` names the data broker, `/account` and `/positions` are the paper
+  book, the stream acks `feed.live=true` and delivers ticks (Upstox 123 in 9 s,
+  Dhan 125 in 10 s, three symbols). Market Overview cards show LIVE.
+- Fixed from the run: `tradex` boots a plain paper session before `serve`;
+  the new mode now stops it first instead of running two books on one journal.
+- Fixed from the run: marking a paper position cost one venue REST call per
+  poll (about 1 s on Dhan). The reference price now uses the feed's last tick,
+  then a 5 s cached venue call, then the lake.
+- Not tested: a paper order fill. The kill switch in the paper journal is on
+  and was left alone.
+- Seen once, not reproduced: a resumed stream socket that got no ticks for
+  about 16 s; and one long-open UI tab reconnecting every second until reload.
+
+### Phase 2 follow-up: every available broker behind one data path (2026-12-15)
+
+Supersedes the single `data_broker` wording above.
+
+- `boot(..., data_brokers={name: adapter})` (paper only). Each is connected; one
+  that fails to connect is logged and dropped; none left is a boot error.
+- `build_market_graph({name: adapter})` builds one router over all of them.
+  `GATEWAY_PRIMARY_*` decide who is asked first per capability (defaults: quotes
+  and history Upstox; depth, chain and the live stream Dhan).
+- `session.data_broker` is a `FailoverBroker`: quote, ltp, batch, search,
+  history, depth and chain calls go through `MarketDataRouter.call`, so a failing
+  broker is benched for its cooldown and the next one answers.
+- `tradex serve --orders paper --data auto` builds both through
+  `build_broker_from_env` (read-only) and uses whoever signs in.
+- Measured with both real brokers, market open: quotes 60-160 ms (Upstox),
+  option chain from Dhan, 104 stream ticks in 8 s, positions marked live.
+- The live tick stream runs on one broker at a time (`primary_live` first).
+  `FeedService.check_stale` moves it when EVERY ticked symbol is stale during
+  market hours: it re-subscribes the wanted set on the next connected broker
+  (`set_brokers`), then drops the old subscription. It does not move back by
+  itself, and it leaves a broker only after that broker has delivered a tick.
+  Measured with real brokers: 29 ticks in 8 s on Dhan, forced stale, 39 ticks
+  in 8 s from Upstox.
+- Not covered: Dhan's adapter answers a rate-limited option chain from its master
+  file instead of raising, so the router never sees that failure.

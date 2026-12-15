@@ -81,7 +81,22 @@ def _build_parser() -> argparse.ArgumentParser:
         default="PAPER",
         type=str.upper,
         choices=["PAPER", "DHAN", "UPSTOX"],
-        help="Broker to serve, case-insensitive (default PAPER; live brokers require credentials)",
+        help="Shorthand: PAPER = --orders paper --data none; DHAN/UPSTOX = "
+        "--orders live --data <that broker> (default PAPER)",
+    )
+    serve_parser.add_argument(
+        "--data",
+        type=str.lower,
+        choices=["none", "auto", "dhan", "upstox"],
+        help="Where market data comes from. auto = every broker that signs in, "
+        "with per-call failover between them. With --orders paper this gives "
+        "live prices with simulated orders (data brokers cannot place orders)",
+    )
+    serve_parser.add_argument(
+        "--orders",
+        type=str.lower,
+        choices=["paper", "live"],
+        help="Where orders go: paper (simulated) or live (the --data broker)",
     )
     serve_parser.add_argument(
         "--workers",
@@ -476,10 +491,16 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
         start_fastapi_server,
     )
 
-    broker_id = BrokerId(args.broker)
+    try:
+        broker_name, data_name = _serve_split(args)
+    except ValueError as exc:
+        print(f"serve failed: {exc}")
+        return 1
+    broker_id = BrokerId(broker_name)
     mode = "paper" if broker_id is BrokerId.PAPER else "live"
-    reused = broker_id is BrokerId.PAPER and runtime is not None
+    reused = broker_id is BrokerId.PAPER and runtime is not None and data_name is None
     session: Any = None
+    data_brokers: dict[str, Any] = {}
     try:
         _require_loopback_bind(broker_id, mode, args.host)
         if reused:
@@ -498,11 +519,33 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
             config = serve_config(from_env(), broker_id=broker_id, mode=mode)
             # boot() builds and starts the reconciliation daemon itself
             # (T19b) and hands it to the session, which owns its lifecycle.
+            if data_name is not None:
+                # ``main`` already booted a plain paper session on the same
+                # paper journal; two books on one journal is split-brain.
+                bound = getattr(runtime, "session", None)
+                if bound is not None:
+                    bound.stop()
+                # Read-only by construction: order operations stay disabled.
+                from tradex_domain import SDKError
+                from tradex_runtime.live import build_broker_from_env
+
+                names = ("dhan", "upstox") if data_name == "auto" else (data_name,)
+                for name in names:
+                    try:
+                        data_brokers[name] = build_broker_from_env(
+                            name, allow_order_operations=False
+                        )
+                    # Use whoever signs in.
+                    except (SDKError, OSError, ValueError, KeyError, RuntimeError) as exc:
+                        print(f"data broker {name} unavailable: {type(exc).__name__}")
+                if not data_brokers:
+                    raise RuntimeError("no data broker could be built from the environment")
             session = boot(
                 config,
                 wire_strategies=(
                     bool(config.execution.strategy_ids) if mode == "live" else False
                 ),
+                data_brokers=data_brokers or None,
             )
         assert session is not None
         start_fastapi_server(
@@ -521,6 +564,31 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
         if session is not None and not reused:
             session.stop()
     return 0
+
+
+def _serve_split(args: Any) -> tuple[str, str | None]:
+    """Resolve serve's flags to (order broker, data broker or None).
+
+    ``--broker`` alone keeps its old meaning. ``--data``/``--orders`` name the
+    two halves; paper orders with a data broker is the one new combination.
+    """
+    data = getattr(args, "data", None)
+    orders = getattr(args, "orders", None)
+    if data is None and orders is None:
+        return args.broker, None
+    if args.broker != "PAPER":
+        raise ValueError("use --broker alone, or --data/--orders without it")
+    data = data or "none"
+    orders = orders or "paper"
+    if orders == "live":
+        if data in ("none", "auto"):
+            raise ValueError("--orders live needs --data dhan or --data upstox")
+        return data.upper(), None
+    if data == "none":
+        return "PAPER", None
+    if getattr(args, "workers", 1) > 1 or getattr(args, "reload", False):
+        raise ValueError("--data with paper orders runs in one process: drop --workers/--reload")
+    return "PAPER", data
 
 
 def cmd_sync(args: Any) -> int:

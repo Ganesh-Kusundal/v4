@@ -93,6 +93,7 @@ class TradingSession:
         fill_bridge: object | None = None,
         market_feed: object | None = None,
         market_graph: object | None = None,
+        data_broker: BrokerAdapter | None = None,
         feed_supervisor: object | None = None,
         master_scheduler: object | None = None,
         mark_to_market: object | None = None,
@@ -138,6 +139,7 @@ class TradingSession:
         #: The session's one market-data graph (router, directory, history);
         #: None for backtest/replay, which build no feed.
         self.market_graph = market_graph
+        self._data_broker = data_broker
         self._feed_supervisor = feed_supervisor
         #: Automatic stale-poll daemon. Owned here so no caller has to remember
         #: to poll ``MarketFeed.check_stale()``; started in ``start()`` and
@@ -567,6 +569,11 @@ class TradingSession:
     def broker(self) -> BrokerAdapter:
         """Broker adapter."""
         return self._broker
+
+    @property
+    def data_broker(self) -> BrokerAdapter:
+        """Where market data comes from: paper's data broker, else ``broker``."""
+        return self._data_broker or self._broker
 
     @property
     def strategy_engine(self) -> object | None:

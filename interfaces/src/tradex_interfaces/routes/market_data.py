@@ -21,7 +21,7 @@ from tradex_interfaces.routes._market_helpers import (
     resolve_underlying_instrument,
     serialize_option_chain,
 )
-from tradex_interfaces.routes.deps import get_session, require_session
+from tradex_interfaces.routes.deps import data_broker, get_session, require_session
 
 router = APIRouter()
 
@@ -62,7 +62,7 @@ async def get_quote(
         iid = InstrumentId.parse(f"{exchange}:{symbol}")
         instrument = instrument_from_id(iid)
         # Sync broker REST off the event loop; quote mapping below is pure.
-        quote = await asyncio.to_thread(session.broker.get_quote, instrument)
+        quote = await asyncio.to_thread(data_broker(session).get_quote, instrument)
 
         if isinstance(quote, dict):
             # Dict-form quote (defensive: every broker returns a Quote object).
@@ -121,7 +121,7 @@ async def search_instruments(
     if session is None:
         return []
     try:
-        results = await asyncio.to_thread(session.broker.search, q)
+        results = await asyncio.to_thread(data_broker(session).search, q)
         return [
             SearchResultItem(
                 instrument_id=str(instrument.instrument_id),
@@ -171,7 +171,7 @@ def _load_history_bars(
     iid = InstrumentId.parse(instrument_id)
     instrument = instrument_from_id(iid)
     tf = Timeframe(timeframe)
-    history = session.broker.history(instrument, tf)
+    history = data_broker(session).history(instrument, tf)
     bars = []
     for bar in history:
         bars.append(HistoryBar(
@@ -229,7 +229,7 @@ def _load_option_chain(
     the ``ParallelHistoryFetcher`` precedent (see ``_load_history_bars``).
     """
     inst = resolve_underlying_instrument(session, underlying)
-    chain = session.broker.get_option_chain(inst, expiry)
+    chain = data_broker(session).get_option_chain(inst, expiry)
     if live:
         raw = enrich_chain_live(session, chain)
         return OptionChainResponse(**raw)
@@ -259,7 +259,7 @@ async def get_future_chain(
 def _load_future_chain(session: Any, underlying: str) -> FutureChainResponse:
     """Sync master resolution + future-chain derivation, off-loop."""
     inst = resolve_underlying_instrument(session, underlying)
-    futures = session.broker.future_chain(inst)
+    futures = data_broker(session).future_chain(inst)
     return FutureChainResponse(
         underlying=str(inst.instrument_id),
         futures=[
