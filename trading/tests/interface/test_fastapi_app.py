@@ -1834,3 +1834,21 @@ class TestStartFastapiServerGuards:
 #: other paper/live boot. Not a risk test: real, huge value caps and an
 #: explicit UNBOUNDED on the P&L guards.
 _CFG = app_config()
+
+
+def test_booted_session_shares_one_market_graph_with_the_app(tmp_path) -> None:
+    """Boot builds the router/directory/history once; the app reuses them."""
+    from tradex_runtime.session_impl import TradingSession
+
+    session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path)))
+    try:
+        graph = session.market_graph
+        assert graph is not None
+        app = create_app(session=session)
+        assert app.state.router is graph.router
+        assert app.state.directory is graph.directory
+        assert app.state.history is graph.history
+        assert app.state.runtimes is graph.runtimes
+        assert "paper" in graph.config.brokers
+    finally:
+        session.stop()

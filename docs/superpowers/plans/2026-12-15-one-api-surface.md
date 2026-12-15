@@ -416,3 +416,16 @@ Phase 1 progress (2026-12-15):
   another; settle that before it becomes the only history path.
 - Not verified by running: defects 3 and 4, pass/fail state of the
   architecture gates today, and anything against a live broker.
+
+### Phase 1 progress — graph move (2026-12-15, uncommitted)
+
+- `tradex_market_data.graph.build_market_graph` builds config, runtimes
+  (session broker + Yahoo), directory, router and history service once.
+- `boot` calls it in `_compose_live_feed` and hangs the result on
+  `session.market_graph`; feed recovery uses its history service.
+- `_wire_compat` / `wire_compat_state` reuse the session's graph, so the API and
+  recovery share one router (one set of broker health and cooldown state).
+  A hand-built session (tests, `gateway_support.py`) still gets a private graph.
+- Two differences from the old app-side graph: the shared router does not feed
+  the `/v1` event counters (`_Metrics.inc`), and the shared history service runs
+  without the app's batch executor and request timeout.

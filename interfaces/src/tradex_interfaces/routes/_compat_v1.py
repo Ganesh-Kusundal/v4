@@ -82,8 +82,12 @@ async def _run_history(state: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
     return await _run_in_executor(state, executor, fn, *args, **kwargs)
 
 
-def wire_compat_state(app: FastAPI) -> None:
-    """Populate ``app.state`` services from ``app.state.runtimes``/``config``."""
+def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
+    """Populate ``app.state`` services from ``app.state.runtimes``/``config``.
+
+    With *graph* (the session's ``MarketGraph``) its router, directory and
+    history service are reused; without one they are built here.
+    """
     from tradex_market_data.directory import InstrumentDirectory
     from tradex_market_data.expired import ExpiredService
     from tradex_market_data.feed.hub import LiveHub
@@ -99,7 +103,7 @@ def wire_compat_state(app: FastAPI) -> None:
     # No session boot here (T4): INT supplies the core's already-booted
     # runtimes; building sessions is runtime's data_only half (W3A diff).
     app.state.runtimes = runtimes
-    if "yahoo" not in runtimes:
+    if graph is None and "yahoo" not in runtimes:
         from tradex_market_data.yahoo import YahooConfig, build_yahoo_runtime
 
         yahoo = build_yahoo_runtime(
@@ -108,10 +112,13 @@ def wire_compat_state(app: FastAPI) -> None:
         )
         if yahoo is not None:
             runtimes["yahoo"] = yahoo
-    directory = InstrumentDirectory(runtimes)
     metrics = getattr(app.state, "metrics", None) or _Metrics()
     app.state.metrics = metrics
-    router = MarketDataRouter(cfg, runtimes, on_event=metrics.inc)
+    if graph is not None:
+        directory, router = graph.directory, graph.router
+    else:
+        directory = InstrumentDirectory(runtimes)
+        router = MarketDataRouter(cfg, runtimes, on_event=metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
     quotes = QuoteService(directory, router, cfg.quote_fallback_cap, snapshots=snapshots)
 
@@ -125,7 +132,7 @@ def wire_compat_state(app: FastAPI) -> None:
     app.state.directory = directory
     app.state.router = router
     app.state.hub = hub
-    app.state.history = HistoryService(
+    app.state.history = graph.history if graph is not None else HistoryService(
         directory, router,
         executor=getattr(app.state, "batch_executor", None),
         timeout=cfg.request_timeout * 0.9,

@@ -74,3 +74,4 @@ def test_quotes_route_uses_the_shared_quote_service() -> None:
     assert client.get("/quotes/NSE:RELIANCE").json()["last_price"] == 1281.9
     assert calls == ["RELIANCE"]  # second read came from the 1 s cache
     assert client.get("/quotes/NSE:NOPE123").status_code == 404
+

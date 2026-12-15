@@ -143,6 +143,7 @@ class _LiveFeedBundle:
     feed_monitor: FeedStaleMonitor
     feed_recovery: FeedRecoveryCoordinator
     tape_recorder: Any
+    market_graph: Any = None
 
 
 def _compose_live_feed(
@@ -200,6 +201,7 @@ def _compose_live_feed(
             return None
         return meta_of(iid).get("master_status")
 
+    market_graph: Any = None
     cadence_monitor = SymbolCadenceMonitor(
         instruments=lambda: list(market_feed.wanted_instruments()),
         ticks=lambda instrument: market_feed.last_tick(instrument),
@@ -207,29 +209,14 @@ def _compose_live_feed(
         metrics=metrics,
     )
     try:
-        # W3B T7: recovery reads through HistoryService (one history door).
-        # The runtime wraps the SAME broker adapter it already booted —
-        # BrokerRuntime is a no-boot wrapper, so no second session (T4).
-        from tradex_market_data.config import GatewayConfig
-        from tradex_market_data.directory import InstrumentDirectory
-        from tradex_market_data.feed.broker_runtime import BrokerRuntime
-        from tradex_market_data.feed.router import MarketDataRouter
-        from tradex_market_data.history import HistoryService
+        # One market-data graph per session (router, directory, history):
+        # recovery reads through it here, and the API reuses the same objects
+        # via ``session.market_graph``. It wraps the SAME broker adapter boot
+        # already built - BrokerRuntime is a no-boot wrapper (T4).
+        from tradex_market_data.graph import build_market_graph
 
-        _broker_name = str(cfg.broker_id.value).lower()
-        _runtimes = {_broker_name: BrokerRuntime(_broker_name, broker)}
-        _gw_cfg = GatewayConfig(
-            brokers=(_broker_name,),
-            primary_history=_broker_name,
-            primary_live=_broker_name,
-            primary_quotes=_broker_name,
-            primary_depth=_broker_name,
-            primary_chain=_broker_name,
-        )
-        _history_service = HistoryService(
-            InstrumentDirectory(_runtimes), MarketDataRouter(_gw_cfg, _runtimes)
-        )
-        history_provider: Any = HistoryServiceHistoryProvider(_history_service)
+        market_graph = build_market_graph(str(cfg.broker_id.value), broker)
+        history_provider: Any = HistoryServiceHistoryProvider(market_graph.history)
     except Exception:
         log.warning("live history provider unavailable", exc_info=True)
         try:
@@ -280,6 +267,7 @@ def _compose_live_feed(
         feed_monitor=feed_monitor,
         feed_recovery=feed_recovery,
         tape_recorder=tape_recorder,
+        market_graph=market_graph,
     )
 
 
@@ -1394,6 +1382,7 @@ def _boot_tail(
     feed_monitor: FeedStaleMonitor | None = None
     feed_recovery: FeedRecoveryCoordinator | None = None
     tape_recorder: Any = None
+    market_graph: Any = None
     if cfg.mode in (Mode.PAPER, Mode.LIVE):
         live = _compose_live_feed(
             cfg=cfg,
@@ -1408,6 +1397,7 @@ def _boot_tail(
         master_scheduler = live.master_scheduler
         feed_monitor = live.feed_monitor
         feed_recovery = live.feed_recovery
+        market_graph = live.market_graph
         # Tape handle registered at creation inside _compose_live_feed
         # (fix round 1) — not here, where a compose failure would never
         # reach. _safe_teardown dedups by identity, and the session's
@@ -1449,6 +1439,7 @@ def _boot_tail(
         stream_backend=stream_backend,
                 fill_bridge=fill_bridge,
         market_feed=market_feed,
+        market_graph=market_graph,
         feed_supervisor=feed_readiness,
         master_scheduler=master_scheduler,
         metrics=metrics,

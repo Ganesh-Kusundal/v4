@@ -264,18 +264,28 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
             wire_compat_state,
         )
 
-        cfg = GatewayConfig.from_env()
-        # No app-level auth: the core app is loopback-bound, compat routes run anon.
-        from dataclasses import replace as _dc_replace
+        # A booted session carries the one market-data graph (router,
+        # directory, history) that feed recovery already uses: reuse it, so
+        # the API and recovery share broker health state and caches.
+        graph = getattr(session, "market_graph", None)
+        if graph is not None:
+            cfg = graph.config
+            app.state.config = cfg
+            app.state.runtimes = graph.runtimes
+        else:
+            # A hand-built session (tests): build a private graph here.
+            cfg = GatewayConfig.from_env()
+            # No app-level auth: the core app is loopback-bound, compat routes run anon.
+            from dataclasses import replace as _dc_replace
 
-        cfg = _dc_replace(cfg, api_key=None, allow_anon=True)
-        cfg = cfg.validate()
-        broker_id = getattr(session, "broker_id", "paper")
-        name = str(getattr(broker_id, "value", broker_id)).lower()
-        app.state.config = cfg
-        app.state.runtimes = {
-            name: BrokerRuntime(name, session.broker, session=session)
-        }
+            cfg = _dc_replace(cfg, api_key=None, allow_anon=True)
+            cfg = cfg.validate()
+            broker_id = getattr(session, "broker_id", "paper")
+            name = str(getattr(broker_id, "value", broker_id)).lower()
+            app.state.config = cfg
+            app.state.runtimes = {
+                name: BrokerRuntime(name, session.broker, session=session)
+            }
         # Compat counters live on their own _Metrics (hub callbacks use
         # inc/set signatures the core MetricsRegistry does not expose).
         # wire_compat_state reads app.state.metrics — hide the core
@@ -295,7 +305,7 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         )
         app.state.run = partial(_run, app.state)
         app.state.run_history = partial(_run_history, app.state)
-        wire_compat_state(app)
+        wire_compat_state(app, graph)
         app.state.compat_metrics = app.state.metrics
         if _core_metrics is not None:
             app.state.metrics = _core_metrics
