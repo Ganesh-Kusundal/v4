@@ -163,7 +163,7 @@ def _order(order_id: str, status_name: str):
 def test_safety_trip_calls_engine_trip():
     session = _FakeSession()
     resp = _safety_client(session).post(
-        "/safety/kill-switch", json={"action": "trip", "reason": "manual"}
+        "/api/safety/kill-switch", json={"action": "trip", "reason": "manual"}
     )
     assert resp.status_code == 200, resp.text
     assert ("trip", "manual") in session.engine.calls
@@ -175,7 +175,7 @@ def test_safety_trip_calls_engine_trip():
 def test_safety_reset_calls_engine_reset():
     session = _FakeSession()
     session.engine.trip("earlier")
-    resp = _safety_client(session).post("/safety/kill-switch", json={"action": "reset"})
+    resp = _safety_client(session).post("/api/safety/kill-switch", json={"action": "reset"})
     assert resp.status_code == 200, resp.text
     assert ("reset", "") in session.engine.calls
     assert resp.json()["kill_switch_active"] is False
@@ -183,7 +183,7 @@ def test_safety_reset_calls_engine_reset():
 
 def test_safety_arm_calls_engine_arm_live():
     session = _FakeSession()
-    resp = _safety_client(session).post("/safety/live-orders", json={"action": "arm"})
+    resp = _safety_client(session).post("/api/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 200, resp.text
     assert ("arm_live", "") in session.engine.calls
     assert resp.json()["live_orders_armed"] is True
@@ -193,7 +193,7 @@ def test_safety_disarm_calls_engine_disarm_live():
     session = _FakeSession()
     session.engine.arm_live()
     resp = _safety_client(session).post(
-        "/safety/live-orders", json={"action": "disarm"}
+        "/api/safety/live-orders", json={"action": "disarm"}
     )
     assert resp.status_code == 200, resp.text
     assert ("disarm_live", "") in session.engine.calls
@@ -203,7 +203,7 @@ def test_safety_disarm_calls_engine_disarm_live():
 def test_safety_status_reports_engine_state():
     session = _FakeSession()
     session.engine.trip("risk")
-    resp = _safety_client(session).get("/safety")
+    resp = _safety_client(session).get("/api/safety")
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["kill_switch_active"] is True
@@ -219,13 +219,13 @@ def test_safety_routes_require_a_session():
 
     app.include_router(router)
     client = TestClient(app)
-    assert client.post("/safety/kill-switch", json={"action": "trip"}).status_code == 503
-    assert client.get("/safety").status_code == 503
+    assert client.post("/api/safety/kill-switch", json={"action": "trip"}).status_code == 503
+    assert client.get("/api/safety").status_code == 503
 
 
 def test_safety_unknown_action_is_422():
     resp = _safety_client(_FakeSession()).post(
-        "/safety/kill-switch", json={"action": "explode"}
+        "/api/safety/kill-switch", json={"action": "explode"}
     )
     assert resp.status_code == 422
 
@@ -239,7 +239,7 @@ def test_route_denies_when_engine_denies():
     session = _FakeSession(_FakeEngine(allowed=False))
     client = _orders_client(session)
     resp = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "w1e-deny-1"},
     )
@@ -251,7 +251,7 @@ def test_bracket_route_denies_when_engine_denies():
     session = _FakeSession(_FakeEngine(allowed=False))
     client = _orders_client(session)
     resp = client.post(
-        "/orders/bracket",
+        "/api/orders/bracket",
         json={
             "instrument_id": "NSE:RELIANCE",
             "side": "BUY",
@@ -272,7 +272,7 @@ def test_route_denies_when_engine_gate_raises():
     session = _FakeSession(_FakeEngine(raise_on_gate=True))
     client = _orders_client(session)
     resp = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "w1e-deny-raises"},
     )
@@ -492,24 +492,24 @@ def test_order_status_is_one_vocabulary():
     client = _orders_client(session)
 
     placed = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "w1e-vocab-1"},
     )
     assert placed.status_code == 200, placed.text
     assert placed.json()["status"] == chart_order_status("SUBMITTED")
 
-    listed = client.get("/orders")
+    listed = client.get("/api/orders")
     assert listed.status_code == 200, listed.text
     rows = {r["order_id"]: r["status"] for r in listed.json()}
     assert rows["o-ack"] == chart_order_status("ACK")
 
-    fetched = client.get("/orders/o-ack")
+    fetched = client.get("/api/orders/o-ack")
     assert fetched.status_code == 200, fetched.text
     assert fetched.json()["status"] == chart_order_status("ACK")
 
     cancelled = client.delete(
-        "/orders/o-ack", headers={"Idempotency-Key": "w1e-vocab-cancel"}
+        "/api/orders/o-ack", headers={"Idempotency-Key": "w1e-vocab-cancel"}
     )
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["status"] == chart_order_status("CANCELLED")
@@ -557,7 +557,7 @@ def test_missing_engine_gate_denies_orders():
     session = _FakeSession(engine)
     assert engine_order_gate(session) == (False, "order_gate_unavailable")
     resp = _orders_client(session).post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "w1e-no-gate"},
     )
@@ -571,7 +571,7 @@ def test_paper_order_is_denied_when_real_engine_gate_denies(tmp_path):
     engine.trip("test")
     session = _FakeSession(engine, mode="paper")  # type: ignore[arg-type]
     resp = _orders_client(session).post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "w1e-paper-deny"},
     )
@@ -588,12 +588,12 @@ def test_safety_flow_against_real_engine(tmp_path):
     client = _safety_client(_FakeSession(engine))  # type: ignore[arg-type]
 
     assert (
-        client.post("/safety/kill-switch", json={"action": "trip", "reason": "t"}).status_code
+        client.post("/api/safety/kill-switch", json={"action": "trip", "reason": "t"}).status_code
         == 200
     )
     assert engine.kill_switch is True
-    assert client.post("/safety/live-orders", json={"action": "arm"}).status_code == 409
-    assert client.post("/safety/kill-switch", json={"action": "reset"}).status_code == 200
-    resp = client.post("/safety/live-orders", json={"action": "arm"})
+    assert client.post("/api/safety/live-orders", json={"action": "arm"}).status_code == 409
+    assert client.post("/api/safety/kill-switch", json={"action": "reset"}).status_code == 200
+    resp = client.post("/api/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["orders_allowed"] is True

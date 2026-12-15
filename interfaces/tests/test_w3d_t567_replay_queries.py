@@ -191,24 +191,24 @@ def test_replay_does_not_block_live_orders(monkeypatch) -> None:
     session = _fake_session()
     client = TestClient(create_app(session=session))
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws._receive_timeout = 5  # noqa: SLF001 — TestClient WS knob, as in sibling tests
         _start_paused_replay(ws)
 
         post = client.post(
-            "/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "t5-place"}
+            "/api/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "t5-place"}
         )
         assert post.status_code == 200, post.text
 
         put = client.put(
-            "/orders/ord-1",
+            "/api/orders/ord-1",
             json={"quantity": "20"},
             headers={"Idempotency-Key": "t5-modify"},
         )
         assert put.status_code == 200, put.text
 
         delete = client.delete(
-            "/orders/ord-1", headers={"Idempotency-Key": "t5-cancel"}
+            "/api/orders/ord-1", headers={"Idempotency-Key": "t5-cancel"}
         )
         assert delete.status_code == 200, delete.text
 
@@ -230,7 +230,7 @@ def test_day_state_query_reads_trading_day_machine() -> None:
         day=SimpleNamespace(session_date=date(2026, 12, 12)),
         running_tasks=lambda: ("session-close",),
     )
-    resp = TestClient(app).get("/day-state")
+    resp = TestClient(app).get("/api/system/day-state")
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["state"] == "OPEN"
@@ -245,7 +245,7 @@ def test_day_state_query_reads_engine_probe() -> None:
 
     session = _fake_session()
     session.engine._day_state_probe = lambda: DayState.CLOSED  # noqa: SLF001
-    resp = TestClient(create_app(session=session)).get("/day-state")
+    resp = TestClient(create_app(session=session)).get("/api/system/day-state")
     assert resp.status_code == 200, resp.text
     assert resp.json()["state"] == "CLOSED"
 
@@ -253,7 +253,7 @@ def test_day_state_query_reads_engine_probe() -> None:
 def test_day_state_query_unbound_is_503() -> None:
     from tradex_interfaces.fastapi_app import create_app
 
-    resp = TestClient(create_app(session=_fake_session())).get("/day-state")
+    resp = TestClient(create_app(session=_fake_session())).get("/api/system/day-state")
     assert resp.status_code == 503, resp.text
 
 
@@ -261,7 +261,7 @@ def test_run_status_query_unknown_run_is_404() -> None:
     from tradex_interfaces.fastapi_app import create_app
 
     resp = TestClient(create_app(session=_fake_session())).get(
-        "/runs/run-that-never-ran/status"
+        "/api/research/runs/run-that-never-ran/status"
     )
     assert resp.status_code == 404, resp.text
 
@@ -278,25 +278,25 @@ def test_replay_stop_releases_run_and_live_orders_unaffected(monkeypatch) -> Non
     session = _fake_session()
     client = TestClient(create_app(session=session))
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws._receive_timeout = 5  # noqa: SLF001
         started = _start_paused_replay(ws)
         run_id = started.get("run_id")
         assert run_id, started
 
-        status = client.get(f"/runs/{run_id}/status")
+        status = client.get(f"/api/research/runs/{run_id}/status")
         assert status.status_code == 200, status.text
         assert status.json()["status"] == "running"
 
         ws.send_json({"type": "replay-stop"})
         _receive_until(ws, "replay-stopped")
 
-        status = client.get(f"/runs/{run_id}/status")
+        status = client.get(f"/api/research/runs/{run_id}/status")
         assert status.status_code == 200, status.text
         assert status.json()["status"] == "stopped"
 
         post = client.post(
-            "/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "t6-after-stop"}
+            "/api/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "t6-after-stop"}
         )
         assert post.status_code == 200, post.text
 
@@ -492,8 +492,8 @@ def test_two_live_subscribers_share_one_aggregator_volume_once() -> None:
         raise AssertionError(f"no closed bar for bucket {want}")
 
     with (
-        client.websocket_connect("/ws/stream") as ws1,
-        client.websocket_connect("/ws/stream") as ws2,
+        client.websocket_connect("/api/stream") as ws1,
+        client.websocket_connect("/api/stream") as ws2,
     ):
         for ws in (ws1, ws2):
             ws.send_json({

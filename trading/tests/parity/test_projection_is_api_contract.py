@@ -79,14 +79,14 @@ def test_the_api_route_actually_calls_the_canonical_projection() -> None:
     try:
         app = create_app()
         app.state.session = _StubSession(engine)
-        response = TestClient(app).get("/positions")
+        response = TestClient(app).get("/api/portfolio")
     finally:
         portfolio_route.execution_projection = original
         engine.shutdown()
 
     assert response.status_code == 200
     assert calls, (
-        "the /positions route served its numbers without calling the canonical "
+        "the /api/portfolio route served its numbers without calling the canonical "
         "projection — the agreement is coincidental, not enforced"
     )
 
@@ -123,9 +123,9 @@ def test_positions_endpoint_serves_the_canonical_projection() -> None:
         )
         app = create_app()
         app.state.session = _StubSession(engine)
-        response = TestClient(app).get("/positions")
+        response = TestClient(app).get("/api/portfolio")
         assert response.status_code == 200
-        rows = response.json()
+        rows = response.json()["positions"]
     finally:
         engine.shutdown()
 
@@ -133,11 +133,9 @@ def test_positions_endpoint_serves_the_canonical_projection() -> None:
     by_instrument = {row["instrument"]: row for row in rows}
     for expected in canonical["positions"]:
         served = by_instrument[expected["instrument"]]
-        assert served["avg_price"] == expected["avg_price"], (
-            "the API must serve the canonical avg_price, not a float rendering"
-        )
-        assert served["realized_pnl"] == expected["realized_pnl"]
-        assert served["unrealized_pnl"] == expected["unrealized_pnl"]
+        # The wire carries numbers; each must be the canonical decimal exactly.
+        for key in ("avg_price", "realized_pnl", "unrealized_pnl"):
+            assert Decimal(str(served[key])) == Decimal(expected[key]), key
 
 
 class _StubSession:

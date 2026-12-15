@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from tradex_domain.errors import InstrumentNotFoundError
+from fastapi import APIRouter, Depends, HTTPException
 
 from tradex_interfaces.contracts import (
     FutureChainResponse,
     HistoryBar,
     OptionChainResponse,
-    QuoteResponse,
     SearchResultItem,
 )
 from tradex_interfaces.routes._market_helpers import (
@@ -26,91 +23,10 @@ from tradex_interfaces.routes.deps import data_broker, get_session, require_sess
 router = APIRouter()
 
 
-@router.get(
-    "/quotes/{exchange}:{symbol}",
-    response_model=QuoteResponse,
-)
-async def get_quote(
-    exchange: str,
-    symbol: str,
-    session: Any = Depends(require_session(404)),
-    request: Request = None,  # type: ignore[assignment]  # FastAPI injects it
-) -> QuoteResponse:
-    """Get real-time quote for an instrument."""
-    # The shared quote service (1 s cache, single-flight, broker health gate)
-    # is the one quote implementation; the assistant's tools use it too. Its
-    # typed errors render through the app's GatewayError handler.
-    service = getattr(request.app.state, "quotes", None) if request is not None else None
-    if service is not None:
-        payload = await asyncio.to_thread(service.quote, f"{exchange}:{symbol}")
-        ts = payload.get("ts")
-        return QuoteResponse(
-            instrument_id=str(payload["instrument"]),
-            symbol=symbol,
-            exchange=exchange,
-            last_price=payload.get("ltp"),
-            bid=payload.get("bid"),
-            ask=payload.get("ask"),
-            volume=payload.get("volume"),
-            timestamp=datetime.fromtimestamp(ts / 1000, UTC).isoformat() if ts else None,
-        )
-    # No service wired (a bare test app): ask the broker directly.
-    try:
-        from tradex_brokers.common.provider_common import instrument_from_id
-        from tradex_domain.value_objects import InstrumentId
-
-        iid = InstrumentId.parse(f"{exchange}:{symbol}")
-        instrument = instrument_from_id(iid)
-        # Sync broker REST off the event loop; quote mapping below is pure.
-        quote = await asyncio.to_thread(data_broker(session).get_quote, instrument)
-
-        if isinstance(quote, dict):
-            # Dict-form quote (defensive: every broker returns a Quote object).
-            # Values may be Price/Quantity objects, to_dict() dicts, or numbers.
-            def _num(val):
-                if val is None:
-                    return None
-                if isinstance(val, dict) and "value" in val:
-                    val = val["value"]
-                elif hasattr(val, "value"):
-                    val = val.value
-                try:
-                    return float(val)
-                except (TypeError, ValueError):
-                    return None
-
-            return QuoteResponse(
-                instrument_id=str(quote.get("instrument_id") or f"{exchange}:{symbol}"),
-                symbol=quote.get("symbol") or symbol,
-                exchange=quote.get("exchange") or exchange,
-                last_price=_num(quote.get("last_price", quote.get("ltp"))),
-                bid=_num(quote.get("bid")),
-                ask=_num(quote.get("ask")),
-                volume=_num(quote.get("volume")),
-                timestamp=str(quote["timestamp"]) if quote.get("timestamp") else None,
-            )
-
-        # Quote object: explicit field mapping. Never splat to_dict() output
-        # into QuoteResponse — Price/Quantity serialize to {'value': ...}
-        # dicts, which fail the float fields (the /quotes 502).
-        return QuoteResponse(
-            instrument_id=str(quote.instrument.instrument_id),
-            symbol=quote.instrument.symbol,
-            exchange=str(quote.instrument.exchange.value),
-            last_price=float(quote.ltp.value),
-            bid=float(quote.bid.value) if quote.bid is not None else None,
-            ask=float(quote.ask.value) if quote.ask is not None else None,
-            volume=float(quote.volume.value) if quote.volume is not None else None,
-            timestamp=quote.timestamp.isoformat(),
-        )
-    except InstrumentNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
 
 
 @router.get(
-    "/search",
+    "/api/market/instruments",
     response_model=list[SearchResultItem],
 )
 async def search_instruments(
@@ -135,23 +51,6 @@ async def search_instruments(
         return []
 
 
-@router.get(
-    "/history/{instrument_id}",
-    response_model=list[HistoryBar],
-)
-async def get_history(
-    instrument_id: str,
-    timeframe: str = "1d",
-    limit: int = 100,
-    session: Any = Depends(require_session(400)),
-) -> list[HistoryBar]:
-    """Get historical bars for an instrument."""
-    try:
-        return await asyncio.to_thread(
-            _load_history_bars, session, instrument_id, timeframe, limit
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 def _load_history_bars(
@@ -187,7 +86,7 @@ def _load_history_bars(
 
 
 @router.get(
-    "/option-chain/{underlying}",
+    "/api/market/option-chain/{underlying}",
     response_model=OptionChainResponse,
 )
 async def get_option_chain(
@@ -238,7 +137,7 @@ def _load_option_chain(
 
 
 @router.get(
-    "/future-chain/{underlying}",
+    "/api/market/future-chain/{underlying}",
     response_model=FutureChainResponse,
 )
 async def get_future_chain(

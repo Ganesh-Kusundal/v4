@@ -2,12 +2,11 @@
 
 Run from the repository root:
 
-    .venv/bin/python trading/tests/interface/capture_lake_goldens.py candles
     .venv/bin/python trading/tests/interface/capture_lake_goldens.py intraday
     .venv/bin/python trading/tests/interface/capture_lake_goldens.py momentum
     .venv/bin/python trading/tests/interface/capture_lake_goldens.py --all
 
-It writes ``trading/tests/interface/golden/{candles,intraday,intraday_sl_tp,
+It writes ``trading/tests/interface/golden/{intraday,intraday_sl_tp,
 momentum}.json``: the exact payloads the lake routes return over the **recorded**
 datanlake at ``data/ohlcv``, with the wall clock pinned to the suites' anchor
 instant. The three suites import the same helpers used here, so a golden and its
@@ -47,7 +46,6 @@ sys.path.insert(0, str(REPO_ROOT / "trading" / "src"))
 GOLDEN_DIR = REPO_ROOT / "trading/tests/interface/golden"
 
 import pandas as pd  # noqa: E402
-import test_lake_candles_parity as candles_suite  # noqa: E402
 import test_lake_intraday_parity as intraday_suite  # noqa: E402
 import test_lake_momentum_parity as momentum_suite  # noqa: E402
 
@@ -90,42 +88,6 @@ def _write(name: str, payloads: dict) -> None:
     print(f"wrote {path} ({len(payloads)} cases)")
 
 
-def capture_candles() -> None:
-    module = candles_suite
-    out: dict = {
-        "_provenance": _provenance(
-            module, "trading/tests/interface/capture_lake_goldens.py candles"
-        )
-    }
-    with module.lake_client() as client:
-        for interval in ("1m", "5m", "15m"):
-            out[f"intraday_{interval}"] = module.post_candles(
-                client, {"symbol": "NSE:TCS.NS", "days": 2, "interval": interval}
-            )
-        out["daily"] = module.post_candles(
-            client, {"symbol": module.SYMBOL, "days": 10, "interval": "1d"}
-        )
-        out["forced_daily"] = module.post_candles(
-            client, {"symbol": "BSE:TCS.BO", "days": 5, "interval": "1h"}
-        )
-        for idx, payload in enumerate(module.UNAVAILABLE_PAYLOADS):
-            out[f"unavailable_{idx}"] = module.post_candles(client, payload)
-        out["intraday_clamp"] = module.post_candles(
-            client, {"symbol": module.SYMBOL, "days": 9999, "interval": "5m"}
-        )
-        out["daily_clamp"] = module.post_candles(
-            client, {"symbol": module.SYMBOL, "days": 99999, "interval": "1d"}
-        )
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as td:
-        empty_root = Path(td) / "data"
-        (empty_root / "ohlcv").mkdir(parents=True)
-        with module.lake_client(empty_root) as client:
-            out["empty"] = module.post_candles(
-                client, {"symbol": module.SYMBOL, "days": 5, "interval": "1m"}
-            )
-    _write("candles", out)
 
 
 def capture_intraday() -> None:
@@ -189,7 +151,6 @@ def capture_momentum() -> None:
 
 
 CAPTURERS = {
-    "candles": capture_candles,
     "intraday": capture_intraday,
     "momentum": capture_momentum,
 }

@@ -155,35 +155,24 @@ def _buy_market(session: TradingSession, qty: Decimal) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _positions(client: TestClient) -> list:
+    return client.get("/api/portfolio").json()["positions"]
+
+
 def test_positions_reflects_a_real_fill(session: TradingSession, client: TestClient):
-    """A fill that lands in the live book is what ``/positions`` returns."""
-    assert client.get("/positions").json() == []
+    """A fill that lands in the live book is what ``/api/portfolio`` returns."""
+    assert _positions(client) == []
     _buy_market(session, Decimal("10"))
 
-    body = client.get("/positions").json()
+    body = _positions(client)
     assert len(body) == 1
     assert body[0]["instrument"] == "NSE:RELIANCE"
-    assert body[0]["quantity"] == "10"
+    assert body[0]["quantity"] == 10
     # The canonical economic projection is what the parity suite pins, and the
     # route must not drift from it.
-    assert body[0]["avg_price"] == "100.25"
+    assert body[0]["avg_price"] == 100.25
 
 
-def test_holdings_no_longer_reports_a_flat_account_for_a_filled_position(
-    session: TradingSession, client: TestClient
-):
-    """The defect: ``broker.get_holdings()`` saw the broker's own empty dict.
-
-    The session booked the fill into the OMS cache and nowhere else, so the
-    old route answered ``[]`` for a session holding 10 lots. This is the
-    single assertion the lane exists for.
-    """
-    assert session.broker.get_holdings() == []
-    _buy_market(session, Decimal("10"))
-
-    assert client.get("/holdings").json() == [
-        {"instrument_id": "NSE:RELIANCE", "quantity": 10.0}
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +188,7 @@ def test_positions_moves_when_the_live_book_moves(session: TradingSession, clien
     hardcoded list cannot pass, and neither can one that reads the broker's
     own dict (which this write does not touch).
     """
-    before = client.get("/positions").json()
+    before = _positions(client)
     assert before == []
 
     live = session.engine.cache
@@ -212,56 +201,20 @@ def test_positions_moves_when_the_live_book_moves(session: TradingSession, clien
     )
     live.update_position(marker)
 
-    after = client.get("/positions").json()
+    after = _positions(client)
     assert len(after) == 1
     assert after[0]["instrument"] == "NSE:RELIANCE"
-    assert after[0]["quantity"] == "17"
+    assert after[0]["quantity"] == 17
     # The marker's economic values come back through the canonical projection,
     # so this also proves the projection is fed the live rows and not a copy
     # captured at boot.
-    assert after[0]["avg_price"] == "250.5"
-    assert after[0]["realized_pnl"] == "3"
-    assert after[0]["unrealized_pnl"] == "4"
+    assert after[0]["avg_price"] == 250.5
+    assert after[0]["realized_pnl"] == 3
+    assert after[0]["unrealized_pnl"] == 4
 
 
-def test_holdings_moves_when_the_live_book_moves(session: TradingSession, client: TestClient):
-    """Control: the holdings route reads the same live object as ``/positions``."""
-    assert client.get("/holdings").json() == []
-
-    session.engine.cache.update_position(
-        Position(
-            instrument=_INSTRUMENT,
-            quantity=Quantity(value=Decimal("23")),
-            avg_price=Price(value=Decimal("180.0")),
-            realized_pnl=_money(Decimal("0")),
-            unrealized_pnl=_money(Decimal("0")),
-        )
-    )
-
-    assert client.get("/holdings").json() == [
-        {"instrument_id": "NSE:RELIANCE", "quantity": 23.0}
-    ]
 
 
-def test_a_flat_position_is_not_reported_as_a_holding(
-    session: TradingSession, client: TestClient
-):
-    """A zero-quantity row is not a holding — the UI would show an exited symbol.
-
-    A stub serving a static list cannot pass this, and neither can one that
-    forgets to filter: a closed broker holding row is exactly the case the
-    filter exists for (see ``_copy_portfolio`` in the scanner, same rule).
-    """
-    session.engine.cache.update_position(
-        Position(
-            instrument=_INSTRUMENT,
-            quantity=Quantity(value=Decimal("0")),
-            avg_price=Price(value=Decimal("180.0")),
-            realized_pnl=_money(Decimal("0")),
-            unrealized_pnl=_money(Decimal("0")),
-        )
-    )
-    assert client.get("/holdings").json() == []
 
 
 # ---------------------------------------------------------------------------
@@ -293,12 +246,9 @@ def test_a_broker_that_cannot_read_its_account_still_serves_the_book(
 ):
     """A funds-call failure must not turn a working book into an empty one.
 
-    ``/account`` answers the broker's account directly and so fails with the
-    broker — the money really is unknown, and that route's contract is to say
-    so rather than fabricate a zero. ``/positions`` shares none of that
-    dependency: it reads the live book and only *degrades* the account half
-    of its snapshot, which is the point of building the two halves
-    independently in ``get_session_portfolio``.
+    The money really is unknown, so ``/api/portfolio`` reports the account
+    as null rather than fabricate a zero. The book shares none of that
+    dependency and is still served.
     """
     _buy_market(session, Decimal("10"))
 
@@ -307,16 +257,11 @@ def test_a_broker_that_cannot_read_its_account_still_serves_the_book(
 
     session.broker.get_account = _boom  # type: ignore[method-assign]
 
-    # The account read genuinely fails, and that is the right outcome — the
-    # route reports the failure instead of inventing a balance. (Not asserted
-    # as a status code: whether the framework surfaces it as 500 or 502 is the
-    # framework's business, and pinning it would be pinning an accident.)
-    with pytest.raises(RuntimeError, match="funds endpoint down"):
-        client.get("/account")
-
-    body = client.get("/positions").json()
+    payload = client.get("/api/portfolio").json()
+    assert payload["account"] is None
+    body = payload["positions"]
     assert [row["instrument"] for row in body] == ["NSE:RELIANCE"]
-    assert body[0]["quantity"] == "10"
+    assert body[0]["quantity"] == 10
 
     # The book is still served when the account is unreadable, and the
     # account half of the snapshot is dropped rather than reported as zero.

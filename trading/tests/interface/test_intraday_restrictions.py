@@ -64,7 +64,7 @@ class TestRestrictionsEndpoint:
         )
         restrictions_route.set_corporate_action_store(store)
 
-        resp = _client([_equity("TCS", "EQ")]).get("/api/intraday/restrictions/NSE:TCS")
+        resp = _client([_equity("TCS", "EQ")]).get("/api/market/restrictions/NSE:TCS")
 
         assert resp.status_code == 200
         body = resp.json()
@@ -78,17 +78,17 @@ class TestRestrictionsEndpoint:
         assert "core" in body["source"]
 
     def test_trade_to_trade_series_maps_yes(self):
-        resp = _client([_equity("TINY", "T")]).get("/api/intraday/restrictions/NSE:TINY")
+        resp = _client([_equity("TINY", "T")]).get("/api/market/restrictions/NSE:TINY")
 
         assert resp.status_code == 200
         assert resp.json()["isT2T"] == "yes"
 
     def test_unknown_symbol_is_404(self):
-        resp = _client([_equity("TCS", "EQ")]).get("/api/intraday/restrictions/NSE:NOSUCH")
+        resp = _client([_equity("TCS", "EQ")]).get("/api/market/restrictions/NSE:NOSUCH")
 
         assert resp.status_code == 404
 
     def test_no_session_is_404_not_500(self):
-        resp = TestClient(create_app(session=None)).get("/api/intraday/restrictions/NSE:TCS")
+        resp = TestClient(create_app(session=None)).get("/api/market/restrictions/NSE:TCS")
 
         assert resp.status_code == 404

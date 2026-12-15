@@ -1,9 +1,9 @@
-"""``POST /api/charts/backtest`` must not hold the event loop.
+"""``POST /api/analytics/backtest`` must not hold the event loop.
 
 Defect (High): ``routes/chart.py::run_backtest`` is ``async def`` and called
 ``BacktestEngine.run(...)`` straight onto the loop. A backtest over a long
 window therefore blocks the loop for its whole duration — and that loop is the
-one ``/ws/stream`` runs on (``routes/stream.py::ws_stream`` is the same uvicorn
+one ``/api/stream`` runs on (``routes/stream.py::ws_stream`` is the same uvicorn
 loop), so the live quote/order/position feed stalls for the length of the
 backtest. The scanner route in the same file already knew this
 (``await asyncio.to_thread(engine.run, definition)``).
@@ -123,7 +123,7 @@ def _stub_datalake_read(monkeypatch):
 async def _post_backtest() -> httpx.Response:
     transport = httpx.ASGITransport(app=create_app(session=None))
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        return await client.post("/api/charts/backtest", json=_BODY)
+        return await client.post("/api/analytics/backtest", json=_BODY)
 
 
 def test_backtest_route_leaves_the_event_loop_free(monkeypatch):
@@ -181,7 +181,7 @@ def test_backtest_route_leaves_the_event_loop_free(monkeypatch):
     )
     assert observed[0] > 0, (
         "the event loop was blocked for the whole backtest: a concurrent "
-        "/ws/stream feed runs on that same loop and would have stalled with it"
+        "/api/stream feed runs on that same loop and would have stalled with it"
     )
     assert response.status_code == 200, response.text
     assert response.json()["metrics"] is not None

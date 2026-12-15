@@ -21,7 +21,7 @@ from tradex_market_data.corporate_actions import CorporateActionStore
 from tradex_interfaces.contracts import RestrictionsResponse
 from tradex_interfaces.routes.deps import data_broker, require_session
 
-router = APIRouter(prefix="/api/intraday", tags=["intraday"])
+router = APIRouter(prefix="/api/market", tags=["intraday"])
 
 corporate_action_store: CorporateActionStore = CorporateActionStore()
 

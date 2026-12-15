@@ -84,15 +84,13 @@ def test_a_crash_and_a_bad_window_answer_in_the_error_envelope() -> None:
     assert crash.json()["error"]["code"] == "internal"
     assert crash.json()["error"]["correlation_id"]
     assert "secret detail" not in crash.text
-    millis = client.get("/api/charts/history/NSE:RELIANCE?from=9999999999999")
-    assert millis.status_code == 422, millis.text
 
 
 def test_validation_errors_do_not_leak_server_source_paths() -> None:
     app = create_app()
     client = TestClient(app)
     response = client.post(
-        "/orders",
+        "/api/orders",
         json={"symbol": 123, "exchange": "NSE", "side": "NOT_A_SIDE", "quantity": "bad"},
         headers={"X-Idempotency-Key": "validation-leak-check"},
     )

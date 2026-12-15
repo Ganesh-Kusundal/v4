@@ -206,7 +206,7 @@ def test_compute_indicator_returns_the_tail_with_ist_times(monkeypatch) -> None:
 
     monkeypatch.setattr(tools, "_api", fake_api)
     out = tools.compute_indicator(symbol="reliance", indicator="RSI", interval="1D", tail=3)
-    assert sent["path"] == "/api/charts/indicators/compute"
+    assert sent["path"] == "/api/analytics/indicators/compute"
     assert sent["body"]["symbol"] == "RELIANCE" and sent["body"]["id"] == "rsi"
     assert "from" in sent["body"]  # daily bars get a window long enough to compute on
     assert out["count"] == 100 and [p["rsi"] for p in out["points"]] == [97.0, 98.0, 99.0]

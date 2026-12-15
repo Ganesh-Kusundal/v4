@@ -16,11 +16,6 @@ from starlette.responses import Response
 
 #: One origin policy for the whole app: the CORS allow-list below and the CSRF
 #: guard in ``auth.deps`` both read this, so they cannot drift apart.
-from tradex_interfaces.api_namespace import (  # noqa: E402
-    AliasHitCounter,
-    count_alias_hit,
-    include_router,
-)
 from tradex_interfaces.auth.origin import (  # noqa: E402  (cycle-free leaf)
     UI_ORIGIN_ENV_VAR,
     allowed_ui_origins,
@@ -317,7 +312,7 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
 
 #: Paths/API namespaces that must never be answered with the SPA shell:
 #: an unmatched request under one of these is a real 404, not a client route.
-_UI_RESERVED_PREFIXES = ("/api/", "/ws/", "/v1/", "/health", "/metrics", "/desk/")
+_UI_RESERVED_PREFIXES = ("/api/", "/health", "/metrics")
 
 
 def default_ui_dist_dir() -> Any:
@@ -569,17 +564,17 @@ def create_app(
         from tradex_domain.paths import default_runtime_dir
 
         workspace_db = str(default_runtime_dir() / "workspace.sqlite")
-    include_router(app, create_chart_router(session, workspace_db_path=workspace_db))
+    app.include_router(create_chart_router(session, workspace_db_path=workspace_db))
     from tradex_interfaces.routes.restrictions import router as restrictions_router
 
-    include_router(app, restrictions_router)
+    app.include_router(restrictions_router)
     from tradex_interfaces.routes.lake_query import router as lake_query_router
     from tradex_interfaces.routes.lake_simulator import router as lake_simulator_router
     from tradex_interfaces.routes.safety import router as safety_router
 
-    include_router(app, lake_query_router)
-    include_router(app, lake_simulator_router)
-    include_router(app, safety_router)
+    app.include_router(lake_query_router)
+    app.include_router(lake_simulator_router)
+    app.include_router(safety_router)
 
     # -- Wave 4a routes (W4A T5/T7/T8; INT registration at merge) --------------
     from tradex_interfaces.routes.artifacts import router as artifacts_router
@@ -589,9 +584,9 @@ def create_app(
     from tradex_interfaces.routes.options import router as options_router
     from tradex_interfaces.routes.research import create_research_router
 
-    include_router(app, create_research_router(session))
-    include_router(app, options_router)
-    include_router(app, artifacts_router)
+    app.include_router(create_research_router(session))
+    app.include_router(options_router)
+    app.include_router(artifacts_router)
     # Desk: construct from the already-booted session (one journal/engine/
     # broker). Candidate source is not yet wired by runtime (W4B assembly
     # inputs have no session-level supplier) — propose() therefore 404s
@@ -643,15 +638,11 @@ def create_app(
 
     except Exception:  # noqa: BLE001 - incomplete risk policy: desk state stays unbound
         pass
-    include_router(
-        app,
-        create_desk_router(
+    app.include_router(create_desk_router(
             _desk, state_provider=_desk_state_provider, state_sink=_desk_state_sink
         )
     )
-    include_router(
-        app,
-        create_market_overview_router(
+    app.include_router(create_market_overview_router(
             state_provider=(lambda: app.state.desk_state) if _desk_state_provider else None,
             state_sink=_desk_state_sink,
         )
@@ -692,13 +683,7 @@ def create_app(
 
     from tradex_interfaces.auth.rate_limit import rate_limit_money as _rlm
     from tradex_interfaces.routes import (
-        account as _account_route,
-    )
-    from tradex_interfaces.routes import (
         agent as _agent_route,
-    )
-    from tradex_interfaces.routes import (
-        extensions as _extensions_route,
     )
     from tradex_interfaces.routes import (
         health as _health_route,
@@ -713,22 +698,18 @@ def create_app(
         portfolio as _portfolio_route,
     )
 
-    include_router(
-        app,
-        _orders_route.create_orders_router(),
+    app.include_router(_orders_route.create_orders_router(),
         dependencies=[_Depends(_rlm)],
     )
     for _r in (
         _health_route.router,
         _portfolio_route.router,
         _market_data_route.router,
-        _account_route.router,
-        _extensions_route.router,
         # Agent sessions + SSE turns. Its store is created lazily on
         # app.state, so tests can point it at a tmp database.
         _agent_route.router,
     ):
-        include_router(app, _r)
+        app.include_router(_r)
 
     # --- WebSocket (ReactiveBus bridge) ----------------------------------------
     # Delegated to routes.stream.ws_stream — closure state is now explicit.
@@ -736,9 +717,6 @@ def create_app(
     # No login: the origin check below is the only gate.
 
     @app.websocket("/api/stream")
-    @app.websocket("/ws/stream")
-    # canonical envelope path (W3D T2); /ws/stream kept for existing clients
-    @app.websocket("/stream")
     async def _ws_stream_endpoint(ws: WebSocket) -> None:
         # WS Origin check before accept. Cross-origin browser handshakes are
         # rejected; non-browser clients without an Origin header are allowed
@@ -756,8 +734,6 @@ def create_app(
 
         from tradex_interfaces.routes.stream import ws_stream
 
-        if ws.url.path != "/api/stream":
-            count_alias_hit(app, ws.url.path)
         await ws_stream(
             app,
             ws,
@@ -803,7 +779,7 @@ def create_app(
     # only with a real broker session (session-less test apps stay cheap).
     from tradex_interfaces.routes._compat_v1 import router as compat_v1_router
 
-    include_router(app, compat_v1_router)
+    app.include_router(compat_v1_router)
     if session is not None and getattr(session, "broker", None) is not None:
         _wire_compat(app, session)
 
@@ -812,8 +788,6 @@ def create_app(
     from tradex_interfaces.routes.surface import router as surface_router
 
     app.include_router(surface_router)
-    # Old paths are counted aliases (see api_namespace).
-    app.add_middleware(AliasHitCounter)
     mount_ui_static(app)
 
     return app

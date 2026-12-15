@@ -13,13 +13,11 @@ subscription (see ``runtime/bar_aggregator``), never to this endpoint.
 from __future__ import annotations
 
 import asyncio
-import threading
-import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
@@ -29,20 +27,14 @@ from tradex_domain.instruments import Equity
 from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 from tradex_domain.timezones import IST_ZONE
-from tradex_execution.projection import execution_projection
-from tradex_market_data.cache import SingleFlight, TTLCache
 
 from tradex_interfaces.contracts import (
     BacktestRequest,
     BacktestResponse,
-    BookResponse,
-    ChartAccountResponse,
-    HistoryResponse,
     IndicatorCatalogueResponse,
     IndicatorComputeRequest,
     IndicatorComputeResponse,
     ProfileResponse,
-    SafetyWireResponse,
     ScannerRunRequest,
     ScannerRunResponse,
     SeasonalityRequest,
@@ -50,13 +42,10 @@ from tradex_interfaces.contracts import (
     SeriesComputeRequest,
     SeriesTransformResponse,
     StrategiesResponse,
-    SymbolsResponse,
     WorkspaceDetail,
     WorkspacePutResponse,
     WorkspaceSummary,
 )
-from tradex_interfaces.routes.deps import data_broker
-from tradex_interfaces.safety import build_safety_report
 
 #: Interval codes the chart may request, mapped to canonical Timeframes.
 #: Single-sourced in the domain (:data:`tradex_domain.timeframe.
@@ -72,10 +61,6 @@ INTERVAL_TIMEFRAME = INTERVAL_TO_TIMEFRAME
 #: pass an explicit range.
 _DEFAULT_LOOKBACK = timedelta(days=10)
 
-#: Brief TTL cache for datalake hits, keyed on the full request. History is
-#: immutable (closed bars), so a short TTL only bounds duplicate reads when a
-#: user flips intervals back and forth; correctness never depends on it.
-_CACHE_TTL_SECONDS = 30.0
 
 #: Domain OrderStatus -> chart trade-tier status. Exhaustive over the enum:
 #: a future member arriving must fail loudly here rather than silently render
@@ -112,26 +97,6 @@ def chart_order_status(status: Any) -> str:
     mapped = _ORDER_STATUS_MAP.get(key)
     if mapped is None:
         raise ValueError(f"unmapped OrderStatus: {key!r}")
-    return mapped
-
-
-#: Domain OrderType -> chart order type. Exhaustive over the enum (MARKET,
-#: LIMIT, STOP, STOP_LIMIT): a future member must fail loudly here rather
-#: than render as a wrong 'LIMIT' line in the chart's book.
-_ORDER_TYPE_MAP: dict[str, str] = {
-    "MARKET": "MARKET",
-    "LIMIT": "LIMIT",
-    "STOP": "SL",
-    "STOP_LIMIT": "SL-M",
-}
-
-
-def _map_order_type(order: Any) -> str:
-    """Domain OrderType -> chart order type ('MARKET'|'LIMIT'|'SL'|'SL-M')."""
-    raw = getattr(order.order_type, "value", str(order.order_type)).upper()
-    mapped = _ORDER_TYPE_MAP.get(raw)
-    if mapped is None:
-        raise ValueError(f"unmapped OrderType: {raw!r}")
     return mapped
 
 
@@ -323,42 +288,6 @@ def _get_store(base_path: str) -> Any:
     return ParquetStorage(base_path)
 
 
-class _HistoryCache:
-    """Tiny TTL cache over serialized history responses.
-
-    Lock-guarded so ``get``/``put`` stay safe even though the history
-    handlers now load bars on worker threads: the handlers themselves keep
-    ``get`` before the offload and ``put`` after it on the event-loop
-    thread, and the lock makes that belt-and-braces rather than load-bearing.
-    """
-
-    def __init__(self, ttl_seconds: float = _CACHE_TTL_SECONDS, maxsize: int = 256) -> None:
-        self._ttl = ttl_seconds
-        self._maxsize = maxsize
-        self._lock = threading.Lock()
-        self._entries: dict[tuple, tuple[float, list[dict[str, Any]]]] = {}
-
-    def get(self, key: tuple) -> list[dict[str, Any]] | None:
-        with self._lock:
-            hit = self._entries.get(key)
-            if hit is None:
-                return None
-            stamp, payload = hit
-            if time.monotonic() - stamp > self._ttl:
-                del self._entries[key]
-                return None
-            return payload
-
-    def put(self, key: tuple, payload: list[dict[str, Any]]) -> None:
-        with self._lock:
-            if len(self._entries) >= self._maxsize:
-                # Arbitrary eviction is fine: entries are cheap and refilled on miss.
-                self._entries.pop(next(iter(self._entries)))
-            self._entries[key] = (time.monotonic(), payload)
-
-
-_history_cache = _HistoryCache()
-
 
 def _resolve_instrument(exchange: str, symbol: str) -> Equity:
     try:
@@ -450,187 +379,12 @@ def create_chart_router(
     session: Any | None, workspace_db_path: str | Path = ":memory:"
 ) -> APIRouter:
     """Build the /api/charts router bound to an optional TradingSession."""
-    router = APIRouter(prefix="/api/charts", tags=["charts"])
-
-    # ---------------------------------------------------------------- symbols
-
-    symbols_cache = TTLCache(maxsize=128)
-    symbols_flights = SingleFlight()
-    symbols_ttl = 60.0
-
-    def _list_symbols_sync(
-        q: str | None, source: str, universe: str
-    ) -> SymbolsResponse:
-        """Symbol listing body, run on a worker thread (see handler).
-
-        ``store.read`` walks every matching partition and ``load_universe``
-        reads a CSV — both blocking I/O that must not sit on the event loop
-        ``/ws/stream`` shares. ``ParquetStorage`` reads are per-call (fresh
-        frames, no per-read instance state; partition locks guard only
-        writes/quarantine), so concurrent reads from worker threads are the
-        same shape the scanner's bulk prefetch already runs in a thread.
-        """
-        needle = (q or "").strip().upper()
-        if source == "universe":
-            from tradex_domain.universe import load_universe
-
-            members = [
-                {"symbol": i.symbol, "exchange": str(i.exchange.value)}
-                for i in load_universe(universe)
-            ]
-            results = [
-                m for m in members if not needle or needle in m["symbol"].upper()
-            ]
-            return SymbolsResponse(symbols=results[:200], universe=universe, source="universe")
-
-        from tradex_market_data.paths import DATALAKE_ROOT
-
-        store = _get_store(DATALAKE_ROOT)
-        symbols = [
-            s for s in store.symbols()
-            if not needle or needle in s.upper()
-        ]
-        if not symbols:
-            return SymbolsResponse(symbols=[], source="datalake")
-        # Attribution only: read (symbol, exchange) pairs with column
-        # projection instead of materialising every bar for up to 500
-        # symbols (the old read() took minutes on a populated lake).
-        # Stores without the projection API (test fakes) keep the read path.
-        wanted = symbols[:500]
-        symbol_exchanges = getattr(store, "symbol_exchanges", None)
-        if callable(symbol_exchanges):
-            pairs = symbol_exchanges(wanted)
-        else:
-            frame = store.read(symbols=wanted)[["symbol", "exchange"]].dropna()
-            pairs = [
-                (str(s), str(e)) for s, e in frame.itertuples(index=False, name=None)
-            ]
-        seen: set[tuple[str, str]] = set()
-        results: list[dict[str, str]] = []
-        for symbol, exchange in pairs:
-            if not exchange or (symbol, exchange) in seen:
-                continue
-            seen.add((symbol, exchange))
-            results.append({"symbol": symbol, "exchange": exchange})
-        return SymbolsResponse(symbols=results[:500], source="datalake")
-
-    def _cached_symbols_sync(q: str | None, source: str, universe: str) -> SymbolsResponse:
-        needle = (q or "").strip().upper()
-        key = (source, universe if source == "universe" else "", needle)
-        cached = symbols_cache.get(key, time.monotonic())
-        if cached is None:
-            with symbols_flights.lock(key):
-                cached = symbols_cache.get(key, time.monotonic())
-                if cached is None:
-                    cached = _list_symbols_sync(q, source, universe).model_dump(
-                        exclude_none=True
-                    )
-                    symbols_cache.put(key, cached, symbols_ttl, time.monotonic())
-        return SymbolsResponse(**cached)
-
-    @router.get(
-        "/symbols",
-        response_model=SymbolsResponse,
-        # The datalake branch has no ``universe`` key at all; without this the
-        # model would inject ``"universe": null`` and change the wire shape.
-        response_model_exclude_none=True,
-
-    )
-    async def list_symbols(
-        q: str | None = None, source: str = "datalake", universe: str = "nifty50"
-    ) -> SymbolsResponse:
-        """Symbols available to chart, type-ahead ready.
-
-        ``source=datalake`` (default): every symbol actually in the datalake —
-        the chart can only render what exists, so this is the honest list.
-        ``source=universe``: the universe CSV members (pre-datalake fallback).
-        Search (``q``) is a case-insensitive substring filter over the result.
-        """
-        return await asyncio.to_thread(_cached_symbols_sync, q, source, universe)
-
-    # ---------------------------------------------------------------- history
-
-    @router.get(
-        "/history/{exchange}:{symbol}",
-        response_model=HistoryResponse,
-
-    )
-    async def get_history(
-        exchange: str,
-        symbol: str,
-        interval: str = Query(default="5m"),
-        from_utc: int | None = Query(default=None, alias="from"),
-        to_utc: int | None = Query(default=None, alias="to"),
-        limit: int = Query(default=5000, le=20000),
-    ) -> HistoryResponse:
-        """Closed OHLCV bars for the chart, oldest first.
-
-        Source precedence: parquet datalake first (offline, deterministic),
-        broker history as fallback when the datalake has nothing in-window.
-        Response carries ``last_closed_time`` so the live subscription knows
-        where to take over — the server-side half of the never-cache-the-
-        forming-bar rule.
-        """
-        tf = INTERVAL_TIMEFRAME.get(interval)
-        if tf is None:
-            raise HTTPException(
-                status_code=422,
-                detail=f"unsupported interval {interval!r}; one of {sorted(INTERVAL_TIMEFRAME)}",
-            )
-        instrument = _resolve_instrument(exchange, symbol)
-        start, end = _window(from_utc, to_utc)
-
-        cache_key = (exchange.upper(), symbol.upper(), interval, from_utc, to_utc, limit)
-        cached = _history_cache.get(cache_key)
-        if cached is not None:
-            # Same field contract as the fresh path below (same shaper): hit
-            # and miss must agree on key sets, including ``source`` and
-            # ``timeframe_resampled``.
-            return HistoryResponse(
-                symbol=symbol.upper(),
-                exchange=exchange.upper(),
-                interval=interval,
-                source="cache",
-                timeframe_resampled=tf.value,
-                last_closed_time=cached[-1]["time"] if cached else None,
-                bars=cached,
-            )
-
-        # Lake read (parquet + resample + serialize, up to ``limit`` bars) and
-        # the broker-history fallback (sync REST) run on a worker thread:
-        # this loop also serves /ws/stream. A fresh MarketWindowLoader (and
-        # provider) is built per call inside ``_bars_from_datalake``, so the
-        # thread gets its own loader; the broker call from a thread is the
-        # shape ParallelHistoryFetcher already uses in production
-        # (ThreadPoolExecutor -> broker.history). Cache get/put stay here.
-        def _load_sync() -> tuple[list[dict[str, Any]], int | None, str]:
-            bars_, last_closed_ = _bars_from_datalake(instrument, tf, start, end, limit)
-            source_ = "datalake"
-            if not bars_:
-                bars_, last_closed_ = _bars_from_broker(
-                    session, instrument, tf, start, end, limit
-                )
-                source_ = "broker" if bars_ else "none"
-            return bars_, last_closed_, source_
-
-        bars, last_closed, source = await asyncio.to_thread(_load_sync)
-
-        if source != "none":
-            _history_cache.put(cache_key, bars)
-        return HistoryResponse(
-            symbol=symbol.upper(),
-            exchange=exchange.upper(),
-            interval=interval,
-            source=source,
-            timeframe_resampled=tf.value,
-            last_closed_time=last_closed,
-            bars=bars,
-        )
+    router = APIRouter(prefix="/api", tags=["charts"])
 
     # ------------------------------------------------------------- indicators
 
     @router.get(
-        "/indicators",
+        "/analytics/indicators",
         response_model=IndicatorCatalogueResponse,
 
     )
@@ -647,7 +401,7 @@ def create_chart_router(
         return IndicatorCatalogueResponse(indicators=indicators)
 
     @router.post(
-        "/indicators/compute",
+        "/analytics/indicators/compute",
         response_model=IndicatorComputeResponse,
     )
     async def compute_indicator_endpoint(
@@ -731,7 +485,7 @@ def create_chart_router(
         return await asyncio.to_thread(_compute_sync)
 
     @router.post(
-        "/transforms/{transform_id}",
+        "/analytics/transforms/{transform_id}",
         response_model=SeriesTransformResponse,
     )
     async def compute_transform_endpoint(
@@ -762,7 +516,7 @@ def create_chart_router(
         return SeriesTransformResponse(id=transform_id, bars=result)
 
     @router.post(
-        "/profiles/{profile_id}",
+        "/analytics/profiles/{profile_id}",
         response_model=ProfileResponse,
     )
     async def compute_profile_endpoint(
@@ -798,7 +552,7 @@ def create_chart_router(
         return ProfileResponse(id=profile_id, result=result)
 
     @router.post(
-        "/seasonality",
+        "/analytics/seasonality",
         response_model=SeasonalityResponse,
     )
     async def compute_seasonality_endpoint(
@@ -873,139 +627,14 @@ def create_chart_router(
 
     # ------------------------------------------------------------------ trading
 
-    @router.get("/book", response_model=BookResponse, )
-    async def get_book() -> BookResponse:
-        """Chart-shaped working book: orders + positions in the trade tier's
-        vocabulary (openalgo-charts Order/Position). Read-only; writes go
-        through the existing /orders endpoints so they traverse the same
-        execution spine as every other client."""
-        if session is None:
-            return BookResponse(orders=[], positions=[])
-        try:
-            raw_orders = session.engine.all_orders()
-        except Exception as exc:  # noqa: BLE001 — degrade to empty, not 500
-            raise HTTPException(status_code=502, detail=f"orderbook unavailable: {exc}") from exc
-        try:
-            raw_positions = session.engine.cache.all_positions()
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=502, detail=f"positions unavailable: {exc}") from exc
-
-        orders = []
-        for o in raw_orders or []:
-            try:
-                filled_q = getattr(o, "filled_quantity", None)
-                filled = float(filled_q.value) if filled_q else 0.0
-                trigger = (
-                    float(o.trigger_price.value)
-                    if getattr(o, "trigger_price", None) is not None
-                    else None
-                )
-                orders.append({
-                    "id": str(o.order_id),
-                    "symbol": o.instrument.symbol,
-                    "exchange": str(o.instrument.exchange.value),
-                    "side": str(getattr(o.side, "value", o.side)),
-                    "type": _map_order_type(o),
-                    "qty": float(o.quantity.value),
-                    "filledQty": filled,
-                    "price": float(o.price.value) if o.price is not None else 0.0,
-                    "triggerPrice": trigger,
-                    "status": chart_order_status(o.status),
-                })
-            except AttributeError as exc:
-                raise HTTPException(status_code=500, detail=f"malformed order row: {exc}") from exc
-        positions = [
-            {
-                "symbol": p.instrument.symbol,
-                "exchange": str(p.instrument.exchange.value),
-                "netQty": float(p.quantity.value),
-                "avgPrice": float(p.avg_price.value),
-            }
-            for p in raw_positions or []
-            if float(p.quantity.value) != 0.0
-        ]
-        return BookResponse(orders=orders, positions=positions)
 
     # ---------------------------------------------------------------- account
 
-    @router.get(
-        "/account", response_model=ChartAccountResponse,
-    )
-    async def get_account() -> ChartAccountResponse:
-        """Account snapshot for the chart host's account panel.
-
-        Returns balance, margin, net P&L and the positions the engine is
-        currently holding. Paper mode reports the paper broker's cash + positions;
-        live brokers report whatever ``get_account`` returns. No session means
-        an empty snapshot (the panel shows its empty state).
-        """
-        if session is None:
-            return ChartAccountResponse(
-                account_id="",
-                balance="0",
-                margin="0",
-                unrealized_pnl="0",
-                positions=[],
-            )
-        try:
-            # Sync broker REST off the loop (broker calls already run on
-            # threads in ParallelHistoryFetcher and the WS snapshot path).
-            # The engine-cache reads below stay on the loop: they are
-            # in-memory snapshot reads over the held positions, not I/O.
-            acct = await asyncio.to_thread(session.broker.get_account)
-        except Exception as exc:  # noqa: BLE001 — degrade to empty, not 500
-            raise HTTPException(status_code=502, detail=f"account unavailable: {exc}") from exc
-        positions = []
-        # Economic values come from the canonical projection so this route
-        # cannot disagree with the numbers the parity suite pins across modes.
-        # The wire shape stays numeric because the chart does arithmetic on it.
-        # ``execution_projection`` returns ``dict[str, object]`` on purpose
-        # (its payload is heterogeneous), so the ``"positions"`` entry needs
-        # narrowing to the row shape before it can be indexed. The rows are
-        # ``dict[str, Any]`` with an ``"instrument"`` key — exactly what the
-        # comprehension reads. This replaces the previous ``type: ignore`` with
-        # a real type.
-        _position_rows = cast(
-            list[dict[str, Any]],
-            execution_projection([], session.engine.cache.all_positions())["positions"],
-        )
-        canonical = {row["instrument"]: row for row in _position_rows}
-        for p in session.engine.cache.all_positions():
-            try:
-                if p.quantity.value == 0:
-                    continue
-                econ = canonical.get(str(p.instrument.instrument_id))
-                positions.append({
-                    "symbol": p.instrument.symbol,
-                    "exchange": str(p.instrument.exchange.value),
-                    "net_qty": float(p.quantity.value),
-                    "avg_price": float(
-                        econ["avg_price"] if econ else p.avg_price.value,
-                    ),
-                    "unrealized_pnl": float(
-                        econ["unrealized_pnl"] if econ
-                        else getattr(p, "unrealized_pnl", None) and
-                        p.unrealized_pnl.amount or 0,
-                    ),
-                })
-            except AttributeError:
-                continue
-        # A broker that reports no margin (or no balance) is missing data, not
-        # zero money; the panel must still render rather than 500.
-        balance = getattr(getattr(acct, "balance", None), "amount", None)
-        margin = getattr(getattr(acct, "margin", None), "amount", None)
-        return ChartAccountResponse(
-            account_id=str(getattr(acct.account_id, "value", "")),
-            balance=str(balance if balance is not None else 0),
-            margin=str(margin if margin is not None else 0),
-            unrealized_pnl=str(sum(pos["unrealized_pnl"] for pos in positions)),
-            positions=positions,
-        )
 
     # ---------------------------------------------------------------- strategies
 
     @router.get(
-        "/strategies", response_model=StrategiesResponse,
+        "/analytics/strategies", response_model=StrategiesResponse,
     )
     async def list_strategies() -> StrategiesResponse:
         """Auto-discovered strategies (extensions package) + scanners."""
@@ -1062,28 +691,9 @@ def create_chart_router(
 
     # ----------------------------------------------------------------- safety
 
-    @router.get(
-        "/safety", response_model=SafetyWireResponse,
-    )
-    async def get_safety() -> SafetyWireResponse:
-        """The whole safety picture in one call (AC-17).
-
-        Feed state and last-event age, unresolved UNKNOWN orders with their age
-        and correlation id, reconciliation drift counted by *derived* severity
-        with the time it was last checked, and per strategy its lifecycle
-        state, promotion status, report id and any promotion failures.
-
-        The handler is a shell: ``safety.build_safety_report`` derives every
-        number, including the severity rule, so none of it can be tested only
-        through HTTP. A session is optional and its absence is reported as
-        absent — an unbooted server is itself a safety fact, not a 500.
-        """
-        if session is None:
-            return SafetyWireResponse.model_validate(build_safety_report(None).to_wire())
-        return SafetyWireResponse.model_validate(build_safety_report(session).to_wire())
 
     @router.post(
-        "/backtest",
+        "/analytics/backtest",
         response_model=BacktestResponse,
     )
     async def run_backtest(body: BacktestRequest) -> BacktestResponse:
@@ -1175,7 +785,7 @@ def create_chart_router(
 
 
     @router.post(
-        "/scanner/run",
+        "/analytics/scanner/run",
         response_model=ScannerRunResponse,
     )
     async def run_scanner(body: ScannerRunRequest) -> ScannerRunResponse:
@@ -1346,35 +956,17 @@ def create_chart_router(
         ).load(instrument, tf, start, end)
         return _serialize_series(series_from_window(window), limit)
 
-    def _bars_from_broker(
-        session: Any | None,
-        instrument: Any,
-        tf: Timeframe,
-        start: datetime,
-        end: datetime,
-        limit: int,
-    ) -> tuple[list[dict[str, Any]], int | None]:
-        """Broker fallback. Best-effort: no session or provider failure -> empty."""
-        if session is None:
-            return [], None
-        try:
-            series = data_broker(session).history(instrument, tf, start, end)
-        except Exception:  # noqa: BLE001 — fallback must degrade, not error the chart
-            return [], None
-        return _serialize_series(series, limit)
-
-    # ------------------------------------------------------------- workspace
 
     from tradex_interfaces.workspace_store import WorkspaceBlobTooLarge, WorkspaceStore
 
     workspace = WorkspaceStore(workspace_db_path)
 
-    @router.get("/workspace", response_model=list[WorkspaceSummary])
+    @router.get("/charts/workspace", response_model=list[WorkspaceSummary])
     async def list_workspaces() -> list[WorkspaceSummary]:
         """Workspace metadata (no blobs): layout ids with revision + updated_at."""
         return await asyncio.to_thread(workspace.list)
 
-    @router.get("/workspace/{layout_id}", response_model=WorkspaceDetail)
+    @router.get("/charts/workspace/{layout_id}", response_model=WorkspaceDetail)
     async def get_workspace(layout_id: str) -> WorkspaceDetail:
         _validate_layout_id(layout_id)
         stored = await asyncio.to_thread(workspace.get, layout_id)
@@ -1383,7 +975,7 @@ def create_chart_router(
         return stored
 
     @router.put(
-        "/workspace/{layout_id}",
+        "/charts/workspace/{layout_id}",
         response_model=WorkspacePutResponse,
     )
     async def put_workspace(layout_id: str, body: WorkspacePutBody) -> WorkspacePutResponse:
@@ -1415,7 +1007,7 @@ def create_chart_router(
         }
 
     @router.delete(
-        "/workspace/{layout_id}",
+        "/charts/workspace/{layout_id}",
         status_code=204,
     )
     async def delete_workspace(layout_id: str) -> None:

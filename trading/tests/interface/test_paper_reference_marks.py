@@ -52,7 +52,7 @@ def test_paper_position_is_marked_at_the_reference_price(tmp_path) -> None:
 
         client = TestClient(create_app(session=session))
         placed = client.post(
-            "/orders",
+            "/api/orders",
             json={
                 "exchange": "NSE",
                 "symbol": "RELIANCE",
@@ -68,15 +68,14 @@ def test_paper_position_is_marked_at_the_reference_price(tmp_path) -> None:
         marked_at = seed_at + timedelta(seconds=30)
         reference["price"] = Decimal("1300")
         reference["at"] = marked_at
-        response = client.get("/positions")
+        response = client.get("/api/portfolio")
         assert response.status_code == 200, response.text
-        (row,) = response.json()
-        assert row["quantity"] == "2"
-        assert row["avg_price"] == "1281.9"
-        assert row["mark_price"] == "1300"
-        assert row["marked_at"] == marked_at.isoformat()
+        (row,) = response.json()["positions"]
+        assert row["quantity"] == 2
+        assert row["avg_price"] == 1281.9
+        assert row["mark_price"] == 1300
+        assert row["ts"] == int(marked_at.timestamp() * 1000)
         assert row["mark_source"] == "LTP"
-        assert row["mark_stale"] is False
-        assert Decimal(row["unrealized_pnl"]) == Decimal("36.20")
+        assert Decimal(str(row["unrealized_pnl"])) == Decimal("36.20")
     finally:
         session.stop()

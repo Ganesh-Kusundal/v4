@@ -157,7 +157,7 @@ def create_market_overview_router(
         return MarketOverviewResponse(**payload)
 
     @router.get(
-        "/indian-heatmap",
+        "/heatmap",
         response_model=IndianHeatmapResponse,
     )
     async def indian_heatmap() -> IndianHeatmapResponse:

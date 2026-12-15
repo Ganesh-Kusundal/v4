@@ -862,7 +862,7 @@ def test_the_portfolio_key_is_listed_before_anyone_polls_the_route():
     """
     app = _app({"dhan": BrokerRuntime("dhan", BookBroker("dhan"))}, brokers=("dhan",))
     with TestClient(app) as client:
-        rows = {row["name"]: row for row in client.get("/v1/brokers").json()["brokers"]}
+        rows = {row["name"]: row for row in client.get("/api/system/status").json()["brokers"]}
         assert set(rows["dhan"]["health"]) == set(CAPABILITIES)
         assert rows["dhan"]["health"]["portfolio"] == {
             "available": True,
@@ -884,7 +884,7 @@ def test_the_portfolio_bench_is_visible_on_the_health_surface():
     )
     assert _portfolio_reply(app).status_code == 200
     with TestClient(app) as client:
-        rows = {row["name"]: row for row in client.get("/v1/health").json()["brokers"]}
+        rows = {row["name"]: row for row in client.get("/api/system/status").json()["brokers"]}
     assert rows["dhan"]["health"][PORTFOLIO_CAPABILITY]["last_error"] == "AuthenticationError"
     assert rows["dhan"]["health"][PORTFOLIO_CAPABILITY]["available"] is False
     assert rows["upstox"]["health"][PORTFOLIO_CAPABILITY]["available"] is True

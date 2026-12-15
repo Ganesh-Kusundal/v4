@@ -1233,7 +1233,7 @@ def test_disabled_yahoo_hides_yh_ids_and_the_runtime():
     assert excinfo.value.status == 404
     assert excinfo.value.code == "instrument_not_found"
     with TestClient(app) as client:
-        assert client.get("/v1/brokers").json()["brokers"] == []
+        assert client.get("/api/system/status").json()["brokers"] == []
     assert http.calls == []
 
 
@@ -1244,7 +1244,7 @@ def test_disabled_yahoo_leaves_the_brokers_untouched():
         app.state.quotes.quote("YH:AAPL")
     assert excinfo.value.status == 404
     with TestClient(app) as client:
-        assert [row["name"] for row in client.get("/v1/brokers").json()["brokers"]] == ["dhan"]
+        assert [row["name"] for row in client.get("/api/system/status").json()["brokers"]] == ["dhan"]
 
 
 # ------------------------------------------------------------------ app wiring
@@ -1260,7 +1260,7 @@ def test_an_injected_yahoo_runtime_is_the_one_that_answers():
     runtime, http, _clock = _runtime()
     app = compat_app({"yahoo": runtime}, config=gateway_config())
     with TestClient(app) as client:
-        brokers = client.get("/v1/brokers").json()["brokers"]
+        brokers = client.get("/api/system/status").json()["brokers"]
     payload = app.state.quotes.quote("YH:AAPL")
     assert payload["broker"] == "yahoo"
     assert app.state.runtimes["yahoo"] is runtime
@@ -1293,7 +1293,7 @@ def test_a_runtime_built_without_a_fake_transport_refuses_to_leave_the_process()
 def test_yahoo_is_listed_with_capabilities_and_budget():
     app, _ = _app()
     with TestClient(app) as client:
-        row = next(r for r in client.get("/v1/brokers").json()["brokers"] if r["name"] == "yahoo")
+        row = next(r for r in client.get("/api/system/status").json()["brokers"] if r["name"] == "yahoo")
         assert row["available"] is True
         assert row["error"] is None
         assert row["capabilities"] == ["quotes", "history", "news"]
@@ -1304,11 +1304,11 @@ def test_yahoo_is_listed_with_capabilities_and_budget():
             "windows": [{"limit": 60, "window_seconds": 60.0, "used": 0, "retry_after": 0.0}],
         }
         assert app.state.quotes.quote("YH:AAPL")["broker"] == "yahoo"
-        surfaces = client.get("/v1/brokers").json()["brokers"]
+        surfaces = client.get("/api/system/status").json()["brokers"]
         row = next(r for r in surfaces if r["name"] == "yahoo")
         assert row["budget"]["chart"]["admitted"] == 1
         assert row["budget"]["chart"]["windows"][0]["used"] == 1
-        health = next(r for r in client.get("/v1/health").json()["brokers"] if r["name"] == "yahoo")
+        health = next(r for r in client.get("/api/system/status").json()["brokers"] if r["name"] == "yahoo")
         assert health["health"]["quotes"]["available"] is True
         assert health["budget"]["chart"]["admitted"] == 1
 
@@ -1866,16 +1866,16 @@ def test_news_never_asks_a_broker_and_a_broker_id_never_asks_yahoo():
     http = FakeYahooHTTP(search_body(article()))
     app, _ = _app({"upstox": BrokerRuntime("upstox", upstox)}, http=http)
     with TestClient(app) as client:
-        yahoo = client.get("/v1/news", params={"instruments": "YH:AAPL, YH:MSFT"})
+        yahoo = client.get("/api/market/news", params={"instruments": "YH:AAPL, YH:MSFT"})
         assert yahoo.status_code == 200, yahoo.text
         assert yahoo.json()["broker"] == "yahoo"
         assert [item["instruments"] for item in yahoo.json()["items"]] == [["YH:AAPL", "YH:MSFT"]]
 
-        broker = client.get("/v1/news", params={"instruments": "NSE:TCS", "page_size": 50})
+        broker = client.get("/api/market/news", params={"instruments": "NSE:TCS", "page_size": 50})
         assert broker.status_code == 200, broker.text
         assert broker.json() == {"items": [], "broker": "upstox"}
 
-        mixed = client.get("/v1/news", params={"instruments": "YH:AAPL,NSE:TCS"})
+        mixed = client.get("/api/market/news", params={"instruments": "YH:AAPL,NSE:TCS"})
         assert mixed.status_code == 400
         # Core app's GatewayError handler envelope (code/message/correlation_id);
         # the deleted standalone compat app also carried broker/retryable/retry_after.
@@ -1886,9 +1886,9 @@ def test_news_never_asks_a_broker_and_a_broker_id_never_asks_yahoo():
 
         # A caller may pin neither a broker that cannot serve a YH: id, nor
         # Yahoo for a broker id (which used to bench Yahoo and answer 503).
-        pinned = client.get("/v1/news", params={"instruments": "YH:AAPL", "broker": "upstox"})
+        pinned = client.get("/api/market/news", params={"instruments": "YH:AAPL", "broker": "upstox"})
         assert pinned.status_code == 400
-        wrong_source = client.get("/v1/news", params={"instruments": "NSE:TCS", "broker": "yahoo"})
+        wrong_source = client.get("/api/market/news", params={"instruments": "NSE:TCS", "broker": "yahoo"})
         assert wrong_source.status_code == 400
         assert wrong_source.json()["error"]["code"] == "invalid_request"
 
@@ -1896,10 +1896,10 @@ def test_news_never_asks_a_broker_and_a_broker_id_never_asks_yahoo():
         # ``page_size`` bounds are FastAPI Query validation: the core app's
         # validation handler answers 422 (the deleted standalone compat app
         # mapped them to 400 invalid_request).
-        oversized = client.get("/v1/news", params={"instruments": "YH:AAPL", "page_size": 51})
+        oversized = client.get("/api/market/news", params={"instruments": "YH:AAPL", "page_size": 51})
         assert oversized.status_code == 422
         assert oversized.json()["error"]["code"] == "validation_error"
-        capped = client.get("/v1/news", params={"instruments": "YH:RELIANCE.NS", "page_size": 50})
+        capped = client.get("/api/market/news", params={"instruments": "YH:RELIANCE.NS", "page_size": 50})
         assert capped.status_code == 200, capped.text
     assert len(asked) == 1  # the broker is asked once: the mixed and pinned requests called nothing
     assert [str(item.instrument_id) for item in asked[0]["instruments"]] == ["NSE:TCS"]
@@ -1945,6 +1945,6 @@ def test_yahoo_is_disabled_from_the_environment(monkeypatch):
         app.state.quotes.quote("YH:AAPL")
     assert excinfo.value.status == 404
     with TestClient(app) as client:
-        assert client.get("/v1/brokers").json()["brokers"] == []
+        assert client.get("/api/system/status").json()["brokers"] == []
     assert "yahoo" not in app.state.runtimes
     assert http.calls == []

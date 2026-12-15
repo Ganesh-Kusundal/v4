@@ -1,14 +1,9 @@
-"""Slimmed ``/v1/*`` compatibility surface (INT wave-4c merge).
+"""News route and the shared market-data service state.
 
-W3B T10 shipped the full gateway-compatible router for the Node desk.
-W4F deleted the Node backend and gateway shell; the merged UI still calls
-exactly two compat paths — ``/v1/news`` (GlobalMarketNewsSection) and
-``/v1/health`` (Runtime page) — plus ``/v1/brokers`` for broker caps. This
-module keeps only those three routes (all other ``/v1/*`` handlers were
-deleted in 4c; the UI uses core routes for quote/history/depth/options).
-``wire_compat_state`` still builds the full service state from runtimes
-(health reads hub/runtimes; news reads the news service via ``run``).
-Full deletion waits for the UI repoint to core routes (follow-up).
+What is left of the old ``/v1/*`` compatibility router: ``/api/market/news``
+and ``wire_compat_state``, which builds the service state (quotes, news,
+broker runtimes) the ``/api/`` routes read from ``app.state``. Broker health
+and capabilities are served by ``/api/system/status``.
 """
 
 from __future__ import annotations
@@ -24,8 +19,6 @@ from fastapi import APIRouter, FastAPI, Query, Request
 from tradex_market_data.config import FundamentalsConfig, GatewayConfig
 
 from tradex_interfaces.contracts import (
-    CompatBrokersResponse,
-    CompatHealthResponse,
     CompatNewsResponse,
 )
 
@@ -148,59 +141,15 @@ def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
         app.state.fundamentals = None
 
 
-from tradex_interfaces.routes.deps import runtime_caps  # noqa: E402
 
 router = APIRouter()
 
 
-@router.get(
-    "/v1/health",
-    response_model=CompatHealthResponse,
-    response_model_exclude_none=True,
-)
-async def compat_health(request: Request) -> CompatHealthResponse:
-    runtimes_now = request.app.state.runtimes or {}
-    ready = any(r.available for r in runtimes_now.values() if not r.exclusive)
-    summary = {"status": "ok" if ready else "degraded", "ready": ready}
-    return CompatHealthResponse.model_validate(
-        {
-            **summary,
-            "brokers": [
-                {
-                    "name": name, "available": r.available, "error": r.error,
-                    "health": r.health.snapshot(), "budget": r.budget(),
-                }
-                for name, r in runtimes_now.items()
-            ],
-            "feed": {},  # the hub that filled this is gone; the field stays for the contract
-        }
-    )
 
 
-@router.get("/v1/brokers", response_model=CompatBrokersResponse)
-async def brokers(request: Request) -> CompatBrokersResponse:
-    runtimes_now = request.app.state.runtimes or {}
-    cfg = request.app.state.config
-    return CompatBrokersResponse.model_validate(
-        {
-            "brokers": [
-                {
-                    "name": name, "available": r.available, "error": r.error,
-                    "capabilities": runtime_caps(r),
-                    "health": r.health.snapshot(), "budget": r.budget(),
-                }
-                for name, r in runtimes_now.items()
-            ],
-            "primaries": {
-                "live": cfg.primary_live, "quotes": cfg.primary_quotes,
-                "history": cfg.primary_history, "depth": cfg.primary_depth,
-                "chain": cfg.primary_chain,
-            },
-        }
-    )
 
 
-@router.get("/v1/news", response_model=CompatNewsResponse)
+@router.get("/api/market/news", response_model=CompatNewsResponse)
 async def news(
     request: Request, instruments: str = "", broker: str | None = None,
     page_size: int | None = Query(default=None, ge=1, le=50),

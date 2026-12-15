@@ -11,12 +11,10 @@ module directly.
 """
 
 from tradex_interfaces.routes import (
-    account,
-    extensions,
     health,
     market_data,
     orders,
     portfolio,
 )
 
-__all__ = ["account", "extensions", "health", "market_data", "orders", "portfolio"]
+__all__ = ["health", "market_data", "orders", "portfolio"]

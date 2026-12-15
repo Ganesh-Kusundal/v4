@@ -203,7 +203,7 @@ class TestRateLimitIntegration:
         """Mutations within the budget must not produce 429."""
         client = _apikey_client(max_requests=5)
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
             headers={"Idempotency-Key": "k1"},
         )
@@ -215,12 +215,12 @@ class TestRateLimitIntegration:
         client = _apikey_client(max_requests=2)
         for i in range(2):
             client.post(
-                "/orders",
+                "/api/orders",
                 json=_ORDER_BODY,
                 headers={"Idempotency-Key": f"k{i}"},
             )
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
             headers={"Idempotency-Key": "kfinal"},
         )
@@ -229,12 +229,12 @@ class TestRateLimitIntegration:
     def test_429_has_retry_after_header(self) -> None:
         client = _apikey_client(max_requests=1)
         client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
             headers={"Idempotency-Key": "k0"},
         )
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
             headers={"Idempotency-Key": "k1"},
         )
@@ -247,12 +247,12 @@ class TestRateLimitIntegration:
         # Exhaust the mutation budget
         for i in range(3):
             client.post(
-                "/orders",
+                "/api/orders",
                 json=_ORDER_BODY,
                 headers={"Idempotency-Key": f"k{i}"},
             )
         # GET must still succeed
-        r = client.get("/orders")
+        r = client.get("/api/orders")
         assert r.status_code == 200
 
     def test_ip_bucket_rate_limit_is_wired(self) -> None:
@@ -262,7 +262,7 @@ class TestRateLimitIntegration:
         # Exhaust budget (the anonymous IP bucket)
         for i in range(3):
             client.post(
-                "/orders",
+                "/api/orders",
                 json=_ORDER_BODY,
                 headers={"Idempotency-Key": f"k{i}"},
             )
@@ -270,7 +270,7 @@ class TestRateLimitIntegration:
         # 429 should fire after the limit. This verifies the dep is still
         # applied even in dev mode (identity = ip:127.0.0.1).
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
             headers={"Idempotency-Key": "klast"},
         )

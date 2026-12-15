@@ -56,7 +56,7 @@ def test_snapshot_does_not_write_quotes() -> None:
     session.start()
     app = create_app(session=session)
     try:
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_text(json.dumps({
                 "type": "subscribe",
                 "instruments": ["NSE:RELIANCE"],

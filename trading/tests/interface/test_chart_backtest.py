@@ -32,7 +32,7 @@ route to place an order the account cannot pay for. The route refuses it
 (422, typed envelope, no numbers) and the test below is that refusal.
 
 **The scanner route answers at a stated instant.** ``POST
-/api/charts/scanner/run`` takes the decision instant in the body
+/api/analytics/scanner/run`` takes the decision instant in the body
 (``as_of``) and the whole scan runs on it: the provider read window ends
 there and the engine anchors on it. A window the recorded lake cannot
 answer is an explicit error; a window it can answer but in which nothing
@@ -76,7 +76,7 @@ _WINDOW = {"exchange": "NSE", "symbol": "RELIANCE", "interval": "D",
 
 class TestStrategiesEndpoint:
     def test_lists_discovered_strategies_and_scanners(self):
-        resp = _client().get("/api/charts/strategies")
+        resp = _client().get("/api/analytics/strategies")
         assert resp.status_code == 200
         body = resp.json()
         scanner_ids = {s["id"] for s in body["scanners"]}
@@ -132,7 +132,7 @@ class TestBacktestEndpoint:
 
         direct = _engine_with_costs(_CAPITAL).run(_strategy(instrument), candles)
         resp = client.post(
-            "/api/charts/backtest",
+            "/api/analytics/backtest",
             json={**_WINDOW, "strategy": "sma_cross", "initial_capital": _CAPITAL},
         )
         assert resp.status_code == 200, resp.text
@@ -189,7 +189,7 @@ class TestBacktestEndpoint:
         client = _client()
 
         funded = client.post(
-            "/api/charts/backtest",
+            "/api/analytics/backtest",
             json={**_WINDOW, "strategy": "sma_cross", "initial_capital": _CAPITAL},
         )
         assert funded.status_code == 200, funded.text
@@ -199,7 +199,7 @@ class TestBacktestEndpoint:
         refusals = []
         for capital in (1_200, 1_100, 1_050, 1_000, 980, 950):
             resp = client.post(
-                "/api/charts/backtest",
+                "/api/analytics/backtest",
                 json={**_WINDOW, "strategy": "sma_cross", "initial_capital": capital},
             )
             statuses[capital] = resp.status_code
@@ -222,7 +222,7 @@ class TestBacktestEndpoint:
             assert "trades" not in body
 
     def test_equity_curve_times_are_utc_seconds(self):
-        resp = _client().post("/api/charts/backtest", json={**_WINDOW, "strategy": "sma_cross"})
+        resp = _client().post("/api/analytics/backtest", json={**_WINDOW, "strategy": "sma_cross"})
         assert resp.status_code == 200
         curve = resp.json()["equity_curve"]
         if not curve:
@@ -233,14 +233,14 @@ class TestBacktestEndpoint:
 
     def test_unknown_strategy_is_422_with_choices(self):
         resp = _client().post(
-            "/api/charts/backtest", json={**_WINDOW, "strategy": "moon_shot"}
+            "/api/analytics/backtest", json={**_WINDOW, "strategy": "moon_shot"}
         )
         assert resp.status_code == 422
         assert "sma_cross" in resp.json()["error"]["message"]
 
     def test_unknown_param_is_422(self):
         resp = _client().post(
-            "/api/charts/backtest",
+            "/api/analytics/backtest",
             json={**_WINDOW, "strategy": "sma_cross",
                   "params": {"fast": 5, "slow": 20, "bogus": 1}},
         )
@@ -250,7 +250,7 @@ class TestBacktestEndpoint:
         """Composite settings saved by frontend workspace (containing params from
         multiple strategies) must not crash strategy instantiation with unexpected kwargs."""
         resp = _client().post(
-            "/api/charts/backtest",
+            "/api/analytics/backtest",
             json={
                 **_WINDOW,
                 "strategy": "bracket_breakout",
@@ -270,7 +270,7 @@ class TestBacktestEndpoint:
     def test_rejected_signals_surfaced_in_trades(self):
         """Trades carry a rejected flag so the chart can render them distinctly."""
         resp = _client().post(
-            "/api/charts/backtest",
+            "/api/analytics/backtest",
             json={**_WINDOW, "strategy": "mean_reversion"},
         )
         assert resp.status_code == 200
@@ -295,7 +295,7 @@ class TestProtectiveLevelsOnFills:
 
     def test_a_declaring_strategy_reports_its_levels_on_every_entry(self):
         resp = _client().post(
-            "/api/charts/backtest",
+            "/api/analytics/backtest",
             json={**self._FULL, "strategy": "bracket_breakout",
                   "params": {"lookback": 10, "atr_period": 5}},
         )
@@ -342,7 +342,7 @@ class TestProtectiveLevelsOnFills:
         that trade signals rather than levels.
         """
         resp = _client().post(
-            "/api/charts/backtest", json={**_WINDOW, "strategy": "sma_cross"}
+            "/api/analytics/backtest", json={**_WINDOW, "strategy": "sma_cross"}
         )
         assert resp.status_code == 200
         for trade in resp.json()["trades"]:
@@ -394,7 +394,7 @@ class TestScannerEndpoint:
         was true of an empty list and so could not witness anything.
         """
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "momentum_scanner", "as_of": self._AS_OF},
         )
         assert resp.status_code == 200, resp.text
@@ -422,7 +422,7 @@ class TestScannerEndpoint:
         hundreds of them.
         """
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "nifty500_technical_scanner", "as_of": "2026-12-04T15:30:00"},
         )
         assert resp.status_code == 200, resp.text
@@ -447,7 +447,7 @@ class TestScannerEndpoint:
             "2026-09-30T10:00:00Z",
         ):
             resp = client.post(
-                "/api/charts/scanner/run",
+                "/api/analytics/scanner/run",
                 json={"id": "momentum_scanner", "as_of": as_of},
             )
             assert resp.status_code == 200, resp.text
@@ -463,7 +463,7 @@ class TestScannerEndpoint:
         ``"results": []`` — indistinguishable from a real no-match.
         """
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "momentum_scanner", "as_of": "2027-01-15T15:30:00"},
         )
         assert resp.status_code != 200
@@ -501,7 +501,7 @@ class TestScannerEndpoint:
 
         monkeypatch.setattr(mp, "BulkPrefetchMarketProvider", BulkPrefetchMarketProvider)
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "momentum_scanner", "as_of": self._AS_OF},
         )
         assert resp.status_code == 502, resp.text
@@ -526,7 +526,7 @@ class TestScannerEndpoint:
             ScannerDefinition(universe=[], conditions=[], rank_by="score", limit=20),
         )
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "momentum_scanner", "as_of": self._AS_OF},
         )
         assert resp.status_code == 502, resp.text
@@ -559,7 +559,7 @@ class TestScannerEndpoint:
 
         monkeypatch.setattr(mp, "BulkPrefetchMarketProvider", BulkPrefetchMarketProvider)
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "momentum_scanner", "as_of": self._AS_OF},
         )
         assert resp.status_code == 200, resp.text
@@ -575,7 +575,7 @@ class TestScannerEndpoint:
         """The healthy case states its coverage too, so coverage is not a
         warning channel that goes quiet when there is nothing to warn about."""
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "momentum_scanner", "as_of": self._AS_OF},
         )
         assert resp.status_code == 200, resp.text
@@ -588,14 +588,14 @@ class TestScannerEndpoint:
     def test_a_request_without_a_decision_instant_is_refused(self):
         """A scan with no clock cannot say what its answer is as of."""
         resp = _client().post(
-            "/api/charts/scanner/run", json={"id": "momentum_scanner"}
+            "/api/analytics/scanner/run", json={"id": "momentum_scanner"}
         )
         assert resp.status_code == 422, resp.text
         assert "as_of" in resp.json()["error"]["message"]
 
     def test_a_malformed_decision_instant_is_a_4xx_not_a_500(self):
         resp = _client().post(
-            "/api/charts/scanner/run",
+            "/api/analytics/scanner/run",
             json={"id": "momentum_scanner", "as_of": "the day before yesterday"},
         )
         assert resp.status_code == 422, resp.text
@@ -606,7 +606,7 @@ class TestScannerEndpoint:
         assert "ISO 8601" in message
 
     def test_unknown_scanner_is_404_with_choices(self):
-        resp = _client().post("/api/charts/scanner/run", json={"id": "nope"})
+        resp = _client().post("/api/analytics/scanner/run", json={"id": "nope"})
         assert resp.status_code == 404
         assert "momentum_scanner" in resp.json()["error"]["message"]
 

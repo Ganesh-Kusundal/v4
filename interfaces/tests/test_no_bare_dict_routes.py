@@ -34,12 +34,10 @@ ROUTES_DIR = Path(tradex_interfaces.__file__).resolve().parent / "routes"
 ROUTE_FILES = [
     "__init__.py",
     "_market_helpers.py",
-    "account.py",
     "artifacts.py",
     "chart.py",
     "deps.py",
     "desk.py",
-    "extensions.py",
     "health.py",
     "lake_query.py",
     "lake_simulator.py",

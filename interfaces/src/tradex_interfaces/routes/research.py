@@ -239,7 +239,7 @@ def create_research_router(session: Any | None = None) -> APIRouter:
     """Build the research-runs router. ``session`` is accepted for symmetry
     with the chart factory; execution reads the datalake directly."""
     _ = session
-    router = APIRouter(prefix="/api", tags=["research"])
+    router = APIRouter(prefix="/api/research", tags=["research"])
     runs: dict[str, dict[str, Any]] = {}
     lock = threading.Lock()
 

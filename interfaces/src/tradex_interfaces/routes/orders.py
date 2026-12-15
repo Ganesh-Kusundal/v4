@@ -213,7 +213,7 @@ def _live_orders_enabled(request: Request | None, session: Any) -> bool:
 
 
 @_base_router.get(
-    "/orders", response_model=list[OrderResponse]
+    "/api/orders", response_model=list[OrderResponse]
 )
 async def list_orders(
     status: str | None = None,
@@ -234,7 +234,7 @@ async def list_orders(
 
 
 @_base_router.get(
-    "/orders/{order_id}", response_model=OrderResponse
+    "/api/orders/{order_id}", response_model=OrderResponse
 )
 async def get_order(
     order_id: str,
@@ -480,28 +480,28 @@ def create_orders_router() -> APIRouter:
         ]
 
     app_router.add_api_route(
-        "/orders",
+        "/api/orders",
         place_order,
         methods=["POST"],
         response_model=OrderResponse,
         dependencies=_mut_deps("place_order"),
     )
     app_router.add_api_route(
-        "/orders/bracket",
+        "/api/orders/bracket",
         place_bracket_order,
         methods=["POST"],
         response_model=OrderResponse,
         dependencies=_mut_deps("place_bracket_order"),
     )
     app_router.add_api_route(
-        "/orders/{order_id}",
+        "/api/orders/{order_id}",
         modify_order,
         methods=["PUT"],
         response_model=OrderResponse,
         dependencies=_mut_deps("modify_order"),
     )
     app_router.add_api_route(
-        "/orders/{order_id}",
+        "/api/orders/{order_id}",
         cancel_order,
         methods=["DELETE"],
         response_model=OrderResponse,

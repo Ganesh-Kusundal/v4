@@ -91,7 +91,7 @@ def _safety_client(engine) -> TestClient:
 
 def test_safety_arm_while_tripped_is_409():
     engine = _SafetyEngine(tripped=True)
-    resp = _safety_client(engine).post("/safety/live-orders", json={"action": "arm"})
+    resp = _safety_client(engine).post("/api/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 409, resp.text
     assert "kill" in resp.text.lower()
     assert "reset" in resp.text.lower()
@@ -107,14 +107,14 @@ def test_safety_arm_runtime_refusal_is_409():
             "cannot arm live orders while the kill switch is tripped; reset first, then arm"
         ),
     )
-    resp = _safety_client(engine).post("/safety/live-orders", json={"action": "arm"})
+    resp = _safety_client(engine).post("/api/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 409, resp.text
 
 
 def test_safety_arm_other_runtime_error_is_500():
     """Only the documented arm-while-tripped refusal is a conflict."""
     engine = _SafetyEngine(arm_error=RuntimeError("order_rejected_not_durable"))
-    resp = _safety_client(engine).post("/safety/live-orders", json={"action": "arm"})
+    resp = _safety_client(engine).post("/api/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 500, resp.text
 
 
@@ -122,7 +122,7 @@ def test_safety_arm_journal_unavailable_is_500():
     from tradex_execution.sqlite_event_store import JournalUnavailable
 
     engine = _SafetyEngine(arm_error=JournalUnavailable("arm not durably journaled"))
-    resp = _safety_client(engine).post("/safety/live-orders", json={"action": "arm"})
+    resp = _safety_client(engine).post("/api/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 500, resp.text
 
 
@@ -195,7 +195,7 @@ def test_bracket_key_reuse_is_409():
     )
     client = _orders_client(_OrderSession(engine))
     resp = client.post(
-        "/orders/bracket",
+        "/api/orders/bracket",
         json=_BRACKET_BODY,
         headers={"Idempotency-Key": "w1e-t1"},
     )
@@ -242,7 +242,7 @@ def test_modify_rejects_ambiguous_symbol():
     engine = _OrderEngine(existing=_existing_order())
     client = _orders_client(_OrderSession(engine, broker=broker))
     resp = client.put(
-        "/orders/o-1",
+        "/api/orders/o-1",
         json={"symbol": "RELIANCE", "quantity": 2},
         headers={"Idempotency-Key": "w1e-t2"},
     )
@@ -257,7 +257,7 @@ def test_modify_resolves_exact_symbol_match():
     engine = _OrderEngine(existing=_existing_order())
     client = _orders_client(_OrderSession(engine, broker=broker))
     resp = client.put(
-        "/orders/o-1",
+        "/api/orders/o-1",
         json={"symbol": "RELIANCE", "quantity": 2},
         headers={"Idempotency-Key": "w1e-t2-exact"},
     )
@@ -283,7 +283,7 @@ def test_rejected_receipt_is_422():
     )
     client = _orders_client(_OrderSession(engine))
     resp = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "w1e-t6"},
     )
@@ -312,7 +312,7 @@ def test_rejected_bracket_receipt_is_422():
     )
     client = _orders_client(_OrderSession(engine))
     resp = client.post(
-        "/orders/bracket", json=_BRACKET_BODY, headers={"Idempotency-Key": "w1e-t6b"}
+        "/api/orders/bracket", json=_BRACKET_BODY, headers={"Idempotency-Key": "w1e-t6b"}
     )
     assert resp.status_code == 422, resp.text
     assert resp.json()["status"] == "rejected"
@@ -328,7 +328,7 @@ def test_backtest_without_bars_is_404(monkeypatch):
     monkeypatch.setattr(chart_route, "_backtest_candles", lambda *a, **k: [])
     client = TestClient(create_app(session=None))
     resp = client.post(
-        "/api/charts/backtest",
+        "/api/analytics/backtest",
         json={"exchange": "NSE", "symbol": "RELIANCE", "strategy": "sma_cross"},
     )
     assert resp.status_code == 404, resp.text
@@ -457,14 +457,14 @@ def _scanner_client() -> TestClient:
 
 def test_scanner_unknown_id_is_4xx():
     resp = _scanner_client().post(
-        "/api/charts/scanner/run", json={"id": "nope_scanner", "as_of": _SCANNER_AS_OF}
+        "/api/analytics/scanner/run", json={"id": "nope_scanner", "as_of": _SCANNER_AS_OF}
     )
     assert resp.status_code == 404, resp.text
 
 
 def test_scanner_window_out_of_range_is_422():
     resp = _scanner_client().post(
-        "/api/charts/scanner/run",
+        "/api/analytics/scanner/run",
         json={"id": "momentum_scanner", "window_days": 4, "as_of": _SCANNER_AS_OF},
     )
     assert resp.status_code == 422, resp.text
@@ -472,14 +472,14 @@ def test_scanner_window_out_of_range_is_422():
 
 def test_scanner_missing_as_of_is_422():
     resp = _scanner_client().post(
-        "/api/charts/scanner/run", json={"id": "momentum_scanner"}
+        "/api/analytics/scanner/run", json={"id": "momentum_scanner"}
     )
     assert resp.status_code == 422, resp.text
 
 
 def test_scanner_malformed_as_of_is_422():
     resp = _scanner_client().post(
-        "/api/charts/scanner/run",
+        "/api/analytics/scanner/run",
         json={"id": "momentum_scanner", "as_of": "not-a-date"},
     )
     assert resp.status_code == 422, resp.text
@@ -499,7 +499,7 @@ def test_scanner_clock_refusal_is_422(monkeypatch):
 
     _patch_scanner_run(monkeypatch, ScannerClockUnavailableError("no decision clock"))
     resp = _scanner_client().post(
-        "/api/charts/scanner/run",
+        "/api/analytics/scanner/run",
         json={"id": "momentum_scanner", "as_of": _SCANNER_AS_OF},
     )
     assert resp.status_code == 422, resp.text
@@ -510,7 +510,7 @@ def test_scanner_rank_refusal_is_422(monkeypatch):
 
     _patch_scanner_run(monkeypatch, ScannerRankUnavailableError("cannot rank"))
     resp = _scanner_client().post(
-        "/api/charts/scanner/run",
+        "/api/analytics/scanner/run",
         json={"id": "momentum_scanner", "as_of": _SCANNER_AS_OF},
     )
     assert resp.status_code == 422, resp.text
@@ -521,7 +521,7 @@ def test_scanner_data_refusal_is_422(monkeypatch):
 
     _patch_scanner_run(monkeypatch, ScannerDataUnavailableError("no market data"))
     resp = _scanner_client().post(
-        "/api/charts/scanner/run",
+        "/api/analytics/scanner/run",
         json={"id": "momentum_scanner", "as_of": _SCANNER_AS_OF},
     )
     assert resp.status_code == 422, resp.text
@@ -536,7 +536,7 @@ def test_scanner_provider_construction_failure_is_not_500(monkeypatch):
 
     monkeypatch.setattr(mp, "BulkPrefetchMarketProvider", _Boom)
     resp = _scanner_client().post(
-        "/api/charts/scanner/run",
+        "/api/analytics/scanner/run",
         json={"id": "momentum_scanner", "as_of": _SCANNER_AS_OF},
     )
     assert resp.status_code == 502, resp.text

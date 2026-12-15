@@ -2,7 +2,7 @@
 
 Contract source: openalgo-charts/src/feed/types.ts:28-42 —
 ``MarketDepth = {bids: [{price, qty, orders?}], asks: [...], ltp, ltq?}``,
-object levels, numeric values, ltp required. The backend's ``/ws/stream``
+object levels, numeric values, ltp required. The backend's ``/api/stream``
 ``depth`` frames must parse against that shape: a conformance test, not a
 feature (see docs/superpowers/specs/2026-09-09-depth-conformance-design.md).
 """
@@ -58,7 +58,7 @@ def test_depth_frame_parses_as_engine_market_depth():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ack = _subscribe_depth(ws)
         assert ack["type"] == "subscribed"
         _publish_depth(bus)
@@ -90,7 +90,7 @@ def test_depth_ltp_prefers_quote_stream():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         _subscribe_depth(ws)
         from tradex_domain.instruments import Equity
         from tradex_domain.market import Quote
@@ -115,7 +115,7 @@ def test_depth_off_silences_depth_frames():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ack = _subscribe_depth(ws, depth="off")
         assert ack["type"] == "subscribed"
         assert ack["depth"] == "off"

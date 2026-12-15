@@ -208,7 +208,7 @@ def test_resume_from_seq_has_no_gap() -> None:
     app, bus = _bus_app()
     seen: list[int] = []
     with TestClient(app) as client:
-        with client.websocket_connect("/ws/stream?stream=client1") as ws:
+        with client.websocket_connect("/api/stream?stream=client1") as ws:
             ws.send_json(
                 {
                     "type": "subscribe",
@@ -224,7 +224,7 @@ def test_resume_from_seq_has_no_gap() -> None:
             last = q1["seq"]
         # detached; producers are registry-owned and keep running during grace
         time.sleep(0.1)
-        with client.websocket_connect(f"/ws/stream?stream=client1&from_seq={last}") as ws:
+        with client.websocket_connect(f"/api/stream?stream=client1&from_seq={last}") as ws:
             _publish_quote(bus, "TCS", "200")
             q2 = _read_until(ws, lambda f: f["type"] == "quote")
             assert q2["seq"] == last + 1
@@ -237,20 +237,20 @@ def test_resume_from_seq_has_no_gap() -> None:
 def test_resume_with_changed_selection_forces_resnapshot() -> None:
     app, bus = _bus_app()
     with TestClient(app) as client:
-        with client.websocket_connect("/ws/stream?stream=fp1") as ws:
+        with client.websocket_connect("/api/stream?stream=fp1") as ws:
             ws.send_json(
                 {"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"}
             )
             ack = _read_until(ws, lambda f: f["type"] == "subscribed")
             ack_seq = ack["seq"]
-        with client.websocket_connect("/ws/stream?stream=fp1") as ws:
+        with client.websocket_connect("/api/stream?stream=fp1") as ws:
             ws.send_json(
                 {"type": "subscribe", "instruments": ["NSE:TCS"], "depth": "off"}
             )
             _read_until(ws, lambda f: f["type"] == "subscribed")
             _publish_quote(bus, "TCS", "200")  # tap a TCS quote for the snapshot
             _read_until(ws, lambda f: f["type"] == "quote")
-        with client.websocket_connect(f"/ws/stream?stream=fp1&from_seq={ack_seq}") as ws:
+        with client.websocket_connect(f"/api/stream?stream=fp1&from_seq={ack_seq}") as ws:
             resync = _read_until(ws, lambda f: f["type"] == "resync_required")
             assert resync["reason"] == "selection_changed"
             # tap-first snapshot follows, sequenced contiguously
@@ -263,7 +263,7 @@ def test_resume_with_changed_selection_forces_resnapshot() -> None:
 def test_unknown_stream_from_seq_gets_fresh_epoch() -> None:
     app, _bus = _bus_app()
     with TestClient(app) as client:
-        with client.websocket_connect("/ws/stream?stream=nosuch&from_seq=5") as ws:
+        with client.websocket_connect("/api/stream?stream=nosuch&from_seq=5") as ws:
             opened = ws.receive_json()
             assert opened["type"] == "stream_opened"
             assert opened["epoch"] == 1
@@ -275,7 +275,7 @@ def test_unknown_stream_from_seq_gets_fresh_epoch() -> None:
 def test_double_subscribe_over_socket_delivers_one_quote() -> None:
     app, bus = _bus_app()
     with TestClient(app) as client:
-        with client.websocket_connect("/ws/stream?stream=dup1") as ws:
+        with client.websocket_connect("/api/stream?stream=dup1") as ws:
             for _ in range(2):
                 ws.send_json(
                     {"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"}
@@ -350,7 +350,7 @@ def test_replay_and_live_streams_validate_against_one_schema(monkeypatch) -> Non
 
     app, bus = _bus_app()
     with TestClient(app) as client:
-        with client.websocket_connect("/ws/stream?stream=schema1") as ws:
+        with client.websocket_connect("/api/stream?stream=schema1") as ws:
             ws._receive_timeout = 5
             ws.send_json(
                 {"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"}

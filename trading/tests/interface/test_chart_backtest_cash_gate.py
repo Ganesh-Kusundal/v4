@@ -112,7 +112,7 @@ class _Result:
 
 
 def _post(client: TestClient, **extra: object):
-    return client.post("/api/charts/backtest", json={
+    return client.post("/api/analytics/backtest", json={
         **_WINDOW, "strategy": "bracket_breakout", "params": _PARAMS, **extra,
     })
 

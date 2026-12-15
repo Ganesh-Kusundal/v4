@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import pandas as pd
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tradex_application.desk.indicators import Bar
-from tradex_interfaces.routes import chart, lake_query, market_overview
+from tradex_interfaces.routes import lake_query, market_overview
 
 
 def test_lake_cache_copies_results_skips_failures_and_is_bounded() -> None:
@@ -53,42 +52,6 @@ def test_lake_cache_expired_entry_is_recomputed() -> None:
     assert len(calls) == 2
 
 
-def test_chart_symbols_cache_hits_and_preserves_wire_shape(monkeypatch) -> None:
-    class Store:
-        def __init__(self) -> None:
-            self.symbol_reads = 0
-
-        def symbols(self) -> list[str]:
-            self.symbol_reads += 1
-            return ["ACME", "OTHER"]
-
-        def read(self, *, symbols: list[str]) -> pd.DataFrame:
-            return pd.DataFrame(
-                [
-                    {"symbol": "ACME", "exchange": "BSE"},
-                    {"symbol": "ACME", "exchange": "NFO"},
-                ]
-            )
-
-    store = Store()
-    monkeypatch.setattr(chart, "_get_store", lambda _base: store)
-    app = FastAPI()
-    app.include_router(chart.create_chart_router(None))
-    client = TestClient(app)
-
-    first = client.get("/api/charts/symbols", params={"q": "ac", "source": "datalake"})
-    second = client.get("/api/charts/symbols", params={"q": " AC ", "source": "datalake"})
-    assert first.status_code == 200
-    assert second.json() == first.json()
-    assert store.symbol_reads == 1
-    assert first.json() == {
-        "schema_version": "1.0.0",
-        "symbols": [
-            {"symbol": "ACME", "exchange": "BSE"},
-            {"symbol": "ACME", "exchange": "NFO"},
-        ],
-        "source": "datalake",
-    }
 
 
 def test_market_overview_cache_hits_per_range_and_market() -> None:

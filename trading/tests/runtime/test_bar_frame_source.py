@@ -65,7 +65,7 @@ def test_wire_frame_carries_live_source():
     inst = Equity.of("NSE", "TEST")
     ts = datetime(2026, 7, 15, 10, 0, 0, tzinfo=IST)
 
-    with TestClient(app).websocket_connect("/ws/stream") as ws:
+    with TestClient(app).websocket_connect("/api/stream") as ws:
         ws.send_json({
             "type": "subscribe_bars",
             "bars": [{"instrument": "NSE:TEST", "interval": "1m"}],

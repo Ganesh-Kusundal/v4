@@ -42,7 +42,7 @@ def client(dist_dir: Path) -> TestClient:
     async def ping() -> dict:
         return {"ok": True}
 
-    @app.websocket("/ws/stream")
+    @app.websocket("/api/stream")
     async def stream(ws: WebSocket) -> None:
         await ws.accept()
         await ws.send_json({"type": "hello"})
@@ -88,7 +88,7 @@ def test_missing_asset_is_404_not_index(client: TestClient) -> None:
 
 
 def test_ws_stream_unaffected(client: TestClient) -> None:
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         assert ws.receive_json() == {"type": "hello"}
 
 

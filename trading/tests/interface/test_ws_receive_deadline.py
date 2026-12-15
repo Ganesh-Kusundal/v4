@@ -34,7 +34,7 @@ def test_a_frame_that_never_arrives_fails_fast() -> None:
     feed-status push stays silent on its first observation — so this read has
     nothing to return and must give up on its own deadline.
     """
-    with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+    with TestClient(_app()).websocket_connect("/api/stream") as ws:
         ws._receive_timeout = 0.25
         started = time.monotonic()
         with pytest.raises(TimeoutError) as excinfo:
@@ -52,7 +52,7 @@ def test_a_frame_that_never_arrives_fails_fast() -> None:
 
 def test_the_deadline_does_not_clip_a_normal_ack() -> None:
     """A frame that does arrive is returned unchanged."""
-    with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+    with TestClient(_app()).websocket_connect("/api/stream") as ws:
         ws._receive_timeout = 5
         ws.send_json({"type": "stats"})
         frame = ws.receive_json()
@@ -70,7 +70,7 @@ def test_an_unset_timeout_still_gets_a_deadline() -> None:
     reinstates the attribute this assertion fails, which is the signal that the
     patch below it may have become redundant.
     """
-    with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+    with TestClient(_app()).websocket_connect("/api/stream") as ws:
         assert not hasattr(ws, "_receive_timeout"), (
             "Starlette now defines _receive_timeout; re-check the patch in "
             "trading/tests/conftest.py"

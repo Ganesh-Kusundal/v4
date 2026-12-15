@@ -32,7 +32,7 @@ def client() -> TestClient:
 def _poll(client: TestClient, run_id: str, timeout: float = 30.0) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        body = client.get(f"/api/runs/{run_id}").json()
+        body = client.get(f"/api/research/runs/{run_id}").json()
         if body["status"] != "running":
             return body
         time.sleep(0.05)
@@ -41,7 +41,7 @@ def _poll(client: TestClient, run_id: str, timeout: float = 30.0) -> dict[str, A
 
 def test_backtest_route_returns_run_id(client: TestClient) -> None:
     resp = client.post(
-        "/api/runs",
+        "/api/research/runs",
         json={
             "universe": ["NSE:ZZTEST"],
             "strategy": {"id": "sma_cross", "params": {"fast": 2, "slow": 3}},
@@ -64,14 +64,14 @@ def test_backtest_route_returns_run_id(client: TestClient) -> None:
         # reason carried on the record rather than a 500 at submit time.
         assert settled["error"]["message"]
 
-    preview = client.get(f"/api/runs/{body['run_id']}/preview")
+    preview = client.get(f"/api/research/runs/{body['run_id']}/preview")
     assert preview.status_code == 200, preview.text
     assert preview.json()["report_worthy"] is (settled["status"] == "completed")
 
 
 def test_screened_route_returns_run_id_and_mode(client: TestClient) -> None:
     resp = client.post(
-        "/api/runs",
+        "/api/research/runs",
         json={
             "universe": ["NSE:RELIANCE"],
             "scan": {"id": "momentum_scanner"},
@@ -91,7 +91,7 @@ def test_screened_route_returns_run_id_and_mode(client: TestClient) -> None:
 
 def test_unknown_strategy_rejected_at_submit(client: TestClient) -> None:
     resp = client.post(
-        "/api/runs",
+        "/api/research/runs",
         json={"universe": ["NSE:TCS"], "strategy": {"id": "nope_strategy"}},
     )
     assert resp.status_code == 422, resp.text
@@ -99,7 +99,7 @@ def test_unknown_strategy_rejected_at_submit(client: TestClient) -> None:
 
 def test_unknown_scanner_rejected_at_submit(client: TestClient) -> None:
     resp = client.post(
-        "/api/runs",
+        "/api/research/runs",
         json={
             "universe": ["NSE:TCS"],
             "scan": {"id": "nope_scanner"},
@@ -111,5 +111,5 @@ def test_unknown_scanner_rejected_at_submit(client: TestClient) -> None:
 
 
 def test_run_not_found(client: TestClient) -> None:
-    assert client.get("/api/runs/nope").status_code == 404
-    assert client.get("/api/runs/nope/preview").status_code == 404
+    assert client.get("/api/research/runs/nope").status_code == 404
+    assert client.get("/api/research/runs/nope/preview").status_code == 404

@@ -1,7 +1,7 @@
 """WS bar-streaming tests — subscribe_bars contract and replay control acks.
 
 Follows the existing test_fastapi_app.py pattern: a MagicMock session with a
-real ReactiveBus, since /ws/stream only needs ``session.bus``.
+real ReactiveBus, since /api/stream only needs ``session.bus``.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _app() -> object:
 
 class TestSubscribeBarsContract:
     def test_subscribe_bars_requires_payload(self):
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws.send_json({"type": "subscribe_bars"})
             resp = ws.receive_json()
             assert resp["type"] == "error"
@@ -37,7 +37,7 @@ class TestSubscribeBarsContract:
 
     def test_subscribe_bars_acks(self):
         """No live feed (paper session) still acks — subscriptions are per-connection."""
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "subscribe_bars",
                 "bars": [{"instrument": "NSE:TEST", "interval": "1m"}],
@@ -47,7 +47,7 @@ class TestSubscribeBarsContract:
             assert resp["active"] == 1
 
     def test_bad_interval_is_error_not_crash(self):
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "subscribe_bars",
                 "bars": [{"instrument": "NSE:TEST", "interval": "bogus"}],
@@ -56,7 +56,7 @@ class TestSubscribeBarsContract:
             assert resp["type"] == "error"
 
     def test_unsubscribe_bars_acks(self):
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "unsubscribe_bars",
                 "bars": ["NSE:TEST|1m"],
@@ -84,7 +84,7 @@ class TestSubscribeBarsContract:
         base = datetime(2026, 7, 15, 10, 0).replace(tzinfo=ist)
         inst = Equity.of("NSE", "TEST")
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "subscribe_bars",
                 "bars": [{"instrument": "NSE:TEST", "interval": "1m"}],
@@ -144,7 +144,7 @@ class TestSubscribeBarsContract:
         current_time = int(base.timestamp())
         last_time = int((base - timedelta(minutes=1)).timestamp())
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 5
             ws.send_json({
                 "type": "subscribe_bars",
@@ -242,7 +242,7 @@ class TestSubscribeBarsContract:
         base = datetime(2026, 7, 15, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
         last_time = int((base - timedelta(minutes=1)).timestamp())
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 5
             ws.send_json({
                 "type": "subscribe_bars",
@@ -289,7 +289,7 @@ class TestReplayControl:
         truth — so they are refused with ``replay_error``.
         """
         client = TestClient(_app())
-        with client.websocket_connect("/ws/stream") as ws:
+        with client.websocket_connect("/api/stream") as ws:
             for msg, expected in [
                 ({"type": "replay-pause"}, "replay-error"),
                 ({"type": "replay-resume"}, "replay-error"),
@@ -300,14 +300,14 @@ class TestReplayControl:
                 assert ws.receive_json()["type"] == expected
 
     def test_replay_start_without_instrument_is_error(self):
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws.send_json({"type": "replay-start"})
             resp = ws.receive_json()
             assert resp["type"] in ("error", "replay-error")
 
     def test_replay_start_no_datalake_symbol_errors(self):
         """A symbol the datalake never saw surfaces an error frame, not a hang."""
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "replay-start",
                 "instrument": "NSE:NOSUCHSTOCKXYZ",
@@ -389,7 +389,7 @@ class TestReplayControl:
         )
 
         client = TestClient(_app())
-        with client.websocket_connect("/ws/stream") as ws:
+        with client.websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 5
             ws.send_json({
                 "type": "replay-start",
@@ -466,7 +466,7 @@ class TestReplayControl:
                 return None
 
         client = TestClient(_app())
-        with client.websocket_connect("/ws/stream") as ws:
+        with client.websocket_connect("/api/stream") as ws:
             with patch("tradex_market_data.parquet_storage.ParquetStorage", _BadStore):
                 ws.send_json({
                     "type": "replay-start",
@@ -524,7 +524,7 @@ class TestReplayControl:
         )
 
         client = TestClient(_app())
-        with client.websocket_connect("/ws/stream") as ws:
+        with client.websocket_connect("/api/stream") as ws:
             # Start replay then stop - state must clear
             ws.send_json({
                 "type": "replay-start",
@@ -647,7 +647,7 @@ class TestReplayControl:
         base = datetime(2026, 7, 15, 10, 0).replace(tzinfo=ist)
         inst = Equity.of("NSE", "TEST")
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "subscribe_bars",
                 "bars": [
@@ -769,7 +769,7 @@ class TestReplayCursorContract:
         )
 
     def test_subscribe_bars_accepts_daily_D_alias(self):
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "subscribe_bars",
                 "bars": [{"instrument": "NSE:TEST", "interval": "D"}],
@@ -785,7 +785,7 @@ class TestReplayCursorContract:
         self._patch_lake(monkeypatch, candles)
 
         client = TestClient(_app())
-        with client.websocket_connect("/ws/stream") as ws:
+        with client.websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 5
             ws.send_json({
                 "type": "replay-start",
@@ -840,7 +840,7 @@ class TestReplayCursorContract:
         )
 
         client = TestClient(_app())
-        with client.websocket_connect("/ws/stream") as ws:
+        with client.websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 5
             ws.send_json({
                 "type": "replay-start",
@@ -901,7 +901,7 @@ class TestWriterControlUnderFlood:
         inst = Equity.of("NSE", "TEST")
         STATS = 20
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_json({
                 "type": "subscribe_bars",
                 "bars": [{"instrument": "NSE:TEST", "interval": "1m"}],
@@ -953,7 +953,7 @@ class _ReplayFixture:
         self.session.bus = self.bus
         self.app = create_app(session=self.session)
         self.client = TestClient(self.app)
-        self.ws_context = self.client.websocket_connect("/ws/stream")
+        self.ws_context = self.client.websocket_connect("/api/stream")
         self.ws = self.ws_context.__enter__()
         self.ws._receive_timeout = 8
         self.candles = list(candles)
@@ -1259,7 +1259,7 @@ class TestOnBarFrameIntegrityHook:
         base = datetime(2026, 7, 15, 10, 0).replace(tzinfo=ist)
         inst = Equity.of("NSE", "INTEGRITY")
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 5
             ws.send_json({
                 "type": "subscribe_bars",
@@ -1319,7 +1319,7 @@ class TestOnBarFrameIntegrityHook:
         base = datetime(2026, 7, 15, 10, 0).replace(tzinfo=ist)
         inst = Equity.of("NSE", "FORMTEST")
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 3
             ws.send_json({
                 "type": "subscribe_bars",
@@ -1359,7 +1359,7 @@ class TestOnBarFrameIntegrityHook:
         session.market_feed = mock_feed
         app = create_app(session=session)
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             # speed=1000 → delay per tick < 0.001s → no asyncio.sleep → finishes in ms
             ws.send_json({
@@ -1406,7 +1406,7 @@ class TestTerminalPathIsolation:
         app = create_app(session=session)
 
         import time
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             # paused=True keeps the task alive so the disconnect is mid-replay.
             ws.send_json({
@@ -1424,7 +1424,7 @@ class TestTerminalPathIsolation:
 
         # The dead connection's run must not linger: a fresh connection can
         # start a replay (and gets a replay-started, not an error/hang).
-        with TestClient(app).websocket_connect("/ws/stream") as ws2:
+        with TestClient(app).websocket_connect("/api/stream") as ws2:
             ws2._receive_timeout = 8
             ws2.send_json({
                 "type": "replay-start",
@@ -1463,7 +1463,7 @@ class TestTerminalPathIsolation:
         app = create_app(session=session)
 
         import time
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
 
             # --- First replay (paused so it stays alive) ---
@@ -1562,7 +1562,7 @@ class TestTerminalPathIsolation:
             candles[2].timestamp.replace(tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()
         )
 
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             ws.send_json({
                 "type": "replay-start",
@@ -1678,7 +1678,7 @@ class TestReplayContractFixes:
         self._patch_lake(monkeypatch, candles)
         first = candles[0]
 
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             ws.send_json({
                 "type": "replay-start",
@@ -1748,7 +1748,7 @@ class TestReplayContractFixes:
         app = create_app(session=session)
 
         import time
-        with TestClient(app).websocket_connect("/ws/stream") as ws1:
+        with TestClient(app).websocket_connect("/api/stream") as ws1:
             ws1._receive_timeout = 8
             ws1.send_json({
                 "type": "replay-start",
@@ -1766,7 +1766,7 @@ class TestReplayContractFixes:
                     break
             assert first is not None
 
-            with TestClient(app).websocket_connect("/ws/stream") as ws2:
+            with TestClient(app).websocket_connect("/api/stream") as ws2:
                 ws2._receive_timeout = 5
                 ws2.send_json({
                     "type": "replay-start",
@@ -1817,7 +1817,7 @@ class TestReplayContractFixes:
         self._patch_lake(monkeypatch, candles)
 
         import time
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             # Start paused so the run is armed, resume into a slow pace,
             # pause again, wait wall-clock without draining, then step.
@@ -1879,7 +1879,7 @@ class TestReplayContractFixes:
         self._patch_lake(monkeypatch, candles)
 
         import time
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             ws.send_json({
                 "type": "replay-start",
@@ -1916,7 +1916,7 @@ class TestReplayContractFixes:
         self._patch_lake(monkeypatch, candles)
 
         import time
-        with TestClient(_app()).websocket_connect("/ws/stream") as ws:
+        with TestClient(_app()).websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             ws.send_json({
                 "type": "replay-start",

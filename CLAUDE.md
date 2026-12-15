@@ -233,7 +233,7 @@ was wrong even before the shim removal.
 ### Indicator parity goldens (chart library, UI removed)
 
 The chart UI (`frontend/` + the `openalgo-charts` clone) was removed on
-2026-09-29; the REST + WS surface remains (`/api/charts/*`, `/ws/stream`) and
+2026-09-29; the REST + WS surface remains (`/api/*`, `/api/stream`) and
 is what tests and tooling target. What remains of the chart-library
 relationship is the **golden-parity gate**: `frontend/` used to depend on
 `openalgo-charts: file:../openalgo-charts`, a **gitignored** clone of an
@@ -282,10 +282,10 @@ evidence that the fixtures reflect the pin.
 
 Everything computational lives in the backend packages (`tradex_runtime`,
 `tradex_analytics`, `tradex_market_data`): bars from
-`/api/charts/history/{exchange}:{symbol}` (datalake-first, broker fallback),
+`/api/market/history/{instrument}` (datalake-first, broker fallback),
 indicators from the backend registry, backtests/scanners via `BacktestEngine`/
-`ScannerEngine` (`POST /api/charts/backtest`, `POST /api/charts/scanner/run`),
-and forming bars/replay over `/ws/stream` (`subscribe_bars`,
+`ScannerEngine` (`POST /api/analytics/backtest`, `POST /api/analytics/scanner/run`),
+and forming bars/replay over `/api/stream` (`subscribe_bars`,
 `replay_start/pause/resume/speed/stop`). Replay drives the SAME BarAggregator
 path as live quotes via `SyntheticTickGenerator`. Chart timestamps are UTC
 seconds of IST wall clock (`interfaces/src/tradex_interfaces/routes/chart.py`).
@@ -486,7 +486,7 @@ clock; a candidate measures VWAP, opening-range completeness, pace, beta, tick a
 news evidence from core session bars; the screener covers the Nifty 500 universe
 with elapsed-window pace; the sizer is fee-net and matches the Python fee legs;
 workspace state persists in the core blob store with a revision check; and bracket
-execution goes propose → confirm → core `POST /orders/bracket`.
+execution goes propose → confirm → core `POST /api/orders/bracket`.
 
 > **Correction (W5D, 2026-12-12).** This paragraph used to name the TypeScript
 > implementations (`marketData.ts`, `intradayIndicators.ts`, `intradayFees.ts`)

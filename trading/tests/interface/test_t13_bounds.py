@@ -53,7 +53,7 @@ def test_oversized_body_is_413_before_parse() -> None:
     client = TestClient(create_app(session=None), raise_server_exceptions=False)
     payload = json.dumps({"bars": [_bar(0)], "params": {"pad": "x" * (4 * 1024 * 1024)}})
     resp = client.post(
-        "/api/charts/transforms/heikin-ashi",
+        "/api/analytics/transforms/heikin-ashi",
         content=payload,
         headers={"Content-Type": "application/json"},
     )
@@ -71,7 +71,7 @@ def test_oversized_chunked_body_is_413() -> None:
         yield b'"}}'
 
     resp = client.post(
-        "/api/charts/transforms/heikin-ashi",
+        "/api/analytics/transforms/heikin-ashi",
         content=chunks(),
         headers={"Content-Type": "application/json"},
     )
@@ -86,7 +86,7 @@ def test_oversized_chunked_body_is_413() -> None:
 def test_transform_bars_beyond_cap_refused_pre_compute() -> None:
     client = TestClient(create_app(session=None))
     resp = client.post(
-        "/api/charts/transforms/heikin-ashi",
+        "/api/analytics/transforms/heikin-ashi",
         json={"bars": [_bar(i) for i in range(20_001)]},
     )
     assert resp.status_code == 422, resp.text
@@ -95,7 +95,7 @@ def test_transform_bars_beyond_cap_refused_pre_compute() -> None:
 def test_profile_bars_beyond_cap_refused_pre_compute() -> None:
     client = TestClient(create_app(session=None))
     resp = client.post(
-        "/api/charts/profiles/volume-profile",
+        "/api/analytics/profiles/volume-profile",
         json={"bars": [_bar(i) for i in range(20_001)]},
     )
     assert resp.status_code == 422, resp.text
@@ -143,7 +143,7 @@ def _ws_client() -> TestClient:
 
 def test_subscribe_bars_beyond_cap_refused() -> None:
     client = _ws_client()
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_json(
             {
                 "type": "subscribe_bars",

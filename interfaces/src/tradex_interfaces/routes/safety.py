@@ -23,6 +23,7 @@ from tradex_interfaces.contracts import (
     SafetyKillSwitchResponse,
     SafetyLiveOrdersResponse,
     SafetyStatusResponse,
+    SafetyWireResponse,
 )
 from tradex_interfaces.routes.deps import get_session
 
@@ -31,7 +32,7 @@ log = logging.getLogger(__name__)
 #: Prefix of ``ExecutionEngine.arm_live``'s refusal while the switch is tripped.
 _ARM_WHILE_TRIPPED = "cannot arm live orders while the kill switch is tripped"
 
-router = APIRouter(prefix="/safety", tags=["safety"])
+router = APIRouter(prefix="/api/safety", tags=["safety"])
 
 
 class KillSwitchRequest(BaseModel):
@@ -197,3 +198,15 @@ async def safety_live_orders(
 
 
 __all__ = ["router"]
+
+
+@router.get("/report", response_model=SafetyWireResponse)
+async def safety_report(session: Any | None = Depends(get_session)) -> SafetyWireResponse:
+    """The whole safety picture in one call (AC-17): feed state, unresolved
+    UNKNOWN orders, reconciliation drift by derived severity, and each
+    strategy's lifecycle. ``build_safety_report`` derives every number. No
+    session is reported as absent, not as an error: an unbooted server is
+    itself a safety fact."""
+    from tradex_interfaces.safety import build_safety_report
+
+    return SafetyWireResponse.model_validate(build_safety_report(session).to_wire())

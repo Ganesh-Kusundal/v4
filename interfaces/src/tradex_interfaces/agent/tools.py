@@ -794,7 +794,7 @@ def _ist_text(epoch: Any) -> Any:
 
 def list_indicators() -> dict[str, Any]:
     """MCP tool: the indicator registry, compacted to ids and parameter defaults."""
-    data = _api("GET", "/api/charts/indicators")
+    data = _api("GET", "/api/analytics/indicators")
     if data.get("ok") is False:
         return dict(data)
     return {
@@ -838,7 +838,7 @@ def compute_indicator(
         # The route's default window is 10 days: too few daily bars for most indicators.
         anchor = datetime.fromisoformat(str(end)[:10]) if end else datetime.now()
         body["from"] = _ist_epoch((anchor - timedelta(days=500)).date().isoformat())
-    data = _api("POST", "/api/charts/indicators/compute", body=body)
+    data = _api("POST", "/api/analytics/indicators/compute", body=body)
     if data.get("ok") is False:
         return dict(data)
     points = data.get("points") or []
@@ -865,7 +865,7 @@ def run_scanner(*, scanner: str, as_of: str, window_days: int = 30) -> dict[str,
     """MCP tool: run one registered scanner over its universe as of an instant."""
     data = _api(
         "POST",
-        "/api/charts/scanner/run",
+        "/api/analytics/scanner/run",
         body={"id": scanner, "as_of": as_of, "window_days": int(window_days)},
     )
     return {**data, "as_of": as_of, "source": "datalake"} if data.get("ok") is not False else data
@@ -883,7 +883,7 @@ def get_seasonality(
         "from": _ist_epoch(f"{first}-01-01"),
         "params": {"startYear": first},
     }
-    data = _api("POST", "/api/charts/seasonality", body=body)
+    data = _api("POST", "/api/analytics/seasonality", body=body)
     if data.get("ok") is False:
         return dict(data)
     return {"symbol": body["symbol"], "table": data.get("table"), **(data.get("meta") or {})}
@@ -907,7 +907,7 @@ def get_correlation(
 
 def get_trading_state() -> dict[str, Any]:
     """MCP tool: the safety gates and the trading-day state (read-only)."""
-    return {"safety": _api("GET", "/safety"), "day": _api("GET", "/day-state")}
+    return {"safety": _api("GET", "/api/safety"), "day": _api("GET", "/api/system/day-state")}
 
 
 def propose_order(*, candidate_id: str) -> dict[str, Any]:

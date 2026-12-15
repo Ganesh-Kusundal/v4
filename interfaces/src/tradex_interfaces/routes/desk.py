@@ -90,7 +90,7 @@ def create_desk_router(
     state_provider: StateProvider | None = None,
     state_sink: StateSink | None = None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/desk", tags=["desk"])
+    router = APIRouter(prefix="/api/desk", tags=["desk"])
 
     def _desk() -> Desk:
         if desk is None:

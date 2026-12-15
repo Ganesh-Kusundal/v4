@@ -1,4 +1,4 @@
-"""Phase 3 of the one-API-surface plan: the ``/api/`` namespace."""
+"""The ``/api/`` namespace (one-API-surface plan, Phases 3 and 5)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from tradex_brokers.paper.adapter import PaperBroker
-from tradex_interfaces.api_namespace import _KEEP, ALIAS_METRIC, new_path
 from tradex_interfaces.fastapi_app import create_app
 
 _ROOT_PROBES = {"/health/live", "/health/ready", "/metrics"}
@@ -23,34 +22,24 @@ def _paper_app():  # noqa: ANN202
     return create_app(session=SimpleNamespace(broker=broker, broker_id="paper"))
 
 
-def test_every_live_route_is_under_api_and_every_old_path_is_deprecated() -> None:
+def test_every_route_is_under_api_except_the_probes() -> None:
     paths = create_app().openapi()["paths"]
-    live = {
-        path for path, ops in paths.items()
-        if not all(op.get("deprecated") for op in ops.values())
-    }
-    assert {p for p in live if not p.startswith("/api/")} == _ROOT_PROBES
-    for path in paths:
-        target = new_path(path)
-        if target is _KEEP:
-            continue
-        assert path not in live, f"{path} is in the table but not deprecated"
-        if target is not None:
-            assert set(paths[target]) == set(paths[path]), f"{target} lacks a method of {path}"
-            assert target in live
+    assert {p for p in paths if not p.startswith("/api/")} == _ROOT_PROBES
+    assert not [p for p, ops in paths.items() if any(op.get("deprecated") for op in ops.values())]
 
 
-def test_an_alias_answers_like_its_new_path_and_only_the_alias_is_counted() -> None:
-    app = _paper_app()
-    client = TestClient(app)
-    old, new = client.get("/safety"), client.get("/api/safety")
-    assert old.status_code == new.status_code == 200
-    assert old.json() == new.json()
-    hits = app.state.metrics.counter(ALIAS_METRIC)
-    assert hits.value(path="/safety") == 1
-    assert hits.value(path="/api/safety") == 0
-    assert client.get("/health").status_code == 200  # deprecated with no twin
-    assert hits.value(path="/health") == 1
+def test_old_paths_are_gone() -> None:
+    client = TestClient(_paper_app())
+    assert client.get("/api/safety").status_code == 200
+    for gone in (
+        "/safety", "/orders", "/day-state", "/v1/news", "/api/charts/indicators",
+        "/health", "/positions", "/holdings", "/account", "/quotes/NSE:RELIANCE",
+        "/history/NSE:RELIANCE", "/v1/health", "/v1/brokers", "/extensions",
+        "/api/charts/history/NSE:RELIANCE", "/api/charts/symbols",
+        "/api/charts/account", "/api/charts/book", "/api/charts/safety",
+    ):
+        assert client.get(gone, headers={"Accept": "application/json"}).status_code == 404, gone
+    assert client.post("/api/lake/candles", json={}).status_code in (404, 405)
 
 
 def test_the_new_quote_route_speaks_the_one_wire_convention() -> None:
@@ -82,19 +71,9 @@ def test_system_status_names_the_brokers_and_who_is_asked_first() -> None:
     assert set(body) == {"status", "ready", "brokers", "primaries", "capabilities", "feed"}
 
 
-def test_the_stream_has_its_api_path_and_old_paths_are_counted() -> None:
-    import contextlib
-
-    app = _paper_app()
-    assert {"/api/stream", "/stream", "/ws/stream"} <= {
-        getattr(route, "path", None) for route in app.router.routes
+def test_the_stream_answers_only_at_its_api_path() -> None:
+    ws_paths = {
+        route.path for route in _paper_app().router.routes
+        if type(route).__name__ == "APIWebSocketRoute"
     }
-    client = TestClient(app)
-    for path in ("/api/stream", "/stream"):
-        # This bare session has no bus, so the stream closes at once; the
-        # handshake is what is counted.
-        with contextlib.suppress(Exception), client.websocket_connect(path) as ws:
-            ws.receive_json()
-    hits = app.state.metrics.counter(ALIAS_METRIC)
-    assert hits.value(path="/stream") == 1
-    assert hits.value(path="/api/stream") == 0
+    assert ws_paths == {"/api/stream"}

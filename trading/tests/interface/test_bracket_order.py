@@ -149,7 +149,7 @@ class _FakeSession:
 
 def _post_bracket(client: TestClient, key: str, body: dict | None = None) -> Any:
     return client.post(
-        "/orders/bracket",
+        "/api/orders/bracket",
         json=body if body is not None else _bracket_body(),
         headers={"Idempotency-Key": key},
     )
@@ -169,7 +169,7 @@ def test_bracket_no_session_503() -> None:
 def test_bracket_requires_idempotency_key() -> None:
     session = _FakeSession()
     client = TestClient(create_app(session=session))
-    resp = client.post("/orders/bracket", json=_bracket_body())
+    resp = client.post("/api/orders/bracket", json=_bracket_body())
     assert resp.status_code == 422, resp.text
     assert session.engine.submitted == []
 
@@ -181,7 +181,7 @@ def test_bracket_rejects_missing_protective_prices() -> None:
     del body["stop_loss_price"]
     del body["target_price"]
     headers = {"Idempotency-Key": "bracket-missing-protection"}
-    resp = client.post("/orders/bracket", json=body, headers=headers)
+    resp = client.post("/api/orders/bracket", json=body, headers=headers)
     assert resp.status_code == 422, resp.text
     assert session.engine.submitted == []
 
@@ -192,7 +192,7 @@ def test_bracket_rejects_invalid_protective_ordering() -> None:
     client = TestClient(create_app(session=session))
     body = _bracket_body(price="2500.00", stop_loss_price="2600.00", target_price="2700.00")
     headers = {"Idempotency-Key": "bracket-bad-order"}
-    resp = client.post("/orders/bracket", json=body, headers=headers)
+    resp = client.post("/api/orders/bracket", json=body, headers=headers)
     assert resp.status_code == 422, resp.text
     assert session.engine.submitted == []
 
@@ -287,7 +287,7 @@ def test_bracket_modify_sends_composite_with_defaults() -> None:
     client = TestClient(create_app(session=session))
 
     resp = client.put(
-        "/orders/bracket-9",
+        "/api/orders/bracket-9",
         json={"target_price": "2700.00"},
         headers={"Idempotency-Key": "bracket-modify-1"},
     )
@@ -316,7 +316,7 @@ def test_bracket_modify_invalid_ordering_422() -> None:
     client = TestClient(create_app(session=session))
 
     resp = client.put(
-        "/orders/bracket-9",
+        "/api/orders/bracket-9",
         json={"target_price": "2400.00"},  # below stop 2450 — invalid for BUY
         headers={"Idempotency-Key": "bracket-modify-bad"},
     )
@@ -337,7 +337,7 @@ def test_bracket_delete_cancels_via_engine() -> None:
     client = TestClient(create_app(session=session))
 
     resp = client.delete(
-        "/orders/bracket-9",
+        "/api/orders/bracket-9",
         headers={"Idempotency-Key": "bracket-cancel-1"},
     )
     assert resp.status_code == 200, resp.text

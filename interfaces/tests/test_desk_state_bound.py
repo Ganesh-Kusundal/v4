@@ -22,19 +22,19 @@ def test_desk_state_answers_and_keeps_a_synced_heatmap(monkeypatch) -> None:
     for key, value in _RISK.items():
         monkeypatch.setenv(key, value)
     client = TestClient(create_app())
-    first = client.get("/desk/state")
+    first = client.get("/api/desk/state")
     assert first.status_code == 200, first.text
     assert first.json()["sectors"] == []
 
     synced = client.post(
-        "/desk/workspace/heatmap",
+        "/api/desk/workspace/heatmap",
         json={"as_of": "2026-12-14", "sectors": [{"sector": "IT", "status": "Strong"}]},
     )
     assert synced.status_code == 200, synced.text
-    assert [s["sector"] for s in client.get("/desk/state").json()["sectors"]] == ["IT"]
+    assert [s["sector"] for s in client.get("/api/desk/state").json()["sectors"]] == ["IT"]
 
 
 def test_desk_state_stays_unbound_without_a_risk_policy(monkeypatch) -> None:
     for key in _RISK:
         monkeypatch.delenv(key, raising=False)
-    assert TestClient(create_app()).get("/desk/state").status_code == 503
+    assert TestClient(create_app()).get("/api/desk/state").status_code == 503

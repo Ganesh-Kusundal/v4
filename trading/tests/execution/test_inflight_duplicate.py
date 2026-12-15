@@ -125,7 +125,7 @@ def test_route_maps_inflight_receipt_to_409() -> None:
 
     client = TestClient(create_app(session=_FakeSession(_FakeEngine())))
     resp = client.post(
-        "/orders",
+        "/api/orders",
         json={
             "exchange": "NSE",
             "symbol": "RELIANCE",

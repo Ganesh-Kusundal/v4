@@ -1,4 +1,4 @@
-"""POST /api/charts/seasonality — heatmap table over a datalake bar window.
+"""POST /api/analytics/seasonality — heatmap table over a datalake bar window.
 
 Offline only: the app is built session-less, so bars come purely from the
 parquet datalake (no broker, no network). Tests never fail on empty data:
@@ -37,7 +37,7 @@ TO = _utc(2026, 9, 8)
 def test_unknown_symbol_returns_empty_table_not_500() -> None:
     client = _client()
     r = client.post(
-        "/api/charts/seasonality",
+        "/api/analytics/seasonality",
         json={"exchange": "NSE", "symbol": "NO_SUCH_SYMBOL_XYZ", "interval": "D"},
     )
     assert r.status_code == 200, r.text
@@ -51,7 +51,7 @@ def test_unknown_symbol_returns_empty_table_not_500() -> None:
 def test_bad_body_param_string_cutoff_422() -> None:
     client = _client()
     r = client.post(
-        "/api/charts/seasonality",
+        "/api/analytics/seasonality",
         json={
             "exchange": "NSE",
             "symbol": "RELIANCE",
@@ -65,7 +65,7 @@ def test_bad_body_param_string_cutoff_422() -> None:
 def test_bad_query_param_422() -> None:
     client = _client()
     r = client.post(
-        "/api/charts/seasonality?cutoffPercent=abc",
+        "/api/analytics/seasonality?cutoffPercent=abc",
         json={"exchange": "NSE", "symbol": "RELIANCE", "interval": "D"},
     )
     assert r.status_code == 422, r.text
@@ -74,7 +74,7 @@ def test_bad_query_param_422() -> None:
 def test_response_shape_table_meta_with_or_without_data() -> None:
     client = _client()
     r = client.post(
-        "/api/charts/seasonality",
+        "/api/analytics/seasonality",
         json={
             "exchange": "NSE",
             "symbol": "RELIANCE",
@@ -104,7 +104,7 @@ def test_response_shape_table_meta_with_or_without_data() -> None:
 def test_camelcase_body_params_mapped_to_snake_in_meta() -> None:
     client = _client()
     r = client.post(
-        "/api/charts/seasonality",
+        "/api/analytics/seasonality",
         json={
             "exchange": "NSE",
             "symbol": "NO_SUCH_SYMBOL_XYZ",
@@ -119,7 +119,7 @@ def test_camelcase_body_params_mapped_to_snake_in_meta() -> None:
 def test_query_params_override_body_params() -> None:
     client = _client()
     r = client.post(
-        "/api/charts/seasonality?cutoffPercent=7",
+        "/api/analytics/seasonality?cutoffPercent=7",
         json={
             "exchange": "NSE",
             "symbol": "NO_SUCH_SYMBOL_XYZ",

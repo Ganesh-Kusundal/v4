@@ -260,7 +260,7 @@ def test_a_second_turn_is_refused_while_one_is_running(client, app, scripted) ->
 def test_a_tool_can_call_the_apps_own_routes(client, app, scripted) -> None:
     """`_api` runs the app's route in-process from the turn's worker thread."""
 
-    @app.get("/safety")
+    @app.get("/api/safety")
     def _safety() -> dict:
         return {"orders_allowed": False, "orders_allowed_reason": "kill switch"}
 

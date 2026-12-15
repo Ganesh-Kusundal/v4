@@ -15,14 +15,12 @@ import asyncio
 import threading
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
 
-import tradex_interfaces.routes.chart as chart_module  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 from tradex_interfaces.routes import stream_indicators as si  # noqa: E402
 
@@ -61,38 +59,6 @@ async def _get(app, path: str, **kwargs):
         return await client.get(path, **kwargs)
 
 
-def test_chart_history_lake_read_leaves_event_loop_free() -> None:
-    beat = _Heartbeat()
-    chart_module._history_cache._entries.clear()
-
-    def blocking_history(*args):
-        beat.park()
-        return SimpleNamespace(candles=[])
-
-    with patch(
-        "tradex_market_data.window_loader.ParquetMarketProvider"
-    ) as provider_cls:
-        provider_cls.return_value.history.side_effect = blocking_history
-
-        async def scenario():
-            task = asyncio.create_task(beat.run())
-            try:
-                return await _get(
-                    create_app(session=None),
-                    "/api/charts/history/NSE:T13PROBE",
-                    params={"interval": "5m", "from": 1700000000, "to": 1700003600},
-                )
-            finally:
-                await task
-
-        response = asyncio.run(scenario())
-
-    assert beat.observed, "the datalake provider was never called"
-    assert beat.observed[0] > 0, (
-        "chart history ran the parquet read on the event loop; /ws/stream "
-        "shares that loop and would stall for the whole read"
-    )
-    assert response.status_code == 200, response.text
 
 
 def test_broker_account_call_leaves_event_loop_free() -> None:
@@ -101,14 +67,15 @@ def test_broker_account_call_leaves_event_loop_free() -> None:
     class _FakeBroker:
         def get_account(self):
             beat.park()
-            return SimpleNamespace(balance="100", margin="10", equity="110")
+            money = SimpleNamespace(amount=100, currency="INR")
+            return SimpleNamespace(balance=money, margin=money, equity=money)
 
     session = SimpleNamespace(broker=_FakeBroker())
 
     async def scenario():
         task = asyncio.create_task(beat.run())
         try:
-            return await _get(create_app(session=session), "/account")
+            return await _get(create_app(session=session), "/api/portfolio")
         finally:
             await task
 
@@ -116,7 +83,7 @@ def test_broker_account_call_leaves_event_loop_free() -> None:
 
     assert beat.observed, "broker.get_account was never called"
     assert beat.observed[0] > 0, (
-        "GET /account ran the sync broker REST call on the event loop"
+        "GET /api/portfolio ran the sync broker REST call on the event loop"
     )
     assert response.status_code == 200, response.text
 

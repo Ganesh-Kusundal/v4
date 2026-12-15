@@ -10,10 +10,10 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
+from tradex_domain.errors import SDKError
 from tradex_execution.projection import execution_projection
 
 from tradex_interfaces._helpers import serialize_position
-from tradex_interfaces.contracts import HoldingRow
 from tradex_interfaces.models import PositionResponse
 from tradex_interfaces.routes.deps import (
     get_session,
@@ -56,21 +56,10 @@ def _position_rows(session: Any) -> list[PositionResponse]:
     return result
 
 
-@router.get("/positions", response_model=list[PositionResponse])
-async def get_positions(
-    instrument: str | None = None,
-    session: Any | None = Depends(get_session),
-) -> list[PositionResponse]:
-    if session is None:
-        return []
-    result = _position_rows(session)
-    if instrument is not None:
-        result = [p for p in result if instrument.lower() in p.instrument.lower()]
-    return result
 
 
 @router.get(
-    "/portfolio/export.csv",
+    "/api/portfolio/export.csv",
     response_class=PlainTextResponse,
     responses={200: {"description": "Portfolio positions as CSV", "content": {"text/csv": {}}}},
 )
@@ -125,31 +114,19 @@ async def export_portfolio_csv(
     return PlainTextResponse("\n".join(lines), media_type="text/csv")
 
 
-@router.get("/holdings", response_model=list[HoldingRow])
-async def get_holdings(session: Any = Depends(require_session(400))) -> list[HoldingRow]:
-    """Get holdings (long-term positions)."""
-    # The same live book as ``/positions``. The broker's own holdings read is
-    # deliberately NOT the source here: for paper the session's fill path
-    # never writes the broker's position dict (``PaperFillSource`` owns no
-    # projection, so the engine books the OMS cache), so a ``/holdings`` that
-    # read ``broker.get_holdings()`` would report a flat account for a session
-    # holding a filled position — the stub this replaces.
-    portfolio = get_session_portfolio(session)
-    return [
-        HoldingRow(
-            instrument_id=str(position.instrument.instrument_id),
-            quantity=float(position.quantity.value),
-        )
-        for position in portfolio.positions
-        if float(position.quantity.value) != 0.0
-    ]
 
 
 class PortfolioAccount(BaseModel):
-    balance: float
-    margin: float
-    equity: float
-    currency: str
+    """What the broker reported. A figure it did not report is null, never zero."""
+
+    balance: float | None = None
+    margin: float | None = None
+    equity: float | None = None
+    currency: str = "INR"
+
+
+def _amount(money: Any) -> float | None:
+    return float(money.amount) if money is not None else None
 
 
 class PortfolioPosition(BaseModel):
@@ -175,13 +152,19 @@ async def get_portfolio(session: Any | None = Depends(get_session)) -> Portfolio
     ``/holdings`` and ``/account``."""
     if session is None:
         return PortfolioResponse(positions=[])
-    acct = await asyncio.to_thread(session.broker.get_account)
+    read_account = getattr(session.broker, "get_account", None)
+    try:
+        acct = await asyncio.to_thread(read_account) if read_account else None
+    except (SDKError, OSError, ValueError, RuntimeError):
+        # A funds-call failure must not turn a working book into an error:
+        # the money is unknown (null, never a made-up zero), the book is not.
+        acct = None
     return PortfolioResponse(
-        account=PortfolioAccount(
-            balance=float(acct.balance.amount),
-            margin=float(acct.margin.amount),
-            equity=float(acct.equity.amount),
-            currency=acct.balance.currency,
+        account=acct and PortfolioAccount(
+            balance=_amount(acct.balance),
+            margin=_amount(acct.margin),
+            equity=_amount(acct.equity),
+            currency=getattr(acct.balance, "currency", "INR"),
         ),
         positions=[
             PortfolioPosition(

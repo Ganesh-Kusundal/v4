@@ -62,6 +62,10 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+
+
+
+
 class ApiErrorDetail(BaseModel):
     """One error object inside the ``{error: {...}}`` envelope (W4A T4 prep).
 
@@ -253,12 +257,6 @@ class SeasonalityRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class SymbolsResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    symbols: list[dict[str, Any]]
-    source: str
-    universe: str | None = None
 
 
 class HistoryResponse(VersionedResponse):
@@ -308,21 +306,8 @@ class SeasonalityResponse(VersionedResponse):
     meta: dict[str, Any]
 
 
-class BookResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    orders: list[dict[str, Any]]
-    positions: list[dict[str, Any]]
 
 
-class ChartAccountResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    account_id: str
-    balance: str
-    margin: str
-    unrealized_pnl: str
-    positions: list[dict[str, Any]]
 
 
 class StrategiesResponse(VersionedResponse):
@@ -383,17 +368,8 @@ class WorkspacePutResponse(VersionedResponse):
     updated_at: str | None = None
 
 
-class HoldingRow(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    instrument_id: str
-    quantity: float
 
 
-class ExtensionsResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    capabilities: dict[str, Any]
 
 
 class RestrictionsResponse(VersionedResponse):
@@ -535,14 +511,6 @@ class LakeBacktestIntradayScreenerResponse(_LakeEnvelope):
     has_gap: bool
 
 
-class LakeCandlesResponse(_LakeEnvelope):
-    """``POST /api/lake/candles`` success envelope."""
-
-    ok: bool
-    source: str
-    symbol: str
-    interval: str
-    bars: list[dict[str, Any]]
 
 
 class LakeGapSyncResponse(_LakeEnvelope):
@@ -1157,27 +1125,8 @@ class CompatBrokerRow(CompatBrokerHealthRow):
     capabilities: Any = None
 
 
-class CompatHealthResponse(BaseModel):
-    """``GET /v1/health`` — summary always; ``brokers``/``feed`` only when
-    the caller passes the API-key check. The route uses
-    ``response_model_exclude_none=True`` so the unauthorised summary keeps
-    its exact two-key shape (``status``/``ready`` are never ``None``)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: str
-    ready: bool
-    brokers: list[CompatBrokerHealthRow] | None = None
-    feed: dict[str, Any] | None = None
 
 
-class CompatBrokersResponse(BaseModel):
-    """``GET /v1/brokers`` — broker rows plus the configured primaries."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    brokers: list[CompatBrokerRow]
-    primaries: dict[str, Any]
 
 
 class CompatNewsResponse(BaseModel):
@@ -1349,15 +1298,11 @@ __all__ = [
     "MAX_SUBSCRIBE_INSTRUMENTS",
     "BacktestRequest",
     "BacktestResponse",
-    "BookResponse",
     "BracketOrderRequestDto",
-    "ChartAccountResponse",
-    "ExtensionsResponse",
     "FutureChainResponse",
     "FutureContract",
     "HistoryBar",
     "HistoryResponse",
-    "HoldingRow",
     "IndicatorCatalogueResponse",
     "IndicatorComputeRequest",
     "IndicatorComputeResponse",
@@ -1376,7 +1321,6 @@ __all__ = [
     "SeriesComputeRequest",
     "SeriesTransformResponse",
     "StrategiesResponse",
-    "SymbolsResponse",
     "WSIndicatorSubRequest",
     "WSIndicatorUnsubRequest",
     "WSReplaySeekRequest",
@@ -1427,7 +1371,6 @@ __all__ = [
     "ResearchRunSubmitResponse",
     "LakeBacktestIntradayScreenerResponse",
     "LakeBreadthResponse",
-    "LakeCandlesResponse",
     "LakeCorrelationResponse",
     "LakeGapSyncResponse",
     "LakeGapSyncStatusResponse",
@@ -1440,8 +1383,6 @@ __all__ = [
     "RestrictionsResponse",
     "CompatBrokerHealthRow",
     "CompatBrokerRow",
-    "CompatBrokersResponse",
-    "CompatHealthResponse",
     "CompatNewsResponse",
     "DayStateResponse",
     "RunStatusResponse",

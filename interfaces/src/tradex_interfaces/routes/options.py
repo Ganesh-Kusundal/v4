@@ -28,7 +28,7 @@ from tradex_interfaces.contracts import (
     VolSurfaceResponse,
 )
 
-router = APIRouter(prefix="/options", tags=["options"])
+router = APIRouter(prefix="/api/options", tags=["options"])
 
 
 def _call(fn: object, **kwargs: object) -> dict:

@@ -1,4 +1,4 @@
-"""``/api/research-artifacts`` — revisioned artifacts over the agent entity store (W4A T8).
+"""``/api/research/artifacts`` — revisioned artifacts over the agent entity store (W4A T8).
 
 Node kept artifacts in a process list of revisions; here each artifact is one
 entity (kind ``research-artifacts``) in the W4D ``AgentStore`` whose payload
@@ -34,7 +34,7 @@ from tradex_interfaces.contracts import (
 )
 from tradex_interfaces.routes.agent import get_agent_store
 
-router = APIRouter(prefix="/api/research-artifacts", tags=["research-artifacts"])
+router = APIRouter(prefix="/api/research/artifacts", tags=["research-artifacts"])
 
 _KIND = "research-artifacts"
 _MAX_DIFF_CELLS = 1_000_000

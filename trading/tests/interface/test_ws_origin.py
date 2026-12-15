@@ -30,7 +30,7 @@ def test_ws_origin_mismatch_rejected(monkeypatch):
     client = TestClient(app)
     with pytest.raises(Exception):
         with client.websocket_connect(
-            "/ws/stream", headers={"Origin": "https://evil.example"}
+            "/api/stream", headers={"Origin": "https://evil.example"}
         ):
             pass
 

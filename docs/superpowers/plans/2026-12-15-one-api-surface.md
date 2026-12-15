@@ -578,3 +578,45 @@ Supersedes the single `data_broker` wording above.
 - Checks: tsc 0 errors, lint-ui clean, 703/703 frontend tests; on the dev UI the
   Intraday Edge page loads from `/api/desk/state`, `/api/lake/*`,
   `/api/market/heatmap` and history returns 1500 5m bars from the datalake.
+
+### Phase 5, first slice (2026-12-15, uncommitted)
+
+- The 42 old paths whose handler only moved are gone: each route module now
+  declares its `/api/` path, and the twin-making code in `api_namespace.py` is
+  deleted. `/ws/stream` and `/stream` are gone; the stream is `/api/stream`.
+- The assistant's own tools called five old paths (`/api/charts/indicators*`,
+  `scanner/run`, `seasonality`, `/safety`, `/day-state`). A UI pass would not
+  have shown them in the alias metric. Moved to the new paths.
+- SPA fallback reserves `/api/`, `/health`, `/metrics` only.
+- 48 test files rewritten to the new paths (path strings only).
+- Left: the 15 paths in `api_namespace.REPLACED`. A different route replaces
+  each one, so their tests need porting to the new response shape before the
+  handlers can go. Zero alias hits on them over a full UI pass.
+- Checks: `interfaces/tests` 389 passed; `trading/tests/interface` 678 passed,
+  26 failed (the same lake-golden and kill-switch baseline); frontend tsc 0
+  errors, lint clean, 703/703; rebuilt `dist` served on :8000, seven pages
+  walked, alias metric empty, old paths 404, `/api/stream` opens.
+
+### Phase 5, second slice (2026-12-15, uncommitted)
+
+- The last 15 old paths are gone, with their handlers, the helpers only they
+  used, eight response models, and `api_namespace.py` itself (no aliases are
+  left to count). Routes outside `/api/`: `/health/live`, `/health/ready`,
+  `/metrics`. Guard: `tests/test_removed_surfaces.py`.
+- One entry in the Phase 3 table was wrong. `/api/charts/safety` was not
+  replaced by `/api/safety`: it is the AC-17 safety report (unknown orders,
+  reconciliation, feed). Kept, at `/api/safety/report`.
+- Porting the tests found three things the old routes did and
+  `/api/portfolio` did not; all fixed in the new route:
+  - a failed funds call returned an error instead of the book (now
+    `account: null`, positions still served);
+  - a broker reporting no margin or equity crashed it (figures are now
+    nullable: unknown is null, never zero);
+  - a session with no broker object crashed it.
+- Deleted with no replacement (no caller but their own tests): datalake symbol
+  listing (`/api/charts/symbols`), `/api/lake/candles` with its parity suite
+  and golden, the chart-history response cache, the chart order-type map.
+- Tests deleted rather than ported, because the behaviour went with the route:
+  chart-history interval validation, resample parity against a direct series,
+  indicator points aligned to chart-history bars, holdings filtering of flat
+  positions, `mark_stale` on a position row.

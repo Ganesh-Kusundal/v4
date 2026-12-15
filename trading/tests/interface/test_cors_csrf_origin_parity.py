@@ -44,7 +44,7 @@ def _make_app() -> Any:
 def _cors_allows(client: TestClient, origin: str) -> bool:
     """True when the CORS preflight approves *origin*."""
     r = client.options(
-        "/orders",
+        "/api/orders",
         headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
     )
     return (

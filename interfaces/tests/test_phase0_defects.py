@@ -34,7 +34,7 @@ def test_desk_confirm_on_a_venue_without_brackets_is_a_client_error() -> None:
 
     app = FastAPI()
     app.include_router(create_desk_router(SimpleNamespace(confirm=refuse)))
-    resp = TestClient(app).post("/desk/proposals/p1/confirm")
+    resp = TestClient(app).post("/api/desk/proposals/p1/confirm")
     assert resp.status_code == 422
     assert "super orders" in resp.text
 
@@ -65,15 +65,15 @@ def test_quotes_route_uses_the_shared_quote_service() -> None:
     broker.reference_price = reference
     app = create_app(session=SimpleNamespace(broker=broker, broker_id="paper"))
     client = TestClient(app)
-    first = client.get("/quotes/NSE:RELIANCE")
+    first = client.get("/api/market/quotes/NSE:RELIANCE")
     assert first.status_code == 200
     body = first.json()
-    assert body["last_price"] == 1281.9
-    assert body["instrument_id"] == "NSE:RELIANCE"
-    assert body["timestamp"].startswith("2026-12-14T15:29")
-    assert client.get("/quotes/NSE:RELIANCE").json()["last_price"] == 1281.9
+    assert body["ltp"] == 1281.9
+    assert body["instrument"] == "NSE:RELIANCE"
+    assert body["ts"] == int(stamp.timestamp() * 1000)
+    assert client.get("/api/market/quotes/NSE:RELIANCE").json()["ltp"] == 1281.9
     assert calls == ["RELIANCE"]  # second read came from the 1 s cache
-    assert client.get("/quotes/NSE:NOPE123").status_code == 404
+    assert client.get("/api/market/quotes/NSE:NOPE123").status_code == 404
 
 
 
