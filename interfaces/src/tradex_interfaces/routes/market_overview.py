@@ -44,7 +44,15 @@ _LAKE_ALIASES = {
     "^CNXENERGY": "NIFTYENERGY",
 }
 
+#: The app binds the market graph's Yahoo client here (``_wire_compat``);
+#: without an app (the agent MCP server) one is built on first use.
 _yahoo: object | None = None
+
+
+def bind_yahoo(broker: object | None) -> None:
+    """Use *broker* (the market graph's Yahoo client) for the Yahoo fallback."""
+    global _yahoo
+    _yahoo = broker
 
 
 def _yahoo_bars(symbol: str, days: int) -> list[Bar]:

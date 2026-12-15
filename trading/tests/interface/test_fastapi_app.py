@@ -1847,8 +1847,11 @@ def test_booted_session_shares_one_market_graph_with_the_app(tmp_path) -> None:
         app = create_app(session=session)
         assert app.state.router is graph.router
         assert app.state.directory is graph.directory
-        assert app.state.history is graph.history
         assert app.state.runtimes is graph.runtimes
         assert "paper" in graph.config.brokers
+        from tradex_interfaces.routes import market_overview
+
+        yahoo = graph.runtimes.get("yahoo")
+        assert market_overview._yahoo is getattr(yahoo, "broker", None)
     finally:
         session.stop()

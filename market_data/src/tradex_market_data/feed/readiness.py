@@ -29,10 +29,6 @@ class FeedState(StrEnum):
     RESYNCHRONIZING = "resynchronizing"
     READY = "ready"
     DEGRADED = "degraded"
-    # Hub-only states (gateway LiveHub vocabulary, merged here so the feed has
-    # exactly one enum; W3B T6). The order gate treats them as "not ready".
-    SWITCHING = "switching"
-    NO_FEED = "no_feed"
     HALTED = "halted"
 
 

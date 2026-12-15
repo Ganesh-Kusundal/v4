@@ -201,14 +201,8 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
     try:
         yield
     finally:
-        # Compat-router teardown (W3B T10): stop its hub + executors; the
-        # broker session itself is stopped by _stop_bound_session below.
-        _hub = getattr(app.state, "hub", None)
-        if _hub is not None:
-            try:
-                _hub.stop()
-            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
-                pass
+        # Compat-router teardown (W3B T10): shut its executors; the broker
+        # session itself is stopped by _stop_bound_session below.
         for _name in ("batch_executor", "history_executor", "executor"):
             _ex = getattr(app.state, _name, None)
             if _ex is not None:
@@ -260,7 +254,6 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
 
         from tradex_interfaces.routes._compat_v1 import (
             _run,
-            _run_history,
             wire_compat_state,
         )
 
@@ -286,8 +279,8 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
             app.state.runtimes = {
                 name: BrokerRuntime(name, session.broker, session=session)
             }
-        # Compat counters live on their own _Metrics (hub callbacks use
-        # inc/set signatures the core MetricsRegistry does not expose).
+        # Compat counters live on their own _Metrics (router callbacks use an
+        # inc signature the core MetricsRegistry does not expose).
         # wire_compat_state reads app.state.metrics — hide the core
         # registry during wiring, then restore it so core /metrics keeps
         # rendering the observability registry.
@@ -296,16 +289,13 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         app.state.executor = ThreadPoolExecutor(
             max_workers=cfg.broker_workers, thread_name_prefix="compat-broker"
         )
-        app.state.batch_executor = ThreadPoolExecutor(
-            max_workers=cfg.broker_workers, thread_name_prefix="compat-batch"
-        )
-        app.state.history_executor = ThreadPoolExecutor(
-            max_workers=max(2, cfg.broker_workers // 2),
-            thread_name_prefix="compat-history",
-        )
         app.state.run = partial(_run, app.state)
-        app.state.run_history = partial(_run_history, app.state)
         wire_compat_state(app, graph)
+        # One Yahoo client: the overview loader uses the graph's, so its
+        # history cache is shared with /v1/news and YH: quotes.
+        from tradex_interfaces.routes.market_overview import bind_yahoo
+
+        bind_yahoo(getattr(app.state.runtimes.get("yahoo"), "broker", None))
         app.state.compat_metrics = app.state.metrics
         if _core_metrics is not None:
             app.state.metrics = _core_metrics

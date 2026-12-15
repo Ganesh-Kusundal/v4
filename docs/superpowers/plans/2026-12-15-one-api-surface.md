@@ -429,3 +429,20 @@ Phase 1 progress (2026-12-15):
 - Two differences from the old app-side graph: the shared router does not feed
   the `/v1` event counters (`_Metrics.inc`), and the shared history service runs
   without the app's batch executor and request timeout.
+
+### Phase 1 complete (2026-12-15)
+
+- **Decision 2 taken: `LiveHub` is deleted.** `feed/hub.py` and the four
+  modules only it used (`connection_manager`, `connector_workers`,
+  `rebalance_actor`, `freshness`) are gone with their tests, and the two
+  hub-only `FeedState` members (`SWITCHING`, `NO_FEED`). `/v1/health` keeps
+  the `feed` key as `{}`. `FeedService` on `/stream` is the one live path.
+  Cross-broker live failover no longer exists anywhere in the tree.
+- **One Yahoo client.** The overview loader uses the graph's Yahoo broker
+  (`market_overview.bind_yahoo`); it builds its own only without an app
+  (the agent MCP server).
+- **Test-only services left the app.** `app.state.history/depth/expired`,
+  `run_history` and the batch/history executors are built in
+  `market_data/tests/gateway_support.py`, not in `_wire_compat`.
+- Still open from the graph move: the shared router does not feed the `/v1`
+  event counters.

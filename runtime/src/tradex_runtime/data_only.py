@@ -135,9 +135,8 @@ def boot_data_only(
 
     The returned session exposes ``session.broker``/``session.bus`` and the
     broker interface (``history``/``ltp``/subscriptions);
-    ``session.engine``/``cache``/``event_store`` are ``None``. The gateway's
-    LiveHub subscribes on the broker adapter directly, so no market feed is
-    composed here either.
+    ``session.engine``/``cache``/``event_store`` are ``None``. No market feed
+    is composed here either.
     """
     if cfg.live_orders_enabled:
         raise ValueError(

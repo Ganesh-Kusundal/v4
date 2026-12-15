@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
 import time
@@ -41,7 +40,6 @@ from tradex_market_data.errors import (
 )
 from tradex_market_data.expired import ExpiredService
 from tradex_market_data.feed.broker_runtime import BrokerRuntime
-from tradex_market_data.feed.hub import LiveHub
 from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.feed.snapshots import QuoteSnapshots
 from tradex_market_data.history import HistoryService
@@ -1215,39 +1213,9 @@ def test_a_yh_id_is_unsupported_for_every_other_capability(capability: str):
     assert wired.http.calls == []
 
 
-def test_a_yh_id_over_the_live_hub_is_rejected_without_touching_a_broker():
-    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
-    yahoo, http, clock = _runtime()
-    runtimes = {
-        "dhan": BrokerRuntime("dhan", dhan, clock=clock),
-        "upstox": BrokerRuntime("upstox", upstox, clock=clock),
-        "yahoo": yahoo,
-    }
-    directory = InstrumentDirectory(runtimes, clock=clock)
-    config = gateway_config()
-    hub = LiveHub(config, MarketDataRouter(config, runtimes, clock=clock), directory, runtimes)
-
-    async def scenario() -> dict:
-        hub.add_client("c1", asyncio.get_running_loop(), asyncio.Queue(), asyncio.Queue())
-        return hub.subscribe("c1", [_AAPL], "quote", 5)
-
-    try:
-        ack = asyncio.run(scenario())
-    finally:
-        hub.stop()
-    assert ack["instruments"] == []
-    assert _AAPL in ack["errors"]
-    assert dhan.quote_sub_calls == 0 and upstox.quote_sub_calls == 0
-    assert http.calls == []
-
-
 def test_the_live_capability_tuple_is_what_refuses_yh():
-    """The WS refusal above is this tuple's doing, so the tuple is the contract.
-
-    ``LiveHub.subscribe`` resolves with ``capability="live"`` and the stream surface
-    carries no ``broker=`` pin, so neither ``route()`` nor ``refuse_exclusive()`` runs:
-    the only thing keeping a ``YH:`` id out of the fan-out is that Yahoo does not
-    declare "live". Adding the word opens both directions — a broker's instrument to
+    """The only thing keeping a ``YH:`` id out of a live fan-out is that Yahoo
+    does not declare "live". Adding the word opens both directions — a broker's instrument to
     Yahoo's transport, and a ``YH:`` id into the feed a broker is asked to stream — so
     it is refused here by name rather than left as one word in a tuple.
     """

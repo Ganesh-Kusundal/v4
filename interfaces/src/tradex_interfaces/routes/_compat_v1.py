@@ -85,17 +85,16 @@ async def _run_history(state: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
 def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
     """Populate ``app.state`` services from ``app.state.runtimes``/``config``.
 
-    With *graph* (the session's ``MarketGraph``) its router, directory and
-    history service are reused; without one they are built here.
+    With *graph* (the session's ``MarketGraph``) its router and directory are
+    reused; without one they are built here. Only what a route or the
+    assistant reads is wired; history, depth and expired services have no
+    reader in the app (tests build their own in ``gateway_support``).
     """
     from tradex_market_data.directory import InstrumentDirectory
-    from tradex_market_data.expired import ExpiredService
-    from tradex_market_data.feed.hub import LiveHub
     from tradex_market_data.feed.router import MarketDataRouter
     from tradex_market_data.feed.snapshots import QuoteSnapshots
-    from tradex_market_data.history import HistoryService
     from tradex_market_data.news import NewsService
-    from tradex_market_data.quotes import ChainService, DepthService, QuoteService
+    from tradex_market_data.quotes import ChainService, QuoteService
     from tradex_runtime.broker_portfolio import PortfolioService
 
     runtimes: dict[str, Any] = app.state.runtimes or {}
@@ -121,26 +120,10 @@ def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
         router = MarketDataRouter(cfg, runtimes, on_event=metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
     quotes = QuoteService(directory, router, cfg.quote_fallback_cap, snapshots=snapshots)
-
-    def record_stream_quote(payload: dict[str, Any]) -> None:
-        snapshots.put(payload, source="stream")
-
-    hub = LiveHub(
-        cfg, router, directory, runtimes,
-        on_event=metrics.inc, on_gauge=metrics.set, quote_sink=record_stream_quote,
-    )
     app.state.directory = directory
     app.state.router = router
-    app.state.hub = hub
-    app.state.history = graph.history if graph is not None else HistoryService(
-        directory, router,
-        executor=getattr(app.state, "batch_executor", None),
-        timeout=cfg.request_timeout * 0.9,
-    )
     app.state.quotes = quotes
-    app.state.depth = DepthService(directory, router, live_depth=hub.latest_depth)
     app.state.chains = ChainService(directory, router, quotes)
-    app.state.expired = ExpiredService(directory, router)
     app.state.news = NewsService(directory, router)
     app.state.portfolio = PortfolioService(cfg, runtimes, quotes)
     fund_cfg = getattr(app.state, "fund_config", None) or FundamentalsConfig.from_env()
@@ -186,11 +169,6 @@ def _caps(runtime: Any) -> Any:
 async def compat_health(request: Request) -> CompatHealthResponse:
     runtimes_now = request.app.state.runtimes or {}
     ready = any(r.available for r in runtimes_now.values() if not r.exclusive)
-    hub = getattr(request.app.state, "hub", None)
-    if hub is not None:
-        feed_status = hub.status()
-        if feed_status["state"] == "halted" and feed_status["instruments"] > 0:
-            ready = False
     summary = {"status": "ok" if ready else "degraded", "ready": ready}
     return CompatHealthResponse.model_validate(
         {
@@ -202,7 +180,7 @@ async def compat_health(request: Request) -> CompatHealthResponse:
                 }
                 for name, r in runtimes_now.items()
             ],
-            "feed": hub.status() if hub is not None else {},
+            "feed": {},  # the hub that filled this is gone; the field stays for the contract
         }
     )
 
