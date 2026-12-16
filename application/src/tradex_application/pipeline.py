@@ -325,7 +325,9 @@ class Pipeline:
             "price": float(f.price.value),
             "qty": float(f.quantity.value),
             "rejected": False,
-            "reason": "",
+            # The reason of the signal behind the order that filled; a
+            # protective exit has none of its own (``exit_kind`` names it).
+            "reason": self.strategy_engine.signal_reason(getattr(f, "correlation_id", None)),
             "exit_kind": exit_kind,
             "dual_hit": dual_hit,
             "stop": stop,
@@ -530,13 +532,15 @@ class Pipeline:
         )
         sid = getattr(owner, "strategy_id", "strategy") if owner is not None else "strategy"
         version = str(getattr(owner, "version", "1.0.0")) if owner is not None else "1.0.0"
+        correlation_id = CorrelationId(
+            value=mint_correlation_id("backtest-bridge", self._bridge_seq)
+        )
+        self.strategy_engine.note_signal_reason(correlation_id, getattr(signal, "reason", "") or "")
         request = protective_request(
             signal=signal,
             entry=open_price,
             quantity=decision.quantity,
-            correlation_id=CorrelationId(
-                value=mint_correlation_id("backtest-bridge", self._bridge_seq)
-            ),
+            correlation_id=correlation_id,
             tag=f"{sid}@{version}",
             reference_timestamp=candle.timestamp,
         )

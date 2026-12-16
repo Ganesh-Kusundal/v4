@@ -33,6 +33,7 @@ from typing import Any
 from tradex_domain.enums import OrderSide
 from tradex_domain.execution import Fill
 from tradex_domain.market import Candle
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.trades import Trade as DomainTrade
 from tradex_domain.utils import q2
 
@@ -490,3 +491,67 @@ def _closed_trip(
         net_pnl=q2(lot.realized),
         holding_period=exit_time - lot.since,
     )
+
+
+def _signed_fills(records: Sequence[Any]) -> list[tuple[datetime, Decimal, Any]]:
+    """Non-rejected fills as ``(time, signed quantity, record)``, oldest first.
+
+    shortcut: one position for the whole stream, not one per instrument —
+    callers pass a single instrument's fills; per-instrument keys if a
+    multi-symbol result ever needs these.
+    """
+    out: list[tuple[datetime, Decimal, Any]] = []
+    for record in records:
+        if _field(record, "rejected"):
+            continue
+        when = _time_of(record)
+        qty = Decimal(str(_quantity_of(record)))
+        if when is None or qty == 0:
+            continue
+        out.append((when, qty if _is_buy(_field(record, "side")) else -qty, record))
+    out.sort(key=lambda row: row[0])
+    return out
+
+
+def exit_reasons_by_time(records: Sequence[Any]) -> dict[datetime, str | None]:
+    """What closed the position at each time a fill reduced it.
+
+    A fill *reduces* when it opposes the position it finds, which covers a
+    partial exit and the closing leg of a reversal. A protective exit is named
+    by its ``exit_kind`` (``"stop"``/``"target"``); any other exit by the
+    ``reason`` of the signal behind it; ``None`` when the record names neither.
+    The first reducing fill at a time wins. Look a trip up by its ``exit_time``.
+    """
+    reasons: dict[datetime, str | None] = {}
+    position = Decimal(0)
+    for when, signed, record in _signed_fills(records):
+        if position * signed < 0:
+            reasons.setdefault(
+                when, _field(record, "exit_kind") or _field(record, "reason") or None
+            )
+        position += signed
+    return reasons
+
+
+def days_open_at_close(records: Sequence[Any], bar_times: Iterable[datetime]) -> int:
+    """Trading days whose last bar still had an open position.
+
+    A day is the calendar date of a bar in *bar_times*; the position is what the
+    non-rejected *records* leave after every fill at or before that day's last
+    bar. Fill and bar stamps are compared as IST wall clock.
+    """
+    last_bar: dict[Any, datetime] = {}
+    for stamp in bar_times:
+        stamp = to_ist_naive(stamp)
+        last_bar[stamp.date()] = max(stamp, last_bar.get(stamp.date(), stamp))
+    fills = [(to_ist_naive(w), s) for w, s, _ in _signed_fills(records)]
+    fills.sort(key=lambda row: row[0])
+    position = Decimal(0)
+    cursor = 0
+    open_days = 0
+    for day_end in sorted(last_bar.values()):
+        while cursor < len(fills) and fills[cursor][0] <= day_end:
+            position += fills[cursor][1]
+            cursor += 1
+        open_days += position != 0
+    return open_days

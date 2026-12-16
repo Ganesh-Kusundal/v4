@@ -4,6 +4,7 @@ from tradex_analytics import options
 from tradex_analytics._math import (
     sma,
 )
+from tradex_analytics._round_trips import days_open_at_close, exit_reasons_by_time
 from tradex_analytics.engine import AnalyticsEngine
 from tradex_analytics.incremental import (
     StatefulIndicator,
@@ -44,6 +45,7 @@ from tradex_analytics.trade_metrics import (
     pnl_by_strategy,
     positions_pnl_by_strategy,
     round_trip_trades,
+    trade_summary,
 )
 from tradex_analytics.validation_report import (
     COST_STRESS_MULTIPLIER,
@@ -106,6 +108,9 @@ __all__ = [
     "positions_pnl_by_strategy",
     "round_trip_trades",
     "round_trips_from_fills",
+    "days_open_at_close",
+    "exit_reasons_by_time",
+    "trade_summary",
     "rsi",
     "sharpe_ratio",
     "sma",

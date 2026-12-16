@@ -215,6 +215,30 @@ def max_consecutive_losses(trades: Sequence[Trade]) -> int:
     return longest
 
 
+def trade_summary(trades: Sequence[Trade]) -> dict[str, float | int | None]:
+    """The run report's trade block: ``compute_statistics`` plus holding time and loss streak.
+
+    Figures that are undefined rather than zero come back ``None``: everything
+    with no trades; ``profit_factor``, ``avg_loss`` and ``largest_loss`` with no
+    losing trade; ``avg_win`` and ``largest_win`` with no winner.
+    """
+    stats = compute_statistics(trades)
+    has_trades = stats.total_trades > 0
+    has_wins, has_losses = stats.winning_trades > 0, stats.losing_trades > 0
+    return {
+        "num_round_trips": stats.total_trades,
+        "win_rate": stats.win_rate if has_trades else None,
+        "profit_factor": stats.profit_factor if has_losses else None,
+        "expectancy": float(stats.expectancy) if has_trades else None,
+        "avg_win": float(stats.average_winner) if has_wins else None,
+        "avg_loss": float(stats.average_loser) if has_losses else None,
+        "largest_win": float(stats.largest_win) if has_wins else None,
+        "largest_loss": float(stats.largest_loss) if has_losses else None,
+        "avg_holding_minutes": average_holding_minutes(trades) if has_trades else None,
+        "max_consecutive_losses": max_consecutive_losses(trades) if has_trades else None,
+    }
+
+
 def compute_statistics(
     trades: Sequence[Trade],
     *,

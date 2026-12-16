@@ -316,8 +316,13 @@ def total_return(equity_curve: list) -> float:
 
 
 def buy_and_hold(closes: Sequence[float], capital: float) -> list[float]:
-    """The benchmark curve: *capital* invested at the first close, marked at each close."""
-    return [capital * c / closes[0] for c in closes] if closes else []
+    """The benchmark curve: *capital* invested at the first close, marked at each close.
+
+    Empty without a usable (non-zero) first close.
+    """
+    if not closes or not closes[0]:
+        return []
+    return [capital * c / closes[0] for c in closes]
 
 
 def cagr(total_return: float, days: float) -> float | None:

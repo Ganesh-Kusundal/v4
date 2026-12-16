@@ -316,44 +316,21 @@ def _report_extras(
     capital: float,
     square_off: bool,
 ) -> dict[str, Any]:
-    """Standard metrics, round trips and the buy-and-hold curve for one run.
+    """Wire mapping of the run report: the numbers come from ``tradex_analytics``.
 
-    Trip P&L is gross of fees: ``round_trips_from_fills`` rows carry no costs,
-    so ``compute_statistics`` over them is gross too. The figures it cannot
-    define (no winner, no loser, no trade) are reported as ``None``.
+    Trip P&L is gross of fees: ``round_trips_from_fills`` rows carry no costs.
     """
-    from tradex_analytics import compute_statistics, round_trips_from_fills, total_return
-    from tradex_analytics.reports import buy_and_hold, cagr
-    from tradex_analytics.trade_metrics import average_holding_minutes, max_consecutive_losses
-
-    fills = sorted(
-        (f for f in result.fills if not f["rejected"]), key=lambda f: to_ist_naive(f["time"])
+    from tradex_analytics import (
+        days_open_at_close,
+        exit_reasons_by_time,
+        round_trips_from_fills,
+        total_return,
+        trade_summary,
     )
-    # What closed each trip: the first fill at the trip's exit time that
-    # opposes the position it found.
-    exit_reasons: dict[datetime, str] = {}
-    position = 0.0
-    day_end_open: dict[Any, bool] = {}
-    day_last = {c.timestamp.date(): c.timestamp for c in candles}
-    last_bars = sorted(day_last.values())
-    next_bar = 0
-    for f in fills:
-        when = to_ist_naive(f["time"])
-        while next_bar < len(last_bars) and last_bars[next_bar] < when:
-            day_end_open[last_bars[next_bar].date()] = abs(position) > 1e-9
-            next_bar += 1
-        signed = f["qty"] if f["side"] == "BUY" else -f["qty"]
-        if position * signed < 0:
-            # Filled records carry no signal reason (it is "" until the
-            # pipeline propagates one); the protective exit's kind is the
-            # only attribution they hold.
-            exit_reasons.setdefault(when, f.get("exit_kind") or f["reason"] or None)
-        position += signed
-    while next_bar < len(last_bars):
-        day_end_open[last_bars[next_bar].date()] = abs(position) > 1e-9
-        next_bar += 1
+    from tradex_analytics.reports import buy_and_hold, cagr
 
     trips = round_trips_from_fills(result.fills)
+    reasons = exit_reasons_by_time(result.fills)
     round_trips = [
         {
             "entry_time": _ist_to_utc_seconds(t.entry_time),
@@ -365,7 +342,7 @@ def _report_extras(
             "gross_pnl": float(t.gross_pnl),
             "return_pct": float(t.gross_pnl / (t.entry_price * t.quantity)) * 100,
             "holding_minutes": t.holding_period.total_seconds() / 60,
-            "exit_reason": exit_reasons.get(to_ist_naive(t.exit_time)),
+            "exit_reason": reasons.get(t.exit_time),
         }
         for t in trips
     ]
@@ -373,26 +350,11 @@ def _report_extras(
     held = buy_and_hold(closes, capital)
     benchmark_curve = [
         {"time": p["time"], "value": v} for p, v in zip(equity_points, held, strict=True)
-    ]
+    ] if held else []
     days = (candles[-1].timestamp - candles[0].timestamp).total_seconds() / 86400 if candles else 0
-    stats = compute_statistics(trips)
-
-    def _if(condition: bool, value: float) -> float | None:
-        return value if condition else None
-
-    has_trades = stats.total_trades > 0
     return {
         "metrics": {
-            "num_round_trips": stats.total_trades,
-            "win_rate": _if(has_trades, stats.win_rate),
-            "profit_factor": _if(stats.losing_trades > 0, stats.profit_factor),
-            "expectancy": _if(has_trades, float(stats.expectancy)),
-            "avg_win": _if(stats.winning_trades > 0, float(stats.average_winner)),
-            "avg_loss": _if(stats.losing_trades > 0, float(stats.average_loser)),
-            "largest_win": _if(stats.winning_trades > 0, float(stats.largest_win)),
-            "largest_loss": _if(stats.losing_trades > 0, float(stats.largest_loss)),
-            "avg_holding_minutes": _if(has_trades, average_holding_minutes(trips)),
-            "max_consecutive_losses": max_consecutive_losses(trips) if has_trades else None,
+            **trade_summary(trips),
             "net_profit": equity_points[-1]["value"] - capital if equity_points else None,
             "benchmark_return": total_return(held) if held else None,
             "cagr": cagr(float(result.total_return), days),
@@ -400,7 +362,11 @@ def _report_extras(
             "sortino": float(result.sortino),
             "calmar": float(result.calmar),
             "exposure": float(result.exposure),
-            "open_at_day_end": sum(day_end_open.values()) if square_off else None,
+            "open_at_day_end": (
+                days_open_at_close(result.fills, [c.timestamp for c in candles])
+                if square_off
+                else None
+            ),
         },
         "round_trips": round_trips,
         "benchmark_curve": benchmark_curve,
@@ -425,7 +391,6 @@ def _backtest_driver_payload(
     ``benchmark_curve`` (research runs only: ``BacktestResponse`` forbids
     extra top-level keys). ``initial_capital`` defaults to the curve's seed.
     """
-    capital = float(initial_capital or (result.equity_curve[0] if result.equity_curve else 0))
     # The engine's curve is the initial-capital seed followed by one
     # mark per candle; drop the seed so point i rides candle i's time.
     # Any other length is not that shape, so tail-align rather than guess.
@@ -475,6 +440,8 @@ def _backtest_driver_payload(
         "trades": trades,
     }
     if report:
+        # The seed (first equity value) is the capital when none was stated.
+        capital = float(initial_capital or (result.equity_curve[0] if result.equity_curve else 0))
         extras = _report_extras(result, candles, equity_points, capital, square_off)
         payload["metrics"].update(extras.pop("metrics"))
         payload.update(extras)

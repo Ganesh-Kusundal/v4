@@ -206,6 +206,11 @@ class ReactiveStrategyEngine:
         # the engine ``_bar_count`` at the time the signal was deferred
         # (used by the max-age sweep).
         self._pending: dict[InstrumentId, list[dict]] = {}
+        # Signal reason by CorrelationId value, so a fill (which carries the
+        # id of the order it filled) can name the signal that produced it.
+        # shortcut: never pruned, one short string per signal; prune on
+        # session roll if a live run's signal count ever makes it matter.
+        self._signal_reasons: dict[str, str] = {}
         # 0 == no expiry (backward-compat). > 0 == cancel after N bars.
         self._pending_max_age_bars = pending_max_age_bars
         self._fill_delay_bars = fill_delay_bars
@@ -325,6 +330,17 @@ class ReactiveStrategyEngine:
         )
         digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
         return CorrelationId(value=f"strat-{digest}")
+
+    def note_signal_reason(self, correlation_id: CorrelationId | None, reason: str) -> None:
+        """Remember *reason* as the name of the signal behind *correlation_id*."""
+        if correlation_id is not None:
+            self._signal_reasons[correlation_id.value] = reason
+
+    def signal_reason(self, correlation_id: CorrelationId | None) -> str:
+        """The reason of the signal that minted *correlation_id* (``""`` if unknown)."""
+        if correlation_id is None:
+            return ""
+        return self._signal_reasons.get(correlation_id.value, "")
 
     def _first_sight_of_candle(self, candle: Any, inst_id: Any) -> bool:
         """Whether *candle* still needs its once-per-bar bookkeeping.
@@ -689,6 +705,7 @@ class ReactiveStrategyEngine:
         version = str(getattr(strategy, "version", "1.0.0"))
         result.metadata.setdefault("strategy_version", version)
         correlation_id = self._correlation_id(strategy_id, event)
+        self.note_signal_reason(correlation_id, getattr(result, "reason", "") or "")
         tag = f"{strategy_id}@{version}"
         if self._fill_reference == "next_open":
             # Defer: fill at the next Candle of this instrument (its open),

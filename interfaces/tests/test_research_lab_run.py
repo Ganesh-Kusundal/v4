@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 import time
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
@@ -35,10 +37,15 @@ _OLD_METRIC_KEYS = {
 }
 
 
-def _frame(symbol: str, price: Any) -> pd.DataFrame:
+def _step(minute: int, *, after: float) -> float:
+    step = minute // 5
+    return 1000.0 if step < 40 else 1010.0 if step < 46 else after
+
+
+def _frame(symbol: str, price: Any, minutes: tuple[int, int] = (375, 375)) -> pd.DataFrame:
     rows = []
     for day_no, day in enumerate(_DAYS):
-        for minute in range(375):
+        for minute in range(minutes[day_no]):
             px = round(price(day_no * 375 + minute), 2)
             rows.append(
                 {
@@ -61,6 +68,13 @@ def lake(tmp_path, monkeypatch):
     writer = LakeWriter(root=str(tmp_path), store=ParquetStorage(str(tmp_path)))
     writer.upsert(_frame("ZZWAVE", lambda i: 1000 + 20 * math.sin(i / 25.0)))
     writer.upsert(_frame("ZZFLAT", lambda i: 500.0))
+    # A steady climb whose first session stops at 14:00 (285 bars), before any square-off
+    # trigger: the long taken on the way up rides overnight.
+    writer.upsert(_frame("ZZCLIMB", lambda i: 1000.0 + max(0, i // 5 - 20), minutes=(285, 375)))
+    # Flat, a breakout bar, then a step to a level far past the stop or the target
+    # (5-minute steps: i // 5), so bracket_breakout's first trip ends on that leg.
+    writer.upsert(_frame("ZZSTOP", lambda i: _step(i, after=960.0)))
+    writer.upsert(_frame("ZZTARGET", lambda i: _step(i, after=1060.0)))
 
 
 @pytest.fixture()
@@ -113,23 +127,28 @@ def test_run_reports_the_standard_metrics(client):
     assert result["metrics"]["open_at_day_end"] is None
 
 
-def test_round_trips_carry_an_exit_reason(client):
-    trips = _run(client, strategy="bracket_breakout", params={"lookback": 5, "atr_period": 5})[
-        "round_trips"
-    ]
-    assert trips
+_BRACKET = {"lookback": 5, "atr_period": 5}
+
+
+@pytest.mark.parametrize(("symbol", "reason"), [("ZZSTOP", "stop"), ("ZZTARGET", "target")])
+def test_a_protective_exit_is_named_by_its_leg(client, symbol, reason):
+    trips = _run(client, symbol=symbol, strategy="bracket_breakout", params=_BRACKET)["round_trips"]
+    assert trips[0]["exit_reason"] == reason
     assert {
         "entry_time", "exit_time", "side", "qty", "entry_price", "exit_price",
         "gross_pnl", "return_pct", "holding_minutes", "exit_reason",
     } == trips[0].keys()
-    # A protective exit names the leg that closed it; the engine's fill
-    # records name nothing else, so any other exit is None.
-    assert {t["exit_reason"] for t in trips} >= {"stop", "target"}
+
+
+def test_a_signal_exit_carries_the_signals_reason(client):
+    trips = _run(client)["round_trips"]
+    assert trips[0]["side"] == "LONG"
+    assert trips[0]["exit_reason"] == "sma_cross_down"
 
 
 @pytest.mark.parametrize("strategy", ["sma_cross", "bracket_breakout"])
 def test_square_off_leaves_nothing_open(client, strategy):
-    params = {"lookback": 5, "atr_period": 5} if strategy == "bracket_breakout" else {}
+    params = _BRACKET if strategy == "bracket_breakout" else {}
     result = _run(client, strategy=strategy, params={**params, "square_off_time": "15:00"})
     assert result["round_trips"]
     for t in result["round_trips"]:
@@ -137,6 +156,11 @@ def test_square_off_leaves_nothing_open(client, strategy):
         assert exit_.date() == entry.date()
         assert (exit_.hour, exit_.minute) <= _CLOSE_AT
     assert result["metrics"]["open_at_day_end"] == 0
+    closing = [
+        t for t in result["round_trips"]
+        if (_ist(t["exit_time"]).hour, _ist(t["exit_time"]).minute) == _CLOSE_AT
+    ]
+    assert closing and all(t["exit_reason"] == "square_off" for t in closing)
     # Review focus: no leg of a bracket fills after the square-off exit.
     fill_clocks = [(_ist(f["time"]).hour, _ist(f["time"]).minute) for f in result["trades"]]
     assert all(clock <= _CLOSE_AT for clock in fill_clocks)
@@ -173,10 +197,63 @@ def test_no_trades_gives_null_trade_metrics(client):
     assert metrics["win_rate"] is None
 
 
-def test_without_square_off_the_payload_is_unchanged_in_old_keys(client):
-    result = _run(client)
-    assert _OLD_METRIC_KEYS <= result["metrics"].keys()
-    assert result["metrics"]["num_trades"] == len(
-        [t for t in result["trades"] if not t["rejected"]]
+def test_a_position_that_rides_overnight_is_counted(client):
+    result = _run(client, symbol="ZZCLIMB", params={"square_off_time": "15:00"})
+    # Day 1 ends at 14:00 holding the long; day 2 is squared off at 15:00.
+    assert result["metrics"]["open_at_day_end"] == 1
+    assert _ist(result["round_trips"][-1]["exit_time"]).date() == _DAYS[1]
+
+
+def test_report_keys_leave_the_old_payload_untouched():
+    from tradex_interfaces.routes import chart
+
+    instrument = chart._resolve_instrument("NSE", "ZZWAVE")
+    tf = chart.INTERVAL_TIMEFRAME["5m"]
+    candles = chart._backtest_candles(
+        instrument, tf, datetime.combine(_DAYS[0], datetime.min.time()),
+        datetime.combine(_DAYS[1] + timedelta(days=1), datetime.min.time()),
     )
-    assert set(result) >= {"metrics", "equity_curve", "trades", "round_trips", "benchmark_curve"}
+    strategy = chart._build_strategy("sma_cross", instrument, {})
+    result = chart._backtest_engine(100000).run(strategy, candles)
+
+    plain = chart._backtest_driver_payload(result, candles)
+    reported = chart._backtest_driver_payload(result, candles, report=True, initial_capital=100000)
+
+    assert set(plain) == {"metrics", "equity_curve", "trades"}
+    assert reported["metrics"].keys() > plain["metrics"].keys()
+    assert {k: reported["metrics"][k] for k in plain["metrics"]} == plain["metrics"]
+    assert reported["equity_curve"] == plain["equity_curve"]
+    assert reported["trades"] == plain["trades"]
+    assert plain["metrics"]["num_trades"] > 0
+
+
+def test_report_figures_on_a_hand_computed_run():
+    from tradex_interfaces.routes.chart import _backtest_driver_payload
+
+    def candle(when: datetime, close: str) -> Any:
+        price = SimpleNamespace(value=Decimal(close))
+        return SimpleNamespace(timestamp=when, ohlc=SimpleNamespace(close=price))
+
+    candles = [
+        candle(datetime(2026, 1, 1, 10), "100"),
+        candle(datetime(2026, 2, 1, 10), "110"),
+        candle(datetime(2026, 4, 2, 10), "121"),  # 91 days after the first
+    ]
+    result = SimpleNamespace(
+        equity_curve=[5000.0, 5000.0, 5250.0, 5500.0],  # seed, then one mark per candle
+        total_return=0.1, sharpe=0.0, max_drawdown=0.0, num_trades=0, num_rejected=0,
+        num_unfilled=0, total_fees=0.0, fills=[], volatility=0.0, sortino=0.0, calmar=0.0,
+        exposure=0.0,
+    )
+    reported = _backtest_driver_payload(result, candles, report=True, initial_capital=5000)
+    metrics = reported["metrics"]
+    assert metrics["net_profit"] == 500.0
+    assert metrics["benchmark_return"] == pytest.approx(0.21)
+    assert metrics["cagr"] == pytest.approx(1.1 ** (365 / 91) - 1)
+
+    # The stated capital, not the seed, is what net profit is measured from.
+    stated = _backtest_driver_payload(result, candles, report=True, initial_capital=4000)
+    assert stated["metrics"]["net_profit"] == 1500.0
+    assert [p["value"] for p in stated["benchmark_curve"]] == pytest.approx([4000, 4400, 4840])
+    # With none stated, the seed is the capital.
+    assert _backtest_driver_payload(result, candles, report=True)["metrics"]["net_profit"] == 500.0
