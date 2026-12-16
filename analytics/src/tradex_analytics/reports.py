@@ -315,6 +315,18 @@ def total_return(equity_curve: list) -> float:
     return (final - initial) / initial
 
 
+def buy_and_hold(closes: Sequence[float], capital: float) -> list[float]:
+    """The benchmark curve: *capital* invested at the first close, marked at each close."""
+    return [capital * c / closes[0] for c in closes] if closes else []
+
+
+def cagr(total_return: float, days: float) -> float | None:
+    """Annualised return over *days* calendar days; ``None`` under 30 (it would mislead)."""
+    if days < 30 or total_return <= -1:
+        return None
+    return (1 + total_return) ** (365 / days) - 1
+
+
 def tearsheet(returns: Sequence[float] | None = None) -> dict[str, Any]:
     """Generate a comprehensive performance tearsheet.
 

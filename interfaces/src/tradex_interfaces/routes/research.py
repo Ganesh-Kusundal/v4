@@ -23,7 +23,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
+from tradex_domain.timeframe import interval_seconds
 
 from tradex_interfaces.contracts import (
     ResearchPlanRequest,
@@ -152,6 +154,19 @@ def _validate_submit(body: ResearchPlanRequest) -> tuple[Any, str]:
                 status_code=422,
                 detail=f"unsupported interval {body.interval!r}",
             )
+        raw = body.strategy.params.get("square_off_time")
+        if raw is not None:
+            from tradex_strategy.core.square_off import parse_square_off
+
+            try:
+                parse_square_off(str(raw))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if INTERVAL_TIMEFRAME[body.interval] is Timeframe.D1:
+                raise HTTPException(
+                    status_code=422,
+                    detail="square_off_time needs an intraday interval",
+                )
     return plan, mode
 
 
@@ -168,10 +183,22 @@ def _execute_backtested(body: ResearchPlanRequest) -> dict[str, Any]:
         raise ValueError(
             f"no bars for {instrument.instrument_id} in the requested window"
         )
-    strategy = _build_strategy(body.strategy.id, instrument, body.strategy.params)
+    params = dict(body.strategy.params)
+    square_off = params.pop("square_off_time", None)
+    strategy = _build_strategy(body.strategy.id, instrument, params)
+    if square_off is not None:
+        from tradex_strategy.core.square_off import SquareOff, parse_square_off
+
+        strategy = SquareOff(strategy, parse_square_off(str(square_off)), interval_seconds(tf))
     engine = _backtest_engine(body.initial_capital)
     result = engine.run(strategy, candles)
-    payload = _backtest_driver_payload(result, candles)
+    payload = _backtest_driver_payload(
+        result,
+        candles,
+        report=True,
+        initial_capital=body.initial_capital,
+        square_off=square_off is not None,
+    )
     payload["source"] = "datalake"
     return payload
 

@@ -46,3 +46,14 @@ def test_exit_against_a_position_is_clamped_to_it() -> None:
 def test_an_ordinary_signal_with_nothing_held_is_still_an_entry() -> None:
     decision = _size(OrderSide.SELL, held=0, reduce_only=False)
     assert decision.quantity is not None and decision.quantity.value == Decimal("100")
+
+
+def test_reduce_only_exit_flattens_a_position_larger_than_its_notional_size() -> None:
+    """Sized by notional the exit is 100; the position is 150, and 'exit' means all of it."""
+    decision = _size(OrderSide.SELL, held=150)
+    assert decision.quantity is not None and decision.quantity.value == Decimal("150")
+
+
+def test_an_ordinary_partial_exit_keeps_its_own_size() -> None:
+    decision = _size(OrderSide.SELL, held=150, reduce_only=False)
+    assert decision.quantity is not None and decision.quantity.value == Decimal("100")

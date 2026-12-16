@@ -199,6 +199,22 @@ def _equity_returns(equity_curve: Sequence[NumericValue] | None) -> list[float]:
     return returns
 
 
+def average_holding_minutes(trades: Sequence[Trade]) -> float:
+    """Mean time in a position per trade, in minutes (0 for no trades)."""
+    if not trades:
+        return 0.0
+    return sum(t.holding_period.total_seconds() for t in trades) / len(trades) / 60
+
+
+def max_consecutive_losses(trades: Sequence[Trade]) -> int:
+    """Longest run of trades with negative net P&L, in the order given."""
+    streak = longest = 0
+    for t in trades:
+        streak = streak + 1 if t.net_pnl < 0 else 0
+        longest = max(longest, streak)
+    return longest
+
+
 def compute_statistics(
     trades: Sequence[Trade],
     *,

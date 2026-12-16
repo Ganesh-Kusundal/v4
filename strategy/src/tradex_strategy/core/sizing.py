@@ -324,7 +324,8 @@ CLAMP_HELD_POSITION = "held_position"
 
 
 class HeldClampSizer:
-    """Wraps a sizer so a reducing order never exceeds what the strategy holds.
+    """Wraps a sizer so a reducing order never exceeds what the strategy holds
+    (and a reduce-only one closes all of it).
 
     ``held(instrument)`` is the signed quantity this strategy holds (long
     positive, short negative, ``0`` if none). A SELL against a long or a BUY
@@ -349,19 +350,22 @@ class HeldClampSizer:
         held = self._held(signal.instrument)
         sell = signal.direction == OrderSide.SELL
         reducing = held > 0 if sell else held < 0
-        if not reducing and (getattr(signal, "metadata", None) or {}).get(REDUCE_ONLY_KEY):
+        reduce_only = bool((getattr(signal, "metadata", None) or {}).get(REDUCE_ONLY_KEY))
+        if not reducing and reduce_only:
             return SizingDecision.refused(
                 f"reduce-only {signal.direction} has nothing to reduce (held {held})"
             )
         sized = decision.quantity.value
-        if not reducing or sized <= abs(held):
-            return decision
         units = abs(held)
+        # A reduce-only exit flattens: a notional-sized exit smaller than the
+        # position would leave a residual, so it is sized to the position.
+        if not reducing or sized == units or (sized < units and not reduce_only):
+            return decision
         ratio = units / sized
         return replace(
             decision,
             quantity=Quantity(units),
-            reason=f"{decision.reason}; exit clamped to held {units}",
+            reason=f"{decision.reason}; exit sized to held {units}",
             clamped_by=CLAMP_HELD_POSITION,
             lots=decision.lots * ratio if decision.lots is not None else None,
             notional=decision.notional * ratio if decision.notional is not None else None,
