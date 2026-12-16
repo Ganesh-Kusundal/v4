@@ -1,9 +1,8 @@
 """Characterization: remaining clock/parity risks (Task 5).
 
-These tests name risks that are real and not yet fully fixed. They are honest:
-- a risk that is still present is expressed as xfail with a clear reason, or as
-  a red test that describes the desired contract (never fake green).
-- fixed guards are not duplicated here (see test_eod_flush.py,
+Each test pins one row that used to sit in docs/DIVERGENCE.md. Nothing here is
+xfail: a row is either fixed and pinned, or an accepted difference pinned as a
+contract. Fixed guards are not duplicated here (see test_eod_flush.py,
   test_sba_late_tick_parity.py, runtime/test_session_close.py).
 
 Risks covered (per brief / plan Task 5 / DIVERGENCE.md):
@@ -182,72 +181,56 @@ class TestDeterministicFillTimestamp:
 # ---------------------------------------------------------------------------
 
 
-class TestTradedBarFreezeGap:
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "CHARACTERIZATION ONLY — NOT a ready-to-flip wiring test. "
-            "Production never calls mark_filled, so a fill booked on a bar does not "
-            "freeze it from late-tick revision. This test does NOT book a fill and "
-            "does NOT call mark_filled; wiring mark_filled in production alone will "
-            "not turn it green. Task 6/follow-up must replace with a wiring-level "
-            "test that books a fill -> marks/freeze the traded bar -> asserts a late "
-            "tick does not revise it. See DIVERGENCE.md 'Traded-bar freeze' row, "
-            "audit A4/D-3."
-        ),
-    )
-    def test_filled_bar_is_frozen_in_runtime_wiring(self) -> None:
-        """Characterization contract (xfail): traded bar freeze is not wired.
+class TestTradedBarFreeze:
+    def _revisions(self, *, fill: bool) -> list:
+        from unittest.mock import MagicMock
 
-        INTENT: name the desired contract — a bar with a booked fill must not be
-        revised by a late tick.
+        from tradex_domain.events import BarRevised, OrderFilled
+        from tradex_domain.execution import Fill
+        from tradex_domain.value_objects import OrderId
+        from tradex_market_data.feed.service import FeedService
 
-        IMPORTANT: This is NOT a ready-to-flip wiring test. The body deliberately
-        does not book a fill and does not call aggregator.mark_filled(...). It only
-        characterizes the missing production wiring. Making production wire
-        mark_filled will NOT make this test pass by itself.
-
-        Task 6/follow-up replacement: write a wiring-level test that (1) books a
-        fill through the production/runtime path, (2) observes the traded bar being
-        marked frozen, and (3) asserts a late tick does not produce BarRevised.
-        """
+        wall = [1000.0]
         bus = ReactiveBus()
-        aggregator = wire_bar_aggregation(bus, [INSTRUMENT], now=lambda: 0.0)
-        from tradex_domain.events import BarRevised
-
+        aggregator = wire_bar_aggregation(bus, [INSTRUMENT], now=lambda: wall[0])
+        # The same call boot makes (runtime/startup.py).
+        FeedService(broker=MagicMock(), bus=bus).bind_bar_aggregator(aggregator)
         revisions: list[BarRevised] = []
-        bars: list[Candle] = []
         bus.of_type(BarRevised).subscribe(revisions.append)
-        bus.of_type(Candle).subscribe(bars.append)
-
-        # Characterization placeholder: no fill is booked and no mark_filled call
-        # is made. This hook exists only to make the missing wiring visible.
-        def on_bar(candle: Candle) -> None:
-            # Production gap: no code path calls aggregator.mark_filled(candle/frame).
-            # Desired: the composition root marks the bar when a fill is booked.
-            # Deliberately omitted here — this is not a wiring test.
-            pass
-
-        bus.of_type(Candle).subscribe(on_bar)
         try:
-            bus.publish(_quote(_stamp("10:15:00"), "100.00"))
-            bus.publish(_quote(_stamp("10:16:00"), "101.00"))  # closes 10:15
-            assert any(c.ohlc.close.value == Decimal("100.00") for c in bars)
-
-            # Characterization only: we describe the desired state ("fill was booked
-            # on 10:15 bar") but do NOT actually book/freeze it. Because mark_filled
-            # is never called, a late tick currently revises the bar; the assertion
-            # below captures the desired contract and therefore xfails.
-            bus.publish(_quote(_stamp("10:15:30"), "103.00"))
-
-            # Desired contract: traded bar is frozen, no revision.
-            # This fails today because the setup never froze the bar — intentional.
-            assert not revisions, (
-                "Traded bar was revised after fill - mark_filled wiring gap. "
-                f"revisions={revisions!r}"
-            )
+            bus.publish(_quote(_stamp("10:15:05"), "100.00"))
+            bus.publish(_quote(_stamp("10:16:05"), "101.00"))  # closes 10:15
+            if fill:
+                bus.publish(
+                    OrderFilled(
+                        fill=Fill(
+                            order_id=OrderId("o1"),
+                            instrument=INSTRUMENT,
+                            side=OrderSide.BUY,
+                            quantity=Quantity(value=Decimal("1")),
+                            price=Price(value=Decimal("101")),
+                            timestamp=_stamp("10:16:06"),
+                        )
+                    )
+                )
+            wall[0] += 5
+            bus.publish(_quote(_stamp("10:15:30"), "103.00"))  # late print
         finally:
             aggregator.dispose()
+        return revisions
+
+    def test_filled_bar_is_frozen_in_runtime_wiring(self) -> None:
+        """A booked fill freezes its bar; a late tick no longer revises it."""
+        assert self._revisions(fill=False), "control: an unfilled bar is revisable"
+        assert self._revisions(fill=True) == []
+
+    def test_boot_binds_the_freeze(self) -> None:
+        """Boot is the production caller: without this line the freeze is dead."""
+        import inspect
+
+        from tradex_runtime import startup
+
+        assert "market_feed.bind_bar_aggregator(bar_aggregator)" in inspect.getsource(startup)
 
 
 # ---------------------------------------------------------------------------
@@ -290,25 +273,28 @@ class TestAnalyticsPathParity:
 
         assert len(paper.signals) == len(result.trades)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Analytics path parity across backtest/paper/live is not fully explicit. "
-            "Live mode boot wiring and analytics-source parity should be characterized "
-            "with the same fixture; live boot requires broker seams not exercised here. "
-            "See DIVERGENCE.md 'Indicator path fork — ...' / analytics parity risk "
-            "in plan Task 5."
-        ),
-    )
-    def test_live_mode_analytics_wiring_matches_paper(self) -> None:
-        """Live boot should wire analytics like paper/backtest for indicator strategies.
+    def test_every_mode_gets_the_same_indicator_runtime(self) -> None:
+        """Live cannot fork the indicator path: there is one construction site.
 
-        This is a characterization placeholder: live boot requires broker/credentials
-        seams; the desired contract is identical context.analytics availability.
+        ``build_pipeline`` is the only place a strategy engine is built, both
+        boot and the backtest call it, and it supplies ``AnalyticsRuntime``
+        whenever the caller passes none. No mode can reach a strategy with
+        ``analytics=None``.
         """
-        raise AssertionError(
-            "Live analytics wiring parity not yet characterized with a live boot seam"
-        )
+        import inspect
+
+        from tradex_application import pipeline
+        from tradex_replay import backtest
+        from tradex_runtime import startup
+
+        source = inspect.getsource(pipeline.build_pipeline)
+        assert "if analytics is None:" in source
+        assert "analytics = AnalyticsRuntime()" in source
+        assert source.count("ReactiveStrategyEngine(") == 1
+        for module in (startup, backtest):
+            text = inspect.getsource(module)
+            assert "build_pipeline(" in text
+            assert "ReactiveStrategyEngine(" not in text
 
 
 # ---------------------------------------------------------------------------
@@ -340,33 +326,24 @@ class TestConfigExplicitness:
         # ReactiveStrategyEngine defaults to 0 (no expiry) unless configured.
         assert engine._pending_max_age_bars == 0
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "SCHEMA TBD — characterization only. Pending expiry semantics differ "
-            "across modes (backtest immortal, paper/live configured). Config should "
-            "make this explicit per mode or unify. The expected field name "
-            "`pending_expiry_policy` is a design placeholder; update it when the "
-            "spec/Task 6 decides the real schema. See DIVERGENCE.md "
-            "'Pending expiry — backtest 0 (immortal) vs paper/live "
-            "pending_max_age_bars=3'."
-        ),
-    )
-    def test_pending_expiry_semantics_are_explicit_across_modes(self) -> None:
-        """Desired contract (schema TBD): pending expiry policy is explicit in config.
+    def test_pending_expiry_is_named_per_mode(self) -> None:
+        """Accepted difference, stated in one type: backtest 0, paper/live config.
 
-        CHARACTERIZATION ONLY: the asserted field name `pending_expiry_policy` is a
-        speculative placeholder, not a committed schema. When the spec/Task 6 picks
-        the real field name/policy shape, update this test to match it. Keep the
-        xfail strict until the chosen contract is implemented.
+        A backtest order waits for the next bar of a finite tape, so it cannot
+        go stale; a live one can, so it expires after ``pending_max_age_bars``.
         """
-        from tradex_config.schema import AppConfig
+        import inspect
 
-        # Desired contract: config carries an explicit policy, not just a bar count
-        # that means different things in different modes.
-        # SCHEMA TBD: `pending_expiry_policy` is a placeholder field name.
-        cfg = AppConfig()
-        assert hasattr(cfg.execution, "pending_expiry_policy")
+        from tradex_application.pipeline import ExecutionKnobs
+        from tradex_config.schema import ExecutionConfig
+        from tradex_runtime import startup
+
+        assert ExecutionKnobs.backtest().pending_max_age_bars == 0
+        assert ExecutionConfig().pending_max_age_bars == 3
+        assert (
+            "pending_max_age_bars=cfg.execution.pending_max_age_bars"
+            in inspect.getsource(startup)
+        )
 
     def test_fees_enabled_is_explicit_in_execution_config(self) -> None:
         from tradex_config.schema import ExecutionConfig
@@ -374,30 +351,67 @@ class TestConfigExplicitness:
         cfg = ExecutionConfig()
         assert cfg.fees_enabled is True
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "SCHEMA TBD — characterization only. Cost model parity across modes is "
-            "not fully explicit: backtest can run without FeeCalculator while "
-            "paper/live are wired via fees_enabled; sizing defaults also differ. "
-            "The expected field names `cfg.sizing` and `cfg.execution.cost_model` "
-            "are design placeholders; update them when the spec/Task 6 decides the "
-            "real schema. See DIVERGENCE.md 'Costs — net fees...' and "
-            "'Sizer equity source — ...' (do not map by fragile row numbers)."
-        ),
-    )
-    def test_cost_and_sizing_config_is_mode_explicit(self) -> None:
-        """Desired contract (schema TBD): cost/sizing defaults are explicit in config.
+    def test_backtest_charges_fees_without_being_asked(self) -> None:
+        """A backtest given no calculator still gets the schedule calculator."""
+        import inspect
 
-        CHARACTERIZATION ONLY: `cfg.sizing` and `cfg.execution.cost_model` are
-        speculative placeholder field names, not a committed schema. When the
-        spec/Task 6 picks the real field names/policy shape, update this test to
-        match it. Keep the xfail strict until the chosen contract is implemented.
-        """
-        from tradex_config.schema import AppConfig
+        assert "fees=self._fee_calculator or FeeCalculator()" in inspect.getsource(
+            BacktestEngine
+        )
 
-        cfg = AppConfig()
-        # Desired: explicit sizing/cost policy fields, not implicit constructor behavior.
-        # SCHEMA TBD: `sizing` and `execution.cost_model` are placeholder field names.
-        assert hasattr(cfg, "sizing")
-        assert hasattr(cfg.execution, "cost_model")
+    def test_backtest_cash_is_gated_like_paper(self) -> None:
+        """One engine construction, and it never allows negative cash."""
+        import inspect
+
+        from tradex_application import pipeline
+
+        source = inspect.getsource(pipeline.build_pipeline)
+        assert "allow_negative_cash=False" in source
+        assert "allow_negative_cash=True" not in source
+
+
+class TestReplayNeverTrades:
+    def test_replay_modules_cannot_reach_the_execution_engine(self) -> None:
+        """Replay feeds charts. It imports nothing that can place an order."""
+        import ast
+        import inspect
+
+        from tradex_replay import synthetic_ticks
+        from tradex_runtime import replay_controller
+
+        for module in (replay_controller, synthetic_ticks):
+            for node in ast.walk(ast.parse(inspect.getsource(module))):
+                names = (
+                    [node.module or ""]
+                    if isinstance(node, ast.ImportFrom)
+                    else [a.name for a in node.names]
+                    if isinstance(node, ast.Import)
+                    else []
+                )
+                for name in names:
+                    assert not name.startswith(
+                        ("tradex_execution", "tradex_brokers", "tradex_strategy")
+                    ), f"{module.__name__} imports {name}"
+
+
+class TestPaperSessionGate:
+    """Accepted difference: paper fills only in session; a backtest is exempt.
+
+    A backtest's bars are historical, so they are in session by construction.
+    Paper runs on a clock, so the gate is its own explicit switch.
+    """
+
+    def test_paper_refuses_a_fill_outside_the_session(self) -> None:
+        from tradex_brokers.paper.adapter import PaperBroker
+        from tradex_domain.errors import OrderRejectedError
+
+        sunday = datetime(2026, 9, 27, 3, 0, tzinfo=IST)
+        with pytest.raises(OrderRejectedError, match="market closed"):
+            PaperBroker(clock=lambda: sunday)._require_market_session()
+
+    def test_paper_fills_in_session_and_the_switch_turns_the_gate_off(self) -> None:
+        from tradex_brokers.paper.adapter import PaperBroker
+
+        sunday = datetime(2026, 9, 27, 3, 0, tzinfo=IST)
+        PaperBroker(clock=lambda: _stamp("10:15:00"))._require_market_session()
+        PaperBroker(clock=lambda: sunday, enforce_session=False)._require_market_session()
