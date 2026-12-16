@@ -21,7 +21,7 @@ from tradex_analytics.profiles import compute_profile  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 
 FIXTURES = json.loads(
-    (Path(__file__).parents[1] / "analytics" / "goldens" / "fixtures.json").read_text()
+    (Path(__file__).parents[3] / "analytics" / "tests" / "goldens" / "fixtures.json").read_text()
 )
 BARS = [
     {"time": t, "open": o, "high": h, "low": low, "close": c, "volume": v}

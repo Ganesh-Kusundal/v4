@@ -13,7 +13,7 @@ surface that reads the result. So the join belongs here.
 **Why the rehydrator is a parameter and not a lambda.** AC-13 makes
 ``tradex_replay.validation`` the single writer of a validation report: a second
 construction site anywhere in production is a second promotion decision, and
-``trading/tests/replay/test_validation_entry_point.py`` fails the build on one.
+``replay/tests/test_validation_entry_point.py`` fails the build on one.
 So this module does not build a report and does not name the report class. It
 assembles the store around a rehydrator the composition root supplies, which
 keeps the "one writer" property a structural fact rather than a convention.

@@ -34,6 +34,7 @@ from tradex_domain import (
 from tradex_reactive.bus import ReactiveBus
 from tradex_runtime.startup import _scanner_market
 from tradex_strategy.core.scanner import ScannerEngine
+
 from trading.tests.risk_support import permissive_risk
 
 _INST = Equity.of("NSE", "RELIANCE")

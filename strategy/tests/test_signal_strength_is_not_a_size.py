@@ -35,9 +35,9 @@ from tradex_reactive.bus import ReactiveBus
 from tradex_strategy.core.engine import ReactiveStrategyEngine
 from tradex_strategy.core.sizing import PositionSizer
 
-from strategy._ac22_recorder import RecordingSubmit
+from strategy.tests._ac22_recorder import RecordingSubmit
 
-REPO = Path(__file__).resolve().parents[3]  # <repo>/trading/tests/strategy/this_file.py
+REPO = Path(__file__).resolve().parents[2]  # <repo>/strategy/tests/this_file.py
 
 #: Packages that turn a ``Signal`` into an ``OrderRequest``. Every one of them is
 #: a place the old one-liner could be retyped, so the gate below walks all of
@@ -195,7 +195,7 @@ def test_the_known_strength_as_size_read_is_gone(relative: str) -> None:
     and it is load bearing: reinstating ``abs(signal.strength)`` anywhere in the
     bridge puts a ``.strength`` read back in the AST and this goes red. (Its
     sibling behavioural proof, in
-    ``trading/tests/replay/test_backtest_sizer_wiring.py``, fails on the *number*
+    ``replay/tests/test_backtest_sizer_wiring.py``, fails on the *number*
     rather than on the source, so the two are independent.)
     """
     reads = _strength_reads(REPO / relative)

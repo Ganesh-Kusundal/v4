@@ -54,12 +54,12 @@ echo
 echo "== verify (the same check the pytest gate runs) =="
 "$PYTHON" -c "
 import sys
-sys.path.insert(0, 'trading/tests/analytics')
+sys.path.insert(0, 'analytics/tests')
 from test_goldens_provenance import verify
 verify()
 print('provenance verified')
 "
 
 echo
-echo "Review the diff before committing: 'git diff --stat trading/tests/analytics/goldens'"
-echo "Then run: $PYTHON -m pytest trading/tests/analytics -q"
+echo "Review the diff before committing: 'git diff --stat analytics/tests/goldens'"
+echo "Then run: $PYTHON -m pytest analytics/tests -q"

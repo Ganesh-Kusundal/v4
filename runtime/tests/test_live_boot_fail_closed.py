@@ -9,6 +9,7 @@ import tradex_runtime.startup as startup_mod
 from tradex_config.schema import AppConfig, ExecutionConfig, PersistenceConfig
 from tradex_domain import BrokerId
 from tradex_runtime.session_impl import SessionState
+
 from trading.tests.risk_support import permissive_risk
 
 

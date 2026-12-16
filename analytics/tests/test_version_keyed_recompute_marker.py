@@ -6,7 +6,7 @@ executes master T4 (delete ``cache.py`` version path / ``views.py`` recompute).
 """
 import sys
 
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).parents[3] / "analytics" / "tests"))
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
 from test_views import _candle  # noqa: E402
 from tradex_analytics.runtime import AnalyticsRuntime  # noqa: E402
 from tradex_domain import Equity, Timeframe  # noqa: E402

@@ -51,6 +51,7 @@ from tradex_runtime.logging_config import (
     StructuredFormatter,
     setup_structured_logging,
 )
+
 from trading.tests.risk_support import permissive_risk
 
 _RELIANCE = Equity.of("NSE", "RELIANCE")

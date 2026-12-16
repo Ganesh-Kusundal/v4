@@ -49,6 +49,7 @@ from tradex_market_data.feed.recovery import (
 )
 from tradex_market_data.feed.service import FeedNotReadyError, MarketFeed
 from tradex_reactive.bus import ReactiveBus
+
 from trading.tests.risk_support import permissive_risk
 
 # ---------------------------------------------------------------------------

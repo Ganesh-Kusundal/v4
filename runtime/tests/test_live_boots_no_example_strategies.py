@@ -28,6 +28,7 @@ import pytest
 from tradex_config.schema import AppConfig, PersistenceConfig
 from tradex_domain import BrokerId
 from tradex_strategy.extensions import all_strategies
+
 from trading.tests.risk_support import permissive_risk
 
 # These tests verify strategy filtering, so they need the real strategy list.

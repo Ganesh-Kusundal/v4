@@ -21,7 +21,7 @@ required a live ``WebSocket`` with its writer task, two queues and an auth gate,
 so the only executable specification of replay semantics was a transport test.
 This controller takes its transports as injected callables, so the same
 lifecycle runs under ``asyncio.run`` with no socket at all
-(``trading/tests/runtime/test_replay_controller.py``).
+(``runtime/tests/test_replay_controller.py``).
 
 What deliberately stays in the route: the socket, the queues, auth, and
 decisions that are genuinely per-connection (which instruments the client

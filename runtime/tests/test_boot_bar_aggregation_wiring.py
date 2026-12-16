@@ -32,6 +32,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price, Quantity
 from tradex_runtime.startup import boot
+
 from trading.tests.risk_support import app_config, permissive_risk
 
 #: A real notional ceiling, far from the placeholder's 100,000, so the two

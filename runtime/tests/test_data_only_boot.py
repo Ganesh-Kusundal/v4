@@ -17,7 +17,8 @@ import pytest
 from tradex_config.schema import AppConfig, PersistenceConfig
 from tradex_domain import BrokerId
 from tradex_runtime.startup import boot
-from trading.tests.runtime.test_cash_reconciliation import _broker, _cfg
+
+from runtime.tests.test_cash_reconciliation import _broker, _cfg
 
 
 class _FakeBroker:

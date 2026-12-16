@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 from tradex_domain import BrokerId
 from tradex_runtime.session_impl import SessionState, TradingSession
+
 from trading.tests.risk_support import app_config
 
 # ---------------------------------------------------------------------------

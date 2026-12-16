@@ -254,6 +254,7 @@ def test_paper_boot_has_event_store(tmp_path) -> None:
     from tradex_config.schema import AppConfig
     from tradex_domain.enums import BrokerId, Mode
     from tradex_runtime.startup import boot
+
     from trading.tests.risk_support import permissive_risk
 
     cfg = AppConfig(

@@ -4,12 +4,17 @@ it from the feed or the wire (and the supervisor must not go DEGRADED)."""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 from tradex_domain.instruments import Equity
 from tradex_market_data.feed.readiness import FeedState
 from tradex_market_data.feed.service import FeedRegistry, MarketFeed
 from tradex_reactive.bus import ReactiveBus
 
-from .test_market_feed import _FakeBroker
+# Sibling test module: this directory is not a package, so it goes on the path.
+sys.path.insert(0, str(Path(__file__).parent))
+from test_market_feed import _FakeBroker  # noqa: E402
 
 RELIANCE = Equity.of("NSE", "RELIANCE")
 TCS = Equity.of("NSE", "TCS")

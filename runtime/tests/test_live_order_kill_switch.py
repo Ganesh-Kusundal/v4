@@ -84,6 +84,7 @@ from tradex_domain.events import OrderFilled
 from tradex_domain.execution import OrderRequest
 from tradex_domain.value_objects import Price, Quantity
 from tradex_runtime.session_impl import SessionState
+
 from trading.tests.risk_support import permissive_risk
 
 #: The one instrument the runtime suite's live boots trade. Matches the tape

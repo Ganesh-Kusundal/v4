@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { resolveLibrary } from "./library-dist.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = join(here, "..", "trading", "tests", "analytics", "goldens");
+const outDir = join(here, "..", "analytics", "tests", "goldens");
 const lib = resolveLibrary({ kinds: ["indicators"] });
 const { BUILTIN_INDICATORS } = await import(lib.entry("indicators"));
 

@@ -20,6 +20,7 @@ from tradex_domain.execution import OrderRequest, Position
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Money, Price, Quantity
 from tradex_runtime.session_impl import SessionState
+
 from trading.tests.risk_support import permissive_risk
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")

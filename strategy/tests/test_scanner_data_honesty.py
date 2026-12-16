@@ -297,7 +297,7 @@ def test_a_non_strict_scan_of_an_empty_universe_still_returns_nothing() -> None:
 
     **Passed before the fix and must pass after it.** The replay/backtest
     wiring runs unanchored and degrades to an empty result rather than
-    refusing; ``trading/tests/strategy/test_strategy_scanner.py`` pins the
+    refusing; ``strategy/tests/test_strategy_scanner.py`` pins the
     same statement for an empty universe.  Guard, not proof.
     """
     engine = _engine(_lake(["RELIANCE"]), strict=False)

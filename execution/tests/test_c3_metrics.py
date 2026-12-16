@@ -26,6 +26,7 @@ from tradex_execution.risk import RiskManager
 from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
 from tradex_runtime.metrics import MetricsRegistry
+
 from trading.tests.risk_support import FrozenClock, permissive_risk
 
 _CLOCK = FrozenClock()

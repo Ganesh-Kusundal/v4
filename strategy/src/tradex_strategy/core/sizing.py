@@ -58,7 +58,7 @@ both modes now use: the composition root builds it once from the account's
 inputs and hands *that object* to both the live and the backtest engine, so the
 two cannot drift. It mirrors ``BacktestEngine._resolve_sizer`` field for field
 (including ``fallback_notional=max_order_value``), which is what makes the
-parity control in ``trading/tests/strategy/test_sizing_parity.py`` assert
+parity control in ``strategy/tests/test_sizing_parity.py`` assert
 equality of the produced quantities rather than of the configuration.
 
 **Where lot and tick actually live.** The Dhan and Upstox master loaders park

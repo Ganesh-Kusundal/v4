@@ -1,4 +1,4 @@
-// Write `trading/tests/analytics/goldens/PROVENANCE.json`, describing the fixture
+// Write `analytics/tests/goldens/PROVENANCE.json`, describing the fixture
 // set as it exists on disk right now.
 //
 // Its own step, run last by `scripts/regenerate-goldens.sh`, and deliberately not
@@ -9,7 +9,7 @@
 // run after all of them, is the only version of this that can be true.
 //
 // Consequently a generator run on its own leaves the record stale, and
-// `trading/tests/analytics/test_goldens_provenance.py` fails: the fix is to
+// `analytics/tests/test_goldens_provenance.py` fails: the fix is to
 // regenerate everything, which is the intent.
 import { resolveLibrary } from './library-dist.mjs';
 import { writeProvenance } from './goldens-provenance.mjs';

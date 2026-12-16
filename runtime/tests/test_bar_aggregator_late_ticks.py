@@ -745,7 +745,7 @@ def test_a_late_tick_never_writes_to_the_datalake() -> None:
             f"the feed aggregator references {forbidden!r}; revision is in memory "
             "only and the lake is written by the reconcile op"
         )
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = Path(__file__).resolve().parents[2]
     # W1B T3: reconcile_bars.py deleted; the reconcile op is the lake writer.
     reconcile = (
         repo_root

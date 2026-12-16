@@ -45,6 +45,7 @@ import tradex_runtime.startup as startup_mod
 from tradex_config.schema import AppConfig, PersistenceConfig
 from tradex_domain import BrokerId
 from tradex_runtime.writer_lock import SingleWriterLock, WriterLockHeldError
+
 from trading.tests.risk_support import permissive_risk
 
 # --------------------------------------------------------------------------

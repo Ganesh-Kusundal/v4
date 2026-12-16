@@ -40,7 +40,7 @@ from tradex_domain.strategy import Signal
 from tradex_reactive.bus import ReactiveBus
 from tradex_strategy.core.engine import ReactiveStrategyEngine
 
-from strategy._ac22_recorder import RecordingSubmit
+from strategy.tests._ac22_recorder import RecordingSubmit
 
 # ---------------------------------------------------------------------------
 # Helpers

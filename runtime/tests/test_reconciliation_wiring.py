@@ -2,7 +2,7 @@
 
 ``adopt_venue_positions`` and ``ReconciliationMonitor`` are tested in
 ``trading/tests/interface/test_safety_adoption.py`` and
-``trading/tests/runtime/test_reconciliation_monitor.py``. Those tests prove the
+``runtime/tests/test_reconciliation_monitor.py``. Those tests prove the
 monitor works. They do not prove it is *attached to anything*: before this
 wiring the monitor had no production constructor, so a live session would
 never have started it and venue drift would only ever be observed when an

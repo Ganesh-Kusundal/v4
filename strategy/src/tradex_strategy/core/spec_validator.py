@@ -109,7 +109,7 @@ def validate_scanner_definition(definition: ScannerDefinition) -> list[str]:
     # must not accept — but the validator runs before the engine knows who is
     # asking.  Rejection here would be unconditional, and the unanchored
     # replay/backtest path is specified to degrade to an empty result rather
-    # than refuse (``trading/tests/strategy/test_strategy_scanner.py::
+    # than refuse (``strategy/tests/test_strategy_scanner.py::
     # TestScannerEngine::test_scanner_empty_universe`` pins exactly that for
     # ``universe=[]``).  So the refusal lives where the strictness lives:
     # ``ScannerEngine._scan`` raises ``ScannerUniverseUnavailableError`` for a

@@ -95,6 +95,7 @@ def test_boot_rejects_a_bad_declared_spec(monkeypatch) -> None:
     """
     import tradex_runtime.startup as startup
     from tradex_config.schema import AppConfig
+
     from trading.tests.risk_support import permissive_risk
 
     bad = SimpleNamespace(

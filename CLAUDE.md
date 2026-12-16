@@ -238,7 +238,7 @@ is what tests and tooling target. What remains of the chart-library
 relationship is the **golden-parity gate**: `frontend/` used to depend on
 `openalgo-charts: file:../openalgo-charts`, a **gitignored** clone of an
 independent upstream repo, and the golden fixtures under
-`trading/tests/analytics/goldens/` are a snapshot of that library's TypeScript
+`analytics/tests/goldens/` are a snapshot of that library's TypeScript
 indicator math at the commit pinned in `openalgo-charts.pin`. To re-derive or
 regenerate fixtures, clone the library at the pin (`OPENALGO_CHARTS_ROOT`
 overrides the expected `<repo>/openalgo-charts` location).
@@ -257,7 +257,7 @@ npm install && npm run build
 fixture: seed a scratch root, serve with the override, and the real lake is never
 touched.
 
-**Bumping the library pin.** `trading/tests/analytics/test_golden_parity*.py`
+**Bumping the library pin.** `analytics/tests/test_golden_parity*.py`
 asserts the backend against **checked-in** fixtures captured from the library's
 TypeScript indicator math, so those tests do not read `openalgo-charts/` at all:
 they pass against a library whose math has drifted, and equally against fixtures
@@ -268,8 +268,8 @@ a stale snapshot while the repo pinned v2.3.2 (be7418e) — so the pin now lives
 ```bash
 cd openalgo-charts && git checkout <new-sha> && npm install && npm run build
 cd .. && scripts/regenerate-goldens.sh            # refuses an unpinned/stale checkout
-git diff --stat trading/tests/analytics/goldens   # the diff IS the review
-.venv/bin/python -m pytest trading/tests/analytics -q
+git diff --stat analytics/tests/goldens   # the diff IS the review
+.venv/bin/python -m pytest analytics/tests -q
 ```
 
 The pin bump to v2.3.2 (be7418e) was not plumbing: it changed indicator input defaults

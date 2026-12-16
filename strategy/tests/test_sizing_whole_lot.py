@@ -1,7 +1,7 @@
 """Whole-lot risk sizing and the lone-stop rule (Task 7).
 
 Mirrors the round-number fixtures in
-``trading/tests/strategy/test_position_sizing.py``: entry 2500, stop 2475
+``strategy/tests/test_position_sizing.py``: entry 2500, stop 2475
 (25.00 away = 500 ticks at a 0.05 tick), lot 50, so the risk per lot is
 ``500 x 0.05 x 50 = 1250``.
 

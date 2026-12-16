@@ -3,7 +3,7 @@
 ``_excursions`` used to rebuild ``[b.timestamp for b in series]`` for every
 matched trade — O(trades x bars). The characterization half pins the exact
 MAE/MFE values (already pinned for a single trade in
-``trading/tests/analytics/test_trade_metrics.py``); the complexity half counts
+``analytics/tests/test_trade_metrics.py``); the complexity half counts
 how many bar elements the caller's series is iterated over.
 """
 

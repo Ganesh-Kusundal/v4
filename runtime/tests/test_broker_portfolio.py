@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "market_data" / "tests"))
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "market_data" / "tests"))
 from gateway_support import (  # noqa: E402
     FakeBroker,
     FakeClock,

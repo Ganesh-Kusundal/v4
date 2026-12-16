@@ -24,6 +24,7 @@ from tradex_config.schema import FEED_INSTRUMENTS_ENV, AppConfig, ExecutionConfi
 from tradex_domain import BrokerId
 from tradex_domain.instruments import Equity
 from tradex_runtime.session_impl import SessionState, TradingSession
+
 from trading.tests.risk_support import app_config, permissive_risk
 
 #: The tape every live boot below has to name. A live session that names none is
@@ -41,7 +42,7 @@ def _reconcilable_history(monkeypatch) -> None:
     halts rather than coming up healthy. The production lookback is one daily
     bucket, so a real lake read is empty on a weekend and the outcome would
     depend on the day the suite runs. Patched at the provider, exactly as
-    ``trading/tests/runtime/test_feed_cold_boot.py`` does it, so what is under
+    ``runtime/tests/test_feed_cold_boot.py`` does it, so what is under
     test here is the session's wiring and not the calendar.
     """
     # W3B T7: startup wires HistoryServiceHistoryProvider (parent class);
@@ -294,7 +295,7 @@ def test_boot_live_has_one_feed_supervisor(monkeypatch, tmp_path) -> None:
         # reachable now by preventing recovery: a live boot that cannot reconcile
         # halts rather than returning a session at all. The state machine
         # itself is covered where it is owned, in
-        # ``trading/tests/runtime/test_feed_cold_boot.py``.
+        # ``runtime/tests/test_feed_cold_boot.py``.
         assert sup.ready is True
 
         req = OrderRequest(

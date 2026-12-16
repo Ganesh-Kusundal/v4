@@ -52,7 +52,7 @@ from tradex_runtime.writer_lock import SingleWriterLock
 def _fake_broker() -> MagicMock:
     """A broker stand-in with the surface ``session.stop()`` tears down.
 
-    Same shape as ``trading/tests/runtime/test_live_boot_fail_closed.py``'s
+    Same shape as ``runtime/tests/test_live_boot_fail_closed.py``'s
     fake: a mock whose ``close`` is observable, so "was the broker torn down"
     is a real assertion rather than an inferred one.
     """

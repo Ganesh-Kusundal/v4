@@ -32,12 +32,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from tradex_analytics.indicators import REGISTRY, compute_indicator, get_indicator_spec
-from tradex_analytics.runtime import AnalyticsRuntime
-from tradex_domain import OHLC, Candle, Timeframe
-from tradex_domain.instruments import Equity
-from tradex_domain.value_objects import Price, Quantity
-from trading.tests.analytics.test_golden_parity import (
+from analytics.tests.test_golden_parity import (
     PARAM_MAP,
     PLOT_MAP,
     _check_plots,
@@ -45,8 +40,13 @@ from trading.tests.analytics.test_golden_parity import (
     _golden_ids,
     _load,
 )
+from tradex_analytics.indicators import REGISTRY, compute_indicator, get_indicator_spec
+from tradex_analytics.runtime import AnalyticsRuntime
+from tradex_domain import OHLC, Candle, Timeframe
+from tradex_domain.instruments import Equity
+from tradex_domain.value_objects import Price, Quantity
 
-_GOLDENS = Path(__file__).resolve().parents[1] / "analytics" / "goldens"
+_GOLDENS = Path(__file__).resolve().parents[3] / "analytics" / "tests" / "goldens"
 _INSTRUMENT = Equity.of("NSE", "RELIANCE")
 _IST = timezone(timedelta(hours=5, minutes=30))
 

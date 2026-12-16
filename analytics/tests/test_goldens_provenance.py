@@ -1,6 +1,6 @@
 """The checked-in goldens are only ground truth if they came from the pinned library.
 
-`trading/tests/analytics/goldens/` drives the parity gates, and every one of them
+`analytics/tests/goldens/` drives the parity gates, and every one of them
 compares the backend against those files — so if the files were captured from some
 other build of openalgo-charts, the whole parity suite is asserting agreement with
 a library nobody is running. That is not hypothetical: the generators used to
@@ -40,7 +40,7 @@ from typing import Any
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 GOLDENS = Path(__file__).resolve().parent / "goldens"
 PROVENANCE = GOLDENS / "PROVENANCE.json"
 PIN_FILE = REPO_ROOT / "openalgo-charts.pin"

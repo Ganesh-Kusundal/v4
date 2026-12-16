@@ -18,6 +18,7 @@ from tradex_config.schema import AppConfig
 from tradex_domain import BrokerId
 from tradex_runtime.session_impl import SessionState
 from tradex_runtime.startup import boot
+
 from trading.tests.risk_support import app_config, permissive_risk
 
 # ---------------------------------------------------------------------------

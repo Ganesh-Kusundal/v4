@@ -14,6 +14,7 @@ from tradex_domain.value_objects import Price, Quantity
 from tradex_strategy.core.definitions import StrategyDefinition
 from tradex_strategy.core.protocols import Strategy
 from tradex_strategy.extensions import all_scanners, all_strategies
+
 from trading.tests.risk_support import permissive_risk
 
 INSTRUMENT = Equity.of(ExchangeId.NSE, "RELIANCE")

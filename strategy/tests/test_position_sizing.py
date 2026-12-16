@@ -56,9 +56,9 @@ from tradex_strategy.core.sizing import (
 )
 
 # -- fixtures in round rupee/tick numbers, so every expected size is hand-checkable --
-from strategy._ac22_recorder import RecordingSubmit
+from strategy.tests._ac22_recorder import RecordingSubmit
 
-REPO = Path(__file__).resolve().parents[3]  # <repo>/trading/tests/strategy/this_file.py
+REPO = Path(__file__).resolve().parents[2]  # <repo>/strategy/tests/this_file.py
 _T0 = datetime(2026, 7, 31, 10, 30, tzinfo=UTC)
 EQUITY_RS = Decimal("1000000")  # account equity
 RISK_FRACTION = Decimal("0.01")  # 1% of equity at risk

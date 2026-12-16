@@ -24,6 +24,7 @@ from tradex_domain.enums import ExchangeId, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_interfaces.workspace_store import WorkspaceStore
 from tradex_runtime.startup import boot
+
 from trading.tests.risk_support import app_config, permissive_risk
 
 _INSTRUMENT = Equity.of(ExchangeId.NSE, "RELIANCE")

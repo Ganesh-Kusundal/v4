@@ -1,7 +1,7 @@
 /**
  * The record of what the checked-in goldens were captured from.
  *
- * `trading/tests/analytics/goldens/*.json` are ground truth for the backend's
+ * `analytics/tests/goldens/*.json` are ground truth for the backend's
  * parity suite, and until now nothing said where they came from. That left two
  * silent failure modes:
  *
@@ -12,7 +12,7 @@
  * the engine it is supposed to describe.
  *
  * So every generation writes `PROVENANCE.json` next to the fixtures, and
- * `trading/tests/analytics/test_goldens_provenance.py` fails when any of it stops
+ * `analytics/tests/test_goldens_provenance.py` fails when any of it stops
  * being true. The hashes are over file *contents* with the algorithm documented in
  * `scripts/hash-tree.mjs` — the Python side re-implements it and they must agree.
  */
@@ -21,9 +21,9 @@ import { join } from 'node:path';
 import { hashFile, hashTree } from './hash-tree.mjs';
 import { repoRoot } from './pin.mjs';
 
-/** `trading/tests/analytics/goldens/`. */
+/** `analytics/tests/goldens/`. */
 export const goldensDir = (root = repoRoot()) =>
-  join(root, 'trading', 'tests', 'analytics', 'goldens');
+  join(root, 'analytics', 'tests', 'goldens');
 
 /** Not captured *from* the library: the fixture inputs, and this record itself. */
 const NOT_CAPTURED = new Set(['PROVENANCE.json', 'fixtures.json']);

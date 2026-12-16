@@ -31,7 +31,7 @@ from tradex_replay.validation import (
     generate_validation_report_by_date,
 )
 
-_ROOT = Path(__file__).resolve().parents[3]
+_ROOT = Path(__file__).resolve().parents[2]
 
 # --------------------------------------------------------------------------- fixtures
 

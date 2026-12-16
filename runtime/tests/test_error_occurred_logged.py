@@ -13,6 +13,7 @@ from __future__ import annotations
 from tradex_config.schema import AppConfig
 from tradex_domain.events import ErrorOccurred
 from tradex_runtime import startup as startup_mod
+
 from trading.tests.risk_support import permissive_risk
 
 
