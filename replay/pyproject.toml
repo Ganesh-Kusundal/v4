@@ -16,7 +16,6 @@ dependencies = [
     "tradex-strategy>=0.1.0,<0.2",
     "tradex-analytics>=0.1.0,<0.2",
     "tradex-market-data>=0.1.0,<0.2",
-    "tradex-reactive>=0.1.0,<0.2",
     "rx>=3.2,<4",
 ]
 

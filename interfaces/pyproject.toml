@@ -18,8 +18,10 @@ dependencies = [
     "tradex-replay>=0.1.0,<0.2",
     "tradex-market-data>=0.1.0,<0.2",
     "tradex-analytics>=0.1.0,<0.2",
-    "tradex-reactive>=0.1.0,<0.2",
     "tradex-runtime>=0.1.0,<0.2",
+    # The guardrailed lake query service (duck_analytics): cli_lake.py and
+    # routes/lake_query.py + routes/lake_simulator.py run their SQL through it.
+    "tradex-duckdb>=0.1.0,<0.2",
     # Function-level imports on live paths (cli.py sync, routes/_market_helpers,
     # routes/stream, routes/market_data) -- real runtime deps (F9), declared
     # rather than allowlisted.
@@ -27,12 +29,15 @@ dependencies = [
     # Top-level pydantic imports (models/contracts/routes); previously arrived
     # only transitively via fastapi (F9).
     "pydantic>=2,<3",
-    # DuckDB is imported directly by cli_lake.py and routes/lake_query.py +
-    # routes/lake_simulator.py (read-only lake SQL). It used to arrive only
+    # DuckDB is still imported directly by routes/lake_query.py (raw connects,
+    # remediation Task 2) and by cli_lake.py for its IOException type. It used to arrive only
     # transitively through tradex-market-data, which is not a declaration
     # (test_dependency_coverage caught it). Same range as market_data and
     # services/duckdb-analytics.
     "duckdb>=0.10,<2",
+    # cli_lake.py's audit builds a DataFrame. It always needed pandas (through
+    # DuckDB's ``.df()``); the import is now explicit, so it is declared.
+    "pandas>=2,<3",
     "fastapi>=0.110,<1",
     "uvicorn>=0.29,<1",
     "httpx>=0.27,<1",

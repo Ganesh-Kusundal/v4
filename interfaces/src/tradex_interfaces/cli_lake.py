@@ -156,6 +156,27 @@ def _dhan_resolution(raw: bytes, symbols: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _lake_rows(store: Path, sql: str, params: list[Any] | None = None, *,
+               symbols: tuple[str, ...] = ()) -> Any:
+    """Run read-only *sql* over the lake at *store* through the query service.
+
+    The service brings the read-only check, the row cap and the retry on a
+    partition caught mid-rewrite by a running ``tradex sync``. The audit is an
+    offline batch over the whole lake, so it gets a long statement timeout and
+    must come back complete: a truncated answer would hide symbols.
+    """
+    from duck_analytics import AnalyticsConfig, DuckDBCatalog
+    from duck_analytics.query import QueryService
+
+    cfg = AnalyticsConfig(
+        base_path=store / "ohlcv", symbols=symbols, statement_timeout_s=600.0,
+    )
+    with DuckDBCatalog(cfg) as cat:
+        return QueryService(cat, cfg).execute(
+            sql, params, limit=cfg.max_row_limit, require_complete=True,
+        )
+
+
 def _lake_plausibility(store: Path, universe: str, *, min_turnover: float,
                        jump: float, holidays: frozenset | set,
                        ) -> dict[str, Any]:
@@ -166,16 +187,16 @@ def _lake_plausibility(store: Path, universe: str, *, min_turnover: float,
     convention (15:15-15:28), and counting those would measure the convention
     rather than the symbol.
     """
-    import duckdb
+    import pandas as pd
 
-    con = duckdb.connect()
-    df = con.execute(
+    result = _lake_rows(
+        store,
         """
         WITH d AS (
           SELECT symbol, CAST(date_trunc('day', timestamp) AS DATE) AS day,
                  max(close) AS dc, sum(volume) AS vol, count(*) AS bars,
                  sum(CASE WHEN volume = 0 THEN 1 ELSE 0 END) AS zerovol
-          FROM read_parquet(? , hive_partitioning=true)
+          FROM ohlcv_raw
           WHERE CAST(timestamp AS TIME) BETWEEN TIME '09:16' AND TIME '15:14'
             AND CAST(timestamp AS DATE) NOT IN (SELECT unnest(?))
           GROUP BY 1, 2
@@ -196,8 +217,12 @@ def _lake_plausibility(store: Path, universe: str, *, min_turnover: float,
                arg_max(prev_day, abs(ln(dc / prev))) AS jump_prev_day
         FROM lagged WHERE prev IS NOT NULL GROUP BY symbol
         """,
-        [str(store / "ohlcv" / "**" / "*.parquet"), sorted(holidays)],
-    ).df()
+        [sorted(holidays)],
+    )
+    df = pd.DataFrame(result.rows, columns=result.columns)
+    # Timestamps, as DuckDB's own frame gave them, so dates print as before.
+    for col in ("jump_day", "jump_prev_day"):
+        df[col] = pd.to_datetime(df[col])
     thin = df[df.med_turnover < min_turnover]
     jumpy = df[df.max_jump > jump].sort_values("max_jump", ascending=False)
     return {
@@ -255,6 +280,20 @@ def _verdict(lake: float | None, per_broker: list[tuple[str, float | None]]) -> 
     return f"LAKE != BOTH ({lake / reference:.2f}x)"
 
 
+def _lake_day_high(store: Path, symbol: str, day: Any) -> float | None:
+    """The highest close the lake holds for *symbol* on *day*, or ``None``."""
+    try:
+        result = _lake_rows(
+            store,
+            "SELECT round(max(close), 2) FROM ohlcv_raw WHERE CAST(timestamp AS DATE) = ?",
+            [day], symbols=(symbol,),
+        )
+    except FileNotFoundError:  # the lake holds no partition for this symbol
+        return None
+    value = result.rows[0][0] if result.rows else None
+    return float(value) if value is not None else None
+
+
 def _verify_against_source(cases: list[dict[str, Any]], store: Path, limit: int) -> None:
     """Fetch the worst jump days from every broker and compare with the lake.
 
@@ -265,12 +304,10 @@ def _verify_against_source(cases: list[dict[str, Any]], store: Path, limit: int)
     """
     from datetime import date, datetime
 
-    import duckdb
     from tradex_config.env import load_env_file
     from tradex_runtime.live import build_broker_from_env
 
     load_env_file(str(ROOT / ".env.local"))
-    con = duckdb.connect()
     brokers: dict[str, Any] = {}
     for name in ("upstox", "dhan"):
         try:
@@ -287,11 +324,7 @@ def _verify_against_source(cases: list[dict[str, Any]], store: Path, limit: int)
         symbol = str(case["symbol"])
         for day, tag in ((case["jump_prev_day"], "pre "), (case["jump_day"], "jump")):
             day = day.date() if isinstance(day, datetime) else date.fromisoformat(str(day))
-            lake = con.execute(
-                """SELECT round(max(close), 2) FROM read_parquet(?, hive_partitioning=true)
-                   WHERE symbol = ? AND CAST(timestamp AS DATE) = ?""",
-                [str(store / "ohlcv" / "**" / "*.parquet"), symbol, day],
-            ).fetchone()
+            lake = _lake_day_high(store, symbol, day)
             cells, per_broker = [], []
             for name, broker in brokers.items():
                 start = datetime.combine(day, datetime.min.time()).replace(hour=9, minute=15)
@@ -301,7 +334,7 @@ def _verify_against_source(cases: list[dict[str, Any]], store: Path, limit: int)
                 high = float(max(closes)) if closes else None
                 per_broker.append((name, high))
                 cells.append(f"{high:>10.2f}" if high is not None else f"{'-':>10s}")
-            lake_close = float(lake[0]) if lake and lake[0] is not None else None
+            lake_close = float(lake) if lake is not None else None
             print(f"  {symbol:11s} {day!s:11s} {leaf(lake_close):>10s} "
                   + " ".join(cells) + f"   {tag} "
                   + _verdict(lake_close, per_broker))
