@@ -1342,7 +1342,6 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     target_pct = (
         float(args["target_pct"]) if args.get("target_pct") is not None else None
     )
-    slippage_bps = max(0.0, min(100.0, float(args.get("slippage_bps", 10) or 10)))
 
     total_hist_days = (
         int(lookback_days * 1.65)
@@ -1467,103 +1466,99 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         )
         _, has_gap = _gap_metadata(period_end or data_max_date)
 
-        slip_frac = slippage_bps / 10_000.0
-        by_day: dict[str, list[float]] = {}
-        enriched_trades: list[dict[str, Any]] = []
-        all_rets: list[float] = []
-
-        # Replay each picked symbol through the driver and pair its fills
-        # into round trips (entry fill -> next non-rejected exit fill).
-        from datetime import UTC as _UTC
+        # Replay each pick on its own day's minute bars: buy at entry_time,
+        # leave at the stop, the target or exit_time. One engine run per pick,
+        # so every pick is sized against the same capital.
         from datetime import datetime as _dt
+        from datetime import time as _time
 
         from tradex_domain.enums import Timeframe as _Timeframe
         from tradex_domain.instruments import Equity as _Equity
-
-        from tradex_interfaces.routes.chart import (
-            _backtest_candles,
-            _backtest_driver_payload,
-            _backtest_engine,
-            _build_strategy,
+        from tradex_strategy.extensions.strategies.timed_bracket import (
+            TimedBracketStrategy,
         )
 
-        picks_by_key = {
-            (str(r["symbol"]), str(r["date"])): r for r in pick_rows
-        }
-        pick_symbols = sorted({str(r["symbol"]) for r in pick_rows})
+        from tradex_interfaces.routes.chart import (
+            _BACKTEST_SLIPPAGE_BPS,
+            _backtest_candles,
+            _backtest_engine,
+        )
+
         enriched_trades: list[dict[str, Any]] = []
         all_rets: list[float] = []
         by_day: dict[str, list[float]] = {}
-        if pick_symbols and period_start and period_end:
-            win_start = _dt.fromisoformat(str(period_start))
-            win_end = _dt.fromisoformat(str(period_end)) + timedelta(days=1)
-            for symbol in pick_symbols:
-                instrument = _Equity.of("NSE", symbol)
-                try:
-                    candles = _backtest_candles(
-                        instrument, _Timeframe.D1, win_start, win_end
-                    )
-                    if not candles:
-                        continue
-                    strategy = _build_strategy("bracket_breakout", instrument, {})
-                    result = _backtest_engine(
-                        100_000.0 / len(pick_symbols)
-                    ).run(strategy, candles)
-                except Exception:
-                    # One symbol the driver cannot price fails its own leg,
-                    # not the whole backtest (coverage honesty is in the
-                    # trade count, as before).
+        unprotected = 0
+        for pick in pick_rows:
+            symbol, day = str(pick["symbol"]), str(pick["date"])
+            instrument = _Equity.of("NSE", symbol)
+            day_start = _dt.fromisoformat(day)
+            strategy = TimedBracketStrategy(
+                "intraday_screener",
+                instrument,
+                _time.fromisoformat(entry_time),
+                _time.fromisoformat(exit_time),
+                stop_loss_pct=stop_loss_pct,
+                target_pct=target_pct,
+            )
+            try:
+                candles = _backtest_candles(
+                    instrument, _Timeframe.M1, day_start, day_start + timedelta(days=1)
+                )
+                if not candles:
                     continue
-                payload = _backtest_driver_payload(result, candles)
-                open_fill: dict[str, Any] | None = None
-                for fill in payload["trades"]:
-                    if fill.get("rejected"):
-                        continue
-                    if open_fill is None:
-                        open_fill = fill
-                        continue
-                    entry_px = float(open_fill["price"])
-                    exit_px = float(fill["price"])
-                    if entry_px <= 0:
-                        open_fill = None
-                        continue
-                    raw_ret = (exit_px - entry_px) / entry_px
-                    net_ret = raw_ret - slip_frac
-                    reason = str(fill.get("reason") or "").lower()
-                    exit_reason = (
-                        "SL"
-                        if "stop" in reason
-                        else "TP"
-                        if "target" in reason
-                        else "TIME"
-                    )
-                    if exit_reason == "TIME" and fill.get("stop") is not None:
-                        if exit_px <= float(fill["stop"]):
-                            exit_reason = "SL"
-                    if exit_reason == "TIME" and fill.get("target") is not None:
-                        if exit_px >= float(fill["target"]):
-                            exit_reason = "TP"
-                    entry_day = _dt.fromtimestamp(
-                        int(open_fill["time"]), tz=_UTC
-                    ).date().isoformat()
-                    pick = picks_by_key.get((symbol, entry_day), {})
-                    all_rets.append(net_ret)
-                    by_day.setdefault(entry_day, []).append(net_ret)
-                    enriched_trades.append(
-                        {
-                            "date": entry_day,
-                            "symbol": symbol,
-                            "side": "BUY",
-                            "entry_px": entry_px,
-                            "exit_px": exit_px,
-                            "exit_reason": exit_reason,
-                            "ret_pct": round(net_ret * 100.0, 2),
-                            "gap_pct": float(pick.get("gap_pct") or 0.0),
-                            "pre_ret_pct": float(pick.get("pre_ret_pct") or 0.0),
-                            "rel_vol": float(pick.get("rel_vol") or 0.0),
-                        }
-                    )
-                    open_fill = None
+                # Twice the engine's 100,000 order cap: an order sized at the
+                # cap must not fail the cash check on its fee. Returns are per
+                # trade, so the spare cash changes no number.
+                result = _backtest_engine(200_000).run(strategy, candles)
+            except Exception:
+                # One pick the driver cannot price fails its own leg, not the
+                # whole backtest; it is counted under picks_not_traded.
+                continue
+            fills = [f for f in result.fills if not f.get("rejected")]
+            if not fills:
+                continue  # e.g. one share costs more than the order cap
+            entry_px, qty = float(fills[0]["price"]), float(fills[0]["qty"])
+            if entry_px <= 0 or qty <= 0:
+                continue
+            timed_out = any(s.reason == "time_exit" for s in strategy.signals)
+            # The engine drops levels the fill price already sits outside of
+            # (an open that jumped past the target); such a trade ran bare.
+            if (stop_loss_pct or target_pct) and fills[0].get("stop") is None:
+                unprotected += 1
+            if len(fills) > 1:
+                exit_px = float(fills[1]["price"])
+                stop = fills[1].get("stop")
+                exit_reason = (
+                    "TIME"
+                    if timed_out
+                    else "SL"
+                    if stop is not None and exit_px <= float(stop)
+                    else "TP"
+                )
+            else:
+                # The session's bars ended before the exit could fill (a day
+                # recorded only to 15:14): mark out at the last recorded close.
+                exit_px = float(candles[-1].ohlc.close.value)
+                exit_reason = "TIME"
+            net_ret = (
+                (exit_px - entry_px) * qty - float(result.total_fees)
+            ) / (entry_px * qty)
+            all_rets.append(net_ret)
+            by_day.setdefault(day, []).append(net_ret)
+            enriched_trades.append(
+                {
+                    "date": day,
+                    "symbol": symbol,
+                    "side": "BUY",
+                    "entry_px": round(entry_px, 2),
+                    "exit_px": round(exit_px, 2),
+                    "exit_reason": exit_reason,
+                    "ret_pct": round(net_ret * 100.0, 2),
+                    "gap_pct": float(pick.get("gap_pct") or 0.0),
+                    "pre_ret_pct": float(pick.get("pre_ret_pct") or 0.0),
+                    "rel_vol": float(pick.get("rel_vol") or 0.0),
+                }
+            )
         enriched_trades.sort(key=lambda t: (t["date"], t["symbol"]))
 
         initial_capital = 100_000.0
@@ -1634,6 +1629,9 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
                 "end_date": period_end,
                 "trading_days_evaluated": eval_day_count,
                 "days_with_signals": len(by_day),
+                "picks": len(pick_rows),
+                "picks_not_traded": len(pick_rows) - len(all_rets),
+                "trades_without_levels": unprotected,
             },
             "rules": {
                 "scan_time": scan_time,
@@ -1642,17 +1640,14 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
                 "direction": direction,
                 "top_k_per_day": top_k,
                 "vol_lookback_days": vol_lookback,
-                # Requested levels are echoed ONLY under requested_* : the
-                # driver exits are bracket_breakout's own ATR levels
-                # (stop 1.5xATR14, target 2.0x risk), never the requested
-                # percentages. entry/exit clock times likewise shaped the
-                # deleted SQL exit machine, not the daily driver bars.
-                "requested_stop_loss_pct": stop_loss_pct,
-                "requested_target_pct": target_pct,
-                "driver_strategy": "bracket_breakout",
-                "driver_levels": "atr_bracket_default (stop 1.5xATR14, target 2.0x risk)",
-                "entry_exit_times_applied": False,
-                "slippage_bps": slippage_bps,
+                "stop_loss_pct": stop_loss_pct,
+                "target_pct": target_pct,
+                "driver_strategy": "timed_bracket",
+                "entry_exit_times_applied": True,
+                # Fills carry the engine's slippage and returns are net of its
+                # fees; the requested slippage_bps is not added on top.
+                "slippage_bps_per_side": float(_BACKTEST_SLIPPAGE_BPS),
+                "fees_included": True,
             },
             "metrics": {
                 "final_value": round(equity, 2),
@@ -1717,14 +1712,10 @@ def _newest_month() -> tuple[int, int] | None:
 
 
 def _latest_lake_date(svc=None) -> tuple[str | None, int]:
-    """The last stored session day and the symbol count, read from the newest
-    month partition only (the whole-lake scan this replaces took 10s+)."""
-    ohlcv_dir = _ohlcv_base_path()
-    existing_symbols = [
-        p.name.split("=", 1)[1]
-        for p in ohlcv_dir.glob("symbol=*")
-        if p.is_dir() and "=" in p.name
-    ]
+    """The last stored session day and the stock count (benchmarks left out),
+    read from the newest month partition only (the whole-lake scan this
+    replaces took 10s+)."""
+    existing_symbols = _lake_universe_symbols()
     sql = "SELECT max(timestamp)::DATE::VARCHAR AS max_date FROM ohlcv"
     max_date: str | None = None
     newest = _newest_month()
@@ -1776,6 +1767,11 @@ def _run_momentum(
         start_iso = start_dt.date().isoformat()
         order_dir = "DESC" if direction == "strong" else "ASC"
         sma50_filter = "AND close > sma50" if only_above_sma50 else ""
+        # A stock screen: the indices and the gold ETF stored for Market
+        # Overview are not candidates (same rule as ``_recent_parquet_files``).
+        from tradex_market_data.paths import BENCHMARK_SYMBOLS
+
+        benchmarks = ", ".join(f"'{name}'" for name in BENCHMARK_SYMBOLS)
 
         sql = f"""
         WITH daily AS (
@@ -1789,6 +1785,7 @@ def _run_momentum(
                 sum(volume) AS volume
             FROM ohlcv
             WHERE year >= {min_year} AND timestamp >= TIMESTAMP '{start_iso} 00:00:00'
+              AND symbol NOT IN ({benchmarks})
             GROUP BY symbol, dt
         ),
         ind AS (

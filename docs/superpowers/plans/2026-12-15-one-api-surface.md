@@ -620,3 +620,47 @@ Supersedes the single `data_broker` wording above.
   chart-history interval validation, resample parity against a direct series,
   indicator points aligned to chart-history bars, holdings filtering of flat
   positions, `mark_stale` on a position row.
+
+### Phase 6, first slice (2026-12-15, uncommitted)
+
+- Enforcement is in: `tests/test_thin_routes.py`. A route module may not
+  import `duckdb`, `ParquetStorage`, a concrete broker, or another route
+  module. Today's 9 offending modules are listed in `KNOWN`, which only
+  shrinks. Checked by planting `import duckdb` in `health.py`: it fails.
+- No logic was moved. Every move Phase 6 names is already specified in
+  `2026-12-14-architecture-remediation.md` (Task 2 lake_query, Task 3
+  lake_simulator, Task 4 the assistant package, Task 6 chart and stream), and
+  none of those tasks has started. Doing them here a second way would collide.
+- Two blockers for the lake tasks, both for the owner:
+  1. Their gate is "the lake parity suites pass unmodified", and those suites
+     are red for a data reason: the goldens pin 501 symbol directories and the
+     lake now holds 511 (ten parity tests fail on recorded values). A SQL
+     migration cannot be proven output-preserving until the goldens are
+     re-captured or the lake is pinned.
+  2. Phase 5 deleted `/api/lake/candles`, `_run_candles` and
+     `test_lake_candles_parity.py`. Remediation Tasks 2 and 4 still name all
+     three (`candles(...)` in the `LakeTools` protocol). Either those tasks
+     drop candles, or the function comes back without its route.
+- Not added: the import-linter contract for `tradex_interfaces.routes`. It
+  would repeat the AST test with the same nine exceptions as ignore lines.
+
+### Lake parity goldens re-captured (2026-12-16, uncommitted)
+
+- Why they were red: the lake changed for two known reasons. Eleven index and
+  ETF benchmark series share it since 2026-12-14, and the session tail
+  (15:15-15:29) was filled, so anchor partitions grew by 90 rows and daily
+  closes moved to the 15:29 bar.
+- Re-captured `intraday`, `intraday_sl_tp`, `momentum`; pins updated (anchor
+  rows 7875 / 3750, ceiling 2026-12-14, scanner closes 1187.0 / 2050.6). The
+  suites' own counts now leave the benchmarks out, as the routes do.
+- One code fix on the way: `/api/lake/momentum` was the only whole-lake screen
+  that evaluated the benchmarks as stocks (universe 511). It now excludes
+  them, like the others (universe 500).
+- `test_tied_scores_are_ordered_by_symbol` is skipped: today's top 50 has no
+  two equal scores, so the tie-break order is not demonstrated on this data.
+- Open, not fixed: the captured `backtest` case of
+  `/api/lake/intraday-screener/backtest` went from 25 sample trades to none
+  (`sl_tp` from 25 to 10). That is a code change, not data: the route now runs
+  the `bracket_breakout` driver and the capture logs "Risk check failed for
+  order". No test compares those three golden cases, which is why nobody saw it.
+- Lake suites: 78 passed, 2 skipped, 0 failed.

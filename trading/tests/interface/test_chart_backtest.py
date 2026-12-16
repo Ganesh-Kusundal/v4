@@ -383,7 +383,8 @@ class TestScannerEndpoint:
 
     #: The decision instant the positive case is pinned at: 2026-09-30
     #: 15:30 IST, inside the recorded coverage.  Measured: RELIANCE's
-    #: daily close that day is 1186.0 and TCS's is 2055.7.
+    #: daily close that day is 1187.0 and TCS's is 2050.6 (the 15:29 bars;
+    #: 1186.0 and 2055.7 were the 15:14 bars, before the session tail was filled).
     _AS_OF = "2026-09-30T15:30:00"
 
     def test_runs_momentum_scanner_ranked(self):
@@ -411,7 +412,7 @@ class TestScannerEndpoint:
         # The values are the recorded closes of that session, which is
         # what makes the decision instant observable rather than merely
         # stated.
-        assert [r["values"]["close"] for r in results] == [1186.0, 2055.7]
+        assert [r["values"]["close"] for r in results] == [1187.0, 2050.6]
 
     def test_nifty500_scanner_reports_matched_conditions(self):
         """The 500-name screen answers with matched conditions, unskipped.

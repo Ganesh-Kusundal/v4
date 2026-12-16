@@ -75,11 +75,18 @@ PIN_AS_OF = datetime(2026, 9, 30, 20, 0)
 #: A session every recorded symbol in the universe holds (see anchor test).
 RECORDED_SESSION = "2026-09-30"
 #: Counted by directory listing, the same thing ``_lake_universe_symbols`` counts.
-SYMBOL_DIRS = sorted(p.name.split("=", 1)[1] for p in LAKE_ROOT.glob("symbol=*") if p.is_dir())
-#: Anchor partition re-counted on every run (measured 2026-12-10).
+from tradex_market_data.paths import BENCHMARK_SYMBOLS  # noqa: E402
+
+SYMBOL_DIRS = sorted(
+    name
+    for p in LAKE_ROOT.glob("symbol=*")
+    # Stocks only: the route leaves the index and ETF benchmarks out too.
+    if p.is_dir() and (name := p.name.split("=", 1)[1]) not in BENCHMARK_SYMBOLS
+)
+#: Anchor partition re-counted on every run (measured 2026-12-16).
 ANCHOR_ROWS: dict[str, int] = {
-    "symbol=RELIANCE/year=2026/month=09/data.parquet": 7785,
-    "symbol=TCS/year=2026/month=09/data.parquet": 7785,
+    "symbol=RELIANCE/year=2026/month=09/data.parquet": 7875,
+    "symbol=TCS/year=2026/month=09/data.parquet": 7875,
 }
 #: ``_build_intraday_screener_ctes`` keeps bars whose time-of-day is in session.
 SESSION_FIRST = "09:15"
@@ -587,15 +594,34 @@ class TestLakeBacktestIntradayScreenerParity:
             "direction": "long",
             "top_k_per_day": 3,
             "vol_lookback_days": 5,
-            "requested_stop_loss_pct": None,
-            "requested_target_pct": None,
-            "driver_strategy": "bracket_breakout",
-            "driver_levels": "atr_bracket_default (stop 1.5xATR14, target 2.0x risk)",
-            "entry_exit_times_applied": False,
-            # Requested default, applied in the aggregation.
-            "slippage_bps": 10.0,
+            "stop_loss_pct": None,
+            "target_pct": None,
+            "driver_strategy": "timed_bracket",
+            "entry_exit_times_applied": True,
+            # The engine's own costs; the requested slippage_bps is not added.
+            "slippage_bps_per_side": 5.0,
+            "fees_included": True,
         }
-        assert "stop_loss_pct" not in body["rules"]
+        # No levels requested: every pick that traded left on the clock.
+        assert body["metrics"]["trade_count"] >= 1
+        assert {t["exit_reason"] for t in body["sample_trades"]} == {"TIME"}
+        period = body["period"]
+        assert period["picks"] >= body["metrics"]["trade_count"] + period["picks_not_traded"]
+
+    def test_backtest_trades_are_the_picks_on_their_own_minute_bars(self) -> None:
+        """Each trade enters at the recorded open of its pick day's entry minute."""
+        body = post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
+        trades = body["sample_trades"]
+        assert trades, "no sampled trades"
+        oracle = replay_trades(trades, SL_TP_PAYLOAD, SL_TP_MONTHS)
+        for trade in trades:
+            recorded = oracle[(trade["symbol"], trade["date"])]
+            # 5 bps: the engine's buy-side slippage on the recorded open.
+            assert trade["entry_px"] == pytest.approx(
+                recorded["entry_px"] * 1.0005, rel=1e-4
+            ), trade
+            # The screener's own numbers for that pick, not a default zero.
+            assert trade["rel_vol"] > 0, trade
 
     def test_backtest_short_direction_is_refused(self) -> None:
         """direction='short' must be an explicit 400, never inverted longs."""
@@ -622,17 +648,26 @@ class TestLakeBacktestIntradayScreenerParity:
         reasons = {t["exit_reason"] for t in body["sample_trades"]}
         assert reasons <= {"TP", "SL", "TIME"}, f"recorded exits: {reasons}"
 
+    def test_backtest_stop_without_target_never_reports_a_target_exit(self) -> None:
+        payload = {k: v for k, v in SL_TP_PAYLOAD.items() if k != "target_pct"}
+        body = post("/api/lake/intraday-screener/backtest", payload)
+        reasons = {t["exit_reason"] for t in body["sample_trades"]}
+        assert "SL" in reasons and reasons <= {"SL", "TIME"}, reasons
+
     def test_backtest_sample_trades_are_driver_fills(self) -> None:
         """Sample trades are paired driver fills: ret_pct is the fill math."""
         body = post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
         assert body["sample_trades"], "no sampled trades from the driver"
-        slip = body["rules"]["slippage_bps"] / 10_000.0
         for trade in body["sample_trades"]:
             assert trade["entry_px"] > 0 and trade["exit_px"] > 0
             assert trade["exit_reason"] in {"SL", "TP", "TIME"}
-            assert trade["ret_pct"] == sql_round(
-                ((trade["exit_px"] - trade["entry_px"]) / trade["entry_px"] - slip) * 100.0, 2
-            )
+            # Fees come off the price return, so it is an upper bound.
+            gross = (trade["exit_px"] - trade["entry_px"]) / trade["entry_px"] * 100.0
+            assert gross - 0.5 < trade["ret_pct"] <= sql_round(gross, 2)
+            if trade["exit_reason"] == "SL":
+                assert trade["ret_pct"] < 0
+            if trade["exit_reason"] == "TP":
+                assert trade["ret_pct"] > 0
 
     def test_look_ahead_bias_is_refused_before_any_sql_runs(self) -> None:
         body = post("/api/lake/intraday-screener/backtest", LOOK_AHEAD_PAYLOAD)
