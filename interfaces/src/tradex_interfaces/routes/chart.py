@@ -376,6 +376,460 @@ def _backtest_driver_payload(result: Any, candles: list[Any]) -> dict[str, Any]:
     }
 
 
+def _bars_from_datalake(
+    session: Any, instrument: Any, tf: Timeframe, start: datetime, end: datetime, limit: int
+) -> tuple[list[dict[str, Any]], int | None]:
+    """Datalake bars via the shared :class:`MarketWindowLoader`.
+
+    Candle construction and resampling stay single-sourced in
+    ``ParquetMarketProvider``; this endpoint adds only the IST→UTC edge
+    conversion for the chart wire format.
+    """
+    from tradex_market_data.window_loader import MarketWindowLoader, series_from_window
+
+    window = MarketWindowLoader(
+        metrics=getattr(session, "metrics", None),
+    ).load(instrument, tf, start, end)
+    return _serialize_series(series_from_window(window), limit)
+
+
+async def _compute_indicator_endpoint_impl(
+    session: Any,
+    body: IndicatorComputeRequest,
+) -> IndicatorComputeResponse:
+    """Body of the ``compute_indicator_endpoint`` route (see its docstring)."""
+    indicator_id = body.id
+    if not indicator_id:
+        raise HTTPException(status_code=422, detail="body must include string 'id'")
+    params = body.params or {}
+    tf = INTERVAL_TIMEFRAME.get(body.interval)
+    if tf is None:
+        raise HTTPException(status_code=422, detail="unsupported interval")
+    instrument = _resolve_instrument(body.exchange, body.symbol)
+    # Resolve the id and its params BEFORE reading the lake. A malformed
+    # request is malformed whatever the window holds — and the default
+    # window (no from/to -> "now minus lookback") often covers no data at
+    # all, so validating after the read meant an empty lake answered 200
+    # with an empty plot and this 422 was unreachable for the default
+    # request shape. Validation is separated from computation because a few
+    # indicators (vortex) cannot compute over an empty candle list at all,
+    # so "nothing to compute" must not mean "compute nothing". Same order
+    # as /seasonality, which already validates first.
+    try:
+        from tradex_analytics.indicators import validate_indicator_request
+
+        merged_params = validate_indicator_request(indicator_id, params)[1]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    start, end = _window(body.from_utc, body.to_utc)
+
+    # The 20k-bar lake read, candle rebuild, indicator compute and point
+    # alignment are the expensive part (CPU + parquet I/O) and run on a
+    # worker thread — /ws/stream shares this loop. ``compute_indicator``
+    # is a pure function over the candles built in the thread, and the
+    # HTTPException raised there propagates through to_thread unchanged.
+    def _compute_sync() -> IndicatorComputeResponse:
+        bars, _ = _bars_from_datalake(session, instrument, tf, start, end, limit=20000)
+        if not bars:
+            return IndicatorComputeResponse(
+                id=indicator_id, points=[], meta={"source": "none"}
+            )
+
+        # Compute over the exact candle list the serialized bars came
+        # from, so plot indexes and bar times cannot drift apart.
+        try:
+            from tradex_analytics.indicators import compute_indicator
+
+            values = compute_indicator(
+                indicator_id, _candles_for_bars(instrument, bars), merged_params
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        plot_keys = list(values.keys())
+        points: list[dict[str, Any]] = []
+        n = max((len(v) for v in values.values()), default=0)
+        # Indicators emit None-padded warmups of the input length; align
+        # each plot's list tail against the bar list so short outputs map.
+        for i in range(n):
+            point: dict[str, Any] = {}
+            for key in plot_keys:
+                series_values = values[key]
+                offset = len(series_values) - n
+                idx = i + offset
+                v = series_values[idx] if 0 <= idx < len(series_values) else None
+                point[key] = None if v is None else round(float(v), 10)
+            points.append({"time": bars[i]["time"], **point})
+        return IndicatorComputeResponse(
+            id=indicator_id,
+            points=points,
+            meta={"source": "datalake", "params": params},
+        )
+
+    return await asyncio.to_thread(_compute_sync)
+
+
+async def _compute_transform_endpoint_impl(
+    transform_id: str,
+    body: SeriesComputeRequest,
+) -> SeriesTransformResponse:
+    """Body of the ``compute_transform_endpoint`` route (see its docstring)."""
+    bars = body.bars or []
+    if not bars:
+        raise HTTPException(
+            status_code=422, detail="transform requires a non-empty bars array"
+        )
+    params = body.params or {}
+
+    def _transform_sync() -> list[dict[str, Any]]:
+        from tradex_analytics.transforms import compute_transform
+
+        return compute_transform(transform_id, bars, params)
+
+    try:
+        result = await asyncio.to_thread(_transform_sync)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return SeriesTransformResponse(id=transform_id, bars=result)
+
+
+async def _compute_profile_endpoint_impl(
+    profile_id: str,
+    body: SeriesComputeRequest,
+) -> ProfileResponse:
+    """Body of the ``compute_profile_endpoint`` route (see its docstring)."""
+    bars = body.bars or []
+    if not bars:
+        raise HTTPException(
+            status_code=422, detail="profile requires a non-empty bars array"
+        )
+    params = body.params or {}
+
+    def _profile_sync() -> Any:
+        from tradex_analytics.profiles import compute_profile
+        from tradex_analytics.seasonality import compute_seasonality
+
+        if profile_id == "seasonality":
+            return compute_seasonality(bars, params)
+        return compute_profile(profile_id, bars, params)
+
+    try:
+        result = await asyncio.to_thread(_profile_sync)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ProfileResponse(id=profile_id, result=result)
+
+
+async def _compute_seasonality_endpoint_impl(
+    session: Any,
+    body: SeasonalityRequest,
+    startYear: int | None,
+    ignoredMonths: str | None,
+    cutoffPercent: float | None,
+    tablePosition: str | None,
+    tableWidth: float | None,
+    tableHeight: float | None,
+    showAvg: bool | None,
+    showStDev: bool | None,
+    showPos: bool | None,
+) -> SeasonalityResponse:
+    """Body of the ``compute_seasonality_endpoint`` route (see its docstring)."""
+    from tradex_analytics.seasonality import (
+        compute_seasonality,
+        normalize_seasonality_params,
+    )
+
+    raw_params = body.params or {}
+    merged_raw = dict(raw_params)
+    for _key, _val in (
+        ("startYear", startYear),
+        ("ignoredMonths", ignoredMonths),
+        ("cutoffPercent", cutoffPercent),
+        ("tablePosition", tablePosition),
+        ("tableWidth", tableWidth),
+        ("tableHeight", tableHeight),
+        ("showAvg", showAvg),
+        ("showStDev", showStDev),
+        ("showPos", showPos),
+    ):
+        if _val is not None:
+            merged_raw[_key] = _val
+    try:
+        params = normalize_seasonality_params(merged_raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    tf = INTERVAL_TIMEFRAME.get(body.interval)
+    if tf is None:
+        raise HTTPException(status_code=422, detail="unsupported interval")
+    instrument = _resolve_instrument(body.exchange, body.symbol)
+    start, end = _window(body.from_utc, body.to_utc)
+
+    def _seasonality_sync() -> SeasonalityResponse:
+        # 20k-bar lake read + seasonality tabulation off the loop.
+        bars, _ = _bars_from_datalake(session, instrument, tf, start, end, limit=20000)
+        if not bars:
+            return SeasonalityResponse(
+                table={"rows": [], "options": {}},
+                meta={"source": "none", "params": params},
+            )
+        try:
+            table = compute_seasonality(bars, params)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return SeasonalityResponse(
+            table=table, meta={"source": "datalake", "params": params}
+        )
+
+    return await asyncio.to_thread(_seasonality_sync)
+
+
+async def _list_strategies_impl() -> StrategiesResponse:
+    """Body of the ``list_strategies`` route (see its docstring)."""
+    from tradex_strategy.extensions import all_scanners, all_strategies
+    from tradex_strategy.extensions import scanners as scanners_pkg
+
+    strategies = [
+        {
+            "id": type(s).__name__,
+            "strategy_id": getattr(s, "strategy_id", ""),
+            "version": getattr(s, "version", "1.0.0"),
+        }
+        for s in all_strategies
+    ]
+    # Backtestable strategies carry their param schema — name, type and
+    # default — so the UI builds editable forms from the response instead of
+    # hardcoding each strategy's shape.
+    backtestable = [
+        {
+            "id": name,
+            "params": [
+                {
+                    "name": param,
+                    "type": _STRATEGY_PARAM_TYPES[param],
+                    "default": _STRATEGY_DEFAULTS[name][param],
+                }
+                for param in sorted(_STRATEGY_DEFAULTS[name])
+            ],
+        }
+        for name in _STRATEGY_FACTORIES
+    ]
+    # ScannerDefinition is an anonymous frozen dataclass, so identity
+    # lives in the declaring package's __all__ names, not the type.
+    name_by_id = {
+        id(obj): name
+        for name in getattr(scanners_pkg, "__all__", ())
+        if (obj := getattr(scanners_pkg, name, None)) is not None
+    }
+    scanners = [
+        {
+            "id": name_by_id.get(id(sc), type(sc).__name__),
+            "universe_size": len(sc.universe),
+            "conditions": [c.name for c in sc.conditions],
+            "rank_by": sc.rank_by,
+            "limit": sc.limit,
+        }
+        for sc in all_scanners
+    ]
+    return StrategiesResponse(
+        strategies=strategies,
+        scanners=scanners,
+        backtestable=backtestable,
+    )
+
+
+async def _run_backtest_impl(body: BacktestRequest) -> BacktestResponse:
+    """Body of the ``run_backtest`` route (see its docstring)."""
+    import asyncio
+    from datetime import timedelta
+
+    symbol = body.symbol
+    exchange = body.exchange
+    if not symbol:
+        raise HTTPException(status_code=422, detail="'symbol' required")
+    # One normalization path (domain/timeframe INTERVAL_TO_TIMEFRAME): the
+    # table already carries every daily spelling ("1d", "1D", "d", "D"),
+    # and Timeframe members compare equal to their string values, so the
+    # alias maps straight onto the canonical member — no second lookup.
+    raw_interval = body.interval
+    tf = INTERVAL_TIMEFRAME.get(raw_interval)
+    if tf is None:
+        raise HTTPException(status_code=422, detail="unsupported interval")
+    instrument = _resolve_instrument(exchange, symbol)
+    start, end = _window(body.from_utc, body.to_utc)
+
+    # Validate strategy before the empty-lake early return so unknown names
+    # always 422 (scanner validates id first for the same reason).
+    strategy = _build_strategy(
+        body.strategy,
+        instrument,
+        body.params or {},
+    )
+
+    candles = await asyncio.to_thread(
+        _backtest_candles, instrument, tf, start - timedelta(days=1), end
+    )
+    if not candles:
+        # No bars is an error, not a 200 with empty metrics (W1E T3):
+        # an empty result here means the lake has nothing for this
+        # window, and serving it as a successful empty backtest is
+        # indistinguishable from a strategy that simply never traded.
+        raise HTTPException(
+            status_code=404,
+            detail=f"no bars for {exchange}:{symbol} in the requested window",
+        )
+
+    engine = _backtest_engine(body.initial_capital)
+    try:
+        result = await asyncio.to_thread(engine.run, strategy, candles)
+    except ValueError as exc:
+        # The run overran its capital. The engine raises rather than
+        # absorbing it (AC-2); a request whose premise cannot be funded is
+        # a bad request, not a server fault, so it is 422 with the same
+        # message the operator would see in the engine's log.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # The fail-closed risk gate refuses an unaffordable BUY before the
+    # ledger floor can raise, so the run "completes" with every order
+    # rejected. A run that never traded because the cash gate denied it is
+    # the same unaffordable request: 422, not a flat curve.
+    # shortcut: reads the last deny reason off the engine's risk manager;
+    # upgrade to a per-reason count if a mixed-reason run must be told apart.
+    risk = getattr(engine, "_risk_manager", None)
+    if (
+        result.num_trades == 0
+        and result.num_rejected > 0
+        and getattr(risk, "_last_deny_reason", "") == "insufficient_cash"
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="insufficient buying power: the initial capital cannot "
+            "pay for the strategy's orders",
+        )
+
+    return BacktestResponse(**_backtest_driver_payload(result, candles))
+
+
+async def _run_scanner_impl(body: ScannerRunRequest) -> ScannerRunResponse:
+    """Body of the ``run_scanner`` route (see its docstring)."""
+    import asyncio
+
+    from tradex_market_data.market_provider import BulkPrefetchMarketProvider
+    from tradex_strategy.core.scanner import (
+        ScannerClockUnavailableError,
+        ScannerDataUnavailableError,
+        ScannerEngine,
+        ScannerProviderUnavailableError,
+        ScannerRankUnavailableError,
+        ScannerUniverseUnavailableError,
+    )
+    from tradex_strategy.extensions import scanners as scanners_pkg
+
+    scanner_id = body.id
+    definition = next(
+        (
+            obj
+            for name in getattr(scanners_pkg, "__all__", ())
+            if name == scanner_id
+            and (obj := getattr(scanners_pkg, name, None)) is not None
+        ),
+        None,
+    )
+    if definition is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"unknown scanner {scanner_id!r}; one of "
+            f"{list(getattr(scanners_pkg, '__all__', ()))}",
+        )
+    window_days = body.window_days
+    if not 5 <= window_days <= 120:
+        raise HTTPException(status_code=422, detail="window_days must be 5..120")
+    # The decision instant, normalized to naive IST wall clock.  This is
+    # the one clock the whole scan runs on: the provider window ends
+    # here and the engine's anchor is this value, so the data read and
+    # the data decided on are the same data.
+    decision = _scanner_decision_instant(body.as_of)
+    # One multi-symbol read covers every universe partition in a single
+    # pass; per-instrument history() then slices memory instead of
+    # re-walking Hive partitions 500 times (~100 s -> seconds).
+    symbols = list({getattr(i, "symbol") for i in definition.universe})
+    try:
+        market = await asyncio.to_thread(
+            BulkPrefetchMarketProvider,
+            symbols,
+            decision - timedelta(days=window_days),
+            decision,
+        )
+    except Exception as exc:
+        # Provider construction is part of the route's own read, not the
+        # caller's request: same 502 as a provider read failing inside
+        # the engine (W1E T7; this used to escape as an unhandled 500).
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    engine = ScannerEngine(
+        market,
+        window_days=window_days,
+        as_of=decision,
+        require_decision_clock=True,
+    )
+    try:
+        results = await asyncio.to_thread(engine.run, definition)
+    except (
+        ScannerProviderUnavailableError,
+        ScannerUniverseUnavailableError,
+    ) as exc:
+        # 502 Bad Gateway, deliberately not 422 and not 503.
+        #
+        # Not 422: the client's request was processable.  It named a
+        # registered scanner and a well-formed instant, and the thing that
+        # was missing was on this side of the wire — a history read that
+        # raised, or a universe that came back empty.  422 is the honest
+        # answer only for the window itself being unanswerable (the
+        # ``ScannerDataUnavailableError`` arm below), where the instant the
+        # caller chose is outside everything recorded.
+        #
+        # Not 503: this application reserves that status for
+        # ``no_session`` / ``live_orders_disabled`` in its error envelope
+        # (see ``fastapi_app._STATUS_CODE_MAP``), and this route runs
+        # offline over the datalake with no session at all.  Saying
+        # "service unavailable" here would claim an outage of the endpoint
+        # rather than the failure of one dependency read, and existing
+        # clients key off the ``no_session`` code.
+        #
+        # 502 says what happened: the upstream this route reads from --
+        # the market provider, or the universe source — did not give an
+        # answer.  Retryable, and nothing about the caller's request needs
+        # to change for the retry to be worth making.
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ScannerDataUnavailableError as exc:
+        # The window was named and the datalake has nothing in it:
+        # an explicit error, not "nothing matched".
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ScannerClockUnavailableError, ScannerRankUnavailableError) as exc:
+        # The engine refused to decide/rank on this request's terms
+        # (W1E T7): a refusal the caller can act on, answered 422
+        # instead of escaping as an unhandled 500.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ScannerRunResponse(
+        scanner=scanner_id,
+        window_days=window_days,
+        # What the scan could actually read.  ``results`` alone cannot say
+        # "these 12 names matched" from "12 of 500 names were readable and
+        # those 12 matched": one live symbol hides every dead one in a
+        # total bar count, so the per-instrument outcome travels with the
+        # answer.  Counts are exact; the symbol lists are previews.
+        coverage=engine.scan_coverage,
+        results=[
+            {
+                "symbol": r.instrument.symbol,
+                "exchange": str(r.instrument.exchange.value),
+                "score": r.score,
+                "matched": r.matched_conditions,
+                "values": r.indicator_values,
+                "rank": r.rank,
+            }
+            for r in results
+        ],
+    )
+
+
 def create_chart_router(
     session: Any | None, workspace_db_path: str | Path = ":memory:"
 ) -> APIRouter:
@@ -415,75 +869,7 @@ def create_chart_router(
         Points carry null (never NaN — json.dumps would emit a bare NaN and
         break JSON parsing) wherever the indicator has no value yet.
         """
-        indicator_id = body.id
-        if not indicator_id:
-            raise HTTPException(status_code=422, detail="body must include string 'id'")
-        params = body.params or {}
-        tf = INTERVAL_TIMEFRAME.get(body.interval)
-        if tf is None:
-            raise HTTPException(status_code=422, detail="unsupported interval")
-        instrument = _resolve_instrument(body.exchange, body.symbol)
-        # Resolve the id and its params BEFORE reading the lake. A malformed
-        # request is malformed whatever the window holds — and the default
-        # window (no from/to -> "now minus lookback") often covers no data at
-        # all, so validating after the read meant an empty lake answered 200
-        # with an empty plot and this 422 was unreachable for the default
-        # request shape. Validation is separated from computation because a few
-        # indicators (vortex) cannot compute over an empty candle list at all,
-        # so "nothing to compute" must not mean "compute nothing". Same order
-        # as /seasonality, which already validates first.
-        try:
-            from tradex_analytics.indicators import validate_indicator_request
-
-            merged_params = validate_indicator_request(indicator_id, params)[1]
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        start, end = _window(body.from_utc, body.to_utc)
-
-        # The 20k-bar lake read, candle rebuild, indicator compute and point
-        # alignment are the expensive part (CPU + parquet I/O) and run on a
-        # worker thread — /ws/stream shares this loop. ``compute_indicator``
-        # is a pure function over the candles built in the thread, and the
-        # HTTPException raised there propagates through to_thread unchanged.
-        def _compute_sync() -> IndicatorComputeResponse:
-            bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
-            if not bars:
-                return IndicatorComputeResponse(
-                    id=indicator_id, points=[], meta={"source": "none"}
-                )
-
-            # Compute over the exact candle list the serialized bars came
-            # from, so plot indexes and bar times cannot drift apart.
-            try:
-                from tradex_analytics.indicators import compute_indicator
-
-                values = compute_indicator(
-                    indicator_id, _candles_for_bars(instrument, bars), merged_params
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-            plot_keys = list(values.keys())
-            points: list[dict[str, Any]] = []
-            n = max((len(v) for v in values.values()), default=0)
-            # Indicators emit None-padded warmups of the input length; align
-            # each plot's list tail against the bar list so short outputs map.
-            for i in range(n):
-                point: dict[str, Any] = {}
-                for key in plot_keys:
-                    series_values = values[key]
-                    offset = len(series_values) - n
-                    idx = i + offset
-                    v = series_values[idx] if 0 <= idx < len(series_values) else None
-                    point[key] = None if v is None else round(float(v), 10)
-                points.append({"time": bars[i]["time"], **point})
-            return IndicatorComputeResponse(
-                id=indicator_id,
-                points=points,
-                meta={"source": "datalake", "params": params},
-            )
-
-        return await asyncio.to_thread(_compute_sync)
+        return await _compute_indicator_endpoint_impl(session, body)
 
     @router.post(
         "/analytics/transforms/{transform_id}",
@@ -498,23 +884,7 @@ def create_chart_router(
         No datalake or session is touched — the chart posts its visible
         window and gets the transformed bars back verbatim.
         """
-        bars = body.bars or []
-        if not bars:
-            raise HTTPException(
-                status_code=422, detail="transform requires a non-empty bars array"
-            )
-        params = body.params or {}
-
-        def _transform_sync() -> list[dict[str, Any]]:
-            from tradex_analytics.transforms import compute_transform
-
-            return compute_transform(transform_id, bars, params)
-
-        try:
-            result = await asyncio.to_thread(_transform_sync)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return SeriesTransformResponse(id=transform_id, bars=result)
+        return await _compute_transform_endpoint_impl(transform_id, body)
 
     @router.post(
         "/analytics/profiles/{profile_id}",
@@ -531,26 +901,7 @@ def create_chart_router(
         not a profile); every other id routes to ``compute_profile``. No
         datalake or session is touched — bars come from the request body.
         """
-        bars = body.bars or []
-        if not bars:
-            raise HTTPException(
-                status_code=422, detail="profile requires a non-empty bars array"
-            )
-        params = body.params or {}
-
-        def _profile_sync() -> Any:
-            from tradex_analytics.profiles import compute_profile
-            from tradex_analytics.seasonality import compute_seasonality
-
-            if profile_id == "seasonality":
-                return compute_seasonality(bars, params)
-            return compute_profile(profile_id, bars, params)
-
-        try:
-            result = await asyncio.to_thread(_profile_sync)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return ProfileResponse(id=profile_id, result=result)
+        return await _compute_profile_endpoint_impl(profile_id, body)
 
     @router.post(
         "/analytics/seasonality",
@@ -578,53 +929,19 @@ def create_chart_router(
         ``compute_seasonality`` tabulates. An unknown symbol yields an
         empty table, never a 500.
         """
-        from tradex_analytics.seasonality import (
-            compute_seasonality,
-            normalize_seasonality_params,
+        return await _compute_seasonality_endpoint_impl(
+            session,
+            body,
+            startYear,
+            ignoredMonths,
+            cutoffPercent,
+            tablePosition,
+            tableWidth,
+            tableHeight,
+            showAvg,
+            showStDev,
+            showPos,
         )
-
-        raw_params = body.params or {}
-        merged_raw = dict(raw_params)
-        for _key, _val in (
-            ("startYear", startYear),
-            ("ignoredMonths", ignoredMonths),
-            ("cutoffPercent", cutoffPercent),
-            ("tablePosition", tablePosition),
-            ("tableWidth", tableWidth),
-            ("tableHeight", tableHeight),
-            ("showAvg", showAvg),
-            ("showStDev", showStDev),
-            ("showPos", showPos),
-        ):
-            if _val is not None:
-                merged_raw[_key] = _val
-        try:
-            params = normalize_seasonality_params(merged_raw)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        tf = INTERVAL_TIMEFRAME.get(body.interval)
-        if tf is None:
-            raise HTTPException(status_code=422, detail="unsupported interval")
-        instrument = _resolve_instrument(body.exchange, body.symbol)
-        start, end = _window(body.from_utc, body.to_utc)
-
-        def _seasonality_sync() -> SeasonalityResponse:
-            # 20k-bar lake read + seasonality tabulation off the loop.
-            bars, _ = _bars_from_datalake(instrument, tf, start, end, limit=20000)
-            if not bars:
-                return SeasonalityResponse(
-                    table={"rows": [], "options": {}},
-                    meta={"source": "none", "params": params},
-                )
-            try:
-                table = compute_seasonality(bars, params)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            return SeasonalityResponse(
-                table=table, meta={"source": "datalake", "params": params}
-            )
-
-        return await asyncio.to_thread(_seasonality_sync)
 
     # ------------------------------------------------------------------ trading
 
@@ -639,56 +956,7 @@ def create_chart_router(
     )
     async def list_strategies() -> StrategiesResponse:
         """Auto-discovered strategies (extensions package) + scanners."""
-        from tradex_strategy.extensions import all_scanners, all_strategies
-        from tradex_strategy.extensions import scanners as scanners_pkg
-
-        strategies = [
-            {
-                "id": type(s).__name__,
-                "strategy_id": getattr(s, "strategy_id", ""),
-                "version": getattr(s, "version", "1.0.0"),
-            }
-            for s in all_strategies
-        ]
-        # Backtestable strategies carry their param schema — name, type and
-        # default — so the UI builds editable forms from the response instead of
-        # hardcoding each strategy's shape.
-        backtestable = [
-            {
-                "id": name,
-                "params": [
-                    {
-                        "name": param,
-                        "type": _STRATEGY_PARAM_TYPES[param],
-                        "default": _STRATEGY_DEFAULTS[name][param],
-                    }
-                    for param in sorted(_STRATEGY_DEFAULTS[name])
-                ],
-            }
-            for name in _STRATEGY_FACTORIES
-        ]
-        # ScannerDefinition is an anonymous frozen dataclass, so identity
-        # lives in the declaring package's __all__ names, not the type.
-        name_by_id = {
-            id(obj): name
-            for name in getattr(scanners_pkg, "__all__", ())
-            if (obj := getattr(scanners_pkg, name, None)) is not None
-        }
-        scanners = [
-            {
-                "id": name_by_id.get(id(sc), type(sc).__name__),
-                "universe_size": len(sc.universe),
-                "conditions": [c.name for c in sc.conditions],
-                "rank_by": sc.rank_by,
-                "limit": sc.limit,
-            }
-            for sc in all_scanners
-        ]
-        return StrategiesResponse(
-            strategies=strategies,
-            scanners=scanners,
-            backtestable=backtestable,
-        )
+        return await _list_strategies_impl()
 
     # ----------------------------------------------------------------- safety
 
@@ -716,73 +984,7 @@ def create_chart_router(
         worker thread: ``/ws/stream`` shares this event loop, and a backtest
         left on it stalls the live feed for its whole duration.
         """
-        import asyncio
-        from datetime import timedelta
-
-        symbol = body.symbol
-        exchange = body.exchange
-        if not symbol:
-            raise HTTPException(status_code=422, detail="'symbol' required")
-        # One normalization path (domain/timeframe INTERVAL_TO_TIMEFRAME): the
-        # table already carries every daily spelling ("1d", "1D", "d", "D"),
-        # and Timeframe members compare equal to their string values, so the
-        # alias maps straight onto the canonical member — no second lookup.
-        raw_interval = body.interval
-        tf = INTERVAL_TIMEFRAME.get(raw_interval)
-        if tf is None:
-            raise HTTPException(status_code=422, detail="unsupported interval")
-        instrument = _resolve_instrument(exchange, symbol)
-        start, end = _window(body.from_utc, body.to_utc)
-
-        # Validate strategy before the empty-lake early return so unknown names
-        # always 422 (scanner validates id first for the same reason).
-        strategy = _build_strategy(
-            body.strategy,
-            instrument,
-            body.params or {},
-        )
-
-        candles = await asyncio.to_thread(
-            _backtest_candles, instrument, tf, start - timedelta(days=1), end
-        )
-        if not candles:
-            # No bars is an error, not a 200 with empty metrics (W1E T3):
-            # an empty result here means the lake has nothing for this
-            # window, and serving it as a successful empty backtest is
-            # indistinguishable from a strategy that simply never traded.
-            raise HTTPException(
-                status_code=404,
-                detail=f"no bars for {exchange}:{symbol} in the requested window",
-            )
-
-        engine = _backtest_engine(body.initial_capital)
-        try:
-            result = await asyncio.to_thread(engine.run, strategy, candles)
-        except ValueError as exc:
-            # The run overran its capital. The engine raises rather than
-            # absorbing it (AC-2); a request whose premise cannot be funded is
-            # a bad request, not a server fault, so it is 422 with the same
-            # message the operator would see in the engine's log.
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # The fail-closed risk gate refuses an unaffordable BUY before the
-        # ledger floor can raise, so the run "completes" with every order
-        # rejected. A run that never traded because the cash gate denied it is
-        # the same unaffordable request: 422, not a flat curve.
-        # shortcut: reads the last deny reason off the engine's risk manager;
-        # upgrade to a per-reason count if a mixed-reason run must be told apart.
-        risk = getattr(engine, "_risk_manager", None)
-        if (
-            result.num_trades == 0
-            and result.num_rejected > 0
-            and getattr(risk, "_last_deny_reason", "") == "insufficient_cash"
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail="insufficient buying power: the initial capital cannot "
-                "pay for the strategy's orders",
-            )
-
-        return BacktestResponse(**_backtest_driver_payload(result, candles))
+        return await _run_backtest_impl(body)
 
 
     @router.post(
@@ -820,142 +1022,10 @@ def create_chart_router(
           the caller's request being wrong, and not this endpoint being
           unavailable; the rationale is at the ``except`` below.
         """
-        import asyncio
-
-        from tradex_market_data.market_provider import BulkPrefetchMarketProvider
-        from tradex_strategy.core.scanner import (
-            ScannerClockUnavailableError,
-            ScannerDataUnavailableError,
-            ScannerEngine,
-            ScannerProviderUnavailableError,
-            ScannerRankUnavailableError,
-            ScannerUniverseUnavailableError,
-        )
-        from tradex_strategy.extensions import scanners as scanners_pkg
-
-        scanner_id = body.id
-        definition = next(
-            (
-                obj
-                for name in getattr(scanners_pkg, "__all__", ())
-                if name == scanner_id
-                and (obj := getattr(scanners_pkg, name, None)) is not None
-            ),
-            None,
-        )
-        if definition is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"unknown scanner {scanner_id!r}; one of "
-                f"{list(getattr(scanners_pkg, '__all__', ()))}",
-            )
-        window_days = body.window_days
-        if not 5 <= window_days <= 120:
-            raise HTTPException(status_code=422, detail="window_days must be 5..120")
-        # The decision instant, normalized to naive IST wall clock.  This is
-        # the one clock the whole scan runs on: the provider window ends
-        # here and the engine's anchor is this value, so the data read and
-        # the data decided on are the same data.
-        decision = _scanner_decision_instant(body.as_of)
-        # One multi-symbol read covers every universe partition in a single
-        # pass; per-instrument history() then slices memory instead of
-        # re-walking Hive partitions 500 times (~100 s -> seconds).
-        symbols = list({getattr(i, "symbol") for i in definition.universe})
-        try:
-            market = await asyncio.to_thread(
-                BulkPrefetchMarketProvider,
-                symbols,
-                decision - timedelta(days=window_days),
-                decision,
-            )
-        except Exception as exc:
-            # Provider construction is part of the route's own read, not the
-            # caller's request: same 502 as a provider read failing inside
-            # the engine (W1E T7; this used to escape as an unhandled 500).
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        engine = ScannerEngine(
-            market,
-            window_days=window_days,
-            as_of=decision,
-            require_decision_clock=True,
-        )
-        try:
-            results = await asyncio.to_thread(engine.run, definition)
-        except (
-            ScannerProviderUnavailableError,
-            ScannerUniverseUnavailableError,
-        ) as exc:
-            # 502 Bad Gateway, deliberately not 422 and not 503.
-            #
-            # Not 422: the client's request was processable.  It named a
-            # registered scanner and a well-formed instant, and the thing that
-            # was missing was on this side of the wire — a history read that
-            # raised, or a universe that came back empty.  422 is the honest
-            # answer only for the window itself being unanswerable (the
-            # ``ScannerDataUnavailableError`` arm below), where the instant the
-            # caller chose is outside everything recorded.
-            #
-            # Not 503: this application reserves that status for
-            # ``no_session`` / ``live_orders_disabled`` in its error envelope
-            # (see ``fastapi_app._STATUS_CODE_MAP``), and this route runs
-            # offline over the datalake with no session at all.  Saying
-            # "service unavailable" here would claim an outage of the endpoint
-            # rather than the failure of one dependency read, and existing
-            # clients key off the ``no_session`` code.
-            #
-            # 502 says what happened: the upstream this route reads from --
-            # the market provider, or the universe source — did not give an
-            # answer.  Retryable, and nothing about the caller's request needs
-            # to change for the retry to be worth making.
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        except ScannerDataUnavailableError as exc:
-            # The window was named and the datalake has nothing in it:
-            # an explicit error, not "nothing matched".
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except (ScannerClockUnavailableError, ScannerRankUnavailableError) as exc:
-            # The engine refused to decide/rank on this request's terms
-            # (W1E T7): a refusal the caller can act on, answered 422
-            # instead of escaping as an unhandled 500.
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return ScannerRunResponse(
-            scanner=scanner_id,
-            window_days=window_days,
-            # What the scan could actually read.  ``results`` alone cannot say
-            # "these 12 names matched" from "12 of 500 names were readable and
-            # those 12 matched": one live symbol hides every dead one in a
-            # total bar count, so the per-instrument outcome travels with the
-            # answer.  Counts are exact; the symbol lists are previews.
-            coverage=engine.scan_coverage,
-            results=[
-                {
-                    "symbol": r.instrument.symbol,
-                    "exchange": str(r.instrument.exchange.value),
-                    "score": r.score,
-                    "matched": r.matched_conditions,
-                    "values": r.indicator_values,
-                    "rank": r.rank,
-                }
-                for r in results
-            ],
-        )
+        return await _run_scanner_impl(body)
 
     # ------------------------------------------------------------------ helpers
 
-    def _bars_from_datalake(
-        instrument: Any, tf: Timeframe, start: datetime, end: datetime, limit: int
-    ) -> tuple[list[dict[str, Any]], int | None]:
-        """Datalake bars via the shared :class:`MarketWindowLoader`.
-
-        Candle construction and resampling stay single-sourced in
-        ``ParquetMarketProvider``; this endpoint adds only the IST→UTC edge
-        conversion for the chart wire format.
-        """
-        from tradex_market_data.window_loader import MarketWindowLoader, series_from_window
-
-        window = MarketWindowLoader(
-            metrics=getattr(session, "metrics", None),
-        ).load(instrument, tf, start, end)
-        return _serialize_series(series_from_window(window), limit)
 
 
     from tradex_interfaces.workspace_store import WorkspaceBlobTooLarge, WorkspaceStore
