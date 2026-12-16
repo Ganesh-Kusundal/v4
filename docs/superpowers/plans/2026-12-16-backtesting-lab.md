@@ -14,7 +14,8 @@
 
 - No metric or indicator is computed in the browser.
 - No API contract change: do not regenerate `interfaces/contracts/schema.json` or `vibe-trading/shared/generated/api.ts`.
-- Do not edit or stage `vibe-trading/frontend/lib/api.ts`, `components/charts/CandlestickChart.tsx`, or any other file with another session's uncommitted changes (`git status` shows them as ` M` before this work starts). Stage files by name, never `git add -A`.
+- Use the infrastructure the repo already has and correct it where it falls short; do not add a parallel module, component or function for something that exists.
+- `vibe-trading/frontend/lib/api.ts` and `components/charts/CandlestickChart.tsx` carry another session's uncommitted work: edit in place, keep that work intact, never stage or commit those two files. Never touch any other file that `git status` showed as ` M` before this work started. Stage files by name, never `git add -A`.
 - Replay must not place orders (`trading/tests/parity/test_mode_clock_and_timestamps.py::TestReplayNeverTrades`).
 - A metric that cannot be computed is `None`/`null` and renders as "—", never 0.
 - Square-off default is `"15:00"` IST. Chart times are UTC seconds of IST wall clock.
@@ -95,72 +96,80 @@ Rule for `on_bar`, with `clock = candle.timestamp.time()` and `trigger = square_
 - [ ] **Step 7: Run** `interfaces/tests` and `analytics/tests` whole, then `tests/test_thin_routes.py` from the repo root — expect no new failures. If the bracket test fails because the exit leaves a live leg, fix it in `SquareOff` (cancel through the same path `timed_bracket` relies on), not in the route.
 - [ ] **Step 8: Commit** `feat(research): standard metrics, round trips, benchmark and square-off in the run result`.
 
-### Task 3: Lab client module
+> **Amended 2026-12-16 on the user's instruction: "use the infra we have and correct it as needed".** Tasks 3–6 below replace the first version, which created a parallel client module and a parallel chart. The page is now assembled from what the UI already has: `lib/api.ts` (`submitRun`, `getRun`, `toRunData`, `RunData`), `lib/formatters.ts` (`METRIC_LABELS`, `formatMetricVal`, `metricSentiment`), `components/chat/MetricsCard`, `components/charts/{CandlestickChart,EquityChart,RiskDrawdownPanel,TopDrawdownsPanel}`, and the `TradesTab` inside `pages/RunDetail.tsx`.
+>
+> **Shared files.** `lib/api.ts` and `components/charts/CandlestickChart.tsx` hold another session's uncommitted work. Edit them in place, keep that work intact, and do NOT stage or commit those two files: leave your edits in the working tree and list them in your report. Commit every other file you touch by name.
+
+### Task 3: Run data and formatting for the new numbers (existing modules)
 
 **Files:**
-- Create: `vibe-trading/frontend/lib/backtestLab.ts`
-- Test: `vibe-trading/frontend/lib/__tests__/backtestLab.test.ts`
+- Modify: `vibe-trading/frontend/lib/api.ts` (`RunData`, `toRunData`, `BacktestMetrics`), `vibe-trading/frontend/lib/formatters.ts`
+- Create: `vibe-trading/frontend/lib/backtestStyles.ts` (new logic with no existing home)
+- Test: `vibe-trading/frontend/lib/__tests__/formatters.test.ts` (extend), `lib/__tests__/api.test.ts` (extend), `lib/__tests__/backtestStyles.test.ts`
 
 **Interfaces:**
-- Consumes: `getJson`, `postJson` from `lib/client.ts`; the payload of Task 2.
+- Consumes: the payload documented in `task-2-report.md`.
 - Produces:
-  - Types `LabStyle = "intraday" | "swing" | "positional"`, `LabMetrics`, `LabRoundTrip`, `LabFill`, `LabRun` (`{runId, status, error, metrics, equity, benchmark, fills, roundTrips}`), `LabStrategy` (`{id, label, params: {name, type, default}[]}`).
-  - `STYLE_PRESETS: Record<LabStyle, {label, interval, intervals: string[], lookbackDays: number, squareOff: string | null}>` — intraday `5m` / `["1m","5m","15m"]` / 7 calendar days / `"15:00"`; swing `D` / `["D"]` / 183 / `null`; positional `D` / `["D"]` / 730 / `null`.
-  - `listStrategies(): Promise<LabStrategy[]>` (`GET /api/analytics/strategies`, the `backtestable` list), `submitLabRun(input): Promise<string>` (returns run id), `getLabRun(id): Promise<LabRun>`.
-  - `fmtPct(v)`, `fmtInr(v)`, `fmtNum(v, digits)`, `fmtDuration(minutes)` — each returns `"—"` for `null`/`undefined`/non-finite.
-  - `revealUpTo<T extends {time: number}>(items: T[], clock: number): T[]` — items with `time <= clock`, input order kept.
-  - `tradingDaysOf(times: number[]): string[]` — distinct `YYYY-MM-DD` days present in bar times, ascending.
+  - `RunData` gains `round_trips?: RoundTrip[]` and `benchmark_curve?: EquityPoint[]`; `toRunData` fills them and passes every new metric key through `metrics`. `null` metrics stay `null` (not dropped, not 0).
+  - `formatters.ts`: a label and a format for every new metric key, in the existing tables. `formatMetricVal(k, v)` accepts `number | null | undefined` and returns `"—"` for a missing value. Fractions render as signed percent (`0.0406` → `+4.06%`), money as `₹` with Indian grouping (`123456.7` → `₹1,23,456.70`), counts as integers, `avg_holding_minutes` as `1h 35m`. `DISPLAY_ORDER` is unchanged; a new exported `LAB_METRIC_GROUPS` lists the keys per group: Returns, Risk, Trades, Costs.
+  - `backtestStyles.ts`: `LabStyle`, `STYLE_PRESETS` (intraday `5m` / `["1m","5m","15m"]` / 7 calendar days / square-off `"15:00"`; swing `D` / `["D"]` / 183 / `null`; positional `D` / `["D"]` / 730 / `null`), `planFor(style, form): body for api.submitRun` (adds `strategy.params.square_off_time` only when the preset has one), `revealUpTo<T extends {time: number}>(items, clock)`, `tradingDaysOf(times: number[]): string[]`.
 
-- [ ] **Step 1: Write the failing tests:** `fmtPct(0.0406) === "+4.06%"`, `fmtPct(-0.0056) === "-0.56%"`, `fmtPct(null) === "—"`; `fmtInr(55.81) === "₹55.81"`, `fmtInr(123456.7) === "₹1,23,456.70"`; `fmtDuration(95) === "1h 35m"`; `revealUpTo` at a clock before, between and after items; `tradingDaysOf` over two days of bars returns two days; `STYLE_PRESETS.intraday.squareOff === "15:00"`; `submitLabRun` (with `postJson` mocked) sends `interval: "5m"` and `strategy.params.square_off_time: "15:00"` for intraday and no `square_off_time` for swing.
-- [ ] **Step 2: Run** `cd vibe-trading && npx vitest run frontend/lib/__tests__/backtestLab.test.ts` — expect failure.
-- [ ] **Step 3: Implement** the module.
-- [ ] **Step 4: Run** the test and `npm run lint` — expect pass.
-- [ ] **Step 5: Commit** `feat(ui): backtest lab client, style presets and formatters`.
+- [ ] **Step 1: Write the failing tests:** `formatMetricVal("total_return", 0.0406) === "+4.06%"`, `("max_drawdown", -0.0056) === "-0.56%"`, `("total_fees", 55.81) === "₹55.81"`, `("net_profit", 123456.7) === "₹1,23,456.70"`, `("win_rate", null) === "—"`, `("avg_holding_minutes", 95) === "1h 35m"`; every key in `LAB_METRIC_GROUPS` has a label; existing formatter tests still pass unchanged. `toRunData` keeps `round_trips`, `benchmark_curve` and a `null` `win_rate`. `planFor("intraday", …)` has `interval "5m"` and `square_off_time "15:00"`; `planFor("swing", …)` has `interval "D"` and no `square_off_time`. `revealUpTo` before/between/after; `tradingDaysOf` over two days returns two days.
+- [ ] **Step 2: Run** `cd vibe-trading && npx vitest run frontend/lib/__tests__` — expect the new cases to fail.
+- [ ] **Step 3: Implement** in the existing modules. If an existing format for a key is wrong for the lab (for example a ratio shown as a raw fraction), correct it in place and check the other callers (`RunDetail`, `Reports`, chat cards) still read correctly.
+- [ ] **Step 4: Run** the lib tests and `npm run lint` — expect pass.
+- [ ] **Step 5: Commit** the files that are yours to commit: `feat(ui): run data and formats for the standard backtest metrics`.
 
-### Task 4: Lab chart
+### Task 4: Correct the existing chart for the lab's needs
 
 **Files:**
-- Create: `vibe-trading/frontend/components/charts/LabChart.tsx`
+- Modify: `vibe-trading/frontend/components/charts/CandlestickChart.tsx` (not committed, see "Shared files")
+- Test: `vibe-trading/frontend/components/charts/__tests__/` (extend the existing chart test file if there is one; otherwise add `CandlestickChart.lab.test.tsx`)
 
 **Interfaces:**
-- Produces: `LabChart({ bars, fills, levels, indicators, height })` where `bars: ChartBar[]`, `fills: LabFill[]` (entry/exit markers, rejected fills in a warning colour), `levels: {time, stop, target}[]` (drawn as short price lines from the entry bar), `indicators: Record<string, {time, value}[]>` (line overlays). It draws only what it is given. When `bars` grows by one or its last bar changes, it calls `series.update`; any other change calls `setData`.
+- Produces, all optional and defaulting to today's behaviour so `RunDetail`, the intraday sidecar and every other caller are unaffected:
+  - `levels?: { time: number; stop?: number | null; target?: number | null }[]` — stop and target price lines from the entry bar.
+  - `serverIndicatorsOnly?: boolean` — when true the component draws only the `indicators` it is given and computes no moving average itself.
+  - Appending one bar, or changing only the last bar, updates the series in place (`series.update`) instead of rebuilding every series. Any other change keeps the existing full redraw.
 
-- [ ] **Step 1: Implement** with lightweight-charts 5, taking theme colours the way `CandlestickChart.tsx` does (read it, do not edit it).
-- [ ] **Step 2: Run** `npm run lint` — expect pass.
-- [ ] **Step 3: Commit** `feat(ui): lab chart with trade markers, levels and server indicators`.
+- [ ] **Step 1: Write the failing tests** for the two behaviours that can be tested without a canvas (extract them as pure helpers inside the same file if they are not already): `isAppendOrTailUpdate(prev, next)` true for one appended bar and for a changed last bar, false for a different series; with `serverIndicatorsOnly`, the list of overlay series built from props contains no locally computed MA.
+- [ ] **Step 2: Run** them — expect failure.
+- [ ] **Step 3: Implement** the three additions with the smallest change to the component.
+- [ ] **Step 4: Run** the chart tests, `npm run lint`, and the existing tests of every page that imports `CandlestickChart` — expect pass.
+- [ ] **Step 5:** No commit for this file; record the change in the report.
 
 ### Task 5: Page — setup, metrics, Chart / Equity / Trades tabs
 
 **Files:**
-- Modify: `vibe-trading/frontend/pages/BacktestingLab.tsx`
-- Create: `vibe-trading/frontend/components/backtest/MetricCards.tsx`, `TradesTable.tsx`, `SetupBar.tsx`
+- Modify: `vibe-trading/frontend/pages/BacktestingLab.tsx`, `vibe-trading/frontend/pages/RunDetail.tsx` (move its `TradesTab` out, unchanged in behaviour)
+- Create: `vibe-trading/frontend/components/run/TradesTab.tsx` (the moved component), `vibe-trading/frontend/components/backtest/SetupBar.tsx`
 - Test: `vibe-trading/frontend/pages/__tests__/BacktestingLab.test.tsx`
 
 **Interfaces:**
-- Consumes: everything from Tasks 3 and 4; `EquityChart`; `POST /api/analytics/indicators/compute`; `GET /api/market/history/{instrument}` for bars.
-- Produces: page state `{run, bars, indicatorSeries, selectedDay}` passed to the Replay tab in Task 6; `TradesTable` calls `onOpenDay(day: string)`.
+- Consumes: `api.submitRun`, `api.getRun`, `RunData` (Task 3); `LAB_METRIC_GROUPS`, `formatMetricVal`, `getMetricLabel`, `metricSentiment`; `STYLE_PRESETS`, `planFor`; `MetricsCard`; `CandlestickChart` with `levels` and `serverIndicatorsOnly` (Task 4); `EquityChart`, `RiskDrawdownPanel`, `TopDrawdownsPanel`; `GET /api/analytics/strategies` and `POST /api/analytics/indicators/compute` through the client functions `lib/api.ts` already has for them (add one there only if none exists).
+- Produces: page state `{run, bars, indicatorSeries, selectedDay}` for Task 6; `TradesTab` gains an optional `onOpenDay?: (day: string) => void`.
 
-- [ ] **Step 1: Write the failing page test** (client module mocked): intraday is the selected style on first render; choosing Swing sets interval `D`; after a completed run the cards show `+4.06%` for a `total_return` of `0.0406` and "—" for a `null` win rate; a failed run shows the server message; the Trades tab lists one row per round trip.
+- [ ] **Step 1: Write the failing page test** (`api` mocked): intraday is selected on first render; choosing Swing sets interval `D`; after a completed run the cards show `+4.06%` for `total_return` `0.0406` and "—" for a `null` win rate; a failed run shows the server message; the Trades tab lists one row per round trip.
 - [ ] **Step 2: Run** `npx vitest run frontend/pages/__tests__/BacktestingLab.test.tsx` — expect failure.
-- [ ] **Step 3: Implement.** Setup bar: symbol, style, interval, strategy, that strategy's parameters with server defaults, capital, from/to (filled from the style's lookback), Run. Status line: run id, status, bars used, fill model. Cards in four groups — Returns (total return, net profit, CAGR, buy-and-hold), Risk (max drawdown, volatility, Sharpe, Sortino, Calmar, exposure), Trades (round trips, win rate, profit factor, expectancy, avg win, avg loss, avg holding), Costs (fees, fills, rejected, unfilled, open at day end). Equity tab: strategy against `benchmark_curve`, drawdown underneath (drawdown points come from the server curve via the existing `EquityChart`/`RiskDrawdownPanel`; if neither accepts a second series, add an optional `benchmark` prop to a copy named `LabEquityChart.tsx` rather than editing a file another session has open). Trades columns: entry time, exit time, side, qty, entry, exit, gross P&L, return %, held, exit reason; header note "P&L is before fees". Indicator picker: the strategy's own indicators pre-selected, each computed by the server for the run window.
-- [ ] **Step 4: Run** the page test and `npm run lint` — expect pass.
+- [ ] **Step 3: Implement.** Setup bar: symbol, style, interval, strategy, that strategy's parameters with server defaults, capital, from/to (filled from the style's lookback), Run. Status line: run id, status, bars used, fill model. Metric cards per `LAB_METRIC_GROUPS`, rendered with the existing card component. Chart tab: `CandlestickChart` with the run's bars, trade markers, levels and server indicators. Equity tab: `EquityChart` with the benchmark curve (add an optional second series to `EquityChart` if it has none) and `RiskDrawdownPanel` beneath. Trades tab: the moved `TradesTab` fed with round trips, header note "P&L is before fees"; a row click calls `onOpenDay`.
+- [ ] **Step 4: Run** the page test, the `RunDetail` tests and `npm run lint` — expect pass.
 - [ ] **Step 5: Commit** `feat(ui): backtesting lab with styles, grouped metrics, chart and trades`.
 
 ### Task 6: Day replay tab
 
 **Files:**
 - Create: `vibe-trading/frontend/components/backtest/ReplayPanel.tsx`
-- Modify: `vibe-trading/frontend/pages/BacktestingLab.tsx` (mount the tab)
+- Modify: `vibe-trading/frontend/pages/BacktestingLab.tsx` (mount the tab; the six bare replay buttons go away)
 - Test: `vibe-trading/frontend/components/backtest/__tests__/ReplayPanel.test.tsx`
 
 **Interfaces:**
-- Consumes: `getStreamClient()` (`replayStart`, `replayPause`, `replayResume`, `replayStep`, `replaySpeed`, `replaySeek`, `replayStop`, `on`), `revealUpTo`, `tradingDaysOf`, `LabChart`, the page state from Task 5.
+- Consumes: the existing stream client `getStreamClient()` (`replayStart`, `replayPause`, `replayResume`, `replayStep`, `replaySpeed`, `replaySeek`, `replayStop`, `on`), `revealUpTo`, `tradingDaysOf`, `CandlestickChart` (Task 4), the page state from Task 5. If the stream client lacks something the panel needs (for example delivering replay bar frames to a listener), correct the client in `lib/stream.ts` with a test in `lib/__tests__/stream.*.test.ts` rather than working around it in the panel.
 
-- [ ] **Step 1: Write the failing test** with a fake stream client: the day picker offers only `tradingDaysOf(bars)`; Play sends `replay-start` with the instrument, the run interval (`5m` when the run is daily) and that day's 09:15 as `start_time`; feeding three bar frames shows three bars and only the fills at or before the third bar's time; unmounting sends `replay-stop`; a `replay-error` frame shows its message.
+- [ ] **Step 1: Write the failing test** with a fake stream client: the day picker offers only `tradingDaysOf(bars)`; Play sends `replay-start` with the instrument, the run interval (`5m` when the run is daily) and that day's 09:15 as `start_time`; feeding three bar frames shows three bars and only the fills at or before the third bar's time; unmounting sends `replay-stop`; a replay error frame shows its message.
 - [ ] **Step 2: Run** it — expect failure.
 - [ ] **Step 3: Implement.** Controls: day picker, play/pause, step, speed 1×/2×/5×/10×, scrubber (`replaySeek` by bar index), stop. Bars come from replay `bar` frames for the active run id; the clock is the latest closed bar's time. Indicators and fills are the page's existing arrays passed through `revealUpTo`. Side list: revealed events for the day (time, entry/exit, price, reason) and the day's running gross P&L from round trips closed so far. Stop the replay on unmount, on day change and when a new run starts.
 - [ ] **Step 4: Run** the test and `npm run lint` — expect pass.
-- [ ] **Step 5: Commit** `feat(ui): day replay reveals the run's trades on the lab chart`.
+- [ ] **Step 5: Commit** `feat(ui): day replay reveals the run's trades on the chart`.
 
 ### Task 7: Check in the running app
 

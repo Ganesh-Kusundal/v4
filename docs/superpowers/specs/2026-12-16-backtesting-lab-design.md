@@ -204,3 +204,13 @@ These replace the matching text above.
    small client module and its own chart component (`LabChart`), which draws
    server-computed series only and appends bars without a full redraw.
 7. **Replay speed:** 1x is one bar per second (75 seconds for a 5-minute day).
+
+8. **Amendment 6 is withdrawn (user instruction, 2026-12-16: "use the infra we
+   have and correct it as needed").** No parallel client module and no
+   `LabChart`. The page reuses `lib/api.ts`, `lib/formatters.ts`,
+   `MetricsCard`, `CandlestickChart`, `EquityChart`, `RiskDrawdownPanel` and
+   `RunDetail`'s trades tab, and corrects them where they fall short
+   (`CandlestickChart` gains stop/target lines, a server-indicators-only mode
+   and in-place bar updates). The backend follows the same rule: numbers
+   already computed by `tradex_analytics` / `BacktestResult` are reused, and
+   only missing ones are added, next to the related code.
