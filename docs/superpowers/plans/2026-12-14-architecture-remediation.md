@@ -84,17 +84,17 @@ Run: `scripts/ruff_ratchet.py`, `scripts/broad_handler_ratchet.py --check script
 ### Task 2: Route `lake_query.py` through `QueryService` (Wave 1)
 
 **Files:**
-- Modify: `interfaces/src/tradex_interfaces/routes/lake_query.py` (remove all 6 `duckdb.connect()` sites: lines ~516 `_run_breadth`, ~789 `_run_intraday_screener`, ~1179 `_run_run_intraday_screener`, ~1413 `_run_backtest_intraday_screener`, ~1746/~1817 `_run_candles`), delete `import duckdb` (line 23) if no other use remains, fix stale `:224` docstring citing retired `scripts/duckdb_bridge.py`
-- Test: `trading/tests/interface/test_lake_query_parity.py`, `test_lake_breadth_parity.py`, `test_lake_momentum_parity.py`, `test_lake_intraday_parity.py`, `test_lake_candles_parity.py` (all existing, must pass unmodified)
+- Modify: `interfaces/src/tradex_interfaces/routes/lake_query.py` (remove all 4 `duckdb.connect()` sites: `_run_breadth`, `_run_intraday_screener`, `_run_run_intraday_screener`, `_run_backtest_intraday_screener`), delete `import duckdb` (line 23) if no other use remains, fix stale `:224` docstring citing retired `scripts/duckdb_bridge.py`
+- Test: `trading/tests/interface/test_lake_query_parity.py`, `test_lake_breadth_parity.py`, `test_lake_momentum_parity.py`, `test_lake_intraday_parity.py` (all existing, must pass unmodified)
 - Test (create): `tests/test_no_raw_duckdb_in_interfaces.py` — AST scan asserting no `duckdb.connect` call exists under `interfaces/src/tradex_interfaces/routes/lake_query.py`
 
 **Interfaces:**
 - Consumes: `duck_analytics.query.QueryService.execute(sql: str, params=None, *, limit=None, require_complete=False) -> QueryResult` with fields `columns, rows, row_count, total_row_count, truncated, elapsed_ms`; `AnalyticsConfig(base_path, symbols=tuple, months=tuple)`; local helper `_make_query_service(symbols, months) -> tuple[DuckDBCatalog, QueryService]` (`lake_query.py:429`).
-- Produces: `_run_breadth`, `_run_intraday_screener`, `_run_run_intraday_screener`, `_run_backtest_intraday_screener`, `_run_candles`, `_run_momentum`, `_run_query` all executing via `QueryService` with scoped catalogs; zero raw connects in the module. Task 3's guard test extends to the remaining two files.
+- Produces: `_run_breadth`, `_run_intraday_screener`, `_run_run_intraday_screener`, `_run_backtest_intraday_screener`, `_run_momentum`, `_run_query` all executing via `QueryService` with scoped catalogs; zero raw connects in the module. Task 3's guard test extends to the remaining two files.
 
 - [ ] **Step 1: Write the failing guard test**
 
-Create `tests/test_no_raw_duckdb_in_interfaces.py` modeled on `tests/test_single_lake_writer.py` (AST walk, no text matching): assert no `Call` to attribute `connect` on name `duckdb` in `interfaces/src/tradex_interfaces/routes/lake_query.py`. Run → FAIL (6 sites).
+Create `tests/test_no_raw_duckdb_in_interfaces.py` modeled on `tests/test_single_lake_writer.py` (AST walk, no text matching): assert no `Call` to attribute `connect` on name `duckdb` in `interfaces/src/tradex_interfaces/routes/lake_query.py`. Run → FAIL (4 sites).
 
 - [ ] **Step 2: Migrate `_run_breadth` and `_run_momentum` first (smallest SQL)**
 
@@ -104,15 +104,11 @@ Replace each `con = duckdb.connect()` block: build scope from the existing `_rec
 
 Same pattern for `_run_intraday_screener`, `_run_run_intraday_screener`, `_run_backtest_intraday_screener`. Pass `limit=` equal to the request's result limit where one exists (screener `limit` field), else `50_000` (the service hard cap) — never the 1,000 default, which would truncate and silently change rankings. Preserve the `_cached_lake_call` wrapper behavior. Run the three intraday parity suites → PASS.
 
-- [ ] **Step 4: Migrate `_run_candles` (both connect sites)**
-
-Scope by the single normalized symbol + month window already computed in the function. `limit=` = the candles payload's own cap. Run `test_lake_candles_parity.py` → PASS.
-
-- [ ] **Step 5: Remove now-dead code**
+- [ ] **Step 4: Remove now-dead code**
 
 `import duckdb` removed; `_ohlcv_base_path()` glob strings replaced only where the scoped `AnalyticsConfig` now owns path construction. Fix the `:224` stale-bridge docstring to describe the guardrailed-service path. Guard test → PASS.
 
-- [ ] **Step 6: Verify + commit**
+- [ ] **Step 5: Verify + commit**
 
 Run: the six lake parity suites, guard test, `lint-imports` → all PASS, 0 broken. Commit: `refactor(lake): run lake_query SQL through guardrailed QueryService`.
 
@@ -154,10 +150,10 @@ Run: the six lake parity suites, guard test, `lint-imports` → all PASS, 0 brok
 
 **Interfaces:**
 - Consumes: Tasks 2–3 (agent tools' lake access now goes through `QueryService`-backed functions with stable signatures).
-- Produces: `tradex_agent.services.LakeTools` protocol with methods `query_sql(sql: str, symbols: tuple[str,...], start: Any, end: Any) -> dict`, `breadth(...)`, `momentum(...)`, `candles(...)` mirroring today's `lake_query._run_*` payload dicts; `tradex_agent.schemas.BacktestConfigView` (agent-local pydantic model mirroring `contracts.BacktestConfig` fields); `tradex_agent.server:main` MCP entrypoint unchanged for operators.
+- Produces: `tradex_agent.services.LakeTools` protocol with methods `query_sql(sql: str, symbols: tuple[str,...], start: Any, end: Any) -> dict`, `breadth(...)`, `momentum(...)` mirroring today's `lake_query._run_*` payload dicts; `tradex_agent.schemas.BacktestConfigView` (agent-local pydantic model mirroring `contracts.BacktestConfig` fields); `tradex_agent.server:main` MCP entrypoint unchanged for operators.
 
 - [ ] **Step 1: Move leaf modules and rewrite intra-package imports.** `events, llm, llm_anthropic, llm_openai, prompt, responses, ui` have no `tradex_interfaces` imports outside the moved set. `git mv`, replace `tradex_interfaces.agent.` → `tradex_agent.` inside them, add workspace member wiring, `uv sync`, `lint-imports` (add the new contract forbidding `tradex_interfaces` for `tradex_agent` — it will fail until Steps 2–3 land; land this step only together with them, in one commit series).
-- [ ] **Step 2: Invert the lake dependency.** In `tradex_agent/services.py` define `LakeTools` protocol (signatures above, copied from current `routes/lake_query.py` `_run_query/_run_breadth/_run_momentum/_run_candles` argument lists). In `tradex_interfaces/agent_bridge.py` (new) implement it by delegating to those functions. `tradex_agent/tools.py` calls `services.require(LakeTools)` instead of `from tradex_interfaces.routes import lake_query`. `fastapi_app.create_app` registers the bridge implementation on `app.state` next to the existing agent store wiring (~576 comment site).
+- [ ] **Step 2: Invert the lake dependency.** In `tradex_agent/services.py` define `LakeTools` protocol (signatures above, copied from current `routes/lake_query.py` `_run_query/_run_breadth/_run_momentum` argument lists). In `tradex_interfaces/agent_bridge.py` (new) implement it by delegating to those functions. `tradex_agent/tools.py` calls `services.require(LakeTools)` instead of `from tradex_interfaces.routes import lake_query`. `fastapi_app.create_app` registers the bridge implementation on `app.state` next to the existing agent store wiring (~576 comment site).
 - [ ] **Step 3: Break the `contracts` dependency.** `tradex_agent/schemas.py` drops `from tradex_interfaces.contracts import BacktestConfig`; define `BacktestConfigView` locally with identical field names/defaults. Add a parity test in `agent/tests/test_schemas.py` asserting `set(BacktestConfigView.model_fields) == set(BacktestConfig.model_fields)` (importing `contracts` in the *test* is fine — tests aren't linted for layering the same way; if `test_import_boundaries` flags it, guard with importorskip). `agent_bridge` converts `BacktestConfig` → `BacktestConfigView` at the boundary.
 - [ ] **Step 4: Move `loop, server, store, tools, reports, schemas`** with import rewrites; delete `interfaces/src/tradex_interfaces/agent/`; move `interfaces/tests/agent/` → `agent/tests/` (`git mv` preserves history). Update `interfaces/pyproject.toml` script entry to `tradex_agent.server:main`; keep a one-line shim module `tradex_interfaces/agent/__init__.py` re-exporting `tradex_agent` ONLY if `git grep "tradex_interfaces.agent"` shows importers outside the moved tree.
 - [ ] **Step 5: Verify.** `uv sync --frozen`; `lint-imports` (new agent contract KEPT, 15 contracts); `pytest agent/tests interfaces/tests trading/tests/interface -q`; manual: `tradex-agent --help` starts (MCP stdio server imports without `openai`/`anthropic` installed extras — the `[agent]` optional deps move to the new package's pyproject). Commit: `refactor(agent): extract tradex_agent workspace package`.
