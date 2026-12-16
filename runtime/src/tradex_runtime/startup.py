@@ -975,6 +975,411 @@ def _scanner_market(
     return broker, DEFAULT_SCANNER_CALL_INTERVAL, scanner_as_of
 
 
+def _wire_live_order_stream(
+    *,
+    broker: Any,
+    bus: ReactiveBus | ThreadSafeReactiveBus,
+    cfg: AppConfig,
+    clock: Any,
+    engine: Any,
+    feed_readiness: Any,
+    metrics: MetricsRegistry,
+) -> tuple[Any, Any, Any]:
+    """Boot step lifted out of ``_boot_tail``; same statements, same order."""
+    # 7b. Bind the order/portfolio stream backend (live brokers only) so
+    # callers using session.bus for OrderPlaced/OrderCancelled/OrderModified
+    # (and live WS backends) reach the broker WebSocket instead of falling
+    # back to a stub. Paper/backtest brokers expose no backend; any wiring
+    # failure degrades to the existing bus fallback.
+    stream_backend = None
+    fill_bridge: Any = None
+    # AC-12: order-stream frame-age watchdog. Stamped by the fill bridge on
+    # every order frame; polled by the same owned monitor thread that already
+    # watches the quote tape. Built here (before the bridge) so the bridge can
+    # stamp it, and reused in the market-feed block below to join the poll.
+    order_watchdog: Any = None
+    if cfg.mode == Mode.LIVE:
+        try:
+            sb = getattr(broker, "stream_backend", None)
+            if callable(sb):
+                stream_backend = sb()
+        except Exception as exc:
+            raise RuntimeError("live order-stream backend unavailable") from exc
+        from tradex_runtime.feed_monitor import OrderStreamWatchdog
+        order_watchdog = OrderStreamWatchdog(
+            feed_readiness, probe=getattr(broker, "verify_connection", None)
+        )
+        # Live fill bridge: translate broker order-stream updates into bus
+        # OrderFilled events so live fills reach the OMS (HIGH-4). Live boot
+        # fails closed if this safety-critical bridge cannot be installed.
+        if stream_backend is not None and hasattr(
+            stream_backend, "subscribe_orders"
+        ):
+            try:
+                from tradex_runtime.live_fill_bridge import (
+                    LiveFillBridge,
+                    TradeBookFillIdResolver,
+                )
+
+                # Every live provider must expose a trade-book identity seam.
+                # Dhan calls it ``trade_book``; Upstox calls it
+                # ``get_trade_book``. The resolver normalizes their row keys
+                # and strict mode fails closed if identity is unavailable.
+                # When the broker does not expose one, fall back to a non-strict
+                # resolver so live fills can still land through the bridge (they
+                # will be stamped with no fill_id and rely on the engine's
+                # composite fingerprint, which is the documented backward-
+                # compatible behavior until all live adapters ship a seam).
+                trade_book = getattr(broker, "trade_book", None)
+                if not callable(trade_book):
+                    trade_book = getattr(broker, "get_trade_book", None)
+                resolver = None
+                if callable(trade_book):
+                    # Inc2c: exclude already-durable trade identities before
+                    # the resolver's quantity allowance. The probe reuses the
+                    # engine's durable dedup authority (``_fill_dedup`` built
+                    # above from the same event store) via a minimal Fill
+                    # carrying only the venue trade id - the durable
+                    # fingerprint for an identified fill is ``(fill_id,)``.
+                    from tradex_domain.enums import OrderSide as _OrderSide
+                    from tradex_domain.execution import Fill as _DomainFill
+                    from tradex_domain.instruments import Equity as _Equity
+                    from tradex_domain.value_objects import OrderId as _OrderId
+                    from tradex_domain.value_objects import Price as _Price
+                    from tradex_domain.value_objects import Quantity as _Quantity
+
+                    _dedup = getattr(engine, "_fill_dedup", None)
+
+                    def _durable_seen(order_id: str, trade_id: str) -> bool:
+                        if _dedup is None:
+                            return False
+                        cached = engine.cache.get_order(order_id)
+                        instrument = (
+                            cached.instrument if cached is not None
+                            else _Equity.of("NSE", "UNKNOWN")
+                        )
+                        probe_fill = _DomainFill(
+                            order_id=_OrderId(value=order_id),
+                            instrument=instrument,
+                            side=_OrderSide.BUY,
+                            quantity=_Quantity(value=Decimal("1")),
+                            price=_Price(value=Decimal("1")),
+                            fill_id=trade_id,
+                        )
+                        return bool(_dedup.seen(probe_fill))
+
+                    resolver = TradeBookFillIdResolver(
+                        trade_book, strict=False, durable_seen=_durable_seen,
+                    )
+                else:
+                    log.warning(
+                        "live broker does not expose an executed-trade identity seam; "
+                        "live fills will use the engine's composite dedup fingerprint"
+                    )
+                subscribe_orders = _subscribe_orders_with_readiness(
+                    order_watchdog, stream_backend.subscribe_orders
+                )
+                fill_bridge = LiveFillBridge(
+                    bus, engine, subscribe_orders,
+                    trade_id_resolver=resolver,
+                    unsubscribe=getattr(stream_backend, "unsubscribe", None),
+                    # Same registry as /metrics. Without it the bridge counts
+                    # its average-price fallbacks (AC-7) on an object nothing
+                    # ever reads, so the share of live fills booked without
+                    # per-trade detail is invisible to an operator.
+                    metrics=metrics,
+                    # Stamp the AC-12 order-stream liveness clock on every
+                    # frame so a silently dead order socket is detectable.
+                    on_frame=order_watchdog.record_frame,
+                    clock=clock,
+                )
+            except Exception as exc:
+                raise RuntimeError("live fill bridge unavailable at boot") from exc
+        else:
+            # Live mode with no order-stream backend: broker fills can never
+            # reach the OMS. Fail closed rather than run a diverging book.
+            raise ValueError("live mode requires order-stream backend")
+    return fill_bridge, order_watchdog, stream_backend
+
+
+def _start_feed_supervision(
+    *,
+    _handles_sink: Any,
+    broker: Any,
+    bus: ReactiveBus | ThreadSafeReactiveBus,
+    cfg: AppConfig,
+    data: dict[str, Any],
+    feed_broker: Any,
+    feed_name: Any,
+    feed_readiness: Any,
+    metrics: MetricsRegistry,
+    order_watchdog: Any,
+) -> tuple[FeedStaleMonitor | None, FeedRecoveryCoordinator | None, Any, Any, Any, Any]:
+    """Boot step lifted out of ``_boot_tail``; same statements, same order."""
+    from tradex_market_data.feed.readiness import FeedReadiness
+
+    # 8. Create session — strategies registered, scanner engine bound
+    # so ``session._scanner_engine.run(definition)`` works.
+    # Live mode additionally wires the market feed and the daily master
+    # refresh scheduler HERE (moved from ``TradingSession.live`` — the
+    # composition root owns all wiring [REF-6]). The scheduler is started
+    # only after the session is READY.
+    market_feed: Any = None
+    master_scheduler: Any = None
+    feed_monitor: FeedStaleMonitor | None = None
+    feed_recovery: FeedRecoveryCoordinator | None = None
+    tape_recorder: Any = None
+    market_graph: Any = None
+    if cfg.mode in (Mode.PAPER, Mode.LIVE):
+        live = _compose_live_feed(
+            cfg=cfg,
+            # With a data broker the feed, graph and master refresh read from
+            # it, and its feed gets its OWN readiness: the engine's order gate
+            # keeps the paper verdict and never sees a stale data feed.
+            broker=broker if feed_broker is None else feed_broker,
+            source_name=feed_name,
+            graph_brokers=data or None,
+            bus=bus,
+            feed_supervisor=feed_readiness if feed_broker is None else FeedReadiness(),
+            metrics=metrics,
+            order_watchdog=order_watchdog,
+            handles_sink=_handles_sink,
+        )
+        market_feed = live.market_feed
+        if len(data) > 1:
+            # A dead stream moves to the next connected data broker.
+            market_feed.set_brokers(data)
+        master_scheduler = live.master_scheduler
+        feed_monitor = live.feed_monitor
+        feed_recovery = live.feed_recovery
+        market_graph = live.market_graph
+        # Tape handle registered at creation inside _compose_live_feed
+        # (fix round 1) — not here, where a compose failure would never
+        # reach. _safe_teardown dedups by identity, and the session's
+        # after-stop tape hook plus the handles loop both close the
+        # idempotent TapeRecorder on the session-built failure paths.
+        tape_recorder = live.tape_recorder
+    return feed_monitor, feed_recovery, market_feed, market_graph, master_scheduler, tape_recorder
+
+
+def _wire_bar_aggregation(
+    *,
+    bus: ReactiveBus | ThreadSafeReactiveBus,
+    cfg: AppConfig,
+    feed_instruments: Sequence[Instrument] | None,
+    feed_recovery: FeedRecoveryCoordinator | None,
+    market_feed: Any,
+    metrics: MetricsRegistry,
+    strategy_engine: Any,
+    tape: Any,
+) -> Any:
+    """Boot step lifted out of ``_boot_tail``; same statements, same order."""
+    # F-39: the ``Quote -> Candle`` bridge. This is the missing middle between
+    # the feed and every strategy: ``ReactiveStrategyEngine.register`` subscribes
+    # to ``Candle``, and nothing else on the session bus publishes one, so
+    # without this line ``on_bar`` never fires in paper/live and a strategy sits
+    # subscribed and silent. ``wire_bar_aggregation`` was written for exactly
+    # this call and had no production caller.
+    #
+    # It is built for every mode that wires strategies, not live only: paper
+    # trading is the mode the parity bar is measured in, and a bridge that only
+    # existed live would make the backtest-vs-paper tape comparison impossible.
+    # The tape is the same ``cfg.feed_instruments`` the cold start resolves, so
+    # one config field names the instruments rather than two lists drifting.
+    bar_aggregator: Any = None
+    if strategy_engine is not None:
+        from tradex_runtime.bar_aggregator import wire_bar_aggregation
+
+        tape = cfg.feed_instruments if feed_instruments is None else feed_instruments
+        if tape:
+            bar_aggregator = wire_bar_aggregation(
+                bus,
+                tape,
+                Timeframe.M1,
+                metrics=metrics,
+                # Task 10 (11): every closed bar the aggregator publishes is
+                # the recovery coordinator's resume anchor. Without this
+                # hook ``record_closed_bar`` had no production caller, so
+                # recovery always fetched from a stale (or cold-start)
+                # window and re-counted holes already behind it. Forming
+                # frames are ignored by the coordinator itself.
+                on_bar_frame=(
+                    feed_recovery.record_closed_bar
+                    if feed_recovery is not None
+                    else None
+                ),
+            )
+            if market_feed is not None:
+                market_feed.bind_bar_aggregator(bar_aggregator)
+            if feed_recovery is not None:
+                # Task 10 (11): bind recovered-bar delivery now that the
+                # aggregator exists. The coordinator was composed earlier
+                # (``_compose_live_feed``) with no hook because there was
+                # nothing yet to hook to; binding it here -- before
+                # ``_cold_start_feed`` below and before ``session.start()``
+                # starts the stale monitor -- means the cold-start and
+                # reconnect recoveries both seed the aggregator (hence the
+                # bus ``Candle`` stream strategies read) before the
+                # supervisor may go READY. Unbound, recovered bars were
+                # counted and then discarded.
+                feed_recovery.set_on_history(bar_aggregator.ingest_recovered_bars)
+        else:
+            log.warning(
+                "no feed instruments named; bar aggregation is not wired, so no "
+                "bar reaches any strategy. Set TRADEX_FEED_INSTRUMENTS to trade "
+                "from live ticks."
+            )
+    return bar_aggregator
+
+
+def _finish_boot(
+    *,
+    _session_sink: Any,
+    cfg: AppConfig,
+    cold_start_feed: bool,
+    day_machine: Any,
+    feed_broker: Any,
+    feed_instruments: Sequence[Instrument] | None,
+    feed_readiness: Any,
+    market_feed: Any,
+    master_scheduler: Any,
+    reconcile_tripped: Any,
+    session: Any,
+    session_close: Any,
+    strategy_registry: Any,
+) -> None:
+    """Boot step lifted out of ``_boot_tail``; same statements, same order."""
+    if not reconcile_tripped:
+        if cold_start_feed:
+            # 9b. Cold start the market feed (Flow D step 5, AC-20): start the
+            # feed, reach READY, or refuse to start. The feed is constructed and
+            # wired to the fail-closed recovery coordinator in step 8, but nothing
+            # called ``MarketFeed.start()`` — the coordinator only ever ran on a
+            # socket reconnect — so the supervisor sat at RESYNCHRONIZING for the
+            # life of the session and every live order was refused with
+            # ``feed_not_ready``. The cold start is the one moment the feed proves
+            # itself, and this is the one place that can demand it: it runs BEFORE
+            # ``session.start()`` so the session is never READY over a feed that
+            # has not proven itself, and it raises rather than warns, so a failed
+            # proof is a boot that did not happen. It is skipped when there is no
+            # feed (paper/backtest/replay construct none), when reconciliation
+            # above already refused, and for a data-only session booted with
+            # ``cold_start_feed=False``: the gateway owns its own subscriptions and
+            # must not need intraday datalake history merely to own the broker.
+            # ``boot`` refuses that flag when live orders are enabled.
+            #
+            # The tape is the operator's to name and ``AppConfig`` resolves it from
+            # ``$TRADEX_FEED_INSTRUMENTS`` on every construction, so the
+            # unattended paths (``TradingSession.live()``, ``quick_start_live.py``,
+            # the CLI) trade as soon as the variable is set. The keyword is the
+            # override, and an explicit empty sequence stays empty rather than
+            # falling back to the environment — a caller that means "no tape" gets
+            # the refusal below, not a surprise.
+            named_tape = (
+                cfg.feed_instruments if feed_instruments is None else feed_instruments
+            )
+            _cold_start_feed(session, market_feed, named_tape, paper=cfg.mode == Mode.PAPER,
+                         no_stream=cfg.broker_id == BrokerId.PAPER and feed_broker is None)
+            if feed_broker is not None:
+                # The order gate's own readiness: nothing to prove on a
+                # simulated venue, same vacuous verdict as paper without data.
+                _vacuous_ready(feed_readiness)
+
+        # 10. Start session, then the refresh daemon (started last so nothing
+        # after it can strand it).
+        #
+        # Everything from here to the scheduler start runs under one rollback:
+        # ``boot()``'s own handlers pass ``session=None`` to
+        # ``_safe_teardown`` (the session is built here, not there), so a
+        # failure after ``start()`` would otherwise leave the engine, feed,
+        # tape recorder and stop hooks running with nobody holding the session.
+        try:
+            session.start()
+            # C4: transitions all CREATED runtimes → RUNNING after session is READY.
+            if strategy_registry is not None:
+                strategy_registry.start_all()
+            # W3C T2: the machine-owned monitors (master refresh, session
+            # close, reconciliation) were started by ``session.start()`` via
+            # ``begin_day()``. The bare starts remain only for compositions
+            # with no day machine (no durable journal).
+            if day_machine is None and master_scheduler is not None:
+                master_scheduler.start()
+            if day_machine is None and session_close is not None:
+                session_close.start()
+        except BaseException:
+            try:
+                session.stop()
+            except Exception:  # pragma: no cover – defensive teardown
+                log.warning(
+                    "session rollback after a failed boot failed", exc_info=True
+                )
+            if _session_sink is not None:
+                _session_sink.clear()
+            if market_feed is not None:
+                # ``stop()`` returns early for a session that never reached
+                # READY, so the feed cold started above would keep streaming.
+                try:
+                    market_feed.stop()
+                except Exception:  # pragma: no cover – defensive teardown
+                    log.warning(
+                        "market feed rollback after a failed boot failed",
+                        exc_info=True,
+                    )
+            raise
+    else:
+        # Leave session in NEW; caller can stop() to release resources.
+        # Mark the master scheduler's expected-state so it is not started.
+        master_scheduler = None
+
+
+def _wire_strategies(
+    *,
+    cfg: AppConfig,
+    engine: Any,
+    instances: Any,
+    strategy_engine: Any,
+    wire_strategies: bool,
+) -> Any:
+    """Boot step lifted out of ``_boot_tail``; same statements, same order."""
+    # Lifecycle registry over the same instances the pipeline registered.
+    strategy_registry: Any = None
+    if wire_strategies:
+        from tradex_strategy.artifacts import StrategyArtifact
+        from tradex_strategy.registry import StrategyRegistry
+        from tradex_strategy.runtime import StrategyRuntime
+
+        strategy_registry = StrategyRegistry()
+        for strategy in instances:
+            sid = strategy.strategy_id
+            artifact = StrategyArtifact(
+                strategy_id=sid,
+                version=str(getattr(strategy, "version", VERSION_DEFAULT)),
+            )
+
+            def _stop_one(sid: str = sid) -> None:
+                strategy_engine.stop_strategy(
+                    sid,
+                    cancel=engine.cancel,
+                    working_orders=engine.cache.all_orders(),
+                )
+
+            strategy_registry.register(
+                StrategyRuntime(
+                    artifact,
+                    strategy,
+                    on_pause=lambda sid=sid: strategy_engine.pause_strategy(sid),
+                    on_resume=lambda sid=sid: strategy_engine.resume_strategy(sid),
+                    on_stop=lambda sid=sid: _stop_one(sid),
+                ),
+            )
+        if cfg.mode == Mode.LIVE and len(strategy_engine.strategies) == 0:
+            raise ValueError(
+                "live mode has no strategies registered; "
+                "set TRADEX_STRATEGY_IDS to name the strategies to trade"
+            )
+    return strategy_registry
+
+
 def _boot_tail(
     cfg: AppConfig,
     bus: ReactiveBus | ThreadSafeReactiveBus,
@@ -1194,42 +1599,13 @@ def _boot_tail(
         if day_machine is not None and task is not None:
             day_machine.register_task(name, task)
 
-    # Lifecycle registry over the same instances the pipeline registered.
-    strategy_registry: Any = None
-    if wire_strategies:
-        from tradex_strategy.artifacts import StrategyArtifact
-        from tradex_strategy.registry import StrategyRegistry
-        from tradex_strategy.runtime import StrategyRuntime
-
-        strategy_registry = StrategyRegistry()
-        for strategy in instances:
-            sid = strategy.strategy_id
-            artifact = StrategyArtifact(
-                strategy_id=sid,
-                version=str(getattr(strategy, "version", VERSION_DEFAULT)),
-            )
-
-            def _stop_one(sid: str = sid) -> None:
-                strategy_engine.stop_strategy(
-                    sid,
-                    cancel=engine.cancel,
-                    working_orders=engine.cache.all_orders(),
-                )
-
-            strategy_registry.register(
-                StrategyRuntime(
-                    artifact,
-                    strategy,
-                    on_pause=lambda sid=sid: strategy_engine.pause_strategy(sid),
-                    on_resume=lambda sid=sid: strategy_engine.resume_strategy(sid),
-                    on_stop=lambda sid=sid: _stop_one(sid),
-                ),
-            )
-        if cfg.mode == Mode.LIVE and len(strategy_engine.strategies) == 0:
-            raise ValueError(
-                "live mode has no strategies registered; "
-                "set TRADEX_STRATEGY_IDS to name the strategies to trade"
-            )
+    strategy_registry = _wire_strategies(
+        cfg=cfg,
+        engine=engine,
+        instances=instances,
+        strategy_engine=strategy_engine,
+        wire_strategies=wire_strategies,
+    )
 
     # W1A T2/R5: never clear a journal-rebuilt trip via the config default.
     if cfg.kill_switch_default and not engine.kill_switch:
@@ -1298,163 +1674,37 @@ def _boot_tail(
             else:
                 engine.restore_cash(opening_cash, re_anchor=True)
 
-    # 7b. Bind the order/portfolio stream backend (live brokers only) so
-    # callers using session.bus for OrderPlaced/OrderCancelled/OrderModified
-    # (and live WS backends) reach the broker WebSocket instead of falling
-    # back to a stub. Paper/backtest brokers expose no backend; any wiring
-    # failure degrades to the existing bus fallback.
-    stream_backend = None
-    fill_bridge: Any = None
-    # AC-12: order-stream frame-age watchdog. Stamped by the fill bridge on
-    # every order frame; polled by the same owned monitor thread that already
-    # watches the quote tape. Built here (before the bridge) so the bridge can
-    # stamp it, and reused in the market-feed block below to join the poll.
-    order_watchdog: Any = None
-    if cfg.mode == Mode.LIVE:
-        try:
-            sb = getattr(broker, "stream_backend", None)
-            if callable(sb):
-                stream_backend = sb()
-        except Exception as exc:
-            raise RuntimeError("live order-stream backend unavailable") from exc
-        from tradex_runtime.feed_monitor import OrderStreamWatchdog
-        order_watchdog = OrderStreamWatchdog(
-            feed_readiness, probe=getattr(broker, "verify_connection", None)
-        )
-        # Live fill bridge: translate broker order-stream updates into bus
-        # OrderFilled events so live fills reach the OMS (HIGH-4). Live boot
-        # fails closed if this safety-critical bridge cannot be installed.
-        if stream_backend is not None and hasattr(
-            stream_backend, "subscribe_orders"
-        ):
-            try:
-                from tradex_runtime.live_fill_bridge import (
-                    LiveFillBridge,
-                    TradeBookFillIdResolver,
-                )
-
-                # Every live provider must expose a trade-book identity seam.
-                # Dhan calls it ``trade_book``; Upstox calls it
-                # ``get_trade_book``. The resolver normalizes their row keys
-                # and strict mode fails closed if identity is unavailable.
-                # When the broker does not expose one, fall back to a non-strict
-                # resolver so live fills can still land through the bridge (they
-                # will be stamped with no fill_id and rely on the engine's
-                # composite fingerprint, which is the documented backward-
-                # compatible behavior until all live adapters ship a seam).
-                trade_book = getattr(broker, "trade_book", None)
-                if not callable(trade_book):
-                    trade_book = getattr(broker, "get_trade_book", None)
-                resolver = None
-                if callable(trade_book):
-                    # Inc2c: exclude already-durable trade identities before
-                    # the resolver's quantity allowance. The probe reuses the
-                    # engine's durable dedup authority (``_fill_dedup`` built
-                    # above from the same event store) via a minimal Fill
-                    # carrying only the venue trade id - the durable
-                    # fingerprint for an identified fill is ``(fill_id,)``.
-                    from tradex_domain.enums import OrderSide as _OrderSide
-                    from tradex_domain.execution import Fill as _DomainFill
-                    from tradex_domain.instruments import Equity as _Equity
-                    from tradex_domain.value_objects import OrderId as _OrderId
-                    from tradex_domain.value_objects import Price as _Price
-                    from tradex_domain.value_objects import Quantity as _Quantity
-
-                    _dedup = getattr(engine, "_fill_dedup", None)
-
-                    def _durable_seen(order_id: str, trade_id: str) -> bool:
-                        if _dedup is None:
-                            return False
-                        cached = engine.cache.get_order(order_id)
-                        instrument = (
-                            cached.instrument if cached is not None
-                            else _Equity.of("NSE", "UNKNOWN")
-                        )
-                        probe_fill = _DomainFill(
-                            order_id=_OrderId(value=order_id),
-                            instrument=instrument,
-                            side=_OrderSide.BUY,
-                            quantity=_Quantity(value=Decimal("1")),
-                            price=_Price(value=Decimal("1")),
-                            fill_id=trade_id,
-                        )
-                        return bool(_dedup.seen(probe_fill))
-
-                    resolver = TradeBookFillIdResolver(
-                        trade_book, strict=False, durable_seen=_durable_seen,
-                    )
-                else:
-                    log.warning(
-                        "live broker does not expose an executed-trade identity seam; "
-                        "live fills will use the engine's composite dedup fingerprint"
-                    )
-                subscribe_orders = _subscribe_orders_with_readiness(
-                    order_watchdog, stream_backend.subscribe_orders
-                )
-                fill_bridge = LiveFillBridge(
-                    bus, engine, subscribe_orders,
-                    trade_id_resolver=resolver,
-                    unsubscribe=getattr(stream_backend, "unsubscribe", None),
-                    # Same registry as /metrics. Without it the bridge counts
-                    # its average-price fallbacks (AC-7) on an object nothing
-                    # ever reads, so the share of live fills booked without
-                    # per-trade detail is invisible to an operator.
-                    metrics=metrics,
-                    # Stamp the AC-12 order-stream liveness clock on every
-                    # frame so a silently dead order socket is detectable.
-                    on_frame=order_watchdog.record_frame,
-                    clock=clock,
-                )
-            except Exception as exc:
-                raise RuntimeError("live fill bridge unavailable at boot") from exc
-        else:
-            # Live mode with no order-stream backend: broker fills can never
-            # reach the OMS. Fail closed rather than run a diverging book.
-            raise ValueError("live mode requires order-stream backend")
+    fill_bridge, order_watchdog, stream_backend = _wire_live_order_stream(
+        broker=broker,
+        bus=bus,
+        cfg=cfg,
+        clock=clock,
+        engine=engine,
+        feed_readiness=feed_readiness,
+        metrics=metrics,
+    )
 
     # scanner_engine was built by build_pipeline above (scan stage).
 
-    # 8. Create session — strategies registered, scanner engine bound
-    # so ``session._scanner_engine.run(definition)`` works.
-    # Live mode additionally wires the market feed and the daily master
-    # refresh scheduler HERE (moved from ``TradingSession.live`` — the
-    # composition root owns all wiring [REF-6]). The scheduler is started
-    # only after the session is READY.
-    market_feed: Any = None
-    master_scheduler: Any = None
-    feed_monitor: FeedStaleMonitor | None = None
-    feed_recovery: FeedRecoveryCoordinator | None = None
-    tape_recorder: Any = None
-    market_graph: Any = None
-    if cfg.mode in (Mode.PAPER, Mode.LIVE):
-        live = _compose_live_feed(
-            cfg=cfg,
-            # With a data broker the feed, graph and master refresh read from
-            # it, and its feed gets its OWN readiness: the engine's order gate
-            # keeps the paper verdict and never sees a stale data feed.
-            broker=broker if feed_broker is None else feed_broker,
-            source_name=feed_name,
-            graph_brokers=data or None,
-            bus=bus,
-            feed_supervisor=feed_readiness if feed_broker is None else FeedReadiness(),
-            metrics=metrics,
-            order_watchdog=order_watchdog,
-            handles_sink=_handles_sink,
-        )
-        market_feed = live.market_feed
-        if len(data) > 1:
-            # A dead stream moves to the next connected data broker.
-            market_feed.set_brokers(data)
-        master_scheduler = live.master_scheduler
-        feed_monitor = live.feed_monitor
-        feed_recovery = live.feed_recovery
-        market_graph = live.market_graph
-        # Tape handle registered at creation inside _compose_live_feed
-        # (fix round 1) — not here, where a compose failure would never
-        # reach. _safe_teardown dedups by identity, and the session's
-        # after-stop tape hook plus the handles loop both close the
-        # idempotent TapeRecorder on the session-built failure paths.
-        tape_recorder = live.tape_recorder
+    (
+        feed_monitor,
+        feed_recovery,
+        market_feed,
+        market_graph,
+        master_scheduler,
+        tape_recorder,
+    ) = _start_feed_supervision(
+        _handles_sink=_handles_sink,
+        broker=broker,
+        bus=bus,
+        cfg=cfg,
+        data=data,
+        feed_broker=feed_broker,
+        feed_name=feed_name,
+        feed_readiness=feed_readiness,
+        metrics=metrics,
+        order_watchdog=order_watchdog,
+    )
 
     # W3C T2: resolve the monitor before the session so it can be registered
     # as a machine task (first registered, so it starts first with the day).
@@ -1538,61 +1788,16 @@ def _boot_tail(
         except Exception:  # pragma: no cover - defensive
             pass
 
-    # F-39: the ``Quote -> Candle`` bridge. This is the missing middle between
-    # the feed and every strategy: ``ReactiveStrategyEngine.register`` subscribes
-    # to ``Candle``, and nothing else on the session bus publishes one, so
-    # without this line ``on_bar`` never fires in paper/live and a strategy sits
-    # subscribed and silent. ``wire_bar_aggregation`` was written for exactly
-    # this call and had no production caller.
-    #
-    # It is built for every mode that wires strategies, not live only: paper
-    # trading is the mode the parity bar is measured in, and a bridge that only
-    # existed live would make the backtest-vs-paper tape comparison impossible.
-    # The tape is the same ``cfg.feed_instruments`` the cold start resolves, so
-    # one config field names the instruments rather than two lists drifting.
-    bar_aggregator: Any = None
-    if strategy_engine is not None:
-        from tradex_runtime.bar_aggregator import wire_bar_aggregation
-
-        tape = cfg.feed_instruments if feed_instruments is None else feed_instruments
-        if tape:
-            bar_aggregator = wire_bar_aggregation(
-                bus,
-                tape,
-                Timeframe.M1,
-                metrics=metrics,
-                # Task 10 (11): every closed bar the aggregator publishes is
-                # the recovery coordinator's resume anchor. Without this
-                # hook ``record_closed_bar`` had no production caller, so
-                # recovery always fetched from a stale (or cold-start)
-                # window and re-counted holes already behind it. Forming
-                # frames are ignored by the coordinator itself.
-                on_bar_frame=(
-                    feed_recovery.record_closed_bar
-                    if feed_recovery is not None
-                    else None
-                ),
-            )
-            if market_feed is not None:
-                market_feed.bind_bar_aggregator(bar_aggregator)
-            if feed_recovery is not None:
-                # Task 10 (11): bind recovered-bar delivery now that the
-                # aggregator exists. The coordinator was composed earlier
-                # (``_compose_live_feed``) with no hook because there was
-                # nothing yet to hook to; binding it here -- before
-                # ``_cold_start_feed`` below and before ``session.start()``
-                # starts the stale monitor -- means the cold-start and
-                # reconnect recoveries both seed the aggregator (hence the
-                # bus ``Candle`` stream strategies read) before the
-                # supervisor may go READY. Unbound, recovered bars were
-                # counted and then discarded.
-                feed_recovery.set_on_history(bar_aggregator.ingest_recovered_bars)
-        else:
-            log.warning(
-                "no feed instruments named; bar aggregation is not wired, so no "
-                "bar reaches any strategy. Set TRADEX_FEED_INSTRUMENTS to trade "
-                "from live ticks."
-            )
+    bar_aggregator = _wire_bar_aggregation(
+        bus=bus,
+        cfg=cfg,
+        feed_instruments=feed_instruments,
+        feed_recovery=feed_recovery,
+        market_feed=market_feed,
+        metrics=metrics,
+        strategy_engine=strategy_engine,
+        tape=tape,
+    )
 
     # A5: the 15:30 half of the flush contract. ``SessionBarAggregator.flush``
     # says the caller closes the open bucket at the cash close, and nothing
@@ -1699,87 +1904,21 @@ def _boot_tail(
 
         session.add_stop_hook(_close_tape_recorder, phase="after")
 
-    if not reconcile_tripped:
-        if cold_start_feed:
-            # 9b. Cold start the market feed (Flow D step 5, AC-20): start the
-            # feed, reach READY, or refuse to start. The feed is constructed and
-            # wired to the fail-closed recovery coordinator in step 8, but nothing
-            # called ``MarketFeed.start()`` — the coordinator only ever ran on a
-            # socket reconnect — so the supervisor sat at RESYNCHRONIZING for the
-            # life of the session and every live order was refused with
-            # ``feed_not_ready``. The cold start is the one moment the feed proves
-            # itself, and this is the one place that can demand it: it runs BEFORE
-            # ``session.start()`` so the session is never READY over a feed that
-            # has not proven itself, and it raises rather than warns, so a failed
-            # proof is a boot that did not happen. It is skipped when there is no
-            # feed (paper/backtest/replay construct none), when reconciliation
-            # above already refused, and for a data-only session booted with
-            # ``cold_start_feed=False``: the gateway owns its own subscriptions and
-            # must not need intraday datalake history merely to own the broker.
-            # ``boot`` refuses that flag when live orders are enabled.
-            #
-            # The tape is the operator's to name and ``AppConfig`` resolves it from
-            # ``$TRADEX_FEED_INSTRUMENTS`` on every construction, so the
-            # unattended paths (``TradingSession.live()``, ``quick_start_live.py``,
-            # the CLI) trade as soon as the variable is set. The keyword is the
-            # override, and an explicit empty sequence stays empty rather than
-            # falling back to the environment — a caller that means "no tape" gets
-            # the refusal below, not a surprise.
-            named_tape = (
-                cfg.feed_instruments if feed_instruments is None else feed_instruments
-            )
-            _cold_start_feed(session, market_feed, named_tape, paper=cfg.mode == Mode.PAPER,
-                         no_stream=cfg.broker_id == BrokerId.PAPER and feed_broker is None)
-            if feed_broker is not None:
-                # The order gate's own readiness: nothing to prove on a
-                # simulated venue, same vacuous verdict as paper without data.
-                _vacuous_ready(feed_readiness)
-
-        # 10. Start session, then the refresh daemon (started last so nothing
-        # after it can strand it).
-        #
-        # Everything from here to the scheduler start runs under one rollback:
-        # ``boot()``'s own handlers pass ``session=None`` to
-        # ``_safe_teardown`` (the session is built here, not there), so a
-        # failure after ``start()`` would otherwise leave the engine, feed,
-        # tape recorder and stop hooks running with nobody holding the session.
-        try:
-            session.start()
-            # C4: transitions all CREATED runtimes → RUNNING after session is READY.
-            if strategy_registry is not None:
-                strategy_registry.start_all()
-            # W3C T2: the machine-owned monitors (master refresh, session
-            # close, reconciliation) were started by ``session.start()`` via
-            # ``begin_day()``. The bare starts remain only for compositions
-            # with no day machine (no durable journal).
-            if day_machine is None and master_scheduler is not None:
-                master_scheduler.start()
-            if day_machine is None and session_close is not None:
-                session_close.start()
-        except BaseException:
-            try:
-                session.stop()
-            except Exception:  # pragma: no cover – defensive teardown
-                log.warning(
-                    "session rollback after a failed boot failed", exc_info=True
-                )
-            if _session_sink is not None:
-                _session_sink.clear()
-            if market_feed is not None:
-                # ``stop()`` returns early for a session that never reached
-                # READY, so the feed cold started above would keep streaming.
-                try:
-                    market_feed.stop()
-                except Exception:  # pragma: no cover – defensive teardown
-                    log.warning(
-                        "market feed rollback after a failed boot failed",
-                        exc_info=True,
-                    )
-            raise
-    else:
-        # Leave session in NEW; caller can stop() to release resources.
-        # Mark the master scheduler's expected-state so it is not started.
-        master_scheduler = None
+    _finish_boot(
+        _session_sink=_session_sink,
+        cfg=cfg,
+        cold_start_feed=cold_start_feed,
+        day_machine=day_machine,
+        feed_broker=feed_broker,
+        feed_instruments=feed_instruments,
+        feed_readiness=feed_readiness,
+        market_feed=market_feed,
+        master_scheduler=master_scheduler,
+        reconcile_tripped=reconcile_tripped,
+        session=session,
+        session_close=session_close,
+        strategy_registry=strategy_registry,
+    )
 
     log.info("Runtime context ready")
     return session
