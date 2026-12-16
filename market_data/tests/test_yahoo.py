@@ -1244,7 +1244,8 @@ def test_disabled_yahoo_leaves_the_brokers_untouched():
         app.state.quotes.quote("YH:AAPL")
     assert excinfo.value.status == 404
     with TestClient(app) as client:
-        assert [row["name"] for row in client.get("/api/system/status").json()["brokers"]] == ["dhan"]
+        brokers = client.get("/api/system/status").json()["brokers"]
+        assert [row["name"] for row in brokers] == ["dhan"]
 
 
 # ------------------------------------------------------------------ app wiring
@@ -1293,7 +1294,8 @@ def test_a_runtime_built_without_a_fake_transport_refuses_to_leave_the_process()
 def test_yahoo_is_listed_with_capabilities_and_budget():
     app, _ = _app()
     with TestClient(app) as client:
-        row = next(r for r in client.get("/api/system/status").json()["brokers"] if r["name"] == "yahoo")
+        brokers = client.get("/api/system/status").json()["brokers"]
+        row = next(r for r in brokers if r["name"] == "yahoo")
         assert row["available"] is True
         assert row["error"] is None
         assert row["capabilities"] == ["quotes", "history", "news"]
@@ -1308,7 +1310,8 @@ def test_yahoo_is_listed_with_capabilities_and_budget():
         row = next(r for r in surfaces if r["name"] == "yahoo")
         assert row["budget"]["chart"]["admitted"] == 1
         assert row["budget"]["chart"]["windows"][0]["used"] == 1
-        health = next(r for r in client.get("/api/system/status").json()["brokers"] if r["name"] == "yahoo")
+        brokers = client.get("/api/system/status").json()["brokers"]
+        health = next(r for r in brokers if r["name"] == "yahoo")
         assert health["health"]["quotes"]["available"] is True
         assert health["budget"]["chart"]["admitted"] == 1
 
@@ -1886,9 +1889,13 @@ def test_news_never_asks_a_broker_and_a_broker_id_never_asks_yahoo():
 
         # A caller may pin neither a broker that cannot serve a YH: id, nor
         # Yahoo for a broker id (which used to bench Yahoo and answer 503).
-        pinned = client.get("/api/market/news", params={"instruments": "YH:AAPL", "broker": "upstox"})
+        pinned = client.get(
+            "/api/market/news", params={"instruments": "YH:AAPL", "broker": "upstox"}
+        )
         assert pinned.status_code == 400
-        wrong_source = client.get("/api/market/news", params={"instruments": "NSE:TCS", "broker": "yahoo"})
+        wrong_source = client.get(
+            "/api/market/news", params={"instruments": "NSE:TCS", "broker": "yahoo"}
+        )
         assert wrong_source.status_code == 400
         assert wrong_source.json()["error"]["code"] == "invalid_request"
 
@@ -1896,10 +1903,14 @@ def test_news_never_asks_a_broker_and_a_broker_id_never_asks_yahoo():
         # ``page_size`` bounds are FastAPI Query validation: the core app's
         # validation handler answers 422 (the deleted standalone compat app
         # mapped them to 400 invalid_request).
-        oversized = client.get("/api/market/news", params={"instruments": "YH:AAPL", "page_size": 51})
+        oversized = client.get(
+            "/api/market/news", params={"instruments": "YH:AAPL", "page_size": 51}
+        )
         assert oversized.status_code == 422
         assert oversized.json()["error"]["code"] == "validation_error"
-        capped = client.get("/api/market/news", params={"instruments": "YH:RELIANCE.NS", "page_size": 50})
+        capped = client.get(
+            "/api/market/news", params={"instruments": "YH:RELIANCE.NS", "page_size": 50}
+        )
         assert capped.status_code == 200, capped.text
     assert len(asked) == 1  # the broker is asked once: the mixed and pinned requests called nothing
     assert [str(item.instrument_id) for item in asked[0]["instruments"]] == ["NSE:TCS"]

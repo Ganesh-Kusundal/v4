@@ -265,8 +265,11 @@ def test_cancel_is_not_blocked_by_an_active_replay_run(monkeypatch):
 
 def test_submit_and_modify_not_blocked_by_active_replay_run(monkeypatch):
     with _active_replay(monkeypatch) as c:
-        r = c.post("/api/orders", json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
-                   headers={"Idempotency-Key": "k2"})
+        r = c.post(
+            "/api/orders",
+            json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
+            headers={"Idempotency-Key": "k2"},
+        )
         assert r.status_code == 200, r.text
         r = c.put("/api/orders/abc", json={"quantity": 2}, headers={"Idempotency-Key": "k3"})
         assert r.status_code == 200, r.text
