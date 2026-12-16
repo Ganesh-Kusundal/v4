@@ -99,20 +99,19 @@ extend-exclude = [
 select = ["E", "F", "W", "I", "UP", "C90", "PLR0912", "PLR0915"]
 
 [tool.ruff.lint.mccabe]
-# Current worst in src/ is ws_stream at 282 complexity
-# (interfaces/src/tradex_interfaces/routes/stream.py:49); the next is 71.
-max-complexity = 300
+# The ceiling IS the current worst in src/: RiskManager.check at 47
+# (execution/src/tradex_execution/risk.py); the next is _boot_tail at 41.
+# Lowered from 300 on 2026-12-16 after ws_stream (282) was split; see
+# docs/specs/2026-12-14-complexity-ceilings.md.
+max-complexity = 47
 
 [tool.ruff.lint.pylint]
-# Current worst in src/ is startup.boot at 39 branches
-# (runtime/src/tradex_runtime/startup.py:368) — measured, and recorded here
-# rather than left as a bare 300, because the number is what rots: a reader who
-# assumes it is tight is wrong by 7x. The ceiling is the one spec 0002 lane 0d
-# set and tests/test_complexity_gate.py holds; lowering it is always welcome.
-max-branches = 300
-# Current worst in src/ is ws_stream at 832 statements
-# (interfaces/src/tradex_interfaces/routes/stream.py:49); the next is 250.
-max-statements = 850
+# Both ceilings are the current worst in src/, so any growth past it fails:
+# RiskManager.check at 50 branches (execution/src/tradex_execution/risk.py)
+# and startup._boot_tail at 160 statements (runtime/src/tradex_runtime/startup.py).
+# tests/test_complexity_gate.py holds them; lowering is always welcome.
+max-branches = 50
+max-statements = 160
 
 [tool.ruff.lint.per-file-ignores]
 # Long tests are long scenarios. These three rules exist to stop a god function

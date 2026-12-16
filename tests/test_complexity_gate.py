@@ -29,12 +29,13 @@ import pytest
 _ROOT = Path(__file__).resolve().parent.parent
 _PYPROJECT = _ROOT / "pyproject.toml"
 
-#: The ceilings spec 0002 lane 0d set, with the worst offender in src/ that
-#: forced each one. Raising any of these requires a spec, not a config edit.
+#: The ceilings, each equal to the worst offender in src/ when it was last
+#: lowered (docs/specs/2026-12-14-complexity-ceilings.md). Raising any of these
+#: requires a spec, not a config edit.
 EXPECTED_THRESHOLDS: dict[str, int] = {
-    "max-complexity": 300,
-    "max-branches": 300,
-    "max-statements": 850,
+    "max-complexity": 47,
+    "max-branches": 50,
+    "max-statements": 160,
 }
 
 
