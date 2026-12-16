@@ -415,3 +415,41 @@ class TestPaperSessionGate:
         sunday = datetime(2026, 9, 27, 3, 0, tzinfo=IST)
         PaperBroker(clock=lambda: _stamp("10:15:00"))._require_market_session()
         PaperBroker(clock=lambda: sunday, enforce_session=False)._require_market_session()
+
+
+class TestPerBarOrdering:
+    """Accepted difference: where the pre-strategy steps run in push mode.
+
+    ``Pipeline.step`` (backtest) sets the clock, applies corporate actions and
+    advances volume-capped resting orders *before* strategies see the bar.
+    ``Pipeline._on_candle_push`` (paper) runs the same three *after* them, and
+    live skips them (no protective model). That changes nothing today because
+    boot turns all three off. This test fails the day one is turned on, which
+    is the day the ordering has to be fixed first.
+    """
+
+    def test_boot_leaves_the_order_sensitive_steps_off(self) -> None:
+        import inspect
+
+        from tradex_application.pipeline import ExecutionKnobs
+        from tradex_domain.clocks import LiveClock
+        from tradex_runtime import startup
+
+        source = inspect.getsource(startup)
+        assert "corporate_actions=None," in source
+        assert "partial_fills" not in source
+        assert ExecutionKnobs().partial_fills is False
+        # The wall clock cannot be set, so "set the clock late" is a no-op.
+        assert not hasattr(LiveClock(), "set")
+        assert LiveClock().advance(datetime(2026, 9, 24, tzinfo=UTC)) is None
+
+    def test_the_two_paths_still_differ_in_order(self) -> None:
+        """If these orders converge, delete this class and the ledger row."""
+        import inspect
+
+        from tradex_application.pipeline import Pipeline
+
+        step = inspect.getsource(Pipeline.step)
+        assert step.index("flush_remainder(event)") < step.index("self.bus.publish(event)")
+        push = inspect.getsource(Pipeline._on_candle_push)
+        assert "publish" not in push  # runs as a subscriber, after strategies

@@ -10,9 +10,7 @@ maintainer. Next review: 2027-03-31.
 
 ## Open
 
-| Divergence | Modes | Status |
-|---|---|---|
-| Per-bar ordering — a backtest sets the clock and applies corporate actions before strategies see the bar and records mark-to-market after; paper/live run strategies first and record no mark-to-market | backtest vs paper/live | reported 2026-12-15, not verified in this sweep, no test |
+None.
 
 ## Accepted (pinned)
 
@@ -23,6 +21,7 @@ maintainer. Next review: 2027-03-31.
 | Clock — paper/live default to the wall clock; a simulated fill needs a reference timestamp or an injected clock and raises without one | paper/live vs backtest | paper and live happen in real time | `…::TestDeterministicFillTimestamp` |
 | Fill timestamps — a live fill carries the venue's trade time in IST; one with no venue time is stamped with the wall clock and counted as a fallback | live vs backtest/paper | the venue's time is the true record | `execution/tests/test_live_fill_per_trade_price.py` (`test_venue_trade_timestamp_is_stamped_in_ist`, `test_fallback_fill_is_marked_and_counted`) |
 | Sizer equity — backtest sizes from the ledger's cash, live from broker cash | backtest vs live | each mode's own cash is the money it can spend | `strategy/tests/test_sizing_available_cash.py`, `replay/tests/test_backtest_sizes_to_cash.py` |
+| Per-bar ordering — backtest sets the clock, applies corporate actions and advances volume-capped resting orders before strategies see a bar; paper runs the same steps after them, live skips them. Backtest alone records a per-bar mark-to-market | backtest vs paper/live | no effect today: boot passes no corporate actions, never enables `partial_fills`, and the wall clock cannot be set. Turning any of those on for paper needs the ordering fixed first | `…::TestPerBarOrdering` |
 
 Tests named `test_mode_clock_and_timestamps.py` are in `trading/tests/parity/`.
 
