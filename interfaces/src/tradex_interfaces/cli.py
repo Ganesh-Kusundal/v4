@@ -738,7 +738,7 @@ def _run_sync(args: Any) -> int:
     print(f"Window:   {start.date()} -> {end.date()} ({args.timeframe})")
 
     from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
-    from tradex_market_data.parallel_fetcher import _default_workers
+    from tradex_market_data.parallel_fetcher import default_workers
     from tradex_market_data.sync_service import SyncConfig, SyncService
 
     svc = SyncService(
@@ -746,7 +746,7 @@ def _run_sync(args: Any) -> int:
         SyncConfig(
             timeframe=args.timeframe,
             batch_size=args.batch_size,
-            max_workers=args.workers or _default_workers(broker_name),
+            max_workers=args.workers or default_workers(broker_name),
             min_gap_stamps=args.min_gap_stamps,
             tail_days=args.tail_days,
             include_open_stamps=not args.no_open_stamps,

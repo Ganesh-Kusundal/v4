@@ -32,6 +32,10 @@ _ALLOWED = {
     # agent tool (interfaces/agent/tools.py, W1E T4) vs replay driver
     # (replay/drivers.py, W3A): same verb, different layers by design.
     "run_backtest",
+    # Agent tools (agent/tools.py) named after what they wrap: the route
+    # handler (market_history, get_portfolio) or the analytics function
+    # (compute_indicator). The tool names are the MCP contract.
+    "market_history", "get_portfolio", "compute_indicator",
 }
 
 

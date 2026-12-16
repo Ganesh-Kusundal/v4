@@ -60,7 +60,7 @@ _INTERNAL = {
     # still fails if any package imports it again — same treatment as
     # ``tradex_trading`` above.
     "tradex_gateway",
-    # ``tradex_http`` (the ``httputil`` leaf, imported by interfaces) and
+    # ``tradex_http`` (the ``httputil`` leaf, no importer since app-level auth was removed) and
     # ``duck_analytics`` (the duckdb service) were previously omitted here, so
     # no guard below ever forbade importing them (or, for their own trees,
     # importing anything else). They are live packages now, not reintroduction
@@ -118,7 +118,6 @@ _ALLOWED: dict[str, set[str]] = {
         "tradex_market_data",
         "tradex_analytics",
         "tradex_runtime",
-        "tradex_http",
         "tradex_agent",
         # ``routes/lake_query.py`` lazily imports the DuckDB query service
         # for the datalake query route; duck_analytics depends only on
