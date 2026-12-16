@@ -111,7 +111,8 @@ class TimedBracketStrategy:
         if position is None or position.quantity.value <= 0:
             return None
         return self._emit(build_signal(
-            self._instrument, OrderSide.SELL, "time_exit", context.timestamp
+            self._instrument, OrderSide.SELL, "time_exit", context.timestamp,
+            reduce_only=True,
         ))
 
     def on_quote(self, context: StrategyContext, quote: Any) -> Signal | None:

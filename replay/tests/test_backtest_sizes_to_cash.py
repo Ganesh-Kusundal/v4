@@ -27,8 +27,9 @@ CLOSES = [1000, 1000, 900, 900, 900, 950, 950]
 class _Scripted:
     """Emits the scripted side on the scripted bar index, nothing else."""
 
-    def __init__(self, script: dict[int, OrderSide]) -> None:
+    def __init__(self, script: dict[int, OrderSide], reduce_only: set[int]) -> None:
         self._script = script
+        self._reduce_only = reduce_only
         self._bar = -1
         self.signals: list[Any] = []
         self.strategy_id = "scripted"
@@ -45,7 +46,10 @@ class _Scripted:
         side = self._script.get(self._bar)
         if side is None:
             return None
-        signal = build_signal(INSTRUMENT, side, "scripted", context.timestamp)
+        signal = build_signal(
+            INSTRUMENT, side, "scripted", context.timestamp,
+            reduce_only=self._bar in self._reduce_only,
+        )
         self.signals.append(signal)
         return signal
 
@@ -68,13 +72,15 @@ def _candles() -> list[Any]:
     ]
 
 
-def _run(capital: int, script: dict[int, OrderSide]) -> Any:
+def _run(
+    capital: int, script: dict[int, OrderSide], reduce_only: frozenset[int] = frozenset(),
+) -> Any:
     risk = RiskManager(allow_short=True)
     risk.fail_closed_cash = True
     engine = BacktestEngine(
         fee_calculator=FeeCalculator(), risk_manager=risk, initial_capital=capital,
     )
-    return engine.run(_Scripted(script), _candles())
+    return engine.run(_Scripted(script, set(reduce_only)), _candles())
 
 
 @pytest.mark.parametrize("capital", [30_000, 100_000])
@@ -92,3 +98,16 @@ def test_a_buy_after_a_losing_trade_still_fills() -> None:
     assert [f["side"] for f in fills] == ["BUY", "SELL", "BUY"]
     # The second buy is sized to the reduced cash, not the 100,000 ceiling.
     assert float(fills[2]["qty"]) * float(fills[2]["price"]) < 91_000
+
+
+def test_a_second_reduce_only_exit_opens_nothing() -> None:
+    """Buy, exit, exit again: the late exit finds nothing held and is dropped."""
+    script = {0: OrderSide.BUY, 1: OrderSide.SELL, 3: OrderSide.SELL}
+    # Ample capital, so nothing but the guard can stop the late exit: unmarked,
+    # it fills and leaves the run short.
+    unmarked = _run(1_000_000, script)
+    assert [f["side"] for f in unmarked.fills if not f["rejected"]] == ["BUY", "SELL", "SELL"]
+
+    result = _run(1_000_000, script, reduce_only=frozenset({1, 3}))
+    assert [f["side"] for f in result.fills if not f["rejected"]] == ["BUY", "SELL"]
+    assert result.end_positions == []

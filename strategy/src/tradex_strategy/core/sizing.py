@@ -110,7 +110,7 @@ from tradex_domain.enums import AssetClass, OrderSide
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
 
-from tradex_strategy.core.brackets import is_valid_bracket, signal_levels
+from tradex_strategy.core.brackets import REDUCE_ONLY_KEY, is_valid_bracket, signal_levels
 
 log = logging.getLogger(__name__)
 
@@ -331,6 +331,11 @@ class HeldClampSizer:
     against a short is an exit: its size is capped at the held quantity, so it
     can neither be sized as a fresh entry nor flip the position. Entries pass
     through untouched.
+
+    A signal marked ``reduce_only`` is an exit by declaration: with nothing on
+    the other side to reduce it is **refused**, not passed through as an entry.
+    That is the late exit — one that arrives after a protective leg already
+    closed the trade — which would otherwise open a new position.
     """
 
     def __init__(self, inner: Any, held: Callable[[Any], Decimal]) -> None:
@@ -344,6 +349,10 @@ class HeldClampSizer:
         held = self._held(signal.instrument)
         sell = signal.direction == OrderSide.SELL
         reducing = held > 0 if sell else held < 0
+        if not reducing and (getattr(signal, "metadata", None) or {}).get(REDUCE_ONLY_KEY):
+            return SizingDecision.refused(
+                f"reduce-only {signal.direction} has nothing to reduce (held {held})"
+            )
         sized = decision.quantity.value
         if not reducing or sized <= abs(held):
             return decision
@@ -426,7 +435,8 @@ class PositionSizer:
         ``cash_source`` reads the cash available at sizing time. When given, a
         BUY the sizer computes itself (risk formula or fallback notional) is
         cut to what that cash can pay for (less :data:`CASH_HEADROOM`), or
-        refused if it cannot cover one lot; a stated ``Signal.quantity`` is not. ``None`` (the default, and a
+        refused if it cannot cover one lot; a stated ``Signal.quantity`` is
+        not. ``None`` (the default, and a
         source that returns ``None``) leaves affordability to the risk gate.
 
         Args:

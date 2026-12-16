@@ -33,6 +33,8 @@ def _signals(held_after_stop: int) -> list[tuple[int, OrderSide, str]]:
         signal = strategy.on_bar(SimpleNamespace(timestamp=ts, position=position), candle)
         if signal is not None:
             out.append((i, signal.direction, signal.reason))
+            # Only the exit is reduce-only; the entry must stay an entry.
+            assert bool(signal.metadata.get("reduce_only")) is (signal.reason == "stop_hit")
     return out
 
 

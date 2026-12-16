@@ -189,7 +189,7 @@ class BracketBreakoutStrategy:
         if held is None or held.quantity.value == 0:
             return None  # the protective legs closed it
         side, reason = due
-        return self._signal(side, reason, context.timestamp)
+        return self._signal(side, reason, context.timestamp, reduce_only=True)
 
     def _exit_for_bar(self, candle: Any) -> bool:
         """Note that this bar reached a declared level; the exit is deferred.
@@ -280,6 +280,7 @@ class BracketBreakoutStrategy:
         *,
         stop: float | None = None,
         target: float | None = None,
+        reduce_only: bool = False,
     ) -> Signal:
         """Record and return a signal, declaring levels only when entering."""
         signal = build_signal(
@@ -289,6 +290,7 @@ class BracketBreakoutStrategy:
             timestamp,
             stop=stop,
             target=target,
+            reduce_only=reduce_only,
         )
         self._signals.append(signal)
         return signal

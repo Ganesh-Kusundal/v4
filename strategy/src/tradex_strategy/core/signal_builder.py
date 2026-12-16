@@ -7,7 +7,7 @@ from typing import Any
 from tradex_domain import OrderSide, Signal
 from tradex_domain.strategy import Bracket
 
-from tradex_strategy.core.brackets import STOP_KEY, TARGET_KEY, _as_price
+from tradex_strategy.core.brackets import REDUCE_ONLY_KEY, STOP_KEY, TARGET_KEY, _as_price
 
 
 def build_signal(
@@ -20,8 +20,12 @@ def build_signal(
     stop: float | None = None,
     target: float | None = None,
     metadata: dict[str, Any] | None = None,
+    reduce_only: bool = False,
 ) -> Signal:
+    """``reduce_only`` marks an exit: it may close a position, never open one."""
     meta = dict(metadata) if metadata else {}
+    if reduce_only:
+        meta[REDUCE_ONLY_KEY] = True
     bracket = None
     if stop is not None and target is not None:
         lo, hi = _as_price(stop, STOP_KEY), _as_price(target, TARGET_KEY)
