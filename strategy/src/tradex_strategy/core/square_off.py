@@ -35,7 +35,7 @@ class SquareOff:
         self._trigger = (
             datetime.combine(datetime.min, square_off_time) - timedelta(seconds=interval_seconds)
         ).time()
-        self._exit_day: Any = None
+        self._exited: set[tuple[Any, Any]] = set()
 
     def __getattr__(self, name: str) -> Any:
         if name == "_inner":  # unset during copy/unpickle: avoid recursion
@@ -48,9 +48,12 @@ class SquareOff:
             return signal
         day = candle.timestamp.date()
         position = context.position
-        if position is None or position.quantity.value == 0 or self._exit_day == day:
+        if position is None or position.quantity.value == 0:
             return None
-        self._exit_day = day
+        key = (position.instrument.instrument_id, day)
+        if key in self._exited:
+            return None
+        self._exited.add(key)
         side = OrderSide.SELL if position.quantity.value > 0 else OrderSide.BUY
         return build_signal(
             position.instrument, side, "square_off", context.timestamp, reduce_only=True

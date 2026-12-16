@@ -69,7 +69,30 @@ def test_exits_an_open_long_once():
 def test_exits_an_open_short_with_a_buy():
     w = _wrapper()
     bar = _bar(D1, 14, 55)
-    assert w.on_bar(_ctx(bar, -10), bar).direction == OrderSide.BUY
+    signal = w.on_bar(_ctx(bar, -10), bar)
+    assert signal.direction == OrderSide.BUY
+    assert signal.reason == "square_off"
+    assert signal.metadata["reduce_only"] is True
+
+
+def test_each_instrument_gets_its_own_exit():
+    w = _wrapper()
+    bar = _bar(D1, 14, 55)
+    other = SimpleNamespace(instrument_id="NSE:OTHER")
+    ctx_a, ctx_b = _ctx(bar, 10), _ctx(bar, 10)
+    ctx_b.position.instrument = other
+    assert w.on_bar(ctx_a, bar).direction == OrderSide.SELL
+    assert w.on_bar(ctx_b, bar).direction == OrderSide.SELL
+    assert w.on_bar(ctx_b, bar) is None
+
+
+def test_flat_bar_after_the_trigger_keeps_the_exit_available():
+    w = _wrapper()
+    bar = _bar(D1, 14, 55)
+    assert w.on_bar(_ctx(bar), bar) is None
+    bar = _bar(D1, 15, 0)
+    signal = w.on_bar(_ctx(bar, 10), bar)
+    assert signal is not None and signal.reason == "square_off"
 
 
 def test_next_day_trades_again():
