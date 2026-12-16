@@ -123,7 +123,9 @@ _TABLE = {
 
 _EXPECTED = {
     "bollinger_breakout": (67, "e36fb652a710fe9b", False),
-    "bracket_breakout": (63, "f3018bd099013568", True),
+    # Entries only: the exit is the engine's protective legs, and this harness
+    # holds no position for the strategy's backstop exit to act on.
+    "bracket_breakout": (32, "3779ceca04dbabd0", True),
     "ema_ribbon_pullback": (48, "a89539ca48bcd76a", False),
     "macd_cross": (9, "843590da93773775", False),
     "mean_reversion": (11, "d70bc147c3198e8b", False),

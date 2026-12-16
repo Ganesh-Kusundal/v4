@@ -284,8 +284,15 @@ class BacktestEngine:
         self._result_store = result_store
         self._experiment_manifest = experiment_manifest
 
-    def _resolve_sizer(self) -> PositionSizer:
-        """The sizer this run sizes every signal with (AC-5)."""
+    def _resolve_sizer(
+        self, cash_source: Callable[[], Decimal | None] | None = None,
+    ) -> PositionSizer:
+        """The sizer this run sizes every signal with (AC-5).
+
+        ``cash_source`` is the run's own cash ledger: a buy is cut to what it
+        can pay for, so a run on less than ``max_order_value`` (or one that has
+        lost money) still trades instead of having every buy rejected.
+        """
         if self._sizer is not None:
             return self._sizer
         return PositionSizer(
@@ -294,6 +301,7 @@ class BacktestEngine:
             equity=self._initial_capital,
             fallback_notional=self._max_order_value,
             label="backtest",
+            cash_source=cash_source,
         )
 
     def submit(self, request: Any) -> Any:
@@ -356,6 +364,8 @@ class BacktestEngine:
             sizing={},
             fill_model="simulated",
         )
+        # The sizer is built before the pipeline it reads cash from.
+        ledger: list[Any] = []
         pipeline = build_pipeline(
             plan=plan,
             source=ListEventSource(list(data)),
@@ -379,11 +389,14 @@ class BacktestEngine:
                 execution_policy=self._execution_policy,
                 partial_fills=self._partial_fills,
             ),
-            sizer=self._resolve_sizer(),
+            sizer=self._resolve_sizer(
+                lambda: ledger[0].engine.cash_snapshot().cash if ledger else None
+            ),
             risk_manager=self._risk_manager,
             allow_short=True,
             analytics=AnalyticsRuntime(),
         )
+        ledger.append(pipeline)
         return run_backtest(
             pipeline,
             strategy,

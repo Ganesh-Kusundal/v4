@@ -14,6 +14,13 @@ While a position is open the bar's own range decides the exit: a low at or
 through the stop exits at the stop, a high at or through the target exits at the
 target. Nothing else closes a position, and no position is added to.
 
+**The exit itself is the engine's.** The declared pair rides the order as
+protective legs, and those legs close the position on the bar that touches a
+level. The strategy signals an exit of its own only as a backstop: on the *next*
+bar, and only if the engine still shows the position open (the pair was dropped
+as invalid, say). Signalling on the touching bar exited twice — the second
+order arrived after the legs had closed the trade and was booked as a new entry.
+
 **One convention worth knowing:** when a single bar's range covers both the stop
 and the target, OHLC cannot say which came first. The strategy resolves it as the
 **stop**, the pessimistic reading, because a backtest that assumes the favourable
@@ -91,6 +98,9 @@ class BracketBreakoutStrategy:
         #: entry signal declared, kept verbatim so the exit and the drawn
         #: bracket can never disagree.
         self._position: dict[str, Any] | None = None
+        #: ``(closing side, reason)`` of a level touched on the previous bar,
+        #: held one bar so the engine's protective legs get to act first.
+        self._exit_due: tuple[OrderSide, str] | None = None
         self._signals: list[Signal] = []
 
     @property
@@ -137,14 +147,15 @@ class BracketBreakoutStrategy:
         low = float(candle.ohlc.low.value)
         close = float(candle.ohlc.close.value)
 
-        exit_signal = self._exit_for_bar(candle, context.timestamp)
+        backstop = self._backstop_exit(context)
+        touched = self._exit_for_bar(candle)
         self._highs.append(high)
         self._lows.append(low)
         self._closes.append(close)
-        if exit_signal is not None:
-            return exit_signal
-
-        if self._position is not None:
+        if backstop is not None:
+            return backstop
+        # No entry on the bar that touched a level, as before.
+        if touched or self._position is not None:
             return None
         return self._entry(close, context.timestamp)
 
@@ -169,31 +180,40 @@ class BracketBreakoutStrategy:
 
     # -- internals ---------------------------------------------------------------
 
-    def _exit_for_bar(self, candle: Any, timestamp: Any) -> Signal | None:
-        """Close the open position if this bar reached either declared level.
+    def _backstop_exit(self, context: StrategyContext) -> Signal | None:
+        """Exit a level touched last bar, if the engine has not already."""
+        due, self._exit_due = self._exit_due, None
+        if due is None:
+            return None
+        held = getattr(context, "position", None)
+        if held is None or held.quantity.value == 0:
+            return None  # the protective legs closed it
+        side, reason = due
+        return self._signal(side, reason, context.timestamp)
+
+    def _exit_for_bar(self, candle: Any) -> bool:
+        """Note that this bar reached a declared level; the exit is deferred.
 
         The stop is tested first: a bar spanning both levels leaves their order
         unknowable, and assuming the favourable one would inflate every affected
-        trade. Exits are reported at the level, not at the bar's extreme — the
-        level is where the order was, and a stop is the price the strategy said
-        it would leave at.
+        trade.
         """
         position = self._position
         if position is None:
-            return None
+            return False
         stop = Price(value=Decimal(str(position["stop"])))
         target = Price(value=Decimal(str(position["target"])))
         side = position["side"]
         hit_stop = domain_stop_hit(candle, stop, side)
         hit_target = domain_target_hit(candle, target, side)
         if not hit_stop and not hit_target:
-            return None
+            return False
         self._position = None
-        return self._signal(
+        self._exit_due = (
             OrderSide.SELL if side is OrderSide.BUY else OrderSide.BUY,
             "stop_hit" if hit_stop else "target_hit",
-            timestamp,
         )
+        return True
 
     def _entry(self, close: float, timestamp: Any) -> Signal | None:
         """Enter on a close beyond the previous *lookback* bars' extreme."""

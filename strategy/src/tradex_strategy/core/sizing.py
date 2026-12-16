@@ -146,6 +146,12 @@ SOURCE_REFUSED: Final = "refused"  # no size could be decided; the order must no
 CLAMP_MAX_ORDER_VALUE: Final = "max_order_value"  # the notional ceiling bound it
 CLAMP_LOT_FLOOR: Final = "lot_floor"  # raised to the venue's one-lot minimum
 CLAMP_LOT_ROUND: Final = "lot_round"  # a stated quantity rounded down to a whole lot
+CLAMP_AVAILABLE_CASH: Final = "available_cash"  # a buy cut to what cash can pay for
+
+#: Share of available cash a buy leaves unspent, so fees and slippage on the
+#: fill cannot push the order past the balance.
+#: shortcut: a flat 1%, not the fee schedule; revisit if a fee leg exceeds it.
+CASH_HEADROOM: Final = Decimal("0.01")
 
 #: The notional ceiling an engine uses when nothing has been wired into it: a
 #: fixed Rs 100,000 order, lot-floored and tick-clamped, with no equity behind it
@@ -413,8 +419,15 @@ class PositionSizer:
         contracts: Callable[[Any], ContractSpec | None] | None = None,
         tick_size: Decimal | None = None,
         label: str = "sizer",
+        cash_source: Callable[[], Decimal | None] | None = None,
     ) -> None:
         """Bind the sizing policy.
+
+        ``cash_source`` reads the cash available at sizing time. When given, a
+        BUY the sizer computes itself (risk formula or fallback notional) is
+        cut to what that cash can pay for (less :data:`CASH_HEADROOM`), or
+        refused if it cannot cover one lot; a stated ``Signal.quantity`` is not. ``None`` (the default, and a
+        source that returns ``None``) leaves affordability to the risk gate.
 
         Args:
             max_order_value: per-order notional ceiling in rupees; required,
@@ -454,6 +467,7 @@ class PositionSizer:
         self._fallback_notional = _positive(fallback_notional)
         self._contracts = contracts
         self._label = label
+        self._cash_source = cash_source
 
     # -- the policy, readable ------------------------------------------------
 
@@ -574,16 +588,55 @@ class PositionSizer:
 
         stated = _positive(getattr(signal, "quantity", None))
         if stated is not None:
+            # A quantity the strategy stated is judged as stated: if cash
+            # cannot pay for it the risk gate rejects it, loudly.
             return self._from_stated(
                 stated=stated, lot=lot, tick=tick, price=price, symbol=symbol,
                 signal=signal, tick_defaulted=tick_defaulted,
             )
-        return self._from_risk(
+        decision = self._from_risk(
             signal=signal, lot=lot, tick=tick, price=price, symbol=symbol,
             tick_defaulted=tick_defaulted,
         )
+        return self._within_cash(decision, signal, lot=lot, price=price, symbol=symbol)
 
     # -- internals -----------------------------------------------------------
+
+    def _within_cash(
+        self, decision: SizingDecision, signal: Signal, *,
+        lot: Decimal | None, price: Decimal, symbol: str,
+    ) -> SizingDecision:
+        """Cut a BUY to the cash that can pay for it. Sells need no cash."""
+        if (
+            self._cash_source is None
+            or decision.quantity is None
+            or signal.direction != OrderSide.BUY
+        ):
+            return decision
+        cash = self._cash_source()
+        if cash is None:
+            return decision
+        spendable = max(Decimal(0), Decimal(str(cash))) * (1 - CASH_HEADROOM)
+        affordable, _ = _whole_lots(
+            (spendable / price).to_integral_value(rounding=ROUND_FLOOR), lot
+        )
+        sized = decision.quantity.value
+        if sized <= affordable:
+            return decision
+        if affordable <= 0:
+            return SizingDecision.refused(
+                f"{self._label}: available cash {cash} cannot cover one lot of "
+                f"{symbol} at {price}"
+            )
+        ratio = affordable / sized
+        return replace(
+            decision,
+            quantity=Quantity(affordable),
+            reason=f"{decision.reason}; cut to available cash {cash}",
+            clamped_by=CLAMP_AVAILABLE_CASH,
+            lots=decision.lots * ratio if decision.lots is not None else None,
+            notional=affordable * price,
+        )
 
     def _from_stated(
         self, *, stated: Decimal, lot: Decimal | None, tick: Decimal | None,
@@ -751,6 +804,8 @@ class PositionSizer:
 __all__ = [
     "CASH_EQUITY_ASSET_CLASSES",
     "CASH_EQUITY_LOT_SIZE",
+    "CASH_HEADROOM",
+    "CLAMP_AVAILABLE_CASH",
     "CLAMP_HELD_POSITION",
     "CLAMP_LOT_FLOOR",
     "CLAMP_LOT_ROUND",
