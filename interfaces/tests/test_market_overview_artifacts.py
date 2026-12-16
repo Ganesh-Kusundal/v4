@@ -16,6 +16,7 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
+from tradex_agent.store import AgentStore  # noqa: E402
 from tradex_application.desk.indicators import Bar  # noqa: E402
 from tradex_application.desk.workspace import DeskState  # noqa: E402
 from tradex_application.market_overview import (  # noqa: E402
@@ -25,7 +26,6 @@ from tradex_application.market_overview import (  # noqa: E402
 from tradex_domain.execution import Position  # noqa: E402
 from tradex_domain.instruments import Equity  # noqa: E402
 from tradex_domain.value_objects import Money, Price, Quantity  # noqa: E402
-from tradex_interfaces.agent.store import AgentStore  # noqa: E402
 from tradex_interfaces.routes import portfolio as portfolio_routes  # noqa: E402
 from tradex_interfaces.routes.artifacts import router as artifacts_router  # noqa: E402
 from tradex_interfaces.routes.market_overview import (  # noqa: E402

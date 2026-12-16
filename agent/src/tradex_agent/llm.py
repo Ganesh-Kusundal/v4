@@ -90,15 +90,15 @@ def get_chat_model(
     if name in ("", "echo"):
         return EchoChatModel()
     if name in ("anthropic", "claude"):
-        from tradex_interfaces.agent.llm_anthropic import AnthropicChatModel
+        from tradex_agent.llm_anthropic import AnthropicChatModel
 
         return AnthropicChatModel(model=model, api_key=api_key)
     if name == "openai":
-        from tradex_interfaces.agent.llm_openai import OpenAIChatModel
+        from tradex_agent.llm_openai import OpenAIChatModel
 
         return OpenAIChatModel(model=model, provider="openai", api_key=api_key)
     if name == "openrouter":
-        from tradex_interfaces.agent.llm_openai import OpenAIChatModel
+        from tradex_agent.llm_openai import OpenAIChatModel
 
         return OpenAIChatModel(model=model, provider="openrouter", api_key=api_key)
     raise AgentConfigError(

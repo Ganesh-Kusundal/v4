@@ -7,9 +7,9 @@ import inspect
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from tradex_interfaces.agent.events import ToolCallStarted
-from tradex_interfaces.agent.llm import ChatMessage
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent.events import ToolCallStarted
+from tradex_agent.llm import ChatMessage
+from tradex_agent.store import AgentStore
 from tradex_interfaces.routes.agent import router
 
 #: Routes whose body is not JSON: SSE streams.

@@ -97,6 +97,34 @@ def runtime_note() -> str:
     return f"Live market tools read the {name} broker." if name else ""
 
 
+#: Interface-layer code a few tools call (the lake query functions, the overview
+#: loader, the readiness helper). This package may not import that layer, so the
+#: layer registers a loader per name once per process; each is resolved on first
+#: use because the lake one pulls in DuckDB.
+_providers: dict[str, Any] = {}
+_resolved: dict[str, Any] = {}
+
+
+def bind(**providers: Any) -> None:
+    """Register ``name=loader``; ``loader()`` returns the thing the tool calls."""
+    _providers.update(providers)
+    for name in providers:
+        _resolved.pop(name, None)
+
+
+def bound(name: str) -> Any:
+    """The registered provider, or a stated refusal when nothing bound it."""
+    if name not in _resolved:
+        loader = _providers.get(name)
+        if loader is None:
+            raise RuntimeError(
+                f"'{name}' is not bound in this process: start the agent through "
+                "the trading app or the `tradex-agent` command"
+            )
+        _resolved[name] = loader()
+    return _resolved[name]
+
+
 def current() -> AgentServices:
     """The installed graph, or an empty one (every service access then refuses)."""
     return _installed or AgentServices()

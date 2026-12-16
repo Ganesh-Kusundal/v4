@@ -46,6 +46,7 @@ pythonpath = [
     "runtime/src",
     "services/duckdb-analytics/src",
     "httputil/src",
+    "agent/src",
     "brokers/tests",
 ]
 filterwarnings = [
@@ -178,6 +179,7 @@ root_packages = [
     "duck_analytics",
     "tradex_application",
     "tradex_http",
+    "tradex_agent",
 ]
 
 [[tool.importlinter.contracts]]
@@ -416,6 +418,19 @@ forbidden_modules = [
     "duck_analytics",
 ]
 
+[[tool.importlinter.contracts]]
+name = "agent layer"
+type = "forbidden"
+# The agent (chat loop, tools, MCP server) sits under interfaces. What it needs
+# from that layer is bound into tradex_agent.services by
+# tradex_interfaces.agent_bridge; app services arrive per turn the same way.
+source_modules = ["tradex_agent"]
+forbidden_modules = [
+    "tradex_interfaces",
+    "tradex_runtime",
+    "tradex_brokers",
+]
+
 [tool.uv.workspace]
 members = [
     "domain",
@@ -445,6 +460,7 @@ members = [
     # declared deps resolve from the root lock instead of a second one.
     "services/duckdb-analytics",
     "httputil",
+    "agent",
 ]
 
 [tool.uv.sources]
@@ -464,6 +480,7 @@ tradex-interfaces = { workspace = true }
 tradex-runtime = { workspace = true }
 tradex-duckdb = { workspace = true }
 tradex-http = { workspace = true }
+tradex-agent = { workspace = true }
 
 [dependency-groups]
 dev = [

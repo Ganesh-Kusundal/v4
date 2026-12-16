@@ -36,6 +36,7 @@ _TARGETS = (
     # gateway package deleted at 4c (W4F) — target removed (INT).
     "services/duckdb-analytics/src/duck_analytics",
     "httputil/src/tradex_http",
+    "agent/src/tradex_agent",
 )
 
 _ERRORS = re.compile(r"^Found (\d+) errors? in ", re.MULTILINE)

@@ -14,7 +14,7 @@ from typing import Any
 from tradex_analytics import ValidationReportError, round_trips_from_fills
 from tradex_market_data.window_loader import MarketWindowLoader
 
-from tradex_interfaces.agent.schemas import (
+from tradex_agent.schemas import (
     DEFAULT_HISTORY_LIMIT,
     DEFAULT_SEARCH_LIMIT,
     MAX_SEARCH_LIMIT,
@@ -24,7 +24,7 @@ from tradex_interfaces.agent.schemas import (
     validate_market_history_args,
     validate_symbol,
 )
-from tradex_interfaces.agent.schemas import TOOL_SPECS as TOOL_SPECS
+from tradex_agent.schemas import TOOL_SPECS as TOOL_SPECS
 
 
 def _as_datetime(value: str | datetime) -> datetime:
@@ -129,7 +129,7 @@ def build_backtest_engine(config: Any = None) -> Any:
     Costs and risk are always on (AC-2): a ``FeeCalculator``, a
     ``RiskManager`` failing closed on an unknown cash balance (which is what
     arms the cash ledger floor), and the 5 bps slippage model. ``config`` is
-    a :class:`~tradex_interfaces.contracts.BacktestConfig` (or a plain dict
+    a :class:`~tradex_agent.schemas.BacktestConfig` (or a plain dict
     coerced through it — unknown keys are rejected, never ignored).
     """
     from decimal import Decimal
@@ -142,7 +142,7 @@ def build_backtest_engine(config: Any = None) -> Any:
     # module at build time so tests can substitute it there.
     from tradex_replay.backtest import BacktestEngine
 
-    from tradex_interfaces.contracts import BacktestConfig
+    from tradex_agent.schemas import BacktestConfig
 
     cfg = (
         config
@@ -431,16 +431,16 @@ def _with_index_fallback(call: Any, canonical: str, symbol: str) -> Any:
 
 def _service(name: str) -> Any:
     """The app service a tool answers from; refuses with a stated reason when unbound."""
-    from tradex_interfaces.agent.services import require
+    from tradex_agent.services import require
 
     return require(name)
 
 
 def _lake() -> Any:
-    """The lake route module, imported at call time (it pulls in the DuckDB service)."""
-    from tradex_interfaces.routes import lake_query
+    """The lake query functions, bound by the interface layer and loaded on first use."""
+    from tradex_agent.services import bound
 
-    return lake_query
+    return bound("lake")
 
 
 def instrument_search(
@@ -532,14 +532,14 @@ def market_overview_tiles(*, range_input: str = "3M", market: str = "IN") -> dic
     """MCP tool: benchmark and sector tiles over a range.
 
     The computation is ``tradex_application.market_overview`` and the loader is
-    the overview route's own datalake loader, so the tool and the route answer
-    from one series source and one implementation.
+    the overview route's own datalake loader (bound by the interface layer),
+    so the tool and the route answer from one series source and one implementation.
     """
     from tradex_application.market_overview import get_market_overview as compute
 
-    from tradex_interfaces.routes.market_overview import datalake_loader
+    from tradex_agent.services import bound
 
-    return compute(datalake_loader, range_input=range_input, market_input=market)
+    return compute(bound("overview_loader"), range_input=range_input, market_input=market)
 
 
 def get_market_news(
@@ -559,10 +559,9 @@ def get_portfolio(*, broker: str | None = None) -> dict[str, Any]:
 
 def get_system_health() -> dict[str, Any]:
     """MCP tool: readiness of the running app (session and feed state)."""
-    from tradex_interfaces._helpers import readiness
-    from tradex_interfaces.agent.services import current
+    from tradex_agent.services import bound, current
 
-    return dict(readiness(current().session).model_dump(exclude_none=True))
+    return dict(bound("readiness")(current().session).model_dump(exclude_none=True))
 
 
 def screen_universe_momentum(
@@ -743,7 +742,7 @@ def _api(method: str, path: str, *, body: Any = None) -> Any:
 
     import httpx
 
-    from tradex_interfaces.agent.services import current
+    from tradex_agent.services import current
 
     services = current()
     app, loop = services.service("app"), services.service("loop")

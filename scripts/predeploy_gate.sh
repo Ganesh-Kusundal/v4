@@ -37,6 +37,7 @@ packages = [
     "tradex_runtime",
     "duck_analytics",
     "tradex_http",
+    "tradex_agent",
 ]
 for name in packages:
     importlib.import_module(name)

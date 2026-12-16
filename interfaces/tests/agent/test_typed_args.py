@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 from pydantic import ValidationError
-from tradex_interfaces.agent import server
-from tradex_interfaces.agent.schemas import ALLOWED_TOOL_NAMES, TOOL_ARG_MODELS
+from tradex_agent import server
+from tradex_agent.schemas import ALLOWED_TOOL_NAMES, TOOL_ARG_MODELS
 
 _BT = {
     "strategy": "trend_follower",
@@ -37,7 +37,7 @@ def test_every_tool_rejects_unknown_keys(tool: str, args: dict) -> None:
 
 def test_tool_rejects_unknown_config_key(monkeypatch) -> None:
     """A config key outside BacktestConfig dies before BacktestEngine(**config) is built."""
-    import tradex_interfaces.agent.tools as tools
+    import tradex_agent.tools as tools
 
     def boom(*_a, **_k):
         raise AssertionError("engine built from an unvalidated config")

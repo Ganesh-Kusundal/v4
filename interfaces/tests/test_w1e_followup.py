@@ -411,7 +411,7 @@ class _BuyAndHold:
 
 
 def test_agent_backtest_applies_costs_by_default():
-    from tradex_interfaces.agent.tools import run_backtest
+    from tradex_agent.tools import run_backtest
 
     candles = [_candle(i, p) for i, p in enumerate([100, 100, 120, 90, 130])]
     result = run_backtest(_BuyAndHold(), candles, config={"initial_capital": 100000})
@@ -420,8 +420,8 @@ def test_agent_backtest_applies_costs_by_default():
 
 def test_backtest_config_rejects_unknown_keys():
     from pydantic import ValidationError
-    from tradex_interfaces.agent.schemas import validate_backtest_args
-    from tradex_interfaces.agent.tools import run_backtest
+    from tradex_agent.schemas import validate_backtest_args
+    from tradex_agent.tools import run_backtest
     from tradex_interfaces.contracts import BacktestConfig
 
     with pytest.raises((ValidationError, ValueError)):

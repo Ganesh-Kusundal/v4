@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from tradex_interfaces.agent.llm import (
+from tradex_agent.llm import (
     AgentConfigError,
     ChatMessage,
     TokenUsage,

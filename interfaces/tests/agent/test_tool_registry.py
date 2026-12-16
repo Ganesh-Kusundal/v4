@@ -8,8 +8,8 @@ by decision (`sync_datalake_gaps`), and the other fifteen are ported here.
 from __future__ import annotations
 
 import pytest
-from tradex_interfaces.agent import server, services
-from tradex_interfaces.agent.schemas import (
+from tradex_agent import server, services
+from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
     TOOL_ARG_MODELS,
     TOOL_SPECS,
@@ -126,7 +126,7 @@ def test_every_ported_tool_rejects_an_unknown_key(tool: str) -> None:
 def test_top_movers_compares_against_the_previous_session_only(tmp_path, monkeypatch) -> None:
     """``get_top_movers`` on a real (tiny) lake: the SQL runs, the guards hold."""
     import pandas as pd
-    from tradex_interfaces.agent import tools
+    from tradex_agent import tools
 
     def write(symbol: str, month: int, bars: list[tuple[str, float]]) -> None:
         part = tmp_path / f"symbol={symbol}" / "year=2026" / f"month={month}"
@@ -180,7 +180,7 @@ def test_instrument_search_falls_back_to_stored_symbols(tmp_path, monkeypatch) -
     """No master loaded (paper broker): a symbol check still answers from the lake."""
     from types import SimpleNamespace
 
-    from tradex_interfaces.agent import services, tools
+    from tradex_agent import services, tools
 
     for name in ("RELIANCE", "RELINFRA", "TCS"):
         (tmp_path / f"symbol={name}").mkdir()
@@ -194,7 +194,7 @@ def test_instrument_search_falls_back_to_stored_symbols(tmp_path, monkeypatch) -
 
 
 def test_compute_indicator_returns_the_tail_with_ist_times(monkeypatch) -> None:
-    from tradex_interfaces.agent import tools
+    from tradex_agent import tools
 
     sent: dict = {}
 
@@ -214,7 +214,7 @@ def test_compute_indicator_returns_the_tail_with_ist_times(monkeypatch) -> None:
 
 
 def test_a_failed_route_call_is_a_failed_tool(monkeypatch) -> None:
-    from tradex_interfaces.agent import tools
+    from tradex_agent import tools
 
     refused = {"ok": False, "error": "http_422", "detail": "unknown indicator"}
     monkeypatch.setattr(tools, "_api", lambda *a, **k: refused)

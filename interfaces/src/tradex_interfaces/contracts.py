@@ -161,20 +161,9 @@ class ScannerRunRequest(_Strict):
     as_of: str | None = None
 
 
-class BacktestConfig(_Strict):
-    """Typed backtest-engine knobs (W1E T4) — the one config both the chart
-    and agent backtest entries accept.
-
-    Deliberately value-only: ``fee_calculator`` / ``slippage_model`` /
-    ``risk_manager`` are **not** fields, so no caller can switch costs or the
-    cash floor off in a run whose numbers are read as evidence. Unknown keys
-    are rejected (``extra="forbid"``) rather than silently ignored.
-    """
-
-    initial_capital: float | None = None
-    partial_fills: bool = False
-    max_fill_fraction: float | None = None
-    latency_bars: int = 0
+# Defined beside the engine builder that reads it (the agent package cannot
+# import this layer); this name stays the one the routes use.
+from tradex_agent.schemas import BacktestConfig as BacktestConfig  # noqa: E402
 
 
 class BacktestResponse(VersionedResponse):

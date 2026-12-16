@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from tradex_interfaces.agent.events import Event, event_from_stored
+from tradex_agent.events import Event, event_from_stored
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_sessions (

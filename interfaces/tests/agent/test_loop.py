@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 
-from tradex_interfaces.agent import server as agent_server
-from tradex_interfaces.agent.llm import AgentConfigError, TokenUsage, ToolCall
-from tradex_interfaces.agent.loop import MAX_STEPS, MAX_TOOL_RESULT_CHARS, run_turn
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent import server as agent_server
+from tradex_agent.llm import AgentConfigError, TokenUsage, ToolCall
+from tradex_agent.loop import MAX_STEPS, MAX_TOOL_RESULT_CHARS, run_turn
+from tradex_agent.store import AgentStore
 
 
 def _store(tmp_path) -> AgentStore:
@@ -259,7 +259,7 @@ def test_a_tool_that_answers_ok_false_is_reported_as_failed(
 def test_the_system_prompt_says_when_quotes_are_simulated(tmp_path, scripted) -> None:
     from types import SimpleNamespace
 
-    from tradex_interfaces.agent import services
+    from tradex_agent import services
 
     store = _store(tmp_path)
     sid = store.create_session("t")
@@ -274,7 +274,7 @@ def test_the_system_prompt_says_when_quotes_are_simulated(tmp_path, scripted) ->
 
 def test_at_the_step_limit_the_model_answers_from_what_it_has(tmp_path) -> None:
     """Twelve good results must not end in "narrow the question" with no answer."""
-    from tradex_interfaces.agent.llm import ChatMessage
+    from tradex_agent.llm import ChatMessage
 
     class _Greedy:
         """Asks for a tool every round until it is told the steps are spent."""

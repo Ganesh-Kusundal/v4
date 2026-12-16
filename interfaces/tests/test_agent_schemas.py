@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import pytest
-from tradex_interfaces.agent.schemas import (
+from tradex_agent.schemas import (
     validate_backtest_args,
     validate_market_history_args,
     validate_window,
@@ -88,6 +88,6 @@ def test_a_limit_must_be_a_positive_int_within_the_cap():
 
 
 def test_the_default_limit_is_the_advertised_one():
-    from tradex_interfaces.agent.schemas import DEFAULT_HISTORY_LIMIT
+    from tradex_agent.schemas import DEFAULT_HISTORY_LIMIT
 
     assert _history()["limit"] == DEFAULT_HISTORY_LIMIT

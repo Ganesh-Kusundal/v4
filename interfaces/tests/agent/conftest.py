@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
-from tradex_interfaces.agent.llm import ChatMessage, TokenUsage, ToolCall
+from tradex_agent.llm import ChatMessage, TokenUsage, ToolCall
 
 
 @dataclass

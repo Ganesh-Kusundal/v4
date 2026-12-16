@@ -7,12 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from tradex_domain.enums import OrderSide, Timeframe
-from tradex_domain.instruments import Equity
-from tradex_domain.market import OHLC, Candle
-from tradex_domain.strategy import Signal
-from tradex_domain.value_objects import Price, Quantity
-from tradex_interfaces.agent.tools import (
+from tradex_agent.tools import (
     backtest,
     bars_to_records,
     data_coverage,
@@ -20,6 +15,11 @@ from tradex_interfaces.agent.tools import (
     market_history,
     run_backtest,
 )
+from tradex_domain.enums import OrderSide, Timeframe
+from tradex_domain.instruments import Equity
+from tradex_domain.market import OHLC, Candle
+from tradex_domain.strategy import Signal
+from tradex_domain.value_objects import Price, Quantity
 
 _INST = Equity.of("NSE", "TEST")
 _T0 = datetime(2026, 1, 1, 9, 15, tzinfo=UTC)
@@ -186,7 +186,7 @@ def test_market_history_returns_json_safe_shape(monkeypatch) -> None:
         def load(self, instrument, timeframe, start, end, *, allow_broker=False):
             return window
 
-    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", lambda: _Loader())
+    monkeypatch.setattr("tradex_agent.tools.MarketWindowLoader", lambda: _Loader())
 
     result = market_history(
         symbol="TEST",
@@ -249,7 +249,7 @@ def test_market_history_echoes_correlation_id(monkeypatch) -> None:
         def load(self, instrument, timeframe, start, end, *, allow_broker=False):
             return window
 
-    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", lambda: _Loader())
+    monkeypatch.setattr("tradex_agent.tools.MarketWindowLoader", lambda: _Loader())
     result = market_history(
         symbol="TEST",
         exchange="NSE",
@@ -349,7 +349,7 @@ def _loader_with(n: int):
 
 
 def test_market_history_reports_truncation_instead_of_silently_cutting(monkeypatch) -> None:
-    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", _loader_with(300))
+    monkeypatch.setattr("tradex_agent.tools.MarketWindowLoader", _loader_with(300))
     out = market_history(
         symbol="TEST",
         exchange="NSE",
@@ -366,7 +366,7 @@ def test_market_history_reports_truncation_instead_of_silently_cutting(monkeypat
 
 
 def test_an_empty_window_reports_no_as_of(monkeypatch) -> None:
-    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", _loader_with(0))
+    monkeypatch.setattr("tradex_agent.tools.MarketWindowLoader", _loader_with(0))
     out = market_history(
         symbol="TEST",
         exchange="NSE",
@@ -452,7 +452,7 @@ def test_without_a_symbol_it_counts_the_store(monkeypatch) -> None:
 
 
 def test_the_coverage_validator_defaults_the_exchange_when_it_is_omitted() -> None:
-    from tradex_interfaces.agent.schemas import validate_data_coverage_args
+    from tradex_agent.schemas import validate_data_coverage_args
 
     assert validate_data_coverage_args({}) == {"exchange": "NSE"}
     assert validate_data_coverage_args({"symbol": "reliance"}) == {
@@ -465,7 +465,7 @@ def test_the_coverage_validator_defaults_the_exchange_when_it_is_omitted() -> No
 
 def test_the_mcp_dispatch_reaches_data_coverage_with_no_exchange(monkeypatch) -> None:
     import pandas as pd
-    from tradex_interfaces.agent.server import handle_request
+    from tradex_agent.server import handle_request
 
     _bare_store(monkeypatch, pd.DataFrame({"timestamp": pd.Series([], dtype="datetime64[ns]")}))
     body = handle_request(

@@ -222,7 +222,8 @@ def _backtest_engine(initial_capital: Any = None) -> Any:
     # the default, as ``body.get("initial_capital") or DEFAULT`` did.
     # (The research surface passes allow_short=True explicitly — the class
     # default is False since W2D; see agent.tools.build_backtest_engine.)
-    from tradex_interfaces.agent.tools import build_backtest_engine
+    from tradex_agent.tools import build_backtest_engine
+
     from tradex_interfaces.contracts import BacktestConfig
 
     if isinstance(initial_capital, dict):

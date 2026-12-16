@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 
 import pytest
-from tradex_interfaces.agent.events import MessageDelta, TurnDone
-from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
+from tradex_agent.events import MessageDelta, TurnDone
+from tradex_agent.store import AgentStore, EntityConflict, default_db_path
 
 
 def _store(tmp_path) -> AgentStore:

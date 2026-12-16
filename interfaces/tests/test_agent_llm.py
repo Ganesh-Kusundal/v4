@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from tradex_interfaces.agent import llm_anthropic, llm_openai
-from tradex_interfaces.agent.llm import (
+from tradex_agent import llm_anthropic, llm_openai
+from tradex_agent.llm import (
     AgentConfigError,
     ChatMessage,
     ChatModel,
@@ -13,7 +13,7 @@ from tradex_interfaces.agent.llm import (
     ToolCall,
     get_chat_model,
 )
-from tradex_interfaces.agent.schemas import TOOL_SPECS
+from tradex_agent.schemas import TOOL_SPECS
 
 
 def test_echo_returns_last_user_message() -> None:

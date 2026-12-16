@@ -9,13 +9,13 @@ from __future__ import annotations
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tradex_interfaces.agent.llm import (
+from tradex_agent.llm import (
     AgentConfigError,
     ChatMessage,
     ToolCall,
     get_chat_model,
 )
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent.store import AgentStore
 from tradex_interfaces.routes.agent import router
 
 KEY = "sk-secret-1234567890"
@@ -104,7 +104,7 @@ def test_settings_test_route_reports_failure_without_raising(client) -> None:
 
 
 def test_a_rejected_tool_call_is_an_error_not_a_model_swap(store) -> None:
-    from tradex_interfaces.agent.loop import run_turn
+    from tradex_agent.loop import run_turn
 
     class Model:
         n = 0

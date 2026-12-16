@@ -20,8 +20,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from tradex_agent.store import AgentStore
 
-from tradex_interfaces.agent.store import AgentStore
 from tradex_interfaces.contracts import (
     ArtifactCompareEnvelope,
     ArtifactComparisonResponse,

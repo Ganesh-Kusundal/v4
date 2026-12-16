@@ -7,11 +7,11 @@ import json
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tradex_interfaces.agent import server as agent_server
-from tradex_interfaces.agent.events import parse_sse_block
-from tradex_interfaces.agent.llm import AgentConfigError, ToolCall
-from tradex_interfaces.agent.schemas import ALLOWED_TOOL_NAMES, TOOL_SPECS
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent import server as agent_server
+from tradex_agent.events import parse_sse_block
+from tradex_agent.llm import AgentConfigError, ToolCall
+from tradex_agent.schemas import ALLOWED_TOOL_NAMES, TOOL_SPECS
+from tradex_agent.store import AgentStore
 from tradex_interfaces.routes.agent import MAX_MESSAGE_CHARS, router
 
 
@@ -224,7 +224,7 @@ def test_a_silent_turn_sends_keepalives_that_are_not_stored(client, app, monkeyp
     """A slow model round must not look like a dead stream to the chat page."""
     import time
 
-    from tradex_interfaces.agent.llm import ChatMessage
+    from tradex_agent.llm import ChatMessage
     from tradex_interfaces.routes import agent as agent_routes
 
     class _Slow:

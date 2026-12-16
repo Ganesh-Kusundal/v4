@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from tradex_interfaces.agent.events import ToolCallFinished, UiFrame
-from tradex_interfaces.agent.llm import ChatMessage, ToolCall
-from tradex_interfaces.agent.loop import run_turn
-from tradex_interfaces.agent.store import AgentStore
-from tradex_interfaces.agent.ui import frame_for, metrics_frame
+from tradex_agent.events import ToolCallFinished, UiFrame
+from tradex_agent.llm import ChatMessage, ToolCall
+from tradex_agent.loop import run_turn
+from tradex_agent.store import AgentStore
+from tradex_agent.ui import frame_for, metrics_frame
 
 
 def test_a_candles_frame_carries_the_reference_and_none_of_the_prices() -> None:

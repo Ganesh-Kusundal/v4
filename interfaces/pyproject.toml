@@ -11,11 +11,11 @@ requires-python = ">=3.12"
 dependencies = [
     "tradex-domain>=0.1.0,<0.2",
     "tradex-http>=0.1.0,<0.2",
+    "tradex-agent>=0.1.0,<0.2",
     "tradex-config>=0.1.0,<0.2",
     "tradex-execution>=0.1.0,<0.2",
     "tradex-application>=0.1.0,<0.2",
     "tradex-strategy>=0.1.0,<0.2",
-    "tradex-replay>=0.1.0,<0.2",
     "tradex-market-data>=0.1.0,<0.2",
     "tradex-analytics>=0.1.0,<0.2",
     "tradex-runtime>=0.1.0,<0.2",
@@ -45,11 +45,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Real chat providers for the agent loop. Optional on purpose: the MCP stdio
-# server and the deterministic tools must import without either SDK, and
-# `echo` (the offline model) must never be the silent fallback for a provider
-# that is merely misconfigured.
-agent = ["openai>=1,<3", "anthropic>=0.40,<1"]
+# Real chat providers for the agent loop; the SDKs are tradex-agent's own extra.
+agent = ["tradex-agent[llm]"]
 
 [project.scripts]
 # The `tradex` console script is declared here and nowhere else. The retired
@@ -57,7 +54,8 @@ agent = ["openai>=1,<3", "anthropic>=0.40,<1"]
 # installs order-dependent.
 tradex = "tradex_interfaces.cli:main"
 # MCP stdio server exposing the research tools to any MCP client / agent.
-tradex-agent = "tradex_interfaces.agent.server:main"
+# Starts in agent_bridge so the lake/overview/health tools are bound first.
+tradex-agent = "tradex_interfaces.agent_bridge:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tradex_interfaces"]

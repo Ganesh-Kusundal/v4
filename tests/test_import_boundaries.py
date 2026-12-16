@@ -26,6 +26,7 @@ _SRC = {
     "interfaces": _ROOT / "interfaces/src",
     "runtime": _ROOT / "runtime/src",
     "httputil": _ROOT / "httputil/src",
+    "agent": _ROOT / "agent/src",
     "duck_analytics": _ROOT / "services/duckdb-analytics/src",
 }
 
@@ -66,6 +67,7 @@ _INTERNAL = {
     # guards: both are in ``_SRC``/``_ALLOWED`` under their package keys.
     "tradex_http",
     "duck_analytics",
+    "tradex_agent",
 }
 # ``operations`` (``tradex_operations`` — a docs-path index) and ``persistence``
 # (``tradex_persistence`` — a re-export shim over ``tradex_execution``) had zero
@@ -113,11 +115,11 @@ _ALLOWED: dict[str, set[str]] = {
         "tradex_execution",
         "tradex_application",
         "tradex_strategy",
-        "tradex_replay",
         "tradex_market_data",
         "tradex_analytics",
         "tradex_runtime",
         "tradex_http",
+        "tradex_agent",
         # ``routes/lake_query.py`` lazily imports the DuckDB query service
         # for the datalake query route; duck_analytics depends only on
         # tradex_domain, so the edge stays acyclic. Revisit if the route
@@ -143,6 +145,18 @@ _ALLOWED: dict[str, set[str]] = {
     # Leaf: shared interfaces primitives (``keys_match``). Verified
     # zero ``tradex_*`` imports outside itself — allowed = self only.
     "httputil": set(),
+    # The agent sits under interfaces; what it needs from that layer is bound
+    # in by ``tradex_interfaces.agent_bridge``.
+    "agent": {
+        "tradex_domain",
+        "tradex_execution",
+        "tradex_application",
+        "tradex_strategy",
+        "tradex_replay",
+        "tradex_market_data",
+        "tradex_analytics",
+        "duck_analytics",
+    },
     # DuckDB analytics service: verified its only workspace edge is
     # ``tradex_domain.paths`` (screener.py, mcp/server.py).
     "duck_analytics": {"tradex_domain"},
@@ -165,6 +179,7 @@ _SELF_MODULES: dict[str, str] = {
     "interfaces": "tradex_interfaces",
     "runtime": "tradex_runtime",
     "httputil": "tradex_http",
+    "agent": "tradex_agent",
     "duck_analytics": "duck_analytics",
 }
 

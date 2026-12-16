@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tradex_interfaces.agent.reports import render_report
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent.reports import render_report
+from tradex_agent.store import AgentStore
 from tradex_interfaces.routes.agent import router
 
 

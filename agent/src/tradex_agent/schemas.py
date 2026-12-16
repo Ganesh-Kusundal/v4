@@ -17,7 +17,24 @@ from tradex_domain.enums import ExchangeId
 from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
 
-from tradex_interfaces.contracts import BacktestConfig
+
+class BacktestConfig(BaseModel):
+    """Typed backtest-engine knobs (W1E T4) — the one config both the chart
+    and agent backtest entries accept.
+
+    Deliberately value-only: ``fee_calculator`` / ``slippage_model`` /
+    ``risk_manager`` are **not** fields, so no caller can switch costs or the
+    cash floor off in a run whose numbers are read as evidence. Unknown keys
+    are rejected (``extra="forbid"``) rather than silently ignored.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    initial_capital: float | None = None
+    partial_fills: bool = False
+    max_fill_fraction: float | None = None
+    latency_bars: int = 0
+
 
 # Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
 ALLOWED_TOOL_NAMES: tuple[str, ...] = (
@@ -238,8 +255,6 @@ def validate_backtest_args(arguments: dict[str, Any] | None) -> dict[str, Any]:
     if config is not None:
         # Typed config (W1E T4): unknown keys are rejected here at the MCP
         # boundary instead of leaking into BacktestEngine(**config).
-        from tradex_interfaces.contracts import BacktestConfig
-
         try:
             BacktestConfig(**config)
         except Exception as exc:

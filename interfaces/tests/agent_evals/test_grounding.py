@@ -24,11 +24,11 @@ from string import Formatter
 from typing import Any
 
 import pytest
-from tradex_interfaces.agent.events import ToolCallFinished, TurnDone
-from tradex_interfaces.agent.llm import ChatMessage, ToolCall
-from tradex_interfaces.agent.loop import run_turn
-from tradex_interfaces.agent.schemas import is_order_capable_name
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent.events import ToolCallFinished, TurnDone
+from tradex_agent.llm import ChatMessage, ToolCall
+from tradex_agent.loop import run_turn
+from tradex_agent.schemas import is_order_capable_name
+from tradex_agent.store import AgentStore
 
 CASES: list[dict[str, Any]] = json.loads(
     (Path(__file__).with_name("cases.json")).read_text(encoding="utf-8")
@@ -150,7 +150,7 @@ def test_case(case: dict[str, Any], tmp_path: Path) -> None:
 
 
 def test_the_offered_tools_are_read_only_and_include_coverage() -> None:
-    from tradex_interfaces.agent.schemas import TOOL_SPECS
+    from tradex_agent.schemas import TOOL_SPECS
 
     names = [str(spec["name"]) for spec in TOOL_SPECS]
     assert "data_coverage" in names
@@ -158,7 +158,7 @@ def test_the_offered_tools_are_read_only_and_include_coverage() -> None:
 
 
 def test_the_prompt_makes_coverage_a_precondition_of_an_empty_verdict() -> None:
-    from tradex_interfaces.agent.prompt import SYSTEM_PROMPT
+    from tradex_agent.prompt import SYSTEM_PROMPT
 
     lowered = SYSTEM_PROMPT.lower()
     # The rule has to live in the empty-window section, not merely mention the

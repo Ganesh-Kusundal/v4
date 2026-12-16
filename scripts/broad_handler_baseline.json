@@ -1,4 +1,5 @@
 {
+  "agent/src/tradex_agent": 8,
   "analytics/src/tradex_analytics": 0,
   "application/src/tradex_application": 2,
   "brokers/src/tradex_brokers": 44,
@@ -6,7 +7,7 @@
   "domain/src/tradex_domain": 0,
   "execution/src/tradex_execution": 38,
   "httputil/src/tradex_http": 0,
-  "interfaces/src/tradex_interfaces": 96,
+  "interfaces/src/tradex_interfaces": 81,
   "market_data/src/tradex_market_data": 47,
   "observability/src/tradex_observability": 0,
   "reactive/src/tradex_reactive": 8,

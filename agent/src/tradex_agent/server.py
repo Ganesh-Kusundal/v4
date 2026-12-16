@@ -13,7 +13,7 @@ import sys
 from collections.abc import Callable
 from typing import Any, TextIO
 
-from tradex_interfaces.agent.schemas import (
+from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
     TOOL_ARG_MODELS,
     is_order_capable_name,
@@ -23,7 +23,7 @@ from tradex_interfaces.agent.schemas import (
     validate_data_coverage_args,
     validate_market_history_args,
 )
-from tradex_interfaces.agent.tools import (
+from tradex_agent.tools import (
     backtest,
     backtest_intraday_screener,
     compute_indicator,

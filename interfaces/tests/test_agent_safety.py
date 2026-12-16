@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from tradex_interfaces.agent.schemas import (
+from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
     is_order_capable_name,
     validate_backtest_args,
 )
-from tradex_interfaces.agent.server import handle_request
-from tradex_interfaces.agent.tools import TOOL_SPECS
+from tradex_agent.server import handle_request
+from tradex_agent.tools import TOOL_SPECS
 
 
 @pytest.mark.parametrize(

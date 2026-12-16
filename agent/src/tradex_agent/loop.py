@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from tradex_interfaces.agent.events import (
+from tradex_agent.events import (
     Event,
     MessageDelta,
     RunSaved,
@@ -34,12 +34,12 @@ from tradex_interfaces.agent.events import (
     UiFrame,
     Usage,
 )
-from tradex_interfaces.agent.llm import ChatMessage, ChatModel, ToolCall
-from tradex_interfaces.agent.prompt import SYSTEM_PROMPT
-from tradex_interfaces.agent.schemas import TOOL_SPECS
-from tradex_interfaces.agent.services import runtime_note
-from tradex_interfaces.agent.store import AgentStore
-from tradex_interfaces.agent.ui import frame_for, metrics_frame
+from tradex_agent.llm import ChatMessage, ChatModel, ToolCall
+from tradex_agent.prompt import SYSTEM_PROMPT
+from tradex_agent.schemas import TOOL_SPECS
+from tradex_agent.services import runtime_note
+from tradex_agent.store import AgentStore
+from tradex_agent.ui import frame_for, metrics_frame
 
 #: Tool calls a single turn may make. Counted per call, not per model round, so
 #: one round of parallel calls spends several: 6 was exhausted by a single
@@ -112,7 +112,7 @@ def _dispatch_call(
     # core (analytics, replay, the datalake loader), and the API server imports
     # this module at startup. Deferred, that cost lands on the first turn
     # rather than on every process start.
-    from tradex_interfaces.agent.server import _dispatch
+    from tradex_agent.server import _dispatch
 
     call_id = store.start_tool_call(session_id, call.name, call.arguments)
     emit(ToolCallStarted(call_id=call_id, tool=call.name, args=dict(call.arguments)))

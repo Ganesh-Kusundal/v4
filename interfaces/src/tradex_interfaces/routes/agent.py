@@ -25,10 +25,9 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-
-from tradex_interfaces.agent import responses as R
-from tradex_interfaces.agent.events import Event, ToolCallFinished, ToolCallStarted, TurnError
-from tradex_interfaces.agent.llm import (
+from tradex_agent import responses as R
+from tradex_agent.events import Event, ToolCallFinished, ToolCallStarted, TurnError
+from tradex_agent.llm import (
     PROVIDERS,
     AgentConfigError,
     ChatMessage,
@@ -36,11 +35,11 @@ from tradex_interfaces.agent.llm import (
     configured_provider,
     get_chat_model,
 )
-from tradex_interfaces.agent.loop import run_turn
-from tradex_interfaces.agent.reports import render_report
-from tradex_interfaces.agent.schemas import tool_specs
-from tradex_interfaces.agent.services import install_from_state
-from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
+from tradex_agent.loop import run_turn
+from tradex_agent.reports import render_report
+from tradex_agent.schemas import tool_specs
+from tradex_agent.services import install_from_state
+from tradex_agent.store import AgentStore, EntityConflict, default_db_path
 
 #: Longest user turn accepted. Beyond this the text is a paste, not a question,
 #: and it would spend a turn's whole context budget on itself.
@@ -207,7 +206,7 @@ def get_coverage(symbol: str | None = None, exchange: str = "NSE") -> Any:
     The same function the agent's ``data_coverage`` tool calls, so a coverage
     card and a model's answer cannot disagree about where the lake ends.
     """
-    from tradex_interfaces.agent.tools import data_coverage
+    from tradex_agent.tools import data_coverage
 
     try:
         return data_coverage(symbol=symbol, exchange=exchange)
