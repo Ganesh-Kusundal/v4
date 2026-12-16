@@ -89,7 +89,7 @@ def _seed_lake(tmp_path: Path) -> tuple[Path, str]:
                     )
                     con.execute(
                         "COPY bars TO ? (FORMAT PARQUET)",
-                        [str(month_dir / "bars.parquet")],
+                        [str(month_dir / "data.parquet")],
                     )
                 finally:
                     con.close()

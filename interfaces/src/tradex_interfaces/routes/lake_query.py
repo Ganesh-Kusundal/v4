@@ -20,7 +20,6 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import duckdb
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -216,9 +215,8 @@ def _data_root() -> Path:
 def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     """Bridge ``cmd_gap_sync`` contract behind the core lake door.
 
-    Copied faithfully from ``scripts/duckdb_bridge.py`` (clamps, broker
-    probe order, report fields) so the BFF receives identical payloads
-    without spawning the bridge per call.
+    Clamps, broker probe order and report fields are the contract the UI
+    reads; they came from the retired bridge script and must not drift.
     """
     _load_env_local()
     raw_symbols = args.get("symbols")
@@ -470,7 +468,8 @@ def _recent_parquet_files(
     for sym_glob in sym_globs:
         for y, m in ym_pairs:
             pattern = str(
-                ohlcv_dir / sym_glob / f"year={y}" / f"month={m:02d}" / "*.parquet"
+                # data.parquet only: the one file the query service reads.
+                ohlcv_dir / sym_glob / f"year={y}" / f"month={m:02d}" / "data.parquet"
             )
             files.extend(glob.glob(pattern))
     if not symbols:
@@ -482,6 +481,22 @@ def _recent_parquet_files(
         skip = tuple(f"{os.sep}symbol={b}{os.sep}" for b in BENCHMARK_SYMBOLS)
         files = [f for f in files if not any(part in f for part in skip)]
     return sorted(files), len(existing_symbols)
+
+
+#: The service's hard row cap. Every lake_query statement asks for it together
+#: with ``require_complete``, so a result that would not fit raises instead of
+#: silently dropping rows and changing a ranking.
+_LAKE_ROW_CAP = 50_000
+_PARTITION = re.compile(r"symbol=([^/\\]+)[/\\]year=(\d+)[/\\]month=(\d+)")
+
+
+def _service_for_files(files: list[str]):
+    """A query service over the partitions ``_recent_parquet_files`` chose."""
+    scope = [m.groups() for f in files if (m := _PARTITION.search(f))]
+    return _make_query_service(
+        symbols=tuple(sorted({s for s, _, _ in scope})),
+        months=tuple(sorted({(int(y), int(mo)) for _, y, mo in scope})),
+    )
 
 
 def _gap_metadata(max_date_str: str | None) -> tuple[str, bool]:
@@ -509,17 +524,15 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
             "rows": [],
         }
 
-    con = duckdb.connect()
+    cat, svc = _service_for_files(recent_files)
     try:
-        con.execute("SET enable_progress_bar = false;")
-        con.execute("SET threads TO 4;")
         sql = f"""
         WITH daily AS (
             SELECT
                 symbol,
                 timestamp::DATE AS dt,
                 arg_max(close, timestamp) AS close
-            FROM read_parquet(?, hive_partitioning=true)
+            FROM ohlcv_raw
             GROUP BY symbol, dt
         ),
         with_dma AS (
@@ -556,11 +569,11 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
         ORDER BY dt DESC
         LIMIT {days}
         """
-        cur = con.execute(sql, [recent_files])
-        cols = [d[0] for d in cur.description]
+        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cols = cur.columns
         rows = [
             {col: _json_safe(val) for col, val in zip(cols, row)}
-            for row in cur.fetchall()
+            for row in cur.rows
         ]
         latest_full_date = rows[0]["date"] if rows else None
         latest_str = str(latest_full_date) if latest_full_date else None
@@ -577,7 +590,7 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
             "rows": rows,
         }
     finally:
-        con.close()
+        cat.close()
 
 
 def _parse_hhmm(raw: Any, default: str) -> str:
@@ -667,7 +680,7 @@ def _build_intraday_screener_ctes(
                 low,
                 close,
                 volume
-            FROM read_parquet(?, hive_partitioning=true)
+            FROM ohlcv_raw
             WHERE timestamp::TIME >= TIME '09:15:00'
               AND timestamp::TIME <= TIME '15:30:00'
         ),
@@ -782,10 +795,8 @@ def _run_intraday_screener(
             "rows": [],
         }
 
-    con = duckdb.connect()
+    cat, svc = _service_for_files(recent_files)
     try:
-        con.execute("SET enable_progress_bar = false;")
-        con.execute("SET threads TO 4;")
         sql = f"""
         WITH daily AS (
             SELECT
@@ -796,7 +807,7 @@ def _run_intraday_screener(
                 min(low) AS low,
                 arg_max(close, timestamp) AS close,
                 sum(volume) AS volume
-            FROM read_parquet(?, hive_partitioning=true)
+            FROM ohlcv_raw
             GROUP BY symbol, dt
         ),
         with_prev AS (
@@ -917,9 +928,9 @@ def _run_intraday_screener(
         LIMIT {limit}
         """
 
-        cur = con.execute(sql, [recent_files])
-        cols = [d[0] for d in cur.description]
-        raw_rows = cur.fetchall()
+        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cols = cur.columns
+        raw_rows = cur.rows
 
         data_max_date: str | None = None
         evaluated_symbols = 0
@@ -946,16 +957,18 @@ def _run_intraday_screener(
         )
         hl_map: dict[str, tuple[float, float]] = {}
         if yr_files:
-            hl_cur = con.execute(
-                """
-                SELECT symbol, round(max(high), 2) AS high_52w,
-                       round(min(low), 2) AS low_52w
-                FROM read_parquet(?, hive_partitioning=true)
-                GROUP BY symbol
-                """,
-                [yr_files],
-            )
-            for sym, hi, lo in hl_cur.fetchall():
+            hl_cat, hl_svc = _service_for_files(yr_files)
+            with hl_cat:
+                hl_rows = hl_svc.execute(
+                    """
+                    SELECT symbol, round(max(high), 2) AS high_52w,
+                           round(min(low), 2) AS low_52w
+                    FROM ohlcv_raw
+                    GROUP BY symbol
+                    """,
+                    limit=_LAKE_ROW_CAP, require_complete=True,
+                ).rows
+            for sym, hi, lo in hl_rows:
                 if sym and hi is not None and lo is not None:
                     hl_map[str(sym)] = (float(hi), float(lo))
 
@@ -991,7 +1004,7 @@ def _run_intraday_screener(
             "rows": rows,
         }
     finally:
-        con.close()
+        cat.close()
 
 
 #: What the intraday day floor is under C02 (blueprint:295). A day is admitted by
@@ -1003,8 +1016,7 @@ _LAKE_COVERAGE_POLICY = "exploratory_named_subset"
 
 
 def _lake_day_coverage(
-    con: Any,
-    files: list[str],
+    svc: Any,
     members: list[str],
     selected_date: str | None,
     scan_time: str,
@@ -1038,17 +1050,18 @@ def _lake_day_coverage(
 
     holding: set[str] = set()
     if day is not None:
-        cur = con.execute(
+        cur = svc.execute(
             """
             SELECT DISTINCT symbol
-            FROM read_parquet(?, hive_partitioning=true)
+            FROM ohlcv_raw
             WHERE timestamp::DATE = CAST(? AS DATE)
               AND timestamp::TIME >= CAST(? AS TIME)
               AND timestamp::TIME <= CAST(? AS TIME)
             """,
-            [files, day.isoformat(), MARKET_OPEN_STR, f"{scan_time}:00"],
+            [day.isoformat(), MARKET_OPEN_STR, f"{scan_time}:00"],
+            limit=_LAKE_ROW_CAP, require_complete=True,
         )
-        holding = {str(r[0]) for r in cur.fetchall()} & set(members)
+        holding = {str(r[0]) for r in cur.rows} & set(members)
 
     without_data = [s for s in members if s not in holding]
     if day is None:
@@ -1172,10 +1185,8 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         rank_by=rank_by,
     )
 
-    con = duckdb.connect()
+    cat, svc = _service_for_files(recent_files)
     try:
-        con.execute("SET enable_progress_bar = false;")
-        con.execute("SET threads TO 4;")
         if not (as_of_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date)):
             day_filter = (
                 "dt = (SELECT dt FROM (SELECT dt, count(*) AS cnt FROM scan_agg "
@@ -1219,9 +1230,9 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         ORDER BY f.day_rank ASC
         LIMIT {max_picks}
         """
-        cur = con.execute(sql, [recent_files])
-        cols = [d[0] for d in cur.description]
-        raw_rows = cur.fetchall()
+        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cols = cur.columns
+        raw_rows = cur.rows
         data_max_date = None
         full_cov_date = None
         rows: list[dict[str, Any]] = []
@@ -1232,12 +1243,8 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
             rows.append(rec)
 
         if data_max_date is None:
-            meta_cur = con.execute(
-                "SELECT max(timestamp)::DATE::VARCHAR "
-                "FROM read_parquet(?, hive_partitioning=true)",
-                [recent_files],
-            )
-            row0 = meta_cur.fetchone()
+            meta = svc.execute("SELECT max(timestamp)::DATE::VARCHAR FROM ohlcv_raw").rows
+            row0 = meta[0] if meta else None
             if row0 and row0[0]:
                 data_max_date = str(row0[0])
 
@@ -1254,8 +1261,7 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
             else "lake_latest"
         )
         coverage = _lake_day_coverage(
-            con,
-            recent_files,
+            svc,
             universe_members,
             reported_as_of_date,
             scan_time,
@@ -1275,7 +1281,7 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
             "rows": rows,
         }
     finally:
-        con.close()
+        cat.close()
 
 
 def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
@@ -1405,10 +1411,8 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-    con = duckdb.connect()
+    cat, svc = _service_for_files(recent_files)
     try:
-        con.execute("SET enable_progress_bar = false;")
-        con.execute("SET threads TO 4;")
         sql = f"""
         {ctes},
         eval_days AS (
@@ -1435,11 +1439,11 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         FROM picks
         ORDER BY dt ASC, day_rank ASC
         """
-        cur = con.execute(sql, [recent_files])
-        cols = [d[0] for d in cur.description]
-        pick_rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cols = cur.columns
+        pick_rows = [dict(zip(cols, r)) for r in cur.rows]
 
-        meta_cur = con.execute(
+        meta = svc.execute(
             """
             SELECT
                 max(timestamp)::DATE::VARCHAR AS data_max_date,
@@ -1448,16 +1452,16 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
                 count(*)::INTEGER AS eval_day_count
             FROM (
                 SELECT timestamp::DATE AS dt, max(timestamp) AS timestamp
-                FROM read_parquet(?, hive_partitioning=true)
+                FROM ohlcv_raw
                 GROUP BY dt
                 HAVING count(DISTINCT symbol) >= ?
                 ORDER BY dt DESC
                 LIMIT ?
             )
             """,
-            [recent_files, max(25, universe_count // 4), lookback_days],
-        )
-        meta_row = meta_cur.fetchone()
+            [max(25, universe_count // 4), lookback_days],
+        ).rows
+        meta_row = meta[0] if meta else None
         data_max_date = str(meta_row[0]) if meta_row and meta_row[0] else None
         period_start = str(meta_row[1]) if meta_row and meta_row[1] else None
         period_end = str(meta_row[2]) if meta_row and meta_row[2] else None
@@ -1675,7 +1679,7 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
             "has_gap": has_gap,
         }
     finally:
-        con.close()
+        cat.close()
 
 
 def _normalize_lake_symbol(raw: str) -> str:
