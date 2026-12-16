@@ -1,42 +1,36 @@
-"""Inbound-fill cash atomicity — the recorded-``Fill`` door (AC-2).
+"""Inbound-fill cash semantics — the recorded-``Fill`` door (AC-2, MP-4).
 
 ``ExecutionEngine._apply_fill`` handles a ``Fill`` arriving on the event bus:
 the durable order store's replay and mirror path, a broker's async order
 stream, and the only door a backtest fed a recorded ``Fill`` tape uses
 (``BacktestEngine.run`` publishes each tape entry as ``OrderFilled``).
 
-It used to book the position and *then* debit the cash ledger, with nothing in
-front of either. So a fill the account cannot afford booked a position, the
-debit raised inside ``CashLedger._debit``, ``ReactiveBus._isolate`` logged and
-dropped it — and the position stayed booked with no cash behind it. The live
-book and the recovered book disagreed permanently, and the only evidence was a
-log line.
+The contract has two separate facts, and this file pins both:
 
-The mechanism is the one lane 1ab built for the synchronous door: the engine
-owned ``CashLedger`` and its ``require_debit``, which proves affordability
-*before* anything is booked, so the booking and the two debits that follow
-cannot half-apply. The two doors had drifted apart; they now share one
-``_require_cash_for_fill``.
+* **Local placement is refused when unaffordable.** The synchronous door
+  proves affordability before booking and refuses an order the account cannot
+  pay for (covered in ``test_seeded_ledger_cash_floor.py`` and the direct
+  ``CashLedger`` tests).
+* **A venue-confirmed fill is adopted even when deemed unaffordable (MP-4).**
+  Once the venue reports a fill it is history: the position books, the cash
+  ledger moves into overdraft, the fill is journaled once, and the engine
+  flags the event with ``ErrorOccurred`` and a HIGH ``DriftItem``. A fill the
+  book can pay for takes the ordinary path and publishes neither flag.
 
-Where the proof sits differs between the doors, deliberately. On the
-synchronous door the durable append happens first, because a pipeline fill is
-the venue's execution of an order the client asked for. Here it cannot: a
-refused fill that reached the log would be folded by recovery into a position
-the live book never had, and a refused fill whose dedup fingerprint was
-committed would have its own retry silently swallowed. So on this door the
-proof runs ahead of both the write and the fingerprint, and it is the first
-thing that can raise. ``require_debit`` reads and never mutates, so "persist
-before mutating" still holds for the first mutation, which is the booking.
+Affordability is still proved before booking when the account can pay. If that
+proof is removed, the inner debit guard raises after the position booked and
+the fill is left half-applied — the negative control below demonstrates that.
+Re-delivery of the same fill is idempotent through the fill fingerprint,
+including on the adopted path.
 """
 
 from __future__ import annotations
 
-import logging
 from decimal import Decimal
 from typing import NamedTuple
 
 import pytest
-from tradex_domain.enums import OrderSide
+from tradex_domain.enums import OrderSide, OrderStatus
 from tradex_domain.events import ErrorOccurred, OrderFilled
 from tradex_domain.execution import Fill
 from tradex_domain.instruments import Equity
@@ -46,12 +40,9 @@ from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.recovery import InMemoryEventStore
+from tradex_execution.reconciliation import DriftItem, DriftSeverity
 from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
-
-pytestmark = pytest.mark.xfail(
-    reason="MP-4: venue fill adoption superseded refusal semantics", strict=False
-)
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
@@ -78,6 +69,19 @@ def _fill(
             fill_id=fill_id,
         ),
     )
+
+
+def _fee(side: OrderSide = OrderSide.BUY, qty: str = "10", price: str = "100") -> Decimal:
+    """The fee the engine will quote for the matching fill."""
+    return FeeCalculator().calculate(
+        Fill(
+            order_id=OrderId("probe"),
+            instrument=INSTRUMENT,
+            side=side,
+            quantity=Quantity(value=Decimal(qty)),
+            price=Price(value=Decimal(price)),
+        ),
+    ).amount
 
 
 def _engine(
@@ -127,174 +131,182 @@ class _State(NamedTuple):
         )
 
 
-class TestUnaffordableInboundFillIsRefusedWhole:
-    """Control 1: an unaffordable fill must leave the book unchanged."""
+class TestUnaffordableInboundFillIsAdopted:
+    """Control 1: a venue-confirmed fill is booked, journaled and flagged."""
 
-    def test_nothing_is_booked_debited_or_logged(self) -> None:
-        store = InMemoryEventStore()
-        engine = _engine("500", store=store)
-        try:
-            with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill())  # noqa: SLF001
-            assert engine.cache.all_positions() == [], (
-                "the position was booked by a fill the account cannot pay for"
-            )
-            assert engine.cash_snapshot().cash == Decimal("500")
-            assert engine.cash_snapshot().total_fees == Decimal("0")
-            assert _logged_fills(store) == [], (
-                "a refused fill in the log is folded by recovery into a "
-                "position the live book never had"
-            )
-        finally:
-            engine.shutdown()
-
-    def test_the_order_is_not_advanced(self) -> None:
-        """No order may read FILLED for a fill the book refused."""
-        store = InMemoryEventStore()
-        engine = _engine("500", store=store)
-        try:
-            with pytest.raises(ValueError):
-                engine._apply_fill(_fill())  # noqa: SLF001
-            assert engine.get_order(OrderId("o1")) is None
-        finally:
-            engine.shutdown()
-
-    def test_the_fee_is_part_of_the_requirement(self) -> None:
-        """Capital of exactly the notional is not enough: the fee is too.
-
-        The last order an account can afford is the one its own fee makes
-        unaffordable, so a check on the notional alone would pass a fill the
-        ledger's own debit then refuses — the half-apply this lane closes.
-        """
-        fee = FeeCalculator().calculate(
-            Fill(
-                order_id=OrderId("o1"),
-                instrument=INSTRUMENT,
-                side=OrderSide.BUY,
-                quantity=Quantity(value=Decimal("10")),
-                price=Price(value=Decimal("100")),
-            ),
-        ).amount
-        assert fee > Decimal("0"), "no fee means this control proves nothing"
-
-        store = InMemoryEventStore()
-        engine = _engine(str(NOTIONAL), store=store)
-        try:
-            with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill())  # noqa: SLF001
-            assert engine.cache.all_positions() == []
-        finally:
-            engine.shutdown()
-
-        # The control's sibling: one fee more, the same fill is affordable.
-        engine = _engine(str(NOTIONAL + fee), store=InMemoryEventStore())
-        try:
-            engine._apply_fill(_fill())  # noqa: SLF001
-            assert engine.cache.all_positions()[0].quantity.value == Decimal("10")
-            assert engine.cash_snapshot().cash == Decimal("0")
-        finally:
-            engine.shutdown()
-
-    def test_a_sell_is_held_to_its_fee_alone(self) -> None:
-        """A SELL credits the notional, so the formula holds it to the fee.
-
-        The check reads the balance as it stands, before this fill's own credit
-        lands, so a sell out of an empty account is refused on a fee its credit
-        would have covered. That is the synchronous door's formula, reused
-        verbatim rather than re-decided per door — the two doors differing is
-        how this defect existed in the first place. It fails closed, and it
-        turns away only the case where the account holds no cash at all. See
-        the report: lane 2h owns ``CashLedger`` and is where it is settled.
-        """
-        fee = FeeCalculator().calculate(
-            Fill(
-                order_id=OrderId("o1"),
-                instrument=INSTRUMENT,
-                side=OrderSide.SELL,
-                quantity=Quantity(value=Decimal("10")),
-                price=Price(value=Decimal("100")),
-            ),
-        ).amount
-        assert fee > Decimal("0"), "no fee means this control proves nothing"
-
-        engine = _engine("0", store=InMemoryEventStore())
-        try:
-            with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill(side=OrderSide.SELL))  # noqa: SLF001
-            assert engine.cache.all_positions() == []
-        finally:
-            engine.shutdown()
-
-        # One fee in the account, the same sell applies and credits in full.
-        engine = _engine(str(fee), store=InMemoryEventStore())
-        try:
-            engine._apply_fill(_fill(side=OrderSide.SELL))  # noqa: SLF001
-            assert engine.cash_snapshot().cash == NOTIONAL
-        finally:
-            engine.shutdown()
-
-    def test_the_refused_fill_leaves_no_trace_that_silences_its_own_retry(
-        self,
-    ) -> None:
-        """A refusal is not a dedup: the venue's retry must still be heard.
-
-        This is what commits the proof ahead of ``_record_applied_fill``. A
-        fingerprint recorded for a fill the book never applied turns the retry
-        into a silent no-op, and the fill is lost for good with no error.
-        """
-        store = InMemoryEventStore()
-        engine = _engine("500", store=store)
-        try:
-            for _ in range(2):
-                with pytest.raises(ValueError, match="insufficient buying power"):
-                    engine._apply_fill(_fill())  # noqa: SLF001
-            assert _logged_fills(store) == []
-            assert engine.cache.all_positions() == []
-        finally:
-            engine.shutdown()
-
-        # Top the account up: the same fill now applies, exactly once.
-        engine.restore_cash(NOTIONAL * 2)
-        engine._apply_fill(_fill())  # noqa: SLF001
-        assert engine.cache.all_positions()[0].quantity.value == Decimal("10")
-
-
-class TestTheRaiseSurvivesTheBus:
-    """The bus isolates subscriber errors, so the engine republishes them.
-
-    ``ReactiveBus._isolate`` logs and drops an exception raised by a
-    subscriber — that is the swallow the defect report quotes. A raise that
-    stops at the log leaves a backtest's numbers quietly missing a fill, so
-    the engine puts the failure on the bus as ``ErrorOccurred``, which
-    ``BacktestEngine.run`` treats as run-ending and the live boot logs and
-    counts.
-    """
-
-    def test_a_bus_delivery_books_nothing_and_reports_the_error(
-        self, caplog: pytest.LogCaptureFixture,
-    ) -> None:
+    def test_adoption_books_debits_logs_and_flags(self) -> None:
         bus = ReactiveBus()
         store = InMemoryEventStore()
         engine = _engine("500", store=store, bus=bus)
         errors: list[ErrorOccurred] = []
+        drifts: list[DriftItem] = []
         bus.of_type(ErrorOccurred).subscribe(errors.append)
+        bus.of_type(DriftItem).subscribe(drifts.append)
         try:
-            with caplog.at_level(logging.ERROR, logger="tradex_reactive.bus"):
-                bus.publish(_fill())
+            engine._apply_fill(_fill())  # noqa: SLF001
 
-            assert engine.cache.all_positions() == [], (
-                "the bus delivery booked a position with no cash behind it"
+            fee = _fee()
+            assert fee > Decimal("0"), "no fee means the adoption flag proves less"
+            positions = engine.cache.all_positions()
+            assert len(positions) == 1
+            assert positions[0].quantity.value == Decimal("10")
+            snapshot = engine.cash_snapshot()
+            assert snapshot.cash == Decimal("500") - NOTIONAL - fee
+            assert snapshot.cash < Decimal("0"), (
+                "the adopted venue fill must move cash into overdraft, not vanish"
             )
-            assert engine.cash_snapshot().cash == Decimal("500")
+            assert snapshot.total_fees == fee
+
+            logged = _logged_fills(store)
+            assert len(logged) == 1, "the adopted fill must be journaled exactly once"
+            assert logged[0].fill.order_id == OrderId("o1")
+            assert logged[0].fee_amount == fee
+
             assert len(errors) == 1
             assert isinstance(errors[0].error, ValueError)
+            assert "unaffordable_venue_fill=o1" in str(errors[0].error)
             assert "insufficient buying power" in str(errors[0].error)
-            # The isolation log line is still there, so the bus keeps telling.
-            assert any(
-                "insufficient buying power" in r.getMessage()
-                and r.name == "tradex_reactive.bus"
-                for r in caplog.records
-            )
+
+            assert len(drifts) == 1
+            drift = drifts[0]
+            assert drift.kind == "unaffordable_venue_fill"
+            assert drift.key == "unaffordable_venue_fill=o1"
+            assert drift.severity is DriftSeverity.HIGH
+        finally:
+            engine.shutdown()
+
+    def test_the_order_is_advanced_by_adoption(self) -> None:
+        """The venue's fill advances the OMS order to FILLED."""
+        store = InMemoryEventStore()
+        engine = _engine("500", store=store)
+        try:
+            engine._apply_fill(_fill())  # noqa: SLF001
+            order = engine.get_order(OrderId("o1"))
+            assert order is not None
+            assert order.status is OrderStatus.FILLED
+            assert order.filled_quantity.value == Decimal("10")
+        finally:
+            engine.shutdown()
+
+    def test_the_fee_is_part_of_the_requirement(self) -> None:
+        """Capital equal to the notional is unaffordable by exactly the fee.
+
+        The boundary pins the whole requirement: at ``notional`` the fill is
+        adopted and flagged with cash at ``-fee``; at ``notional + fee`` it
+        applies on the ordinary path with no flag and cash at exactly zero.
+        """
+        fee = _fee()
+        assert fee > Decimal("0"), "no fee means this control proves nothing"
+
+        bus = ReactiveBus()
+        adopted_engine = _engine(str(NOTIONAL), store=InMemoryEventStore(), bus=bus)
+        errors: list[ErrorOccurred] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
+        try:
+            adopted_engine._apply_fill(_fill())  # noqa: SLF001
+            assert adopted_engine.cache.all_positions()[0].quantity.value == Decimal("10")
+            assert adopted_engine.cash_snapshot().cash == -fee
+            assert len(errors) == 1
+            assert "unaffordable_venue_fill=o1" in str(errors[0].error)
+        finally:
+            adopted_engine.shutdown()
+
+        bus = ReactiveBus()
+        affordable_engine = _engine(str(NOTIONAL + fee), store=InMemoryEventStore(), bus=bus)
+        errors = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
+        try:
+            affordable_engine._apply_fill(_fill())  # noqa: SLF001
+            assert affordable_engine.cache.all_positions()[0].quantity.value == Decimal("10")
+            assert affordable_engine.cash_snapshot().cash == Decimal("0")
+            assert errors == []
+        finally:
+            affordable_engine.shutdown()
+
+    def test_a_sell_is_self_funding_and_needs_no_idle_cash(self) -> None:
+        """A SELL's proceeds cover its fee, so it applies from an empty account."""
+        fee = _fee(side=OrderSide.SELL)
+        assert fee > Decimal("0"), "no fee means this control proves nothing"
+
+        bus = ReactiveBus()
+        engine = _engine("0", store=InMemoryEventStore(), bus=bus)
+        errors: list[ErrorOccurred] = []
+        drifts: list[DriftItem] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
+        bus.of_type(DriftItem).subscribe(drifts.append)
+        try:
+            engine._apply_fill(_fill(side=OrderSide.SELL))  # noqa: SLF001
+            positions = engine.cache.all_positions()
+            assert len(positions) == 1
+            assert positions[0].quantity.value == Decimal("-10")
+            assert engine.cash_snapshot().cash == NOTIONAL - fee
+            assert engine.cash_snapshot().total_fees == fee
+            assert errors == []
+            assert drifts == []
+        finally:
+            engine.shutdown()
+
+    def test_adopted_fill_is_deduped_on_redelivery(self) -> None:
+        """Adoption commits the fingerprint, so a re-delivery is a no-op."""
+        bus = ReactiveBus()
+        store = InMemoryEventStore()
+        engine = _engine("500", store=store, bus=bus)
+        errors: list[ErrorOccurred] = []
+        drifts: list[DriftItem] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
+        bus.of_type(DriftItem).subscribe(drifts.append)
+        try:
+            fee = _fee()
+            for _ in range(2):
+                engine._apply_fill(_fill(fill_id="venue-1"))  # noqa: SLF001
+            assert [p.quantity.value for p in engine.cache.all_positions()] == [Decimal("10")]
+            assert engine.cash_snapshot().cash == Decimal("500") - NOTIONAL - fee
+            assert len(_logged_fills(store)) == 1
+            assert len(errors) == 1
+            assert len(drifts) == 1
+
+            # Even after new funds arrive, the same venue fill is not applied twice.
+            engine.restore_cash(NOTIONAL * 2, fee)
+            engine._apply_fill(_fill(fill_id="venue-1"))  # noqa: SLF001
+            assert [p.quantity.value for p in engine.cache.all_positions()] == [Decimal("10")]
+            assert engine.cash_snapshot().cash == NOTIONAL * 2
+            assert len(_logged_fills(store)) == 1
+            assert len(errors) == 1
+            assert len(drifts) == 1
+        finally:
+            engine.shutdown()
+
+
+class TestVenueAdoptionSurvivesTheBus:
+    """The bus isolates subscriber errors, so adoption flags explicitly.
+
+    ``ReactiveBus._isolate`` logs and drops an exception raised by a
+    subscriber. An adopted fill must not raise into that isolation, and must
+    not vanish either: the engine publishes ``ErrorOccurred`` (with the
+    ``unaffordable_venue_fill`` marker) and a HIGH ``DriftItem``.
+    """
+
+    def test_a_bus_delivery_adopts_and_reports_the_error(self) -> None:
+        bus = ReactiveBus()
+        store = InMemoryEventStore()
+        engine = _engine("500", store=store, bus=bus)
+        errors: list[ErrorOccurred] = []
+        drifts: list[DriftItem] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
+        bus.of_type(DriftItem).subscribe(drifts.append)
+        try:
+            bus.publish(_fill())
+
+            assert [p.quantity.value for p in engine.cache.all_positions()] == [Decimal("10")]
+            assert engine.cash_snapshot().cash == Decimal("500") - NOTIONAL - _fee()
+            assert engine.cash_snapshot().cash < Decimal("0")
+            assert len(errors) == 1
+            assert isinstance(errors[0].error, ValueError)
+            assert "unaffordable_venue_fill=o1" in str(errors[0].error)
+            assert "insufficient buying power" in str(errors[0].error)
+            assert len(drifts) == 1
+            assert drifts[0].severity is DriftSeverity.HIGH
+            assert len(_logged_fills(store)) == 1
         finally:
             engine.shutdown()
 
@@ -312,47 +324,58 @@ class TestTheRaiseSurvivesTheBus:
 
 
 class TestNegativeControlThePreCheckIsLoadBearing:
-    """Control 2: remove the proof and the half-apply is back.
+    """Control 2: remove the proof and the half-apply returns unfixed.
 
-    Both arms run in one test, on one input, so the control cannot rot into
-    passing vacuously. ``CashLedger.require_debit`` is neutered rather than
-    ``_require_cash_for_fill``, so the control does not depend on how this fix
-    is factored: the affordability floor itself is what stops the booking.
+    Armed, an unaffordable venue fill is adopted *atomically* and flagged:
+    position, cash debit and fee move together, and the bus sees the marker.
+    With ``CashLedger.require_debit`` neutered the pre-check cannot classify
+    the fill, so the ledger's inner debit raises only after ``book()`` has
+    booked the position: the log and position describe a fill that cash never
+    paid for, and no adoption flag is published. Both arms run on one input.
     """
 
-    def test_with_the_floor_nothing_books_without_it_the_position_does(
+    def test_with_the_floor_adoption_is_flagged_without_it_the_half_apply_returns(
         self, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        # Arm A: the floor is in place. The fill is refused whole.
-        armed = _engine("500", store=InMemoryEventStore())
+        # Arm A: the floor is in place. The fill is adopted whole and flagged.
+        bus = ReactiveBus()
+        armed = _engine("500", store=InMemoryEventStore(), bus=bus)
+        errors: list[ErrorOccurred] = []
+        drifts: list[DriftItem] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
+        bus.of_type(DriftItem).subscribe(drifts.append)
         try:
-            with pytest.raises(ValueError, match="insufficient buying power"):
-                armed._apply_fill(_fill())  # noqa: SLF001
-            assert armed.cache.all_positions() == []
-            assert armed.cash_snapshot().cash == Decimal("500")
+            armed._apply_fill(_fill())  # noqa: SLF001
+            assert [p.quantity.value for p in armed.cache.all_positions()] == [Decimal("10")]
+            assert armed.cash_snapshot().cash == Decimal("500") - NOTIONAL - _fee()
+            assert armed.cash_snapshot().cash < Decimal("0")
+            assert len(errors) == 1
+            assert "unaffordable_venue_fill=o1" in str(errors[0].error)
+            assert len(drifts) == 1
         finally:
             armed.shutdown()
 
-        # Arm B: the floor removed. Same input, same raise — but it has moved
-        # to the debit that runs AFTER the booking, which is the defect: a
-        # position with no cash behind it, and a log entry saying it applied.
+        # Arm B: the floor removed. The same input books a position and logs
+        # the fill, then raises from the inner debit; cash never moved and no
+        # adoption flag was published — the half-applied fill the proof prevents.
         monkeypatch.setattr(
             CashLedger, "require_debit", lambda self, amount, what: None,
         )
+        bus = ReactiveBus()
         store = InMemoryEventStore()
-        engine = _engine("500", store=store)
+        unarmed = _engine("500", store=store, bus=bus)
+        errors = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
         try:
             with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill())  # noqa: SLF001
+                unarmed._apply_fill(_fill())  # noqa: SLF001
 
-            assert engine.cache.all_positions()[0].quantity.value == Decimal("10"), (
-                "with the floor removed the position books anyway — this is the "
-                "half-applied fill the fix prevents"
-            )
-            assert engine.cash_snapshot().cash == Decimal("500")
+            assert [p.quantity.value for p in unarmed.cache.all_positions()] == [Decimal("10")]
+            assert unarmed.cash_snapshot().cash == Decimal("500")
+            assert errors == []
             assert len(_logged_fills(store)) == 1
         finally:
-            engine.shutdown()
+            unarmed.shutdown()
 
 
 class TestTheSameFillStreamTwiceIsOneStream:
@@ -360,7 +383,7 @@ class TestTheSameFillStreamTwiceIsOneStream:
 
     Every pass builds **fresh** ``OrderFilled`` and ``Fill`` objects, the way a
     log replay does. Identity is not available to a re-delivery, so only the
-    fingerprint dedup can make this safe — and it has to survive the pre-check
+    fingerprint dedup can make this safe — and it has to survive the proof
     landing in front of it.
     """
 
@@ -410,23 +433,27 @@ class TestTheSameFillStreamTwiceIsOneStream:
         assert twice.positions[0][1] == "6", "10 bought then 4 sold is 6, not 2"
         assert twice.logged == once.logged == 2, "the log grew on re-delivery"
 
-    def test_a_refused_stream_delivered_twice_is_also_idempotent(self) -> None:
-        """Idempotence must hold on the failure path too, not only the happy one.
+    def test_an_adopted_stream_delivered_twice_is_also_idempotent(self) -> None:
+        """Idempotence must hold on the adopted path too, not only the happy one.
 
-        Two deliveries, two errors, and neither one books or logs anything: a
-        refusal that is not a no-op would be a divergence of its own.
+        The first delivery adopts, books, journals and flags once; the second
+        is a duplicate and does none of those again.
         """
         bus = ReactiveBus()
         store = InMemoryEventStore()
         engine = _engine("500", store=store, bus=bus)
         errors: list[ErrorOccurred] = []
+        drifts: list[DriftItem] = []
         bus.of_type(ErrorOccurred).subscribe(errors.append)
+        bus.of_type(DriftItem).subscribe(drifts.append)
         try:
             for _ in range(2):
                 bus.publish(_fill())
-            assert len(errors) == 2
-            assert engine.cache.all_positions() == []
-            assert engine.cash_snapshot().cash == Decimal("500")
-            assert _logged_fills(store) == []
+            assert len(errors) == 1, "adoption is flagged once, not per delivery"
+            assert len(drifts) == 1
+            assert [p.quantity.value for p in engine.cache.all_positions()] == [Decimal("10")]
+            assert engine.cash_snapshot().cash == Decimal("500") - NOTIONAL - _fee()
+            assert engine.cash_snapshot().total_fees == _fee()
+            assert len(_logged_fills(store)) == 1
         finally:
             engine.shutdown()

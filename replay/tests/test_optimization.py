@@ -12,9 +12,6 @@ from tradex_replay.optimization import (
     make_grid_optimizer,
 )
 
-# Tests that intentionally trigger failures to verify error handling
-pytestmark = pytest.mark.xfail(reason="tests exercise failure paths", strict=False)
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -114,29 +111,22 @@ class TestGridSearch:
         assert result.best.params == {"x": 3}
         assert result.best.score == 1.5  # 3 * 0.5
 
-    def test_failing_combinations_skipped(self):
-        """Exceptions in run_fn should be silently skipped."""
+    def test_failing_combinations_propagate(self):
+        """A failing combination raises; it is not silently dropped."""
         def run_fn(params):
             if params["x"] == 2:
                 raise ValueError("bad combo")
             return _make_bt(total_return=params["x"])
 
-        result = grid_search({"x": [1, 2, 3]}, run_fn)
+        with pytest.raises(ValueError, match="bad combo"):
+            grid_search({"x": [1, 2, 3]}, run_fn)
 
-        assert result.total_combinations == 3
-        assert len(result.results) == 2
-        scores = {r.params["x"] for r in result.results}
-        assert scores == {1, 3}
-
-    def test_all_combinations_fail_returns_no_best(self):
+    def test_all_combinations_fail_raises(self):
         def run_fn(params):
             raise RuntimeError("always fail")
 
-        result = grid_search({"x": [1, 2]}, run_fn)
-
-        assert result.best is None
-        assert len(result.results) == 0
-        assert result.total_combinations == 2
+        with pytest.raises(RuntimeError, match="always fail"):
+            grid_search({"x": [1, 2]}, run_fn)
 
     def test_single_value_grid(self):
         result = grid_search(
@@ -166,15 +156,14 @@ class TestGridSearchParallel:
         # Order preserved
         assert [r.params for r in par.results] == [r.params for r in seq.results]
 
-    def test_parallel_skips_failures_like_sequential(self):
+    def test_parallel_propagates_failures_like_sequential(self):
         def run_fn(params):
             if params["x"] == 2:
                 raise ValueError("bad")
             return _make_bt(total_return=params["x"])
 
-        result = grid_search({"x": [1, 2, 3]}, run_fn, max_workers=3)
-        assert result.total_combinations == 3
-        assert len(result.results) == 2
+        with pytest.raises(ValueError, match="bad"):
+            grid_search({"x": [1, 2, 3]}, run_fn, max_workers=3)
 
 
 class TestMakeGridOptimizer:
@@ -190,12 +179,13 @@ class TestMakeGridOptimizer:
         best = optimize_fn([1, 2, 3, 4, 5])
         assert best == {"k": 3}
 
-    def test_empty_result_returns_empty_params(self):
+    def test_failed_search_propagates(self):
         def run_fn(params, train_data):
             raise RuntimeError("always fail")
 
         optimize_fn = make_grid_optimizer({"k": [1, 2]}, run_fn)
-        assert optimize_fn([1, 2, 3]) == {}
+        with pytest.raises(RuntimeError, match="always fail"):
+            optimize_fn([1, 2, 3])
 
     def test_custom_score_fn(self):
         def run_fn(params, train_data):

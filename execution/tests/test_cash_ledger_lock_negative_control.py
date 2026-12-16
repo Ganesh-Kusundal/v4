@@ -36,9 +36,12 @@ checked separately, because either alone can pass vacuously:
 1. *the window was staged and was real* -- the seam was actually entered and
    actually held the thread for the whole park interval, and
 2. *the window was closed* -- no two submitting threads were ever inside the
-   seam at once (the caller holds the lock across it), no more fills were
-   accepted than the capital pays for, every accepted fill is visible in the
-   position book, and a refused fill left no trace at all.
+   seam at once (the caller holds the lock across it), every accepted fill is
+   visible in the position book exactly once, and the durable log count matches
+   the fills that booked. On the direct ledger, unaffordable fills are still
+   refused whole and leave no trace; on the engine's inbound door MP-4 adopts
+   venue-confirmed fills into overdraft, so the control there pins that all
+   adoptions are serialised and each books once.
 
 Assertion 1 is what makes assertion 2 mean something: a park no thread ever
 reached would leave the ledger serialised and every other assertion true.
@@ -111,10 +114,6 @@ from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.recovery import InMemoryEventStore
 from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
-
-pytestmark = pytest.mark.xfail(
-    reason="MP-4: venue fill adoption superseded refusal semantics", strict=False
-)
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
@@ -368,11 +367,9 @@ class TestApplyFillThroughTheInboundDoor:
     here -- ``_event_store.append``, a pure I/O boundary -- is the closest thing
     to a real blocking call between the proof and the debits.
     """
-    #: Capital pays for three notionals. The real fee calculator makes the true
-    #: per-fill cost larger than that, so a correct ledger accepts at most two
-    #: and refuses the other six.
+    #: Capital pays for three notionals. MP-4 adopts the remaining fills into
+    #: overdraft; the lock must still serialise so every fill books exactly once.
     CAPITAL = NOTIONAL * 3
-    AFFORDABLE = int(CAPITAL / NOTIONAL)  # 3
 
     def _engine(self, store: InMemoryEventStore) -> ExecutionEngine:
         return ExecutionEngine(
@@ -449,22 +446,16 @@ class TestApplyFillThroughTheInboundDoor:
             engine.shutdown()
         return seam.report()
 
-    def test_a_refused_fill_books_nothing_and_reaches_no_log(self) -> None:
-        """Refused whole, under concurrency, on the real engine door.
+    def test_concurrent_adopted_fills_are_serialised_and_book_once(self) -> None:
+        """MP-4 adoption under concurrency: every fill books once, in order.
 
-        ``apply_fill`` promises this in its own contract: the proof runs before
-        ``book()``, so a fill that cannot be afforded books nothing and moves no
-        money. Under concurrency it is the invariant a lost lock breaks first --
-        the proof stops being atomic with the debits, and a fill that the debits
-        then refuse has already booked a position and already been logged.
-
-        This door also holds ``CashLedger.transaction()`` across the call, so it
-        is the door that pins *that* guarantee as well as the book/log/cash
-        agreement. It cannot by itself detect the loss of ``apply_fill``'s own
-        lock -- ``transaction()`` would keep serialising the burst -- which is
-        why :class:`TestCashLedgerApplyFillDirectly` exists. With the engine's
-        ``transaction()`` neutered *instead*, this door reports 8 books against
-        3 accepted.
+        The old refusal control expected over-limit fills to be dropped, but MP-4
+        makes a venue-confirmed fill history: all eight are booked, pushing cash
+        into overdraft. The invariant a lost lock breaks is the agreement
+        between the book, the durable log and the cash ledger, so this asserts
+        all three describe the same eight fills — no double booking, no lost
+        fill, and the durability seam still entered one submitter at a time
+        (already pinned by the two staging tests above).
         """
         store = InMemoryEventStore()
         engine = self._engine(store)
@@ -476,34 +467,36 @@ class TestApplyFillThroughTheInboundDoor:
                 lambda order_id: engine._apply_fill(_fill(order_id)), THREADS  # noqa: SLF001
             )
             _assert_window_was_staged(seam.report())
-            _assert_not_over_subscribed(accepted, refused, self.AFFORDABLE)
+            _assert_window_was_closed(seam.report())
 
             positions = engine.cache.all_positions()
-            booked = sum(p.quantity.value for p in positions)
             cash = engine.cash_snapshot().cash
+            total_fees = engine.cash_snapshot().total_fees
+            logged = _logged_fills(store)
         finally:
             engine.shutdown()
 
+        assert refused == [], "MP-4 adoption must not raise a refusal"
+        assert len(accepted) == THREADS
         assert len(positions) == 1, f"expected one position, got {positions}"
         assert positions[0].quantity.value == QTY * len(accepted), (
             f"the book holds {positions[0].quantity.value} shares for "
-            f"{len(accepted)} accepted fills of {QTY} each; a refused fill "
-            f"booked a position (AC-21)"
+            f"{len(accepted)} adopted fills of {QTY} each; a fill was lost or "
+            f"booked twice (AC-21)"
         )
-        assert booked == QTY * len(accepted), (
-            f"{booked} shares are booked against {len(accepted)} accepted "
-            f"fills; the position book and the accepted set disagree (AC-21)"
+        assert len(logged) == len(accepted), (
+            f"{len(logged)} fills are in the durable log for {len(accepted)} "
+            f"accepted fills; the log and the book disagree (AC-2)"
         )
-        assert len(_logged_fills(store)) == len(accepted), (
-            f"{len(_logged_fills(store))} fills are in the durable log but only "
-            f"{len(accepted)} were accepted; a refused fill was persisted, and "
-            f"recovery would fold it into a position this book never had (AC-2)"
+        assert {entry.fill.order_id.value for entry in logged} == set(accepted), (
+            "each accepted order must appear exactly once in the durable log"
         )
-        assert cash >= Decimal("0"), (
-            f"cash went negative to {cash}: two submits both passed the check "
-            f"and both debited"
+        assert cash == self.CAPITAL - NOTIONAL * len(accepted) - total_fees, (
+            f"cash is {cash} after {len(accepted)} adopted fills with fees "
+            f"{total_fees}; the ledger and the book disagree"
         )
-        assert cash < self.CAPITAL, "no fill moved any cash at all"
+        assert cash < Decimal("0"), "adopted over-limit fills must overdraw cash"
+        assert total_fees > Decimal("0"), "no fill charged its fee"
 
 
 class TestCashLedgerApplyFillDirectly:

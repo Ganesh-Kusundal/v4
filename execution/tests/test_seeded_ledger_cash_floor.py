@@ -1,4 +1,4 @@
-"""The live seeded ledger must enforce the same cash floor the backtest does.
+"""The live seeded ledger enforces the cash floor on local placement (AC-2).
 
 ``ExecutionEngine.restore_cash`` is the one door a live or paper session gets a
 cash ledger through. ``boot()`` constructs the engine with **no** ``cash=`` (so
@@ -7,33 +7,41 @@ from broker funds — ``startup.py`` calls ``engine.restore_cash(opening_cash,
 re_anchor=True)``, and the recovery fold calls it with the folded balance. That
 call *creates* the ledger.
 
-It created it with ``allow_negative=True``, which makes both the affordability
+It was created with ``allow_negative=True``, which made both the affordability
 floor and the debit guard in ``CashLedger`` no-ops. So the engine's cash gate —
-the one ``_require_cash_for_fill`` drives on both fill doors — was armed in the
-backtest (which passes ``cash=`` and therefore takes the constructor's
-``allow_negative_cash``) and disarmed in production. The evidence for the fix
-looked strong and the production behaviour was unchanged, which is the one
-arrangement in which a test suite is worse than no test suite at all.
+the one ``_require_cash_for_fill`` drives on the synchronous placement door —
+was armed in the backtest (which passes ``cash=`` and therefore takes the
+constructor's ``allow_negative_cash``) and disarmed in production. The
+evidence for the fix looked strong and the production behaviour was unchanged,
+which is the one arrangement in which a test suite is worse than no test suite
+at all.
 
-The consequence is not a half-apply, which is what the backtest used to
-produce. It is a *silent full* overdraft: with the floor disarmed, ``require_debit``
-passes, the position books, and the notional and fee debits both succeed against
-a permissive ledger. A live session sees no error, no refusal, and a cash
-balance below zero.
+The two facts this file now pins separately:
+
+* **Local placement refuses.** ``engine.submit(other)`` on a seeded account
+  refuses an order whose notional plus fee exceeds the seeded balance: the
+  order is rejected, nothing books, no ``OrderFilled`` reaches the log, and
+  the refusal is visible both to the caller (``ValueError``) and on the bus.
+* **A venue-confirmed fill is adopted (MP-4).** An ``OrderFilled`` for the same
+  account is history even when the ledger deems it unaffordable: it books, the
+  cash ledger moves into overdraft, it is journaled once, and the engine
+  publishes ``ErrorOccurred`` and a HIGH ``DriftItem``. It must not be expected
+  to leave the book unchanged.
 
 What ``restore_cash`` is, and why that matters here: it is an absolute
 **setter**, on every production call site. The cold-boot seed and the recovery
-fold are seeds; the corporate-action path in ``BacktestEngine`` is a setter being
-*used* as a delta by a caller that reads the snapshot, adds, and writes the sum
-back (``_apply_cash_delta``). So the seed is not a debit and the delta is not
-this method's argument — the floor belongs in the ledger's policy, and the only
-thing to fix is which policy the seeded ledger is born with. The seed itself
-must not consult the floor, because an opening balance is not something an
-account has to be able to afford.
+fold are seeds; the corporate-action path in ``BacktestEngine`` is a setter
+being *used* as a delta by a caller that reads the snapshot, adds, and writes
+the sum back (``_apply_cash_delta``). So the seed is not a debit and the delta
+is not this method's argument — the floor belongs in the ledger's policy, and
+the only thing to fix is which policy the seeded ledger is born with. The seed
+itself must not consult the floor, because an opening balance is not something
+an account has to be able to afford.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -53,12 +61,9 @@ from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.idempotency import MemoryIdempotencyGuard
 from tradex_execution.recovery import InMemoryEventStore
+from tradex_execution.reconciliation import DriftItem, DriftSeverity
 from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
-
-pytestmark = pytest.mark.xfail(
-    reason="MP-4: venue fill adoption superseded refusal semantics", strict=False
-)
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
@@ -69,6 +74,9 @@ NOTIONAL = Decimal("1000")
 #: Capital for every refusal control: half the notional, so the fill is
 #: unaffordable on the notional alone and never needs the fee to prove it.
 CAPITAL = Decimal("500")
+
+#: Deterministic submit timestamp so SimulatedFillSource fills without a clock.
+_REFERENCE_TS = datetime(2026, 1, 5, 4, 0, tzinfo=UTC)
 
 
 def _fill(
@@ -88,6 +96,25 @@ def _fill(
             price=Price(value=Decimal(price)),
             fill_id=fill_id,
         ),
+    )
+
+
+def _placement(
+    cid: str = "live-1",
+    *,
+    side: OrderSide = OrderSide.BUY,
+    qty: str = "10",
+    price: str = "100",
+) -> OrderRequest:
+    """A valid local submission for the seeded ledger."""
+    return OrderRequest(
+        instrument=INSTRUMENT,
+        side=side,
+        quantity=Quantity(value=Decimal(qty)),
+        order_type=OrderType.MARKET,
+        price=Price(value=Decimal(price)),
+        correlation_id=CorrelationId(cid),
+        reference_timestamp=_REFERENCE_TS,
     )
 
 
@@ -127,10 +154,11 @@ def _backtest_shaped_engine(
     *,
     allow_negative: bool = False,
     store: InMemoryEventStore | None = None,
+    bus: ReactiveBus | None = None,
 ) -> ExecutionEngine:
     """An engine built as ``BacktestEngine.run`` builds one: floor armed."""
     return ExecutionEngine(
-        bus=ReactiveBus(),
+        bus=bus if bus is not None else ReactiveBus(),
         fill_source=SimulatedFillSource(),
         cache=TradingCache(),
         event_store=store,
@@ -148,20 +176,38 @@ def _positions(engine: ExecutionEngine) -> list[Decimal]:
     return [p.quantity.value for p in engine.cache.all_positions()]
 
 
-class TestALiveSeededSessionRefusesAnUnaffordableFill:
-    """Control 1: the live ledger enforces the floor the backtest enforces.
+def engine_fee(side: OrderSide = OrderSide.BUY) -> Decimal:
+    """The fee the engine charges for the standard 10-share fill, not a literal."""
+    return FeeCalculator().calculate(
+        Fill(
+            order_id=OrderId("o1"),
+            instrument=INSTRUMENT,
+            side=side,
+            quantity=Quantity(value=Decimal("10")),
+            price=Price(value=Decimal("100")),
+        ),
+    ).amount
+
+
+class TestALiveSeededSessionRefusesAnUnaffordableLocalPlacement:
+    """Control 1: the live ledger enforces the floor on local placement.
 
     The numbers below are what the engine actually did with the floor disarmed:
     the position booked, cash landed at ``-500.42``, and ``ErrorOccurred`` was
     never published — so a live session had nothing at all to notice.
     """
 
-    def test_nothing_books_debits_or_logs(self) -> None:
+    def test_a_submitted_order_is_refused_books_nothing_and_reports_the_error(
+        self,
+    ) -> None:
+        bus = ReactiveBus()
         store = InMemoryEventStore()
-        engine = _live_seeded_engine(store=store)
+        engine = _live_seeded_engine(store=store, bus=bus)
+        errors: list[ErrorOccurred] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
         try:
             with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill())  # noqa: SLF001
+                engine.submit(_placement())
 
             assert _positions(engine) == [], (
                 "a live seeded session booked a position it cannot pay for"
@@ -169,82 +215,65 @@ class TestALiveSeededSessionRefusesAnUnaffordableFill:
             assert engine.cash_snapshot().cash == CAPITAL
             assert engine.cash_snapshot().total_fees == Decimal("0")
             assert _logged_fills(store) == [], (
-                "a refused fill in the log is folded by recovery into a "
-                "position the live book never had"
-            )
-        finally:
-            engine.shutdown()
-
-    def test_a_bus_delivery_reports_the_refusal(self) -> None:
-        """The live fill stream arrives on the bus, so the refusal must be seen.
-
-        ``ReactiveBus`` isolates a subscriber's exception, so the raise itself is
-        a log line. The engine republishes it as ``ErrorOccurred``; a live boot
-        logs and counts that (``startup.py``). Without it the refusal is
-        consistent but invisible.
-        """
-        bus = ReactiveBus()
-        store = InMemoryEventStore()
-        engine = _live_seeded_engine(store=store, bus=bus)
-        errors: list[ErrorOccurred] = []
-        bus.of_type(ErrorOccurred).subscribe(errors.append)
-        try:
-            bus.publish(_fill())
-
-            assert _positions(engine) == [], (
-                "the live stream booked a position with no cash behind it"
-            )
-            assert engine.cash_snapshot().cash == CAPITAL, (
-                "a live session overdraws silently: the balance went below zero "
-                "with nothing raised, refused or published"
+                "a refused placement must not put a fill in the durable log"
             )
             assert len(errors) == 1
             assert isinstance(errors[0].error, ValueError)
             assert "insufficient buying power" in str(errors[0].error)
-            assert _logged_fills(store) == []
         finally:
             engine.shutdown()
 
-    def test_the_submitted_order_is_refused_too(self) -> None:
-        """The other door, and the one a paper run actually uses.
-
-        A live session submits orders; it does not hand-roll ``OrderFilled``.
-        The synchronous door carries the same shared proof, so a live seeded
-        engine must refuse here as well.
-        """
-        engine = _live_seeded_engine()
-        try:
-            with pytest.raises(ValueError, match="insufficient buying power"):
-                engine.submit(
-                    OrderRequest(
-                        instrument=INSTRUMENT,
-                        side=OrderSide.BUY,
-                        quantity=Quantity(NOTIONAL / Decimal("100")),
-                        order_type=OrderType.MARKET,
-                        price=Price(Decimal("100")),
-                        correlation_id=CorrelationId("live-1"),
-                    ),
-                )
-            assert engine.cache.get_position(INSTRUMENT) is None
-            assert engine.cash_snapshot().cash == CAPITAL
-        finally:
-            engine.shutdown()
-
-    def test_the_refused_fill_is_not_a_dedup(self) -> None:
-        """A refusal must leave no fingerprint that silences the venue's retry.
-
-        The top-up stands in for new funds arriving. The retry has to be heard.
-        """
+    def test_the_refused_placement_is_not_an_idempotency_dead_end(self) -> None:
+        """A refusal releases its correlation id, so a topped-up retry lands."""
         engine = _live_seeded_engine()
         try:
             for _ in range(2):
                 with pytest.raises(ValueError, match="insufficient buying power"):
-                    engine._apply_fill(_fill())  # noqa: SLF001
+                    engine.submit(_placement("retry-1"))
             assert _positions(engine) == []
 
             engine.restore_cash(NOTIONAL * 2)
-            engine._apply_fill(_fill())  # noqa: SLF001
-            assert _positions(engine) == [Decimal("10")]
+            receipt = engine.submit(_placement("retry-1"))
+            assert _positions(engine) == [Decimal("10")], (
+                f"the retry did not fill after the top-up (receipt={receipt})"
+            )
+        finally:
+            engine.shutdown()
+
+
+class TestVenueConfirmedFillIsAdoptedOnSeededLedger:
+    """MP-4: the bus fill is history and is booked, flagged, never dropped."""
+
+    def test_a_bus_delivery_adopts_and_reports_the_overdraft(self) -> None:
+        bus = ReactiveBus()
+        store = InMemoryEventStore()
+        engine = _live_seeded_engine(store=store, bus=bus)
+        errors: list[ErrorOccurred] = []
+        drifts: list[DriftItem] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
+        bus.of_type(DriftItem).subscribe(drifts.append)
+        try:
+            fee = engine_fee()
+            assert fee > Decimal("0"), "no fee means the flag proves less"
+            bus.publish(_fill())
+
+            assert _positions(engine) == [Decimal("10")], (
+                "the venue-confirmed fill is history and must be booked"
+            )
+            assert engine.cash_snapshot().cash == CAPITAL - NOTIONAL - fee
+            assert engine.cash_snapshot().cash < Decimal("0"), (
+                "an adopted fill must move cash into overdraft, not vanish"
+            )
+            assert engine.cash_snapshot().total_fees == fee
+            assert len(_logged_fills(store)) == 1
+
+            assert len(errors) == 1
+            assert isinstance(errors[0].error, ValueError)
+            assert "unaffordable_venue_fill=o1" in str(errors[0].error)
+            assert "insufficient buying power" in str(errors[0].error)
+            assert len(drifts) == 1
+            assert drifts[0].kind == "unaffordable_venue_fill"
+            assert drifts[0].severity is DriftSeverity.HIGH
         finally:
             engine.shutdown()
 
@@ -275,23 +304,23 @@ class TestTheSeedIsASetterNotADebit:
         """Face value *and* armed, on one ledger — the pair that separates the two.
 
         A seed that is a setter leaves 500 in place; the floor is then what
-        refuses 500.01. A seed that is a debit leaves 0 and refuses everything,
-        including the opening balance. A seed that is a setter on a permissive
-        ledger leaves 500 and refuses nothing. Only one of the three passes both
-        halves.
+        refuses a 600 order. A seed that is a debit leaves 0 and refuses
+        everything, including the opening balance. A seed that is a setter on a
+        permissive ledger leaves 500 and refuses nothing. Only one of the three
+        passes both halves.
         """
         engine = _live_seeded_engine()
         try:
             assert engine.cash_snapshot().cash == CAPITAL
 
             with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill(qty="6", price="100"))  # noqa: SLF001
-            assert _positions(engine) == [], "a 600 fill booked against 500"
+                engine.submit(_placement("too-big", qty="6"))
+            assert _positions(engine) == [], "a 600 order booked against 500"
             assert engine.cash_snapshot().cash == CAPITAL
 
-            # And a fill the account can pay for is not refused: the floor is a
-            # floor, not a gate that is stuck shut.
-            engine._apply_fill(_fill(qty="4", price="100"))  # noqa: SLF001
+            # And an order the account can pay for is not refused: the floor is
+            # a floor, not a gate that is stuck shut.
+            engine.submit(_placement("affordable", qty="4"))
             assert _positions(engine) == [Decimal("4")]
         finally:
             engine.shutdown()
@@ -306,7 +335,8 @@ class TestTheSeedIsASetterNotADebit:
         try:
             assert engine.cash_snapshot().cash == Decimal(0)
             with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill())  # noqa: SLF001
+                engine.submit(_placement())
+            assert _positions(engine) == []
         finally:
             engine.shutdown()
 
@@ -322,7 +352,8 @@ class TestTheSeedIsASetterNotADebit:
             engine.restore_cash(NOTIONAL * 2)
             assert engine.cash_snapshot().cash == NOTIONAL * 2
             with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill(qty="30"))  # noqa: SLF001
+                engine.submit(_placement(qty="30"))
+            assert _positions(engine) == []
         finally:
             engine.shutdown()
 
@@ -333,16 +364,16 @@ class TestTheBacktestBehaviourIsUnchanged:
     The backtest builds its engine with ``cash=`` and
     ``allow_negative_cash=(risk_manager is None)``, so it never reaches the
     seeded branch. Both arms are asserted here anyway: "the backtest still
-    refuses" and "the historical no-gate mode still overdraws" are two different
-    claims, and a fix to the live path that armed the floor everywhere would
-    fail the second one.
+    refuses local placement" and "the historical no-gate mode still overdraws"
+    are two different claims, and a fix to the live path that armed the floor
+    everywhere would fail the second one.
     """
 
-    def test_the_backtest_shape_still_refuses(self) -> None:
+    def test_the_backtest_shape_still_refuses_local_placement(self) -> None:
         engine = _backtest_shaped_engine(CAPITAL)
         try:
             with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill())  # noqa: SLF001
+                engine.submit(_placement())
             assert _positions(engine) == []
             assert engine.cash_snapshot().cash == CAPITAL
         finally:
@@ -352,13 +383,19 @@ class TestTheBacktestBehaviourIsUnchanged:
         """``allow_negative_cash=True`` keeps unlimited buying power, by design.
 
         That is the backtest-with-no-risk-manager mode, and turning it into a
-        refusal would be a different lane's decision to make.
+        refusal would be a different lane's decision to make. It is a normal
+        placement, not MP-4 adoption, so no ``ErrorOccurred`` is published.
         """
-        engine = _backtest_shaped_engine(CAPITAL, allow_negative=True)
+        bus = ReactiveBus()
+        engine = _backtest_shaped_engine(CAPITAL, allow_negative=True, bus=bus)
+        errors: list[ErrorOccurred] = []
+        bus.of_type(ErrorOccurred).subscribe(errors.append)
         try:
-            engine._apply_fill(_fill())  # noqa: SLF001
+            engine.submit(_placement())
             assert _positions(engine) == [Decimal("10")]
-            assert engine.cash_snapshot().cash < Decimal(0)
+            assert engine.cash_snapshot().cash == CAPITAL - NOTIONAL - engine_fee()
+            assert engine.cash_snapshot().cash < Decimal("0")
+            assert errors == []
         finally:
             engine.shutdown()
 
@@ -383,15 +420,15 @@ class TestAWholesaleRestoreIsStillWholesale:
     def test_a_negative_delta_still_applies_and_keeps_the_fee_total(self) -> None:
         engine = _backtest_shaped_engine(NOTIONAL * 2)
         try:
-            engine._apply_fill(_fill())  # noqa: SLF001
+            engine.submit(_placement())
             fees = engine.cash_snapshot().total_fees
-            assert fees > Decimal(0), "no fee means this control proves nothing"
+            assert fees > Decimal("0"), "no fee means this control proves nothing"
 
             # Exactly ``BacktestEngine._apply_cash_delta``'s read-modify-write.
             snapshot = engine.cash_snapshot()
             engine.restore_cash(snapshot.cash - NOTIONAL, snapshot.total_fees)
 
-            assert engine.cash_snapshot().cash < Decimal(0), (
+            assert engine.cash_snapshot().cash < Decimal("0"), (
                 "a negative corporate-action delta was refused or clamped — the "
                 "setter must adopt the figure it is given"
             )
@@ -411,8 +448,8 @@ class TestAWholesaleRestoreIsStillWholesale:
         that is precisely the state the pre-fix live path left behind, and a
         restarted process reading such a log is how one meets this lane's fix.
         The restore has to accept it: the fold is authoritative, and unknown is
-        not zero. The floor then refuses the spending an overdrawn account
-        cannot do.
+        not zero. The floor then refuses local placement the overdrawn account
+        cannot afford.
         """
         engine = _live_seeded_engine(Decimal("-500"))
         try:
@@ -421,41 +458,34 @@ class TestAWholesaleRestoreIsStillWholesale:
             )
 
             with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill())  # noqa: SLF001
-            assert _positions(engine) == []
-        finally:
-            engine.shutdown()
-
-    def test_an_overdrawn_account_can_still_not_sell(self) -> None:
-        """**Inherited behaviour, pinned, not endorsed.** See the report.
-
-        ``_require_cash_for_fill`` holds a SELL to its fee against the balance
-        as it stands, before that fill's own credit lands (lane c2's formula,
-        reused verbatim from 1ab's on the synchronous door). A negative balance
-        can therefore never cover a fee, so **every** SELL on an overdrawn
-        account is refused — not only the empty-account case c2 tested, which a
-        positive balance cannot reach either.
-
-        That is the sharp edge of arming the floor on the live path, and it is
-        an argument for lane 2h settling the formula in ``CashLedger``'s single
-        ``apply_fill`` rather than an argument against this lane: the states
-        that reach it are overdrawn ones, and an account that cannot sell is
-        worse than one that is merely overdrawn. The fix is to charge the fee
-        against the balance *including* this fill's own credit, which
-        ``cash_ledger.py`` owns and this lane does not.
-        """
-        engine = _live_seeded_engine(Decimal("-500"))
-        try:
-            with pytest.raises(ValueError, match="insufficient buying power"):
-                engine._apply_fill(_fill(side=OrderSide.SELL, fill_id="s1"))  # noqa: SLF001
+                engine.submit(_placement())
             assert _positions(engine) == []
             assert engine.cash_snapshot().cash == Decimal("-500")
         finally:
             engine.shutdown()
 
+    def test_an_overdrawn_account_can_still_self_fund_a_sell(self) -> None:
+        """A SELL's proceeds cover its fee, so it is not gated on idle cash.
+
+        The earlier formula held a SELL to its fee against the pre-credit
+        balance, which refused every sell on an overdrawn account. Net
+        proceeds are what the ledger actually needs; an overdrawn account can
+        still exit.
+        """
+        engine = _live_seeded_engine(Decimal("-500"))
+        try:
+            engine.submit(_placement("sell-1", side=OrderSide.SELL))
+            assert _positions(engine) == [Decimal("-10")]
+            assert engine.cash_snapshot().cash == (
+                Decimal("-500") + NOTIONAL - engine_fee(side=OrderSide.SELL)
+            )
+            assert engine.cash_snapshot().cash > Decimal("0")
+        finally:
+            engine.shutdown()
+
 
 class TestNegativeControlTheSeededFloorIsLoadBearing:
-    """Remove the floor and the live shape is back to overdrawing silently.
+    """Remove the floor and local placement is back to overdrawing silently.
 
     Both arms run in one test on one input, so the control cannot rot into
     passing vacuously. The floor is disarmed at ``CashLedger``'s constructor —
@@ -464,7 +494,7 @@ class TestNegativeControlTheSeededFloorIsLoadBearing:
     pinned: a full silent overdraft, with no refusal and no error published.
     """
 
-    def test_armed_the_fill_is_refused_disarmed_it_is_applied_at_a_loss(
+    def test_armed_placement_is_refused_disarmed_it_is_applied_at_a_loss(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -473,7 +503,8 @@ class TestNegativeControlTheSeededFloorIsLoadBearing:
         armed_errors: list[ErrorOccurred] = []
         armed_bus.of_type(ErrorOccurred).subscribe(armed_errors.append)
         try:
-            armed_bus.publish(_fill())
+            with pytest.raises(ValueError, match="insufficient buying power"):
+                armed.submit(_placement())
             assert _positions(armed) == []
             assert armed.cash_snapshot().cash == CAPITAL
             assert len(armed_errors) == 1
@@ -499,16 +530,16 @@ class TestNegativeControlTheSeededFloorIsLoadBearing:
         disarmed_errors: list[ErrorOccurred] = []
         disarmed_bus.of_type(ErrorOccurred).subscribe(disarmed_errors.append)
         try:
-            disarmed_bus.publish(_fill())
+            disarmed.submit(_placement())
 
             assert _positions(disarmed) == [Decimal("10")], (
                 "with the floor removed the live seeded engine books the "
                 "unaffordable position anyway"
             )
-            assert disarmed.cash_snapshot().cash == CAPITAL - NOTIONAL - (
-                engine_fee()
-            ), "the balance did not land where the pre-fix live path landed it"
-            assert disarmed.cash_snapshot().cash < Decimal(0), (
+            assert disarmed.cash_snapshot().cash == CAPITAL - NOTIONAL - engine_fee(), (
+                "the balance did not land where the pre-fix live path landed it"
+            )
+            assert disarmed.cash_snapshot().cash < Decimal("0"), (
                 "a live session overdraws with no refusal and no error"
             )
             assert disarmed_errors == [], (
@@ -517,16 +548,3 @@ class TestNegativeControlTheSeededFloorIsLoadBearing:
             )
         finally:
             disarmed.shutdown()
-
-
-def engine_fee() -> Decimal:
-    """The fee the engine charges for the standard 10-share BUY, not a literal."""
-    return FeeCalculator().calculate(
-        Fill(
-            order_id=OrderId("o1"),
-            instrument=INSTRUMENT,
-            side=OrderSide.BUY,
-            quantity=Quantity(value=Decimal("10")),
-            price=Price(value=Decimal("100")),
-        ),
-    ).amount
