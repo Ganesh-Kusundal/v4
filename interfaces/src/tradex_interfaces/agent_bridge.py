@@ -16,12 +16,13 @@ import os
 import sys
 from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
-import httpx
 from tradex_agent import services
 from tradex_agent.schemas import ALLOWED_TOOL_NAMES
-from tradex_agent.server import handle_request
+
+if TYPE_CHECKING:
+    import httpx
 
 
 def _lake() -> Any:
@@ -45,6 +46,8 @@ def _readiness() -> Any:
 services.bind(lake=_lake, overview_loader=_overview_loader, readiness=_readiness)
 
 DEFAULT_API_URL: str = "http://127.0.0.1:8000"
+#: Matches ``_API_TIMEOUT_S`` (120s) + 5s headroom in ``tradex_agent.tools``.
+BRIDGE_TIMEOUT_S: float = 125.0
 
 LOCAL_TOOLS: frozenset[str] = frozenset(
     {
@@ -105,27 +108,72 @@ def _tool_error(message: str) -> dict[str, Any]:
     }
 
 
+def _format_http_error_detail(response: Any) -> str:
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, dict):
+            msg = err.get("message") or err.get("code")
+            if msg:
+                return str(msg)[:300]
+        if data.get("detail") is not None:
+            return str(data["detail"])[:300]
+        return json.dumps(data)[:300]
+    text = str(getattr(response, "text", "") or "").strip()
+    return text[:300]
+
+
 def _proxy_backend_request(
     request: dict[str, Any],
     *,
     api_url: str,
     client: httpx.Client | None,
 ) -> dict[str, Any]:
+    import httpx
+
     target = f"{api_url.rstrip('/')}/api/mcp"
+    # ``POST /api/mcp`` treats ``id is None`` as a 202 notification; direct
+    # callers of ``dispatch_bridged_request`` still expect a JSON-RPC result.
+    payload = request if request.get("id") is not None else {**request, "id": 0}
     try:
         if client is not None:
-            response = client.post(target, json=request)
+            response = client.post(target, json=payload)
         else:
-            with httpx.Client(timeout=30.0) as own_client:
-                response = own_client.post(target, json=request)
+            with httpx.Client(timeout=BRIDGE_TIMEOUT_S) as own_client:
+                response = own_client.post(target, json=payload)
         response.raise_for_status()
-        body = _extract_rpc_body(response.json())
-    except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPError, ValueError) as exc:
+    except httpx.HTTPStatusError as exc:
+        detail = _format_http_error_detail(exc.response)
+        suffix = f": {detail}" if detail else ""
+        return _tool_error(
+            f"error: live trading backend at {api_url} returned HTTP "
+            f"{exc.response.status_code}{suffix}"
+        )
+    except httpx.TransportError as exc:
         return _tool_error(
             f"error: live trading backend not reachable at {api_url} "
             "(start with `./scripts/dev_stack.sh start`); "
             f"DuckDB/datalake tools still work offline ({exc})"
         )
+    except httpx.HTTPError as exc:
+        return _tool_error(
+            f"error: HTTP error communicating with live trading backend at {api_url} ({exc})"
+        )
+
+    if response.status_code == 202:
+        return {"result": {}}
+
+    try:
+        raw_body = response.json()
+    except ValueError as exc:
+        return _tool_error(
+            f"error: invalid JSON response from live trading backend at {api_url} ({exc})"
+        )
+
+    body = _extract_rpc_body(raw_body)
     if body is None:
         return _tool_error(
             f"error: invalid MCP response from live trading backend at {api_url}"
@@ -146,6 +194,8 @@ def dispatch_bridged_request(
             tool_name = str(params.get("name") or "").strip()
             if tool_name in BACKEND_TOOLS and api_url is not None:
                 return _proxy_backend_request(request, api_url=api_url, client=client)
+    from tradex_agent.server import handle_request
+
     return handle_request(request)
 
 
@@ -157,11 +207,14 @@ def serve_bridged(
     client: httpx.Client | None = None,
 ) -> None:
     """Run the hybrid MCP stdio loop, proxying backend tools when ``api_url`` is set."""
-    client_ctx: AbstractContextManager[httpx.Client | None] = (
-        nullcontext(client)
-        if client is not None or api_url is None
-        else httpx.Client(timeout=30.0)
-    )
+    if client is None and api_url is not None:
+        import httpx
+
+        client_ctx: AbstractContextManager[httpx.Client | None] = httpx.Client(
+            timeout=BRIDGE_TIMEOUT_S
+        )
+    else:
+        client_ctx = nullcontext(client)
     with client_ctx as active_client:
         for raw_line in stdin:
             line = raw_line.strip()

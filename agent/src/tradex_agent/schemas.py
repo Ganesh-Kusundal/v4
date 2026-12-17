@@ -730,8 +730,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "get_market_depth",
         "description": (
-            "Order book market depth (bid/ask levels) for one instrument, from "
-            "the same DepthService the REST route uses. Returns up to `levels` "
+            "Order book market depth (bid/ask levels) for one instrument, via "
+            "the wired DepthService. Returns up to `levels` "
             "levels (1-30) and the broker or source that answered."
         ),
         "inputSchema": {

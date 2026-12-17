@@ -129,7 +129,7 @@ def date_range(symbol: str) -> str:
 def resample(timeframe: str, start: str, end: str, symbols_json: str | None = None) -> str:
     """Canonical OHLCV aggregation from M1 bars.
 
-    timeframe: one of 1m/5m/15m/30m/1h/1d. start/end inclusive 'YYYY-MM-DD[ HH:MM:SS]'.
+    timeframe: one of 1m/5m/15m/30m/1h/1d/1w. start/end inclusive 'YYYY-MM-DD[ HH:MM:SS]'.
     symbols_json: optional JSON array of symbols; omit for all.
     """
     if timeframe not in TF_TO_INTERVAL:

@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
+from tradex_agent import services
 from tradex_agent.schemas import ALLOWED_TOOL_NAMES
 from tradex_interfaces.agent_bridge import (
     BACKEND_TOOLS,
+    BRIDGE_TIMEOUT_S,
     LOCAL_TOOLS,
+    dispatch_bridged_request,
     resolve_api_url,
     serve_bridged,
 )
@@ -231,3 +236,183 @@ def test_bridge_denies_order_capable_tools_locally_without_http() -> None:
     responses = [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
     assert len(responses) == 1
     assert responses[0]["result"]["isError"] is True
+
+
+def test_importing_interfaces_keeps_server_and_httpx_lazy() -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, tradex_interfaces; "
+                "assert 'tradex_agent.server' not in sys.modules; "
+                "assert 'httpx' not in sys.modules"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_bridge_timeout_matches_api_timeout_plus_headroom(monkeypatch) -> None:
+    assert BRIDGE_TIMEOUT_S == 125.0
+
+    observed_timeouts: list[Any] = []
+    real_client = httpx.Client
+
+    def spy_client(*args: Any, **kwargs: Any) -> httpx.Client:
+        observed_timeouts.append(kwargs.get("timeout"))
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", spy_client)
+    serve_bridged(io.StringIO(""), io.StringIO(), api_url="http://127.0.0.1:8000")
+    assert observed_timeouts == [125.0]
+
+
+def test_bridge_reports_http_status_error_without_unreachable_hint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            500,
+            json={"error": {"code": "internal", "message": "internal server error"}},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with client:
+        body = dispatch_bridged_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 50,
+                "method": "tools/call",
+                "params": {"name": "get_quote", "arguments": {"symbol": "RELIANCE"}},
+            },
+            api_url="http://127.0.0.1:8000",
+            client=client,
+        )
+
+    result = body["result"]
+    assert result["isError"] is True
+    msg = result["content"][0]["text"]
+    assert "HTTP 500" in msg
+    assert "internal server error" in msg
+    assert "not reachable" not in msg
+    assert "./scripts/dev_stack.sh start" not in msg
+
+
+def test_bridge_reports_plain_text_http_status_error_without_unreachable_hint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="service unavailable")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with client:
+        body = dispatch_bridged_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 51,
+                "method": "tools/call",
+                "params": {"name": "get_broker_status", "arguments": {}},
+            },
+            api_url="http://127.0.0.1:8000",
+            client=client,
+        )
+
+    msg = body["result"]["content"][0]["text"]
+    assert body["result"]["isError"] is True
+    assert "HTTP 503" in msg
+    assert "service unavailable" in msg
+    assert "not reachable" not in msg
+
+
+def test_bridge_reports_invalid_json_without_unreachable_hint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"<html>not json</html>")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with client:
+        body = dispatch_bridged_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 52,
+                "method": "tools/call",
+                "params": {"name": "get_quote", "arguments": {"symbol": "RELIANCE"}},
+            },
+            api_url="http://127.0.0.1:8000",
+            client=client,
+        )
+
+    result = body["result"]
+    assert result["isError"] is True
+    msg = result["content"][0]["text"]
+    assert "invalid JSON" in msg
+    assert "not reachable" not in msg
+    assert "./scripts/dev_stack.sh start" not in msg
+
+
+def test_bridge_offline_backend_tool_fails_cleanly_without_http() -> None:
+    services.install(None)
+    stdin = io.StringIO(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 60,
+                "method": "tools/call",
+                "params": {"name": "get_quote", "arguments": {"symbol": "RELIANCE"}},
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 61,
+                "method": "tools/call",
+                "params": {"name": "get_broker_status", "arguments": {}},
+            }
+        )
+        + "\n"
+    )
+    stdout = io.StringIO()
+
+    serve_bridged(stdin, stdout, api_url=None)
+
+    responses = [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
+    assert len(responses) == 2
+    for resp in responses:
+        assert resp["result"]["isError"] is True
+        assert "not available" in resp["result"]["content"][0]["text"]
+
+
+def test_dispatch_bridged_request_backend_tool_without_id_sends_sentinel_and_handles_202() -> None:
+    sent_payloads: list[dict[str, Any]] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(payload)
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {"content": [{"type": "text", "text": '{"ltp": 100.0}'}]},
+            },
+        )
+
+    original = {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {"name": "get_quote", "arguments": {"symbol": "RELIANCE"}},
+    }
+    with httpx.Client(transport=httpx.MockTransport(ok_handler)) as client:
+        body = dispatch_bridged_request(original, api_url="http://127.0.0.1:8000", client=client)
+
+    assert "id" not in original
+    assert sent_payloads[0]["id"] == 0
+    assert json.loads(body["result"]["content"][0]["text"]) == {"ltp": 100.0}
+
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(202))
+    ) as accepted_client:
+        accepted = dispatch_bridged_request(
+            original, api_url="http://127.0.0.1:8000", client=accepted_client
+        )
+    assert accepted == {"result": {}}
