@@ -106,3 +106,68 @@ def test_validate_accepts_bracket_breakout():
     ])
     assert args.strategy == "bracket_breakout"
     assert not hasattr(brain_cli, "_NOT_VALIDATED")
+
+
+def test_run_defaults_and_only_the_neighbour_proposer():
+    args = _parser().parse_args([
+        "run", "--strategy", "sma_cross", "--symbols", "A", "--from", "2024-01-01",
+        "--to", "2026-12-17",
+    ])
+    assert (args.timeframe, args.proposer, args.db) == ("5m", "neighbour", None)
+    with pytest.raises(SystemExit):
+        _parser().parse_args([
+            "run", "--strategy", "sma_cross", "--symbols", "A", "--from", "2024-01-01",
+            "--to", "2026-12-17", "--proposer", "model",
+        ])
+
+
+def test_run_prints_each_cycle_the_verdict_and_reads_each_day_once(tmp_path, monkeypatch, capsys):
+    from decimal import Decimal
+
+    from tradex_domain import OHLC, Candle, Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.value_objects import Price, Quantity
+    from tradex_replay.backtest import BacktestResult
+
+    start, end = date(2024, 1, 1), date(2025, 10, 1)  # 365 train + one 95-day slice + 180 holdout
+    px = Price(value=Decimal(100))
+    bars = [
+        Candle(
+            instrument=Equity.of("NSE", "AAA"), timeframe=Timeframe.M5,
+            ohlc=OHLC(open=px, high=px, low=px, close=px), volume=Quantity(value=Decimal(1)),
+            timestamp=datetime.combine(start + timedelta(days=d), datetime.min.time())
+            + timedelta(hours=9, minutes=15 + 5 * i),
+        )
+        for d in range((end - start).days + 1)
+        for i in range(4)
+    ]
+    requests = []
+
+    def lake(symbols, timeframe, lo, hi):
+        requests.append((lo.date(), hi.date()))
+        return [b for b in bars if lo <= b.timestamp <= hi]
+
+    def make_run_fn(**_):
+        def run(rule_set, window, warmup=()):
+            return BacktestResult(
+                total_return=0.0, sharpe=rule_set.params["fast"] / 10, max_drawdown=0.0,
+                num_trades=0, equity_curve=[1e6] * (len(window) + 1),
+            )
+        return run
+
+    monkeypatch.setattr(brain_cli, "load_bars", lake)
+    monkeypatch.setattr(brain_cli, "make_run_fn", make_run_fn)
+    code = main([
+        "run", "--strategy", "sma_cross", "--symbols", "AAA", "--from", str(start),
+        "--to", str(end), "--db", str(tmp_path / "brain.sqlite"),
+    ])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert sum(line.startswith("cycle 0 ") for line in out.splitlines()) == 1, out
+    assert "proposals 2 tested, 0 adopted" in out
+    assert sum(line.split()[:1] in (["PASS"], ["FAIL"]) for line in out.splitlines()) == 6
+    assert "passed: False" in out
+    assert "survivorship" in out.lower()
+    assert "wall time:" in out
+    spans = sorted(requests)
+    assert all(a[1] < b[0] for a, b in zip(spans, spans[1:])), spans  # no day read twice

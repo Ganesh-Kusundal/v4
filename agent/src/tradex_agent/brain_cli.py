@@ -2,7 +2,10 @@
 
 ``validate`` runs one strategy's parameter grid through the existing
 six-criterion gate (``tradex_replay.validation``) over lake bars, prints the
-criteria and the verdict, and stores the report. Exit code 0 only if it passed.
+criteria and the verdict, and stores the report. ``run`` walks the evolution
+loop (``tradex_replay.brain``) over lake bars into the brain ledger, then
+validates the version in force once on the holdout. Exit code 0 only if the
+report passed.
 """
 
 from __future__ import annotations
@@ -10,8 +13,7 @@ from __future__ import annotations
 import argparse
 import time as clock
 from collections.abc import Sequence
-from dataclasses import replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +22,23 @@ from tradex_analytics import (
     deflated_sharpe,
     param_stability_share_of_grid,
 )
+from tradex_domain import Candle
 from tradex_domain.paths import default_runtime_dir
 from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
+from tradex_execution.brain_ledger import BrainLedger
 from tradex_execution.validation_report_store import ValidationReportStore
-from tradex_replay.optimization import GridSearchResult, grid_search
+from tradex_replay.brain import (
+    BrainConfig,
+    CycleOutcome,
+    LoadBars,
+    final_validation,
+    holdout,
+    neighbour_proposer,
+    params_runner,
+    run_brain,
+    warmup_bar_count,
+)
+from tradex_replay.optimization import grid_search
 from tradex_replay.validation import (
     ValidationRunError,
     generate_validation_report_by_date,
@@ -32,6 +47,12 @@ from tradex_replay.validation import (
 from tradex_replay.walk_forward import WalkForwardFoldError, group_by_date
 
 from tradex_agent.brain_runs import full_params, load_bars, make_run_fn
+
+#: Spec section 9: the limit every run summary states.
+SURVIVORSHIP = (
+    "survivorship: the universe is today's index membership, so early years are "
+    "flattered; fixing it needs historical membership, which the app does not have"
+)
 
 
 def default_brain_db() -> Path:
@@ -59,7 +80,23 @@ def _parser() -> argparse.ArgumentParser:
         help="report store (default: the brain's own file). A passing report is visible "
         "to promotion only when this points at the session journal.",
     )
+    run = commands.add_parser("run", help="walk the evolution loop, then validate on the holdout")
+    run.add_argument("--strategy", required=True, choices=sorted(STRATEGY_PARAM_GRIDS))
+    run.add_argument("--symbols", required=True, help="comma separated NSE symbols")
+    run.add_argument("--timeframe", default="5m")
+    run.add_argument("--from", dest="start", required=True, type=date.fromisoformat)
+    run.add_argument("--to", dest="end", required=True, type=date.fromisoformat)
+    run.add_argument("--proposer", choices=["neighbour"], default="neighbour")
+    run.add_argument("--db", type=Path, default=None,
+                     help="ledger and report store (default: the brain's own file)")
     return parser
+
+
+def _print_report(report: Any) -> None:
+    for criterion in report.criteria:
+        verdict = "PASS" if criterion.satisfied_by(report) else "FAIL"
+        print(f"{verdict}  {criterion.describe()}  (value {criterion.value_of(report):g})")
+    print(f"passed: {report.passed}")
 
 
 def validate(args: argparse.Namespace) -> int:
@@ -77,24 +114,12 @@ def validate(args: argparse.Namespace) -> int:
 
     base = RuleSet(strategy_id=args.strategy, params={})
     grid = {k: list(v) for k, v in STRATEGY_PARAM_GRIDS[args.strategy].items()}
-    run_fn, stress_fn = make_run_fn(), make_run_fn(cost_multiplier=COST_STRESS_MULTIPLIER)
-
-    def run(params: dict[str, Any], window: Sequence[Any]) -> Any:
-        return run_fn(replace(base, params=params), window)
-
-    def stress(params: dict[str, Any], window: Sequence[Any]) -> Any:
-        return stress_fn(replace(base, params=params), window)
-
-    searches: dict[tuple[Any, Any, int], GridSearchResult] = {}
-
-    def search(train: Sequence[Any]) -> GridSearchResult:
-        key = (train[0].timestamp, train[-1].timestamp, len(train))
-        if key not in searches:  # the first fold trains on the statistics span
-            searches[key] = grid_search(grid, lambda params: run(params, train))
-        return searches[key]
+    # Memoised, so the first fold's search reuses the statistics span's runs.
+    run = params_runner(make_run_fn(), base)
+    stress = params_runner(make_run_fn(cost_multiplier=COST_STRESS_MULTIPLIER), base)
 
     def optimize(train: Sequence[Any]) -> dict[str, Any]:
-        best = search(train).best
+        best = grid_search(grid, lambda params: run(params, train)).best
         assert best is not None  # the grid is never empty
         return dict(best.params)
 
@@ -107,7 +132,7 @@ def validate(args: argparse.Namespace) -> int:
               f"{args.train_days} training + {args.test_days} test days")
         return 1
     span =[bar for day in dates[: args.train_days] for bar in by_date[day]]
-    trials = search(span)
+    trials = grid_search(grid, lambda params: run(params, span))
     scores = [r.score for r in trials.results]  # the default score is the trial's Sharpe
     deflated = deflated_sharpe(scores)
     stability = param_stability_share_of_grid(scores, total_cells=trials.total_combinations)
@@ -116,10 +141,6 @@ def validate(args: argparse.Namespace) -> int:
               "and a stability share")
         return 1
 
-    lookback = max(
-        int(v)
-        for v in [*full_params(args.strategy).values(), *(x for xs in grid.values() for x in xs)]
-    )
     db = args.db or default_brain_db()
     db.parent.mkdir(parents=True, exist_ok=True)
     store = ValidationReportStore(db, rehydrate=rehydrate_report)
@@ -135,8 +156,7 @@ def validate(args: argparse.Namespace) -> int:
             param_stability_share_of_grid=stability,
             train_days=args.train_days,
             test_days=args.test_days,
-            # The carried warm-up counts interleaved bars of every symbol.
-            warmup_bars=(lookback + 1) * len(symbols),
+            warmup_bars=warmup_bar_count(args.strategy, full_params(args.strategy), len(symbols)),
             store=store,
         )
     except (ValidationRunError, WalkForwardFoldError) as exc:
@@ -145,18 +165,98 @@ def validate(args: argparse.Namespace) -> int:
     finally:
         store.close()
 
-    for criterion in report.criteria:
-        verdict = "PASS" if criterion.satisfied_by(report) else "FAIL"
-        print(f"{verdict}  {criterion.describe()}  (value {criterion.value_of(report):g})")
-    print(f"passed: {report.passed}")
+    _print_report(report)
     print(f"stored: report {report.report_id} in {db}")
     print(f"wall time: {clock.monotonic() - started:.1f}s")
     return 0 if report.passed else 1
 
 
+def _lake_before(cutoff: date) -> LoadBars:
+    """``load_bars`` that reads each day before *cutoff* (the holdout) from the lake
+    once and serves repeats from memory; days from *cutoff* on are read when asked.
+
+    shortcut: holds every bar read before the holdout in memory; prune behind the
+    loop if a run is ever too large for that.
+    """
+    held: list[Candle] = []
+    span: list[date] = []  # [first, last] day held
+
+    def fetch(symbols: Sequence[str], timeframe: str, lo: date, hi: date) -> list[Candle]:
+        return load_bars(symbols, timeframe, datetime.combine(lo, time.min),
+                         datetime.combine(hi, time.max))
+
+    def load(
+        symbols: Sequence[str], timeframe: str, start: datetime, end: datetime
+    ) -> list[Candle]:
+        lo, hi = start.date(), min(end.date(), cutoff - timedelta(days=1))
+        if lo <= hi:
+            if not span:
+                held.extend(fetch(symbols, timeframe, lo, hi))
+                span[:] = [lo, hi]
+            if lo < span[0]:
+                held[:0] = fetch(symbols, timeframe, lo, span[0] - timedelta(days=1))
+                span[0] = lo
+            if hi > span[1]:
+                held.extend(fetch(symbols, timeframe, span[1] + timedelta(days=1), hi))
+                span[1] = hi
+        bars = [b for b in held if start <= b.timestamp <= end]
+        if end.date() >= cutoff:
+            bars += load_bars(symbols, timeframe, max(start, datetime.combine(cutoff, time.min)),
+                              end)
+        return bars
+
+    return load
+
+
+def _print_cycle(c: CycleOutcome) -> None:
+    card = c.scorecard
+    adopted = 0 if c.adopted is None else 1
+    print(f"cycle {c.index} {c.window[0]}..{c.window[1]} v{c.version} "
+          f"net {card['net_pnl']:,.2f} dd {card['max_drawdown_pct']:.2f}% "
+          f"trips {card['round_trips']} stitched dd {c.drawdown:.1%} "
+          f"proposals {c.tested} tested, {adopted} adopted")
+
+
+def run(args: argparse.Namespace) -> int:
+    started = clock.monotonic()
+    config = BrainConfig(
+        symbols=tuple(s.strip() for s in args.symbols.split(",") if s.strip()),
+        timeframe=args.timeframe, start=args.start, end=args.end,
+    )
+    seed = RuleSet(strategy_id=args.strategy, params=full_params(args.strategy))
+    run_fn = make_run_fn(capital=config.capital)
+    stress_fn = make_run_fn(capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER)
+    load = _lake_before(holdout(config)[0])
+    db = args.db or default_brain_db()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    ledger = BrainLedger(db)
+    store = ValidationReportStore(db, rehydrate=rehydrate_report)
+    report = None
+    try:
+        run_id = run_brain(ledger, config, seed, load_bars=load, run_fn=run_fn,
+                           stress_run_fn=stress_fn, proposer=neighbour_proposer,
+                           on_cycle=_print_cycle)
+        print(f"run {run_id} in {db}")
+        if (ledger.get_run(run_id) or {}).get("state") == "out":
+            print(f"out: the reported equity fell {config.max_drawdown:.0%} or more from its peak; "
+                  "no final validation")
+        else:
+            report = final_validation(ledger, run_id, config=config, load_bars=load,
+                                      run_fn=run_fn, stress_run_fn=stress_fn, store=store)
+            _print_report(report)
+    except (ValidationRunError, WalkForwardFoldError) as exc:
+        print(f"no verdict: {exc}")
+    finally:
+        ledger.close()
+        store.close()
+    print(SURVIVORSHIP)
+    print(f"wall time: {clock.monotonic() - started:.1f}s")
+    return 0 if report is not None and report.passed else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    return validate(args)
+    return run(args) if args.command == "run" else validate(args)
 
 
 if __name__ == "__main__":
