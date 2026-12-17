@@ -2205,7 +2205,8 @@
     },
     "jobs": {
       "active": "İş {{kind}}: {{state}}.",
-      "workerHint": "İşler çalışan süreçte yürür; başlatmak için:"
+      "workerHint": "İşler çalışan süreçte yürür; başlatmak için:",
+      "testFirstHint": "Sonraki dilimi çalıştırmadan önce bir öneriyi test edin: test edilmeyen öneriler atılır ve Son doğrulama en az bir test edilmiş öneri gerektirir."
     },
     "start": {
       "open": "Yeni çalıştırma",

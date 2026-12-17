@@ -195,6 +195,9 @@ export function BrainLab() {
         if (inForce != null) setVersion(inForce);
       }}
     />,
+    run.state === "running" && cycles.some((c) => c.proposals.some((x) => x.status === "proposed")) ? (
+      <p key="test-first" role="note" className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">{t("brainLab.jobs.testFirstHint")}</p>
+    ) : null,
     isStopped(run.state) ? (
       <div key="stopped" role="status" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
         <p>{`${run.state === "out" ? t("brainLab.stopped.out") : t("brainLab.stopped.failed")} ${t("brainLab.stopped.noValidation")}`}</p>

@@ -2205,7 +2205,8 @@
     },
     "jobs": {
       "active": "Job {{kind}}: {{state}}.",
-      "workerHint": "Jobs run in the worker: start it with"
+      "workerHint": "Jobs run in the worker: start it with",
+      "testFirstHint": "Test a proposal before running the next slice: untested proposals are discarded, and Final validation needs at least one tested proposal."
     },
     "start": {
       "open": "New run",

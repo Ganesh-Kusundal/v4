@@ -122,6 +122,11 @@ it("Test posts test_proposal with the proposal id", async () => {
   await waitFor(() => expect(apiMock.postBrainJob).toHaveBeenCalledWith("test_proposal", "run-b", { proposal_id: "p3" }));
 });
 
+it("a running run with a proposal waiting says to test it before the next slice", async () => {
+  await renderReady();
+  expect(screen.getByRole("note")).toHaveTextContent(/test a proposal before running the next slice/i);
+});
+
 it("Discard calls the discard route and refetches; a 409 shows its message", async () => {
   apiMock.discardBrainProposal.mockResolvedValueOnce({ proposal_id: "p3", status: "discarded" });
   await renderReady();
