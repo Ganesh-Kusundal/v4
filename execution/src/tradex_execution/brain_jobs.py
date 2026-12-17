@@ -87,6 +87,11 @@ class JobQueue:
         if not required <= keys <= wanted:
             raise ValueError(f"{kind}: payload keys {sorted(keys)}; it needs {sorted(required)} "
                              f"and takes only {sorted(wanted)}")
+        symbols = payload.get("symbols", ["-"])
+        if isinstance(symbols, str) or not symbols or not all(
+            isinstance(x, str) and x for x in symbols
+        ):
+            raise ValueError(f"{kind}: symbols must be a non-empty list of names, got {symbols!r}")
         with self._tx() as conn:
             seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM brain_job").fetchone()[0]
             conn.execute(
@@ -121,8 +126,8 @@ class JobQueue:
     def fail_running(self, error: str) -> list[str]:
         """Fail every ``running`` job with *error*; the ids. For a worker that starts up.
 
-        shortcut: one worker per ledger file, upgrade to a heartbeat/lease if several
-        workers are needed.
+        Safe only because ``tradex-brain worker`` holds an exclusive lock on the ledger
+        file for its lifetime: no other worker can be mid-job when this runs.
         """
         with self._tx() as conn:
             rows = conn.execute(

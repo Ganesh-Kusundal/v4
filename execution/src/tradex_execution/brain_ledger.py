@@ -253,19 +253,61 @@ class BrainLedger(JobQueue):
             (proposal_id, _json(scorecard), _json(stress_scorecard), float(sharpe)),
         )
 
+    def record_tested(
+        self,
+        proposal_id: str,
+        scorecard: Mapping[str, Any],
+        sharpe: float,
+        *,
+        stress_scorecard: Mapping[str, Any],
+    ) -> None:
+        """The trial and the ``proposed -> tested`` move in one transaction: both or
+        neither, and only for a proposal that is still ``proposed``."""
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO brain_trial (proposal_id, scorecard, stress_scorecard, sharpe) "
+                "VALUES (?, ?, ?, ?)",
+                (proposal_id, _json(scorecard), _json(stress_scorecard), float(sharpe)),
+            )
+            moved = conn.execute(
+                "UPDATE brain_proposal SET status = 'tested', reason = '' "
+                "WHERE proposal_id = ? AND status = 'proposed'", (proposal_id,),
+            ).rowcount
+            if moved == 0:
+                raise ValueError(f"proposal {proposal_id} is not proposed; no trial recorded")
+
     def adopt(self, run_id: str, rule_set: RuleSet, from_proposal: str | None) -> None:
         """Make *rule_set* the next version in force; it must be the next version number."""
-        current = self._conn.execute(
-            "SELECT MAX(version) FROM brain_version WHERE run_id = ?", (run_id,)
-        ).fetchone()[0]
-        if current is None or rule_set.version != current + 1:
-            raise ValueError(f"run {run_id}: version {rule_set.version} does not follow {current}")
-        self._write(
-            "INSERT INTO brain_version (run_id, version, rule_set, rule_hash, from_proposal) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (run_id, rule_set.version, _json(rule_set.to_dict()), rule_set.rule_hash,
-             from_proposal),
-        )
+        self.decide(run_id, {}, rule_set, from_proposal)
+
+    def decide(
+        self,
+        run_id: str,
+        statuses: Mapping[str, tuple[str, str]],
+        adopted: RuleSet | None = None,
+        from_proposal: str | None = None,
+    ) -> None:
+        """One slice's decision in one transaction: each proposal's ``(status, reason)``
+        and, if any, the version adopted (which must follow the one in force)."""
+        for status, _ in statuses.values():
+            _check(status, PROPOSAL_STATUSES, "proposal status")
+        with self._tx() as conn:
+            if adopted is not None:
+                current = conn.execute(
+                    "SELECT MAX(version) FROM brain_version WHERE run_id = ?", (run_id,)
+                ).fetchone()[0]
+                if current is None or adopted.version != current + 1:
+                    raise ValueError(
+                        f"run {run_id}: version {adopted.version} does not follow {current}")
+                conn.execute(
+                    "INSERT INTO brain_version (run_id, version, rule_set, rule_hash, "
+                    "from_proposal) VALUES (?, ?, ?, ?, ?)",
+                    (run_id, adopted.version, _json(adopted.to_dict()), adopted.rule_hash,
+                     from_proposal),
+                )
+            for proposal_id, (status, reason) in statuses.items():
+                conn.execute("UPDATE brain_proposal SET status = ?, reason = ? "
+                             "WHERE proposal_id = ?", (status, reason, proposal_id))
 
     def set_state(self, run_id: str, state: str, *, error: str | None = None) -> None:
         """Any state but ``running`` also stamps the finish and the wall time so far;

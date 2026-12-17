@@ -40,6 +40,10 @@ def config_from_dict(data: Mapping[str, Any]) -> BrainConfig:
     unknown = set(data) - {f.name for f in fields(BrainConfig)}
     if unknown:
         raise ValueError(f"unknown config field(s): {sorted(unknown)}")
+    symbols = data.get("symbols")
+    if isinstance(symbols, str) or not symbols or not all(isinstance(x, str) and x
+                                                          for x in symbols):
+        raise ValueError(f"symbols must be a non-empty list of names, got {symbols!r}")
     return BrainConfig(**{k: _PARSE.get(k, lambda v: v)(v) for k, v in data.items()})
 
 
@@ -73,7 +77,10 @@ def run_job(
             if run is None:
                 raise KeyError(f"no run {job.run_id}")
             stored = dict(run["config"])
-            name = stored.pop("proposer", "neighbour")
+            name = stored.pop("proposer", None)
+            if name is None:
+                raise ValueError(f"run {job.run_id} stores no proposer (it predates jobs); "
+                                 "it cannot be resumed here")
             config = config_from_dict(stored)
             run_fn, stress_fn = runs_for(config)
             if job.kind == "run_slice":
@@ -93,3 +100,17 @@ def run_job(
         return error
     ledger.finish(job.job_id, error=None, run_id=created)
     return None
+
+
+def recover_interrupted(ledger: BrainLedger) -> list[str]:
+    """For a worker starting up (it holds the ledger's worker lock, so nothing else is
+    mid-job): fail every job left ``running``; an interrupted ``run_slice`` may have
+    written its slice and not its proposals, so its run is ``failed`` too."""
+    error = "interrupted: worker restarted"
+    failed = ledger.fail_running(error)
+    for job_id in failed:
+        job = ledger.get_job(job_id)
+        run = ledger.get_run(job.run_id) if job and job.run_id else None
+        if job and job.kind == "run_slice" and run and run["state"] == "running":
+            ledger.set_state(run["run_id"], "failed", error=f"{error} during a slice")
+    return failed

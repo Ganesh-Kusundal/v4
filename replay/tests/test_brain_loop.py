@@ -30,7 +30,7 @@ from tradex_replay.brain import (
     slices,
 )
 from tradex_replay.brain_final import final_validation
-from tradex_replay.brain_worker import run_job
+from tradex_replay.brain_worker import config_from_dict, recover_interrupted, run_job
 from tradex_replay.validation import rehydrate_report
 
 INST = Equity.of("NSE", "AAA")
@@ -368,8 +368,8 @@ def _worker(ledger, table=ADOPT_8):
     return work
 
 
-def _manual_run(ledger) -> str:
-    work = _worker(ledger)
+def _manual_run(ledger, table=ADOPT_8) -> str:
+    work = _worker(ledger, table)
     ledger.enqueue("start_run", None, START)
     assert work() == [None]
     run = ledger.list_runs()[-1]["run_id"]
@@ -385,13 +385,19 @@ def _manual_run(ledger) -> str:
     return run
 
 
+#: 8 earns most at 1x but loses at 2x costs, so 3 is adopted: a step that skipped
+#: the stress run would adopt 8 and the two ledgers would differ.
+STRESSED = {**ADOPT_8, ((8, 20), S0): {"pnl": 10, "trips": 5, "ret": 0.2, "pnl2x": -1}}
+
+
 def test_jobs_leave_the_same_ledger_as_the_automatic_run(tmp_path):
     auto = BrainLedger(tmp_path / "auto.sqlite")
-    run, runs, stress, lake = _run(auto, ADOPT_8)
+    run, runs, stress, lake = _run(auto, STRESSED)
     final_validation(auto, run, config=CONFIG, load_bars=lake, run_fn=runs,
                      stress_run_fn=stress, store=_store())
+    assert auto.versions(run)[1].params["fast"] == 3
     manual = BrainLedger(tmp_path / "manual.sqlite")
-    assert _dump(manual, _manual_run(manual)) == _dump(auto, run)
+    assert _dump(manual, _manual_run(manual, STRESSED)) == _dump(auto, run)
     assert {j.state for j in manual.jobs(run)} == {"done"}
     auto.close()
     manual.close()
@@ -449,3 +455,96 @@ def test_proposals_left_untested_are_discarded_when_the_next_slice_runs(ledger):
     assert (left["status"], left["reason"]) == ("discarded", "not tested before the next slice")
     assert {p["status"] for p in ledger.proposals(run)
             if p["cycle_id"] == ledger.cycles(run)[-1]["cycle_id"]} == {"proposed"}
+
+
+
+def _one_slice(ledger, table=ADOPT_8):
+    work = _worker(ledger, table)
+    ledger.enqueue("start_run", None, START)
+    work()
+    run = ledger.list_runs()[-1]["run_id"]
+    ledger.enqueue("run_slice", run, {})
+    assert work() == [None]
+    return run, work
+
+
+def test_a_failed_trial_write_leaves_no_trial_and_can_be_retried(ledger):
+    run, work = _one_slice(ledger)
+    pid = ledger.proposals(run)[0]["proposal_id"]
+    conn = ledger._conn
+    conn.execute("CREATE TRIGGER boom BEFORE UPDATE OF status ON brain_proposal "
+                 "BEGIN SELECT RAISE(ABORT, 'injected'); END")
+    ledger.enqueue("test_proposal", run, {"proposal_id": pid})
+    (error,) = work()
+    assert "injected" in error
+    assert ledger.trial_sharpes(run) == []
+    assert ledger.proposals(run)[0]["status"] == "proposed"
+    conn.execute("DROP TRIGGER boom")
+    ledger.enqueue("test_proposal", run, {"proposal_id": pid})
+    assert work() == [None]
+    assert len(ledger.trial_sharpes(run)) == 1
+
+
+def test_a_slice_past_the_limit_is_out_even_if_the_out_mark_was_lost(ledger):
+    run, work = _one_slice(ledger, {((5, 20), S0): {"ret": -0.25}})
+    ledger.set_state(run, "running")  # as if the process stopped before marking it out
+    ledger.enqueue("run_slice", run, {})
+    (error,) = work()
+    assert "out" in error
+    assert ledger.get_run(run)["state"] == "out"
+    assert len(ledger.cycles(run)) == 1
+
+
+def test_an_interrupted_run_slice_fails_its_run(ledger):
+    run, work = _one_slice(ledger)
+    job = ledger.enqueue("run_slice", run, {})
+    ledger.claim_next()  # the worker died during this slice
+    assert recover_interrupted(ledger) == [job]
+    assert ledger.get_job(job).error == "interrupted: worker restarted"
+    assert ledger.get_run(run)["state"] == "failed"
+
+
+def test_a_decision_that_cannot_adopt_writes_no_status(ledger):
+    run, work = _one_slice(ledger)
+    for p in ledger.proposals(run):
+        ledger.enqueue("test_proposal", run, {"proposal_id": p["proposal_id"]})
+    work()
+    ledger._conn.execute("UPDATE brain_proposal SET rule_hash = 'x' WHERE proposal_id = ?",
+                         (ledger.proposals(run)[1]["proposal_id"],))  # the winner, tampered
+    ledger._conn.commit()
+    ledger.enqueue("run_slice", run, {})
+    (error,) = work()
+    assert "no longer rebuilds" in error
+    assert {p["status"] for p in ledger.proposals(run)} == {"tested"}
+    assert len(ledger.versions(run)) == 1
+
+
+def test_a_symbols_string_is_refused_at_run_time_too(ledger):
+    with pytest.raises(ValueError, match="symbols"):
+        config_from_dict({"symbols": "RELIANCE", "start": "2024-01-01", "end": "2024-02-19"})
+
+
+def test_a_run_without_a_stored_proposer_is_not_resumed(ledger):
+    from dataclasses import asdict
+
+    run = ledger.create_run(asdict(CONFIG), SEED)  # a run made before jobs existed
+    ledger.enqueue("run_slice", run, {})
+    (error,) = _worker(ledger)()
+    assert "stores no proposer" in error
+    assert ledger.cycles(run) == []
+
+
+def test_final_validate_discards_what_the_last_slice_left_untested(ledger):
+    work = _worker(ledger)
+    ledger.enqueue("start_run", None, {**START, "end": "2024-01-30"})  # one slice, S0
+    work()
+    run = ledger.list_runs()[0]["run_id"]
+    ledger.enqueue("run_slice", run, {})
+    work()
+    tested, left = ledger.proposals(run)
+    ledger.enqueue("test_proposal", run, {"proposal_id": tested["proposal_id"]})
+    ledger.enqueue("final_validate", run, {})
+    assert work() == [None, None]
+    status = {p["proposal_id"]: (p["status"], p["reason"]) for p in ledger.proposals(run)}
+    assert status[left["proposal_id"]] == ("discarded", "not tested before the final validation")
+    assert status[tested["proposal_id"]][0] == "adopted"

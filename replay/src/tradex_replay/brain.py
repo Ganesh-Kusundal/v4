@@ -236,14 +236,17 @@ def run_slice(
     ``repeated``. Nothing is tested here; :func:`test_proposal` does that."""
     if _state(ledger, run_id) != "running":
         raise ValueError(f"run {run_id} is {_state(ledger, run_id)}, not running")
-    index = len(ledger.cycles(run_id))
+    cycles = ledger.cycles(run_id)
+    if cycles and cycles[-1]["drawdown"] >= float(config.max_drawdown):
+        # A process stopped between recording that slice and marking the run out.
+        ledger.set_state(run_id, "out")
+        raise ValueError(f"run {run_id} is out: the reported equity's drawdown reached "
+                         f"{cycles[-1]['drawdown']:.1%}")
+    index = len(cycles)
     if index >= len(slices(config)):
         raise ValueError(f"run {run_id}: every slice has run")
     adopt_tested(ledger, run_id, config=config)
-    for p in ledger.proposals(run_id):  # manual mode: what nobody tested is closed off
-        if p["status"] == "proposed":
-            ledger.set_proposal_status(p["proposal_id"], "discarded",
-                                       "not tested before the next slice")
+    _discard_untested(ledger, run_id, "not tested before the next slice")
     rule_set = ledger.versions(run_id)[-1]
     start, end = slices(config)[index]
     warm, bars = _slice_bars(config, rule_set, index, load_bars)
@@ -340,9 +343,8 @@ def test_proposal(
     warm, bars = _slice_bars(config, in_force, cycle["index"], load_bars)
     at_1x = run_fn(candidate, bars, warmup=warm)
     card_2x = _scorecard(stress_run_fn(candidate, bars, warmup=warm), bars)
-    ledger.record_test(proposal_id, _scorecard(at_1x, bars), at_1x.sharpe,
-                       stress_scorecard=card_2x)
-    ledger.set_proposal_status(proposal_id, "tested", "")
+    ledger.record_tested(proposal_id, _scorecard(at_1x, bars), at_1x.sharpe,
+                         stress_scorecard=card_2x)
 
 
 test_proposal.__test__ = False  # type: ignore[attr-defined]  # a step, not a pytest test
@@ -363,22 +365,29 @@ def adopt_tested(ledger: BrainLedger, run_id: str, *, config: BrainConfig) -> in
                for p in tested]
     passing = [d for d in decided if d[1]]
     best = max(passing, key=lambda d: d[0]["trial"]["scorecard"]["net_pnl"]) if passing else None
-    for p, ok, reason in decided:
-        if best is not None and p is best[0]:
-            ledger.set_proposal_status(p["proposal_id"], "adopted", reason)
-        else:
-            ledger.set_proposal_status(p["proposal_id"], "rejected", reason if not ok else
-                                       f"passed, but {best[0]['proposal_id']} earned more")
-    if best is None:
-        return None
-    candidate = _candidate(ledger, run_id, best[0], cycle["version"])
-    ledger.adopt(run_id, candidate, best[0]["proposal_id"])
-    return candidate.version
+    candidate = _candidate(ledger, run_id, best[0], cycle["version"]) if best else None
+    statuses = {
+        p["proposal_id"]: ("adopted", reason) if best is not None and p is best[0] else
+        ("rejected", reason if not ok else f"passed, but {best[0]['proposal_id']} earned more")
+        for p, ok, reason in decided
+    }
+    ledger.decide(run_id, statuses, candidate, best[0]["proposal_id"] if best else None)
+    return candidate.version if candidate is not None else None
+
+
+def _discard_untested(ledger: BrainLedger, run_id: str, reason: str) -> None:
+    """Manual mode: a proposal nobody tested before its slice closed is discarded."""
+    left = {p["proposal_id"]: ("discarded", reason)
+            for p in ledger.proposals(run_id) if p["status"] == "proposed"}
+    if left:
+        ledger.decide(run_id, left)
 
 
 def finish_slices(ledger: BrainLedger, run_id: str, *, config: BrainConfig) -> None:
-    """After the last slice: decide its tested proposals, then the run is ``finished``."""
+    """After the last slice: decide its tested proposals, discard the untested, and the
+    run is ``finished``."""
     adopt_tested(ledger, run_id, config=config)
+    _discard_untested(ledger, run_id, "not tested before the final validation")
     ledger.set_state(run_id, "finished")
 
 

@@ -235,3 +235,22 @@ def test_a_restarting_worker_fails_the_jobs_left_running(tmp_path):
     ledger.finish(queued, error=None, run_id="run7-abc")
     assert ledger.get_job(queued).run_id == "run7-abc"
     ledger.close()
+
+
+@pytest.mark.parametrize("symbols", ["RELIANCE", [], ["RELIANCE", ""]])
+def test_start_run_symbols_must_be_a_list_of_names(tmp_path, symbols):
+    ledger = BrainLedger(tmp_path / "brain.sqlite")
+    with pytest.raises(ValueError, match="symbols"):
+        ledger.enqueue("start_run", None, {"strategy_id": "sma_cross", "symbols": symbols})
+    ledger.close()
+
+
+def test_a_trial_is_recorded_only_with_its_move_to_tested(tmp_path):
+    ledger = BrainLedger(tmp_path / "brain.sqlite")
+    run = ledger.create_run({}, SEED)
+    cycle = _cycle(ledger, run)
+    done = _proposal(ledger, cycle, "rejected")
+    with pytest.raises(ValueError, match="not proposed"):
+        ledger.record_tested(done, CARD, 1.0, stress_scorecard=CARD)
+    assert ledger.trial_sharpes(run) == []
+    ledger.close()

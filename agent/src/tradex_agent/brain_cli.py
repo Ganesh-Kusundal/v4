@@ -12,6 +12,7 @@ each, with the same step functions.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import time as clock
 from collections.abc import Mapping, Sequence
@@ -43,7 +44,7 @@ from tradex_replay.brain import (
     warmup_bar_count,
 )
 from tradex_replay.brain_final import final_validation
-from tradex_replay.brain_worker import run_job
+from tradex_replay.brain_worker import recover_interrupted, run_job
 from tradex_replay.optimization import grid_search
 from tradex_replay.validation import (
     ValidationRunError,
@@ -329,13 +330,24 @@ def _runs_for(config: BrainConfig) -> tuple[RunFn, RunFn]:
 
 
 def worker(args: argparse.Namespace) -> int:
-    """Claim, run, finish; a failed job is recorded and the loop goes on."""
+    """Claim, run, finish; a failed job is recorded and the loop goes on.
+
+    One worker per ledger file, enforced by an exclusive lock held for the worker's
+    lifetime: steps of one run are not safe to interleave, and the lock is what lets
+    startup fail the jobs left running.
+    """
     db = args.db or default_brain_db()
     db.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(f"{db}.worker.lock", "w")  # noqa: SIM115 - held until the worker exits
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        print("another worker is running on this ledger")
+        return 1
     ledger = BrainLedger(db)
     store = ValidationReportStore(db, rehydrate=rehydrate_report)
-    # A job left running was interrupted: this is the only worker on the file.
-    for job_id in ledger.fail_running("interrupted: worker restarted"):
+    for job_id in recover_interrupted(ledger):
         print(f"{job_id}: interrupted: worker restarted", flush=True)
     try:
         while True:
@@ -353,6 +365,7 @@ def worker(args: argparse.Namespace) -> int:
     finally:
         ledger.close()
         store.close()
+        lock.close()  # releases the lock
 
 
 def main(argv: Sequence[str] | None = None) -> int:

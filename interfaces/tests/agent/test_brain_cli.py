@@ -298,3 +298,16 @@ def test_a_starting_worker_fails_a_job_left_running_and_runs_the_next(tmp_path, 
     assert ledger.get_job(queued).state == "done"
     assert f"{stuck}: interrupted" in capsys.readouterr().out
     ledger.close()
+
+
+def test_a_second_worker_on_one_ledger_is_refused_and_once_releases_the_lock(tmp_path, capsys):
+    import fcntl
+
+    db = tmp_path / "b.sqlite"
+    with open(f"{db}.worker.lock", "w") as other:  # another worker holds the ledger
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert main(["worker", "--once", "--db", str(db)]) == 1
+        assert "another worker is running on this ledger" in capsys.readouterr().out
+    assert main(["worker", "--once", "--db", str(db)]) == 0
+    with open(f"{db}.worker.lock", "w") as after:  # --once let it go
+        fcntl.flock(after, fcntl.LOCK_EX | fcntl.LOCK_NB)
