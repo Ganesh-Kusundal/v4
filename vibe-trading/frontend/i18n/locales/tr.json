@@ -50,7 +50,8 @@
     "about": "Hakkında",
     "sessionsLoadFailed": "Konuşmalar yüklenemiyor.",
     "researchArtifacts": "Araştırma çıktıları",
-    "researchLab": "Araştırma laboratuvarı"
+    "researchLab": "Araştırma laboratuvarı",
+    "brainLab": "Strateji Beyni Laboratuvarı"
   },
   "researchArtifacts": {
     "compareTitle": "Revizyon karşılaştırması",
@@ -1749,7 +1750,8 @@
       "runtime": "Aracı kurum bağlantılarını ve işlem çalışma durumunu kontrol edin.",
       "settings": "Modelleri, veri kaynaklarını ve aracı kurum bağlantılarını yapılandırın.",
       "researchArtifacts": "Kanıta dayalı analizleri oturumlar arasında kaydedin ve yeniden kullanın.",
-      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
+      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın.",
+      "brainLab": "Strateji beyninin denediklerini okuyun: dilimler, kural sürümleri, öneriler ve test sonuçları."
     },
     "instructions": {
       "reports": "Önce araştırma asistanından bir stratejiyi geriye dönük test etmesini isteyin, ardından sonuçları burada açın. PDF ve diğer sohbet belgelerini özgün konuşmadan indirin.",
@@ -1759,7 +1761,8 @@
       "runtime": "Önce Ayarlar veya Portföy’de bir aracı kurum bağlantısı kurun. Kullanılabilir işlemler, kurumun yeteneklerine ve verdiğiniz yetkiye bağlıdır.",
       "settings": "Başlamak için bir model yapılandırın. Gerektikçe veri kaynakları veya aracı kurum bağlantıları ekleyin; kamuya açık piyasa araştırması için aracı kurum hesabı gerekmez.",
       "researchArtifacts": "Önceki analizleri arayın, herhangi bir revizyonu açın veya yeni kanıtla bağlantılı revizyon oluşturun. Eski sonuçlar değişmez.",
-      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
+      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın.",
+      "brainLab": "tradex-brain komutuyla bir çalıştırma başlatın, ardından her dilimi okumak için burada açın."
     }
   },
   "analysis": {
@@ -2049,6 +2052,143 @@
         "LONG": "uzun",
         "SHORT": "kısa"
       }
+    }
+  },
+  "brainLab": {
+    "title": "Strateji Beyni Laboratuvarı",
+    "subtitle": "Strateji beyninin dilim dilim denedikleri. Her değer defterinden okunur; bu sayfa hiçbir şey hesaplamaz.",
+    "loading": "Beyin defteri yükleniyor…",
+    "errors": {
+      "requestFailed": "İstek başarısız oldu"
+    },
+    "empty": {
+      "title": "Henüz beyin çalıştırması yok",
+      "body": "Komut satırından ileriye doğru kayan bir çalıştırma başlatın:",
+      "slow": "Bir çalıştırma uzun sürebilir: her dilim, her adayı tüm sembolleri üzerinde test eder."
+    },
+    "run": "Çalıştırma",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profil",
+    "profiles": {
+      "sma_cross": "Temel",
+      "bracket_breakout": "Kırılım",
+      "mean_reversion": "Ortalamaya dönüş",
+      "optionsSelling": "Opsiyon satışı",
+      "optionsBuying": "Opsiyon alımı"
+    },
+    "noOptions": "Opsiyon profilleri devre dışı: veri gölünde opsiyon verisi yok.",
+    "version": "Sürüm",
+    "compare": "Karşılaştır",
+    "compareNone": "Hiçbiri",
+    "slice": "Dilim",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · s{{version}}",
+    "noSlices": "Henüz kayıtlı dilim yok.",
+    "constraints": "Kısıtlar",
+    "rails": {
+      "capital": "Sermaye",
+      "maxDrawdown": "Azami düşüş",
+      "costs": "Maliyetler"
+    },
+    "actions": "Eylemler",
+    "runSlice": "Sonraki dilimi çalıştır",
+    "finalValidation": "Son doğrulama",
+    "promote": "Yükselt",
+    "tabs": {
+      "graph": "Karar grafiği",
+      "replay": "Tekrar oynatma",
+      "diff": "Kural farkı"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Faktörler",
+        "context": "Bağlam",
+        "regime": "Rejim",
+        "setup": "Kurulum",
+        "action": "Eylem",
+        "execution": "Uygulama"
+      },
+      "counts": "n {{n}} · {{wins}} kazanç",
+      "avg": "ort. kazanç {{win}} · ort. kayıp {{loss}}",
+      "lowSample": "düşük örneklem",
+      "noContexts": "Bu dilimde işlem yok.",
+      "note": "Kural düğümleri seçili sürümün değerlerini gösterir. Eylem, açık dilimin her bağlamında olanı gösterir: tahmin değil, ölçülen sayılar. n değeri 30'un altındaki bağlam soluk gösterilir."
+    },
+    "diff": {
+      "pick": "Karşılaştırmak için bir sürüm seçin.",
+      "none": "Bu sürümler arasında hiçbir kural değişmedi.",
+      "changed": "Değişen alanlar",
+      "field": "Alan",
+      "raw": "s{{version}} (ham JSON)"
+    },
+    "replay": {
+      "symbol": "Sembol",
+      "note": "Açık dilim boyunca çalıştırmanın bir sembolüne ait veri gölü çubukları. Defter yalnızca neden başına atlama sayılarını tutar; atlanan kurulumlar ve rejim bantları çizilmez.",
+      "failed": "Çubuklar yüklenemedi: {{message}}",
+      "noBars": "Dilim penceresinde bu sembol için çubuk yok."
+    },
+    "data": {
+      "title": "Veri",
+      "symbols": "Semboller",
+      "timeframe": "Zaman dilimi",
+      "window": "Pencere",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Eğitim / dilim / ayrılan",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} gün",
+      "squareOff": "Pozisyon kapatma",
+      "state": "Durum",
+      "wall": "Geçen süre",
+      "seconds": "{{seconds}} sn",
+      "survivorship": "Hayatta kalma yanlılığı"
+    },
+    "final": {
+      "title": "Son doğrulama",
+      "criterion": "Ölçüt",
+      "threshold": "Eşik",
+      "value": "Değer",
+      "result": "Sonuç",
+      "pass": "geçti",
+      "fail": "kaldı",
+      "verdict": "Karar: {{verdict}}",
+      "passed": "geçti",
+      "notPassed": "geçmedi",
+      "notRun": "Son doğrulama henüz çalışmadı.",
+      "holdoutUsed": "Ayrılan dönem kullanıldı."
+    },
+    "tried": {
+      "title": "Denenen fikirler",
+      "none": "Henüz bir şey denenmedi.",
+      "cycle": "dilim #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Dilim karnesi",
+      "maxDrawdown": "Azami düşüş",
+      "skipped": "Atlanan kurulumlar",
+      "diagnostics": "Tanılama",
+      "cols": {
+        "context": "Bağlam",
+        "n": "n",
+        "wins": "Kazanç",
+        "net": "Net K/Z",
+        "avgWin": "Ort. kazanç",
+        "avgLoss": "Ort. kayıp",
+        "fees": "Ücretler",
+        "worstMae": "En kötü MAE"
+      },
+      "proposals": "Öneriler",
+      "noProposals": "Bu dilimde öneri yok.",
+      "proposal": "Öneri {{id}}",
+      "diagnosis": "Teşhis",
+      "hypothesis": "Hipotez",
+      "diff": "Fark",
+      "testResult": "Test sonucu",
+      "trialNet": "Net K/Z",
+      "stressNet": "Stres altında net K/Z",
+      "trips": "Gidiş-dönüş işlemler",
+      "sharpe": "Sharpe",
+      "notTested": "Test edilmedi",
+      "reason": "Gerekçe",
+      "test": "Test",
+      "discard": "Vazgeç"
     }
   },
   "history": {

@@ -36,7 +36,8 @@
       "runtime": "查看券商连接和交易运行状态。",
       "settings": "配置模型、数据源和券商连接。",
       "researchArtifacts": "跨会话保存并复用有证据支持的分析。",
-      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
+      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。",
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
     },
     "instructions": {
       "reports": "先在研究助手中描述策略并完成回测，再到这里打开结果。聊天生成的 PDF 等文档在原对话中下载。",
@@ -46,7 +47,8 @@
       "runtime": "先在设置或持仓页配置券商连接。可用的交易操作取决于该券商的能力和你的授权。",
       "settings": "初次使用先配置模型。按任务需要添加数据源或券商连接；研究公开行情无需连接券商账户。",
       "researchArtifacts": "搜索历史分析，展开任意修订，或添加新证据创建关联修订。旧结论保持不变。",
-      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
+      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。",
+      "brainLab": "Start a run with the tradex-brain command, then open it here to read each slice."
     }
   },
   "layout": {
@@ -76,7 +78,8 @@
     "about": "关于",
     "sessionsLoadFailed": "无法加载会话。",
     "researchArtifacts": "研究资料",
-    "researchLab": "研究实验室"
+    "researchLab": "研究实验室",
+    "brainLab": "Brain Lab"
   },
   "researchArtifacts": {
     "compareTitle": "修订比较",
@@ -2049,6 +2052,143 @@
         "LONG": "多头",
         "SHORT": "空头"
       }
+    }
+  },
+  "brainLab": {
+    "title": "Brain Lab",
+    "subtitle": "What the strategy brain tried, slice by slice. Every value is read from its ledger; this page computes nothing.",
+    "loading": "Loading the brain ledger…",
+    "errors": {
+      "requestFailed": "Request failed"
+    },
+    "empty": {
+      "title": "No brain runs yet",
+      "body": "Start a walk-forward run from the command line:",
+      "slow": "A run can take a long time: every slice backtests each candidate over all of its symbols."
+    },
+    "run": "Run",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profile",
+    "profiles": {
+      "sma_cross": "Baseline",
+      "bracket_breakout": "Breakout",
+      "mean_reversion": "Mean reversion",
+      "optionsSelling": "Options selling",
+      "optionsBuying": "Options buying"
+    },
+    "noOptions": "Options profiles are disabled: the lake has no options data.",
+    "version": "Version",
+    "compare": "Compare with",
+    "compareNone": "None",
+    "slice": "Slice",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · v{{version}}",
+    "noSlices": "No slices recorded yet.",
+    "constraints": "Constraints",
+    "rails": {
+      "capital": "Capital",
+      "maxDrawdown": "Max DD",
+      "costs": "Costs"
+    },
+    "actions": "Actions",
+    "runSlice": "Run next slice",
+    "finalValidation": "Final validation",
+    "promote": "Promote",
+    "tabs": {
+      "graph": "Decision graph",
+      "replay": "Replay",
+      "diff": "Rule diff"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Factors",
+        "context": "Context",
+        "regime": "Regime",
+        "setup": "Setup",
+        "action": "Action",
+        "execution": "Execution"
+      },
+      "counts": "N {{n}} · {{wins}} won",
+      "avg": "avg win {{win}} · avg loss {{loss}}",
+      "lowSample": "low sample",
+      "noContexts": "No trades in this slice.",
+      "note": "Rule nodes show the selected version's values. Action shows what happened in each context of the open slice: measured counts, not estimates. A context with N under 30 is greyed."
+    },
+    "diff": {
+      "pick": "Pick a version to compare with.",
+      "none": "No rule changed between these versions.",
+      "changed": "Changed fields",
+      "field": "Field",
+      "raw": "v{{version}} (raw JSON)"
+    },
+    "replay": {
+      "symbol": "Symbol",
+      "note": "Lake bars for one symbol of the run over the open slice. The ledger keeps only skip counts per reason, so skipped setups and regime bands are not drawn.",
+      "failed": "Could not load bars: {{message}}",
+      "noBars": "No bars for this symbol in the slice window."
+    },
+    "data": {
+      "title": "Data",
+      "symbols": "Symbols",
+      "timeframe": "Timeframe",
+      "window": "Window",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Train / slice / holdout",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} days",
+      "squareOff": "Square-off",
+      "state": "State",
+      "wall": "Wall time",
+      "seconds": "{{seconds}} s",
+      "survivorship": "Survivorship"
+    },
+    "final": {
+      "title": "Final validation",
+      "criterion": "Criterion",
+      "threshold": "Threshold",
+      "value": "Value",
+      "result": "Result",
+      "pass": "pass",
+      "fail": "fail",
+      "verdict": "Verdict: {{verdict}}",
+      "passed": "passed",
+      "notPassed": "not passed",
+      "notRun": "The final validation has not run.",
+      "holdoutUsed": "The holdout has been used."
+    },
+    "tried": {
+      "title": "Tried ideas",
+      "none": "Nothing tried yet.",
+      "cycle": "slice #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Slice scorecard",
+      "maxDrawdown": "Max drawdown",
+      "skipped": "Skipped setups",
+      "diagnostics": "Diagnostics",
+      "cols": {
+        "context": "Context",
+        "n": "N",
+        "wins": "Won",
+        "net": "Net P&L",
+        "avgWin": "Avg win",
+        "avgLoss": "Avg loss",
+        "fees": "Fees",
+        "worstMae": "Worst MAE"
+      },
+      "proposals": "Proposals",
+      "noProposals": "No proposals in this slice.",
+      "proposal": "Proposal {{id}}",
+      "diagnosis": "Diagnosis",
+      "hypothesis": "Hypothesis",
+      "diff": "Diff",
+      "testResult": "Test result",
+      "trialNet": "Net P&L",
+      "stressNet": "Stressed net P&L",
+      "trips": "Round trips",
+      "sharpe": "Sharpe",
+      "notTested": "Not tested",
+      "reason": "Reason",
+      "test": "Test",
+      "discard": "Discard"
     }
   },
   "history": {

@@ -68,6 +68,9 @@ const Dashboard = lazyWithRetry(() =>
 const BacktestingLab = lazyWithRetry(() =>
   import("@/pages/BacktestingLab").then((m) => ({ default: m.BacktestingLab })),
 );
+const BrainLab = lazyWithRetry(() =>
+  import("@/pages/BrainLab").then((m) => ({ default: m.BrainLab })),
+);
 const IntradayEdge = lazyWithRetry(() =>
   import("@/pages/IntradayEdge").then((m) => ({ default: m.IntradayEdge })),
 );
@@ -136,6 +139,7 @@ export const router = createBrowserRouter([
           { path: "/reports", element: wrap(Reports) },
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
+          { path: "/brain-lab", element: wrap(BrainLab) },
           { path: "/research-journey", element: wrap(ResearchJourney) },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/portfolio", element: wrap(Portfolio) },
