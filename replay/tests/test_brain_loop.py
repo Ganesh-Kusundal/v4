@@ -213,6 +213,19 @@ def test_a_repeated_diff_is_logged_repeated_and_not_run(ledger):
     assert "grid" in ledger.proposals(run)[2]["reason"]
 
 
+def test_a_proposal_marked_invalid_is_logged_with_its_reply_and_never_run(ledger):
+    def prose(context):
+        return [Proposal("", "", RuleDiff({}), prompt="ask", reply="Use VWAP.", invalid="not JSON")]
+
+    run, runs, _, _ = _run(ledger, proposer=prose)
+    rows = ledger.proposals(run)
+    assert {(p["status"], p["reason"], p["prompt"], p["reply"]) for p in rows} == {
+        ("invalid", "not JSON", "ask", "Use VWAP.")}
+    assert len(rows) == 3  # one per slice
+    assert len(runs.calls) == 3  # the version in force on each slice; no candidate was run
+    assert ledger.trial_sharpes(run) == []
+
+
 def test_a_20_percent_stitched_drawdown_ends_the_run_out(ledger):
     table = {((5, 20), S0): {"ret": -0.12}, ((5, 20), S1): {"ret": -0.10}}
     run, runs, _, lake = _run(ledger, table)

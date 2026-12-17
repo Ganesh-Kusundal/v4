@@ -80,6 +80,7 @@ class Proposal:
     diff: RuleDiff
     prompt: str = ""
     reply: str = ""
+    invalid: str = ""  # the proposer's reason this entry has no usable diff; logged, never run
 
 
 Proposer = Callable[[ProposalContext], Sequence[Proposal]]
@@ -254,6 +255,8 @@ def run_cycle(
             hypothesis=proposal.hypothesis, diff=dict(proposal.diff.changes),
         )
         try:
+            if proposal.invalid:
+                raise RuleSetError(proposal.invalid)
             if n >= config.max_proposals:
                 raise RuleSetError(f"over the limit of {config.max_proposals} proposals")
             outside = [k for k in proposal.diff.changes if k.split(".")[0] not in context.menu]
