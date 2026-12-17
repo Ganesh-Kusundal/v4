@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from tradex_analytics.runtime import AnalyticsRuntime
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle
+from tradex_domain.strategy import StrategyContext
 from tradex_domain.timezones import IST_ZONE
 from tradex_domain.value_objects import Price, Quantity
 from tradex_market_data.window_loader import _qualified_candles
+from tradex_replay.backtest import BacktestEngine
 from tradex_runtime.bar_rollup import BarRollup
+from tradex_strategy.core.square_off import SquareOff
 
 DAY = datetime(2026, 12, 14)
 RELIANCE = Equity.of("NSE", "RELIANCE")
@@ -59,7 +63,7 @@ class _Inner:
 def _run(bars, tf=Timeframe.M5):
     inner = _Inner()
     roll = BarRollup(inner, tf)
-    return inner, [roll.on_bar(None, b) for b in bars]
+    return inner, [roll.on_bar(StrategyContext(), b) for b in bars]
 
 
 @pytest.mark.parametrize("utc", [False, True])
@@ -109,3 +113,82 @@ def test_other_hooks_are_forwarded():
     roll = BarRollup(inner, Timeframe.M5)
     roll.on_fill("f")
     assert inner.fills == ["f"] and roll.strategy_id == "inner-id"
+
+
+def test_stale_bucket_bar_does_not_evict_the_current_bucket():
+    bars = _minutes(9, 15, 8)  # 09:15..09:22
+    late = _bar(9, 16, 1)  # a late 09:16 bar after 09:20+ arrived
+    inner, _ = _run(bars[:6] + [late] + bars[6:], Timeframe.M5)
+    assert [c.timestamp for c in inner.bars] == [DAY.replace(hour=9, minute=15)]
+    inner, _ = _run(_minutes(9, 15, 3) + _minutes(9, 20, 2) + [late] + _minutes(9, 22, 3))
+    assert [c.timestamp for c in inner.bars] == [DAY.replace(hour=9, minute=20)]
+
+
+def test_m1_passes_through_as_naive_ist():
+    utc_bar = _bar(9, 45, utc=True)
+    assert utc_bar.timestamp.tzinfo is not None
+    inner, _ = _run([utc_bar], Timeframe.M1)
+    (got,) = inner.bars
+    assert got.timestamp == DAY.replace(hour=9, minute=45) and got.timestamp.tzinfo is None
+    assert got.ohlc == utc_bar.ohlc and got.volume == utc_bar.volume
+
+
+def test_square_off_behind_m1_rollup_triggers_in_ist_not_utc():
+    class _Quiet(_Inner):
+        def on_bar(self, context, candle):
+            return None
+
+    # SquareOff reads only position.instrument and position.quantity.value
+    position = SimpleNamespace(instrument=RELIANCE, quantity=Quantity(value=Decimal("1")))
+    roll = BarRollup(SquareOff(_Quiet(), time(15, 0), 60), Timeframe.M1)
+    ctx = StrategyContext(position=position)
+    # 14:58 IST is 09:28Z, 14:59 IST is 09:29Z: a UTC wall clock would never reach 14:59
+    assert roll.on_bar(ctx, _bar(14, 58, utc=True)) is None
+    assert roll.on_bar(ctx, _bar(14, 59, utc=True)).reason == "square_off"
+
+
+class _SmaSpy:
+    """Records the SMA(3) the strategy would read, with the bar it was read on."""
+
+    strategy_id = "spy"
+    version = "1.0.0"
+    instruments = [RELIANCE.instrument_id]
+
+    def __init__(self):
+        self.seen = []
+
+    def on_bar(self, context, candle):
+        values = context.analytics.indicator("sma", period=3)["value"]
+        self.seen.append((candle.timestamp, candle.timeframe, values[-1] if len(values) else None,
+                          len(values), context.bar_count, context.timestamp))
+        return None
+
+
+def _tape():
+    return [_bar(*divmod(9 * 60 + 15 + i, 60), n=(i * 7) % 13 + i // 3) for i in range(60)]
+
+
+def test_inner_sees_rolled_indicators_and_counts_like_a_backtest_on_rolled_bars():
+    tape = _tape()
+    rolled = _qualified_candles(
+        RELIANCE, Timeframe.M5,
+        [SimpleNamespace(interval_start=b.timestamp, payload=b) for b in tape],
+        _at(10, 30, utc=False), closed_only=False,
+    )
+    reference = _SmaSpy()
+    BacktestEngine().run(reference, list(rolled))
+    assert len(reference.seen) == 12
+
+    # live shape: the engine hands a 1m-timeframe view and its own 1m bar count
+    spy, engine_analytics = _SmaSpy(), AnalyticsRuntime()
+    roll = BarRollup(spy, Timeframe.M5)
+    for k, bar in enumerate(tape, 1):
+        engine_analytics.ingest(bar)
+        roll.on_bar(
+            StrategyContext(
+                analytics=engine_analytics.view(bar.instrument.instrument_id, Timeframe.M1),
+                bar_count=k, timestamp=bar.timestamp,
+            ),
+            bar,
+        )
+    assert spy.seen == reference.seen
