@@ -33,6 +33,8 @@ import type {
   VolatilitySurfaceResponse,
 } from "./options";
 import type { SurfaceDiagnosticsRequest, SurfaceDiagnosticsResponse } from "./surfaceDiagnostics";
+import type { ApiPath } from "./client";
+import type { BrainCycle, BrainMenu, BrainRun, BrainRunSummary, BrainTried } from "./brain";
 
 export { ApiError, AUTH_REQUIRED_MESSAGE, isAuthRequiredError };
 
@@ -1462,6 +1464,16 @@ export const api = {
     }
     return out;
   },
+
+  /* Brain Lab: the strategy brain's ledger, read-only.
+     shortcut: the brain routes are not in shared/generated/api.ts yet, so ApiPath cannot name them;
+     drop the casts after `npm run gen:api`. */
+  getBrainRuns: () => getJson<{ runs: BrainRunSummary[] }>("/api/brain/runs" as ApiPath),
+  getBrainRun: (runId: string) => getJson<BrainRun>(`/api/brain/runs/${encodeURIComponent(runId)}` as ApiPath),
+  getBrainCycles: (runId: string) =>
+    getJson<{ cycles: BrainCycle[] }>(`/api/brain/runs/${encodeURIComponent(runId)}/cycles` as ApiPath),
+  getBrainTried: (runId: string) => getJson<BrainTried>(`/api/brain/runs/${encodeURIComponent(runId)}/tried` as ApiPath),
+  getBrainMenu: () => getJson<BrainMenu>("/api/brain/menu" as ApiPath),
 };
 
 export type Api = typeof api;
