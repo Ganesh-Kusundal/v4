@@ -170,7 +170,7 @@ def _backtest_candles(instrument: Any, tf: Timeframe, start: datetime, end: date
 _BACKTEST_SLIPPAGE_BPS = Decimal("5")
 
 
-def _backtest_engine(initial_capital: Any = None) -> Any:
+def _backtest_engine(initial_capital: Any = None, **limits: Any) -> Any:
     """Build the ``BacktestEngine`` the chart backtest runs on.
 
     ``initial_capital`` accepts a bare capital value, ``None`` (the default), or
@@ -209,7 +209,8 @@ def _backtest_engine(initial_capital: Any = None) -> Any:
     if isinstance(initial_capital, dict):
         initial_capital = initial_capital.get("initial_capital")
     capital = int(initial_capital) if initial_capital else int(DEFAULT_INITIAL_CAPITAL)
-    return build_backtest_engine(BacktestConfig(initial_capital=capital))
+    # ``limits``: risk_limits / max_order_value / risk_fraction from a run spec.
+    return build_backtest_engine(BacktestConfig(initial_capital=capital), **limits)
 
 
 

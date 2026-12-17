@@ -123,7 +123,13 @@ def result_to_dict(
 _BACKTEST_SLIPPAGE_BPS = "5"
 
 
-def build_backtest_engine(config: Any = None) -> Any:
+def build_backtest_engine(
+    config: Any = None,
+    *,
+    risk_limits: Any = None,
+    max_order_value: Any = None,
+    risk_fraction: Any = None,
+) -> Any:
     """Build the one ``BacktestEngine`` every backtest entry runs on (W1E T4).
 
     Costs and risk are always on (AC-2): a ``FeeCalculator``, a
@@ -131,6 +137,9 @@ def build_backtest_engine(config: Any = None) -> Any:
     arms the cash ledger floor), and the 5 bps slippage model. ``config`` is
     a :class:`~tradex_agent.schemas.BacktestConfig` (or a plain dict
     coerced through it — unknown keys are rejected, never ignored).
+
+    ``risk_limits`` (domain ``RiskLimits``) and the two sizing values can only
+    tighten a run: they cap orders, they never switch costs or the cash floor off.
     """
     from decimal import Decimal
 
@@ -150,9 +159,11 @@ def build_backtest_engine(config: Any = None) -> Any:
         else BacktestConfig(**dict(config or {}))
     )
     # Research surface keeps shorts on: RiskManager's own default is now False (W2D).
-    risk = RiskManager(allow_short=True)
+    risk = RiskManager(allow_short=True, limits=risk_limits)
     risk.fail_closed_cash = True
+    sizing = {"max_order_value": max_order_value, "risk_fraction": risk_fraction}
     return BacktestEngine(
+        **{k: v for k, v in sizing.items() if v is not None},
         fee_calculator=FeeCalculator(),
         risk_manager=risk,
         slippage_model=PercentageSlippageModel(

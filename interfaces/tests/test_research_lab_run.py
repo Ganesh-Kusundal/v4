@@ -123,7 +123,9 @@ def _bracket_trigger_frame(symbol: str) -> pd.DataFrame:
 
 
 
-def _run(client: TestClient, symbol="ZZWAVE", strategy="sma_cross", params=None) -> dict[str, Any]:
+def _run(
+    client: TestClient, symbol="ZZWAVE", strategy="sma_cross", params=None, **extra: Any
+) -> dict[str, Any]:
     resp = client.post(
         "/api/research/runs",
         json={
@@ -133,6 +135,7 @@ def _run(client: TestClient, symbol="ZZWAVE", strategy="sma_cross", params=None)
             "interval": "5m",
             "from": _epoch(_DAYS[0]),
             "to": _epoch(_DAYS[1] + timedelta(days=1)),
+            **extra,
         },
     )
     assert resp.status_code == 202, resp.text
@@ -347,3 +350,27 @@ def test_report_figures_on_a_hand_computed_run():
     assert [p["value"] for p in stated["benchmark_curve"]] == pytest.approx([4000, 4400, 4840])
     # With none stated, the seed is the capital.
     assert _backtest_driver_payload(result, candles, report=True)["metrics"]["net_profit"] == 500.0
+
+
+_NO_LIMITS = {
+    "max_order_value": -1,
+    "max_position_value": -1,
+    "max_orders_per_minute": -1,
+    "max_daily_loss_amt": -1,
+    "max_drawdown_pct": -1,
+}
+
+
+def test_sizing_caps_the_order_a_backtest_places(client):
+    default = _run(client)
+    capped = _run(client, sizing={"max_order_value": 10_000})
+    assert default["trades"] and capped["trades"]
+    assert all(f["qty"] * f["price"] <= 10_000 for f in capped["trades"] if not f["rejected"])
+    assert max(f["qty"] for f in capped["trades"]) < max(f["qty"] for f in default["trades"])
+
+
+def test_a_risk_limit_refuses_orders_in_a_backtest(client):
+    blocked = _run(client, risk={**_NO_LIMITS, "max_order_value": 1})
+    assert not [f for f in blocked["trades"] if not f["rejected"]]
+    # All-unbounded limits are the default: the run is the unrestricted one.
+    assert _run(client, risk=_NO_LIMITS)["trades"] == _run(client)["trades"]

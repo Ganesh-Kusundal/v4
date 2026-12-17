@@ -464,6 +464,9 @@ class BacktestRunSpec:
     initial_capital: Any = 100_000
     warmup: timedelta = timedelta(days=1)
     source: str = "datalake"
+    #: Engine limits a run asked for; empty means the engine's own defaults.
+    #: Keys: risk_limits (RiskLimits), max_order_value, risk_fraction.
+    engine_limits: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -497,6 +500,18 @@ def _default_strategy_factory(
     return cls(strategy_id=f"{strategy_id}_chart", instrument=instrument, **params)
 
 
+def _engine_limits(spec: EffectiveRunSpec) -> dict[str, Any]:
+    """What the spec asks the engine to enforce, beyond its defaults."""
+    out: dict[str, Any] = {}
+    limits = risk_limits_from_mapping(_unfreeze(spec.risk))
+    if limits != risk_limits_from_mapping(None):
+        out["risk_limits"] = limits
+    for key in ("max_order_value", "risk_fraction"):
+        if spec.sizing.get(key) is not None:
+            out[key] = Decimal(str(spec.sizing[key]))
+    return out
+
+
 def _as_backtest_spec(spec: BacktestRunSpec | EffectiveRunSpec) -> BacktestRunSpec:
     if isinstance(spec, BacktestRunSpec):
         return spec
@@ -518,6 +533,7 @@ def _as_backtest_spec(spec: BacktestRunSpec | EffectiveRunSpec) -> BacktestRunSp
         initial_capital=spec.initial_capital,
         warmup=timedelta(days=spec.warmup_days),
         source=spec.source,
+        engine_limits=_engine_limits(spec),
     )
 
 
@@ -571,7 +587,7 @@ class BacktestRunService:
             strategy = wrapper
             square_off_trigger = wrapper.trigger_time
 
-        engine = self._engine_factory(spec.initial_capital)
+        engine = self._engine_factory(spec.initial_capital, **spec.engine_limits)
         tape = BacktestTape(
             warmup + window,
             warmup_count=len(warmup),
