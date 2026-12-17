@@ -23,6 +23,7 @@ from typing import Any
 
 from tradex_domain.market import Candle
 from tradex_domain.market_calendar import to_ist_naive
+from tradex_domain.utils import q2
 
 from tradex_analytics._round_trips import round_trips_from_fills
 
@@ -148,6 +149,50 @@ def _row(dimension: str, bucket: str, trips: list[_Figures]) -> DiagnosticRow:
     )
 
 
+def _fees_by_trip(result: Any, trips: Sequence[Any]) -> list[Decimal]:
+    """Each trip's fees, replaying ``fill_records`` through ``round_trips_from_fills``' pairing.
+
+    ``fill_records`` holds accepted fills only (rejections exist only as ``fills`` dicts), in the
+    same order as the ``fills`` dicts, so a fill's fee lands on the trip that fill belongs to:
+    scale-ins and closing fills on the open trip, a re-entry on the next one, and a reversing
+    fill's fee split by the quantity it gives each side. Fees of a position still open at the end
+    belong to no trip.
+    """
+    out = [Decimal(0)] * len(trips)
+    slots: dict[str, list[int]] = {}  # instrument -> its trips' indices, in completion order
+    for i, trip in enumerate(trips):
+        slots.setdefault(trip.symbol, []).append(i)
+    position: dict[str, Decimal] = {}
+    done: dict[str, int] = {}  # trips of the instrument completed so far
+
+    def charge(name: str, offset: int, amount: Decimal) -> None:
+        ours = slots.get(name, ())
+        if done.get(name, 0) + offset < len(ours):
+            out[ours[done.get(name, 0) + offset]] += amount
+
+    fills = sorted(getattr(result, "fill_records", ()), key=lambda f: f.timestamp)
+    for fill in fills:
+        name = str(fill.instrument.instrument_id)
+        qty = q2(Decimal(str(float(fill.quantity.value))))  # same quantisation as the pairing
+        if qty == 0 or q2(Decimal(str(float(fill.price.value)))) <= 0:
+            continue
+        fee = fill.fees.amount if fill.fees is not None else Decimal(0)
+        signed = qty if str(getattr(fill.side, "value", fill.side)).upper() == "BUY" else -qty
+        held = position.get(name, Decimal(0))
+        if held == 0 or (held > 0) == (signed > 0):
+            charge(name, 0, fee)
+            position[name] = held + signed
+            continue
+        matched = min(abs(held), qty)
+        closing = fee * matched / qty
+        charge(name, 0, closing)
+        position[name] = held + signed
+        if position[name] == 0 or (position[name] > 0) != (held > 0):
+            done[name] = done.get(name, 0) + 1
+            charge(name, 0, fee - closing)  # a reversal's remainder opens the next trip
+    return out
+
+
 def build_diagnostics(result: Any, bars: Sequence[Candle]) -> Diagnostics:
     """Tabulate *result*'s round trips by context, using *bars* (any instruments) for labels."""
     by_instrument: dict[str, list[Candle]] = {}
@@ -155,33 +200,21 @@ def build_diagnostics(result: Any, bars: Sequence[Candle]) -> Diagnostics:
         by_instrument.setdefault(str(bar.instrument.instrument_id), []).append(bar)
     stamps = {k: [to_ist_naive(b.timestamp) for b in v] for k, v in by_instrument.items()}
 
-    # shortcut: fees are matched to a trip by scanning that instrument's fills, O(trips x fills);
-    # upgrade to bisect if a slice ever holds tens of thousands of fills per instrument.
-    fills_of: dict[str, list[tuple[Any, Decimal]]] = {}
-    for fill in getattr(result, "fill_records", ()):
-        fee = fill.fees.amount if fill.fees is not None else Decimal(0)
-        fills_of.setdefault(str(fill.instrument.instrument_id), []).append(
-            (to_ist_naive(fill.timestamp), fee)
-        )
-    claimed: set[tuple[str, int]] = set()  # a reversing fill's fee belongs to the trip it closes
+    trips = round_trips_from_fills(result.fills)
+    fees = _fees_by_trip(result, trips)
 
     labelled: list[tuple[Mapping[str, str], _Figures]] = []
-    trips = sorted(round_trips_from_fills(result.fills), key=lambda t: to_ist_naive(t.exit_time))
-    for trip in trips:
+    for trip, trip_fees in zip(trips, fees, strict=True):
         name = trip.symbol
         series, times = by_instrument.get(name), stamps.get(name)
         if not series:
             raise ValueError(f"round trip in {name} has no bars to label it with")
         entry, exit_ = to_ist_naive(trip.entry_time), to_ist_naive(trip.exit_time)
 
-        fees = Decimal(0)
-        for i, (when, fee) in enumerate(fills_of.get(name, ())):
-            if entry <= when <= exit_ and (name, i) not in claimed:
-                claimed.add((name, i))
-                fees += fee
-
         first = bisect_left(times, entry)
         span = series[first : bisect_right(times, exit_)]
+        if not span:
+            raise ValueError(f"round trip in {name} ({entry} to {exit_}) has no bars in the window")
         if trip.side == "LONG":
             adverse = trip.entry_price - min(b.ohlc.low.value for b in span)
         else:
@@ -189,7 +222,7 @@ def build_diagnostics(result: Any, bars: Sequence[Candle]) -> Diagnostics:
         mae = max(adverse, Decimal(0)) * trip.quantity
 
         label = label_context(series, max(first - 1, 0))
-        labelled.append((label, (trip.gross_pnl - fees, fees, mae)))
+        labelled.append((label, (trip.gross_pnl - trip_fees, trip_fees, mae)))
 
     rows: list[DiagnosticRow] = []
     for dimension in DIMENSIONS:

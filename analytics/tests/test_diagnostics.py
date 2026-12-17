@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
 from tradex_analytics.diagnostics import build_diagnostics, label_context
 from tradex_domain import OHLC, Candle, Timeframe
 from tradex_domain.enums import OrderSide
@@ -233,3 +234,47 @@ def test_to_dict_is_json_serialisable() -> None:
     assert set(payload) == {"rows", "scorecard", "skipped_by_reason"}
     assert json.loads(text)["scorecard"]["net_pnl"] == -12.0
     assert payload["rows"][0]["dimension"] in DIMENSIONS
+
+
+def test_fees_follow_the_fill_not_the_time_window() -> None:
+    # An exit and a re-entry share 14:00: the re-entry's fee belongs to the second trip.
+    bars = [
+        _bar(A, _at(D1, hhmm), 100)
+        for hhmm in ("09:15", "09:16", "09:17", "13:59", "14:00", "14:05")
+    ]
+    fills = [
+        (A, "BUY", 10, 100, _at(D1, "09:17"), 2),
+        (A, "SELL", 10, 103, _at(D1, "14:00"), 2),
+        (A, "BUY", 10, 103, _at(D1, "14:00"), 2),
+        (A, "SELL", 10, 104, _at(D1, "14:05"), 2),
+    ]
+    diag = build_diagnostics(_result(fills), bars)
+    by = {(r.dimension, r.bucket): r for r in diag.rows}
+    assert (by[("time", "open")].fees, by[("time", "open")].net_pnl) == (Decimal(4), Decimal(26))
+    assert (by[("time", "mid")].fees, by[("time", "mid")].net_pnl) == (Decimal(4), Decimal(6))
+
+
+def test_a_reversing_fill_splits_its_fee_by_quantity() -> None:
+    # One SELL of 15 closes a long of 10 and opens a short of 5: fee 3 splits 2 and 1.
+    bars = [
+        _bar(A, _at(D1, hhmm), 100)
+        for hhmm in ("09:15", "09:16", "09:17", "13:59", "14:00", "14:05")
+    ]
+    fills = [
+        (A, "BUY", 10, 100, _at(D1, "09:17"), 1),
+        (A, "SELL", 15, 103, _at(D1, "14:00"), 3),
+        (A, "BUY", 5, 101, _at(D1, "14:05"), 1),
+    ]
+    by = {(r.dimension, r.bucket): r for r in build_diagnostics(_result(fills), bars).rows}
+    assert (by[("time", "open")].fees, by[("time", "open")].net_pnl) == (Decimal(3), Decimal(27))
+    assert (by[("time", "mid")].fees, by[("time", "mid")].net_pnl) == (Decimal(2), Decimal(8))
+
+
+def test_a_trip_outside_the_supplied_bars_names_the_instrument() -> None:
+    bars = [_bar(A, _at(D1, "09:15"), 100)]
+    fills = [
+        (A, "BUY", 1, 100, _at(D2, "09:17"), 0),
+        (A, "SELL", 1, 101, _at(D2, "09:18"), 0),
+    ]
+    with pytest.raises(ValueError, match="AAA"):
+        build_diagnostics(_result(fills), bars)
