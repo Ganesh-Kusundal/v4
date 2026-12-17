@@ -210,10 +210,16 @@ def _execute_backtested(spec: Any) -> dict[str, Any]:
         output.window_candles,
         report=True,
         initial_capital=spec.initial_capital,
+        intraday=Timeframe(spec.interval) is not Timeframe.D1,
         square_off=output.square_off_applied,
         square_off_trigger=output.square_off_trigger,
     )
-    payload["source"] = output.source
+    payload.update(
+        source=output.source,
+        bars_used=output.bars_used,
+        fill_model=spec.fill_model,
+        square_off_applied=output.square_off_applied,
+    )
     return payload
 
 

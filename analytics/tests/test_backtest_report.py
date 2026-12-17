@@ -7,8 +7,9 @@ from decimal import Decimal
 
 import pytest
 from tradex_analytics import (
+    build_backtest_report,
     days_open_at_close,
-    exit_reasons_by_time,
+    exit_reasons,
     round_trips_from_fills,
     square_off_end_of_day,
     trade_summary,
@@ -107,8 +108,8 @@ def _fill(minute: int, side: str, qty: int, *, kind=None, reason="", rejected=Fa
 
 
 def _reason_of_each_trip(fills):
-    reasons = exit_reasons_by_time(fills)
-    return [reasons.get(t.exit_time, "missing") for t in round_trips_from_fills(fills)]
+    reasons = exit_reasons(fills)
+    return [reasons.get((t.symbol, t.exit_time), "missing") for t in round_trips_from_fills(fills)]
 
 
 def test_exit_reason_of_a_stop_a_target_and_a_signal() -> None:
@@ -227,3 +228,143 @@ def test_square_off_end_of_day_is_clean_when_fill_closes_on_the_last_bar() -> No
         "square_off_missing_bar": 0,
         "square_off_reason": None,
     }
+
+
+# ---- two instruments: positions and reasons are per instrument ---------------------
+
+
+def _leg(inst: str, minute: int, side: str, qty: int = 10, *, kind=None, reason=""):
+    return {**_fill(minute, side, qty, kind=kind, reason=reason), "instrument": inst}
+
+
+def _offsetting_book():
+    """A long and a short that net to zero as a stream, closing at one timestamp."""
+    return [
+        _leg("NSE:A", 0, "BUY"), _leg("NSE:B", 0, "SELL"),
+        _leg("NSE:A", 5, "SELL", kind="stop"), _leg("NSE:B", 5, "BUY", kind="target"),
+    ]
+
+
+def test_exit_reasons_are_keyed_by_instrument_and_time() -> None:
+    reasons = exit_reasons(_offsetting_book())
+    t5 = datetime(2026, 9, 23, 10, 5)
+    assert reasons == {("NSE:A", t5): "stop", ("NSE:B", t5): "target"}
+
+
+def test_day_end_position_is_per_instrument() -> None:
+    from datetime import time
+
+    fills = [_leg("NSE:A", 0, "BUY"), _leg("NSE:B", 0, "SELL")]  # nets to zero, both open
+    assert days_open_at_close(fills, _BARS) == 2
+    status = square_off_end_of_day(fills, _BARS, time(15, 0))
+    assert status["open_at_day_end"] == 2
+
+
+# ---- build_backtest_report ----------------------------------------------------------
+
+
+def _epoch(ts: datetime) -> int:
+    return int(ts.timestamp())
+
+
+def _result(fills=(), **over):
+    from types import SimpleNamespace
+
+    base = {
+        "fills": list(fills), "total_return": 0.1, "volatility": 0.2, "sortino": 1.5,
+        "calmar": 2.5, "exposure": 0.4,
+    }
+    return SimpleNamespace(**{**base, **over})
+
+
+def _report(values, closes=None, *, result=None, start=datetime(2026, 9, 23, 10, 0), **kw):
+    times = [start + timedelta(minutes=5 * i) for i in range(len(values))]
+    points = [{"time": _epoch(t), "value": v} for t, v in zip(times, values, strict=True)]
+    return build_backtest_report(
+        result or _result(), equity_points=points, bar_times=times,
+        closes=closes if closes is not None else [100.0 + i for i in range(len(values))],
+        capital=100.0, to_epoch=_epoch, **kw,
+    )
+
+
+def test_report_without_trades_has_null_trade_metrics_and_no_square_off() -> None:
+    rep = _report([100.0, 101.0, 102.0])
+    assert rep["round_trips"] == []
+    m = rep["metrics"]
+    assert m["num_round_trips"] == 0 and m["win_rate"] is None
+    assert m["open_at_day_end"] is None and m["square_off_reason"] is None
+    assert m["net_profit"] == 2.0
+
+
+def test_report_with_no_equity_points_has_null_net_profit_and_no_benchmark() -> None:
+    rep = _report([], closes=[])
+    assert rep["metrics"]["net_profit"] is None
+    assert rep["metrics"]["benchmark_return"] is None
+    assert rep["equity_curve"] == [] and rep["benchmark_curve"] == []
+    assert rep["drawdown_episodes"]["available"] is False
+    assert rep["drawdown_episodes"]["reason"] == "empty_path"
+
+
+def test_report_with_fewer_closes_than_equity_points_drops_the_benchmark(caplog) -> None:
+    rep = _report([100.0, 101.0, 102.0], closes=[100.0, 101.0])
+    assert rep["benchmark_curve"] == [] and rep["metrics"]["benchmark_return"] is None
+    assert len(rep["equity_curve"]) == 3  # the run itself is intact
+    assert "benchmark" in caplog.text
+
+
+def test_benchmark_shares_the_time_axis_and_carries_its_own_drawdown() -> None:
+    rep = _report([100.0, 110.0, 99.0], closes=[100.0, 120.0, 90.0])
+    assert [p["time"] for p in rep["benchmark_curve"]] == [p["time"] for p in rep["equity_curve"]]
+    assert [p["value"] for p in rep["benchmark_curve"]] == pytest.approx([100.0, 120.0, 90.0])
+    assert [p["drawdown"] for p in rep["benchmark_curve"]] == pytest.approx([0.0, 0.0, -0.25])
+    assert rep["metrics"]["benchmark_return"] == pytest.approx(-0.1)
+
+
+def test_equity_points_carry_a_fractional_drawdown_and_episodes_agree() -> None:
+    rep = _report([100.0, 110.0, 99.0, 104.5, 121.0, 110.0])
+    assert [p["drawdown"] for p in rep["equity_curve"]] == pytest.approx(
+        [0.0, 0.0, -0.1, -0.05, 0.0, -1 / 11]
+    )
+    assert [p["value"] for p in rep["equity_curve"]] == [100.0, 110.0, 99.0, 104.5, 121.0, 110.0]
+    eps = rep["drawdown_episodes"]
+    assert eps["available"] is True and eps["reason"] is None and eps["total"] == 2
+    t = [p["time"] for p in rep["equity_curve"]]
+    first, second = eps["items"]  # deepest first
+    assert first["depth"] == pytest.approx(0.1)
+    assert (first["peak"], first["trough"], first["recovery"]) == (t[1], t[2], t[4])
+    assert first["duration_bars"] == 3
+    assert second["recovery"] is None and second["duration_bars"] == 1
+    assert eps["current"] == second
+
+
+def test_drawdown_episodes_are_unavailable_for_a_non_positive_curve() -> None:
+    eps = _report([100.0, 0.0, 50.0])["drawdown_episodes"]
+    assert eps["available"] is False and eps["reason"] == "non_positive_wealth"
+    assert eps["items"] == [] and eps["total"] is None and eps["current"] is None
+
+
+def test_cagr_is_null_for_an_intraday_run_and_a_number_for_a_daily_one() -> None:
+    times = [datetime(2026, 1, 1, 10), datetime(2026, 4, 2, 10)]  # 91 days
+    points = [{"time": _epoch(t), "value": v} for t, v in zip(times, (100.0, 110.0), strict=True)]
+
+    def go(**kw):
+        return build_backtest_report(
+            _result(total_return=0.1), equity_points=points, bar_times=times,
+            closes=[100.0, 110.0], capital=100.0, to_epoch=_epoch, **kw,
+        )["metrics"]["cagr"]
+
+    assert go() == pytest.approx(1.1 ** (365 / 91) - 1)
+    assert go(intraday=True) is None
+
+
+def test_exposure_is_the_position_results_figure() -> None:
+    assert _report([100.0, 101.0], result=_result(exposure=0.37))["metrics"]["exposure"] == 0.37
+
+
+def test_two_instruments_closing_together_keep_their_own_rows_and_reasons() -> None:
+    rep = _report([100.0, 101.0, 102.0], result=_result(_offsetting_book()))
+    rows = {r["instrument"]: r for r in rep["round_trips"]}
+    assert set(rows) == {"NSE:A", "NSE:B"}
+    assert rows["NSE:A"]["exit_reason"] == "stop" and rows["NSE:A"]["side"] == "LONG"
+    assert rows["NSE:B"]["exit_reason"] == "target" and rows["NSE:B"]["side"] == "SHORT"
+    assert rep["metrics"]["num_round_trips"] == 2

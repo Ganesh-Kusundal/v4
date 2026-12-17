@@ -6,7 +6,7 @@ from tradex_analytics._math import (
 )
 from tradex_analytics._round_trips import (
     days_open_at_close,
-    exit_reasons_by_time,
+    exit_reasons,
     square_off_end_of_day,
 )
 from tradex_analytics.engine import AnalyticsEngine
@@ -45,6 +45,7 @@ from tradex_analytics.trade_metrics import (
     Statistics,
     StrategyPnl,
     Trade,
+    build_backtest_report,
     compute_statistics,
     pnl_by_strategy,
     positions_pnl_by_strategy,
@@ -114,7 +115,8 @@ __all__ = [
     "round_trips_from_fills",
     "days_open_at_close",
     "square_off_end_of_day",
-    "exit_reasons_by_time",
+    "exit_reasons",
+    "build_backtest_report",
     "trade_summary",
     "rsi",
     "sharpe_ratio",

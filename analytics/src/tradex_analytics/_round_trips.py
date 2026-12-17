@@ -494,12 +494,7 @@ def _closed_trip(
 
 
 def _signed_fills(records: Sequence[Any]) -> list[tuple[datetime, Decimal, Any]]:
-    """Non-rejected fills as ``(time, signed quantity, record)``, oldest first.
-
-    shortcut: one position for the whole stream, not one per instrument —
-    callers pass a single instrument's fills; per-instrument keys if a
-    multi-symbol result ever needs these.
-    """
+    """Non-rejected fills as ``(time, signed quantity, record)``, oldest first."""
     out: list[tuple[datetime, Decimal, Any]] = []
     for record in records:
         if _field(record, "rejected"):
@@ -513,48 +508,69 @@ def _signed_fills(records: Sequence[Any]) -> list[tuple[datetime, Decimal, Any]]
     return out
 
 
-def exit_reasons_by_time(records: Sequence[Any]) -> dict[datetime, str | None]:
-    """What closed the position at each time a fill reduced it.
+def _instrument_name(record: Any) -> str | None:
+    """The instrument a fill record names (``None`` if it names none)."""
+    named = _field(record, "instrument")
+    return None if named is None else str(getattr(named, "instrument_id", named))
 
-    A fill *reduces* when it opposes the position it finds, which covers a
-    partial exit and the closing leg of a reversal. A protective exit is named
-    by its ``exit_kind`` (``"stop"``/``"target"``); any other exit by the
-    ``reason`` of the signal behind it; ``None`` when the record names neither.
-    The first reducing fill at a time wins. Look a trip up by its ``exit_time``.
+
+def exit_reasons(records: Sequence[Any]) -> dict[tuple[str | None, datetime], str | None]:
+    """What closed an instrument's position, keyed by ``(instrument, time)``.
+
+    A fill *reduces* when it opposes the position that instrument holds, which
+    covers a partial exit and the closing leg of a reversal. A protective exit
+    is named by its ``exit_kind`` (``"stop"``/``"target"``); any other exit by
+    the ``reason`` of the signal behind it; ``None`` when the record names
+    neither. The first reducing fill at a time wins. Look a trip up by
+    ``(trip.symbol, trip.exit_time)``: positions are per instrument, so two
+    instruments closing at one timestamp keep their own reasons.
     """
-    reasons: dict[datetime, str | None] = {}
-    position = Decimal(0)
+    reasons: dict[tuple[str | None, datetime], str | None] = {}
+    positions: dict[str | None, Decimal] = {}
     for when, signed, record in _signed_fills(records):
+        name = _instrument_name(record)
+        position = positions.get(name, Decimal(0))
         if position * signed < 0:
             reasons.setdefault(
-                when, _field(record, "exit_kind") or _field(record, "reason") or None
+                (name, when), _field(record, "exit_kind") or _field(record, "reason") or None
             )
-        position += signed
+        positions[name] = position + signed
     return reasons
+
+
+def _open_after_each_day(
+    records: Sequence[Any], last_bar: dict[Any, datetime]
+) -> list[tuple[Any, bool]]:
+    """``(day, any instrument still holds a position after the day's last bar)``."""
+    fills = sorted(
+        ((to_ist_naive(w), _instrument_name(r), s) for w, s, r in _signed_fills(records)),
+        key=lambda row: row[0],
+    )
+    positions: dict[str | None, Decimal] = {}
+    cursor = 0
+    out = []
+    for day, day_end in sorted(last_bar.items()):
+        while cursor < len(fills) and fills[cursor][0] <= day_end:
+            _, name, signed = fills[cursor]
+            positions[name] = positions.get(name, Decimal(0)) + signed
+            cursor += 1
+        out.append((day, any(positions.values())))
+    return out
 
 
 def days_open_at_close(records: Sequence[Any], bar_times: Iterable[datetime]) -> int:
     """Trading days whose last bar still had an open position.
 
-    A day is the calendar date of a bar in *bar_times*; the position is what the
-    non-rejected *records* leave after every fill at or before that day's last
-    bar. Fill and bar stamps are compared as IST wall clock.
+    A day is the calendar date of a bar in *bar_times*; a position is open when
+    the non-rejected *records* leave any instrument non-flat after every fill at
+    or before that day's last bar. Fill and bar stamps are compared as IST wall
+    clock.
     """
     last_bar: dict[Any, datetime] = {}
     for stamp in bar_times:
         stamp = to_ist_naive(stamp)
         last_bar[stamp.date()] = max(stamp, last_bar.get(stamp.date(), stamp))
-    fills = [(to_ist_naive(w), s) for w, s, _ in _signed_fills(records)]
-    fills.sort(key=lambda row: row[0])
-    position = Decimal(0)
-    cursor = 0
-    open_days = 0
-    for day_end in sorted(last_bar.values()):
-        while cursor < len(fills) and fills[cursor][0] <= day_end:
-            position += fills[cursor][1]
-            cursor += 1
-        open_days += position != 0
-    return open_days
+    return sum(is_open for _, is_open in _open_after_each_day(records, last_bar))
 
 
 def square_off_end_of_day(
@@ -578,18 +594,9 @@ def square_off_end_of_day(
         last_bar[day] = max(stamp, last_bar.get(day, stamp))
         if stamp.time() >= trigger_time:
             trigger_seen.add(day)
-    fills = [(to_ist_naive(w), s) for w, s, _ in _signed_fills(records)]
-    fills.sort(key=lambda row: row[0])
-    position = Decimal(0)
-    cursor = 0
-    open_days = 0
-    unfilled = 0
-    missing = 0
-    for day, day_end in sorted(last_bar.items()):
-        while cursor < len(fills) and fills[cursor][0] <= day_end:
-            position += fills[cursor][1]
-            cursor += 1
-        if position != 0:
+    open_days = unfilled = missing = 0
+    for day, is_open in _open_after_each_day(records, last_bar):
+        if is_open:
             open_days += 1
             if day in trigger_seen:
                 unfilled += 1

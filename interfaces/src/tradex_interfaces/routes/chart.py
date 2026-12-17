@@ -290,88 +290,13 @@ def _validate_layout_id(layout_id: str) -> None:
         raise HTTPException(status_code=422, detail="layout_id must be 1..256 chars")
 
 
-def _report_extras(
-    result: Any,
-    candles: list[Any],
-    equity_points: list[dict[str, Any]],
-    capital: float,
-    square_off: bool,
-    square_off_trigger: Any | None = None,
-) -> dict[str, Any]:
-    """Wire mapping of the run report: the numbers come from ``tradex_analytics``.
-
-    Trip P&L is gross of fees: ``round_trips_from_fills`` rows carry no costs.
-    """
-    from datetime import time
-
-    from tradex_analytics import (
-        exit_reasons_by_time,
-        round_trips_from_fills,
-        square_off_end_of_day,
-        total_return,
-        trade_summary,
-    )
-    from tradex_analytics.reports import buy_and_hold, cagr
-
-    trips = round_trips_from_fills(result.fills)
-    reasons = exit_reasons_by_time(result.fills)
-    round_trips = [
-        {
-            "entry_time": _ist_to_utc_seconds(t.entry_time),
-            "exit_time": _ist_to_utc_seconds(t.exit_time),
-            "side": t.side,
-            "qty": float(t.quantity),
-            "entry_price": float(t.entry_price),
-            "exit_price": float(t.exit_price),
-            "gross_pnl": float(t.gross_pnl),
-            "return_pct": float(t.gross_pnl / (t.entry_price * t.quantity)) * 100,
-            "holding_minutes": t.holding_period.total_seconds() / 60,
-            "exit_reason": reasons.get(t.exit_time),
-        }
-        for t in trips
-    ]
-    closes = [float(c.ohlc.close.value) for c in candles[len(candles) - len(equity_points):]]
-    held = buy_and_hold(closes, capital)
-    benchmark_curve = [
-        {"time": p["time"], "value": v} for p, v in zip(equity_points, held, strict=True)
-    ] if held else []
-    days = (candles[-1].timestamp - candles[0].timestamp).total_seconds() / 86400 if candles else 0
-    if square_off:
-        status = square_off_end_of_day(
-            result.fills,
-            [c.timestamp for c in candles],
-            square_off_trigger or time(0, 0),
-        )
-    else:
-        status = {
-            "open_at_day_end": None,
-            "square_off_unfilled": None,
-            "square_off_missing_bar": None,
-            "square_off_reason": None,
-        }
-    return {
-        "metrics": {
-            **trade_summary(trips),
-            "net_profit": equity_points[-1]["value"] - capital if equity_points else None,
-            "benchmark_return": total_return(held) if held else None,
-            "cagr": cagr(float(result.total_return), days),
-            "volatility": float(result.volatility),
-            "sortino": float(result.sortino),
-            "calmar": float(result.calmar),
-            "exposure": float(result.exposure),
-            **status,
-        },
-        "round_trips": round_trips,
-        "benchmark_curve": benchmark_curve,
-    }
-
-
 def _backtest_driver_payload(
     result: Any,
     candles: list[Any],
     *,
     report: bool = False,
     initial_capital: float | None = None,
+    intraday: bool = False,
     square_off: bool = False,
     square_off_trigger: Any | None = None,
 ) -> dict[str, Any]:
@@ -381,9 +306,11 @@ def _backtest_driver_payload(
     route has always meant them; research runs (T5) and the lake simulator
     driver path (T6) reuse this so every driver-backed route agrees.
 
-    ``report=True`` adds the standard metrics, ``round_trips`` and
-    ``benchmark_curve`` (research runs only: ``BacktestResponse`` forbids
-    extra top-level keys). ``initial_capital`` defaults to the curve's seed.
+    ``report=True`` merges in ``tradex_analytics.build_backtest_report`` (research
+    runs only: ``BacktestResponse`` forbids extra top-level keys): the standard
+    metrics, ``round_trips``, ``benchmark_curve``, ``drawdown_episodes``, and
+    ``drawdown`` on each equity point. ``initial_capital`` defaults to the
+    curve's seed.
     """
     # The engine's curve is the initial-capital seed followed by one
     # mark per candle; drop the seed so point i rides candle i's time.
@@ -436,8 +363,17 @@ def _backtest_driver_payload(
     if report:
         # The seed (first equity value) is the capital when none was stated.
         capital = float(initial_capital or (result.equity_curve[0] if result.equity_curve else 0))
-        extras = _report_extras(
-            result, candles, equity_points, capital, square_off,
+        from tradex_analytics import build_backtest_report
+
+        extras = build_backtest_report(
+            result,
+            equity_points=equity_points,
+            bar_times=[c.timestamp for c in candles],
+            closes=[float(c.ohlc.close.value) for c in candles],
+            capital=capital,
+            to_epoch=_ist_to_utc_seconds,
+            intraday=intraday,
+            square_off=square_off,
             square_off_trigger=square_off_trigger,
         )
         payload["metrics"].update(extras.pop("metrics"))

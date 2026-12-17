@@ -150,6 +150,10 @@ def _run(
     raise AssertionError("run did not settle")
 
 
+def _without_drawdown(curve: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in p.items() if k != "drawdown"} for p in curve]
+
+
 def _ist(seconds: int) -> datetime:
     return datetime.fromtimestamp(seconds, tz=UTC).astimezone(IST_ZONE)
 
@@ -174,8 +178,9 @@ def test_a_protective_exit_is_named_by_its_leg(client, symbol, reason):
     assert trips[0]["exit_reason"] == reason
     assert {
         "entry_time", "exit_time", "side", "qty", "entry_price", "exit_price",
-        "gross_pnl", "return_pct", "holding_minutes", "exit_reason",
+        "gross_pnl", "return_pct", "holding_minutes", "exit_reason", "instrument",
     } == trips[0].keys()
+    assert trips[0]["instrument"] == f"NSE:{symbol}"
 
 
 def test_a_signal_exit_carries_the_signals_reason(client):
@@ -293,7 +298,7 @@ def test_chart_and_research_agree_on_the_in_window_run():
     assert not {"round_trips", "benchmark_curve", "source"} & set(chart)
     for key in _OLD_METRIC_KEYS:
         assert chart["metrics"][key] == pytest.approx(researched["metrics"][key]), key
-    assert chart["equity_curve"] == researched["equity_curve"]
+    assert chart["equity_curve"] == _without_drawdown(researched["equity_curve"])
     assert chart["trades"] == researched["trades"]
 
 
@@ -315,7 +320,7 @@ def test_report_keys_leave_the_old_payload_untouched():
     assert set(plain) == {"metrics", "equity_curve", "trades"}
     assert reported["metrics"].keys() > plain["metrics"].keys()
     assert {k: reported["metrics"][k] for k in plain["metrics"]} == plain["metrics"]
-    assert reported["equity_curve"] == plain["equity_curve"]
+    assert _without_drawdown(reported["equity_curve"]) == plain["equity_curve"]
     assert reported["trades"] == plain["trades"]
     assert plain["metrics"]["num_trades"] > 0
 
@@ -350,6 +355,21 @@ def test_report_figures_on_a_hand_computed_run():
     assert [p["value"] for p in stated["benchmark_curve"]] == pytest.approx([4000, 4400, 4840])
     # With none stated, the seed is the capital.
     assert _backtest_driver_payload(result, candles, report=True)["metrics"]["net_profit"] == 500.0
+
+
+def test_run_carries_its_metadata_drawdown_and_no_intraday_cagr(client):
+    result = _run(client)
+    assert result["source"] == "datalake"
+    assert result["fill_model"] == "simulated"
+    assert result["square_off_applied"] is False
+    assert result["bars_used"] == len(result["equity_curve"]) > 0
+    assert result["metrics"]["cagr"] is None  # 5m run: never annualised
+    assert all(p["drawdown"] <= 0 for p in result["equity_curve"] + result["benchmark_curve"])
+    episodes = result["drawdown_episodes"]
+    assert episodes["available"] is True and episodes["total"] == len(episodes["items"])
+    deepest = min(p["drawdown"] for p in result["equity_curve"])
+    assert (episodes["items"][0]["depth"] if episodes["items"] else 0) == pytest.approx(-deepest)
+    assert _run(client, params={"square_off_time": "15:00"})["square_off_applied"] is True
 
 
 _NO_LIMITS = {
