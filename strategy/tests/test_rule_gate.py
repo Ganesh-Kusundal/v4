@@ -238,3 +238,44 @@ def test_dropped_entries_are_not_reachable_through_the_gates_signals():
     assert out[0] is None and out[1] is not None
     assert gate.signals == [out[1]]  # the allowed entry once, the dropped one never
     assert [s.reason for s in gate.skipped] == ["side"]
+
+
+class _Hooked(_Inner):
+    """An inner strategy that wants to hear about the entries the gate drops."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.emitted, self.dropped = [], []
+
+    def on_bar(self, context, candle):
+        signal = super().on_bar(context, candle)
+        if signal is not None:
+            self.emitted.append(signal)
+        return signal
+
+    def on_signal_dropped(self, signal):
+        self.dropped.append(signal)
+
+
+def test_a_dropped_entry_is_reported_to_the_inner_strategy_once():
+    bars = [_bar(D1, 9, 30), _bar(D1, 9, 31)]
+    inner = _Hooked({bars[0].timestamp: SELL, bars[1].timestamp: BUY})
+    out = _run(RuleGate(inner, RuleSet("sma_cross", {}, side="long", entry_window=WIDE)), bars)
+    assert out[0] is None and out[1] is not None
+    assert len(inner.dropped) == 1 and inner.dropped[0] is inner.emitted[0]
+
+
+def test_allowed_entries_and_exits_are_not_reported():
+    bars = [_bar(D1, 9, 30), _bar(D1, 9, 31)]
+    inner = _Hooked({bars[0].timestamp: BUY, bars[1].timestamp: SELL})
+    gate = RuleGate(inner, RuleSet("sma_cross", {}, side="long", entry_window=WIDE))
+    assert gate.on_bar(_ctx(bars[0]), bars[0]) is not None  # allowed entry
+    assert gate.on_bar(_ctx(bars[1], qty=10), bars[1]) is not None  # exit of the long
+    assert inner.dropped == []
+
+
+def test_an_inner_without_the_hook_is_dropped_from_as_before():
+    bars = [_bar(D1, 9, 30)]
+    gate = _gate({bars[0].timestamp: SELL}, side="long")
+    assert _run(gate, bars) == [None]
+    assert [s.reason for s in gate.skipped] == ["side"]

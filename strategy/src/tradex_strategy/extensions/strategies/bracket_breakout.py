@@ -43,10 +43,6 @@ from tradex_domain.value_objects import Price
 from tradex_strategy.core.definitions import StrategyDefinition
 from tradex_strategy.core.signal_builder import build_signal, register_strategy
 
-#: A context with no ``position`` attribute carries no position information:
-#: unknown, which is not the same as flat.
-_UNKNOWN = object()
-
 
 class BracketBreakoutStrategy:
     """Break out of an N-bar range, protected by an ATR stop and an R target.
@@ -163,13 +159,6 @@ class BracketBreakoutStrategy:
         self._closes.append(close)
         if backstop is not None:
             return backstop
-        # An entry fills before the next bar's on_bar, so a marked position the
-        # engine shows flat on a later bar never filled (dropped or rejected).
-        held = getattr(context, "position", _UNKNOWN)
-        if not touched and self._position is not None and held is not _UNKNOWN and (
-            held is None or held.quantity.value == 0
-        ):
-            self._position = None
         # No entry on the bar that touched a level, as before.
         if touched or self._position is not None:
             return None
@@ -185,6 +174,15 @@ class BracketBreakoutStrategy:
 
     def on_fill(self, context: StrategyContext, fill: Any) -> None:
         """No-op fill hook — the position is tracked from the entry decision."""
+
+    def on_signal_dropped(self, signal: Signal) -> None:
+        """A wrapper dropped *signal* before it became an order.
+
+        If it is the entry the position was marked for (the same object, so the
+        match is exact), forget the position so it cannot block the next entry.
+        """
+        if self._position is not None and self._position.get("signal") is signal:
+            self._position = None
 
     def on_event(self, event: object) -> None:
         """No-op event hook."""
@@ -259,8 +257,11 @@ class BracketBreakoutStrategy:
             if side is OrderSide.BUY
             else reference - self._reward * risk
         )
-        self._position = {"side": side, "entry": reference, "stop": stop, "target": target}
-        return self._signal(side, reason, timestamp, stop=stop, target=target)
+        signal = self._signal(side, reason, timestamp, stop=stop, target=target)
+        self._position = {
+            "side": side, "entry": reference, "stop": stop, "target": target, "signal": signal,
+        }
+        return signal
 
     def _simple_atr(self) -> float | None:
         """Average true range over the trailing *atr_period* bars.

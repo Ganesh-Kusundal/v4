@@ -172,6 +172,9 @@ class RuleGate:
             return signal
         self.skipped.append(SkippedSetup(instrument_id, candle.timestamp, direction, reason))
         self._dropped[id(signal)] = signal
+        dropped = getattr(self._inner, "on_signal_dropped", None)
+        if callable(dropped):
+            dropped(signal)
         return None
 
     @staticmethod
