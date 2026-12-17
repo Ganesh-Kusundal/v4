@@ -1,0 +1,135 @@
+"""Strategy brain run functions: cost stress, rule set, square-off, warm-up.
+
+Bars are 5-minute candles built in memory; no lake, no broker.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+
+import pytest
+from tradex_agent.brain_runs import full_params, make_run_fn
+from tradex_agent.tools import build_backtest_engine
+from tradex_domain import OHLC, Candle, Price, Quantity, Timeframe
+from tradex_domain.instruments import Equity
+from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
+from tradex_execution.fees import FeeCalculator
+from tradex_strategy.extensions.strategies.sma_cross import SmaCrossStrategy
+
+_DAY = date(2026, 9, 24)
+
+
+def _bars(prices, *, symbol="ZZA", day=_DAY) -> list[Candle]:
+    """One 5-minute bar per price from 09:15; open is the previous close."""
+    out, prev = [], prices[0]
+    start = datetime.combine(day, time(9, 15))
+    for i, px in enumerate(prices):
+        o, c = Decimal(str(prev)), Decimal(str(px))
+        out.append(
+            Candle(
+                instrument=Equity.of("NSE", symbol),
+                timeframe=Timeframe.M5,
+                ohlc=OHLC(
+                    open=Price(value=o),
+                    high=Price(value=max(o, c) + Decimal("0.5")),
+                    low=Price(value=min(o, c) - Decimal("0.5")),
+                    close=Price(value=c),
+                ),
+                volume=Quantity(value=Decimal("1000")),
+                timestamp=start + timedelta(minutes=5 * i),
+            )
+        )
+        prev = px
+    return out
+
+
+def _zigzag(n=75):
+    return [1000 + (20 if (i // 8) % 2 else -20) + i % 8 for i in range(n)]
+
+
+def _falling(n=75):
+    """Flat for 25 bars, then a steady fall: one cross down, no cross up."""
+    return [1000.0 if i < 25 else 1000.0 - 2 * (i - 24) for i in range(n)]
+
+
+def _run_engine(bars, **kw):
+    engine = build_backtest_engine({"initial_capital": 1_000_000}, **kw)
+    return engine.run(SmaCrossStrategy("s", bars[0].instrument, fast=3, slow=20), bars)
+
+
+def _rules(**kw) -> RuleSet:
+    params, window = {"fast": 3, "slow": 20}, ("09:15", "15:00")
+    return RuleSet(strategy_id="sma_cross", params=params, entry_window=window, **kw)
+
+
+def test_cost_multiplier_one_matches_the_engine_without_it():
+    bars = _bars(_zigzag())
+    plain, one = _run_engine(bars), _run_engine(bars, cost_multiplier=1.0)
+    assert plain.fills
+    assert one.fills == plain.fills
+    assert one.total_fees == plain.total_fees
+    assert one.equity_curve == plain.equity_curve
+    engine = build_backtest_engine(cost_multiplier=1.0)
+    # No wrapper in the 1x path: the stock calculator and the stock 5 bps rate.
+    assert type(engine._fee_calculator) is FeeCalculator
+    assert engine._slippage_model._pct == Decimal("5") / Decimal("10000")
+
+
+def test_cost_multiplier_two_doubles_fees_and_slippage():
+    bars = _bars(_zigzag())
+    one, two = _run_engine(bars), _run_engine(bars, cost_multiplier=2.0)
+    assert len(one.fills) == len(two.fills) > 0
+    assert two.total_fees == pytest.approx(2 * one.total_fees, rel=1e-3)
+    opens = {bar.timestamp: float(bar.ohlc.open.value) for bar in bars}
+    first_one, first_two = one.fills[0], two.fills[0]
+    assert first_one["time"] == first_two["time"]
+    gap_one = first_one["price"] - opens[first_one["time"]]
+    gap_two = first_two["price"] - opens[first_two["time"]]
+    assert gap_one != 0
+    assert gap_two == pytest.approx(2 * gap_one)
+
+
+def test_run_fn_applies_the_rule_set():
+    bars = _bars(_falling())
+    run = make_run_fn()
+    long_only = run(_rules(side="long"), bars)
+    both = run(_rules(side="both"), bars)
+    assert long_only.fills == []
+    assert [s.reason for s in long_only.skipped] == ["side"]
+    assert both.fills and both.fills[0]["side"] == "SELL"
+    assert both.skipped == []
+
+
+def test_run_fn_squares_off_at_15_00():
+    bars = _bars(_falling())
+    result = make_run_fn()(_rules(), bars)
+    assert [f["side"] for f in result.fills] == ["SELL", "BUY"]
+    assert result.fills[-1]["time"].time() == time(15, 0)
+    assert result.end_positions == []
+
+
+def test_run_fn_warmup_bars_prime_but_never_trade():
+    falling = _bars(_falling())
+    flat = _bars([float(falling[-1].ohlc.close.value)] * 30, day=_DAY + timedelta(days=1))
+    result = make_run_fn()(_rules(), flat, warmup=falling)
+    assert result.fills == []
+    assert result.skipped == []
+    assert len(result.equity_curve) == len(flat) + 1
+
+
+def test_run_fn_trades_every_symbol_in_one_run():
+    a, b = _bars(_falling(), symbol="ZZA"), _bars(_falling(), symbol="ZZB")
+    bars = sorted(a + b, key=lambda c: c.timestamp)
+    result = make_run_fn()(_rules(), bars)
+    assert {f["instrument"] for f in result.fills} == {"NSE:ZZA", "NSE:ZZB"}
+    # One shared account: one curve point per bar of either symbol.
+    assert len(result.equity_curve) == len(bars) + 1
+
+
+def test_every_tunable_default_is_in_the_grid():
+    for strategy_id, grid in STRATEGY_PARAM_GRIDS.items():
+        defaults = full_params(strategy_id)
+        for name, values in grid.items():
+            assert defaults[name] in values, (strategy_id, name)
+    assert full_params("sma_cross", {"fast": 8}) == {"fast": 8, "slow": 20}

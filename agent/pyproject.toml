@@ -21,6 +21,9 @@ dependencies = [
     "httpx>=0.27,<1",
 ]
 
+[project.scripts]
+tradex-brain = "tradex_agent.brain_cli:main"
+
 [project.optional-dependencies]
 # Real chat providers. Optional on purpose: the MCP stdio server and the
 # deterministic tools must import without either SDK, and `echo` (the offline

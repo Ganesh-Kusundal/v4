@@ -9,9 +9,13 @@ truth — these tools only serialize and adapt.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from tradex_analytics import ValidationReportError, round_trips_from_fills
+from tradex_domain.utils import q2
+from tradex_domain.value_objects import Money
+from tradex_execution.fees import FeeCalculator
 from tradex_market_data.window_loader import MarketWindowLoader
 
 from tradex_agent.schemas import (
@@ -123,12 +127,32 @@ def result_to_dict(
 _BACKTEST_SLIPPAGE_BPS = "5"
 
 
+class _ScaledFeeCalculator(FeeCalculator):
+    """Every fee the schedule charges, times ``multiplier`` (the cost stress).
+
+    Each leg is linear in turnover, so scaling the total scales every leg; the
+    per-order brokerage cap scales with it because the accrual stays unscaled.
+    """
+
+    def __init__(self, multiplier: Decimal) -> None:
+        super().__init__()
+        self._multiplier = multiplier
+
+    def calculate(self, fill: Any) -> Money:
+        return Money(amount=q2(super().calculate(fill).amount * self._multiplier))
+
+    def calculate_capped(self, fill: Any, accrued_brokerage: Decimal) -> tuple[Money, Decimal]:
+        fee, accrued = super().calculate_capped(fill, accrued_brokerage)
+        return Money(amount=q2(fee.amount * self._multiplier)), accrued
+
+
 def build_backtest_engine(
     config: Any = None,
     *,
     risk_limits: Any = None,
     max_order_value: Any = None,
     risk_fraction: Any = None,
+    cost_multiplier: float = 1.0,
 ) -> Any:
     """Build the one ``BacktestEngine`` every backtest entry runs on (W1E T4).
 
@@ -140,10 +164,10 @@ def build_backtest_engine(
 
     ``risk_limits`` (domain ``RiskLimits``) and the two sizing values can only
     tighten a run: they cap orders, they never switch costs or the cash floor off.
-    """
-    from decimal import Decimal
 
-    from tradex_execution.fees import FeeCalculator
+    ``cost_multiplier`` scales the slippage rate and every fee (the 2x cost
+    stress); at ``1.0`` the engine is built exactly as without it.
+    """
     from tradex_execution.risk import RiskManager
     from tradex_execution.slippage import PercentageSlippageModel
 
@@ -162,13 +186,16 @@ def build_backtest_engine(
     risk = RiskManager(allow_short=True, limits=risk_limits)
     risk.fail_closed_cash = True
     sizing = {"max_order_value": max_order_value, "risk_fraction": risk_fraction}
+    fees = FeeCalculator()
+    slippage = Decimal(_BACKTEST_SLIPPAGE_BPS) / Decimal("10000")
+    if cost_multiplier != 1.0:
+        multiplier = Decimal(str(cost_multiplier))
+        fees, slippage = _ScaledFeeCalculator(multiplier), slippage * multiplier
     return BacktestEngine(
         **{k: v for k, v in sizing.items() if v is not None},
-        fee_calculator=FeeCalculator(),
+        fee_calculator=fees,
         risk_manager=risk,
-        slippage_model=PercentageSlippageModel(
-            Decimal(_BACKTEST_SLIPPAGE_BPS) / Decimal("10000")
-        ),
+        slippage_model=PercentageSlippageModel(slippage),
         **cfg.model_dump(exclude_none=True),
     )
 
