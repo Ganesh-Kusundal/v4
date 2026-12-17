@@ -204,6 +204,29 @@ def test_invalid_replies_are_logged_but_are_not_trials(ledger):
     assert len(ledger.trial_sharpes(run)) == 1  # only the one that validated
 
 
+def test_a_deeply_nested_reply_is_rejected_stored_and_the_run_continues(ledger):
+    nested = '{"a": ' + "[" * 20_000 + "]" * 20_000 + "}"  # under the cap, over the parser's depth
+    stub = Stub(nested, _reply({"params.fast": 8}), _reply({"params.slow": 30}))
+    run = _run(ledger, model_proposer(stub))
+    rows = ledger.proposals(run)
+    assert [p["status"] for p in rows] == ["invalid", "rejected", "rejected"]
+    assert rows[0]["reply"] == nested and rows[0]["prompt"] and "not JSON" in rows[0]["reason"]
+
+
+def test_an_oversized_reply_is_rejected_and_stored_truncated(ledger):
+    huge = "x" * 200_000
+    run = _run(ledger, model_proposer(Stub(huge, _reply({"params.fast": 8}), "{}")))
+    row = ledger.proposals(run)[0]
+    assert row["status"] == "invalid" and row["reason"] == "reply too long"
+    assert row["reply"] == huge[:50_000]
+    assert len(ledger.cycles(run)) == 3
+
+
+def test_the_diff_is_canonical_not_the_models_spelling():
+    out = parse_reply(_reply({"loss_cooldown_bars": " 10\n", "gap_max_pct": "1.50"}), _context())
+    assert out[0].diff.changes == {"loss_cooldown_bars": 10, "gap_max_pct": 1.5}
+
+
 _WALL_CLOCK = {"created_at", "finished_at", "wall_seconds"}
 
 

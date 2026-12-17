@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from tradex_domain.rule_set import (
@@ -22,11 +23,15 @@ from tradex_domain.rule_set import (
     RuleDiff,
     RuleSetError,
     apply_diff,
+    diff_between,
 )
 from tradex_execution.brain_ledger import BrainLedger
 from tradex_replay.brain import Proposal, ProposalContext, Proposer
 
 from tradex_agent.llm import ChatMessage, ChatModel
+
+#: Longest reply parsed or stored; a longer one is rejected and kept truncated to this.
+MAX_REPLY = 50_000
 
 SYSTEM = (
     "You review one slice of an intraday equity strategy's backtest and suggest changes to "
@@ -108,20 +113,24 @@ def _one(item: Any, context: ProposalContext) -> Proposal | Rejected:
     outside = [k for k in changes if k.split(".")[0] not in context.menu]
     if outside:
         return Rejected(f"{outside} not in this run's menu", raw)
-    diff = RuleDiff(changes)
     try:
-        apply_diff(context.rule_set, diff)
+        new = apply_diff(context.rule_set, RuleDiff(changes))
     except RuleSetError as exc:
         return Rejected(str(exc), raw)
-    return Proposal(item["diagnosis"].strip(), item["hypothesis"].strip(), diff)
+    # The diff as the rule set holds it, not as the model spelled it (" 10\n" is 10).
+    canonical = {k: float(v) if isinstance(v, Decimal) else v
+                 for k, v in diff_between(context.rule_set, new).changes.items()}
+    return Proposal(item["diagnosis"].strip(), item["hypothesis"].strip(), RuleDiff(canonical))
 
 
 def parse_reply(text: str, context: ProposalContext) -> list[Proposal | Rejected]:
     """The proposals a reply holds, each validated, or a :class:`Rejected` for what is not."""
+    if len(text) > MAX_REPLY:
+        return [Rejected("reply too long", text[:MAX_REPLY])]
     start, end = text.find("{"), text.rfind("}")
     try:
         data = json.loads(text[start : end + 1]) if 0 <= start < end else None
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nesting past the parser's depth
         data = None
     if not isinstance(data, dict):
         return [Rejected("not JSON: expected one object with a proposals list", text)]
@@ -140,6 +149,7 @@ def _entries(
     raw reply; every rejection (and an empty answer) as one ``invalid`` entry, so the
     reply is stored whatever it held."""
     parsed = [Rejected(error, reply)] if error else parse_reply(reply, context)
+    reply = reply[:MAX_REPLY]  # only a rejected reply can be longer
     if not parsed:
         parsed = [Rejected("the model proposed nothing", reply)]
     return [
