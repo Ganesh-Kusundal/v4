@@ -6,15 +6,15 @@ file's location):
     python -m duck_analytics.mcp.server
 
 Tools:
-    query            raw read-only SQL against ohlcv/ohlcv_raw views
-    schema           column list for a view
-    list_symbols     distinct symbols in the lake
-    date_range       min/max timestamp per symbol
-    resample         canonical OHLCV aggregation to a higher timeframe
-    scan_technical   SMA cross / RSI screen
-    scan_volume      volume-spike screen
-    scan_gap_vol     overnight gap / range screen
-    breadth          % above N-DMA + advances/declines per day
+    query                  raw read-only SQL against ohlcv/ohlcv_raw views
+    schema                 column list for a view
+    list_symbols           distinct symbols in the lake
+    date_range             min/max timestamp per symbol
+    resample               canonical OHLCV aggregation to a higher timeframe
+    run_screener           top-gainer screener at the 09:45 decision point
+    run_breadth            % above N-DMA + advances/declines per day
+    run_rs_score           relative strength score per symbol at a point in time
+    find_similar_patterns  DTW nearest-neighbors of a symbol's close pattern
 """
 
 from __future__ import annotations
