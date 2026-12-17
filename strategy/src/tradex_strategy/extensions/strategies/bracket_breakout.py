@@ -43,6 +43,10 @@ from tradex_domain.value_objects import Price
 from tradex_strategy.core.definitions import StrategyDefinition
 from tradex_strategy.core.signal_builder import build_signal, register_strategy
 
+#: A context with no ``position`` attribute carries no position information:
+#: unknown, which is not the same as flat.
+_UNKNOWN = object()
+
 
 class BracketBreakoutStrategy:
     """Break out of an N-bar range, protected by an ATR stop and an R target.
@@ -159,6 +163,13 @@ class BracketBreakoutStrategy:
         self._closes.append(close)
         if backstop is not None:
             return backstop
+        # An entry fills before the next bar's on_bar, so a marked position the
+        # engine shows flat on a later bar never filled (dropped or rejected).
+        held = getattr(context, "position", _UNKNOWN)
+        if not touched and self._position is not None and held is not _UNKNOWN and (
+            held is None or held.quantity.value == 0
+        ):
+            self._position = None
         # No entry on the bar that touched a level, as before.
         if touched or self._position is not None:
             return None
