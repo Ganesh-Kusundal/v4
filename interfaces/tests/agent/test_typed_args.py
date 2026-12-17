@@ -28,6 +28,12 @@ def test_every_tool_has_a_strict_argument_model() -> None:
         ("market_history", {"symbol": "X", "start": "2026-01-01", "end": "2026-01-02", "bogus": 1}),
         ("data_coverage", {"bogus": 1}),
         ("list_strategies", {"bogus": 1}),
+        ("brain_list_runs", {"bogus": 1}),
+        ("brain_get_run", {"run_id": "r", "bogus": 1}),
+        ("rule_set_save", {"name": "a", "rule_set": {}, "symbols": [], "timeframe": "5m", "x": 1}),
+        ("rule_set_list", {"bogus": 1}),
+        ("rule_set_get", {"name": "abc", "bogus": 1}),
+        ("rule_set_validate", {"name": "abc", "start": "2026-01-01", "end": "x", "bogus": 1}),
     ],
 )
 def test_every_tool_rejects_unknown_keys(tool: str, args: dict) -> None:

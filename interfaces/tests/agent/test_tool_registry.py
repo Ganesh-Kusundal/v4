@@ -35,9 +35,19 @@ PORTED = (
     "search_instruments",
 )
 
+#: The brain-to-algo tools: read the ledger, save/list/read/validate rule-set files.
+BRAIN = (
+    "brain_get_run",
+    "brain_list_runs",
+    "rule_set_get",
+    "rule_set_list",
+    "rule_set_save",
+    "rule_set_validate",
+)
+
 
 def test_the_registry_is_the_inventory() -> None:
-    assert set(PORTED) <= set(ALLOWED_TOOL_NAMES)
+    assert set(PORTED) | set(BRAIN) <= set(ALLOWED_TOOL_NAMES)
     assert set(ALLOWED_TOOL_NAMES) == set(TOOL_ARG_MODELS) == set(server.TOOL_DISPATCH)
     assert {spec["name"] for spec in TOOL_SPECS} == set(ALLOWED_TOOL_NAMES)
 
@@ -115,7 +125,7 @@ def test_an_index_underlying_falls_back_to_the_index_exchange() -> None:
     assert body["result"].get("isError") is None
 
 
-@pytest.mark.parametrize("tool", PORTED)
+@pytest.mark.parametrize("tool", PORTED + BRAIN)
 def test_every_ported_tool_rejects_an_unknown_key(tool: str) -> None:
     from pydantic import ValidationError
 

@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable
 from typing import Any, TextIO
 
+from tradex_agent import brain_tools
 from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
     TOOL_ARG_MODELS,
@@ -165,10 +166,20 @@ def _call_propose_order(arguments: dict[str, Any]) -> Any:
     return propose_order(**parse_tool_args("propose_order", arguments))
 
 
+def _call_brain(fn: Any) -> Any:
+    return lambda arguments: fn(**parse_tool_args(fn.__name__, arguments))
+
+
 # Explicit allowlist map: dispatch is only possible for these read-only tools.
 TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "backtest": _call_backtest,
     "backtest_intraday_screener": _call_backtest_intraday_screener,
+    "brain_get_run": _call_brain(brain_tools.brain_get_run),
+    "brain_list_runs": _call_brain(brain_tools.brain_list_runs),
+    "rule_set_get": _call_brain(brain_tools.rule_set_get),
+    "rule_set_list": _call_brain(brain_tools.rule_set_list),
+    "rule_set_save": _call_brain(brain_tools.rule_set_save),
+    "rule_set_validate": _call_brain(brain_tools.rule_set_validate),
     "data_coverage": _call_data_coverage,
     "get_fundamentals": _call_get_fundamentals,
     "get_futures_contracts": _call_get_futures_contracts,
