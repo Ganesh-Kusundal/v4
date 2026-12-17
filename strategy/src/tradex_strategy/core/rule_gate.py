@@ -74,6 +74,18 @@ class RuleGate:
         self._window = _window(rule_set.entry_window)
         self._state: dict[str, _Instrument] = {}
         self.skipped: list[SkippedSetup] = []
+        #: Dropped signals by id (the reference keeps the id from being reused).
+        self._dropped: dict[int, Signal] = {}
+
+    @property
+    def signals(self) -> list[Signal]:
+        """The inner strategy's recorded signals minus the entries the gate dropped.
+
+        The backtest recording bridge turns any unclaimed entry in
+        ``strategy.signals`` into an order; delegating the inner list would let
+        a dropped entry trade anyway.
+        """
+        return [s for s in getattr(self._inner, "signals", []) or [] if id(s) not in self._dropped]
 
     def __getattr__(self, name: str) -> Any:
         if name == "_inner":  # unset during copy/unpickle: avoid recursion
@@ -159,6 +171,7 @@ class RuleGate:
         if reason is None:
             return signal
         self.skipped.append(SkippedSetup(instrument_id, candle.timestamp, direction, reason))
+        self._dropped[id(signal)] = signal
         return None
 
     @staticmethod

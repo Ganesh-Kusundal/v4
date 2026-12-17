@@ -210,3 +210,31 @@ def test_regime_filter_denies_when_the_regime_is_unknown():
         )
         is None
     )
+
+
+class _Recording(_Inner):
+    """Like SmaCrossStrategy: returns its signal from on_bar AND appends it to `signals`."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.signals = []
+
+    def on_bar(self, context, candle):
+        signal = super().on_bar(context, candle)
+        if signal is not None:
+            self.signals.append(signal)
+        return signal
+
+
+def test_dropped_entries_are_not_reachable_through_the_gates_signals():
+    # The backtest recording bridge turns any unclaimed entry in `strategy.signals`
+    # into an order, so a dropped entry must not be visible there.
+    bars = [_bar(D1, 9, 30), _bar(D1, 9, 31)]
+    gate = RuleGate(
+        _Recording({bars[0].timestamp: SELL, bars[1].timestamp: BUY}),
+        RuleSet("sma_cross", {}, side="long", entry_window=WIDE),
+    )
+    out = _run(gate, bars)
+    assert out[0] is None and out[1] is not None
+    assert gate.signals == [out[1]]  # the allowed entry once, the dropped one never
+    assert [s.reason for s in gate.skipped] == ["side"]
