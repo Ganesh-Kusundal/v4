@@ -131,6 +131,21 @@ def test_run_fn_trades_every_symbol_in_one_run():
     assert len(result.equity_curve) == len(bars) + 1
 
 
+def test_a_breakout_the_gate_skipped_does_not_silence_the_symbol():
+    warm = _bars([100.0] * 30, day=_DAY - timedelta(days=1))
+    # 09:30 breaks out before the entry window opens; the price then holds well
+    # inside that entry's would-be stop and target; 10:30 breaks out again.
+    day = _bars([100.0] * 3 + [104.0] + [104.0, 105.0] * 5 + [104.0] + [106.5, 106.5, 106.5])
+    rules = RuleSet(
+        strategy_id="bracket_breakout", params={"lookback": 10}, entry_window=("09:45", "15:00")
+    )
+    result = make_run_fn()(rules, day, warmup=warm)
+    skipped = [(s.time.time(), s.reason) for s in result.skipped]
+    assert skipped[0] == (time(9, 30), "entry_window")
+    assert all(t < time(9, 45) and reason == "entry_window" for t, reason in skipped)
+    assert [(f["time"].time(), f["side"]) for f in result.fills][:1] == [(time(10, 35), "BUY")]
+
+
 def test_every_tunable_default_is_in_the_grid():
     for strategy_id, grid in STRATEGY_PARAM_GRIDS.items():
         defaults = full_params(strategy_id)

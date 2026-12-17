@@ -89,6 +89,12 @@ class _PerInstrument:
         if inner is not None:
             inner.on_fill(context, fill)
 
+    def on_signal_dropped(self, signal: Any) -> None:
+        inner = self._by_instrument.get(signal.instrument.instrument_id)
+        hook = getattr(inner, "on_signal_dropped", None)
+        if callable(hook):
+            hook(signal)
+
     def reset_after_warmup(self) -> None:
         for inner in self._by_instrument.values():
             reset = getattr(inner, "reset_after_warmup", None)
