@@ -273,3 +273,99 @@ def test_empty_requested_window_raises_no_bars_even_with_warmup() -> None:
     runner = _Service(_warmup_candles())
     with pytest.raises(BacktestNoBarsError):
         runner.run()
+
+
+def _effective(**overrides: Any) -> Any:
+    from tradex_application.backtest_runs import build_effective_run_spec
+
+    fields: dict[str, Any] = {
+        "mode": "backtested",
+        "universe": ("NSE:TEST",),
+        "strategy_id": "sma_cross",
+        "params": {},
+        "interval": "D",
+        "start": datetime.combine(_WINDOW_DAY, datetime.min.time()),
+        "end": datetime.combine(_WINDOW_DAY + timedelta(days=1), datetime.min.time()),
+        "window_days": None,
+        "as_of": None,
+        "initial_capital": 100_000,
+        "sizing": {},
+        "risk": None,
+        "fill_model": "simulated",
+        "screen": None,
+        "scan": None,
+    }
+    fields.update(overrides)
+    return build_effective_run_spec(**fields)
+
+
+def test_effective_spec_hash_normalises_defaults_and_key_order() -> None:
+    from tradex_application.backtest_runs import effective_spec_hash
+
+    base = effective_spec_hash(_effective())
+    assert effective_spec_hash(
+        _effective(params={"slow": 20, "fast": 5})
+    ) == base
+    assert effective_spec_hash(
+        _effective(params={"fast": 5, "slow": 20})
+    ) == base
+    assert effective_spec_hash(_effective(interval="1d")) == base
+    assert effective_spec_hash(
+        _effective(params={"fast": 6, "slow": 20})
+    ) != base
+    assert effective_spec_hash(
+        _effective(
+            strategy_id="bracket_breakout",
+            params={"lookback": 5},
+        )
+    ) != effective_spec_hash(
+        _effective(
+            strategy_id="bracket_breakout",
+            params={"lookback": 6},
+        )
+    )
+
+
+def test_effective_spec_hash_includes_normalised_square_off() -> None:
+    from tradex_application.backtest_runs import effective_spec_hash
+
+    early = _effective(
+        interval="5m",
+        params={"fast": 5, "slow": 20, "square_off_time": "14:00"},
+    )
+    late = _effective(
+        interval="5m",
+        params={"fast": 5, "slow": 20, "square_off_time": "15:00"},
+    )
+    none = _effective(interval="5m", params={"fast": 5, "slow": 20})
+    assert early.params["square_off_time"] == "14:00"
+    assert len({effective_spec_hash(early), effective_spec_hash(late),
+                effective_spec_hash(none)}) == 3
+
+
+def test_effective_spec_round_trips_and_reproduces_the_run() -> None:
+    from tradex_application.backtest_runs import (
+        BacktestRunService,
+        EffectiveRunSpec,
+        effective_spec_hash,
+    )
+
+    spec = _effective(
+        params={"fast": 2, "slow": 3},
+        start=datetime.combine(_WINDOW_DAY, datetime.min.time()),
+        end=datetime.combine(_WINDOW_DAY + timedelta(days=1), datetime.min.time()),
+    )
+    payload = spec.to_dict()
+    rebuilt = EffectiveRunSpec.from_dict(payload)
+    assert rebuilt == spec
+    assert rebuilt.to_dict() == payload
+    assert effective_spec_hash(rebuilt) == effective_spec_hash(spec)
+
+    loader = _Loader(_warmup_candles() + _window_candles())
+    service = BacktestRunService(loader=loader, engine_factory=_engine_factory)
+    first = service.run(spec)
+    second = service.run(rebuilt)
+    assert first.window_candles == second.window_candles
+    assert first.result.equity_curve == second.result.equity_curve
+    assert first.result.fills == second.result.fills
+    assert first.result.trades == second.result.trades

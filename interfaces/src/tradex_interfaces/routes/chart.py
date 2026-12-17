@@ -100,33 +100,13 @@ def chart_order_status(status: Any) -> str:
     return mapped
 
 
-_STRATEGY_PARAM_TYPES: dict[str, str] = {
-    "fast": "int",
-    "slow": "int",
-    "period": "int",
-    "lookback": "int",
-    "atr_period": "int",
-    "stop_atr": "float",
-    "reward": "float",
-}
-
-#: Default values for strategy parameters, keyed by strategy then param.
-#: Sourced from each strategy's ``__init__`` defaults so the UI and the engine
-#: agree on what a fresh pane runs without the user touching a slider.
-_STRATEGY_DEFAULTS: dict[str, dict[str, float]] = {
-    "sma_cross": {"fast": 5, "slow": 20},
-    "mean_reversion": {"period": 14},
-    "bracket_breakout": {"lookback": 20, "atr_period": 14, "stop_atr": 1.5, "reward": 2.0},
-}
-
-#: name -> module path under strategy.extensions.strategies.
-_STRATEGY_FACTORIES: dict[str, str] = {
-    "sma_cross": "sma_cross.SmaCrossStrategy",
-    "mean_reversion": "mean_reversion.MeanReversionStrategy",
-    # The protective-level producer: every entry declares a stop and a target,
-    # so this is the strategy whose chart carries a bracket.
-    "bracket_breakout": "bracket_breakout.BracketBreakoutStrategy",
-}
+#: Strategy registry is owned by the application layer so the effective run
+#: spec hashed by research and the strategy the chart builds share one table.
+from tradex_application.backtest_runs import (  # noqa: E402
+    STRATEGY_DEFAULTS as _STRATEGY_DEFAULTS,
+    STRATEGY_FACTORIES as _STRATEGY_FACTORIES,
+    STRATEGY_PARAM_TYPES as _STRATEGY_PARAM_TYPES,
+)
 
 
 def _build_strategy(name: str, instrument: Any, params: dict[str, Any]) -> Any:

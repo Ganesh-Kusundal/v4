@@ -8,23 +8,74 @@ warmup mode and drops transient position state at the boundary.
 
 The service owns no market-data or replay dependency: the caller injects the
 bar loader and the engine factory (interfaces owns market resolution; replay
-owns the concrete engine).
+owns the concrete engine). Research runs first normalise their wire request
+into one immutable :class:`EffectiveRunSpec`; the hash and the execution both
+read that object, never a second parse of the HTTP body.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, fields, is_dataclass
+from datetime import datetime, time, timedelta
+from decimal import Decimal
+from enum import Enum
+from types import MappingProxyType
 from typing import Any
 
-from tradex_domain.timeframe import interval_seconds
+from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
+from tradex_domain.enums import Timeframe
+from tradex_domain.instruments import Equity
+from tradex_domain.risk_budget import REQUIRED_RISK_LIMITS, UNBOUNDED, RiskLimits
+from tradex_domain.timeframe import interval_seconds, normalize as normalize_timeframe
+from tradex_domain.timezones import IST_ZONE
+
+#: Strategy registry shared by the chart builder, research validation and the
+#: effective-spec normaliser. One table, so the hash cannot drift from what
+#: the strategy constructor actually runs.
+STRATEGY_PARAM_TYPES: dict[str, str] = {
+    "fast": "int",
+    "slow": "int",
+    "period": "int",
+    "lookback": "int",
+    "atr_period": "int",
+    "stop_atr": "float",
+    "reward": "float",
+}
+
+STRATEGY_DEFAULTS: dict[str, dict[str, Any]] = {
+    "sma_cross": {"fast": 5, "slow": 20},
+    "mean_reversion": {"period": 14},
+    "bracket_breakout": {
+        "lookback": 20,
+        "atr_period": 14,
+        "stop_atr": 1.5,
+        "reward": 2.0,
+    },
+}
+
+STRATEGY_FACTORIES: dict[str, str] = {
+    "sma_cross": "sma_cross.SmaCrossStrategy",
+    "mean_reversion": "mean_reversion.MeanReversionStrategy",
+    "bracket_breakout": "bracket_breakout.BracketBreakoutStrategy",
+}
 
 _STRATEGIES: dict[str, tuple[str, str]] = {
     "sma_cross": ("sma_cross", "SmaCrossStrategy"),
     "mean_reversion": ("mean_reversion", "MeanReversionStrategy"),
     "bracket_breakout": ("bracket_breakout", "BracketBreakoutStrategy"),
+}
+
+_RISK_DECIMAL_FIELDS = {
+    "max_order_value",
+    "max_position_value",
+    "max_daily_loss_amt",
+    "max_drawdown_pct",
+    "max_gross_exposure",
+    "max_net_exposure",
 }
 
 
@@ -50,6 +101,329 @@ class BacktestTape(list):
         super().__init__(events)
         self.warmup_count = int(warmup_count)
         self.window_start = window_start
+
+
+def _canonical_decimal(value: Decimal) -> str:
+    if value == 0:
+        return "0"
+    return format(value.normalize(), "f")
+
+
+def _canonical_value(value: Any) -> Any:
+    """Turn a value into JSON-safe plain data (sorting mapping keys)."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, Enum):
+        return _canonical_value(value.value)
+    if isinstance(value, Decimal):
+        return _canonical_decimal(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, time):
+        return value.strftime("%H:%M")
+    if isinstance(value, (str, int, float)):
+        return value
+    if isinstance(value, Mapping):
+        return {
+            str(key): _canonical_value(value[key])
+            for key in sorted(value, key=lambda item: str(item))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_canonical_value(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        items = [_canonical_value(item) for item in value]
+        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True))
+    if is_dataclass(value) and not isinstance(value, type):
+        out = {
+            f.name: _canonical_value(getattr(value, f.name)) for f in fields(value)
+        }
+        out["__type__"] = f"{type(value).__module__}.{type(value).__qualname__}"
+        return out
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        return _canonical_value(to_dict())
+    return value
+
+
+def _freeze(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {str(key): _freeze(value[key]) for key in sorted(value, key=lambda k: str(k))}
+        )
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze(item) for item in value)
+    return value
+
+
+def _unfreeze(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _unfreeze(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_unfreeze(item) for item in value]
+    if isinstance(value, frozenset):
+        return sorted((_unfreeze(item) for item in value), key=str)
+    return value
+
+
+def _parse_equity(raw: Any) -> Equity:
+    if isinstance(raw, Equity):
+        return raw
+    text = str(raw).strip()
+    if ":" in text:
+        exchange, symbol = text.split(":", 1)
+        return Equity.of(exchange.strip().upper() or "NSE", symbol.strip().upper())
+    return Equity.of("NSE", text.upper())
+
+
+def _as_naive_ist(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    if not isinstance(value, datetime):
+        raise ValueError(f"expected a datetime, got {value!r}")
+    if value.tzinfo is not None:
+        value = value.astimezone(IST_ZONE).replace(tzinfo=None)
+    return value
+
+
+def risk_limits_from_mapping(raw: Any) -> RiskLimits:
+    """Build domain ``RiskLimits`` from its wire dict (or the default opt-out).
+
+    Absent risk is the explicit ``UNBOUNDED`` default the research route has
+    always used. Wire decimals are accepted as strings, numbers or Decimal.
+    """
+    if raw is None:
+        return RiskLimits(
+            max_order_value=UNBOUNDED,
+            max_position_value=UNBOUNDED,
+            max_orders_per_minute=-1,
+            max_daily_loss_amt=UNBOUNDED,
+            max_drawdown_pct=UNBOUNDED,
+        )
+    if isinstance(raw, RiskLimits):
+        return raw
+    if not isinstance(raw, Mapping):
+        raise ValueError("risk must be an object")
+    known = {f.name for f in fields(RiskLimits)}
+    data = {str(key): value for key, value in raw.items() if str(key) in known}
+    missing = [name for name in REQUIRED_RISK_LIMITS if name not in data]
+    if missing:
+        raise ValueError(f"risk missing required limit(s): {', '.join(missing)}")
+    kwargs: dict[str, Any] = {}
+    for f in fields(RiskLimits):
+        if f.name not in data:
+            continue
+        value = data[f.name]
+        if value is None:
+            if f.name in REQUIRED_RISK_LIMITS:
+                raise ValueError(f"risk limit {f.name!r} cannot be null")
+            kwargs[f.name] = None
+        elif f.name in _RISK_DECIMAL_FIELDS:
+            kwargs[f.name] = Decimal(str(value))
+        elif f.name == "max_orders_per_minute":
+            kwargs[f.name] = int(value)
+        elif f.name == "require_fresh_marks":
+            kwargs[f.name] = bool(value)
+        elif f.name == "max_mark_age_seconds":
+            kwargs[f.name] = float(value)
+    return RiskLimits(**kwargs)
+
+
+def _canonical_risk(raw: Any) -> Mapping[str, Any]:
+    limits = risk_limits_from_mapping(raw)
+    return _freeze(_canonical_value(limits))
+
+
+def _normalise_params(strategy_id: str, raw: Mapping[str, Any] | None) -> Any:
+    values = dict(raw or {})
+    raw_square_off = values.pop("square_off_time", None)
+    square_off: str | None = None
+    if raw_square_off is not None:
+        from tradex_strategy.core.square_off import parse_square_off
+
+        square_off = parse_square_off(str(raw_square_off)).strftime("%H:%M")
+
+    defaults = STRATEGY_DEFAULTS.get(strategy_id)
+    if defaults is None:
+        params = {str(key): _canonical_value(value) for key, value in values.items()}
+    else:
+        params = dict(defaults)
+        allowed = set(defaults)
+        for key, value in values.items():
+            if key in allowed:
+                kind = STRATEGY_PARAM_TYPES.get(key)
+                if kind == "int":
+                    params[key] = int(value)
+                elif kind == "float":
+                    params[key] = float(value)
+                else:
+                    params[key] = _canonical_value(value)
+            elif key in STRATEGY_PARAM_TYPES:
+                # The chart builder filters params not declared by this
+                # strategy, so they do not change the run it executes.
+                continue
+            else:
+                # Left in place: the builder rejects unknown params, and the
+                # effective spec must still describe exactly what was asked.
+                params[str(key)] = _canonical_value(value)
+    if square_off is not None:
+        params["square_off_time"] = square_off
+    return _canonical_value(params)
+
+
+@dataclass(frozen=True, slots=True, eq=True)
+class EffectiveRunSpec:
+    """The canonical, JSON-round-trippable spec a research run executes."""
+
+    mode: str = "backtested"
+    universe: tuple[str, ...] = ()
+    strategy_id: str = "sma_cross"
+    params: Mapping[str, Any] = field(default_factory=dict)
+    interval: str = "1d"
+    start: datetime | None = None
+    end: datetime | None = None
+    window_days: int | None = None
+    as_of: datetime | None = None
+    initial_capital: int = int(DEFAULT_INITIAL_CAPITAL)
+    sizing: Mapping[str, Any] = field(default_factory=dict)
+    risk: Mapping[str, Any] = field(default_factory=dict)
+    fill_model: str = "simulated"
+    screen: Mapping[str, Any] | None = None
+    scan: Mapping[str, Any] | None = None
+    warmup_days: int = 1
+    source: str = "datalake"
+
+    def __post_init__(self) -> None:
+        mode = str(self.mode)
+        if mode not in {"backtested", "screened"}:
+            raise ValueError(f"unknown research mode {mode!r}")
+        object.__setattr__(self, "mode", mode)
+
+        universe = tuple(
+            sorted({str(_parse_equity(item).instrument_id) for item in self.universe})
+        )
+        object.__setattr__(self, "universe", universe)
+
+        object.__setattr__(self, "strategy_id", str(self.strategy_id))
+        object.__setattr__(
+            self,
+            "params",
+            _freeze(_normalise_params(str(self.strategy_id), self.params)),
+        )
+
+        interval = normalize_timeframe(self.interval)[1].value
+        object.__setattr__(self, "interval", interval)
+
+        object.__setattr__(self, "start", _as_naive_ist(self.start))
+        object.__setattr__(self, "end", _as_naive_ist(self.end))
+        object.__setattr__(self, "as_of", _as_naive_ist(self.as_of))
+        if self.window_days is not None:
+            object.__setattr__(self, "window_days", int(self.window_days))
+
+        capital = self.initial_capital
+        if not capital:
+            capital_value: int | float = int(DEFAULT_INITIAL_CAPITAL)
+        else:
+            numeric = float(capital)
+            capital_value = int(numeric) if numeric.is_integer() else numeric
+        object.__setattr__(self, "initial_capital", capital_value)
+        object.__setattr__(self, "sizing", _freeze(_canonical_value(self.sizing or {})))
+        object.__setattr__(self, "risk", _canonical_risk(self.risk))
+        object.__setattr__(self, "fill_model", str(self.fill_model))
+        object.__setattr__(
+            self,
+            "screen",
+            None if self.screen is None else _freeze(_canonical_value(self.screen)),
+        )
+        object.__setattr__(
+            self,
+            "scan",
+            None if self.scan is None else _freeze(_canonical_value(self.scan)),
+        )
+        object.__setattr__(self, "warmup_days", int(self.warmup_days))
+        object.__setattr__(self, "source", str(self.source))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Plain canonical mapping (JSON-safe, order-independent by value)."""
+        return {
+            "mode": self.mode,
+            "universe": list(self.universe),
+            "strategy_id": self.strategy_id,
+            "params": _unfreeze(self.params),
+            "interval": self.interval,
+            "start": self.start.isoformat() if self.start else None,
+            "end": self.end.isoformat() if self.end else None,
+            "window_days": self.window_days,
+            "as_of": self.as_of.isoformat() if self.as_of else None,
+            "initial_capital": self.initial_capital,
+            "sizing": _unfreeze(self.sizing),
+            "risk": _unfreeze(self.risk),
+            "fill_model": self.fill_model,
+            "screen": _unfreeze(self.screen),
+            "scan": _unfreeze(self.scan),
+            "warmup_days": self.warmup_days,
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EffectiveRunSpec:
+        names = {f.name for f in fields(cls)}
+        return cls(**{str(k): v for k, v in data.items() if str(k) in names})
+
+    def spec_hash(self) -> str:
+        return effective_spec_hash(self)
+
+    def __hash__(self) -> int:
+        return hash(self.spec_hash())
+
+    def to_plan(self) -> Any:
+        """Rebuild the domain ``PlanSpec`` for the screened driver."""
+        from tradex_domain.plan import PlanSpec
+        from tradex_domain.research import ScreenSpec
+        from tradex_domain.strategy import ScannerDefinition, StrategySpec
+
+        screen = (
+            ScreenSpec.from_dict(_unfreeze(self.screen))
+            if self.screen is not None
+            else None
+        )
+        scan = (
+            ScannerDefinition.from_dict(_unfreeze(self.scan))
+            if self.scan is not None
+            else None
+        )
+        return PlanSpec(
+            universe=self.universe,
+            screen=screen,
+            scan=scan,
+            strategy=StrategySpec(id=self.strategy_id),
+            risk=risk_limits_from_mapping(_unfreeze(self.risk)),
+            sizing=_unfreeze(self.sizing),
+            fill_model=self.fill_model,
+        )
+
+
+def effective_spec_hash(spec: EffectiveRunSpec | Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical JSON of the effective run spec."""
+    if isinstance(spec, Mapping):
+        spec = EffectiveRunSpec.from_dict(spec)
+    if not isinstance(spec, EffectiveRunSpec):
+        raise TypeError(f"expected EffectiveRunSpec, got {type(spec).__name__}")
+    canonical = json.dumps(
+        spec.to_dict(),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def build_effective_run_spec(**values: Any) -> EffectiveRunSpec:
+    """Build the one effective spec that is both hashed and executed."""
+    return EffectiveRunSpec(**values)
 
 
 @dataclass(frozen=True)
@@ -96,6 +470,30 @@ def _default_strategy_factory(
     return cls(strategy_id=f"{strategy_id}_chart", instrument=instrument, **params)
 
 
+def _as_backtest_spec(spec: BacktestRunSpec | EffectiveRunSpec) -> BacktestRunSpec:
+    if isinstance(spec, BacktestRunSpec):
+        return spec
+    if not isinstance(spec, EffectiveRunSpec):
+        raise TypeError(f"expected BacktestRunSpec or EffectiveRunSpec, got {type(spec).__name__}")
+    if spec.mode != "backtested":
+        raise ValueError(f"cannot run a {spec.mode!r} spec through the backtest engine")
+    if not spec.universe:
+        raise ValueError("universe is empty: a backtest needs an instrument")
+    if spec.start is None or spec.end is None:
+        raise ValueError("a backtest needs a requested start and end")
+    return BacktestRunSpec(
+        instrument=_parse_equity(spec.universe[0]),
+        timeframe=Timeframe(spec.interval),
+        start=spec.start,
+        end=spec.end,
+        strategy_id=spec.strategy_id,
+        params=_unfreeze(spec.params),
+        initial_capital=spec.initial_capital,
+        warmup=timedelta(days=spec.warmup_days),
+        source=spec.source,
+    )
+
+
 class BacktestRunService:
     """Run exactly the requested window through the shared pipeline driver."""
 
@@ -110,7 +508,8 @@ class BacktestRunService:
         self._engine_factory = engine_factory
         self._strategy_factory = strategy_factory or _default_strategy_factory
 
-    def run(self, spec: BacktestRunSpec) -> BacktestRunOutput:
+    def run(self, spec: BacktestRunSpec | EffectiveRunSpec) -> BacktestRunOutput:
+        spec = _as_backtest_spec(spec)
         load_start = spec.start - spec.warmup
         events = list(self._loader(spec.instrument, spec.timeframe, load_start, spec.end))
         warmup: list[Any] = []
@@ -165,4 +564,11 @@ __all__ = [
     "BacktestRunService",
     "BacktestRunSpec",
     "BacktestTape",
+    "EffectiveRunSpec",
+    "STRATEGY_DEFAULTS",
+    "STRATEGY_FACTORIES",
+    "STRATEGY_PARAM_TYPES",
+    "build_effective_run_spec",
+    "effective_spec_hash",
+    "risk_limits_from_mapping",
 ]
