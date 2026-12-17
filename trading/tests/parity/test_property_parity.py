@@ -114,6 +114,16 @@ def ladder_plan(draw):
         plan[-1] = (OrderSide.SELL, plan[-1][1])
     if all(s == OrderSide.SELL for s, _ in plan):
         plan[0] = (OrderSide.BUY, plan[0][1])
+    # The product sizer (HeldClampSizer) clamps an order that would cross through
+    # flat; the bare reactive engine these tests build has no such sizer. A plan
+    # that flips long<->short in one order compares two configurations, not two
+    # modes, so it is out of scope here.
+    held = 0
+    for side, shares in plan:
+        whole = int(Decimal(shares))  # orders fill in whole shares
+        delta = whole if side is OrderSide.BUY else -whole
+        assume(held == 0 or held * delta > 0 or abs(delta) <= abs(held))
+        held += delta
     return plan
 
 

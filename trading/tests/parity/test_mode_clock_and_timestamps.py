@@ -450,6 +450,9 @@ class TestPerBarOrdering:
         from tradex_application.pipeline import Pipeline
 
         step = inspect.getsource(Pipeline.step)
-        assert step.index("flush_remainder(event)") < step.index("self.bus.publish(event)")
+        flush = step.index("flush_remainder(event)")
+        # The warm-up branch publishes earlier; the traded path is flush, then publish.
+        publish = step.index("self.bus.publish(event)", flush)
+        assert flush < publish < step.index("maybe_exit(event)")
         push = inspect.getsource(Pipeline._on_candle_push)
         assert "publish" not in push  # runs as a subscriber, after strategies

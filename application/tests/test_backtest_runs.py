@@ -369,3 +369,12 @@ def test_effective_spec_round_trips_and_reproduces_the_run() -> None:
     assert first.result.equity_curve == second.result.equity_curve
     assert first.result.fills == second.result.fills
     assert first.result.trades == second.result.trades
+
+
+def test_backtest_keeps_the_callers_universe_order() -> None:
+    """A backtest runs universe[0]; sorting would silently swap the instrument."""
+    spec = _effective(universe=("NSE:TCS", "NSE:INFY", "NSE:TCS"))
+    assert spec.universe == ("NSE:TCS", "NSE:INFY")
+    assert spec.spec_hash() != _effective(universe=("NSE:INFY", "NSE:TCS")).spec_hash()
+    screened = _effective(mode="screened", universe=("NSE:TCS", "NSE:INFY"))
+    assert screened.universe == ("NSE:INFY", "NSE:TCS")

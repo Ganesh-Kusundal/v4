@@ -302,9 +302,9 @@ class EffectiveRunSpec:
             raise ValueError(f"unknown research mode {mode!r}")
         object.__setattr__(self, "mode", mode)
 
-        universe = tuple(
-            sorted({str(_parse_equity(item).instrument_id) for item in self.universe})
-        )
+        ids = dict.fromkeys(str(_parse_equity(item).instrument_id) for item in self.universe)
+        # A backtest runs universe[0], so the caller's order is part of the spec.
+        universe = tuple(ids) if mode == "backtested" else tuple(sorted(ids))
         object.__setattr__(self, "universe", universe)
 
         object.__setattr__(self, "strategy_id", str(self.strategy_id))
