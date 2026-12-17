@@ -231,7 +231,8 @@ describe("toRunData backtest result", () => {
     expect(run.equity_curve?.[0].drawdown).toBe(-0.002);
     expect(run.benchmark_curve).toHaveLength(1);
     expect(run.benchmark_curve?.[0].drawdown).toBe(-0.001);
-    expect(run.risk_xray?.drawdown?.episodes).toEqual(episodes);
+    expect(run.drawdown_episodes).toEqual(episodes);
+    expect(run.risk_xray).toBeUndefined();
     expect(run.bars_used).toBe(69);
     expect(run.source).toBe("datalake");
     expect(run.fill_model).toBe("simulated");
@@ -244,6 +245,7 @@ describe("toRunData backtest result", () => {
     const { api } = await loadApiModule();
     const run = await api.getRun("r2");
     expect(run.risk_xray).toBeUndefined();
+    expect(run.drawdown_episodes).toBeUndefined();
     expect(run.round_trips).toBeUndefined();
     expect(run.benchmark_curve).toBeUndefined();
   });

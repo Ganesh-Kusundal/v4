@@ -29,12 +29,16 @@ export interface LabForm {
 
 type PlanBody = Parameters<typeof api.submitRun>[0];
 
-export function planFor(style: LabStyle, form: LabForm): PlanBody {
+// A backtested run takes its window from `from`/`to` (UTC epoch seconds), not `window_days`.
+export function planFor(style: LabStyle, form: LabForm, now: number = Date.now()): PlanBody {
   const p = STYLE_PRESETS[style];
   const params = { ...form.params, ...(p.squareOff ? { square_off_time: p.squareOff } : {}) };
+  const to = Math.floor(now / 1000);
   return {
     interval: p.interval,
     window_days: p.windowDays,
+    from: to - p.windowDays * 86400,
+    to,
     fill_model: form.fillModel ?? "simulated",
     universe: form.universe,
     strategy: { id: form.strategyId, params },
@@ -49,7 +53,7 @@ export function revealUpTo<T extends { time: number }>(items: readonly T[], cloc
   return items.filter((i) => i.time <= clock);
 }
 
-/** Distinct session days (YYYY-MM-DD) in epoch-second stamps; stamps are IST wall clock read as UTC. */
+/** Distinct IST session days (YYYY-MM-DD) in true UTC epoch-second stamps (a 00:00 IST daily bar is 18:30Z the day before). */
 export function tradingDaysOf(times: number[]): string[] {
-  return [...new Set(times.map((t) => new Date(t * 1000).toISOString().slice(0, 10)))].sort();
+  return [...new Set(times.map((t) => new Date((t + 19800) * 1000).toISOString().slice(0, 10)))].sort();
 }

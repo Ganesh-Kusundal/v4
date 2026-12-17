@@ -134,4 +134,19 @@ describe("Compare page", () => {
     expect(screen.getByText("\u2193")).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto");
   });
+
+  it("renders a null metric as a dash and gives no verdict against it", async () => {
+    apiMock.getRun.mockImplementation((runId: string) => Promise.resolve({
+      status: "success",
+      run_id: runId,
+      metrics: { win_rate: runId === "right" ? 0.4 : null },
+    }));
+
+    render(<Compare />);
+
+    await screen.findAllByText("40.00%");
+    expect(screen.queryByText("0.00%")).not.toBeInTheDocument();
+    expect(screen.getAllByText("\u2014").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/^(Better|Worse):$/)).not.toBeInTheDocument();
+  });
 });

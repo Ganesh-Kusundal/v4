@@ -28,6 +28,15 @@ describe("planFor", () => {
     expect(params).toEqual({ length: 5 });
   });
 
+  it("sets the run window from `from`/`to` in true UTC epoch seconds", () => {
+    const now = Date.UTC(2026, 8, 10, 6, 0, 0);
+    for (const style of ["intraday", "swing", "positional"] as const) {
+      const body = planFor(style, form, now);
+      expect(body.to).toBe(Math.floor(now / 1000));
+      expect((body.to as number) - (body.from as number)).toBe(STYLE_PRESETS[style].windowDays * 86400);
+    }
+  });
+
   it("keeps the preset table", () => {
     expect(STYLE_PRESETS.intraday.intervals).toEqual(["1m", "5m", "15m"]);
     expect(STYLE_PRESETS.swing.squareOff).toBeNull();
@@ -44,10 +53,15 @@ describe("revealUpTo", () => {
 });
 
 describe("tradingDaysOf", () => {
-  it("returns each IST-wall-clock day once, in order", () => {
-    const d1 = Date.UTC(2026, 8, 1, 9, 15) / 1000;
-    const d2 = Date.UTC(2026, 8, 2, 9, 15) / 1000;
+  it("returns each IST day once, in order", () => {
+    const d1 = Date.UTC(2026, 8, 1, 3, 45) / 1000; // 09:15 IST
+    const d2 = Date.UTC(2026, 8, 2, 3, 45) / 1000;
     expect(tradingDaysOf([d2, d1, d1 + 300, d2 + 300])).toEqual(["2026-09-01", "2026-09-02"]);
     expect(tradingDaysOf([])).toEqual([]);
+  });
+
+  it("puts a daily bar stamped 00:00 IST on its own date, not the previous UTC day", () => {
+    const midnightIst = Date.UTC(2026, 8, 1, 18, 30) / 1000; // 2026-09-02 00:00 IST
+    expect(tradingDaysOf([midnightIst])).toEqual(["2026-09-02"]);
   });
 });
