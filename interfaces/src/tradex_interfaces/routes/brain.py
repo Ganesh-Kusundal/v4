@@ -3,7 +3,8 @@
 The loop (``tradex_replay.brain``) writes the ledger and the final validation
 report; these routes only read them, so they compute nothing and import neither
 the loop nor the report entry point. The ledger path is resolved per request, and
-a missing file is an empty result: a read must not create it.
+a missing file is an empty result: a GET never creates the file (opening an
+existing one does run ``CREATE TABLE IF NOT EXISTS`` on both stores).
 
 Times are UTC epoch seconds; a date-only value (a window end, a config bound)
 stays a ``YYYY-MM-DD`` string. The stored ``prompt`` and ``reply`` of a proposal
@@ -234,12 +235,15 @@ def get_brain(db: Path = Depends(brain_db)) -> Iterator[_Brain | None]:
     if not db.exists():
         yield None
         return
-    brain = _Brain(BrainLedger(db), ValidationReportStore(db, rehydrate=_unused_rehydrate))
+    ledger = BrainLedger(db)
+    reports: ValidationReportStore | None = None
     try:
-        yield brain
+        reports = ValidationReportStore(db, rehydrate=_unused_rehydrate)
+        yield _Brain(ledger, reports)
     finally:
-        brain.ledger.close()
-        brain.reports.close()
+        ledger.close()
+        if reports is not None:
+            reports.close()
 
 
 def _run_or_404(brain: _Brain | None, run_id: str) -> dict[str, Any]:

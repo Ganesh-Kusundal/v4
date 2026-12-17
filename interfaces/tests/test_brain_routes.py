@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tradex_analytics.validation_report import PROMOTION_CRITERIA, TradeValidationReport
 from tradex_domain.rule_set import RuleSet
 from tradex_execution.brain_ledger import BrainLedger
 from tradex_execution.validation_report_store import ValidationReportStore
-from tradex_interfaces.routes.brain import brain_db, router
+from tradex_interfaces.routes import brain as brain_routes
+from tradex_interfaces.routes.brain import brain_db, get_brain, router
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 _CONFIG = {
@@ -38,12 +40,19 @@ def _epoch(day: str) -> int:  # 00:00 IST
     return int(datetime.fromisoformat(f"{day}T00:00:00+05:30").timestamp())
 
 
-class _Report:
-    def __init__(self, report_id: str, **metrics: float) -> None:
+def _report(run_id: str, **changes: float) -> TradeValidationReport:
+    """The real report for *run_id*'s holdout, with *changes* on the passing metrics."""
+    return TradeValidationReport(report_id=f"{run_id}-holdout", **{**_METRICS, **changes})
+
+
+class _ForgedReport:
+    """A row the real class refuses to build: stored verdict says passed, metrics do not."""
+
+    def __init__(self, report_id: str) -> None:
         self.report_id = report_id
-        self.passed = self.survives_2x_costs = False
+        self.passed = self.survives_2x_costs = True
         self.failures: tuple[str, ...] = ()
-        self.__dict__.update({**_METRICS, **metrics})
+        self.__dict__.update({**_METRICS, "oos_sharpe": -3.4})
 
 
 def _seed(db: Path) -> dict[str, str]:
@@ -167,8 +176,8 @@ def test_final_report_and_promotable_follow_the_run_s_holdout_report(
     ids = _seed(db)
     store = ValidationReportStore(db, rehydrate=lambda kw: kw)
     # Another run's passing report is that run's, and must not make this one promotable.
-    store.save(_Report(f"{ids['other']}-holdout"))
-    store.save(_Report(f"{ids['run']}-holdout", parameter_set_hash="h2", oos_sharpe=-3.4))
+    store.save(_report(ids["other"]))
+    store.save(_report(ids["run"], parameter_set_hash="h2", oos_sharpe=-3.4))
     store.close()
     report = client.get(f"/api/brain/runs/{ids['run']}").json()["final_report"]
     assert report["passed"] is False
@@ -181,13 +190,70 @@ def test_final_report_and_promotable_follow_the_run_s_holdout_report(
     assert [runs[ids["run"]]["promotable"], runs[ids["other"]]["promotable"]] == [False, True]
 
 
-def test_a_passing_holdout_report_makes_the_run_promotable(client: TestClient, db: Path) -> None:
+def _cases() -> list[tuple[str, dict[str, float]]]:
+    """Every criterion just failing, exactly at its threshold, and the all-pass report."""
+    below = {"oos_sharpe": 0.99, "oos_round_trips": 99, "oos_span_days": 89.99,
+             "net_pnl_at_2x_costs": -0.01, "deflated_sharpe": -0.01,
+             "param_stability_share_of_grid": 0.59}
+    cases: list[tuple[str, dict[str, float]]] = [("all-pass", {})]
+    for c in PROMOTION_CRITERIA:
+        cases.append((f"{c.field}-below", {c.field: below[c.field]}))
+        # The strict criterion fails at its threshold; the inclusive ones pass there.
+        cases.append((f"{c.field}-at-threshold", {c.field: c.threshold}))
+    return cases
+
+
+@pytest.mark.parametrize(("label", "changes"), _cases(), ids=[c[0] for c in _cases()])
+def test_route_verdict_equals_the_real_validation_report(
+    client: TestClient, db: Path, label: str, changes: dict[str, float]
+) -> None:
+    run = _seed(db)["run"]
+    report = _report(run, **changes)
+    store = ValidationReportStore(db, rehydrate=lambda kw: kw)
+    store.save(report)
+    store.close()
+    body = client.get(f"/api/brain/runs/{run}").json()["final_report"]
+    assert body["passed"] is report.passed
+    assert body["criteria"] == [
+        {"name": c.field, "threshold": c.threshold, "value": c.value_of(report),
+         "passed": c.satisfied_by(report)}
+        for c in report.criteria
+    ]
+    listed = {r["run_id"]: r for r in client.get("/api/brain/runs").json()["runs"]}
+    assert listed[run]["promotable"] is report.passed
+
+
+def test_the_bar_is_read_from_stored_metrics_not_the_stored_verdict_column(
+    client: TestClient, db: Path
+) -> None:
     run = _seed(db)["run"]
     store = ValidationReportStore(db, rehydrate=lambda kw: kw)
-    store.save(_Report(f"{run}-holdout", net_pnl_at_2x_costs=100.0))
+    store.save(_ForgedReport(f"{run}-holdout"))
     store.close()
-    assert client.get(f"/api/brain/runs/{run}").json()["final_report"]["passed"] is True
-    assert client.get("/api/brain/runs").json()["runs"][1]["promotable"] is True
+    assert client.get(f"/api/brain/runs/{run}").json()["final_report"]["passed"] is False
+    assert client.get("/api/brain/runs").json()["runs"][1]["promotable"] is False
+
+
+def test_a_failing_second_open_still_closes_the_ledger(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(db)
+    opened: list[BrainLedger] = []
+
+    class _Spy(BrainLedger):
+        def __init__(self, path: Path) -> None:
+            super().__init__(path)
+            opened.append(self)
+
+    def boom(*_: object, **__: object) -> None:
+        raise RuntimeError("store would not open")
+
+    monkeypatch.setattr(brain_routes, "BrainLedger", _Spy)
+    monkeypatch.setattr(brain_routes, "ValidationReportStore", boom)
+    with pytest.raises(RuntimeError, match="store would not open"):
+        next(get_brain(db))
+    with pytest.raises(Exception, match="closed"):  # sqlite3.ProgrammingError
+        opened[0].list_runs()
 
 
 def test_cycles(client: TestClient, db: Path) -> None:
