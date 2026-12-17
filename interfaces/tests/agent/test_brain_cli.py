@@ -12,7 +12,9 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 import pytest
-from tradex_agent.brain_cli import main
+import tradex_agent.brain_cli as brain_cli
+from tradex_agent.brain_cli import _parser, default_brain_db, main
+from tradex_domain.paths import default_runtime_dir
 from tradex_execution.validation_report_store import ValidationReportStore
 from tradex_replay.validation import rehydrate_report
 
@@ -69,3 +71,39 @@ def test_validate_exit_code_is_one_when_the_bar_is_not_met(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "passed: False" in out
     assert "FAIL" in out
+
+
+def test_windows_default_to_trading_days_that_fit_the_lake():
+    args = _parser().parse_args([
+        "validate", "--strategy", "sma_cross", "--symbols", "A", "--timeframe", "5m",
+        "--from", "2025-01-01", "--to", "2026-06-30",
+    ])
+    assert (args.train_days, args.test_days) == (250, 65)
+    assert "trading days" in _parser()._subparsers._group_actions[0].choices[
+        "validate"].format_help()
+
+
+def test_the_default_store_is_a_brain_only_file(tmp_path, monkeypatch, capsys):
+    assert default_brain_db() == default_runtime_dir() / "brain" / "brain.sqlite"
+    db = tmp_path / "runtime" / "brain" / "brain.sqlite"  # parent does not exist yet
+    monkeypatch.setattr(brain_cli, "default_brain_db", lambda: db)
+    main([
+        "validate", "--strategy", "sma_cross", "--symbols", "ZZWAVE", "--timeframe", "5m",
+        "--from", "2026-09-21", "--to", "2026-09-25", "--train-days", "3", "--test-days", "2",
+    ])
+    assert f"in {db}" in capsys.readouterr().out
+    store = ValidationReportStore(db, rehydrate=rehydrate_report)
+    try:
+        assert store.latest("sma_cross") is not None
+    finally:
+        store.close()
+
+
+def test_validate_refuses_bracket_breakout(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main([
+            "validate", "--strategy", "bracket_breakout", "--symbols", "ZZWAVE",
+            "--timeframe", "5m", "--from", "2026-09-21", "--to", "2026-09-25",
+        ])
+    assert exit_info.value.code == 2
+    assert "never fills" in capsys.readouterr().err

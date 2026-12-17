@@ -16,6 +16,7 @@ from tradex_analytics import ValidationReportError, round_trips_from_fills
 from tradex_domain.utils import q2
 from tradex_domain.value_objects import Money
 from tradex_execution.fees import FeeCalculator
+from tradex_execution.fill_sources import DEFAULT_STOP_GAP_BPS
 from tradex_market_data.window_loader import MarketWindowLoader
 
 from tradex_agent.schemas import (
@@ -165,8 +166,9 @@ def build_backtest_engine(
     ``risk_limits`` (domain ``RiskLimits``) and the two sizing values can only
     tighten a run: they cap orders, they never switch costs or the cash floor off.
 
-    ``cost_multiplier`` scales the slippage rate and every fee (the 2x cost
-    stress); at ``1.0`` the engine is built exactly as without it.
+    ``cost_multiplier`` scales the slippage rate, a stop exit's modelled gap
+    past its trigger and every fee (the 2x cost stress); at ``1.0`` the engine
+    is built exactly as without it.
     """
     from tradex_execution.risk import RiskManager
     from tradex_execution.slippage import PercentageSlippageModel
@@ -188,10 +190,13 @@ def build_backtest_engine(
     sizing = {"max_order_value": max_order_value, "risk_fraction": risk_fraction}
     fees = FeeCalculator()
     slippage = Decimal(_BACKTEST_SLIPPAGE_BPS) / Decimal("10000")
+    stress: dict[str, Any] = {}
     if cost_multiplier != 1.0:
         multiplier = Decimal(str(cost_multiplier))
         fees, slippage = _ScaledFeeCalculator(multiplier), slippage * multiplier
+        stress["stop_gap_bps"] = DEFAULT_STOP_GAP_BPS * multiplier
     return BacktestEngine(
+        **stress,
         **{k: v for k, v in sizing.items() if v is not None},
         fee_calculator=fees,
         risk_manager=risk,

@@ -15,6 +15,7 @@ from tradex_domain import OHLC, Candle, Price, Quantity, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
 from tradex_execution.fees import FeeCalculator
+from tradex_execution.fill_sources import DEFAULT_STOP_GAP_BPS
 from tradex_strategy.extensions.strategies.sma_cross import SmaCrossStrategy
 
 _DAY = date(2026, 9, 24)
@@ -74,6 +75,7 @@ def test_cost_multiplier_one_matches_the_engine_without_it():
     # No wrapper in the 1x path: the stock calculator and the stock 5 bps rate.
     assert type(engine._fee_calculator) is FeeCalculator
     assert engine._slippage_model._pct == Decimal("5") / Decimal("10000")
+    assert engine._stop_gap_bps == DEFAULT_STOP_GAP_BPS
 
 
 def test_cost_multiplier_two_doubles_fees_and_slippage():
@@ -88,6 +90,8 @@ def test_cost_multiplier_two_doubles_fees_and_slippage():
     gap_two = first_two["price"] - opens[first_two["time"]]
     assert gap_one != 0
     assert gap_two == pytest.approx(2 * gap_one)
+    # A stop exit's modelled gap past the trigger is slippage too.
+    assert build_backtest_engine(cost_multiplier=2.0)._stop_gap_bps == 2 * DEFAULT_STOP_GAP_BPS
 
 
 def test_run_fn_applies_the_rule_set():

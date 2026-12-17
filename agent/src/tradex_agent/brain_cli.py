@@ -33,10 +33,17 @@ from tradex_replay.walk_forward import WalkForwardFoldError, group_by_date
 
 from tradex_agent.brain_runs import full_params, load_bars, make_run_fn
 
+#: Strategies the gate cannot judge yet, and why (one line each).
+_NOT_VALIDATED = {
+    "bracket_breakout": "bracket_breakout is not validated: an entry that never fills "
+    "(dropped by the rule gate or the square-off) leaves a phantom position that "
+    "blocks its next entries",
+}
 
-def _default_db() -> Path:
-    """The paper session's journal, where its ``is_promotable`` reads reports."""
-    return default_runtime_dir() / "paper" / "paper.sqlite"
+
+def default_brain_db() -> Path:
+    """The brain's own SQLite file: reports here, and the brain ledger beside them."""
+    return default_runtime_dir() / "brain" / "brain.sqlite"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -48,9 +55,17 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--timeframe", required=True)
     validate.add_argument("--from", dest="start", required=True, type=date.fromisoformat)
     validate.add_argument("--to", dest="end", required=True, type=date.fromisoformat)
-    validate.add_argument("--train-days", type=int, default=365)
-    validate.add_argument("--test-days", type=int, default=95)
-    validate.add_argument("--db", type=Path, default=None)
+    validate.add_argument(
+        "--train-days", type=int, default=250, help="training window, in trading days"
+    )
+    validate.add_argument("--test-days", type=int, default=65, help="test window, in trading days")
+    validate.add_argument(
+        "--db",
+        type=Path,
+        default=None,
+        help="report store (default: the brain's own file). A passing report is visible "
+        "to promotion only when this points at the session journal.",
+    )
     return parser
 
 
@@ -112,7 +127,8 @@ def validate(args: argparse.Namespace) -> int:
         int(v)
         for v in [*full_params(args.strategy).values(), *(x for xs in grid.values() for x in xs)]
     )
-    db = args.db or _default_db()
+    db = args.db or default_brain_db()
+    db.parent.mkdir(parents=True, exist_ok=True)
     store = ValidationReportStore(db, rehydrate=rehydrate_report)
     try:
         report = generate_validation_report_by_date(
@@ -146,7 +162,10 @@ def validate(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.strategy in _NOT_VALIDATED:
+        parser.error(_NOT_VALIDATED[args.strategy])
     return validate(args)
 
 
