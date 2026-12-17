@@ -271,7 +271,7 @@ describe("BacktestingLab results", () => {
     await runIt();
     fireEvent.click(await screen.findByRole("tab", { name: "Replay" }));
     fireEvent.click(await screen.findByRole("button", { name: "Play" }));
-    act(() => { for (const l of stream.listeners) l({ type: "replay-started", payload: { type: "replay-started", run_id: "r1" } }); });
+    act(() => { for (const l of stream.listeners) l({ type: "replay-started", payload: { type: "replay-started", run_id: "r1", instrument: "NSE:RELIANCE", interval: "5m", start_time: ENTRY, wall_seconds_per_bar: 1 } }); });
     expect(stream.client.replayStop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
     expect(stream.client.replayStop).toHaveBeenCalledTimes(1);

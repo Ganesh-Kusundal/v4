@@ -15,24 +15,19 @@ const istMidnight = (day: string) => Date.parse(`${day}T00:00:00+05:30`) / 1000;
 const istOpen = (day: string) => Date.parse(`${day}T09:15:00+05:30`) / 1000;
 const sameClose = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
 
+/** A start we sent: what the server's `replay-started` echoes back (instrument, interval, first bar, speed). */
+interface OurStart { instrument: string; interval: string; start_time: number; firstBar: number; speed: number; paused: boolean }
+
 /**
- * The server answers every `replay-start` on a socket, in order, with one `replay-started` or one run-less
- * `replay-error`. Counted per stream client, not per panel mount, so an answer that arrives after a remount
- * still lines up; reset whenever the socket drops, which answers nothing it was sent.
+ * Whether a `replay-started` frame answers `start`. The request has no id the server could echo (extra fields
+ * are refused), so the echo is the pairing: the first bar is the asked bar, or the day's first bar after it.
+ * Nothing is counted, so no answer, missed while unmounted or duplicated, can shift a later pairing; a refusal
+ * (one or two run-less `replay-error` frames, echoing nothing) is never paired at all.
  */
-const answers = new WeakMap<StreamClient, { sent: number; seen: number }>();
-function answersOf(client: StreamClient) {
-  let count = answers.get(client);
-  if (!count) {
-    const fresh = { sent: 0, seen: 0 };
-    client.onStatus((status) => {
-      if (status === "reconnecting") Object.assign(fresh, { sent: 0, seen: 0 });
-    });
-    answers.set(client, fresh);
-    count = fresh;
-  }
-  return count;
-}
+const answers = (start: OurStart, p: Record<string, unknown>) =>
+  p.instrument === start.instrument && p.interval === start.interval &&
+  (p.start_time === start.start_time || p.start_time === start.firstBar) &&
+  Math.abs(Number(p.wall_seconds_per_bar) * start.speed - 1) < 1e-6;
 
 export interface ReplayPanelProps extends LabTabProps {
   /** "NSE:SYMBOL" the run traded. */
@@ -81,8 +76,8 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [notice, setNotice] = useState<{ alert: boolean; text: string } | null>(null);
-  // Our replay run: only the answer to the latest start names it (see `answersOf`); frames of any other run are stale.
-  const sess = useRef({ live: false, runId: null as string | null, sentAt: 0 });
+  // Our latest start and the run that answered it; frames of any other run are stale.
+  const sess = useRef({ live: false, runId: null as string | null, mine: null as OurStart | null });
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Read by the stream handler and the scrub timer, which outlive the render that set them up.
   const now = useRef({ slots, playing, speed });
@@ -94,10 +89,9 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
   };
   const stopServer = () => {
     cancelScrub();
-    // Only while a run of ours is live: a stop for a run that is already over has nothing to stop.
-    if (sess.current.live) client.replayStop();
-    sess.current.live = false;
-    sess.current.runId = null;
+    // While a start of ours may have a run: answered or not, live or refused (a stop of nothing is a no-op).
+    if (sess.current.live || sess.current.mine) client.replayStop();
+    Object.assign(sess.current, { live: false, runId: null, mine: null });
   };
   const online = () => client.status === "live" || client.status === "delayed";
   const begin = (at: number, paused: boolean) => {
@@ -108,10 +102,10 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
       setNotice({ alert: true, text: t("backtestLab.replay.offline") });
       return false;
     }
-    client.replayStart({ instrument, interval: replayInterval, start_time: at, speed: now.current.speed, ...(paused ? { paused } : {}) });
-    const count = answersOf(client);
-    count.sent += 1;
-    Object.assign(sess.current, { live: true, runId: null, sentAt: count.sent });
+    const firstBar = Number(now.current.slots?.find((b) => Number(b.time) >= at)?.time ?? at);
+    const mine: OurStart = { instrument, interval: replayInterval, start_time: at, firstBar, speed: now.current.speed, paused };
+    client.replayStart({ instrument, interval: replayInterval, start_time: at, speed: mine.speed, ...(paused ? { paused } : {}) });
+    Object.assign(sess.current, { live: true, runId: null, mine });
     setNotice(null);
     return true;
   };
@@ -124,23 +118,27 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
     const off = client.on(({ type, payload }) => {
       if (type !== "bar" && !type.startsWith("replay-")) return;
       const s = sess.current;
-      const count = answersOf(client);
       const runId = typeof payload.run_id === "string" ? payload.run_id : null;
-      if ((type === "replay-started" || (type === "replay-error" && !runId)) && count.seen < count.sent) {
-        count.seen += 1;
-        // The answer to a start we have since replaced or stopped (or another mount's).
-        if (count.seen !== s.sentAt || !s.live) return;
-        if (runId && type === "replay-started") s.runId = runId;
-        else {
-          s.live = false;
-          fail(payload.message);
+      if (type === "replay-started") {
+        // The latest answer wins: two starts with the same echo (start, stop, start again) are the same replay.
+        if (s.mine && runId && runId !== s.runId && answers(s.mine, payload)) {
+          Object.assign(s, { live: true, runId });
+          setNotice(null);
+          setPlaying(!s.mine.paused);
         }
+        return;
+      }
+      if (type === "replay-error" && !runId && s.mine && !s.runId) {
+        // Possibly the refusal of our unanswered start, possibly an earlier start's (they echo nothing): say it,
+        // and let a later `replay-started` for our start still take over. Play now sends a fresh start.
+        s.live = false;
+        fail(payload.message);
         return;
       }
       if (type === "replay-error" && !runId) {
         // The server has no run any more (a command reached it after the run ended).
         if (s.runId) {
-          Object.assign(s, { live: false, runId: null });
+          Object.assign(s, { live: false, runId: null, mine: null });
           fail(payload.message);
         }
         return;
@@ -171,21 +169,24 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
         }
       } else if (type === "replay-paused") setPlaying(false);
       else if (type === "replay-resumed") setPlaying(true);
-      else if (type === "replay-done" || type === "replay-stopped") {
-        Object.assign(s, { live: false, runId: null });
+      else if (type === "replay-done") {
+        Object.assign(s, { live: false, runId: null, mine: null });
         setPlaying(false);
       } else if (type === "replay-error") {
-        Object.assign(s, { live: false, runId: null });
+        Object.assign(s, { live: false, runId: null, mine: null });
         fail(payload.message);
       }
+      // `replay-stopped` only follows our own stop, which has already let the run go; for an identical
+      // earlier start that was adopted, the newer start's `replay-started` takes over.
     });
     const offStatus = client.onStatus((status) => {
       // The server ends a connection's replay with the connection. The client also says "reconnecting" on
       // each retry; by then nothing of ours is live, so only the first one after a drop is reported.
-      if (status !== "reconnecting" || !sess.current.live) return;
-      Object.assign(sess.current, { live: false, runId: null });
+      const { live, mine } = sess.current;
+      if (status !== "reconnecting" || (!live && !mine)) return;
+      Object.assign(sess.current, { live: false, runId: null, mine: null });
       setPlaying(false);
-      setNotice({ alert: true, text: t("backtestLab.replay.closed") });
+      if (live) setNotice({ alert: true, text: t("backtestLab.replay.closed") });
     });
     return () => {
       off();

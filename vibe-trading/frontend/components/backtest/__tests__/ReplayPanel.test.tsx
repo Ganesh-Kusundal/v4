@@ -114,7 +114,9 @@ const ws = () => FakeWS.made[FakeWS.made.length - 1];
 const sent = () => FakeWS.made.flatMap((w) => w.sent);
 const lastSent = () => sent()[sent().length - 1];
 const frame = (payload: Record<string, unknown>) => act(() => { ws().onmessage?.({ data: JSON.stringify(payload) }); });
-const started = (run_id: string) => frame({ type: "replay-started", run_id, instrument: "NSE:RELIANCE", interval: "5m" });
+// The server's answer to a start: it echoes the instrument, interval, first bar and speed.
+const started = (run_id: string, start_time = T0, speed = 1) =>
+  frame({ type: "replay-started", run_id, instrument: "NSE:RELIANCE", interval: "5m", start_time, total_bars: 6, simulated: true, wall_seconds_per_bar: 1 / speed });
 // A replay bar as the server sends it; by default it closes where the drawn bar does.
 const closeOf = (time: number) => Number(BARS.find((b) => Number(b.time) === time)?.close ?? 100);
 const barFrame = (run_id: string, time: number, close = closeOf(time)) =>
@@ -289,7 +291,7 @@ describe("ReplayPanel", () => {
       { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: DAY2, speed: 1 },
     ]);
     await barFrame("r1", T0 + 300); // late frame of the stopped run
-    await started("r2");
+    await started("r2", DAY2);
     await barFrame("r1", DAY2);
     expect(scrubber()).toHaveValue("0");
     await barFrame("r2", DAY2);
@@ -375,6 +377,57 @@ describe("ReplayPanel", () => {
     await started("r-old"); // the late answer to the first mount's start
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     expect(lastSent()).toMatchObject({ type: "replay-start", start_time: T0 });
+    await started("r2");
+    await barFrame("r2", T0);
+    expect(scrubber()).toHaveValue("1");
+  });
+
+  it("an answer that arrives while no panel is mounted does not shift later answers", async () => {
+    const first = await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    first.unmount(); // left the tab before the server answered
+    await started("r-old"); // answered with no panel mounted
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await started("r2");
+    await barFrame("r2", T0);
+    expect(scrubber()).toHaveValue("1");
+  });
+
+  it("a start refused with two error frames, then a good start right after, shows the good start's bars", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    // A RuntimeError refusal: the controller's frame, then the route's, both run-less.
+    await frame({ type: "replay-error", message: "cannot start replay: guard busy" });
+    await frame({ type: "replay-error", message: "guard busy" });
+    await started("r2");
+    await barFrame("r2", T0);
+    expect(scrubber()).toHaveValue("1");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("an answer that echoes another start is not taken as ours", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" })); // 09:15
+    fireEvent.change(scrubber(), { target: { value: "3" } }); // replaced by a start at 09:30
+    await settle();
+    await started("r-0915", T0);
+    await barFrame("r-0915", T0);
+    expect(scrubber()).toHaveValue("3");
+    await started("r-0930", T0 + 900);
+    await barFrame("r-0930", T0 + 900);
+    expect(scrubber()).toHaveValue("4");
+  });
+
+  it("of two identical starts, the later answer takes over from the earlier, stopped one", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await started("r1"); // the first start, which the server then stopped
+    await frame({ type: "replay-stopped", run_id: "r1" });
     await started("r2");
     await barFrame("r2", T0);
     expect(scrubber()).toHaveValue("1");
