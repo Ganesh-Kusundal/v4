@@ -10,7 +10,7 @@ keeps its state per instrument) and one ``SquareOff``, sized at the rule set's
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
@@ -20,10 +20,12 @@ from tradex_application.backtest_runs import (
     BacktestTape,
     _default_strategy_factory,
 )
-from tradex_domain import Candle, Timeframe
+from tradex_domain import Candle, Money, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
 from tradex_domain.timeframe import interval_seconds
+from tradex_execution.fee_processor import FeeProcessor
+from tradex_execution.fees import FeeCalculator
 from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_replay.backtest import BacktestResult
 from tradex_strategy.core.rule_gate import RuleGate, SkippedSetup
@@ -102,6 +104,18 @@ class _PerInstrument:
                 reset()
 
 
+def _with_fees(fills: Sequence[Any], engine: Any) -> list[Any]:
+    """The fills with the fee each was charged: the engine books fees in its cash
+    ledger and leaves ``Fill.fees`` empty, which made every scorecard gross of fees.
+
+    Re-quoted in fill order through the engine's own (possibly scaled) calculator
+    and a fresh per-order brokerage accrual, as the engine charged them.
+    """
+    # The engine's calculator, defaulted as BacktestEngine defaults it.
+    processor = FeeProcessor(engine._fee_calculator or FeeCalculator())  # noqa: SLF001
+    return [replace(f, fees=Money(amount=processor.compute_fee(f))) for f in fills]
+
+
 def make_run_fn(
     *,
     capital: Decimal = Decimal("1000000"),
@@ -139,7 +153,8 @@ def make_run_fn(
         )
         result = engine.run(strategy, tape)
         return BrainResult(
-            **{f.name: getattr(result, f.name) for f in fields(result)},
+            **{f.name: getattr(result, f.name) for f in fields(result)}
+            | {"fill_records": _with_fees(result.fill_records, engine)},
             skipped=list(gate.skipped),
         )
 

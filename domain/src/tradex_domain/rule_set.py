@@ -83,7 +83,8 @@ def _decimal(name: str, value: Any) -> Decimal:
 
 
 def _minutes(name: str, value: Any) -> int:
-    match = _TIME.match(value) if isinstance(value, str) else None
+    # fullmatch, not match: "$" also matches before a trailing newline ("09:30\n").
+    match = _TIME.fullmatch(value) if isinstance(value, str) else None
     if match is None:
         raise RuleSetError(f"{name}: expected HH:MM, got {value!r}")
     return int(match[1]) * 60 + int(match[2])

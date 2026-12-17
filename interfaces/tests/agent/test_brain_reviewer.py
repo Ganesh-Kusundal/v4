@@ -112,6 +112,8 @@ _P = {"diagnosis": "x", "hypothesis": "y", "diff": {"side": "long"}}
     ('{"proposals": [{"diagnosis": "x", "hypothesis": "y", "diff": {"side": "long", '
      '"vwap_side": "with", "regime_filter": "supertrend"}}]}', "3 fields"),
     ('{"props": []}', "proposals"),
+    (json.dumps({"proposals": [{"diagnosis": "x", "hypothesis": "y",
+                                "diff": {"entry_window": ["09:30\n", "14:00"]}}]}), "entry_window"),
     ("[1, 2]", "not JSON"),
 ])
 def test_parse_reply(reply, reason):

@@ -326,3 +326,55 @@ def test_a_worker_that_fails_at_startup_lets_the_lock_go(tmp_path, monkeypatch):
     with open(f"{db}.worker.lock", "w") as after:
         fcntl.flock(after, fcntl.LOCK_EX | fcntl.LOCK_NB)
     assert "startup failed" in str(failed.value)
+
+
+def test_run_takes_the_worker_lock_for_its_lifetime(tmp_path, monkeypatch, capsys):
+    import fcntl
+
+    db = tmp_path / "b.sqlite"
+    held = []
+
+    def run_brain(*_, **__):
+        with open(f"{db}.worker.lock", "w") as probe:  # taken while the run runs
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held.append(1)
+        raise RuntimeError("run failed")
+
+    with open(f"{db}.worker.lock", "w") as other:  # a worker holds the ledger
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert main([*_RUN, "--db", str(db)]) == 1
+        assert "another worker is running on this ledger" in capsys.readouterr().out
+    monkeypatch.setattr(brain_cli, "run_brain", run_brain)
+    with pytest.raises(RuntimeError) as failed:  # the traceback keeps run's frame alive
+        main([*_RUN, "--db", str(db)])
+    assert held == [1]
+    with open(f"{db}.worker.lock", "w") as after:  # a failed run let it go
+        fcntl.flock(after, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert "run failed" in str(failed.value)
+
+
+def test_a_replay_run_is_stored_as_replay_and_no_worker_resumes_it(tmp_path, monkeypatch):
+    from tradex_execution.brain_ledger import BrainLedger
+
+    seen = {}
+
+    def run_brain(*_, proposer_label=None, **__):
+        seen["label"] = proposer_label
+        return "run-x"
+
+    monkeypatch.setattr(brain_cli, "run_brain", run_brain)
+    monkeypatch.setattr(brain_cli, "final_validation", lambda *_, **__: None)
+    monkeypatch.setattr(brain_cli, "_print_report", lambda *_: None)
+    db = tmp_path / "b.sqlite"
+    main([*_RUN, "--replay", _model_run(db), "--db", str(db)])
+    assert seen["label"] == "replay"
+    main([*_RUN, "--db", str(db)])
+    assert seen["label"] is None
+
+    monkeypatch.setattr(brain_cli, "get_chat_model", lambda: pytest.fail("model called"))
+    ledger = BrainLedger(db)
+    job = ledger.enqueue("run_slice", _model_run(db, proposer="replay"), {})
+    assert main(["worker", "--once", "--db", str(db)]) == 1
+    assert "cannot be resumed by a worker" in ledger.get_job(job).error
+    ledger.close()

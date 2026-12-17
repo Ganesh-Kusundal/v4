@@ -83,6 +83,7 @@ def test_apply_diff_coerces_json_strings_and_turns_a_switch_off():
         ({"entry_window": ["10:00", "15:30"]}, "entry_window"),
         ({"entry_window": ["12:00", "12:00"]}, "entry_window"),
         ({"entry_window": ["9:30", "14:00"]}, "entry_window"),
+        ({"entry_window": ["09:30\n", "14:00"]}, "entry_window"),  # $ matches before a newline
         ({"side": "long", "vwap_side": "with", "time_exit_bars": 5}, "diff"),
         ({}, "diff"),
         ({"side": "both"}, "diff"),  # equal to the current value: changes nothing

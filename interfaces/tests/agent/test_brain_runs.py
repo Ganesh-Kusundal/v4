@@ -152,3 +152,55 @@ def test_every_tunable_default_is_in_the_grid():
         for name, values in grid.items():
             assert defaults[name] in values, (strategy_id, name)
     assert full_params("sma_cross", {"fast": 8}) == {"fast": 8, "slow": 20}
+
+
+@pytest.mark.parametrize("multiplier", [1.0, 2.0])
+def test_the_scorecard_is_net_of_the_fees_the_engine_charged(multiplier):
+    from tradex_analytics.diagnostics import build_diagnostics
+
+    bars = _bars(_zigzag())
+    result = make_run_fn(cost_multiplier=multiplier)(_rules(), bars)
+    assert result.end_positions == []  # squared off: every fee belongs to a closed trip
+    card = build_diagnostics(result, bars).scorecard
+    assert result.total_fees > 0
+    assert float(card["fees"]) == pytest.approx(float(result.total_fees), abs=0.05)
+    net = result.equity_curve[-1] - 1_000_000
+    # The pairing prices trips at paise (q2), so a rupee of rounding over the run.
+    assert float(card["net_pnl"]) == pytest.approx(net, abs=1.0)
+
+
+def _days(n_days=5):
+    """Waves with a drift, a gap each morning and uneven volume: every switch has work."""
+    import math
+
+    out = []
+    for d in range(n_days):
+        prices = [1000 + 8 * d + 15 * math.sin(i / 6) + 0.3 * i for i in range(75)]
+        day = _bars(prices, day=_DAY + timedelta(days=d))
+        out += [
+            Candle(instrument=b.instrument, timeframe=b.timeframe, ohlc=b.ohlc,
+                   volume=Quantity(value=Decimal(500 + 900 * ((i * 7) % 5))),
+                   timestamp=b.timestamp)
+            for i, b in enumerate(day)
+        ]
+    return out
+
+
+@pytest.mark.parametrize("rules", [
+    RuleSet(strategy_id="sma_cross", params=full_params("sma_cross")),
+    RuleSet(strategy_id="sma_cross", params={"fast": 3, "slow": 20},
+            regime_filter="supertrend", vwap_side="with", entry_window=("09:30", "14:30"),
+            gap_max_pct=Decimal("2.0"), min_rel_volume=Decimal("1.2"), loss_cooldown_bars=3,
+            time_exit_bars=10),
+], ids=["seed", "every_switch_on"])
+def test_no_look_ahead_a_run_cut_at_a_bar_agrees_with_the_full_run_up_to_it(rules):
+    bars = _days()
+    run = make_run_fn()
+    full = run(rules, bars)
+    assert full.fills and full.skipped  # both are compared, so both must exist
+    for cut in (40, 100, 160, 230, 310):
+        upto = bars[cut - 1].timestamp
+        part = run(rules, bars[:cut])
+        assert [f for f in part.fills if f["time"] <= upto] == [
+            f for f in full.fills if f["time"] <= upto], cut
+        assert part.skipped == [s for s in full.skipped if s.time <= upto], cut

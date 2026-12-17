@@ -560,3 +560,37 @@ def test_final_validation_refuses_a_run_whose_last_slice_broke_the_limit(ledger)
                          stress_run_fn=stress, store=_store())
     assert ledger.get_run(run)["state"] == "out"
     assert ledger.get_run(run)["holdout_used"] is False
+
+
+def _lake_until(last: date):
+    lake = Lake()
+    return lambda *a: [b for b in lake(*a) if b.timestamp.date() < last]
+
+
+@pytest.mark.parametrize("last", [date(2023, 1, 1), S1])  # nothing at all; gone from S1
+def test_a_slice_with_no_bars_fails_the_run_before_recording_it(ledger, last):
+    with pytest.raises(ValueError, match="no bars for AAA"):
+        run_brain(ledger, CONFIG, SEED, load_bars=_lake_until(last), run_fn=Runs(),
+                  stress_run_fn=Runs(stress=True), proposer=neighbour_proposer)
+    (run,) = ledger.list_runs()
+    assert run["state"] == "failed" and "no bars for AAA" in run["error"]
+    assert len(ledger.cycles(run["run_id"])) == (0 if last < S0 else 1)
+    assert not run["holdout_used"]
+
+
+def test_a_run_slice_job_with_no_bars_fails_the_run(ledger):
+    runs, store, empty = Runs(), _store(), _lake_until(date(2023, 1, 1))
+
+    def work():
+        return run_job(ledger, ledger.claim_next(), load_bars=empty,
+                       runs_for=lambda config: (runs, runs),
+                       proposer_for={"neighbour": neighbour_proposer}.__getitem__, store=store)
+
+    ledger.enqueue("start_run", None, START)
+    assert work() is None
+    run = ledger.list_runs()[0]["run_id"]
+    job = ledger.enqueue("run_slice", run, {})
+    assert "no bars for AAA" in work()
+    assert "no bars for AAA" in ledger.get_job(job).error
+    assert ledger.get_run(run)["state"] == "failed"
+    assert ledger.cycles(run) == [] and runs.calls == []

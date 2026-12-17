@@ -152,6 +152,10 @@ def test_sequence_numbers_are_read_inside_the_write(tmp_path):
     second.close()
 
 
+START = {"strategy_id": "sma_cross", "symbols": ["AAA"], "start": "2024-01-01",
+         "end": "2026-12-17"}
+
+
 def test_jobs_take_known_kinds_and_inputs_and_finish_with_their_error(tmp_path):
     ledger = BrainLedger(tmp_path / "brain.sqlite")
     run = ledger.create_run({}, SEED)
@@ -161,7 +165,7 @@ def test_jobs_take_known_kinds_and_inputs_and_finish_with_their_error(tmp_path):
         ledger.enqueue("run_slice", run, {"net_pnl": 1.0})
     with pytest.raises(ValueError, match="run_id"):
         ledger.enqueue("run_slice", None, {})
-    start = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
+    start = ledger.enqueue("start_run", None, START)
     test = ledger.enqueue("test_proposal", run, {"proposal_id": "p"})
     assert ledger.get_job(start).state == "pending"
     assert ledger.claim_next().job_id == start
@@ -191,7 +195,7 @@ def test_the_first_job_table_is_recreated(tmp_path):
     )
     conn.close()
     ledger = BrainLedger(db)
-    job = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
+    job = ledger.enqueue("start_run", None, START)
     assert ledger.get_job(job).run_id is None
     run = ledger.create_run({}, SEED)
     ledger.set_state(run, "failed", error="boom")
@@ -219,14 +223,16 @@ def test_a_start_run_payload_is_checked_at_enqueue(tmp_path):
         ledger.enqueue("start_run", None, {"strategy_id": "sma_cross", "sharpe": 9})
     with pytest.raises(ValueError, match="strategy_id"):
         ledger.enqueue("start_run", None, {"symbols": ["AAA"]})
+    with pytest.raises(ValueError, match="symbols"):  # needed: there is no default
+        ledger.enqueue("start_run", None, {k: v for k, v in START.items() if k != "symbols"})
     assert ledger.claim_next() is None
     ledger.close()
 
 
 def test_a_restarting_worker_fails_the_jobs_left_running(tmp_path):
     ledger = BrainLedger(tmp_path / "brain.sqlite")
-    stuck = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
-    queued = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
+    stuck = ledger.enqueue("start_run", None, START)
+    queued = ledger.enqueue("start_run", None, START)
     assert ledger.claim_next().job_id == stuck  # never finished
     assert ledger.fail_running("interrupted: worker restarted") == [stuck]
     job = ledger.get_job(stuck)
@@ -241,7 +247,7 @@ def test_a_restarting_worker_fails_the_jobs_left_running(tmp_path):
 def test_start_run_symbols_must_be_a_list_of_names(tmp_path, symbols):
     ledger = BrainLedger(tmp_path / "brain.sqlite")
     with pytest.raises(ValueError, match="symbols"):
-        ledger.enqueue("start_run", None, {"strategy_id": "sma_cross", "symbols": symbols})
+        ledger.enqueue("start_run", None, {**START, "symbols": symbols})
     ledger.close()
 
 
@@ -256,14 +262,22 @@ def test_a_trial_is_recorded_only_with_its_move_to_tested(tmp_path):
     ledger.close()
 
 
-@pytest.mark.parametrize("payload", [
-    {"strategy_id": "sma_cross", "symbols": 5},
-    {"strategy_id": "sma_cross", "symbols": {"RELIANCE": 1}},
+@pytest.mark.parametrize("change", [
+    {"symbols": 5},
+    {"symbols": {"RELIANCE": 1}},
     {"strategy_id": ""},
     {"strategy_id": 7},
+    {"train_days": "365"},
+    {"slice_days": "95"},
+    {"holdout_days": 0},
+    {"start": "2024-13-01"},
+    {"end": 20241231},
+    {"capital": 5},  # the rails are the owner's, never a job's
+    {"max_drawdown": 0.99},
 ])
-def test_start_run_inputs_of_the_wrong_type_are_a_value_error(tmp_path, payload):
+def test_start_run_inputs_of_the_wrong_type_are_a_value_error(tmp_path, change):
     ledger = BrainLedger(tmp_path / "brain.sqlite")
-    with pytest.raises(ValueError):
-        ledger.enqueue("start_run", None, payload)
+    with pytest.raises(ValueError, match=next(iter(change))):
+        ledger.enqueue("start_run", None, {**START, **change})
+    assert ledger.claim_next() is None
     ledger.close()

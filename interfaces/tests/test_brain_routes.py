@@ -335,8 +335,9 @@ def test_a_valid_job_is_accepted_and_pending(client: TestClient, db: Path) -> No
 
 
 def test_a_start_run_job_may_create_the_ledger_file(client: TestClient, db: Path) -> None:
-    reply = _post(client, {"kind": "start_run", "run_id": None,
-                           "payload": {"strategy_id": "sma_cross"}})
+    reply = _post(client, {"kind": "start_run", "run_id": None, "payload": {
+        "strategy_id": "sma_cross", "symbols": ["AAA"], "start": "2024-01-01",
+        "end": "2026-12-17"}})
     assert reply.status_code == 202 and db.exists()
     assert client.get(f"/api/brain/jobs/{reply.json()['job_id']}").json()["run_id"] is None
 
@@ -347,6 +348,11 @@ def test_a_start_run_job_may_create_the_ledger_file(client: TestClient, db: Path
     {"kind": "test_proposal", "run_id": "RUN"},
     {"kind": "run_slice", "run_id": None},
     {"kind": "start_run", "run_id": "RUN", "payload": {"strategy_id": "sma_cross"}},
+    {"kind": "start_run", "run_id": None, "payload": {
+        "strategy_id": "sma_cross", "symbols": ["AAA"], "start": "2024-01-01",
+        "end": "2026-12-17", "capital": "5", "max_drawdown": "0.99"}},
+    {"kind": "start_run", "run_id": None, "payload": {
+        "strategy_id": "sma_cross", "symbols": 5, "start": "2024-01-01", "end": "2026-12-17"}},
 ])
 def test_a_job_the_ledger_refuses_is_422(client: TestClient, db: Path, body: dict) -> None:
     run = _seed(db)["run"]

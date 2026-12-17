@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from tradex_analytics import (
     COST_STRESS_MULTIPLIER,
@@ -257,10 +257,13 @@ def run(args: argparse.Namespace) -> int:
     load = _lake_before(holdout(config)[0])
     db = args.db or default_brain_db()
     db.parent.mkdir(parents=True, exist_ok=True)
-    ledger = BrainLedger(db)
-    store = ValidationReportStore(db, rehydrate=rehydrate_report)
-    report = None
-    try:
+    lock = _take_worker_lock(db)
+    if lock is None:
+        return 1
+    ledger = store = report = None
+    try:  # from here on, every exit releases the lock
+        ledger = BrainLedger(db)
+        store = ValidationReportStore(db, rehydrate=rehydrate_report)
         if args.replay:
             original = ledger.get_run(args.replay)
             if original is None:
@@ -271,8 +274,10 @@ def run(args: argparse.Namespace) -> int:
                 print(f"--replay {args.replay}: {mismatch}")
                 return 1
             proposer = replay_proposer(ledger, args.replay)
+        # A replay run stores "replay", so no worker resumes it with the live model.
         run_id = run_brain(ledger, config, seed, load_bars=load, run_fn=run_fn,
                            stress_run_fn=stress_fn, proposer=proposer,
+                           proposer_label="replay" if args.replay else None,
                            on_cycle=_print_cycle)
         print(f"run {run_id} in {db}")
         if (ledger.get_run(run_id) or {}).get("state") == "out":
@@ -285,8 +290,11 @@ def run(args: argparse.Namespace) -> int:
     except (ValidationRunError, WalkForwardFoldError) as exc:
         print(f"no verdict: {exc}")
     finally:
-        ledger.close()
-        store.close()
+        if ledger is not None:
+            ledger.close()
+        if store is not None:
+            store.close()
+        lock.close()  # releases the lock
     print(SURVIVORSHIP)
     print(f"wall time: {clock.monotonic() - started:.1f}s")
     return 0 if report is not None and report.passed else 1
@@ -321,12 +329,28 @@ def _proposer_for(name: str) -> Proposer:
             raise ValueError("the model proposer needs TRADEX_AGENT_PROVIDER set to a real "
                              "provider")
         return model_proposer(get_chat_model())
+    if name == "replay":
+        raise ValueError("a --replay run re-parses stored replies and cannot be resumed by a "
+                         "worker; run the replay again from the CLI")
     raise ValueError(f"unknown proposer {name!r}")
 
 
 def _runs_for(config: BrainConfig) -> tuple[RunFn, RunFn]:
     return (make_run_fn(capital=config.capital),
             make_run_fn(capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER))
+
+
+def _take_worker_lock(db: Path) -> TextIO | None:
+    """The ledger's exclusive lock, held by a worker or a ``run`` for its lifetime (steps
+    of a run are not safe to interleave); ``None``, said aloud, when another holds it."""
+    lock = open(f"{db}.worker.lock", "w")  # noqa: SIM115 - held until the caller closes it
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        print("another worker is running on this ledger")
+        return None
+    return lock
 
 
 def worker(args: argparse.Namespace) -> int:
@@ -338,12 +362,8 @@ def worker(args: argparse.Namespace) -> int:
     """
     db = args.db or default_brain_db()
     db.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(f"{db}.worker.lock", "w")  # noqa: SIM115 - held until the worker exits
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
-        print("another worker is running on this ledger")
+    lock = _take_worker_lock(db)
+    if lock is None:
         return 1
     ledger = store = None
     try:  # from here on, every exit releases the lock

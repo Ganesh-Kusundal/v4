@@ -245,6 +245,12 @@ def run_slice(
     rule_set = ledger.versions(run_id)[-1]
     start, end = slices(config)[index]
     warm, bars = _slice_bars(config, rule_set, index, load_bars)
+    if not bars or not warm:
+        # Trading nothing would "test" and reject proposals on nothing, then burn the holdout.
+        error = (f"no bars for {', '.join(config.symbols)} "
+                 f"{'from' if bars else 'before'} {start} (slice {index}): not in the lake?")
+        ledger.set_state(run_id, "failed", error=error)
+        raise ValueError(error)
 
     result = run_fn(rule_set, bars, warmup=warm)
     diagnostics = build_diagnostics(result, bars).to_dict()
@@ -406,12 +412,15 @@ def run_brain(
     run_fn: RunFn,
     stress_run_fn: RunFn,
     proposer: Proposer,
+    proposer_label: str | None = None,
     on_cycle: Callable[[CycleOutcome], None] | None = None,
 ) -> str:
     """Every step of a run in order, the same functions the worker calls one job at a
     time: each slice, each of its proposals tested, the adoption. Ends ``finished``,
-    ``out``, or ``failed`` with the error kept (and re-raised)."""
-    run_id = start_run(ledger, config, rule_set, proposer=proposer_name(proposer))
+    ``out``, or ``failed`` with the error kept (and re-raised). ``proposer_label`` is the
+    name stored for a worker to rebuild the proposer (default: the proposer's own)."""
+    run_id = start_run(ledger, config, rule_set,
+                       proposer=proposer_label or proposer_name(proposer))
     try:
         for _ in slices(config):
             outcome = run_slice(ledger, run_id, config=config, load_bars=load_bars,
