@@ -28,10 +28,12 @@ from tradex_agent.tools import (
     backtest_intraday_screener,
     compute_indicator,
     data_coverage,
+    get_broker_status,
     get_correlation,
     get_fundamentals,
     get_futures_contracts,
     get_market_breadth,
+    get_market_depth,
     get_market_news,
     get_options_chain,
     get_portfolio,
@@ -170,9 +172,11 @@ TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "backtest": _call_backtest,
     "backtest_intraday_screener": _call_backtest_intraday_screener,
     "data_coverage": _call_data_coverage,
+    "get_broker_status": _call_tool("get_broker_status", get_broker_status),
     "get_fundamentals": _call_get_fundamentals,
     "get_futures_contracts": _call_get_futures_contracts,
     "get_market_breadth": _call_get_market_breadth,
+    "get_market_depth": _call_tool("get_market_depth", get_market_depth),
     "get_market_news": _call_get_market_news,
     "get_market_overview": _call_get_market_overview,
     "get_options_chain": _call_get_options_chain,
@@ -310,3 +314,7 @@ def serve(stdin: TextIO, stdout: TextIO) -> None:
 
 def main() -> None:
     serve(sys.stdin, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

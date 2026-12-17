@@ -220,3 +220,121 @@ def test_a_failed_route_call_is_a_failed_tool(monkeypatch) -> None:
     monkeypatch.setattr(tools, "_api", lambda *a, **k: refused)
     assert tools.compute_indicator(symbol="TCS", indicator="nope") == refused
     assert tools.run_scanner(scanner="x", as_of="2026-12-11T15:30:00") == refused
+
+
+def test_services_are_context_isolated_across_threads() -> None:
+    import threading
+
+    q_a = object()
+    q_b = object()
+    barrier = threading.Barrier(2)
+    seen: dict[str, object] = {}
+
+    def worker(name: str, quotes_obj: object) -> None:
+        services.install(services.AgentServices(quotes=quotes_obj))
+        barrier.wait(timeout=5)
+        seen[name] = services.current().quotes
+
+    t_a = threading.Thread(target=worker, args=("a", q_a))
+    t_b = threading.Thread(target=worker, args=("b", q_b))
+    t_a.start()
+    t_b.start()
+    t_a.join(timeout=5)
+    t_b.join(timeout=5)
+
+    assert seen["a"] is q_a
+    assert seen["b"] is q_b
+
+
+def test_get_market_depth_calls_depth_service_with_index_fallback() -> None:
+    import json
+
+    from tradex_market_data.errors import InstrumentNotFound
+
+    class _Depth:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, int, str | None]] = []
+
+        def depth(self, instrument_id: str, levels: int = 5, broker: str | None = None) -> dict:
+            self.calls.append((instrument_id, levels, broker))
+            if instrument_id == "NSE:NIFTY":
+                raise InstrumentNotFound("unknown instrument")
+            return {"instrument_id": instrument_id, "levels": levels, "bids": [], "asks": []}
+
+    fake_depth = _Depth()
+    services.install(services.AgentServices(depth=fake_depth))
+    try:
+        eq_body = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_market_depth",
+                    "arguments": {"symbol": "RELIANCE", "levels": 5},
+                },
+            }
+        )
+        idx_body = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_market_depth",
+                    "arguments": {"symbol": "NIFTY", "levels": 5},
+                },
+            }
+        )
+    finally:
+        services.install(None)
+
+    assert eq_body["result"].get("isError") is None
+    assert idx_body["result"].get("isError") is None
+    assert fake_depth.calls == [
+        ("NSE:RELIANCE", 5, None),
+        ("NSE:NIFTY", 5, None),
+        ("IDX:NIFTY", 5, None),
+    ]
+    assert json.loads(eq_body["result"]["content"][0]["text"])["instrument_id"] == "NSE:RELIANCE"
+    assert json.loads(idx_body["result"]["content"][0]["text"])["instrument_id"] == "IDX:NIFTY"
+
+
+def test_get_market_depth_rejects_out_of_range_levels_and_unknown_keys() -> None:
+    from pydantic import ValidationError
+
+    model = TOOL_ARG_MODELS["get_market_depth"]
+    for bad in (
+        {"symbol": "RELIANCE", "levels": 0},
+        {"symbol": "RELIANCE", "levels": 31},
+        {"symbol": "RELIANCE", "levels": True},
+        {"symbol": "RELIANCE", "bogus": 1},
+    ):
+        with pytest.raises(ValidationError):
+            model.model_validate(bad)
+
+
+def test_get_broker_status_calls_system_status_route(monkeypatch) -> None:
+    import json
+
+    from tradex_agent import tools
+
+    called: list[tuple[str, str]] = []
+
+    def fake_api(method: str, path: str, *, body=None):
+        called.append((method, path))
+        return {"status": "ok", "ready": True, "brokers": []}
+
+    monkeypatch.setattr(tools, "_api", fake_api)
+    body = server.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 103,
+            "method": "tools/call",
+            "params": {"name": "get_broker_status", "arguments": {}},
+        }
+    )
+    assert body["result"].get("isError") is None
+    assert called == [("GET", "/api/system/status")]
+    payload = json.loads(body["result"]["content"][0]["text"])
+    assert payload["status"] == "ok"
