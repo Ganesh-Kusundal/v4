@@ -99,11 +99,10 @@ def test_the_default_store_is_a_brain_only_file(tmp_path, monkeypatch, capsys):
         store.close()
 
 
-def test_validate_refuses_bracket_breakout(capsys):
-    with pytest.raises(SystemExit) as exit_info:
-        main([
-            "validate", "--strategy", "bracket_breakout", "--symbols", "ZZWAVE",
-            "--timeframe", "5m", "--from", "2026-09-21", "--to", "2026-09-25",
-        ])
-    assert exit_info.value.code == 2
-    assert "never fills" in capsys.readouterr().err
+def test_validate_accepts_bracket_breakout():
+    args = _parser().parse_args([
+        "validate", "--strategy", "bracket_breakout", "--symbols", "ZZWAVE",
+        "--timeframe", "5m", "--from", "2026-09-21", "--to", "2026-09-25",
+    ])
+    assert args.strategy == "bracket_breakout"
+    assert not hasattr(brain_cli, "_NOT_VALIDATED")

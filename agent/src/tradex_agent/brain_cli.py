@@ -33,13 +33,6 @@ from tradex_replay.walk_forward import WalkForwardFoldError, group_by_date
 
 from tradex_agent.brain_runs import full_params, load_bars, make_run_fn
 
-#: Strategies the gate cannot judge yet, and why (one line each).
-_NOT_VALIDATED = {
-    "bracket_breakout": "bracket_breakout is not validated: an entry that never fills "
-    "(dropped by the rule gate or the square-off) leaves a phantom position that "
-    "blocks its next entries",
-}
-
 
 def default_brain_db() -> Path:
     """The brain's own SQLite file: reports here, and the brain ledger beside them."""
@@ -162,10 +155,7 @@ def validate(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
-    if args.strategy in _NOT_VALIDATED:
-        parser.error(_NOT_VALIDATED[args.strategy])
+    args = _parser().parse_args(argv)
     return validate(args)
 
 
