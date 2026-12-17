@@ -26,6 +26,7 @@ from tradex_domain.universe import load_universe
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{2,39}")
 TIMEFRAMES = ("1m", "5m", "15m")
 MAX_SYMBOLS = 10
+MAX_NOTE_CHARS = 2000
 _KEYS = frozenset({"name", "rule_set", "symbols", "timeframe", "note", "source"})
 _REQUIRED = ("name", "rule_set", "symbols", "timeframe")
 
@@ -96,6 +97,17 @@ def _check_symbols(raw: Any) -> tuple[str, ...]:
     return symbols
 
 
+def _check_source(source: Any) -> None:
+    """Where a rule set came from: a brain run and, optionally, one of its versions."""
+    if not isinstance(source, Mapping) or not set(source) <= {"run_id", "version"}:
+        raise RuleSetFileError("source: expected null or an object with run_id and version only")
+    if "run_id" in source and not isinstance(source["run_id"], str):
+        raise RuleSetFileError("source.run_id: expected a string")
+    version = source.get("version")
+    if "version" in source and (type(version) is not int):
+        raise RuleSetFileError("source.version: expected an integer")
+
+
 def parse_rule_set_file(data: Mapping[str, Any]) -> RuleSetFile:
     if not isinstance(data, Mapping):
         raise RuleSetFileError(f"expected an object, got {type(data).__name__}")
@@ -116,11 +128,11 @@ def parse_rule_set_file(data: Mapping[str, Any]) -> RuleSetFile:
     if data["timeframe"] not in TIMEFRAMES:
         raise RuleSetFileError(f"timeframe: one of {TIMEFRAMES}, got {data['timeframe']!r}")
     note = data.get("note", "")
-    if not isinstance(note, str):
-        raise RuleSetFileError("note: expected a string")
+    if not isinstance(note, str) or len(note) > MAX_NOTE_CHARS:
+        raise RuleSetFileError(f"note: expected a string of at most {MAX_NOTE_CHARS} characters")
     source = data.get("source")
-    if source is not None and not isinstance(source, Mapping):
-        raise RuleSetFileError("source: expected an object or null")
+    if source is not None:
+        _check_source(source)
     return RuleSetFile(
         name, rule_set, symbols, data["timeframe"], note, None if source is None else dict(source)
     )

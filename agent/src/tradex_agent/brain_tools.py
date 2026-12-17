@@ -7,16 +7,20 @@ folder (``rule_set_save``) and one report row in the brain store (``rule_set_val
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from tradex_analytics.validation_report import rehydrate_report
 from tradex_application.rule_set_files import (
     RuleSetFile,
+    RuleSetFileError,
     brain_store_path,
-    list_rule_set_files,
     load_rule_set_file,
     parse_rule_set_file,
+    rule_sets_dir,
     save_rule_set_file,
 )
 from tradex_execution.brain_ledger import BrainLedger
@@ -30,15 +34,38 @@ TEST_DAYS = 65
 
 
 def _plain(value: Any) -> Any:
-    """JSON-safe copy: Decimals and dates as the strings the ledger renders them as."""
-    return json.loads(json.dumps(value, default=str))
+    """JSON-safe copy: Decimals and dates as the strings the ledger renders them as.
+
+    ``allow_nan=False``: a NaN or Infinity is an error here, never a result.
+    """
+    return json.loads(json.dumps(value, default=str, allow_nan=False))
+
+
+def _read_only(cls: Any, path: Path, **attrs: Any) -> Any:
+    """*cls* (the ledger or the report store) over a read-only connection to *path*.
+
+    Their constructors run DDL, an ALTER and ``journal_mode=WAL`` on the user's file,
+    which a read tool must not do; their read methods only need ``_conn``.
+    """
+    obj = cls.__new__(cls)  # shortcut: skips __init__ on purpose; revisit if it grows state
+    # A WAL file is open somewhere (a worker) when -wal exists: read through it. Without
+    # one nobody has the file open, and a plain read-only open would still create empty
+    # -wal/-shm files, so open it immutable instead.
+    # shortcut: a writer opening in the gap is not seen; fine for a read tool.
+    flags = "mode=ro" if Path(f"{path}-wal").exists() else "mode=ro&immutable=1"
+    obj._conn = sqlite3.connect(f"{path.resolve().as_uri()}?{flags}", uri=True,
+                                check_same_thread=False)
+    obj._conn.row_factory = sqlite3.Row
+    for key, value in attrs.items():
+        setattr(obj, key, value)
+    return obj
 
 
 def brain_list_runs() -> dict[str, Any]:
     path = brain_store_path()
-    if not path.exists():  # BrainLedger would create it
+    if not path.exists():
         return {"runs": []}
-    ledger = BrainLedger(path)
+    ledger = _read_only(BrainLedger, path)
     try:
         return {"runs": _plain(ledger.list_runs())}
     finally:
@@ -47,7 +74,7 @@ def brain_list_runs() -> dict[str, Any]:
 
 def brain_get_run(run_id: str) -> dict[str, Any]:
     path = brain_store_path()
-    ledger = BrainLedger(path) if path.exists() else None
+    ledger = _read_only(BrainLedger, path) if path.exists() else None
     try:
         run = ledger.get_run(run_id) if ledger else None
         if ledger is None or run is None:
@@ -66,13 +93,18 @@ def brain_get_run(run_id: str) -> dict[str, Any]:
 
 def _statuses(identities: list[str]) -> dict[str, str]:
     path = brain_store_path()
-    if not path.exists():  # the store would create it
-        return {i: "not_evaluated" for i in identities}
-    store = ValidationReportStore(path, rehydrate=rehydrate_report)
+    store = _read_only(ValidationReportStore, path, _rehydrate=rehydrate_report,
+                       _path=str(path)) if path.exists() else None
     try:
-        return {i: store.promotion_status(i) for i in identities}
+        # The ledger can exist before any report: no table means nothing evaluated.
+        has_table = store is not None and store._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'tradex_validation_report'"
+        ).fetchone()
+        return {i: store.promotion_status(i) if has_table else "not_evaluated"
+                for i in identities}
     finally:
-        store.close()
+        if store:
+            store.close()
 
 
 def rule_set_save(
@@ -92,13 +124,19 @@ def rule_set_save(
 
 
 def rule_set_list() -> dict[str, Any]:
-    files = list_rule_set_files()
+    files: list[RuleSetFile] = []
+    unreadable: list[dict[str, str]] = []
+    for path in sorted(rule_sets_dir().glob("*.json")):
+        try:
+            files.append(load_rule_set_file(path.stem))
+        except RuleSetFileError as exc:  # one bad file must not hide the rest
+            unreadable.append({"file": path.name, "error": str(exc)})
     status = _statuses([f.identity for f in files])
     return {"rule_sets": [
         {"name": f.name, "identity": f.identity, "strategy_id": f.rule_set.strategy_id,
          "symbols": list(f.symbols), "timeframe": f.timeframe, "validation": status[f.identity]}
         for f in files
-    ]}
+    ], "unreadable": unreadable}
 
 
 def rule_set_get(name: str) -> dict[str, Any]:
@@ -107,19 +145,31 @@ def rule_set_get(name: str) -> dict[str, Any]:
                    "validation": _statuses([file.identity])[file.identity]})
 
 
+def _iso_day(value: str, argument: str) -> date:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError(f"{argument}: expected YYYY-MM-DD, got {value!r}")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{argument}: {exc}") from exc
+
+
 def rule_set_validate(name: str, start: str, end: str) -> dict[str, Any]:
+    first, last = _iso_day(start, "start"), _iso_day(end, "end")
+    if last < first:
+        raise ValueError(f"end: {end} is before start {start}")
     file: RuleSetFile = load_rule_set_file(name)
     identity = file.identity
     try:
         report = validate_rules(
             file.rule_set, file.symbols, file.timeframe,
-            date.fromisoformat(start), date.fromisoformat(end),
+            first, last,
             report_strategy_id=identity, db=brain_store_path(),
             train_days=TRAIN_DAYS, test_days=TEST_DAYS, frozen=True,
         )
     except NoVerdict as exc:
         return {"identity": identity, "passed": False, "no_verdict": str(exc)}
-    return {
+    return _plain({
         "identity": identity,
         "passed": report.passed,
         "report_id": report.report_id,
@@ -129,4 +179,4 @@ def rule_set_validate(name: str, start: str, end: str) -> dict[str, Any]:
             for c in report.criteria
         ],
         "failures": list(report.failures),
-    }
+    })

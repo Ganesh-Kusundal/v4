@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import sqlite3
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -11,7 +13,13 @@ import pytest
 import tradex_agent.brain_validate as brain_validate
 from tradex_agent import brain_tools, server
 from tradex_agent.brain_cli import _parser
-from tradex_agent.schemas import ALLOWED_TOOL_NAMES, TOOL_ARG_MODELS, is_order_capable_name
+from tradex_agent.schemas import (
+    ALLOWED_TOOL_NAMES,
+    CHAT_TOOL_SPECS,
+    MCP_ONLY_TOOL_NAMES,
+    TOOL_ARG_MODELS,
+    is_order_capable_name,
+)
 from tradex_domain import OHLC, Candle, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
@@ -75,12 +83,26 @@ def test_brain_list_runs_on_a_missing_ledger_creates_no_file(runtime):
     assert list(runtime.rglob("*")) == []
 
 
-def test_brain_get_run_returns_the_ledgers_rows(runtime):
+def _seed_ledger(runtime) -> str:
     (runtime / "brain").mkdir()
     ledger = BrainLedger(runtime / "brain" / "brain.sqlite")
     run_id = ledger.create_run({"symbols": ["TCS"], "risk": Decimal("0.5")},
                                RuleSet(strategy_id="sma_cross", params={"fast": 5, "slow": 30}))
+    cycle = ledger.record_cycle(
+        run_id, 0, (date(2026, 9, 21), date(2026, 9, 25)), 1,
+        {"net_pnl": Decimal("12.5"), "trades": 3}, {"note": "d"},
+        equity_end=1.0, equity_peak=1.0, drawdown=0.0,
+    )
+    ledger.record_proposal(
+        cycle, source="neighbour", prompt="", reply="", diagnosis="d", hypothesis="h",
+        diff={"params.fast": 8}, status="invalid", reason="not in the grid",
+    )
     ledger.close()
+    return run_id
+
+
+def test_brain_get_run_returns_the_ledgers_rows(runtime):
+    run_id = _seed_ledger(runtime)
     assert call("brain_list_runs")[1]["runs"][0]["run_id"] == run_id
     error, run = call("brain_get_run", run_id=run_id)
     assert not error
@@ -88,7 +110,50 @@ def test_brain_get_run_returns_the_ledgers_rows(runtime):
     assert run["run"]["run_id"] == run_id
     assert run["versions"][0]["strategy_id"] == "sma_cross"
     assert run["tried"][0]["status"] == "seed"
+    assert run["cycles"][0]["window"] == ["2026-09-21", "2026-09-25"]
+    assert run["cycles"][0]["scorecard"]["trades"] == 3
+    assert run["proposals"][0]["status"] == "invalid"
+    json.dumps(run, allow_nan=False)
     assert call("brain_get_run", run_id="nope")[0] is True
+
+
+def _fingerprint(root) -> dict[str, str]:
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_ledger_reads_do_not_write_the_file(runtime):
+    run_id = _seed_ledger(runtime)
+    db = sqlite3.connect(runtime / "brain" / "brain.sqlite")
+    db.execute("ALTER TABLE brain_run DROP COLUMN error")  # a pre-migration file
+    db.commit()
+    db.close()
+    before = _fingerprint(runtime)
+    assert sorted(before) == ["brain/brain.sqlite"]  # no -wal/-shm left behind
+    call("brain_list_runs")
+    call("brain_get_run", run_id=run_id)  # may be an error on this file; must not migrate it
+    assert _fingerprint(runtime) == before
+
+
+def test_rule_set_reads_do_not_write_the_report_store(runtime, monkeypatch):
+    run_id = _seed_ledger(runtime)  # a ledger file with no report table
+    call("rule_set_save", **_SAVE)
+    before = _fingerprint(runtime)
+    status = call("rule_set_list")[1]["rule_sets"][0]["validation"]
+    assert status == "not_evaluated"
+    assert call("rule_set_get", name="tcs-trend-v1")[1]["validation"] == "not_evaluated"
+    assert _fingerprint(runtime) == before
+    assert run_id  # the ledger side of the same file is untouched too
+
+    monkeypatch.setattr(brain_tools, "TRAIN_DAYS", 3)
+    monkeypatch.setattr(brain_tools, "TEST_DAYS", 2)
+    bars = _bars()
+    monkeypatch.setattr(brain_validate, "load_bars", lambda *_: bars)
+    assert not call("rule_set_validate", name="tcs-trend-v1", **_WINDOW)[0]
+    stored = _fingerprint(runtime)
+    call("rule_set_list")
+    call("rule_set_get", name="tcs-trend-v1")
+    assert _fingerprint(runtime) == stored
 
 
 def test_rule_set_save_writes_one_file_and_returns_identity(runtime):
@@ -155,3 +220,84 @@ def test_rule_set_validate_no_verdict_is_reported_not_raised(monkeypatch):
     assert out["identity"] == identity and out["passed"] is False
     assert "no lake bars" in out["no_verdict"]
     assert call("rule_set_validate", name="missing-one", **_WINDOW)[0]
+
+
+def test_a_bad_rule_set_file_is_reported_and_the_rest_listed(runtime):
+    call("rule_set_save", **_SAVE)
+    (runtime / "brain" / "rule_sets" / "broken.json").write_text("{not json")
+    (runtime / "brain" / "rule_sets" / "Bad Name.json").write_text("{}")
+    error, out = call("rule_set_list")
+    assert not error
+    assert [r["name"] for r in out["rule_sets"]] == ["tcs-trend-v1"]
+    assert sorted(u["file"] for u in out["unreadable"]) == ["Bad Name.json", "broken.json"]
+    assert all(u["error"] for u in out["unreadable"])
+
+
+@pytest.mark.parametrize(
+    ("window", "argument"),
+    [
+        ({"start": "2026-09-25", "end": "2026-09-21"}, "end"),
+        ({"start": "20260921", "end": "2026-09-25"}, "start"),
+        ({"start": "2026-09-21", "end": "2026-9-25"}, "end"),
+        ({"start": "2026-02-30", "end": "2026-09-25"}, "start"),
+    ],
+)
+def test_rule_set_validate_refuses_a_bad_window_naming_the_argument(window, argument):
+    call("rule_set_save", **_SAVE)
+    error, text = call("rule_set_validate", name="tcs-trend-v1", **window)
+    assert error and text.startswith(f"error: {argument}:")
+
+
+def test_rule_set_validate_passes_the_frozen_gate_arguments(monkeypatch):
+    seen = {}
+
+    def spy(base, symbols, timeframe, start, end, **kw):
+        seen.update(kw, base=base, symbols=symbols, timeframe=timeframe, start=start, end=end)
+        raise brain_validate.NoVerdict("spy")
+
+    monkeypatch.setattr(brain_tools, "validate_rules", spy)
+    identity = call("rule_set_save", **_SAVE)[1]["identity"]
+    assert call("rule_set_validate", name="tcs-trend-v1", **_WINDOW)[1]["no_verdict"] == "spy"
+    assert seen["frozen"] is True and seen["report_strategy_id"] == identity
+    assert (seen["train_days"], seen["test_days"]) == (250, 65)
+    assert seen["db"] == brain_tools.brain_store_path()
+    assert (seen["symbols"], seen["timeframe"]) == (("TCS",), "5m")
+    assert (seen["start"], seen["end"]) == (date(2026, 9, 21), date(2026, 9, 25))
+
+
+def test_save_refuses_a_long_note_and_a_free_form_source():
+    assert call("rule_set_save", **_SAVE, note="x" * 2001)[0] is True
+    assert call("rule_set_save", **_SAVE, source={"run": "r"})[0] is True
+    assert call("rule_set_save", **_SAVE, source={"run_id": "r1", "version": 2})[0] is False
+
+
+def test_a_non_finite_number_is_never_a_result():
+    with pytest.raises(ValueError):
+        brain_tools._plain({"value": float("nan")})
+
+
+def test_the_chat_loop_neither_advertises_nor_runs_the_mcp_only_tools(
+    tmp_path, runtime, scripted
+):
+    from tradex_agent.llm import ToolCall
+    from tradex_agent.loop import run_turn
+    from tradex_agent.store import AgentStore
+
+    assert MCP_ONLY_TOOL_NAMES == {"rule_set_save", "rule_set_validate"}
+    names = {s["name"] for s in CHAT_TOOL_SPECS}
+    assert not names & MCP_ONLY_TOOL_NAMES
+    assert {"brain_list_runs", "brain_get_run", "rule_set_list", "rule_set_get"} <= names
+
+    store = AgentStore(tmp_path / "agent.db")
+    sid = store.create_session("t")
+    model = scripted([ToolCall("rule_set_save", dict(_SAVE)),
+                      ToolCall("rule_set_validate", {"name": "tcs-trend-v1", **_WINDOW})], "ok")
+    events: list = []
+    run_turn(store=store, session_id=sid, user_text="save it", model=model, emit=events.append)
+    assert not {s["name"] for s in model.tools_seen[0]} & MCP_ONLY_TOOL_NAMES
+    finished = [e for e in events if e.kind == "tool.finished"]
+    assert [e.status for e in finished] == ["error", "error"]
+    assert all("not allowed" in e.error for e in finished)
+    assert not (runtime / "brain").exists()  # nothing saved, no report stored
+    # ...while the stdio path still lists and runs both.
+    assert call("rule_set_save", **_SAVE)[0] is False

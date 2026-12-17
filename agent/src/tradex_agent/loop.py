@@ -36,7 +36,7 @@ from tradex_agent.events import (
 )
 from tradex_agent.llm import ChatMessage, ChatModel, ToolCall
 from tradex_agent.prompt import SYSTEM_PROMPT
-from tradex_agent.schemas import TOOL_SPECS
+from tradex_agent.schemas import CHAT_TOOL_SPECS
 from tradex_agent.services import runtime_note
 from tradex_agent.store import AgentStore
 from tradex_agent.ui import frame_for, metrics_frame
@@ -119,7 +119,7 @@ def _dispatch_call(
     try:
         # `_dispatch` is the gate: it refuses an order-capable name before the
         # handler lookup, so the loop cannot reach past the read-only registry.
-        result: Any = _dispatch(call.name, dict(call.arguments))
+        result: Any = _dispatch(call.name, dict(call.arguments), chat=True)
         status, error = "ok", None
         if isinstance(result, dict) and result.get("ok") is False:
             # A tool that answers {"ok": false} failed; "ok" here told the UI
@@ -245,7 +245,7 @@ def run_turn(
         if cancelled():
             return
         try:
-            response = model.complete(history, TOOL_SPECS)
+            response = model.complete(history, CHAT_TOOL_SPECS)
         except Exception as exc:
             _stop(
                 store=store,
@@ -304,7 +304,7 @@ def run_turn(
                     )
                 history.append(ChatMessage(role="user", content=_WRAP_UP))
                 try:
-                    final = model.complete(history, TOOL_SPECS)
+                    final = model.complete(history, CHAT_TOOL_SPECS)
                 except Exception:
                     final = None
                 if final is not None and final.content and not final.tool_calls:

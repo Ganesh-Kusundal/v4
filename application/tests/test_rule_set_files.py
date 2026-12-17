@@ -55,7 +55,7 @@ def test_identity_format():
 def test_identity_ignores_note_source_and_name_but_not_content():
     base = _file()
     h = base.identity.split("@")[1]
-    other = _file(name="other-name", note="hello", source={"run": "r1"})
+    other = _file(name="other-name", note="hello", source={"run_id": "r1", "version": 2})
     assert other.identity == f"ruleset:other-name@{h}"
     params = {"fast": 8, "slow": 20}
     changed = [
@@ -111,6 +111,35 @@ def test_bad_timeframe_is_refused():
         _file(timeframe="1h")
 
 
+def test_note_is_capped_at_2000_characters():
+    assert _file(note="x" * 2000).note == "x" * 2000
+    with pytest.raises(RuleSetFileError, match="note"):
+        _file(note="x" * 2001)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"run": "r1"},
+        {"run_id": "r1", "extra": 1},
+        {"run_id": 5},
+        {"run_id": "r1", "version": "2"},
+        {"run_id": "r1", "version": True},
+        {"version": 1.5},
+        "r1",
+        ["r1"],
+    ],
+)
+def test_source_is_only_a_run_id_and_a_version(source):
+    with pytest.raises(RuleSetFileError, match="source"):
+        _file(source=source)
+
+
+@pytest.mark.parametrize("source", [None, {}, {"run_id": "r1"}, {"version": 3}])
+def test_source_accepts_the_two_optional_fields(source):
+    assert _file(source=source).source == source
+
+
 def test_save_refuses_an_existing_name(tmp_runtime):
     save_rule_set_file(_file())
     with pytest.raises(RuleSetFileError, match="exists"):
@@ -118,7 +147,7 @@ def test_save_refuses_an_existing_name(tmp_runtime):
 
 
 def test_save_then_load_round_trips(tmp_runtime):
-    f = _file(note="n", source={"run": "r1"})
+    f = _file(note="n", source={"run_id": "r1", "version": 2})
     path = save_rule_set_file(f)
     assert path == rule_sets_dir() / "tcs-trend-v1.json"
     assert not list(rule_sets_dir().glob("*.tmp"))

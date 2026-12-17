@@ -38,7 +38,8 @@ class BacktestConfig(BaseModel):
 
 # Read-only tool allowlist (plus ``rule_set_save``, which writes one new file under the
 # rule-set folder, and ``rule_set_validate``, which writes one report row in the brain
-# store). ``tools/list`` and dispatch both source from here.
+# store); those two are MCP-only (``MCP_ONLY_TOOL_NAMES``), not offered to the in-app
+# chat loop. ``tools/list`` and dispatch both source from here.
 ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "backtest",
     "backtest_intraday_screener",
@@ -74,6 +75,10 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "screen_universe_momentum",
     "search_instruments",
 )
+
+#: Tools only an MCP client may use. The in-app chat loop neither advertises them
+#: (``CHAT_TOOL_SPECS``) nor dispatches them (``server._dispatch(chat=True)``).
+MCP_ONLY_TOOL_NAMES: frozenset[str] = frozenset({"rule_set_save", "rule_set_validate"})
 
 # Any tool name containing one of these tokens is treated as order-capable and
 # denied at the MCP boundary. Read-only Phase 1/2 must never expose them.
@@ -1241,6 +1246,12 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "required": ["name", "start", "end"],
         },
     },
+]
+
+
+#: What the chat loop sends the model: the specs minus the MCP-only tools.
+CHAT_TOOL_SPECS: list[dict[str, Any]] = [
+    spec for spec in TOOL_SPECS if spec["name"] not in MCP_ONLY_TOOL_NAMES
 ]
 
 

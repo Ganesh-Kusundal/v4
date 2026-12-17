@@ -16,6 +16,7 @@ from typing import Any, TextIO
 from tradex_agent import brain_tools
 from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
+    MCP_ONLY_TOOL_NAMES,
     TOOL_ARG_MODELS,
     is_order_capable_name,
     parse_tool_args,
@@ -229,9 +230,9 @@ def _enforce_read_only_registry() -> None:
 _enforce_read_only_registry()
 
 
-def _dispatch(name: str, arguments: dict[str, Any]) -> Any:
+def _dispatch(name: str, arguments: dict[str, Any], *, chat: bool = False) -> Any:
     tool_name = str(name or "").strip()
-    if is_order_capable_name(tool_name):
+    if is_order_capable_name(tool_name) or (chat and tool_name in MCP_ONLY_TOOL_NAMES):
         raise PermissionError(f"tool not allowed: {tool_name!r}")
     handler = TOOL_DISPATCH.get(tool_name)
     if handler is None:
