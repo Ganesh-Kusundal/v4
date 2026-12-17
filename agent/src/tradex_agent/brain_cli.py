@@ -23,9 +23,8 @@ from typing import Any, TextIO
 
 from tradex_analytics import (
     COST_STRESS_MULTIPLIER,
-    deflated_sharpe,
-    param_stability_share_of_grid,
 )
+from tradex_analytics.validation_report import rehydrate_report
 from tradex_domain import Candle
 from tradex_domain.paths import default_runtime_dir
 from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
@@ -39,22 +38,18 @@ from tradex_replay.brain import (
     RunFn,
     holdout,
     neighbour_proposer,
-    params_runner,
     run_brain,
-    warmup_bar_count,
 )
 from tradex_replay.brain_final import final_validation
 from tradex_replay.brain_worker import recover_interrupted, run_job
-from tradex_replay.optimization import grid_search
 from tradex_replay.validation import (
     ValidationRunError,
-    generate_validation_report_by_date,
-    rehydrate_report,
 )
-from tradex_replay.walk_forward import WalkForwardFoldError, group_by_date
+from tradex_replay.walk_forward import WalkForwardFoldError
 
 from tradex_agent.brain_reviewer import model_proposer, replay_proposer
 from tradex_agent.brain_runs import full_params, load_bars, make_run_fn
+from tradex_agent.brain_validate import NoLakeBars, NoVerdict, validate_rules
 from tradex_agent.llm import AgentConfigError, configured_provider, get_chat_model
 
 #: Spec section 9: the limit every run summary states.
@@ -119,69 +114,19 @@ def _print_report(report: Any) -> None:
 def validate(args: argparse.Namespace) -> int:
     started = clock.monotonic()
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    bars = load_bars(
-        symbols,
-        args.timeframe,
-        datetime.combine(args.start, time.min),
-        datetime.combine(args.end, time(23, 59)),
-    )
-    if not bars:
-        print(f"no lake bars for {symbols} {args.timeframe} in {args.start}..{args.end}")
-        return 1
-
-    base = RuleSet(strategy_id=args.strategy, params={})
-    grid = {k: list(v) for k, v in STRATEGY_PARAM_GRIDS[args.strategy].items()}
-    # Memoised, so the first fold's search reuses the statistics span's runs.
-    run = params_runner(make_run_fn(), base)
-    stress = params_runner(make_run_fn(cost_multiplier=COST_STRESS_MULTIPLIER), base)
-
-    def optimize(train: Sequence[Any]) -> dict[str, Any]:
-        best = grid_search(grid, lambda params: run(params, train)).best
-        assert best is not None  # the grid is never empty
-        return dict(best.params)
-
-    # The trial statistics come from one search over the first training span,
-    # the only bars no fold ever scores.
-    by_date, dates = group_by_date(bars)
-    if len(dates) < args.train_days + args.test_days:
-        # The walk forward counts trading days with bars, not calendar days.
-        print(f"no verdict: {len(dates)} trading days of bars cannot hold one fold of "
-              f"{args.train_days} training + {args.test_days} test days")
-        return 1
-    span =[bar for day in dates[: args.train_days] for bar in by_date[day]]
-    trials = grid_search(grid, lambda params: run(params, span))
-    scores = [r.score for r in trials.results]  # the default score is the trial's Sharpe
-    deflated = deflated_sharpe(scores)
-    stability = param_stability_share_of_grid(scores, total_cells=trials.total_combinations)
-    if deflated is None or stability is None:
-        print(f"no verdict: {len(scores)} grid trial(s) cannot give a deflated Sharpe "
-              "and a stability share")
-        return 1
-
     db = args.db or default_brain_db()
-    db.parent.mkdir(parents=True, exist_ok=True)
-    store = ValidationReportStore(db, rehydrate=rehydrate_report)
     try:
-        report = generate_validation_report_by_date(
-            bars,
-            strategy_id=args.strategy,
-            parameters=full_params(args.strategy, trials.best.params if trials.best else {}),
-            run_fn=run,
-            optimize_fn=optimize,
-            stress_run_fn=stress,
-            deflated_sharpe=deflated.value,
-            param_stability_share_of_grid=stability,
-            train_days=args.train_days,
-            test_days=args.test_days,
-            warmup_bars=warmup_bar_count(args.strategy, full_params(args.strategy), len(symbols)),
-            store=store,
+        report = validate_rules(
+            RuleSet(strategy_id=args.strategy, params={}), symbols, args.timeframe,
+            args.start, args.end, report_strategy_id=args.strategy, db=db,
+            train_days=args.train_days, test_days=args.test_days, frozen=False,
         )
-    except (ValidationRunError, WalkForwardFoldError) as exc:
+    except NoLakeBars as exc:
+        print(exc)
+        return 1
+    except NoVerdict as exc:
         print(f"no verdict: {exc}")
         return 1
-    finally:
-        store.close()
-
     _print_report(report)
     print(f"stored: report {report.report_id} in {db}")
     print(f"wall time: {clock.monotonic() - started:.1f}s")
