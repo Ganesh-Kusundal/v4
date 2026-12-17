@@ -26,6 +26,7 @@ from tradex_domain.utils import q2
 from tradex_analytics._round_trips import (
     _ZERO,
     Trade,
+    bars_in_position,
     exit_reasons,
     round_trip_trades,
     round_trips_from_fills,
@@ -435,14 +436,14 @@ def build_backtest_report(
     """Everything a research run reports beyond the chart payload, in one place.
 
     *result* is the engine's ``BacktestResult`` (read: ``fills``,
-    ``total_return``, ``volatility``, ``sortino``, ``calmar``, ``exposure``).
+    ``total_return``, ``volatility``, ``sortino``, ``calmar``).
     *equity_points* are ``{time, value}`` marks (epoch seconds), tail-aligned to
     the last candles; *bar_times* / *closes* are every candle's time and close.
     *to_epoch* turns a fill or bar datetime into the same epoch seconds.
 
     Definitions, stated once: per-trip P&L is gross of fees (fees are the run's
-    ``total_fees``); ``exposure`` is the position result's figure (held time
-    over the span from first entry to last exit); ``cagr`` is ``None`` for an
+    ``total_fees``); ``exposure`` is the share of the run's bars during which a
+    position was open (``None`` with no bars); ``cagr`` is ``None`` for an
     *intraday* run, where annualising a few sessions would mislead.
 
     Returns ``metrics`` (to merge over the chart's), ``round_trips`` (one row
@@ -496,7 +497,9 @@ def build_backtest_report(
             "volatility": float(result.volatility),
             "sortino": float(result.sortino),
             "calmar": float(result.calmar),
-            "exposure": float(result.exposure),
+            "exposure": (
+                bars_in_position(result.fills, bar_times) / len(bar_times) if bar_times else None
+            ),
             **status,
         },
         "round_trips": round_trips,

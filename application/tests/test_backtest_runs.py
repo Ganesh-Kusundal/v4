@@ -396,6 +396,9 @@ def test_warmup_covers_the_longest_lookback_in_sessions() -> None:
     assert warmup_for("sma_cross", {"slow": 200}, Timeframe.D1).days >= 400
     # 5m bars: 75 a session, so one session back, padded over a long weekend.
     assert warmup_for("sma_cross", {}, Timeframe.M5) == timedelta(days=7)
+    # A size is not a lookback: the warm-up is capped, not 200,005 days of daily bars.
+    capped = warmup_for("sma_cross", {"quantity": 100000}, Timeframe.D1)
+    assert capped == timedelta(days=500 * 2 + 5)
     assert _effective().warmup_days == 45
 
 

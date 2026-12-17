@@ -357,8 +357,16 @@ def test_cagr_is_null_for_an_intraday_run_and_a_number_for_a_daily_one() -> None
     assert go(intraday=True) is None
 
 
-def test_exposure_is_the_position_results_figure() -> None:
-    assert _report([100.0, 101.0], result=_result(exposure=0.37))["metrics"]["exposure"] == 0.37
+def test_exposure_is_the_share_of_the_runs_bars_in_a_position() -> None:
+    # One 25-minute trip (5 of 150 5m bars) is a small exposure, not the engine's
+    # first-entry-to-last-exit 1.0.
+    fills = [_fill(10, "BUY", 10), _fill(35, "SELL", 10)]
+    rep = _report([100.0] * 150, result=_result(fills, exposure=1.0))
+    assert rep["metrics"]["exposure"] == pytest.approx(5 / 150)
+    # A position still open at the end counts to the last bar; a rejected fill never opened one.
+    fills = [_fill(40, "BUY", 10), _fill(5, "BUY", 10, rejected=True)]
+    rep = _report([100.0] * 10, result=_result(fills))
+    assert rep["metrics"]["exposure"] == pytest.approx(2 / 10)
 
 
 def test_two_instruments_closing_together_keep_their_own_rows_and_reasons() -> None:

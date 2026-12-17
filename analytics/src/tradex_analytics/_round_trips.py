@@ -573,6 +573,16 @@ def days_open_at_close(records: Sequence[Any], bar_times: Iterable[datetime]) ->
     return sum(is_open for _, is_open in _open_after_each_day(records, last_bar))
 
 
+def bars_in_position(records: Sequence[Any], bar_times: Iterable[datetime]) -> int:
+    """Bars of *bar_times* at which a position was open after every fill at or before the bar.
+
+    A bar a position was entered on counts and the bar it was closed on does not; fill and bar
+    stamps are compared as IST wall clock.
+    """
+    stamps = {i: to_ist_naive(stamp) for i, stamp in enumerate(bar_times)}
+    return sum(is_open for _, is_open in _open_after_each_day(records, stamps))
+
+
 def square_off_end_of_day(
     records: Sequence[Any],
     bar_times: Iterable[datetime],

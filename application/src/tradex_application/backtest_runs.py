@@ -236,6 +236,8 @@ def risk_limits_from_mapping(raw: Any) -> RiskLimits:
 
 
 _SESSION_SECONDS = 375 * 60  # 09:15-15:30
+# Any numeric param is read as a lookback, so a size ({"quantity": 100000}) must not become one.
+_MAX_WARMUP_BARS = 500
 
 
 def warmup_for(strategy_id: str, params: Mapping[str, Any], timeframe: Any) -> timedelta:
@@ -246,7 +248,7 @@ def warmup_for(strategy_id: str, params: Mapping[str, Any], timeframe: Any) -> t
     """
     merged = {**STRATEGY_DEFAULTS.get(strategy_id, {}), **params}
     numbers = (v for v in merged.values() if isinstance(v, (int, float)) and v is not True)
-    bars = max((int(v) for v in numbers), default=1)
+    bars = min(max((int(v) for v in numbers), default=1), _MAX_WARMUP_BARS)
     per_session = max(1, _SESSION_SECONDS // interval_seconds(timeframe))
     sessions = -(-max(bars, 1) // per_session)
     return timedelta(days=sessions * 2 + 5)
