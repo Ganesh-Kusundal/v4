@@ -22,7 +22,10 @@ export function BrainReplay({ run, cycle }: { run: BrainRun; cycle: BrainCycle |
   const key = cycle && symbol ? `${run.run_id}|${symbol}|${cycle.index}` : null;
 
   useEffect(() => {
-    if (!cycle || !symbol || !key) return;
+    if (!cycle || !symbol || !key) {
+      setError(null); // an error about another slice's bars does not belong to "no slice"
+      return;
+    }
     const ctrl = new AbortController();
     setError(null);
     setSelectedDay(null);

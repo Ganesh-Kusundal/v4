@@ -1,30 +1,32 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle } from "lucide-react";
 import { api } from "@/lib/api";
-import { isStopped, type BrainCycle, type BrainRun, type BrainRunSummary, type TriedEntry } from "@/lib/brain";
+import { isStopped, jobActive, type BrainCycle, type BrainJob, type BrainRun, type BrainRunSummary, type TriedEntry } from "@/lib/brain";
 import { BrainHeader, RunPicker } from "@/components/brain/BrainHeader";
 import { BrainReplay } from "@/components/brain/BrainReplay";
 import { DataPanel } from "@/components/brain/DataPanel";
 import { DecisionGraph } from "@/components/brain/DecisionGraph";
 import { ReviewPanel } from "@/components/brain/ReviewPanel";
 import { RuleDiffView } from "@/components/brain/RuleDiffView";
+import { StartRunForm } from "@/components/brain/StartRunForm";
+import { useBrainJob } from "@/components/brain/useBrainJob";
 import { cn } from "@/lib/utils";
 
 const START_COMMAND = "tradex-brain run --strategy sma_cross --symbols RELIANCE,TCS,INFY --from 2024-01-01 --to 2026-12-17";
 const TABS = ["graph", "replay", "diff"] as const;
 type Tab = (typeof TABS)[number];
-type Loaded = { run: BrainRun; cycles: BrainCycle[]; tried: TriedEntry[] };
+type Loaded = { run: BrainRun; cycles: BrainCycle[]; tried: TriedEntry[]; jobs: BrainJob[] };
 
 const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
-function Alert({ message, onRetry }: { message: string; onRetry: () => void }) {
+function Alert({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const { t } = useTranslation();
   return (
     <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <span className="flex-1">{message}</span>
-      <button type="button" onClick={onRetry} className="rounded-md border border-danger/40 px-3 py-1 text-sm">{t("brainLab.retry")}</button>
+      {onRetry ? <button type="button" onClick={onRetry} className="rounded-md border border-danger/40 px-3 py-1 text-sm">{t("brainLab.retry")}</button> : null}
     </div>
   );
 }
@@ -42,9 +44,17 @@ export function BrainLab() {
   const [compare, setCompare] = useState<number | null>(null);
   const [cycleIndex, setCycleIndex] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("graph");
+  const openRun = useRef<string | null>(null); // the run the pickers were last set for
 
-  /** Refetch the run list and the open run (Refresh, Retry, and later the actions). No polling. */
+  /** Refetch the run list and the open run (Refresh, Retry, a settled job). No polling. */
   const refresh = useCallback(() => setReload((n) => n + 1), []);
+  const jobs = useBrainJob((job) => {
+    // A finished start_run names the run it created: open it.
+    if (job.kind === "start_run" && job.state === "done" && job.run_id) setRunId(job.run_id);
+    refresh();
+  }, t("brainLab.errors.requestFailed"));
+  const { leaveRun, track } = jobs;
+  useEffect(() => leaveRun(), [runId, leaveRun]);
 
   useEffect(() => {
     let live = true;
@@ -63,18 +73,24 @@ export function BrainLab() {
     if (!runId) return;
     let live = true;
     setRunError(null);
-    Promise.all([api.getBrainRun(runId), api.getBrainCycles(runId), api.getBrainTried(runId)])
-      .then(([run, cycles, tried]) => {
+    Promise.all([api.getBrainRun(runId), api.getBrainCycles(runId), api.getBrainTried(runId), api.getBrainRunJobs(runId)])
+      .then(([run, cycles, tried, runJobs]) => {
         if (!live) return;
         const versions = run.versions.map((v) => v.version);
-        setLoaded({ run, cycles: cycles.cycles, tried: tried.tried });
-        setVersion(versions.at(-1) ?? 0);
-        setCompare(versions.at(-2) ?? null);
-        setCycleIndex(cycles.cycles.at(-1)?.index ?? null);
+        // A refetch of the same run keeps what the user picked while it still exists.
+        const fresh = openRun.current !== run.run_id;
+        openRun.current = run.run_id;
+        setLoaded({ run, cycles: cycles.cycles, tried: tried.tried, jobs: runJobs.jobs });
+        setVersion((v) => (fresh || !versions.includes(v) ? versions.at(-1) ?? 0 : v));
+        setCompare((c) => (fresh || (c != null && !versions.includes(c)) ? versions.at(-2) ?? null : c));
+        setCycleIndex((i) => (fresh || !cycles.cycles.some((c) => c.index === i) ? cycles.cycles.at(-1)?.index ?? null : i));
+        // A job left in flight (say, before a reload) is followed the same way as one posted here.
+        const active = runJobs.jobs.find(jobActive);
+        if (active) track(active);
       })
       .catch((err) => live && setRunError(errorText(err, t("brainLab.errors.requestFailed"))));
     return () => { live = false; };
-  }, [runId, reload, t]);
+  }, [runId, reload, t, track]);
 
   const page = (...body: ReactNode[]) => (
     <div className="mx-auto max-w-[1600px] space-y-5 p-4 sm:p-6">
@@ -86,8 +102,21 @@ export function BrainLab() {
     </div>
   );
   const loading = <p key="loading" className="text-sm text-muted-foreground">{t("brainLab.loading")}</p>;
+  // What the job queue is doing; nothing runs unless the worker is up, so the line says how to start it.
+  const jobLines = [
+    jobs.job ? (
+      <p key="job" role="status" className="rounded-lg border bg-muted/30 p-3 text-sm">
+        {t("brainLab.jobs.active", { kind: jobs.job.kind, state: jobs.job.state })}{" "}
+        <span className="text-muted-foreground">{t("brainLab.jobs.workerHint")} <code>tradex-brain worker</code></span>
+      </p>
+    ) : null,
+    jobs.error ? <Alert key="job-error" message={jobs.error} /> : null,
+  ];
+  const startForm = (open: boolean) => (
+    <StartRunForm key="start" open={open} disabled={jobs.job != null} onSubmit={(payload) => void jobs.submit("start_run", null, payload)} />
+  );
 
-  if (runsError) return page(<Alert key="alert" message={runsError} onRetry={refresh} />);
+  if (runsError && !runs) return page(<Alert key="alert" message={runsError} onRetry={refresh} />);
   if (!runs) return page(loading);
   if (runs.length === 0) {
     return page(
@@ -97,16 +126,35 @@ export function BrainLab() {
         <pre className="overflow-x-auto rounded-md border bg-muted/30 p-3 text-xs"><code>{START_COMMAND}</code></pre>
         <p className="text-muted-foreground">{t("brainLab.empty.slow")}</p>
       </section>,
+      startForm(true),
+      ...jobLines,
     );
   }
 
-  const picker = <RunPicker key="picker" runs={runs} runId={runId} onRun={setRunId} onRefresh={refresh} />;
-  if (runError) return page(picker, <Alert key="alert" message={runError} onRetry={refresh} />);
+  const top = [
+    <RunPicker key="picker" runs={runs} runId={runId} onRun={setRunId} onRefresh={refresh} />,
+    startForm(false),
+    // A later Refresh that fails keeps the open run on screen under the alert.
+    runsError ? <Alert key="runs-alert" message={runsError} onRetry={refresh} /> : null,
+    ...jobLines,
+  ];
+  if (runError) return page(...top, <Alert key="alert" message={runError} onRetry={refresh} />);
   // A refetch keeps the open run on screen; another run's data never shows under this one's name.
   const data = loaded?.run.run_id === runId ? loaded : null;
-  if (!data) return page(picker, loading);
+  if (!data) return page(...top, loading);
 
   const { run, cycles, tried } = data;
+  // Work is accepted only by a running run with nothing already queued or in progress.
+  const canAct = run.state === "running" && jobs.job == null && !data.jobs.some(jobActive);
+  const discard = async (proposalId: string) => {
+    jobs.setError(null);
+    try {
+      await api.discardBrainProposal(proposalId);
+      refresh();
+    } catch (err) {
+      jobs.setError(errorText(err, t("brainLab.errors.requestFailed")));
+    }
+  };
   const cycle = cycles.find((c) => c.index === cycleIndex) ?? null;
   const ruleSet = (v: number | null) => run.versions.find((x) => x.version === v)?.rule_set ?? null;
   const current = ruleSet(version);
@@ -119,11 +167,14 @@ export function BrainLab() {
   };
 
   return page(
-    picker,
+    ...top,
     <BrainHeader
       key="header"
       run={run}
       promotable={runs.find((r) => r.run_id === run.run_id)?.promotable ?? false}
+      canAct={canAct}
+      onRunSlice={() => void jobs.submit("run_slice", run.run_id)}
+      onFinalValidate={() => void jobs.submit("final_validate", run.run_id)}
       version={version}
       onVersion={setVersion}
       compare={against}
@@ -174,7 +225,12 @@ export function BrainLab() {
           {panels[tab]()}
         </div>
       </div>
-      <ReviewPanel cycle={cycle} />
+      <ReviewPanel
+        cycle={cycle}
+        canAct={canAct}
+        onTest={(proposalId) => void jobs.submit("test_proposal", run.run_id, { proposal_id: proposalId })}
+        onDiscard={(proposalId) => void discard(proposalId)}
+      />
     </div>,
   );
 }

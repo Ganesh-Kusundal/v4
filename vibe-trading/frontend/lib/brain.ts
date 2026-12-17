@@ -34,6 +34,7 @@ export interface BrainRunSummary {
   cycles: number;
   current_version: number;
   promotable: boolean;
+  error?: string | null;
 }
 
 export interface BrainRunConfig {
@@ -103,6 +104,7 @@ export interface DiagnosticRow {
   worst_mae: number | null;
 }
 
+/** `status` is one of proposed | invalid | repeated | tested | adopted | rejected | discarded. */
 export interface BrainProposal {
   proposal_id: string;
   source: string;
@@ -151,6 +153,36 @@ export interface MenuField {
 export interface BrainMenu {
   menu: Record<string, MenuField>;
   grids: Record<string, Record<string, (number | string)[]>>;
+}
+
+export type BrainJobKind = "start_run" | "run_slice" | "test_proposal" | "final_validate";
+
+/** A job row: the page writes it, `tradex-brain worker` does the work. */
+export interface BrainJob {
+  job_id: string;
+  kind: string;
+  run_id: string | null;
+  state: "pending" | "running" | "done" | "failed";
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** Still queued or being worked on. */
+export function jobActive(job: Pick<BrainJob, "state">): boolean {
+  return job.state === "pending" || job.state === "running";
+}
+
+/** "reliance, TCS ,," as ["RELIANCE", "TCS"]. */
+export function parseSymbols(text: string): string[] {
+  return text.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+}
+
+/** Final-report criteria that count something (trades, days): shown as whole numbers. */
+const COUNT_CRITERIA = new Set(["oos_round_trips", "oos_span_days"]);
+
+export function criterionText(name: string, v: number | null): string {
+  return COUNT_CRITERIA.has(name) && v != null && Number.isFinite(v) ? v.toFixed(0) : fixed2(v);
 }
 
 export const GRAPH_COLUMNS = ["factors", "context", "regime", "setup", "action", "execution"] as const;

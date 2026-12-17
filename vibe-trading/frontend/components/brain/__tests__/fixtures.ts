@@ -1,5 +1,5 @@
 /* Payloads in exactly the shape of .superpowers/sdd/2026-12-17-strategy-brain/api-contract.md. */
-import type { BrainCycle, BrainRun, BrainRunSummary, BrainTried, RuleSetDto } from "@/lib/brain";
+import type { BrainCycle, BrainJob, BrainRun, BrainRunSummary, BrainTried, RuleSetDto } from "@/lib/brain";
 
 export const V1: RuleSetDto = {
   strategy_id: "sma_cross", params: { fast: 5, slow: 20 }, side: "both", regime_filter: "off", vwap_side: "off",
@@ -10,7 +10,7 @@ export const V2: RuleSetDto = { ...V1, params: { fast: 8, slow: 20 }, vwap_side:
 
 export const SUMMARY: BrainRunSummary = {
   run_id: "run-b", strategy_id: "sma_cross", state: "finished", started_at: 1766000000,
-  cycles: 2, current_version: 2, promotable: false,
+  cycles: 2, current_version: 2, promotable: false, error: null,
 };
 
 export const RUN: BrainRun = {
@@ -29,7 +29,17 @@ export const RUN: BrainRun = {
   holdout_used: false,
   final_report: null,
   survivorship_note: "universe is today's index membership; earlier years are flattered",
+  error: null,
 };
+
+/** The same run while it is still walking forward: the only state the actions accept. */
+export const RUNNING: BrainRun = { ...RUN, state: "running", finished_at: null };
+
+export const job = (state: BrainJob["state"], over: Partial<BrainJob> = {}): BrainJob => ({
+  job_id: "j1", kind: "run_slice", run_id: "run-b", state, error: null,
+  created_at: "2026-12-17T10:00:00Z", finished_at: state === "done" || state === "failed" ? "2026-12-17T10:01:00Z" : null,
+  ...over,
+});
 
 const SCORE = {
   net_pnl: -1200.5, max_drawdown_pct: -3.2, win_rate: 0.41, expectancy: -8.1,
@@ -63,6 +73,11 @@ export const CYCLES: BrainCycle[] = [
       {
         proposal_id: "p2", source: "neighbour", diagnosis: "", hypothesis: "",
         diff: null, status: "invalid", reason: "field not in menu", trial: null,
+      },
+      {
+        proposal_id: "p3", source: "neighbour", diagnosis: "Few winners after 14:00",
+        hypothesis: "A shorter entry window keeps the edge", diff: { entry_window: ["09:30", "14:00"] },
+        status: "proposed", reason: "", trial: null,
       },
     ],
   },

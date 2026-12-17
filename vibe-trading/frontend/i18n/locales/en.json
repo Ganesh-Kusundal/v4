@@ -2202,6 +2202,25 @@
       "failed": "This run failed.",
       "noValidation": "The final validation cannot run.",
       "error": "Error: {{message}}"
+    },
+    "jobs": {
+      "active": "Job {{kind}}: {{state}}.",
+      "workerHint": "Jobs run in the worker: start it with"
+    },
+    "start": {
+      "open": "New run",
+      "title": "Start a run",
+      "strategy": "Strategy",
+      "symbols": "Symbols (comma-separated)",
+      "from": "From",
+      "to": "To",
+      "timeframe": "Timeframe",
+      "proposer": "Proposer",
+      "proposers": {
+        "neighbour": "Neighbour (grid steps)",
+        "model": "Model"
+      },
+      "submit": "Start run"
     }
   },
   "history": {

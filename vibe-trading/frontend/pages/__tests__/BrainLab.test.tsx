@@ -8,6 +8,8 @@ const apiMock = vi.hoisted(() => ({
   getBrainRun: vi.fn(),
   getBrainCycles: vi.fn(),
   getBrainTried: vi.fn(),
+  getBrainRunJobs: vi.fn(),
+  getBrainMenu: vi.fn(),
   getChartHistory: vi.fn(),
 }));
 const replayProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);
@@ -31,6 +33,8 @@ beforeEach(() => {
   apiMock.getBrainRun.mockResolvedValue(RUN);
   apiMock.getBrainCycles.mockResolvedValue({ cycles: CYCLES });
   apiMock.getBrainTried.mockResolvedValue(TRIED);
+  apiMock.getBrainRunJobs.mockResolvedValue({ jobs: [] });
+  apiMock.getBrainMenu.mockResolvedValue({ menu: {}, grids: { sma_cross: {} } });
   apiMock.getChartHistory.mockResolvedValue({ source: "datalake", bars: [{ time: 1743911100, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }] });
 });
 
@@ -171,6 +175,28 @@ it("Refresh refetches the run list and the open run", async () => {
   await waitFor(() => expect(apiMock.getBrainRuns).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(apiMock.getBrainCycles).toHaveBeenCalledTimes(2));
   expect(apiMock.getBrainRun).toHaveBeenLastCalledWith("run-b");
+  expect(screen.getByRole("region", { name: "Action" })).toBeInTheDocument();
+});
+
+it("Refresh keeps the version, compare and slice the user picked", async () => {
+  await renderReady();
+  fireEvent.change(screen.getByRole("combobox", { name: "Slice" }), { target: { value: "0" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Version" }), { target: { value: "2" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Compare with" }), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(apiMock.getBrainCycles).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(apiMock.getBrainRunJobs).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("combobox", { name: "Slice" })).toHaveValue("0");
+  expect(screen.getByRole("combobox", { name: "Version" })).toHaveValue("2");
+  expect(screen.getByRole("combobox", { name: "Compare with" })).toHaveValue("");
+});
+
+it("a run-list failure on a later Refresh keeps the picker and the open run, with the alert", async () => {
+  await renderReady();
+  apiMock.getBrainRuns.mockRejectedValueOnce(new Error("ledger busy"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("ledger busy");
+  expect(screen.getByRole("combobox", { name: "Run" })).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Action" })).toBeInTheDocument();
 });
 

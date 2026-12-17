@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { diffText, fixed2, isStopped, type BrainRun, type TriedEntry } from "@/lib/brain";
+import { criterionText, diffText, fixed2, isStopped, type BrainRun, type TriedEntry } from "@/lib/brain";
 import { cn } from "@/lib/utils";
 
 const HEADING = "text-xs font-medium uppercase tracking-wide text-muted-foreground";
@@ -53,8 +53,8 @@ export function DataPanel({ run, tried }: { run: BrainRun; tried: TriedEntry[] }
                 {run.final_report.criteria.map((c) => (
                   <tr key={c.name}>
                     <td className="font-mono">{c.name}</td>
-                    <td className="text-end tabular-nums">{fixed2(c.threshold)}</td>
-                    <td className="text-end tabular-nums">{fixed2(c.value)}</td>
+                    <td className="text-end tabular-nums">{criterionText(c.name, c.threshold)}</td>
+                    <td className="text-end tabular-nums">{criterionText(c.name, c.value)}</td>
                     <td className={cn("text-end font-medium", c.passed ? "text-success" : "text-danger")}>
                       {c.passed ? t("brainLab.final.pass") : t("brainLab.final.fail")}
                     </td>

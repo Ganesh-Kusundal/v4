@@ -14,7 +14,14 @@ const asMetrics = (sc: Scorecard) => ({
 });
 const pct = (v: number | null) => (v == null ? "—" : `${fixed2(v)}%`); // already a percentage in the ledger
 
-function ProposalCard({ p }: { p: BrainProposal }) {
+interface Actions {
+  /** The run accepts work now (running, no job in flight). */
+  canAct: boolean;
+  onTest: (proposalId: string) => void;
+  onDiscard: (proposalId: string) => void;
+}
+
+function ProposalCard({ p, canAct, onTest, onDiscard }: { p: BrainProposal } & Actions) {
   const { t } = useTranslation();
   const field = (label: string, value: string) => (
     <div>
@@ -51,16 +58,19 @@ function ProposalCard({ p }: { p: BrainProposal }) {
         </div>
         {field(t("brainLab.review.reason"), p.reason)}
       </dl>
-      <div className="flex gap-1.5">
-        <button type="button" disabled className="rounded-md border px-2.5 py-1 disabled:opacity-50">{t("brainLab.review.test")}</button>
-        <button type="button" disabled className="rounded-md border px-2.5 py-1 disabled:opacity-50">{t("brainLab.review.discard")}</button>
-      </div>
+      {/* Only a proposal nobody has acted on yet can be tested or discarded. */}
+      {p.status === "proposed" ? (
+        <div className="flex gap-1.5">
+          <button type="button" disabled={!canAct} onClick={() => onTest(p.proposal_id)} className="rounded-md border px-2.5 py-1 disabled:opacity-50">{t("brainLab.review.test")}</button>
+          <button type="button" disabled={!canAct} onClick={() => onDiscard(p.proposal_id)} className="rounded-md border px-2.5 py-1 disabled:opacity-50">{t("brainLab.review.discard")}</button>
+        </div>
+      ) : null}
     </article>
   );
 }
 
 /** Right pane: the open slice's scorecard, its diagnostic table (worst contexts first, as stored) and its proposals. */
-export function ReviewPanel({ cycle }: { cycle: BrainCycle | null }) {
+export function ReviewPanel({ cycle, ...actions }: { cycle: BrainCycle | null } & Actions) {
   const { t } = useTranslation();
   if (!cycle) return <p className="text-sm text-muted-foreground">{t("brainLab.noSlices")}</p>;
   const skipped = Object.entries(cycle.skipped_by_reason);
@@ -116,7 +126,7 @@ export function ReviewPanel({ cycle }: { cycle: BrainCycle | null }) {
       <section className="space-y-2">
         <h2 className={HEADING}>{t("brainLab.review.proposals")}</h2>
         {cycle.proposals.length
-          ? cycle.proposals.map((p) => <ProposalCard key={p.proposal_id} p={p} />)
+          ? cycle.proposals.map((p) => <ProposalCard key={p.proposal_id} p={p} {...actions} />)
           : <p className="text-muted-foreground">{t("brainLab.review.noProposals")}</p>}
       </section>
     </aside>

@@ -2202,6 +2202,25 @@
       "failed": "Bu çalıştırma başarısız oldu.",
       "noValidation": "Son doğrulama çalıştırılamaz.",
       "error": "Hata: {{message}}"
+    },
+    "jobs": {
+      "active": "İş {{kind}}: {{state}}.",
+      "workerHint": "İşler çalışan süreçte yürür; başlatmak için:"
+    },
+    "start": {
+      "open": "Yeni çalıştırma",
+      "title": "Çalıştırma başlat",
+      "strategy": "Strateji",
+      "symbols": "Semboller (virgülle ayrılmış)",
+      "from": "Başlangıç",
+      "to": "Bitiş",
+      "timeframe": "Zaman dilimi",
+      "proposer": "Öneren",
+      "proposers": {
+        "neighbour": "Komşu (ızgara adımları)",
+        "model": "Yapay zekâ modeli"
+      },
+      "submit": "Çalıştırmayı başlat"
     }
   },
   "history": {

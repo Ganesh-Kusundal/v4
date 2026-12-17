@@ -35,6 +35,10 @@ export function RunPicker({ runs, runId, onRun, onRefresh }: {
 interface Props {
   run: BrainRun;
   promotable: boolean;
+  /** The run accepts work now (running, no job in flight). */
+  canAct: boolean;
+  onRunSlice: () => void;
+  onFinalValidate: () => void;
   version: number;
   onVersion: (version: number) => void;
   compare: number | null;
@@ -46,10 +50,11 @@ interface Props {
 
 /**
  * Profile, version and slice pickers, the run's hard rails as read-only pills, and the actions.
- * Starting a run and the actions arrive in a later task: their controls are present and disabled.
+ * The profile buttons stay disabled (a new run is started from `StartRunForm`); the two actions
+ * write jobs and are enabled only while the run accepts work. Promotion is not in this build.
  * The run picker is `RunPicker`, rendered by the page so a run that fails to load can be left.
  */
-export function BrainHeader({ run, promotable, version, onVersion, compare, onCompare, cycles, cycleIndex, onCycle }: Props) {
+export function BrainHeader({ run, promotable, canAct, onRunSlice, onFinalValidate, version, onVersion, compare, onCompare, cycles, cycleIndex, onCycle }: Props) {
   const { t } = useTranslation();
   const rails = run.hard_rails;
   const pills = [
@@ -117,8 +122,8 @@ export function BrainHeader({ run, promotable, version, onVersion, compare, onCo
           ))}
         </div>
         <div role="group" aria-label={t("brainLab.actions")} className="ms-auto flex flex-wrap items-center gap-1.5">
-          <button type="button" disabled className={BUTTON}>{t("brainLab.runSlice")}</button>
-          <button type="button" disabled className={BUTTON}>{t("brainLab.finalValidation")}</button>
+          <button type="button" disabled={!canAct} onClick={onRunSlice} className={BUTTON}>{t("brainLab.runSlice")}</button>
+          <button type="button" disabled={!canAct} onClick={onFinalValidate} className={BUTTON}>{t("brainLab.finalValidation")}</button>
           {/* Promotion is not in this build: the button stays disabled; the run's flag is shown as text. */}
           <button type="button" disabled aria-describedby="brain-promotable" className={BUTTON}>{t("brainLab.promote")}</button>
           <span id="brain-promotable" className="text-xs text-muted-foreground">

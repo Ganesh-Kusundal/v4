@@ -34,7 +34,7 @@ it("final report shows each criterion pass or fail and the verdict; without one 
           passed: false,
           criteria: [
             { name: "oos_sharpe", threshold: 1.0, value: -3.412345678, passed: false },
-            { name: "round_trips", threshold: 30, value: 41, passed: true },
+            { name: "oos_round_trips", threshold: 100, value: 141, passed: true },
           ],
         },
       }}
@@ -48,6 +48,9 @@ it("final report shows each criterion pass or fail and the verdict; without one 
   expect(within(rows[1]).getByText("1.00")).toBeInTheDocument();
   expect(within(rows[1]).getByText("-3.41")).toBeInTheDocument();
   expect(within(rows[2]).getByText("pass")).toBeInTheDocument();
+  // A count criterion is a whole number, not "100.00".
+  expect(within(rows[2]).getByText("100")).toBeInTheDocument();
+  expect(within(rows[2]).getByText("141")).toBeInTheDocument();
   expect(screen.getByText(/verdict: not passed/i)).toBeInTheDocument();
 });
 
