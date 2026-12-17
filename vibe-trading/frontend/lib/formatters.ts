@@ -85,9 +85,6 @@ export const LAB_METRIC_GROUPS: Record<"Returns" | "Risk" | "Trades" | "Costs", 
   ],
 };
 
-/** Caption for any per-trade P&L column: round trips carry gross P&L. */
-export const TRADES_PNL_NOTE = "P&L is before fees";
-
 const PCT_KEYS = ["total_return", "annual_return", "win_rate", "max_drawdown", "benchmark_return", "excess_return", "cagr"];
 const PLAIN_PCT_KEYS = ["volatility", "exposure"]; // a level, not a gain or loss: no "+"
 const RATIO_KEYS = ["sharpe", "calmar", "sortino", "profit_loss_ratio", "information_ratio"];

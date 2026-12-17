@@ -60,12 +60,34 @@ function defaultsOf(strategies: BacktestStrategy[] | null, id: string): Record<s
   return Object.fromEntries((strategy?.params ?? []).map((p) => [p.name, String(p.default)]));
 }
 
-/** Stop/target lines start at each entry fill: markers whose time is a round trip's entry. */
+/**
+ * Stop/target lines for each entry fill. Fills are matched to round trips on (time, side): a trip's
+ * entry fill gets a line ending at its exit; its exit fill (which repeats the bracket) draws none;
+ * a fill no trip accounts for opened the position still held at the end, so its line runs on.
+ */
 function entryLevels(run: RunData | null): TradeLevel[] {
-  const entries = new Set((run?.round_trips ?? []).map((trip) => trip.entry_time));
-  return (run?.trade_markers ?? [])
-    .filter((m) => entries.has(Number(m.time)) && (m.stop != null || m.target != null))
-    .map((m) => ({ time: Number(m.time), stop: m.stop, target: m.target }));
+  const entries = new Map<string, number[]>(); // "time|side" -> exit times, one per trip
+  const exits = new Map<string, number>(); // "time|side" -> count
+  for (const trip of run?.round_trips ?? []) {
+    const [open, close] = trip.side === "LONG" ? ["BUY", "SELL"] : ["SELL", "BUY"];
+    const key = `${trip.entry_time}|${open}`;
+    entries.set(key, [...(entries.get(key) ?? []), trip.exit_time]);
+    exits.set(`${trip.exit_time}|${close}`, (exits.get(`${trip.exit_time}|${close}`) ?? 0) + 1);
+  }
+  const out: TradeLevel[] = [];
+  for (const m of run?.trade_markers ?? []) {
+    if (m.rejected) continue;
+    const key = `${Number(m.time)}|${m.side}`;
+    const exitCount = exits.get(key) ?? 0;
+    if (exitCount > 0) {
+      exits.set(key, exitCount - 1);
+      continue;
+    }
+    const until = entries.get(key)?.shift();
+    if (m.stop == null && m.target == null) continue;
+    out.push({ time: Number(m.time), stop: m.stop, target: m.target, ...(until != null ? { until } : {}) });
+  }
+  return out;
 }
 
 /** Equity points labelled on the IST wall clock for the chart axis; values untouched. */
@@ -99,12 +121,17 @@ export function BacktestingLab() {
   const [tab, setTab] = useState("chart");
   const [error, setError] = useState<string | null>(null);
   const [chartError, setChartError] = useState<string | null>(null);
+  const [indicatorError, setIndicatorError] = useState<string | null>(null);
+  const [capitalError, setCapitalError] = useState<string | null>(null);
   const [replayStatus, setReplayStatus] = useState<string>("idle");
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The one run (or pending submission) this page follows; any other response is stale and ignored.
+  const activeRun = useRef<string | null>(null);
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopPolling = useCallback(() => {
-    if (pollRef.current) clearInterval(pollRef.current);
-    pollRef.current = null;
+    activeRun.current = null;
+    if (pollTimer.current) clearTimeout(pollTimer.current);
+    pollTimer.current = null;
   }, []);
 
   useEffect(() => stopPolling, [stopPolling]);
@@ -117,13 +144,13 @@ export function BacktestingLab() {
         setStrategies(list);
         setValues((v) => (v.strategyId ? v : { ...v, strategyId: list[0]?.id ?? "", params: defaultsOf(list, list[0]?.id ?? "") }));
       })
-      .catch((err) => live && setStrategiesError(errorText(err, "request failed")));
+      .catch((err) => live && setStrategiesError(errorText(err, t("backtestLab.errors.requestFailed"))));
     // Without the catalogue the chart still draws; only the indicator picker is absent.
     api.getIndicatorCatalogue()
       .then((list) => live && setCatalogue(list.filter((i) => i.placement === "overlay")))
       .catch(() => {});
     return () => { live = false; };
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     const client = getStreamClient();
@@ -135,28 +162,33 @@ export function BacktestingLab() {
     return off;
   }, []);
 
-  const update = (patch: Partial<SetupValues>) => setValues((v) => {
-    const next = { ...v, ...patch };
-    if (patch.style && patch.style !== v.style) {
-      Object.assign(next, { interval: STYLE_PRESETS[patch.style].interval }, windowDates(patch.style));
-    }
-    if (patch.strategyId !== undefined && patch.strategyId !== v.strategyId) next.params = defaultsOf(strategies, patch.strategyId);
-    return next;
-  });
+  const update = (patch: Partial<SetupValues>) => {
+    if (patch.capital !== undefined) setCapitalError(null);
+    setValues((v) => {
+      const next = { ...v, ...patch };
+      if (patch.style && patch.style !== v.style) {
+        Object.assign(next, { interval: STYLE_PRESETS[patch.style].interval }, windowDates(patch.style));
+      }
+      if (patch.strategyId !== undefined && patch.strategyId !== v.strategyId) next.params = defaultsOf(strategies, patch.strategyId);
+      return next;
+    });
+  };
 
-  const pollRun = useCallback(
-    async (id: string) => {
+  // One request at a time, the next scheduled after each answer, so responses cannot arrive out of order.
+  const pollRun = useCallback((id: string) => {
+    const tick = async () => {
       try {
         const next = await api.getRun(id);
+        if (activeRun.current !== id) return;
         setRun(next);
-        if (next.status === "completed" || next.status === "failed") stopPolling();
+        if (next.status !== "completed" && next.status !== "failed") pollTimer.current = setTimeout(() => void tick(), 1000);
       } catch (err) {
-        setError(errorText(err, "Run lookup failed"));
-        stopPolling();
+        if (activeRun.current !== id) return;
+        setError(errorText(err, t("backtestLab.errors.runLookupFailed")));
       }
-    },
-    [stopPolling],
-  );
+    };
+    void tick();
+  }, [t]);
 
   const clearResults = () => {
     stopPolling();
@@ -167,34 +199,43 @@ export function BacktestingLab() {
     setSelectedDay(null);
     setError(null);
     setChartError(null);
+    setIndicatorError(null);
   };
 
   const onSubmit = async () => {
     const strategy = strategies?.find((s) => s.id === values.strategyId);
     if (!strategy) return;
+    const capital = Number(values.capital.trim());
+    if (!(capital > 0 && Number.isFinite(capital))) {
+      setCapitalError(t("backtestLab.capitalInvalid"));
+      return;
+    }
     const symbol = values.symbol.trim().toUpperCase() || "RELIANCE";
     const body = planFor(values.style, {
       strategyId: strategy.id,
       // A blank input sends the server default; anything else goes as typed and the server validates it.
       params: Object.fromEntries(strategy.params.map((p) => [p.name, (values.params[p.name] ?? "") === "" ? p.default : Number(values.params[p.name])])),
       universe: [`NSE:${symbol}`],
-      initialCapital: Number(values.capital) || undefined,
+      initialCapital: capital,
       sizing: {},
       interval: values.interval,
       from: istEpoch(values.fromDate, false),
       to: istEpoch(values.toDate, true),
     });
     clearResults();
+    const pending = `pending:${Date.now()}:${Math.random()}`;
+    activeRun.current = pending;
     setSubmitting(true);
     setTab("chart");
     try {
       const accepted = await api.submitRun(body);
+      if (activeRun.current !== pending) return; // reset, resubmitted or unmounted meanwhile
+      activeRun.current = accepted.run_id;
       setSubmitted({ body, symbol });
       setRun({ run_id: accepted.run_id, status: accepted.status, mode: accepted.mode, fill_model: accepted.fill_model });
-      await pollRun(accepted.run_id);
-      pollRef.current = setInterval(() => void pollRun(accepted.run_id), 1000);
+      pollRun(accepted.run_id);
     } catch (err) {
-      setError(errorText(err, "Run submission failed"));
+      if (activeRun.current === pending) setError(errorText(err, t("backtestLab.errors.submitFailed")));
     } finally {
       setSubmitting(false);
     }
@@ -210,11 +251,12 @@ export function BacktestingLab() {
     const timeframe = body.interval === "D" ? "1d" : body.interval;
     api.getChartHistory(`NSE:${submitted.symbol}`, { interval: timeframe, from: body.from ?? undefined, to: body.to ?? undefined }, ctrl.signal)
       .then((res) => setBars(res.bars.map((b) => ({ ...b, time: String(b.time) }))))
-      .catch((err) => { if (!ctrl.signal.aborted) setChartError(errorText(err, "request failed")); });
+      .catch((err) => { if (!ctrl.signal.aborted) setChartError(errorText(err, t("backtestLab.errors.requestFailed"))); });
     return () => ctrl.abort();
-  }, [done, submitted]);
+  }, [done, submitted, t]);
 
   useEffect(() => {
+    setIndicatorError(null);
     if (!done || !submitted || picked.length === 0) {
       setIndicatorSeries({});
       return;
@@ -226,11 +268,14 @@ export function BacktestingLab() {
       ctrl.signal,
     )))
       .then((parts) => setIndicatorSeries(Object.assign({}, ...parts)))
-      .catch((err) => { if (!ctrl.signal.aborted) setChartError(errorText(err, "request failed")); });
+      .catch((err) => { if (!ctrl.signal.aborted) setIndicatorError(errorText(err, t("backtestLab.errors.requestFailed"))); });
     return () => ctrl.abort();
-  }, [done, submitted, picked]);
+  }, [done, submitted, picked, t]);
 
   const levels = useMemo(() => entryLevels(run), [run]);
+  // Stable arrays: EquityChart rebuilds (dropping the user's zoom) whenever it is handed new ones.
+  const equityAxis = useMemo(() => istAxis(run?.equity_curve) ?? [], [run]);
+  const benchmarkAxis = useMemo(() => istAxis(run?.benchmark_curve), [run]);
 
   const tabs: LabTab[] = [
     {
@@ -238,7 +283,9 @@ export function BacktestingLab() {
       label: t("backtestLab.tabs.chart"),
       render: (p) => (
         <div className="space-y-2 p-4">
-          {chartError ? <p role="alert" className="text-sm text-danger">{t("backtestLab.chartFailed", { message: chartError })}</p> : null}
+          {[chartError, indicatorError].map((message, i) => (message ? (
+            <p key={i} role="alert" className="text-sm text-danger">{t("backtestLab.chartFailed", { message })}</p>
+          ) : null))}
           {p.bars.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("backtestLab.noBars")}</p>
           ) : (
@@ -259,7 +306,7 @@ export function BacktestingLab() {
       label: t("backtestLab.tabs.equity"),
       render: (p) => (
         <div className="p-4">
-          <EquityChart data={istAxis(p.run.equity_curve) ?? []} benchmark={istAxis(p.run.benchmark_curve)} height={300} />
+          <EquityChart data={equityAxis} benchmark={benchmarkAxis} height={300} />
           <RiskDrawdownPanel episodes={p.run.drawdown_episodes} />
         </div>
       ),
@@ -287,6 +334,7 @@ export function BacktestingLab() {
         values={values}
         strategies={strategies}
         strategiesError={strategiesError}
+        capitalError={capitalError}
         submitting={submitting}
         onChange={update}
         onSubmit={() => void onSubmit()}

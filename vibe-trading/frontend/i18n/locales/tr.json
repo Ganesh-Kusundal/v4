@@ -2006,7 +2006,14 @@
       "returnPct": "Getiri",
       "held": "Tutma süresi",
       "exitReason": "Çıkış nedeni",
-      "none": "Kapanan işlem yok."
+      "none": "Kapanan işlem yok.",
+      "pnlNote": "K/Z ücretler öncesidir"
+    },
+    "capitalInvalid": "Pozitif bir tutar girin.",
+    "errors": {
+      "requestFailed": "istek başarısız oldu",
+      "runLookupFailed": "Çalıştırma sorgulanamadı",
+      "submitFailed": "Çalıştırma gönderilemedi"
     }
   },
   "history": {

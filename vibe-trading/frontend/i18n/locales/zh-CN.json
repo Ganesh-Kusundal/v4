@@ -2006,7 +2006,14 @@
       "returnPct": "收益率",
       "held": "持仓时长",
       "exitReason": "平仓原因",
-      "none": "没有已平仓交易。"
+      "none": "没有已平仓交易。",
+      "pnlNote": "盈亏未扣除费用"
+    },
+    "capitalInvalid": "请输入正数金额。",
+    "errors": {
+      "requestFailed": "请求失败",
+      "runLookupFailed": "查询运行失败",
+      "submitFailed": "提交运行失败"
     }
   },
   "history": {

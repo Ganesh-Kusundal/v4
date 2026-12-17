@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { RoundTrip } from "@/lib/api";
 import { tradingDaysOf } from "@/lib/backtestStyles";
-import { formatIstTime, formatMetricVal, TRADES_PNL_NOTE } from "@/lib/formatters";
+import { formatIstTime, formatMetricVal } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
 function signedClass(v: number): string {
@@ -19,7 +19,7 @@ export function TradesTab({ trips, onOpenDay }: { trips: RoundTrip[]; onOpenDay?
 
   return (
     <div className="space-y-2 p-4">
-      <p className="text-xs text-muted-foreground">{TRADES_PNL_NOTE}</p>
+      <p className="text-xs text-muted-foreground">{t("backtestLab.trips.pnlNote")}</p>
       <div className="overflow-x-auto rounded-xl border border-border/60 bg-card shadow-sm">
         <table aria-label={caption} className="w-full whitespace-nowrap text-sm">
           <thead>

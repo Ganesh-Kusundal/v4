@@ -2006,7 +2006,14 @@
       "returnPct": "Imbal hasil",
       "held": "Lama tahan",
       "exitReason": "Alasan keluar",
-      "none": "Tidak ada transaksi tertutup."
+      "none": "Tidak ada transaksi tertutup.",
+      "pnlNote": "L/R sebelum biaya"
+    },
+    "capitalInvalid": "Masukkan jumlah positif.",
+    "errors": {
+      "requestFailed": "permintaan gagal",
+      "runLookupFailed": "Gagal memuat proses",
+      "submitFailed": "Gagal mengirim proses"
     }
   },
   "history": {

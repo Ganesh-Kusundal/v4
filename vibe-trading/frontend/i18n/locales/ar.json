@@ -2006,7 +2006,14 @@
       "returnPct": "العائد",
       "held": "مدة الاحتفاظ",
       "exitReason": "سبب الخروج",
-      "none": "لا توجد صفقات مغلقة."
+      "none": "لا توجد صفقات مغلقة.",
+      "pnlNote": "الربح/الخسارة قبل الرسوم"
+    },
+    "capitalInvalid": "أدخل مبلغًا موجبًا.",
+    "errors": {
+      "requestFailed": "فشل الطلب",
+      "runLookupFailed": "تعذّر جلب التشغيل",
+      "submitFailed": "تعذّر إرسال التشغيل"
     }
   },
   "history": {

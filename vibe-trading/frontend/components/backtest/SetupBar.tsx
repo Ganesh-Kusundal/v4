@@ -21,6 +21,8 @@ interface Props {
   values: SetupValues;
   strategies: BacktestStrategy[] | null;
   strategiesError: string | null;
+  /** Shown under the capital input; the page refuses to submit while it is set. */
+  capitalError?: string | null;
   submitting: boolean;
   onChange: (patch: Partial<SetupValues>) => void;
   onSubmit: () => void;
@@ -30,7 +32,7 @@ interface Props {
 const FIELD = "rounded-md border bg-background px-3 py-2";
 
 /** The run form. Presentational: the page owns style/strategy rules and builds the body with planFor. */
-export function SetupBar({ values, strategies, strategiesError, submitting, onChange, onSubmit, onReset }: Props) {
+export function SetupBar({ values, strategies, strategiesError, capitalError, submitting, onChange, onSubmit, onReset }: Props) {
   const { t } = useTranslation();
   const preset = STYLE_PRESETS[values.style];
   const strategy = strategies?.find((s) => s.id === values.strategyId);
@@ -72,10 +74,20 @@ export function SetupBar({ values, strategies, strategiesError, submitting, onCh
             {strategies?.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
           </select>
         </label>
-        <label className="grid gap-1 text-sm">
-          <span>{t("backtestLab.capital")}</span>
-          <input value={values.capital} onChange={(e) => onChange({ capital: e.target.value })} inputMode="decimal" className={FIELD} />
-        </label>
+        <div className="grid gap-1 text-sm">
+          <label className="grid gap-1">
+            <span>{t("backtestLab.capital")}</span>
+            <input
+              value={values.capital}
+              onChange={(e) => onChange({ capital: e.target.value })}
+              inputMode="decimal"
+              aria-invalid={capitalError ? true : undefined}
+              aria-describedby={capitalError ? "lab-capital-error" : undefined}
+              className={FIELD}
+            />
+          </label>
+          {capitalError ? <span id="lab-capital-error" className="text-xs text-danger">{capitalError}</span> : null}
+        </div>
         <label className="grid gap-1 text-sm">
           <span>{t("backtestLab.from")}</span>
           <input type="date" value={values.fromDate} onChange={(e) => onChange({ fromDate: e.target.value })} className={FIELD} />

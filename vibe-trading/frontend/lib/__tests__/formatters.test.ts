@@ -10,7 +10,6 @@ import {
   pctToFraction,
   fractionToPct,
   LAB_METRIC_GROUPS,
-  TRADES_PNL_NOTE,
 } from "../formatters";
 
 describe("getMetricLabel", () => {
@@ -202,9 +201,5 @@ describe("lab metrics", () => {
     for (const keys of Object.values(LAB_METRIC_GROUPS)) {
       for (const k of keys) expect(getMetricLabel(k)).not.toBe(k);
     }
-  });
-
-  it("states that trade P&L is before fees", () => {
-    expect(TRADES_PNL_NOTE).toMatch(/P&L is before fees/);
   });
 });

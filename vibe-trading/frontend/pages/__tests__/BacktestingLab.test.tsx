@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BacktestingLab } from "../BacktestingLab";
 
@@ -55,11 +55,13 @@ const trips = [
     instrument: "NSE:RELIANCE", entry_time: ENTRY, exit_time: ENTRY + 14100, side: "LONG", qty: 98,
     entry_price: 1010.51, exit_price: 999.5, gross_pnl: -1078.98, return_pct: -1.0895, holding_minutes: 235, exit_reason: "stop",
   },
+  // Re-entered on the bar the first trip exited on: same timestamp, other side.
   {
-    instrument: "NSE:RELIANCE", entry_time: ENTRY + 86400, exit_time: ENTRY + 86400 + 600, side: "SHORT", qty: 50,
-    entry_price: 1000, exit_price: 990, gross_pnl: 500, return_pct: 1, holding_minutes: 10, exit_reason: "target",
+    instrument: "NSE:RELIANCE", entry_time: ENTRY + 14100, exit_time: ENTRY + 14700, side: "LONG", qty: 50,
+    entry_price: 1000, exit_price: 1010, gross_pnl: 500, return_pct: 1, holding_minutes: 10, exit_reason: "target",
   },
 ];
+const OPEN = ENTRY + 86400; // an entry no round trip has closed: the position is open at the end
 
 const completed = {
   run_id: "run-42", status: "completed", mode: "backtested", fill_model: "simulated", source: "datalake", bars_used: 69,
@@ -75,6 +77,10 @@ const completed = {
   trade_markers: [
     { time: String(ENTRY), code: "", side: "BUY", price: 1010.5, qty: 98, reason: "breakout_up", stop: 1006.4, target: 1017.2 },
     { time: String(ENTRY + 14100), code: "", side: "SELL", price: 999.5, qty: 98, reason: "", stop: 1006.4, target: 1017.2 },
+    { time: String(ENTRY + 14100), code: "", side: "BUY", price: 1000, qty: 50, reason: "breakout_up", stop: 995, target: 1010 },
+    { time: String(ENTRY + 14700), code: "", side: "SELL", price: 1010, qty: 50, reason: "", stop: 995, target: 1010 },
+    { time: String(OPEN - 300), code: "", side: "BUY", price: 1001, qty: 40, reason: "", rejected: true, stop: 990, target: 1020 },
+    { time: String(OPEN), code: "", side: "BUY", price: 1002, qty: 40, reason: "breakout_up", stop: 996, target: 1030 },
   ],
   round_trips: trips,
   drawdown_episodes: {
@@ -192,8 +198,12 @@ describe("BacktestingLab results", () => {
     expect(last.serverIndicatorsOnly).toBe(true);
     expect(last.data).toEqual([{ time: String(ENTRY), open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }]);
     expect(last.markers).toBe(completed.trade_markers);
-    // Levels come from entry fills only (round-trip entries), in the bars' own epoch-second basis.
-    expect(last.levels).toEqual([{ time: ENTRY, stop: 1006.4, target: 1017.2 }]);
+    // Entry fills only, matched on (time, side); closed trips end at their exit, the open position runs on; rejected fills draw nothing.
+    expect(last.levels).toEqual([
+      { time: ENTRY, stop: 1006.4, target: 1017.2, until: ENTRY + 14100 },
+      { time: ENTRY + 14100, stop: 995, target: 1010, until: ENTRY + 14700 },
+      { time: OPEN, stop: 996, target: 1030 },
+    ]);
   });
 
   it("equity tab passes the benchmark and shows equity-curve drawdowns with formatted times", async () => {
@@ -201,6 +211,12 @@ describe("BacktestingLab results", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Equity" }));
     const props = chartProps.equity.at(-1)!;
     expect((props.benchmark as unknown[]).length).toBe(2);
+    // A page re-render must not hand the chart new arrays (it would rebuild and drop the user's zoom).
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "TCS" } });
+    const again = chartProps.equity.at(-1)!;
+    expect(again).not.toBe(props);
+    expect(again.data).toBe(props.data);
+    expect(again.benchmark).toBe(props.benchmark);
     expect(screen.getByText("Drawdown periods")).toBeInTheDocument();
     expect(screen.queryByText(/Constant-weight return model/)).not.toBeInTheDocument();
     expect(screen.queryByText(String(ENTRY - 300))).not.toBeInTheDocument();
@@ -217,6 +233,104 @@ describe("BacktestingLab results", () => {
     expect(within(rows[0]).getByText("stop")).toBeInTheDocument();
     expect(within(rows[1]).getByText("target")).toBeInTheDocument();
     fireEvent.click(rows[1]);
-    expect(screen.getByTestId("lab-selected-day")).toHaveTextContent("2026-09-24");
+    expect(screen.getByTestId("lab-selected-day")).toHaveTextContent("2026-09-23");
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+describe("BacktestingLab run lifecycle", () => {
+  it("a late response for a superseded run does not replace the newer run or stop its polling", async () => {
+    const lateA = deferred<unknown>();
+    apiMock.submitRun
+      .mockResolvedValueOnce({ run_id: "run-A", status: "running", mode: "backtested", fill_model: "simulated", spec_hash: "a" })
+      .mockResolvedValueOnce({ run_id: "run-B", status: "running", mode: "backtested", fill_model: "simulated", spec_hash: "b" });
+    apiMock.getRun.mockImplementation((id: string) => (id === "run-A" ? lateA.promise : Promise.resolve({ ...completed, run_id: "run-B" })));
+    await renderReady();
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    await waitFor(() => expect(apiMock.getRun).toHaveBeenCalledWith("run-A"));
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    await waitFor(() => expect(screen.getByTestId("lab-status")).toHaveTextContent("run-B · completed"));
+    await act(async () => { lateA.resolve({ ...completed, run_id: "run-A", metrics: { total_return: 0.5 } }); });
+    expect(screen.getByTestId("lab-status")).toHaveTextContent("run-B");
+    expect(screen.queryByText("+50.00%")).not.toBeInTheDocument();
+  });
+
+  it("does not poll after unmount, whether the submit or a poll was in flight", async () => {
+    const submit = deferred<unknown>();
+    apiMock.submitRun.mockReturnValueOnce(submit.promise);
+    const first = render(<BacktestingLab />);
+    await screen.findByRole("option", { name: "vwap_fade_x" });
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    first.unmount();
+    await act(async () => { submit.resolve({ run_id: "run-X", status: "running", mode: "backtested", fill_model: "simulated", spec_hash: "x" }); });
+    expect(apiMock.getRun).not.toHaveBeenCalled();
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      apiMock.getRun.mockResolvedValue({ run_id: "run-42", status: "running" });
+      const second = render(<BacktestingLab />);
+      await screen.findByRole("option", { name: "vwap_fade_x" });
+      fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+      await waitFor(() => expect(apiMock.getRun).toHaveBeenCalledTimes(1));
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      await waitFor(() => expect(apiMock.getRun).toHaveBeenCalledTimes(2));
+      second.unmount();
+      await act(async () => { vi.advanceTimersByTime(5000); });
+      expect(apiMock.getRun).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("BacktestingLab form checks", () => {
+  it("sends the picked IST days as 00:00:00 and 23:59:59 IST", async () => {
+    await renderReady();
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-09-01" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-09-05" } });
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    await waitFor(() => expect(apiMock.submitRun).toHaveBeenCalled());
+    const body = apiMock.submitRun.mock.calls[0][0];
+    expect(body.from).toBe(Date.parse("2026-09-01T00:00:00+05:30") / 1000);
+    expect(body.to).toBe(Date.parse("2026-09-05T23:59:59+05:30") / 1000);
+  });
+
+  it("shows the server's message when the plan is rejected (422)", async () => {
+    apiMock.submitRun.mockRejectedValueOnce(new Error("unknown strategy 'x'; one of ['sma_cross']"));
+    await renderReady();
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("unknown strategy 'x'");
+    expect(apiMock.getRun).not.toHaveBeenCalled();
+  });
+
+  it("uses a translated fallback when the failure carries no message", async () => {
+    apiMock.submitRun.mockRejectedValueOnce({});
+    await renderReady();
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Run submission failed");
+  });
+
+  it("refuses a capital that is not a positive number", async () => {
+    await renderReady();
+    fireEvent.change(screen.getByLabelText("Initial capital"), { target: { value: "1,00,000x" } });
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    expect(await screen.findByText("Enter a positive amount.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Initial capital")).toHaveAttribute("aria-invalid", "true");
+    expect(apiMock.submitRun).not.toHaveBeenCalled();
+  });
+
+  it("clears a failed indicator's error when it is unpicked", async () => {
+    apiMock.computeIndicator.mockRejectedValue(new Error("vwap exploded"));
+    await runIt();
+    const box = await screen.findByRole("checkbox", { name: "VWAP" });
+    fireEvent.click(box);
+    expect(await screen.findByText(/vwap exploded/)).toBeInTheDocument();
+    fireEvent.click(box);
+    await waitFor(() => expect(screen.queryByText(/vwap exploded/)).not.toBeInTheDocument());
   });
 });

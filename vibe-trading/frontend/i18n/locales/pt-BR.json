@@ -2006,7 +2006,14 @@
       "returnPct": "Retorno",
       "held": "Duração",
       "exitReason": "Motivo da saída",
-      "none": "Nenhuma operação fechada."
+      "none": "Nenhuma operação fechada.",
+      "pnlNote": "L/P antes das taxas"
+    },
+    "capitalInvalid": "Informe um valor positivo.",
+    "errors": {
+      "requestFailed": "a solicitação falhou",
+      "runLookupFailed": "Falha ao consultar a execução",
+      "submitFailed": "Falha ao enviar a execução"
     }
   },
   "history": {

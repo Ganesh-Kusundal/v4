@@ -2006,7 +2006,14 @@
       "returnPct": "Return",
       "held": "Held",
       "exitReason": "Exit reason",
-      "none": "No round trips."
+      "none": "No round trips.",
+      "pnlNote": "P&L is before fees"
+    },
+    "capitalInvalid": "Enter a positive amount.",
+    "errors": {
+      "requestFailed": "request failed",
+      "runLookupFailed": "Run lookup failed",
+      "submitFailed": "Run submission failed"
     }
   },
   "history": {

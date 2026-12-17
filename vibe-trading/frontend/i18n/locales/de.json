@@ -2006,7 +2006,14 @@
       "returnPct": "Rendite",
       "held": "Haltedauer",
       "exitReason": "Ausstiegsgrund",
-      "none": "Keine abgeschlossenen Trades."
+      "none": "Keine abgeschlossenen Trades.",
+      "pnlNote": "G&V vor Gebühren"
+    },
+    "capitalInvalid": "Geben Sie einen positiven Betrag ein.",
+    "errors": {
+      "requestFailed": "Anfrage fehlgeschlagen",
+      "runLookupFailed": "Abruf des Laufs fehlgeschlagen",
+      "submitFailed": "Senden des Laufs fehlgeschlagen"
     }
   },
   "history": {

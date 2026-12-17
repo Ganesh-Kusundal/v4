@@ -2006,7 +2006,14 @@
       "returnPct": "수익률",
       "held": "보유 시간",
       "exitReason": "청산 사유",
-      "none": "청산된 거래가 없습니다."
+      "none": "청산된 거래가 없습니다.",
+      "pnlNote": "손익은 수수료 차감 전입니다"
+    },
+    "capitalInvalid": "양수 금액을 입력하세요.",
+    "errors": {
+      "requestFailed": "요청 실패",
+      "runLookupFailed": "실행 조회 실패",
+      "submitFailed": "실행 제출 실패"
     }
   },
   "history": {

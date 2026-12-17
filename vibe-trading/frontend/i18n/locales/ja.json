@@ -2006,7 +2006,14 @@
       "returnPct": "リターン",
       "held": "保有時間",
       "exitReason": "エグジット理由",
-      "none": "決済済み取引はありません。"
+      "none": "決済済み取引はありません。",
+      "pnlNote": "損益は手数料控除前です"
+    },
+    "capitalInvalid": "正の金額を入力してください。",
+    "errors": {
+      "requestFailed": "リクエストに失敗しました",
+      "runLookupFailed": "実行の取得に失敗しました",
+      "submitFailed": "実行の送信に失敗しました"
     }
   },
   "history": {

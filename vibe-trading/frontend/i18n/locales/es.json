@@ -2006,7 +2006,14 @@
       "returnPct": "Rentabilidad",
       "held": "Duración",
       "exitReason": "Motivo de salida",
-      "none": "No hay operaciones cerradas."
+      "none": "No hay operaciones cerradas.",
+      "pnlNote": "P&G antes de comisiones"
+    },
+    "capitalInvalid": "Introduce un importe positivo.",
+    "errors": {
+      "requestFailed": "la solicitud falló",
+      "runLookupFailed": "No se pudo consultar la ejecución",
+      "submitFailed": "No se pudo enviar la ejecución"
     }
   },
   "history": {

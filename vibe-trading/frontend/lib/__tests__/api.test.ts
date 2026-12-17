@@ -238,7 +238,7 @@ describe("toRunData backtest result", () => {
     expect(run.fill_model).toBe("simulated");
     expect(run.square_off_applied).toBe(true);
     // The server sends fill times as epoch-second numbers; the marker keeps them (it used to drop them to "").
-    expect(run.trade_markers?.[0]).toMatchObject({ time: "1790141400", qty: 98, stop: 1006.4, target: null });
+    expect(run.trade_markers?.[0]).toMatchObject({ time: "1790141400", qty: 98, stop: 1006.4, target: null, rejected: false });
   });
 
   it("does not invent a risk panel or round trips for a run without them", async () => {
