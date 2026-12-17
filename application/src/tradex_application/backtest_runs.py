@@ -486,7 +486,7 @@ class BacktestRunOutput:
     square_off_trigger: Any | None = None
 
 
-def _default_strategy_factory(
+def default_strategy_factory(
     strategy_id: str, instrument: Any, params: dict[str, Any],
 ) -> Any:
     path = _STRATEGIES.get(strategy_id)
@@ -551,7 +551,7 @@ class BacktestRunService:
     ) -> None:
         self._loader = loader
         self._engine_factory = engine_factory
-        self._strategy_factory = strategy_factory or _default_strategy_factory
+        self._strategy_factory = strategy_factory or default_strategy_factory
 
     def run(self, spec: BacktestRunSpec | EffectiveRunSpec) -> BacktestRunOutput:
         spec = _as_backtest_spec(spec)

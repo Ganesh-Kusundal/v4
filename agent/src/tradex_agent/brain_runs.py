@@ -9,17 +9,15 @@ keeps its state per instrument) and one ``SquareOff``, sized at the rule set's
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
-from tradex_application.backtest_runs import (
-    STRATEGY_DEFAULTS,
-    BacktestTape,
-    _default_strategy_factory,
-)
+from tradex_application.backtest_runs import BacktestTape
+from tradex_application.rule_set_strategy import build_gated_strategy
+from tradex_application.rule_set_strategy import full_params as full_params  # re-export
 from tradex_domain import Candle, Money, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
@@ -28,8 +26,7 @@ from tradex_execution.fee_processor import FeeProcessor
 from tradex_execution.fees import FeeCalculator
 from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_replay.backtest import BacktestResult
-from tradex_strategy.core.rule_gate import RuleGate, SkippedSetup
-from tradex_strategy.core.square_off import SquareOff, parse_square_off
+from tradex_strategy.core.rule_gate import SkippedSetup
 
 from tradex_agent.tools import build_backtest_engine
 
@@ -53,11 +50,6 @@ class RunFn(Protocol):
     ) -> BrainResult: ...
 
 
-def full_params(strategy_id: str, params: Mapping[str, Any] = {}) -> dict[str, Any]:  # noqa: B006 - read only
-    """The strategy's default parameters with ``params`` on top."""
-    return {**STRATEGY_DEFAULTS[strategy_id], **params}
-
-
 def load_bars(
     symbols: Sequence[str], timeframe: str, start: datetime, end: datetime
 ) -> list[Candle]:
@@ -69,39 +61,6 @@ def load_bars(
         for bar in loader.load(Equity.of("NSE", symbol), tf, start, end).candles
     ]
     return sorted(bars, key=lambda bar: bar.timestamp)  # stable: symbol order within a stamp
-
-
-class _PerInstrument:
-    """One inner strategy per instrument, behind one strategy id.
-
-    Deliberately exposes no ``signals``: the pipeline's recording bridge turns a
-    strategy's ``signals`` list into orders, and that list would include the
-    entries the gate dropped.
-    """
-
-    def __init__(self, strategy_id: str, by_instrument: dict[Any, Any]) -> None:
-        self.strategy_id = strategy_id
-        self._by_instrument = by_instrument
-
-    def on_bar(self, context: Any, candle: Any) -> Any:
-        return self._by_instrument[candle.instrument.instrument_id].on_bar(context, candle)
-
-    def on_fill(self, context: Any, fill: Any) -> None:
-        inner = self._by_instrument.get(fill.instrument.instrument_id)
-        if inner is not None:
-            inner.on_fill(context, fill)
-
-    def on_signal_dropped(self, signal: Any) -> None:
-        inner = self._by_instrument.get(signal.instrument.instrument_id)
-        hook = getattr(inner, "on_signal_dropped", None)
-        if callable(hook):
-            hook(signal)
-
-    def reset_after_warmup(self) -> None:
-        for inner in self._by_instrument.values():
-            reset = getattr(inner, "reset_after_warmup", None)
-            if callable(reset):
-                reset()
 
 
 def _with_fees(fills: Sequence[Any], engine: Any) -> list[Any]:
@@ -123,24 +82,17 @@ def make_run_fn(
     square_off: str = "15:00",
 ) -> RunFn:
     """A run function with the hard rails fixed: capital, costs and the square-off."""
-    square_off_time = parse_square_off(square_off)
 
     def run(
         rule_set: RuleSet, bars: Sequence[Candle], warmup: Sequence[Candle] = ()
     ) -> BrainResult:
         events = [*warmup, *bars]
-        params = full_params(rule_set.strategy_id, rule_set.params)
         instruments = {bar.instrument.instrument_id: bar.instrument for bar in events}
-        inner = _PerInstrument(
-            rule_set.strategy_id,
-            {
-                key: _default_strategy_factory(rule_set.strategy_id, instrument, dict(params))
-                for key, instrument in instruments.items()
-            },
-        )
-        gate = RuleGate(inner, rule_set)
         seconds = interval_seconds(events[0].timeframe) if events else 60
-        strategy = SquareOff(gate, square_off_time, seconds)
+        gated = build_gated_strategy(
+            rule_set, instruments, interval_seconds=seconds, square_off=square_off
+        )
+        gate, strategy = gated.gate, gated.strategy
         engine = build_backtest_engine(
             {"initial_capital": capital},
             risk_fraction=rule_set.risk_fraction,
