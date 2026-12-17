@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "tradex": {
+      "command": ".venv/bin/tradex-agent",
+      "args": [],
+      "env": {
+        "TRADEX_API_URL": "http://127.0.0.1:8000"
+      }
+    },
+    "duck-analytics": {
+      "command": ".venv/bin/python",
+      "args": ["-m", "duck_analytics.mcp.server"],
+      "env": {
+        "PYTHONPATH": "services/duckdb-analytics/src"
+      }
+    }
+  }
+}
