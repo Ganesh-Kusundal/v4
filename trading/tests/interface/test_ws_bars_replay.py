@@ -1187,6 +1187,22 @@ def test_active_replay_errors_include_run_id_and_stop_run(replay_fixture):
     assert replay_fixture.publish_live().get("source") == "live"
 
 
+def test_stop_and_speed_after_a_stopped_run_answer_without_closing_socket(replay_fixture):
+    """A second stop, and a speed change, after a stopped run are answered; the socket stays open.
+
+    Both used to raise ReplayTransitionError out of the receive loop (stop from STOPPED, and the
+    speed handler's error path calling stop), dropping the shared socket and every subscription on it.
+    """
+    replay_fixture.start()
+    replay_fixture.receive_until("replay-started")
+    replay_fixture.send({"type": "replay-stop"})
+    replay_fixture.receive_until("replay-stopped")
+    replay_fixture.send({"type": "replay-stop"})
+    replay_fixture.send({"type": "replay-speed", "speed": 2.0})
+    assert replay_fixture.receive_until("replay-error")["type"] == "replay-error"
+    assert replay_fixture.publish_live().get("source") == "live"
+
+
 def test_invalid_new_start_does_not_scope_to_active_run(replay_fixture):
     replay_fixture.start()
     started = replay_fixture.receive_until("replay-started")

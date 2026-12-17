@@ -286,6 +286,20 @@ class TestTerminalFrames:
 
         _run(scenario())
 
+    def test_stopping_a_stopped_replay_is_a_no_op(self) -> None:
+        """A second stop must not raise: the route lets that error escape and drops the socket."""
+        h = _Harness()
+
+        async def scenario():
+            c = h.controller()
+            await c.start(_params())
+            await c.stop()
+            await c.stop()
+            assert c.state is ReplayState.STOPPED
+
+        _run(scenario())
+        assert h.types().count("replay-stopped") == 1
+
     def test_stop_with_nothing_running_acks_bare(self) -> None:
         h = _Harness()
 

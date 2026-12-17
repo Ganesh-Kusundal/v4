@@ -580,8 +580,13 @@ class ReplayController:
             self._error("replay seek restart failed", previous_run_id)
 
     async def stop(self) -> None:
-        """Stop any run. From IDLE this is a no-op ack, not a transition."""
-        if self._state is ReplayState.IDLE:
+        """Stop any run. From IDLE or STOPPED this is a no-op ack, not a transition.
+
+        Never raises: the stream route calls it outside its error handling (the
+        stop command, and the speed handler's error path), so a refusal here
+        would drop the client's socket.
+        """
+        if self._state in (ReplayState.IDLE, ReplayState.STOPPED):
             if not self._stop_ack_sent:
                 self._emit_control({"type": "replay-stopped"})
                 self._stop_ack_sent = True
