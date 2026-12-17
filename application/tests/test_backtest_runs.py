@@ -378,3 +378,30 @@ def test_backtest_keeps_the_callers_universe_order() -> None:
     assert spec.spec_hash() != _effective(universe=("NSE:INFY", "NSE:TCS")).spec_hash()
     screened = _effective(mode="screened", universe=("NSE:TCS", "NSE:INFY"))
     assert screened.universe == ("NSE:INFY", "NSE:TCS")
+
+
+def test_empty_risk_means_unbounded_and_a_misspelled_limit_is_refused() -> None:
+    from tradex_application.backtest_runs import risk_limits_from_mapping
+
+    assert risk_limits_from_mapping({}) == risk_limits_from_mapping(None)
+    with pytest.raises(ValueError, match="unknown limit"):
+        risk_limits_from_mapping({"max_gross_exposur": 1})
+
+
+def test_warmup_covers_the_longest_lookback_in_sessions() -> None:
+    from tradex_application.backtest_runs import warmup_for
+
+    # Daily SMA(20): 45 calendar days is at least 30 sessions.
+    assert warmup_for("sma_cross", {}, Timeframe.D1) == timedelta(days=45)
+    assert warmup_for("sma_cross", {"slow": 200}, Timeframe.D1).days >= 400
+    # 5m bars: 75 a session, so one session back, padded over a long weekend.
+    assert warmup_for("sma_cross", {}, Timeframe.M5) == timedelta(days=7)
+    assert _effective().warmup_days == 45
+
+
+def test_a_bar_stamped_exactly_at_the_window_end_is_in_the_run() -> None:
+    candles = _warmup_candles() + _window_candles()
+    last = candles[-1].timestamp
+    runner = _Service(candles)
+    output = runner.run(end=last)
+    assert output.window_candles[-1].timestamp == last

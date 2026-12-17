@@ -708,12 +708,12 @@ async def _list_strategies_impl() -> StrategiesResponse:
 async def _run_backtest_impl(body: BacktestRequest) -> BacktestResponse:
     """Body of the ``run_backtest`` route (see its docstring)."""
     import asyncio
-    from datetime import timedelta
 
     from tradex_application.backtest_runs import (
         BacktestNoBarsError,
         BacktestRunService,
         BacktestRunSpec,
+        warmup_for,
     )
 
     symbol = body.symbol
@@ -759,7 +759,7 @@ async def _run_backtest_impl(body: BacktestRequest) -> BacktestResponse:
         strategy_id=body.strategy,
         params=params,
         initial_capital=body.initial_capital,
-        warmup=timedelta(days=1),
+        warmup=warmup_for(body.strategy, params, tf),
         source="datalake",
     )
     try:

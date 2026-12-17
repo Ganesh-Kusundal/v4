@@ -119,14 +119,15 @@ class TestBacktestEndpoint:
         calculator can be quietly dropped from, and the curve is every point of
         it.
         """
-        from datetime import timedelta
-
+        from tradex_application.backtest_runs import warmup_for
         from tradex_interfaces.routes.chart import _backtest_candles, _window
 
         client = _client()
         start, end = _window(_WINDOW["from"], _WINDOW["to"])
         instrument = _instrument()
-        candles = _backtest_candles(instrument, _timeframe("D"), start - timedelta(days=1), end)
+        candles = _backtest_candles(
+            instrument, _timeframe("D"), start - warmup_for("sma_cross", {}, _timeframe("D")), end
+        )
         if len(candles) < 25:
             pytest.skip("window too thin for sma(20)")
 
@@ -134,7 +135,7 @@ class TestBacktestEndpoint:
         # strategy but are not marks. Align the direct run at the same boundary.
         from tradex_application.backtest_runs import BacktestTape
 
-        windowed = [c for c in candles if c.timestamp < end]
+        windowed = [c for c in candles if c.timestamp <= end]
         warmup_count = sum(1 for c in windowed if c.timestamp < start)
         direct = _engine_with_costs(_CAPITAL).run(
             _strategy(instrument),

@@ -75,7 +75,7 @@ def test_equity_curve_rides_candle_times_without_duplicate_tail(monkeypatch):
     assert r.status_code == 200, r.text
     times = [p["time"] for p in r.json()["equity_curve"]]
     start, end = chart._window(1780262400, 1784496000)
-    windowed = [c for c in candles if start <= c.timestamp < end]
+    windowed = [c for c in candles if start <= c.timestamp <= end]
     assert times == [chart._ist_to_utc_seconds(c.timestamp) for c in windowed]
 
 

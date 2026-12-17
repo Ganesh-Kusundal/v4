@@ -1,6 +1,6 @@
 """The canonical backtest run service: requested window only, warmup primed.
 
-A run over ``[start, end)`` may load earlier warmup bars so indicators and
+A run over ``[start, end]`` may load earlier warmup bars so indicators and
 strategy rolling state are primed before the first requested bar. Those
 warmup bars feed the strategy engine (analytics ingest + ``on_bar``) but are
 not trades, marks, benchmarks or day counts: the pipeline steps them in its
@@ -195,7 +195,7 @@ def risk_limits_from_mapping(raw: Any) -> RiskLimits:
     Absent risk is the explicit ``UNBOUNDED`` default the research route has
     always used. Wire decimals are accepted as strings, numbers or Decimal.
     """
-    if raw is None:
+    if raw is None or (isinstance(raw, Mapping) and not raw):
         return RiskLimits(
             max_order_value=UNBOUNDED,
             max_position_value=UNBOUNDED,
@@ -208,7 +208,10 @@ def risk_limits_from_mapping(raw: Any) -> RiskLimits:
     if not isinstance(raw, Mapping):
         raise ValueError("risk must be an object")
     known = {f.name for f in fields(RiskLimits)}
-    data = {str(key): value for key, value in raw.items() if str(key) in known}
+    data = {str(key): value for key, value in raw.items()}  # "__type__" is our own tag
+    # A misspelled limit silently dropped would run unbounded.
+    if unknown := sorted(k for k in set(data) - known if not k.startswith("__")):
+        raise ValueError(f"risk has unknown limit(s): {', '.join(unknown)}")
     missing = [name for name in REQUIRED_RISK_LIMITS if name not in data]
     if missing:
         raise ValueError(f"risk missing required limit(s): {', '.join(missing)}")
@@ -230,6 +233,23 @@ def risk_limits_from_mapping(raw: Any) -> RiskLimits:
         elif f.name == "max_mark_age_seconds":
             kwargs[f.name] = float(value)
     return RiskLimits(**kwargs)
+
+
+_SESSION_SECONDS = 375 * 60  # 09:15-15:30
+
+
+def warmup_for(strategy_id: str, params: Mapping[str, Any], timeframe: Any) -> timedelta:
+    """Calendar span of warm-up bars that covers the longest lookback in *params*.
+
+    Doubled and padded so weekends and holidays cannot leave it short; extra
+    warm-up bars only prime indicators, they never trade.
+    """
+    merged = {**STRATEGY_DEFAULTS.get(strategy_id, {}), **params}
+    numbers = (v for v in merged.values() if isinstance(v, (int, float)) and v is not True)
+    bars = max((int(v) for v in numbers), default=1)
+    per_session = max(1, _SESSION_SECONDS // interval_seconds(timeframe))
+    sessions = -(-max(bars, 1) // per_session)
+    return timedelta(days=sessions * 2 + 5)
 
 
 def _canonical_risk(raw: Any) -> Mapping[str, Any]:
@@ -293,7 +313,7 @@ class EffectiveRunSpec:
     fill_model: str = "simulated"
     screen: Mapping[str, Any] | None = None
     scan: Mapping[str, Any] | None = None
-    warmup_days: int = 1
+    warmup_days: int | None = None
     source: str = "datalake"
 
     def __post_init__(self) -> None:
@@ -343,7 +363,12 @@ class EffectiveRunSpec:
             "scan",
             None if self.scan is None else _freeze(_canonical_value(self.scan)),
         )
-        object.__setattr__(self, "warmup_days", int(self.warmup_days))
+        warmup_days = (
+            warmup_for(self.strategy_id, _unfreeze(self.params), Timeframe(interval)).days
+            if self.warmup_days is None
+            else int(self.warmup_days)
+        )
+        object.__setattr__(self, "warmup_days", warmup_days)
         object.__setattr__(self, "source", str(self.source))
 
     def to_dict(self) -> dict[str, Any]:
@@ -522,7 +547,7 @@ class BacktestRunService:
                 continue
             if ts < spec.start:
                 warmup.append(event)
-            elif ts < spec.end:
+            elif ts <= spec.end:  # the chart sends its last bar's time as `to`
                 window.append(event)
         if not window:
             raise BacktestNoBarsError(
@@ -578,6 +603,7 @@ __all__ = [
     "STRATEGY_FACTORIES",
     "STRATEGY_PARAM_TYPES",
     "build_effective_run_spec",
+    "warmup_for",
     "effective_spec_hash",
     "risk_limits_from_mapping",
 ]
