@@ -189,6 +189,7 @@ describe("lab metrics", () => {
     expect(formatMetricVal("net_profit", -1164.58)).toBe("-₹1,164.58");
     expect(formatMetricVal("avg_holding_minutes", 95)).toBe("1h 35m");
     expect(formatMetricVal("avg_holding_minutes", 40)).toBe("40m");
+    expect(formatMetricVal("avg_holding_minutes", 28800)).toBe("20d 0h");
     expect(formatMetricVal("num_round_trips", 27)).toBe("27");
     expect(formatMetricVal("profit_factor", 1.8)).toBe("1.80");
   });
@@ -205,5 +206,9 @@ describe("lab metrics", () => {
     for (const keys of Object.values(LAB_METRIC_GROUPS)) {
       for (const k of keys) expect(getMetricLabel(k)).not.toBe(k);
     }
+    // The lab's trip figures are before fees; the chat/Reports win rate is not relabelled.
+    expect(getMetricLabel("win_rate", true)).toBe("Win Rate (gross)");
+    expect(getMetricLabel("profit_factor", true)).toBe("Profit Factor (gross)");
+    expect(getMetricLabel("win_rate")).toBe("Win Rate");
   });
 });

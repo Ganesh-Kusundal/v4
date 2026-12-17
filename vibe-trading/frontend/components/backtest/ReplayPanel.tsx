@@ -94,7 +94,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
     Object.assign(sess.current, { live: false, runId: null, mine: null });
   };
   const online = () => client.status === "live" || client.status === "delayed";
-  const begin = (at: number, paused: boolean) => {
+  const begin = (at: number, paused: boolean, daySlots = now.current.slots) => {
     cancelScrub();
     if (!online()) {
       // Not queued for later: an answer on a socket that is still reconnecting cannot be matched to it.
@@ -102,7 +102,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
       setNotice({ alert: true, text: t("backtestLab.replay.offline") });
       return false;
     }
-    const firstBar = Number(now.current.slots?.find((b) => Number(b.time) >= at)?.time ?? at);
+    const firstBar = Number(daySlots?.find((b) => Number(b.time) >= at)?.time ?? at);
     const mine: OurStart = { instrument, interval: replayInterval, start_time: at, firstBar, speed: now.current.speed, paused };
     client.replayStart({ instrument, interval: replayInterval, start_time: at, speed: mine.speed, ...(paused ? { paused } : {}) });
     Object.assign(sess.current, { live: true, runId: null, mine });
@@ -235,7 +235,8 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
     setClock(null);
     setNotice(null);
     onSelectDay(next);
-    if (wasLive) begin(istOpen(next), !playing);
+    // The slots in hand are the old day's; a daily run's 5m bars for the new day are not fetched yet.
+    if (wasLive) begin(istOpen(next), !playing, daily ? null : bars.filter((b) => dayOf(Number(b.time)) === next));
   };
   // A server seek restarts with the run's first speed and cannot reach bars before the run's first one,
   // so a scrub replaces the run with one that starts at the chosen bar (after the thumb settles).
@@ -263,7 +264,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
   // A fill is marked on the shown bar that contains it: the last bar at or before it, else the first.
   const barOf = (sec: number) => shown.reduce((bar, b) => (Number(b.time) <= sec ? Number(b.time) : bar), Number(shown[0]?.time));
   const markers = clock == null ? [] : (run.trade_markers ?? [])
-    .filter((m) => onDay(Number(m.time)) && revealAt(Number(m.time)) <= clock)
+    .filter((m) => !m.rejected && onDay(Number(m.time)) && revealAt(Number(m.time)) <= clock)
     .map((m) => ({ ...m, time: String(barOf(revealAt(Number(m.time)))) }));
   const shownLevels = clock == null ? [] : revealUpTo(
     levels.map((l) => ({ ...l, time: revealAt(l.time), ...(l.until != null ? { until: revealAt(l.until) } : {}) })),
@@ -332,6 +333,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
           <p className="text-sm text-muted-foreground">{slots ? t("backtestLab.replay.idle") : t("backtestLab.replay.loading")}</p>
         ) : (
           <CandlestickChart
+            streaming
             data={shown}
             markers={markers}
             levels={shownLevels}

@@ -298,6 +298,18 @@ describe("ReplayPanel", () => {
     expect(scrubber()).toHaveValue("1");
   });
 
+  it("a day change while live pairs the new day's first bar, not one of the old day's", async () => {
+    // The new day's first bar is 09:20, so the server's answer echoes 09:20, not the 09:15 that was asked for.
+    await mount({ bars: [...BARS.slice(0, 6), bar(DAY2 + 300), bar(DAY2 + 600)] });
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    await barFrame("r1", T0);
+    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2026-09-24" } });
+    await started("r2", DAY2 + 300);
+    await barFrame("r2", DAY2 + 300);
+    expect(scrubber()).toHaveValue("1");
+  });
+
   it("pause, resume, step, speed and scrub send the right replay messages", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Play" }));

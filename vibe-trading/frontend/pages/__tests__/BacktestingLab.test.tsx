@@ -170,7 +170,7 @@ describe("BacktestingLab results", () => {
   it("renders grouped server metrics, null as a dash, and the status line", async () => {
     await runIt();
     expect(await screen.findByText("+4.06%")).toBeInTheDocument();
-    expect(screen.getByText("Win Rate").nextElementSibling).toHaveTextContent(/^—$/);
+    expect(screen.getByText("Win Rate (gross)").nextElementSibling).toHaveTextContent(/^—$/);
     expect(screen.getByRole("heading", { name: "Returns" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Costs" })).toBeInTheDocument();
     const status = screen.getByTestId("lab-status");
@@ -206,7 +206,9 @@ describe("BacktestingLab results", () => {
     const last = chartProps.candle.at(-1)!;
     expect(last.serverIndicatorsOnly).toBe(true);
     expect(last.data).toEqual([{ time: String(ENTRY), open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }]);
-    expect(last.markers).toBe(completed.trade_markers);
+    // A rejected order never filled: it is not drawn as a fill (it would read "BUY @ 0").
+    expect(last.markers).toEqual(completed.trade_markers.filter((m) => !m.rejected));
+    expect(last.markers).toHaveLength(5);
     // Entry fills only, matched on (time, side); closed trips end at their exit, the open position runs on; rejected fills draw nothing.
     expect(last.levels).toEqual([
       { time: ENTRY, stop: 1006.4, target: 1017.2, until: ENTRY + 14100 },

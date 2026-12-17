@@ -42,7 +42,7 @@ export const METRIC_LABELS = METRIC_LABELS_EN;
 
 // Keys the server's standard backtest report adds. Kept apart from METRIC_LABELS so the
 // chat/Reports card order (DISPLAY_ORDER) is unchanged; getMetricLabel reads both.
-// Expectancy and the win/loss sizes are before fees, so the label says so.
+// The trip figures (win rate, profit factor, expectancy, win/loss sizes) are before fees, so the label says so.
 const LAB_METRIC_LABELS: Record<string, string> = {
   net_profit: "Net P&L",
   cagr: "CAGR",
@@ -50,7 +50,8 @@ const LAB_METRIC_LABELS: Record<string, string> = {
   exposure: "Exposure",
   num_trades: "Fills",
   num_round_trips: "Round Trips",
-  profit_factor: "Profit Factor",
+  win_rate: "Win Rate (gross)",
+  profit_factor: "Profit Factor (gross)",
   expectancy: "Expectancy (gross)",
   avg_win: "Avg Win (gross)",
   avg_loss: "Avg Loss (gross)",
@@ -66,7 +67,9 @@ const LAB_METRIC_LABELS: Record<string, string> = {
   square_off_missing_bar: "Square-off No Bar",
 };
 
-export function getMetricLabel(k: string): string {
+/** `lab`: the research lab's labels win (its win rate is per round trip, gross of fees). */
+export function getMetricLabel(k: string, lab = false): string {
+  if (lab && LAB_METRIC_LABELS[k]) return LAB_METRIC_LABELS[k];
   const lang = i18n.language;
   if (lang.startsWith('zh')) return METRIC_LABELS_ZH[k] || METRIC_LABELS_EN[k] || LAB_METRIC_LABELS[k] || k;
   return METRIC_LABELS_EN[k] || LAB_METRIC_LABELS[k] || k;
@@ -108,6 +111,7 @@ function formatRupees(v: number): string {
 
 function formatHolding(minutes: number): string {
   const m = Math.round(minutes);
+  if (m >= 1440) return `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
 }
 

@@ -76,7 +76,7 @@ export function EquityChart({ data, height = 300, drawdownZones, benchmark }: Pr
       ],
       yAxis: [
         {
-          type: "value", gridIndex: 0,
+          type: "value", gridIndex: 0, scale: true, // a curve near its capital is flat on an axis from 0
           splitLine: { lineStyle: { color: t.gridColor } },
           axisLabel: { color: t.textColor, fontSize: 10, formatter: (v: number) => abbreviateNum(v) },
         },

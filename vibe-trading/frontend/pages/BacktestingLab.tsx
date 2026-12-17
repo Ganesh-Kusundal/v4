@@ -262,6 +262,8 @@ export function BacktestingLab() {
   }, [done, submitted, picked, t]);
 
   const levels = useMemo(() => entryLevels(run), [run]);
+  // A rejected order never filled (price 0): it is not drawn as a fill.
+  const fills = useMemo(() => run?.trade_markers?.filter((m) => !m.rejected), [run]);
   // Stable arrays: EquityChart rebuilds (dropping the user's zoom) whenever it is handed new ones.
   const equityAxis = useMemo(() => istAxis(run?.equity_curve) ?? [], [run]);
   const benchmarkAxis = useMemo(() => istAxis(run?.benchmark_curve), [run]);
@@ -280,7 +282,7 @@ export function BacktestingLab() {
           ) : (
             <CandlestickChart
               data={p.bars}
-              markers={p.run.trade_markers}
+              markers={fills}
               levels={levels}
               indicators={p.indicatorSeries}
               serverIndicatorsOnly
@@ -369,7 +371,7 @@ export function BacktestingLab() {
               {(Object.keys(LAB_METRIC_GROUPS) as (keyof typeof LAB_METRIC_GROUPS)[]).map((group) => (
                 <section key={group} className="space-y-1">
                   <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t(`backtestLab.groups.${group}`)}</h2>
-                  <MetricsCard metrics={run.metrics!} keys={LAB_METRIC_GROUPS[group]} />
+                  <MetricsCard metrics={run.metrics!} keys={LAB_METRIC_GROUPS[group]} lab />
                 </section>
               ))}
             </div>
