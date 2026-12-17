@@ -74,7 +74,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
 
   const [clock, setClock] = useState<number | null>(null); // time of the latest bar the replay has closed
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(10); // 1× is one bar a second or slower: too slow to watch a day
   const [notice, setNotice] = useState<{ alert: boolean; text: string } | null>(null);
   // Our latest start and the run that answered it; frames of any other run are stale.
   const sess = useRef({ live: false, runId: null as string | null, mine: null as OurStart | null });

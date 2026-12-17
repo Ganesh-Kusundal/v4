@@ -115,7 +115,7 @@ const sent = () => FakeWS.made.flatMap((w) => w.sent);
 const lastSent = () => sent()[sent().length - 1];
 const frame = (payload: Record<string, unknown>) => act(() => { ws().onmessage?.({ data: JSON.stringify(payload) }); });
 // The server's answer to a start: it echoes the instrument, interval, first bar and speed.
-const started = (run_id: string, start_time = T0, speed = 1) =>
+const started = (run_id: string, start_time = T0, speed = 10) =>
   frame({ type: "replay-started", run_id, instrument: "NSE:RELIANCE", interval: "5m", start_time, total_bars: 6, simulated: true, wall_seconds_per_bar: 1 / speed });
 // A replay bar as the server sends it; by default it closes where the drawn bar does.
 const closeOf = (time: number) => Number(BARS.find((b) => Number(b.time) === time)?.close ?? 100);
@@ -161,7 +161,7 @@ describe("ReplayPanel", () => {
   it("Play starts the replay at the day's 09:15 on the run interval and current speed", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    expect(sent()).toEqual([{ type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0, speed: 1 }]);
+    expect(sent()).toEqual([{ type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0, speed: 10 }]);
   });
 
   it("three bar frames show three bars, only the fills at or before the third, on one chart", async () => {
@@ -288,7 +288,7 @@ describe("ReplayPanel", () => {
     fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2026-09-24" } });
     expect(sent().slice(1)).toEqual([
       { type: "replay-stop" },
-      { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: DAY2, speed: 1 },
+      { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: DAY2, speed: 10 },
     ]);
     await barFrame("r1", T0 + 300); // late frame of the stopped run
     await started("r2", DAY2);
@@ -360,7 +360,7 @@ describe("ReplayPanel", () => {
     await settle();
     expect(sent().slice(1)).toEqual([
       { type: "replay-stop" },
-      { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: DAY2, speed: 1 },
+      { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: DAY2, speed: 10 },
     ]);
   });
 
@@ -368,7 +368,7 @@ describe("ReplayPanel", () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Step" }));
     expect(sent()).toEqual([
-      { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0, speed: 1, paused: true },
+      { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0, speed: 10, paused: true },
       { type: "replay-step" },
     ]);
   });
@@ -455,7 +455,7 @@ describe("ReplayPanel", () => {
     await waitFor(() => expect(FakeWS.made).toHaveLength(2), { timeout: 3000 }); // the client reconnects
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    expect(ws().sent).toEqual([{ type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0, speed: 1 }]);
+    expect(ws().sent).toEqual([{ type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0, speed: 10 }]);
     await started("r2");
     await barFrame("r2", T0);
     expect(scrubber()).toHaveValue("1");
