@@ -161,6 +161,75 @@ it("the start form posts start_run with no run id and selects the run it created
   await waitFor(() => expect(apiMock.getBrainRun).toHaveBeenCalledWith("run-new"));
   expect(await screen.findByRole("region", { name: "Action" })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Run" })).toHaveValue("run-new");
+  // The form keeps what was typed when the empty ledger turns into the run view.
+  expect(within(screen.getByRole("form", { name: "Start a run" })).getByRole("textbox", { name: /symbols/i })).toHaveValue("reliance, TCS ,,");
+});
+
+it("a quick second click posts one job: the action locks before the POST answers", async () => {
+  let answer: (v: { job_id: string }) => void = () => {};
+  apiMock.postBrainJob.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  apiMock.getBrainJob.mockResolvedValue(job("running"));
+  await renderReady();
+  fireEvent.click(runSlice());
+  fireEvent.click(runSlice());
+  fireEvent.click(within(screen.getByRole("article", { name: /proposal p3/i })).getByRole("button", { name: "Test" }));
+  expect(runSlice()).toBeDisabled();
+  await act(async () => answer({ job_id: "j1" }));
+  expect(apiMock.postBrainJob).toHaveBeenCalledTimes(1);
+});
+
+it("a refused POST unlocks the actions again", async () => {
+  apiMock.postBrainJob.mockRejectedValueOnce(new Error("run is not running"));
+  await renderReady();
+  fireEvent.click(runSlice());
+  expect(await screen.findByRole("alert")).toHaveTextContent("run is not running");
+  expect(runSlice()).toBeEnabled();
+});
+
+it("a double-clicked Start run starts one run", async () => {
+  let answer: (v: { job_id: string }) => void = () => {};
+  apiMock.getBrainRuns.mockResolvedValue({ runs: [] });
+  apiMock.postBrainJob.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  apiMock.getBrainJob.mockResolvedValue(job("running", { kind: "start_run", run_id: null }));
+  render(<BrainLab />);
+  const form = await screen.findByRole("form", { name: "Start a run" });
+  await within(form).findByRole("option", { name: "Mean reversion" });
+  fireEvent.change(within(form).getByRole("textbox", { name: /symbols/i }), { target: { value: "TCS" } });
+  fireEvent.change(within(form).getByLabelText("From"), { target: { value: "2024-01-01" } });
+  fireEvent.change(within(form).getByLabelText("To"), { target: { value: "2024-06-30" } });
+  const start = within(form).getByRole("button", { name: "Start run" });
+  fireEvent.click(start);
+  fireEvent.click(start);
+  await act(async () => answer({ job_id: "j9" }));
+  expect(apiMock.postBrainJob).toHaveBeenCalledTimes(1);
+});
+
+it("New run beside the picker posts start_run with no run id", async () => {
+  apiMock.getBrainJob.mockResolvedValue(job("pending", { kind: "start_run", run_id: null }));
+  await renderReady();
+  fireEvent.click(screen.getByRole("button", { name: "New run" }));
+  const form = await screen.findByRole("form", { name: "Start a run" });
+  await within(form).findByRole("option", { name: "Baseline" });
+  fireEvent.change(within(form).getByRole("textbox", { name: /symbols/i }), { target: { value: "INFY" } });
+  fireEvent.change(within(form).getByLabelText("From"), { target: { value: "2024-01-01" } });
+  fireEvent.change(within(form).getByLabelText("To"), { target: { value: "2024-06-30" } });
+  fireEvent.click(within(form).getByRole("button", { name: "Start run" }));
+  await waitFor(() => expect(apiMock.postBrainJob).toHaveBeenCalledWith("start_run", null, expect.objectContaining({ strategy_id: "sma_cross", symbols: ["INFY"] })));
+});
+
+it("Discard works on a run that cannot take jobs, and a second click waits for the first", async () => {
+  let answer: (v: unknown) => void = () => {};
+  apiMock.getBrainRun.mockResolvedValue(RUN); // finished: no jobs, but discarding writes none
+  apiMock.discardBrainProposal.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  await renderReady();
+  const discard = () => within(screen.getByRole("article", { name: /proposal p3/i })).getByRole("button", { name: "Discard" });
+  expect(within(screen.getByRole("article", { name: /proposal p3/i })).getByRole("button", { name: "Test" })).toBeDisabled();
+  fireEvent.click(discard());
+  fireEvent.click(discard());
+  expect(discard()).toBeDisabled();
+  await act(async () => answer({ proposal_id: "p3", status: "discarded" }));
+  expect(apiMock.discardBrainProposal).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(apiMock.getBrainCycles).toHaveBeenCalledTimes(2));
 });
 
 it("a pending job found after a reload is tracked to the end", async () => {

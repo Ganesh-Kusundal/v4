@@ -20,6 +20,7 @@ export function StartRunForm({ open = false, disabled, onSubmit }: {
   const [shown, setShown] = useState(open);
   const [strategies, setStrategies] = useState<string[] | null>(null);
   const [menuError, setMenuError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [values, setValues] = useState({ strategy_id: "", symbols: "", start: "", end: "", timeframe: "5m", proposer: "neighbour" });
   const set = (patch: Partial<typeof values>) => setValues((v) => ({ ...v, ...patch }));
 
@@ -48,7 +49,12 @@ export function StartRunForm({ open = false, disabled, onSubmit }: {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const { symbols, ...rest } = values;
-    onSubmit({ ...rest, symbols: parseSymbols(symbols) });
+    const list = parseSymbols(symbols);
+    // ISO dates compare as strings.
+    const problem = list.length === 0 ? t("brainLab.start.errors.symbols")
+      : values.end < values.start ? t("brainLab.start.errors.range") : null;
+    setFormError(problem);
+    if (!problem) onSubmit({ ...rest, symbols: list });
   };
 
   return (
@@ -87,6 +93,7 @@ export function StartRunForm({ open = false, disabled, onSubmit }: {
         </label>
       </div>
       {menuError ? <p role="alert" className="text-danger">{menuError}</p> : null}
+      {formError ? <p role="alert" className="text-danger">{formError}</p> : null}
       <button type="submit" disabled={disabled || !values.strategy_id} className="rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground disabled:opacity-50">
         {t("brainLab.start.submit")}
       </button>

@@ -44,6 +44,7 @@ export function BrainLab() {
   const [compare, setCompare] = useState<number | null>(null);
   const [cycleIndex, setCycleIndex] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("graph");
+  const [discarding, setDiscarding] = useState(false);
   const openRun = useRef<string | null>(null); // the run the pickers were last set for
 
   /** Refetch the run list and the open run (Refresh, Retry, a settled job). No polling. */
@@ -84,7 +85,9 @@ export function BrainLab() {
         setVersion((v) => (fresh || !versions.includes(v) ? versions.at(-1) ?? 0 : v));
         setCompare((c) => (fresh || (c != null && !versions.includes(c)) ? versions.at(-2) ?? null : c));
         setCycleIndex((i) => (fresh || !cycles.cycles.some((c) => c.index === i) ? cycles.cycles.at(-1)?.index ?? null : i));
-        // A job left in flight (say, before a reload) is followed the same way as one posted here.
+        // getBrainRunJobs failing fails the whole load on purpose: without the job list the page cannot
+    // tell whether a job is in flight, and enabling the actions then could enqueue a duplicate.
+    // A job left in flight (say, before a reload) is followed the same way as one posted here.
         const active = runJobs.jobs.find(jobActive);
         if (active) track(active);
       })
@@ -147,12 +150,16 @@ export function BrainLab() {
   // Work is accepted only by a running run with nothing already queued or in progress.
   const canAct = run.state === "running" && jobs.job == null && !data.jobs.some(jobActive);
   const discard = async (proposalId: string) => {
+    if (discarding) return;
+    setDiscarding(true);
     jobs.setError(null);
     try {
       await api.discardBrainProposal(proposalId);
       refresh();
     } catch (err) {
       jobs.setError(errorText(err, t("brainLab.errors.requestFailed")));
+    } finally {
+      setDiscarding(false);
     }
   };
   const cycle = cycles.find((c) => c.index === cycleIndex) ?? null;
@@ -228,6 +235,7 @@ export function BrainLab() {
       <ReviewPanel
         cycle={cycle}
         canAct={canAct}
+        discarding={discarding}
         onTest={(proposalId) => void jobs.submit("test_proposal", run.run_id, { proposal_id: proposalId })}
         onDiscard={(proposalId) => void discard(proposalId)}
       />

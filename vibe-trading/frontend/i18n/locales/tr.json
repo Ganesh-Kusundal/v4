@@ -2220,7 +2220,11 @@
         "neighbour": "Komşu (ızgara adımları)",
         "model": "Yapay zekâ modeli"
       },
-      "submit": "Çalıştırmayı başlat"
+      "submit": "Çalıştırmayı başlat",
+      "errors": {
+        "symbols": "En az bir sembol girin.",
+        "range": "Bitiş tarihi başlangıç tarihiyle aynı ya da ondan sonra olmalı."
+      }
     }
   },
   "history": {

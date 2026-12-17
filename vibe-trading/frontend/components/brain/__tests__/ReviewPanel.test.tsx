@@ -3,8 +3,8 @@ import { expect, it, vi } from "vitest";
 import { ReviewPanel } from "../ReviewPanel";
 import { CYCLES } from "./fixtures";
 
-const panel = (cycle: (typeof CYCLES)[number], canAct = false, onTest = vi.fn(), onDiscard = vi.fn()) =>
-  render(<ReviewPanel cycle={cycle} canAct={canAct} onTest={onTest} onDiscard={onDiscard} />);
+const panel = (cycle: (typeof CYCLES)[number], canAct = false, onTest = vi.fn(), onDiscard = vi.fn(), discarding = false) =>
+  render(<ReviewPanel cycle={cycle} canAct={canAct} discarding={discarding} onTest={onTest} onDiscard={onDiscard} />);
 
 it("proposal card shows diagnosis, hypothesis, diff, test result, status and reason", () => {
   panel(CYCLES[1]);
@@ -49,10 +49,15 @@ it("a proposed proposal shows Test and Discard; a tested one shows none", () => 
   }
 });
 
-it("a proposed proposal's buttons are disabled while the run cannot act", () => {
-  panel(CYCLES[1], false);
-  const proposed = screen.getByRole("article", { name: /proposal p3/i });
+it("Test waits for a run that accepts work; Discard writes no job and only waits for a discard in flight", () => {
+  const { unmount } = panel(CYCLES[1], false);
+  let proposed = screen.getByRole("article", { name: /proposal p3/i });
   expect(within(proposed).getByRole("button", { name: "Test" })).toBeDisabled();
+  expect(within(proposed).getByRole("button", { name: "Discard" })).toBeEnabled();
+  unmount();
+
+  panel(CYCLES[1], true, vi.fn(), vi.fn(), true);
+  proposed = screen.getByRole("article", { name: /proposal p3/i });
   expect(within(proposed).getByRole("button", { name: "Discard" })).toBeDisabled();
 });
 

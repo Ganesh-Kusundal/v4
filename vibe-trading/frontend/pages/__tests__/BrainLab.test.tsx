@@ -90,14 +90,14 @@ it("an empty ledger shows how to start a run with the tradex-brain command", asy
   expect(apiMock.getBrainRun).not.toHaveBeenCalled();
 });
 
-it("action buttons are present and disabled", async () => {
+it("action buttons are present and disabled on a run that takes no jobs", async () => {
   await renderReady();
   for (const name of ["Run next slice", "Final validation", "Promote"]) {
     expect(screen.getByRole("button", { name })).toBeDisabled();
   }
-  for (const button of [...screen.getAllByRole("button", { name: "Test" }), ...screen.getAllByRole("button", { name: "Discard" })]) {
-    expect(button).toBeDisabled();
-  }
+  for (const button of screen.getAllByRole("button", { name: "Test" })) expect(button).toBeDisabled();
+  // Discard writes no job, so a finished run still accepts it.
+  for (const button of screen.getAllByRole("button", { name: "Discard" })) expect(button).toBeEnabled();
 });
 
 it("a failed fetch shows the error, not an empty page", async () => {

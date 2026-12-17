@@ -2220,7 +2220,11 @@
         "neighbour": "Neighbour (grid steps)",
         "model": "Model"
       },
-      "submit": "Start run"
+      "submit": "Start run",
+      "errors": {
+        "symbols": "Enter at least one symbol.",
+        "range": "The end date must be on or after the start date."
+      }
     }
   },
   "history": {

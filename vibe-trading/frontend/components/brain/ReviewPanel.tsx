@@ -15,13 +15,15 @@ const asMetrics = (sc: Scorecard) => ({
 const pct = (v: number | null) => (v == null ? "—" : `${fixed2(v)}%`); // already a percentage in the ledger
 
 interface Actions {
-  /** The run accepts work now (running, no job in flight). */
+  /** The run accepts work now (running, no job in flight): gates Test, which writes a job. */
   canAct: boolean;
+  /** A discard is in flight. Discard writes no job, so only this gates it. */
+  discarding: boolean;
   onTest: (proposalId: string) => void;
   onDiscard: (proposalId: string) => void;
 }
 
-function ProposalCard({ p, canAct, onTest, onDiscard }: { p: BrainProposal } & Actions) {
+function ProposalCard({ p, canAct, discarding, onTest, onDiscard }: { p: BrainProposal } & Actions) {
   const { t } = useTranslation();
   const field = (label: string, value: string) => (
     <div>
@@ -62,7 +64,7 @@ function ProposalCard({ p, canAct, onTest, onDiscard }: { p: BrainProposal } & A
       {p.status === "proposed" ? (
         <div className="flex gap-1.5">
           <button type="button" disabled={!canAct} onClick={() => onTest(p.proposal_id)} className="rounded-md border px-2.5 py-1 disabled:opacity-50">{t("brainLab.review.test")}</button>
-          <button type="button" disabled={!canAct} onClick={() => onDiscard(p.proposal_id)} className="rounded-md border px-2.5 py-1 disabled:opacity-50">{t("brainLab.review.discard")}</button>
+          <button type="button" disabled={discarding} onClick={() => onDiscard(p.proposal_id)} className="rounded-md border px-2.5 py-1 disabled:opacity-50">{t("brainLab.review.discard")}</button>
         </div>
       ) : null}
     </article>

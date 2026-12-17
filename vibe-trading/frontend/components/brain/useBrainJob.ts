@@ -60,17 +60,22 @@ export function useBrainJob(onSettled: (job: BrainJob) => void, fallback: string
   }, [fallback, message]);
 
   const submit = useCallback(async (kind: BrainJobKind, runId: string | null, payload: Record<string, unknown> = {}) => {
+    if (current.current) return; // one job at a time: a second click before the POST answers is dropped
     setError(null);
-    // Claim the slot before the POST answers, so unmount or leaving the run voids the answer too.
+    // Claim the slot synchronously, before the POST answers: the actions lock at once (no double
+    // submit), and unmount or leaving the run voids the answer too.
     halt();
     const mine = token.current;
-    current.current = { job_id: "", kind, run_id: runId, state: "pending" };
+    const claim: TrackedJob = { job_id: "", kind, run_id: runId, state: "pending" };
+    current.current = claim;
+    setJob(claim);
     try {
       const { job_id } = await api.postBrainJob(kind, runId, payload);
       if (token.current === mine) track({ job_id, kind, run_id: runId, state: "pending" });
     } catch (err) {
       if (token.current !== mine) return;
       current.current = null;
+      setJob(null);
       setError(message(err));
     }
   }, [message, track]);
