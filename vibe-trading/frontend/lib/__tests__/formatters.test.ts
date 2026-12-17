@@ -66,6 +66,10 @@ describe("formatMetricVal", () => {
 });
 
 describe("metricSentiment", () => {
+  it("a profit factor below 1 loses money, so it is poor", () => {
+    expect(metricSentiment("profit_factor", 0.77)).toBe("negative");
+    expect(metricSentiment("profit_factor", 1.4)).toBe("positive");
+  });
   it("returns neutral for neutral keys regardless of value", () => {
     expect(metricSentiment("trade_count", 100)).toBe("neutral");
     expect(metricSentiment("avg_holding_days", 0)).toBe("neutral");

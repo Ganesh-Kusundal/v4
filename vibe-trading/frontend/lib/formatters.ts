@@ -141,6 +141,7 @@ export function metricSentiment(k: string, v: number | null | undefined): "posit
   if (k === "max_consecutive_loss" || k === "max_consecutive_losses") return v <= 3 ? "positive" : v <= 6 ? "neutral" : "negative";
   if (k === "win_rate") return v >= 0.5 ? "positive" : v >= 0.35 ? "neutral" : "negative";
   if (k === "sharpe" || k === "calmar" || k === "sortino") return v >= 1.0 ? "positive" : v >= 0.3 ? "neutral" : "negative";
+  if (k === "profit_factor") return v > 1 ? "positive" : v === 1 ? "neutral" : "negative";
   if (k === "information_ratio") return v >= 0.5 ? "positive" : v >= 0 ? "neutral" : "negative";
   return v > 0 ? "positive" : v === 0 ? "neutral" : "negative";
 }
