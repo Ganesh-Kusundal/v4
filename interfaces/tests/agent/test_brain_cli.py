@@ -108,7 +108,7 @@ def test_validate_accepts_bracket_breakout():
     assert not hasattr(brain_cli, "_NOT_VALIDATED")
 
 
-def test_run_defaults_and_only_the_neighbour_proposer():
+def test_run_defaults_to_the_neighbour_proposer_and_refuses_an_unknown_one():
     args = _parser().parse_args([
         "run", "--strategy", "sma_cross", "--symbols", "A", "--from", "2024-01-01",
         "--to", "2026-12-17",
@@ -117,7 +117,7 @@ def test_run_defaults_and_only_the_neighbour_proposer():
     with pytest.raises(SystemExit):
         _parser().parse_args([
             "run", "--strategy", "sma_cross", "--symbols", "A", "--from", "2024-01-01",
-            "--to", "2026-12-17", "--proposer", "model",
+            "--to", "2026-12-17", "--proposer", "oracle",
         ])
 
 
@@ -171,3 +171,56 @@ def test_run_prints_each_cycle_the_verdict_and_reads_each_day_once(tmp_path, mon
     assert "wall time:" in out
     spans = sorted(requests)
     assert all(a[1] < b[0] for a, b in zip(spans, spans[1:])), spans  # no day read twice
+
+
+_RUN = ["run", "--strategy", "sma_cross", "--symbols", "AAA", "--from", "2024-01-01",
+        "--to", "2026-12-17"]
+
+
+@pytest.mark.parametrize("provider", [None, "", "echo"])
+def test_proposer_model_needs_a_real_provider(provider, tmp_path, monkeypatch, capsys):
+    if provider is None:
+        monkeypatch.delenv("TRADEX_AGENT_PROVIDER", raising=False)
+    else:
+        monkeypatch.setenv("TRADEX_AGENT_PROVIDER", provider)
+    code = main([*_RUN, "--proposer", "model", "--db", str(tmp_path / "b.sqlite")])
+    assert code != 0
+    assert "TRADEX_AGENT_PROVIDER" in capsys.readouterr().out
+
+
+def _capture_proposer(monkeypatch):
+    from tradex_replay.validation import ValidationRunError
+
+    seen = {}
+
+    def run_brain(*_, proposer, **__):
+        seen["proposer"] = proposer
+        raise ValidationRunError("stop here")
+
+    monkeypatch.setattr(brain_cli, "run_brain", run_brain)
+    return seen
+
+
+def test_proposer_model_builds_the_configured_chat_model(tmp_path, monkeypatch):
+    seen = _capture_proposer(monkeypatch)
+    monkeypatch.setenv("TRADEX_AGENT_PROVIDER", "anthropic")
+    built = []
+    monkeypatch.setattr(brain_cli, "get_chat_model", lambda: built.append(1) or object())
+    main([*_RUN, "--proposer", "model", "--db", str(tmp_path / "b.sqlite")])
+    assert built == [1] and seen["proposer"].__name__ == "model_proposer"
+
+
+def test_replay_uses_the_stored_replies_and_names_a_missing_run(tmp_path, monkeypatch, capsys):
+    from tradex_domain.rule_set import RuleSet
+    from tradex_execution.brain_ledger import BrainLedger
+
+    seen = _capture_proposer(monkeypatch)
+    db = tmp_path / "b.sqlite"
+    ledger = BrainLedger(db)
+    run_id = ledger.create_run({}, RuleSet(strategy_id="sma_cross", params={}))
+    ledger.close()
+    main([*_RUN, "--replay", run_id, "--db", str(db)])
+    assert seen["proposer"].__name__ == "replay_proposer"
+
+    assert main([*_RUN, "--replay", "run99-nope", "--db", str(db)]) != 0
+    assert "run99-nope" in capsys.readouterr().out

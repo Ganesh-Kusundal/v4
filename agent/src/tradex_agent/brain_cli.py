@@ -46,7 +46,9 @@ from tradex_replay.validation import (
 )
 from tradex_replay.walk_forward import WalkForwardFoldError, group_by_date
 
+from tradex_agent.brain_reviewer import model_proposer, replay_proposer
 from tradex_agent.brain_runs import full_params, load_bars, make_run_fn
+from tradex_agent.llm import AgentConfigError, configured_provider, get_chat_model
 
 #: Spec section 9: the limit every run summary states.
 SURVIVORSHIP = (
@@ -86,7 +88,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--timeframe", default="5m")
     run.add_argument("--from", dest="start", required=True, type=date.fromisoformat)
     run.add_argument("--to", dest="end", required=True, type=date.fromisoformat)
-    run.add_argument("--proposer", choices=["neighbour"], default="neighbour")
+    run.add_argument("--proposer", choices=["neighbour", "model"], default="neighbour",
+                     help="model asks the chat model TRADEX_AGENT_PROVIDER selects")
+    run.add_argument("--replay", metavar="RUN_ID", default=None,
+                     help="re-parse the stored replies of this run in --db instead of "
+                     "proposing (pass the same arguments as the original run)")
     run.add_argument("--db", type=Path, default=None,
                      help="ledger and report store (default: the brain's own file)")
     return parser
@@ -219,6 +225,17 @@ def _print_cycle(c: CycleOutcome) -> None:
 
 def run(args: argparse.Namespace) -> int:
     started = clock.monotonic()
+    proposer = neighbour_proposer
+    if args.proposer == "model" and not args.replay:
+        if configured_provider() in ("", "echo"):
+            print("--proposer model needs a real provider: set TRADEX_AGENT_PROVIDER "
+                  "(openai, anthropic or openrouter)")
+            return 1
+        try:
+            proposer = model_proposer(get_chat_model())
+        except AgentConfigError as exc:
+            print(f"--proposer model: {exc}")
+            return 1
     config = BrainConfig(
         symbols=tuple(s.strip() for s in args.symbols.split(",") if s.strip()),
         timeframe=args.timeframe, start=args.start, end=args.end,
@@ -233,8 +250,13 @@ def run(args: argparse.Namespace) -> int:
     store = ValidationReportStore(db, rehydrate=rehydrate_report)
     report = None
     try:
+        if args.replay:
+            if ledger.get_run(args.replay) is None:
+                print(f"no run {args.replay} in {db}")
+                return 1
+            proposer = replay_proposer(ledger, args.replay)
         run_id = run_brain(ledger, config, seed, load_bars=load, run_fn=run_fn,
-                           stress_run_fn=stress_fn, proposer=neighbour_proposer,
+                           stress_run_fn=stress_fn, proposer=proposer,
                            on_cycle=_print_cycle)
         print(f"run {run_id} in {db}")
         if (ledger.get_run(run_id) or {}).get("state") == "out":
