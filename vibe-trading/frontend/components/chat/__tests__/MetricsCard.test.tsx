@@ -92,4 +92,13 @@ describe("MetricsCard", () => {
     const el = screen.getByText("-30.00%");
     expect(el.className).toContain("text-danger");
   });
+
+  it("renders the given keys in order and a null metric as a dash", () => {
+    render(<MetricsCard metrics={{ total_return: 0.0406, win_rate: null, sharpe: 1.5 }} keys={["win_rate", "total_return"]} />);
+    expect(screen.getByText("Win Rate").nextElementSibling).toHaveTextContent(/^—$/);
+    expect(screen.getByText("+4.06%")).toBeInTheDocument();
+    expect(screen.queryByText("Sharpe")).not.toBeInTheDocument();
+    const labels = screen.getAllByText(/Win Rate|Total Return/).map((n) => n.textContent);
+    expect(labels).toEqual(["Win Rate", "Total Return"]);
+  });
 });

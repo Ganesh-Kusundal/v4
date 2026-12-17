@@ -1956,6 +1956,59 @@
     "expanding": "확장 구간",
     "invalidChoices": "모든 후보 값을 입력하세요."
   },
+  "backtestLab": {
+    "title": "백테스트 랩",
+    "subtitle": "실행은 서버에서 계산되며, 이 페이지의 모든 숫자는 서버 값입니다.",
+    "symbol": "종목",
+    "style": "스타일",
+    "styles": {
+      "intraday": "당일",
+      "swing": "스윙",
+      "positional": "포지션"
+    },
+    "interval": "주기",
+    "strategy": "전략",
+    "loadingStrategies": "전략을 불러오는 중…",
+    "strategiesFailed": "전략을 불러올 수 없습니다: {{message}}",
+    "parameters": "매개변수",
+    "capital": "초기 자본",
+    "from": "시작",
+    "to": "종료",
+    "squareOff": "미결 포지션은 {{time}} IST에 청산됩니다",
+    "run": "백테스트 실행",
+    "submitting": "제출 중…",
+    "reset": "초기화",
+    "status": "실행 {{id}} · {{status}} · 사용 봉 {{bars}} · 출처 {{source}} · 체결 모델 {{fillModel}}",
+    "selectedDay": "선택한 날짜: {{day}}",
+    "groups": {
+      "Returns": "수익",
+      "Risk": "위험",
+      "Trades": "거래",
+      "Costs": "비용"
+    },
+    "tabs": {
+      "chart": "차트",
+      "equity": "자산 곡선",
+      "trades": "거래"
+    },
+    "indicators": "지표",
+    "noBars": "이 기간에는 봉이 없습니다.",
+    "chartFailed": "차트 데이터를 불러올 수 없습니다: {{message}}",
+    "trips": {
+      "caption": "청산된 거래",
+      "entry": "진입",
+      "exit": "청산",
+      "side": "방향",
+      "qty": "수량",
+      "entryPrice": "진입가",
+      "exitPrice": "청산가",
+      "pnl": "손익",
+      "returnPct": "수익률",
+      "held": "보유 시간",
+      "exitReason": "청산 사유",
+      "none": "청산된 거래가 없습니다."
+    }
+  },
   "history": {
     "retrying": "연결 중단 · {{seconds}}초 후 자동 재시도",
     "title": "과거 데이터 저장",

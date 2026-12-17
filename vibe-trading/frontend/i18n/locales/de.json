@@ -1956,6 +1956,59 @@
     "expanding": "Erweiternd",
     "invalidChoices": "Geben Sie für jede Auswahl einen Wert ein."
   },
+  "backtestLab": {
+    "title": "Backtesting-Labor",
+    "subtitle": "Läufe werden auf dem Server berechnet; jede Zahl auf dieser Seite stammt vom Server.",
+    "symbol": "Symbol",
+    "style": "Stil",
+    "styles": {
+      "intraday": "Intraday",
+      "swing": "Swing",
+      "positional": "Positional"
+    },
+    "interval": "Intervall",
+    "strategy": "Strategie",
+    "loadingStrategies": "Strategien werden geladen…",
+    "strategiesFailed": "Strategien konnten nicht geladen werden: {{message}}",
+    "parameters": "Parameter",
+    "capital": "Startkapital",
+    "from": "Von",
+    "to": "Bis",
+    "squareOff": "Offene Positionen werden um {{time}} IST glattgestellt",
+    "run": "Backtest starten",
+    "submitting": "Wird gesendet…",
+    "reset": "Zurücksetzen",
+    "status": "Lauf {{id}} · {{status}} · genutzte Balken {{bars}} · Quelle {{source}} · Ausführungsmodell {{fillModel}}",
+    "selectedDay": "Ausgewählter Tag: {{day}}",
+    "groups": {
+      "Returns": "Rendite",
+      "Risk": "Risiko",
+      "Trades": "Trades",
+      "Costs": "Kosten"
+    },
+    "tabs": {
+      "chart": "Chart",
+      "equity": "Kapitalkurve",
+      "trades": "Trades"
+    },
+    "indicators": "Indikatoren",
+    "noBars": "Keine Balken in diesem Zeitraum.",
+    "chartFailed": "Chartdaten konnten nicht geladen werden: {{message}}",
+    "trips": {
+      "caption": "Abgeschlossene Trades",
+      "entry": "Einstieg",
+      "exit": "Ausstieg",
+      "side": "Richtung",
+      "qty": "Menge",
+      "entryPrice": "Einstiegskurs",
+      "exitPrice": "Ausstiegskurs",
+      "pnl": "G&V",
+      "returnPct": "Rendite",
+      "held": "Haltedauer",
+      "exitReason": "Ausstiegsgrund",
+      "none": "Keine abgeschlossenen Trades."
+    }
+  },
   "history": {
     "retrying": "Verbindung unterbrochen · automatischer Wiederholungsversuch in {{seconds}} s",
     "title": "Historische Daten speichern",

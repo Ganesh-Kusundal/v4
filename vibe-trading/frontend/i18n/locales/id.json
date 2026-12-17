@@ -1956,6 +1956,59 @@
     "expanding": "Meluas",
     "invalidChoices": "Masukkan nilai untuk setiap pilihan."
   },
+  "backtestLab": {
+    "title": "Lab Backtesting",
+    "subtitle": "Proses dihitung di server; setiap angka di halaman ini berasal dari server.",
+    "symbol": "Simbol",
+    "style": "Gaya",
+    "styles": {
+      "intraday": "Intraday",
+      "swing": "Swing",
+      "positional": "Posisional"
+    },
+    "interval": "Interval",
+    "strategy": "Strategi",
+    "loadingStrategies": "Memuat strategi…",
+    "strategiesFailed": "Strategi tidak dapat dimuat: {{message}}",
+    "parameters": "Parameter",
+    "capital": "Modal awal",
+    "from": "Dari",
+    "to": "Sampai",
+    "squareOff": "Posisi terbuka ditutup pukul {{time}} IST",
+    "run": "Jalankan backtest",
+    "submitting": "Mengirim…",
+    "reset": "Atur ulang",
+    "status": "Proses {{id}} · {{status}} · bar terpakai {{bars}} · sumber {{source}} · model eksekusi {{fillModel}}",
+    "selectedDay": "Hari terpilih: {{day}}",
+    "groups": {
+      "Returns": "Imbal hasil",
+      "Risk": "Risiko",
+      "Trades": "Transaksi",
+      "Costs": "Biaya"
+    },
+    "tabs": {
+      "chart": "Grafik",
+      "equity": "Kurva ekuitas",
+      "trades": "Transaksi"
+    },
+    "indicators": "Indikator",
+    "noBars": "Tidak ada bar pada periode ini.",
+    "chartFailed": "Data grafik tidak dapat dimuat: {{message}}",
+    "trips": {
+      "caption": "Transaksi tertutup",
+      "entry": "Masuk",
+      "exit": "Keluar",
+      "side": "Arah",
+      "qty": "Jml",
+      "entryPrice": "Harga masuk",
+      "exitPrice": "Harga keluar",
+      "pnl": "L/R",
+      "returnPct": "Imbal hasil",
+      "held": "Lama tahan",
+      "exitReason": "Alasan keluar",
+      "none": "Tidak ada transaksi tertutup."
+    }
+  },
   "history": {
     "retrying": "Koneksi terputus · mencoba kembali otomatis dalam {{seconds}} detik",
     "title": "Penyimpanan data historis",

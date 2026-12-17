@@ -1956,6 +1956,59 @@
     "expanding": "扩展窗口",
     "invalidChoices": "请填写每个候选值，逗号之间不能留空。"
   },
+  "backtestLab": {
+    "title": "回测实验室",
+    "subtitle": "回测在服务器上计算；本页每个数字都来自服务器。",
+    "symbol": "代码",
+    "style": "风格",
+    "styles": {
+      "intraday": "日内",
+      "swing": "波段",
+      "positional": "中长线"
+    },
+    "interval": "周期",
+    "strategy": "策略",
+    "loadingStrategies": "正在加载策略…",
+    "strategiesFailed": "无法加载策略：{{message}}",
+    "parameters": "参数",
+    "capital": "初始资金",
+    "from": "开始",
+    "to": "结束",
+    "squareOff": "未平仓位将于 {{time}} IST 平仓",
+    "run": "运行回测",
+    "submitting": "提交中…",
+    "reset": "重置",
+    "status": "运行 {{id}} · {{status}} · 使用K线 {{bars}} · 数据源 {{source}} · 成交模型 {{fillModel}}",
+    "selectedDay": "已选日期：{{day}}",
+    "groups": {
+      "Returns": "收益",
+      "Risk": "风险",
+      "Trades": "交易",
+      "Costs": "成本"
+    },
+    "tabs": {
+      "chart": "图表",
+      "equity": "净值",
+      "trades": "交易"
+    },
+    "indicators": "指标",
+    "noBars": "该区间没有K线。",
+    "chartFailed": "无法加载图表数据：{{message}}",
+    "trips": {
+      "caption": "已平仓交易",
+      "entry": "开仓",
+      "exit": "平仓",
+      "side": "方向",
+      "qty": "数量",
+      "entryPrice": "开仓价",
+      "exitPrice": "平仓价",
+      "pnl": "盈亏",
+      "returnPct": "收益率",
+      "held": "持仓时长",
+      "exitReason": "平仓原因",
+      "none": "没有已平仓交易。"
+    }
+  },
   "history": {
     "retrying": "连接中断 · {{seconds}} 秒后自动续传",
     "title": "历史数据存储",

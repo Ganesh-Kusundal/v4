@@ -237,7 +237,8 @@ describe("toRunData backtest result", () => {
     expect(run.source).toBe("datalake");
     expect(run.fill_model).toBe("simulated");
     expect(run.square_off_applied).toBe(true);
-    expect(run.trade_markers?.[0]).toMatchObject({ qty: 98, stop: 1006.4, target: null });
+    // The server sends fill times as epoch-second numbers; the marker keeps them (it used to drop them to "").
+    expect(run.trade_markers?.[0]).toMatchObject({ time: "1790141400", qty: 98, stop: 1006.4, target: null });
   });
 
   it("does not invent a risk panel or round trips for a run without them", async () => {
@@ -248,5 +249,24 @@ describe("toRunData backtest result", () => {
     expect(run.drawdown_episodes).toBeUndefined();
     expect(run.round_trips).toBeUndefined();
     expect(run.benchmark_curve).toBeUndefined();
+  });
+});
+
+describe("backtesting lab client", () => {
+  it("keys each indicator plot as id.plot and drops warm-up nulls", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      id: "boll", meta: {}, schema_version: "1.0.0",
+      points: [{ time: 100, upper: null, lower: null }, { time: 400, upper: 12, lower: 8 }],
+    })));
+    const { api } = await loadApiModule();
+    const series = await api.computeIndicator({ exchange: "NSE", symbol: "ZZ", interval: "5m", id: "boll", from: 1, to: 2 });
+    expect(series).toEqual({ "boll.upper": [{ time: "400", value: 12 }], "boll.lower": [{ time: "400", value: 8 }] });
+  });
+
+  it("reads the backtestable strategies with their params", async () => {
+    const backtestable = [{ id: "x_new", params: [{ name: "band", type: "float", default: 1.5 }] }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ strategies: [], scanners: [], backtestable, schema_version: "1.0.0" })));
+    const { api } = await loadApiModule();
+    expect(await api.getBacktestStrategies()).toEqual(backtestable);
   });
 });

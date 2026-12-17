@@ -1956,6 +1956,59 @@
     "expanding": "Expanding",
     "invalidChoices": "Enter a value for every choice."
   },
+  "backtestLab": {
+    "title": "Backtesting Lab",
+    "subtitle": "Runs are computed on the server; every number on this page is the server's.",
+    "symbol": "Symbol",
+    "style": "Style",
+    "styles": {
+      "intraday": "Intraday",
+      "swing": "Swing",
+      "positional": "Positional"
+    },
+    "interval": "Interval",
+    "strategy": "Strategy",
+    "loadingStrategies": "Loading strategies…",
+    "strategiesFailed": "Strategies could not be loaded: {{message}}",
+    "parameters": "Parameters",
+    "capital": "Initial capital",
+    "from": "From",
+    "to": "To",
+    "squareOff": "Open positions are squared off at {{time}} IST",
+    "run": "Run backtest",
+    "submitting": "Submitting…",
+    "reset": "Reset",
+    "status": "Run {{id}} · {{status}} · bars used {{bars}} · source {{source}} · fill model {{fillModel}}",
+    "selectedDay": "Selected day: {{day}}",
+    "groups": {
+      "Returns": "Returns",
+      "Risk": "Risk",
+      "Trades": "Trades",
+      "Costs": "Costs"
+    },
+    "tabs": {
+      "chart": "Chart",
+      "equity": "Equity",
+      "trades": "Trades"
+    },
+    "indicators": "Indicators",
+    "noBars": "No bars for this window.",
+    "chartFailed": "Chart data could not be loaded: {{message}}",
+    "trips": {
+      "caption": "Round trips",
+      "entry": "Entry",
+      "exit": "Exit",
+      "side": "Side",
+      "qty": "Qty",
+      "entryPrice": "Entry price",
+      "exitPrice": "Exit price",
+      "pnl": "P&L",
+      "returnPct": "Return",
+      "held": "Held",
+      "exitReason": "Exit reason",
+      "none": "No round trips."
+    }
+  },
   "history": {
     "retrying": "Connection interrupted · automatically retrying in {{seconds}}s",
     "title": "Historical data storage",

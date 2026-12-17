@@ -37,6 +37,14 @@ describe("planFor", () => {
     }
   });
 
+  it("takes the caller's window and an interval the style allows", () => {
+    const body = planFor("intraday", { ...form, interval: "15m", from: 1000, to: 2000 });
+    expect(body.interval).toBe("15m");
+    expect([body.from, body.to]).toEqual([1000, 2000]);
+    // An interval the style does not offer falls back to the preset (no 1m swing run).
+    expect(planFor("swing", { ...form, interval: "1m" }).interval).toBe("D");
+  });
+
   it("keeps the preset table", () => {
     expect(STYLE_PRESETS.intraday.intervals).toEqual(["1m", "5m", "15m"]);
     expect(STYLE_PRESETS.swing.squareOff).toBeNull();

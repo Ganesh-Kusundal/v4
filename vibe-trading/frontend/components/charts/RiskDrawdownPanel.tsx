@@ -1,5 +1,6 @@
 import i18n from "@/i18n";
 import type { RiskDrawdownEpisodes } from "@/lib/api";
+import { formatIstTime } from "@/lib/formatters";
 
 const unavailableReasons = {
   missing_return_observations: "runDetail.riskDrawdownMissing",
@@ -12,13 +13,18 @@ export function RiskDrawdownPanel({ episodes }: { episodes?: RiskDrawdownEpisode
   if (!episodes) return null;
   const title = i18n.t("runDetail.riskDrawdownTitle");
   const current = episodes.current;
+  // A backtest's equity curve sends epoch seconds and is not the constant-weight model; X-ray strings pass through.
+  const curve = episodes.basis === "equity_curve";
+  const when = (v: string | number | null) => (curve && typeof v === "number" ? formatIstTime(v) : v);
 
   return (
     <div className="mt-4 space-y-2 border-t pt-3">
       <h4 className="text-sm font-medium">{title}</h4>
-      <p className="text-xs text-muted-foreground">
-        {i18n.t("runDetail.riskDrawdownModel", { tolerance: episodes.recovery_rtol })}
-      </p>
+      {!curve && (
+        <p className="text-xs text-muted-foreground">
+          {i18n.t("runDetail.riskDrawdownModel", { tolerance: episodes.recovery_rtol })}
+        </p>
+      )}
       {!episodes.available ? (
         <p className="text-xs text-warning">
           {i18n.t("runDetail.riskDrawdownUnavailable", {
@@ -49,9 +55,9 @@ export function RiskDrawdownPanel({ episodes }: { episodes?: RiskDrawdownEpisode
                   <tr key={`${item.peak}-${index}`} className="border-b last:border-0 hover:bg-muted/40">
                     <td className="py-2 ps-4 pr-4 font-mono tabular-nums text-muted-foreground">{index + 1}</td>
                     <td className="py-2 pr-4 font-mono tabular-nums text-danger">{(item.depth * 100).toFixed(2)}%</td>
-                    <td className="py-2 pr-4 font-mono text-xs">{item.peak ?? "-"}</td>
-                    <td className="py-2 pr-4 font-mono text-xs">{item.trough ?? "-"}</td>
-                    <td className="py-2 pr-4 font-mono text-xs">{item.recovery ?? i18n.t("runDetail.ddNotRecovered")}</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{when(item.peak) ?? "-"}</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{when(item.trough) ?? "-"}</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{when(item.recovery) ?? i18n.t("runDetail.ddNotRecovered")}</td>
                     <td className="py-2 font-mono tabular-nums">{item.duration_bars}</td>
                   </tr>
                 ))}
@@ -62,7 +68,7 @@ export function RiskDrawdownPanel({ episodes }: { episodes?: RiskDrawdownEpisode
             <div className="space-y-1 text-xs">
               <p>{i18n.t("runDetail.riskDrawdownCurrent", { depth: `${(current.depth * 100).toFixed(2)}%`, bars: current.duration_bars })}</p>
               <p className="text-muted-foreground">
-                {i18n.t("runDetail.ddPeak")}: {current.peak ?? "-"}; {i18n.t("runDetail.ddTrough")}: {current.trough ?? "-"}
+                {i18n.t("runDetail.ddPeak")}: {when(current.peak) ?? "-"}; {i18n.t("runDetail.ddTrough")}: {when(current.trough) ?? "-"}
               </p>
             </div>
           )}

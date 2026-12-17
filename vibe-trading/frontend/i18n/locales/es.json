@@ -1956,6 +1956,59 @@
     "expanding": "Expansiva",
     "invalidChoices": "Introduce un valor para cada opción."
   },
+  "backtestLab": {
+    "title": "Laboratorio de backtesting",
+    "subtitle": "Las ejecuciones se calculan en el servidor; cada cifra de esta página es del servidor.",
+    "symbol": "Símbolo",
+    "style": "Estilo",
+    "styles": {
+      "intraday": "Intradía",
+      "swing": "Swing",
+      "positional": "Posicional"
+    },
+    "interval": "Intervalo",
+    "strategy": "Estrategia",
+    "loadingStrategies": "Cargando estrategias…",
+    "strategiesFailed": "No se pudieron cargar las estrategias: {{message}}",
+    "parameters": "Parámetros",
+    "capital": "Capital inicial",
+    "from": "Desde",
+    "to": "Hasta",
+    "squareOff": "Las posiciones abiertas se cierran a las {{time}} IST",
+    "run": "Ejecutar backtest",
+    "submitting": "Enviando…",
+    "reset": "Restablecer",
+    "status": "Ejecución {{id}} · {{status}} · barras usadas {{bars}} · fuente {{source}} · modelo de ejecución {{fillModel}}",
+    "selectedDay": "Día seleccionado: {{day}}",
+    "groups": {
+      "Returns": "Rentabilidad",
+      "Risk": "Riesgo",
+      "Trades": "Operaciones",
+      "Costs": "Costes"
+    },
+    "tabs": {
+      "chart": "Gráfico",
+      "equity": "Curva de capital",
+      "trades": "Operaciones"
+    },
+    "indicators": "Indicadores",
+    "noBars": "No hay barras en este periodo.",
+    "chartFailed": "No se pudieron cargar los datos del gráfico: {{message}}",
+    "trips": {
+      "caption": "Operaciones cerradas",
+      "entry": "Entrada",
+      "exit": "Salida",
+      "side": "Lado",
+      "qty": "Cant.",
+      "entryPrice": "Precio de entrada",
+      "exitPrice": "Precio de salida",
+      "pnl": "P&G",
+      "returnPct": "Rentabilidad",
+      "held": "Duración",
+      "exitReason": "Motivo de salida",
+      "none": "No hay operaciones cerradas."
+    }
+  },
   "history": {
     "retrying": "Conexión interrumpida · reintento automático en {{seconds}} s",
     "title": "Almacenamiento histórico",

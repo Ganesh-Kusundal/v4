@@ -1956,6 +1956,59 @@
     "expanding": "拡張",
     "invalidChoices": "各候補に値を入力してください。"
   },
+  "backtestLab": {
+    "title": "バックテストラボ",
+    "subtitle": "実行はサーバーで計算されます。このページの数値はすべてサーバーのものです。",
+    "symbol": "銘柄",
+    "style": "スタイル",
+    "styles": {
+      "intraday": "デイトレード",
+      "swing": "スイング",
+      "positional": "ポジション"
+    },
+    "interval": "時間足",
+    "strategy": "戦略",
+    "loadingStrategies": "戦略を読み込み中…",
+    "strategiesFailed": "戦略を読み込めませんでした: {{message}}",
+    "parameters": "パラメーター",
+    "capital": "初期資金",
+    "from": "開始",
+    "to": "終了",
+    "squareOff": "未決済ポジションは {{time}} IST に手仕舞いされます",
+    "run": "バックテストを実行",
+    "submitting": "送信中…",
+    "reset": "リセット",
+    "status": "実行 {{id}} · {{status}} · 使用バー {{bars}} · ソース {{source}} · 約定モデル {{fillModel}}",
+    "selectedDay": "選択日: {{day}}",
+    "groups": {
+      "Returns": "リターン",
+      "Risk": "リスク",
+      "Trades": "取引",
+      "Costs": "コスト"
+    },
+    "tabs": {
+      "chart": "チャート",
+      "equity": "資産曲線",
+      "trades": "取引"
+    },
+    "indicators": "インジケーター",
+    "noBars": "この期間のバーはありません。",
+    "chartFailed": "チャートデータを読み込めませんでした: {{message}}",
+    "trips": {
+      "caption": "決済済み取引",
+      "entry": "エントリー",
+      "exit": "エグジット",
+      "side": "方向",
+      "qty": "数量",
+      "entryPrice": "エントリー価格",
+      "exitPrice": "エグジット価格",
+      "pnl": "損益",
+      "returnPct": "リターン",
+      "held": "保有時間",
+      "exitReason": "エグジット理由",
+      "none": "決済済み取引はありません。"
+    }
+  },
   "history": {
     "retrying": "接続が中断されました · {{seconds}}秒後に自動再試行",
     "title": "過去データの保存",

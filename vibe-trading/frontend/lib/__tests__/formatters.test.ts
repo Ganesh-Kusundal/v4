@@ -3,6 +3,7 @@ import {
   formatMetricVal,
   metricSentiment,
   formatTimestamp,
+  formatIstTime,
   abbreviateNum,
   DISPLAY_ORDER,
   METRIC_LABELS,
@@ -132,6 +133,12 @@ describe("formatTimestamp", () => {
   it("handles midnight", () => {
     const d = new Date(2024, 0, 1, 0, 0);
     expect(formatTimestamp(d.getTime())).toBe("00:00");
+  });
+});
+
+describe("formatIstTime", () => {
+  it("shows true UTC epoch seconds on the IST wall clock", () => {
+    expect(formatIstTime(1790141400)).toMatch(/^23 Sept? 2026, 11:00$/); // 05:30Z
   });
 });
 

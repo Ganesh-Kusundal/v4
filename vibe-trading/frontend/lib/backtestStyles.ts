@@ -20,6 +20,11 @@ export const STYLE_PRESETS: Record<LabStyle, StylePreset> = {
 export interface LabForm {
   strategyId: string;
   params?: Record<string, unknown>;
+  /** One of the style's `intervals`; anything else falls back to the preset. */
+  interval?: string;
+  /** Run window, UTC epoch seconds; default the style's lookback ending now. */
+  from?: number;
+  to?: number;
   universe: string[];
   initialCapital?: number;
   fillModel?: string;
@@ -29,15 +34,16 @@ export interface LabForm {
 
 type PlanBody = Parameters<typeof api.submitRun>[0];
 
-// A backtested run takes its window from `from`/`to` (UTC epoch seconds), not `window_days`.
+// A backtested run takes its window from `from`/`to` (UTC epoch seconds); the server reads
+// `window_days` only for a screened run (routes/research.py `_effective_spec`), so it is inert here.
 export function planFor(style: LabStyle, form: LabForm, now: number = Date.now()): PlanBody {
   const p = STYLE_PRESETS[style];
   const params = { ...form.params, ...(p.squareOff ? { square_off_time: p.squareOff } : {}) };
-  const to = Math.floor(now / 1000);
+  const to = form.to ?? Math.floor(now / 1000);
   return {
-    interval: p.interval,
+    interval: form.interval && p.intervals.includes(form.interval) ? form.interval : p.interval,
     window_days: p.windowDays,
-    from: to - p.windowDays * 86400,
+    from: form.from ?? to - p.windowDays * 86400,
     to,
     fill_model: form.fillModel ?? "simulated",
     universe: form.universe,

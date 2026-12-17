@@ -1956,6 +1956,59 @@
     "expanding": "Expansiva",
     "invalidChoices": "Insira um valor para cada opção."
   },
+  "backtestLab": {
+    "title": "Laboratório de backtesting",
+    "subtitle": "As execuções são calculadas no servidor; todo número nesta página vem do servidor.",
+    "symbol": "Símbolo",
+    "style": "Estilo",
+    "styles": {
+      "intraday": "Intraday",
+      "swing": "Swing",
+      "positional": "Posicional"
+    },
+    "interval": "Intervalo",
+    "strategy": "Estratégia",
+    "loadingStrategies": "Carregando estratégias…",
+    "strategiesFailed": "Não foi possível carregar as estratégias: {{message}}",
+    "parameters": "Parâmetros",
+    "capital": "Capital inicial",
+    "from": "De",
+    "to": "Até",
+    "squareOff": "Posições abertas são zeradas às {{time}} IST",
+    "run": "Executar backtest",
+    "submitting": "Enviando…",
+    "reset": "Redefinir",
+    "status": "Execução {{id}} · {{status}} · barras usadas {{bars}} · fonte {{source}} · modelo de execução {{fillModel}}",
+    "selectedDay": "Dia selecionado: {{day}}",
+    "groups": {
+      "Returns": "Retorno",
+      "Risk": "Risco",
+      "Trades": "Operações",
+      "Costs": "Custos"
+    },
+    "tabs": {
+      "chart": "Gráfico",
+      "equity": "Curva de patrimônio",
+      "trades": "Operações"
+    },
+    "indicators": "Indicadores",
+    "noBars": "Nenhuma barra neste período.",
+    "chartFailed": "Não foi possível carregar os dados do gráfico: {{message}}",
+    "trips": {
+      "caption": "Operações fechadas",
+      "entry": "Entrada",
+      "exit": "Saída",
+      "side": "Lado",
+      "qty": "Qtd.",
+      "entryPrice": "Preço de entrada",
+      "exitPrice": "Preço de saída",
+      "pnl": "L/P",
+      "returnPct": "Retorno",
+      "held": "Duração",
+      "exitReason": "Motivo da saída",
+      "none": "Nenhuma operação fechada."
+    }
+  },
   "history": {
     "retrying": "Conexão interrompida · nova tentativa automática em {{seconds}} s",
     "title": "Armazenamento histórico",

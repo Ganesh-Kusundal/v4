@@ -159,6 +159,16 @@ export function formatTimestamp(ts: number): string {
   return `${d.getHours().toString().padStart(2, "0")}:${d.getMinutes().toString().padStart(2, "0")}`;
 }
 
+const IST_DATETIME = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+/** True UTC epoch seconds (the run result's basis) on the IST wall clock, e.g. "23 Sept 2026, 11:00". */
+export function formatIstTime(sec: number): string {
+  return IST_DATETIME.format(sec * 1000);
+}
+
 export function abbreviateNum(v: number): string {
   const abs = Math.abs(v);
   if (abs >= 1e9) return (v / 1e9).toFixed(1) + "B";

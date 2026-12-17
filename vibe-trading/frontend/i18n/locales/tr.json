@@ -1956,6 +1956,59 @@
     "expanding": "Genişleyen",
     "invalidChoices": "Her seçenek için bir değer girin."
   },
+  "backtestLab": {
+    "title": "Geriye Dönük Test Laboratuvarı",
+    "subtitle": "Çalıştırmalar sunucuda hesaplanır; bu sayfadaki her sayı sunucudan gelir.",
+    "symbol": "Sembol",
+    "style": "Tarz",
+    "styles": {
+      "intraday": "Gün içi",
+      "swing": "Salınım",
+      "positional": "Pozisyonel"
+    },
+    "interval": "Aralık",
+    "strategy": "Strateji",
+    "loadingStrategies": "Stratejiler yükleniyor…",
+    "strategiesFailed": "Stratejiler yüklenemedi: {{message}}",
+    "parameters": "Parametreler",
+    "capital": "Başlangıç sermayesi",
+    "from": "Başlangıç",
+    "to": "Bitiş",
+    "squareOff": "Açık pozisyonlar {{time}} IST'de kapatılır",
+    "run": "Testi çalıştır",
+    "submitting": "Gönderiliyor…",
+    "reset": "Sıfırla",
+    "status": "Çalıştırma {{id}} · {{status}} · kullanılan çubuk {{bars}} · kaynak {{source}} · gerçekleşme modeli {{fillModel}}",
+    "selectedDay": "Seçilen gün: {{day}}",
+    "groups": {
+      "Returns": "Getiri",
+      "Risk": "Riskler",
+      "Trades": "İşlemler",
+      "Costs": "Maliyetler"
+    },
+    "tabs": {
+      "chart": "Grafik",
+      "equity": "Özsermaye",
+      "trades": "İşlemler"
+    },
+    "indicators": "Göstergeler",
+    "noBars": "Bu aralıkta çubuk yok.",
+    "chartFailed": "Grafik verileri yüklenemedi: {{message}}",
+    "trips": {
+      "caption": "Kapanan işlemler",
+      "entry": "Giriş",
+      "exit": "Çıkış",
+      "side": "Yön",
+      "qty": "Miktar",
+      "entryPrice": "Giriş fiyatı",
+      "exitPrice": "Çıkış fiyatı",
+      "pnl": "K/Z",
+      "returnPct": "Getiri",
+      "held": "Tutma süresi",
+      "exitReason": "Çıkış nedeni",
+      "none": "Kapanan işlem yok."
+    }
+  },
   "history": {
     "retrying": "Bağlantı kesildi · {{seconds}} saniye sonra otomatik yeniden deneme",
     "title": "Geçmiş veri depolama",
