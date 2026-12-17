@@ -295,15 +295,18 @@ def _report_extras(
     equity_points: list[dict[str, Any]],
     capital: float,
     square_off: bool,
+    square_off_trigger: Any | None = None,
 ) -> dict[str, Any]:
     """Wire mapping of the run report: the numbers come from ``tradex_analytics``.
 
     Trip P&L is gross of fees: ``round_trips_from_fills`` rows carry no costs.
     """
+    from datetime import time
+
     from tradex_analytics import (
-        days_open_at_close,
         exit_reasons_by_time,
         round_trips_from_fills,
+        square_off_end_of_day,
         total_return,
         trade_summary,
     )
@@ -332,6 +335,19 @@ def _report_extras(
         {"time": p["time"], "value": v} for p, v in zip(equity_points, held, strict=True)
     ] if held else []
     days = (candles[-1].timestamp - candles[0].timestamp).total_seconds() / 86400 if candles else 0
+    if square_off:
+        status = square_off_end_of_day(
+            result.fills,
+            [c.timestamp for c in candles],
+            square_off_trigger or time(0, 0),
+        )
+    else:
+        status = {
+            "open_at_day_end": None,
+            "square_off_unfilled": None,
+            "square_off_missing_bar": None,
+            "square_off_reason": None,
+        }
     return {
         "metrics": {
             **trade_summary(trips),
@@ -342,11 +358,7 @@ def _report_extras(
             "sortino": float(result.sortino),
             "calmar": float(result.calmar),
             "exposure": float(result.exposure),
-            "open_at_day_end": (
-                days_open_at_close(result.fills, [c.timestamp for c in candles])
-                if square_off
-                else None
-            ),
+            **status,
         },
         "round_trips": round_trips,
         "benchmark_curve": benchmark_curve,
@@ -360,6 +372,7 @@ def _backtest_driver_payload(
     report: bool = False,
     initial_capital: float | None = None,
     square_off: bool = False,
+    square_off_trigger: Any | None = None,
 ) -> dict[str, Any]:
     """BacktestResult + candles -> the chart/research wire payload (one mapping).
 
@@ -422,7 +435,10 @@ def _backtest_driver_payload(
     if report:
         # The seed (first equity value) is the capital when none was stated.
         capital = float(initial_capital or (result.equity_curve[0] if result.equity_curve else 0))
-        extras = _report_extras(result, candles, equity_points, capital, square_off)
+        extras = _report_extras(
+            result, candles, equity_points, capital, square_off,
+            square_off_trigger=square_off_trigger,
+        )
         payload["metrics"].update(extras.pop("metrics"))
         payload.update(extras)
     return payload

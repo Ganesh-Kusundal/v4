@@ -75,6 +75,8 @@ def lake(tmp_path, monkeypatch):
     # (5-minute steps: i // 5), so bracket_breakout's first trip ends on that leg.
     writer.upsert(_frame("ZZSTOP", lambda i: _step(i, after=960.0)))
     writer.upsert(_frame("ZZTARGET", lambda i: _step(i, after=1060.0)))
+    for symbol in ("ZZSQSTOP", "ZZSQTARGET"):
+        writer.upsert(_bracket_trigger_frame(symbol))
 
 
 @pytest.fixture()
@@ -86,6 +88,39 @@ def client() -> TestClient:
 
 def _epoch(day: date) -> int:
     return int(datetime.combine(day, datetime.min.time(), tzinfo=IST_ZONE).timestamp())
+
+def _bracket_trigger_frame(symbol: str) -> pd.DataFrame:
+    """One session of 5m bars with a bracket entry and a trigger-bar level hit.
+
+    Bars 0-19 hold at 1000, bar 20 breaks out closing at 1010 (stop 1006.4,
+    target 1017.2 with stop_atr=1, reward=2), bars 21-67 hold inside both
+    levels, and bar 68 is 14:55 — the square-off trigger bar — which pierces
+    the stop for ``ZZSQSTOP`` and the target for ``ZZSQTARGET``.
+    """
+    rows = []
+    day = _DAYS[0]
+    for i in range(69):
+        if i < 20:
+            o, h, low, c = 1000.0, 1001.0, 999.0, 1000.0
+        elif i == 20:
+            o, h, low, c = 1000.0, 1010.0, 1000.0, 1010.0
+        elif i < 68:
+            o, h, low, c = 1010.0, 1010.5, 1009.5, 1010.0
+        elif symbol == "ZZSQSTOP":
+            o, h, low, c = 1010.0, 1011.0, 1000.0, 1001.0
+        else:
+            o, h, low, c = 1010.0, 1022.0, 1009.0, 1021.0
+        rows.append(
+            {
+                "symbol": symbol, "exchange": "NSE", "kind": "equity", "timeframe": "1m",
+                "timestamp": datetime.combine(day, datetime.min.time())
+                + timedelta(hours=9, minutes=15 + 5 * i),
+                "open": o, "high": h, "low": low, "close": c, "volume": 1000,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 
 
 def _run(client: TestClient, symbol="ZZWAVE", strategy="sma_cross", params=None) -> dict[str, Any]:
@@ -166,6 +201,22 @@ def test_square_off_leaves_nothing_open(client, strategy):
     assert all(clock <= _CLOSE_AT for clock in fill_clocks)
 
 
+@pytest.mark.parametrize(("symbol", "reason"), [("ZZSQSTOP", "stop"), ("ZZSQTARGET", "target")])
+def test_a_protective_exit_on_the_trigger_bar_does_not_also_square_off(client, symbol, reason):
+    params = {**_BRACKET, "stop_atr": 1.0, "reward": 2.0, "square_off_time": "15:00"}
+    result = _run(client, symbol=symbol, strategy="bracket_breakout", params=params)
+    assert result["metrics"]["open_at_day_end"] == 0
+    assert result["metrics"]["square_off_unfilled"] == 0
+    assert result["metrics"]["square_off_missing_bar"] == 0
+    assert result["metrics"]["square_off_reason"] is None
+    assert len(result["round_trips"]) == 1
+    assert result["round_trips"][0]["exit_reason"] == reason
+    fills = [t for t in result["trades"] if not t["rejected"]]
+    assert [t["side"] for t in fills] == ["BUY", "SELL"]
+    assert fills[0]["qty"] == fills[1]["qty"]
+    assert (_ist(fills[1]["time"]).hour, _ist(fills[1]["time"]).minute) == (14, 55)
+
+
 def test_bad_square_off_time_is_422(client):
     for bad in ("3pm", "25:00", "15:30"):
         resp = client.post(
@@ -201,6 +252,9 @@ def test_a_position_that_rides_overnight_is_counted(client):
     result = _run(client, symbol="ZZCLIMB", params={"square_off_time": "15:00"})
     # Day 1 ends at 14:00 holding the long; day 2 is squared off at 15:00.
     assert result["metrics"]["open_at_day_end"] == 1
+    assert result["metrics"]["square_off_unfilled"] == 0
+    assert result["metrics"]["square_off_missing_bar"] == 1
+    assert result["metrics"]["square_off_reason"] == "missing_trigger_bar"
     assert _ist(result["round_trips"][-1]["exit_time"]).date() == _DAYS[1]
 
 

@@ -10,6 +10,7 @@ from tradex_analytics import (
     days_open_at_close,
     exit_reasons_by_time,
     round_trips_from_fills,
+    square_off_end_of_day,
     trade_summary,
 )
 from tradex_analytics.reports import buy_and_hold, cagr
@@ -184,3 +185,45 @@ def test_days_open_at_close_reads_aware_fill_times_as_ist() -> None:
 
     fills = [{**_fill(0, "BUY", 10), "time": datetime(2026, 9, 23, 9, 30, tzinfo=UTC)}]  # 15:00 IST
     assert days_open_at_close(fills, _BARS) == 2
+
+def test_square_off_end_of_day_reports_missing_trigger_bar() -> None:
+    from datetime import time
+
+    bars = [datetime(2026, 9, 23, 14, 0)]
+    fills = [{**_fill(0, "BUY", 10), "time": datetime(2026, 9, 23, 13, 55)}]
+    status = square_off_end_of_day(fills, bars, time(14, 55))
+    assert status == {
+        "open_at_day_end": 1,
+        "square_off_unfilled": 0,
+        "square_off_missing_bar": 1,
+        "square_off_reason": "missing_trigger_bar",
+    }
+
+
+def test_square_off_end_of_day_reports_unfilled_trigger_bar() -> None:
+    from datetime import time
+
+    bars = [datetime(2026, 9, 23, 14, 55), datetime(2026, 9, 23, 15, 0)]
+    fills = [{**_fill(0, "BUY", 10), "time": datetime(2026, 9, 23, 13, 55)}]
+    status = square_off_end_of_day(fills, bars, time(14, 55))
+    assert status["open_at_day_end"] == 1
+    assert status["square_off_unfilled"] == 1
+    assert status["square_off_missing_bar"] == 0
+    assert status["square_off_reason"] == "square_off_unfilled"
+
+
+def test_square_off_end_of_day_is_clean_when_fill_closes_on_the_last_bar() -> None:
+    from datetime import time
+
+    bars = [datetime(2026, 9, 23, 14, 55), datetime(2026, 9, 23, 15, 0)]
+    fills = [
+        {**_fill(0, "BUY", 10), "time": datetime(2026, 9, 23, 13, 55)},
+        {**_fill(0, "SELL", 10), "time": datetime(2026, 9, 23, 15, 0)},
+    ]
+    status = square_off_end_of_day(fills, bars, time(14, 55))
+    assert status == {
+        "open_at_day_end": 0,
+        "square_off_unfilled": 0,
+        "square_off_missing_bar": 0,
+        "square_off_reason": None,
+    }

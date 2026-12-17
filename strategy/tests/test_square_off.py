@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +25,10 @@ class _Inner:
 
 
 def _bar(day: date, hh: int, mm: int):
-    return SimpleNamespace(timestamp=datetime(day.year, day.month, day.day, hh, mm))
+    return SimpleNamespace(
+        timestamp=datetime(day.year, day.month, day.day, hh, mm),
+        instrument=INSTRUMENT,
+    )
 
 
 def _ctx(bar, qty: float = 0.0):
@@ -55,7 +58,7 @@ def test_drops_entries_from_the_trigger():
     assert w._inner.bars == 1  # inner state stays warm
 
 
-def test_exits_an_open_long_once():
+def test_exits_an_open_long_and_marks_flat_only_when_flat():
     w = _wrapper()
     bar = _bar(D1, 14, 55)
     signal = w.on_bar(_ctx(bar, 10), bar)
@@ -63,6 +66,37 @@ def test_exits_an_open_long_once():
     assert signal.reason == "square_off"
     assert signal.metadata["reduce_only"] is True
     bar = _bar(D1, 15, 0)
+    assert w.on_bar(_ctx(bar, 0), bar) is None
+
+
+def test_retries_an_unfilled_exit_on_the_next_bar():
+    w = _wrapper()
+    first_bar = _bar(D1, 14, 55)
+    first = w.on_bar(_ctx(first_bar, 10), first_bar)
+    next_bar = _bar(D1, 15, 0)
+    second = w.on_bar(_ctx(next_bar, 10), next_bar)
+    assert first is not None and second is not None
+    assert first.direction == second.direction == OrderSide.SELL
+    assert first.reason == second.reason == "square_off"
+    assert second.metadata["reduce_only"] is True
+
+
+def test_rejected_exit_attempt_followed_by_another_bar_retries():
+    w = _wrapper()
+    first_bar = _bar(D1, 14, 55)
+    w.on_bar(_ctx(first_bar, 10), first_bar)
+    # The first order was rejected, so the position is still open on the next bar.
+    next_bar = _bar(D1, 15, 0)
+    retry = w.on_bar(_ctx(next_bar, 10), next_bar)
+    assert retry is not None
+    assert retry.reason == "square_off"
+    assert retry.metadata["reduce_only"] is True
+
+
+def test_two_attempts_on_the_same_bar_do_not_duplicate():
+    w = _wrapper()
+    bar = _bar(D1, 14, 55)
+    assert w.on_bar(_ctx(bar, 10), bar) is not None
     assert w.on_bar(_ctx(bar, 10), bar) is None
 
 
@@ -75,7 +109,7 @@ def test_exits_an_open_short_with_a_buy():
     assert signal.metadata["reduce_only"] is True
 
 
-def test_each_instrument_gets_its_own_exit():
+def test_each_instrument_gets_its_own_exit_and_retry():
     w = _wrapper()
     bar = _bar(D1, 14, 55)
     other = SimpleNamespace(instrument_id="NSE:OTHER")
@@ -84,6 +118,11 @@ def test_each_instrument_gets_its_own_exit():
     assert w.on_bar(ctx_a, bar).direction == OrderSide.SELL
     assert w.on_bar(ctx_b, bar).direction == OrderSide.SELL
     assert w.on_bar(ctx_b, bar) is None
+    next_bar = _bar(D1, 15, 0)
+    ctx_a_next, ctx_b_next = _ctx(next_bar, 10), _ctx(next_bar, 10)
+    ctx_b_next.position.instrument = other
+    assert w.on_bar(ctx_a_next, ctx_a_next).direction == OrderSide.SELL
+    assert w.on_bar(ctx_b_next, ctx_b_next).direction == OrderSide.SELL
 
 
 def test_flat_bar_after_the_trigger_keeps_the_exit_available():
@@ -102,6 +141,81 @@ def test_next_day_trades_again():
     bar = _bar(D2, 9, 20)
     signal = w.on_bar(_ctx(bar), bar)
     assert signal is not None and signal.reason == "enter"
+
+
+def test_missing_trigger_bar_reports_an_open_position():
+    w = _wrapper()
+    last_bar = _bar(D1, 14, 0)  # session stops before the 14:55 trigger
+    w.on_bar(_ctx(last_bar, 10), last_bar)
+    next_day = _bar(D2, 9, 15)
+    w.on_bar(_ctx(next_day, 10), next_day)
+    assert w.open_at_day_end == 1
+    assert w.square_off_missing_bar == 1
+    assert w.square_off_unfilled == 0
+    assert w.square_off_reason == "missing_trigger_bar"
+
+
+def test_unfilled_attempt_at_day_roll_is_counted():
+    w = _wrapper()
+    for hh, mm in ((14, 55), (15, 0)):
+        bar = _bar(D1, hh, mm)
+        w.on_bar(_ctx(bar, 10), bar)
+    next_day = _bar(D2, 9, 15)
+    w.on_bar(_ctx(next_day, 10), next_day)
+    assert w.open_at_day_end == 1
+    assert w.square_off_unfilled == 1
+    assert w.square_off_missing_bar == 0
+    assert w.square_off_reason == "square_off_unfilled"
+
+
+def test_day_roll_clears_per_day_state():
+    w = _wrapper()
+    bar = _bar(D1, 14, 55)
+    w.on_bar(_ctx(bar, 10), bar)
+    assert len(w._day_state) == 1
+    # Flat at the start of the next day: the previous day's state is gone.
+    bar = _bar(D2, 9, 20)
+    assert w.on_bar(_ctx(bar), bar).reason == "enter"
+    assert set(w._day_state) == {"NSE:TEST"}
+
+
+def test_long_multi_day_loop_keeps_state_bounded():
+    w = _wrapper()
+    start = date(2026, 1, 1)
+    for offset in range(400):
+        day = start + timedelta(days=offset)
+        for hh, mm in ((14, 55), (15, 0)):
+            bar = _bar(day, hh, mm)
+            w.on_bar(_ctx(bar, 10), bar)
+    assert len(w._day_state) <= 1
+    assert set(w.square_off_reasons) <= {"square_off_unfilled", "missing_trigger_bar"}
+    assert w.open_at_day_end == 399
+
+
+def test_reset_after_warmup_clears_window_diagnostics():
+    w = _wrapper()
+    warmup = _bar(D1, 14, 55)
+    w.on_bar(_ctx(warmup, 10), warmup)
+    next_day = _bar(D2, 9, 15)
+    w.on_bar(_ctx(next_day, 10), next_day)
+    assert w.open_at_day_end == 1
+    w.reset_after_warmup()
+    assert w.open_at_day_end == 0
+    assert w.square_off_unfilled == 0
+    assert w.square_off_missing_bar == 0
+    assert w.square_off_reason is None
+    assert not w._day_state
+
+
+def test_finalize_closes_the_last_day_once():
+    w = _wrapper()
+    bar = _bar(D1, 14, 55)
+    w.on_bar(_ctx(bar, 10), bar)
+    w.finalize()
+    w.finalize()
+    assert w.open_at_day_end == 1
+    assert w.square_off_unfilled == 1
+    assert w.square_off_reason == "square_off_unfilled"
 
 
 def test_delegates_identity():

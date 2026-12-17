@@ -4,7 +4,11 @@ from tradex_analytics import options
 from tradex_analytics._math import (
     sma,
 )
-from tradex_analytics._round_trips import days_open_at_close, exit_reasons_by_time
+from tradex_analytics._round_trips import (
+    days_open_at_close,
+    exit_reasons_by_time,
+    square_off_end_of_day,
+)
 from tradex_analytics.engine import AnalyticsEngine
 from tradex_analytics.incremental import (
     StatefulIndicator,
@@ -109,6 +113,7 @@ __all__ = [
     "round_trip_trades",
     "round_trips_from_fills",
     "days_open_at_close",
+    "square_off_end_of_day",
     "exit_reasons_by_time",
     "trade_summary",
     "rsi",

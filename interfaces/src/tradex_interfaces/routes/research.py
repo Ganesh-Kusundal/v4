@@ -211,6 +211,7 @@ def _execute_backtested(spec: Any) -> dict[str, Any]:
         report=True,
         initial_capital=spec.initial_capital,
         square_off=output.square_off_applied,
+        square_off_trigger=output.square_off_trigger,
     )
     payload["source"] = output.source
     return payload

@@ -26,7 +26,7 @@ from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Any
 
@@ -555,3 +555,57 @@ def days_open_at_close(records: Sequence[Any], bar_times: Iterable[datetime]) ->
             cursor += 1
         open_days += position != 0
     return open_days
+
+
+def square_off_end_of_day(
+    records: Sequence[Any],
+    bar_times: Iterable[datetime],
+    trigger_time: time,
+) -> dict[str, Any]:
+    """Which trading days square-off left open, and why.
+
+    A day is open when the non-rejected fills leave a non-zero position after
+    its last bar. It is ``square_off_unfilled`` when that day had at least one
+    bar at or after *trigger_time* (an exit was due and did not flatten), and
+    ``missing_trigger_bar`` when the session ended before any bar reached the
+    trigger (gap or half day).
+    """
+    last_bar: dict[Any, datetime] = {}
+    trigger_seen: set[Any] = set()
+    for stamp in bar_times:
+        stamp = to_ist_naive(stamp)
+        day = stamp.date()
+        last_bar[day] = max(stamp, last_bar.get(day, stamp))
+        if stamp.time() >= trigger_time:
+            trigger_seen.add(day)
+    fills = [(to_ist_naive(w), s) for w, s, _ in _signed_fills(records)]
+    fills.sort(key=lambda row: row[0])
+    position = Decimal(0)
+    cursor = 0
+    open_days = 0
+    unfilled = 0
+    missing = 0
+    for day, day_end in sorted(last_bar.items()):
+        while cursor < len(fills) and fills[cursor][0] <= day_end:
+            position += fills[cursor][1]
+            cursor += 1
+        if position != 0:
+            open_days += 1
+            if day in trigger_seen:
+                unfilled += 1
+            else:
+                missing += 1
+    if unfilled and missing:
+        reason = "square_off_unfilled,missing_trigger_bar"
+    elif unfilled:
+        reason = "square_off_unfilled"
+    elif missing:
+        reason = "missing_trigger_bar"
+    else:
+        reason = None
+    return {
+        "open_at_day_end": open_days,
+        "square_off_unfilled": unfilled,
+        "square_off_missing_bar": missing,
+        "square_off_reason": reason,
+    }

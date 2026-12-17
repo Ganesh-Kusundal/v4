@@ -452,6 +452,8 @@ class BacktestRunOutput:
     window_candles: list[Any]
     source: str
     square_off_applied: bool
+    #: First bar time (IST wall clock) at which square-off is due, else None.
+    square_off_trigger: Any | None = None
 
 
 def _default_strategy_factory(
@@ -531,14 +533,18 @@ class BacktestRunService:
         raw_square_off = params.pop("square_off_time", None)
         strategy = self._strategy_factory(spec.strategy_id, spec.instrument, params)
         square_off_applied = raw_square_off is not None
+        square_off_trigger: Any | None = None
+        wrapper: Any | None = None
         if square_off_applied:
             from tradex_strategy.core.square_off import SquareOff, parse_square_off
 
-            strategy = SquareOff(
+            wrapper = SquareOff(
                 strategy,
                 parse_square_off(str(raw_square_off)),
                 interval_seconds(spec.timeframe),
             )
+            strategy = wrapper
+            square_off_trigger = wrapper.trigger_time
 
         engine = self._engine_factory(spec.initial_capital)
         tape = BacktestTape(
@@ -547,6 +553,8 @@ class BacktestRunService:
             window_start=spec.start,
         )
         result = engine.run(strategy, tape)
+        if wrapper is not None:
+            wrapper.finalize()
         return BacktestRunOutput(
             result=result,
             bars_used=len(window),
@@ -555,6 +563,7 @@ class BacktestRunService:
             window_candles=window,
             source=spec.source,
             square_off_applied=square_off_applied,
+            square_off_trigger=square_off_trigger,
         )
 
 
