@@ -2029,7 +2029,7 @@
       "idle": "Drücken Sie Abspielen oder Schritt, um diesen Tag wiederzugeben.",
       "loading": "Kerzen des Tages werden geladen…",
       "noBars": "Für diesen Tag gibt es keine Kerzen.",
-      "dailyNote": "Ein Tageslauf spielt seinen Tag auf 5-Minuten-Kerzen ab; seine Tagesindikatoren werden hier nicht gezeichnet.",
+      "dailyNote": "Ein Tageslauf spielt seinen Tag auf 5-Minuten-Kerzen ab. Seine Ausführungen haben keine Uhrzeit, daher erscheinen sie, wenn die letzte Kerze des Tages schließt; seine Tagesindikatoren werden hier nicht gezeichnet.",
       "events": "Ereignisse der Wiedergabe",
       "noEvents": "Noch keine Trades.",
       "time": "Zeit",
@@ -2041,7 +2041,14 @@
       "failed": "Die Wiedergabe wurde beendet: {{message}}",
       "closed": "Die Stream-Verbindung wurde getrennt, daher wurde die Wiedergabe beendet.",
       "finished": "Tagesende erreicht.",
-      "loadFailed": "Die Kerzen des Tages konnten nicht geladen werden: {{message}}"
+      "loadFailed": "Die Kerzen des Tages konnten nicht geladen werden: {{message}}",
+      "badBar": "Die Wiedergabe hat eine Kerze um {{time}} gesendet, die nicht zu diesem Tag gehört, daher wurde sie beendet.",
+      "closeMismatch": "Die Kerze der Wiedergabe um {{time}} schloss bei {{server}}, die Kerze im Chart aber bei {{chart}}, daher wurde die Wiedergabe beendet.",
+      "offline": "Stream offline: Die Wiedergabe kann erst starten, wenn die Verbindung wieder steht. Drücken Sie dann erneut Abspielen.",
+      "sides": {
+        "LONG": "Long",
+        "SHORT": "Short"
+      }
     }
   },
   "history": {

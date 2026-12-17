@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PriceBar, RunData } from "@/lib/api";
 import type { TradeLevel } from "@/components/charts/CandlestickChart";
-import { formatMetricVal } from "@/lib/formatters";
+import { formatIstTime, formatMetricVal } from "@/lib/formatters";
 
 // The real CandlestickChart over a mocked lightweight-charts, so "created once" is the chart's own count.
 const h = vi.hoisted(() => ({
@@ -115,8 +115,13 @@ const sent = () => FakeWS.made.flatMap((w) => w.sent);
 const lastSent = () => sent()[sent().length - 1];
 const frame = (payload: Record<string, unknown>) => act(() => { ws().onmessage?.({ data: JSON.stringify(payload) }); });
 const started = (run_id: string) => frame({ type: "replay-started", run_id, instrument: "NSE:RELIANCE", interval: "5m" });
-const barFrame = (run_id: string, time: number) =>
-  frame({ type: "bar", run_id, instrument: "NSE:RELIANCE", interval: "5m", time, open: 100, high: 101, low: 99, close: 100, volume: 10, closed: true, source: "sim" });
+// A replay bar as the server sends it; by default it closes where the drawn bar does.
+const closeOf = (time: number) => Number(BARS.find((b) => Number(b.time) === time)?.close ?? 100);
+const barFrame = (run_id: string, time: number, close = closeOf(time)) =>
+  frame({ type: "bar", run_id, instrument: "NSE:RELIANCE", interval: "5m", time, open: 100, high: 101, low: 99, close, volume: 10, closed: true, source: "sim" });
+// Level line series: the chart draws each one with setData from its entry bar.
+const levelSeries = (value: number) => h.series.filter((s) => s.setData.mock.calls.some(([pts]) => pts?.[0]?.value === value && pts[0].time === T0 + 300));
+const settle = () => new Promise((r) => setTimeout(r, 400));
 
 async function mount(props: Parameters<typeof Harness>[0] = {}) {
   const view = render(<Harness {...props} />);
@@ -174,6 +179,38 @@ describe("ReplayPanel", () => {
     const events = screen.getByRole("table", { name: "Replay events" });
     expect(within(events).getAllByRole("row")).toHaveLength(2); // header + the entry
     expect(within(events).getByText("101")).toBeInTheDocument();
+    expect(within(events).getByText("Entry long")).toBeInTheDocument();
+    // levels: the BUY's stop and target lines start at its bar and took the third bar in place
+    for (const value of [98, 113]) {
+      const [line] = levelSeries(value);
+      expect(line.setData).toHaveBeenCalledWith([{ time: T0 + 300, value }]);
+      expect(line.update).toHaveBeenCalledWith({ time: T0 + 600, value });
+    }
+    expect(levelSeries(99)).toEqual([]);
+  });
+
+  it("a level stops at its trip's exit while the replay plays on", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    for (let i = 0; i < 5; i++) await barFrame("r1", T0 + i * 300);
+    const [stop] = levelSeries(98);
+    expect(stop.update.mock.calls.map(([p]) => p.time)).toEqual([T0 + 600, T0 + 900]); // until = T0 + 900
+    expect(h.charts).toBe(1);
+  });
+
+  it("a scrub backwards rebuilds the chart once, with the bars up to the new position", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    for (let i = 0; i < 4; i++) await barFrame("r1", T0 + i * 300);
+    expect(h.charts).toBe(1);
+    fireEvent.change(scrubber(), { target: { value: "2" } });
+    expect(h.charts).toBe(2);
+    const candles = h.series.filter((s) => s.setData.mock.calls.some(([d]) => d?.[0]?.open !== undefined));
+    expect(candles[candles.length - 1].setData).toHaveBeenLastCalledWith([
+      expect.objectContaining({ time: T0 }), expect.objectContaining({ time: T0 + 300 }),
+    ]);
   });
 
   it("the arrays handed to the chart only grow, so later frames update it in place", async () => {
@@ -205,6 +242,29 @@ describe("ReplayPanel", () => {
     expect(lastSent()).toEqual({ type: "replay-stop" });
     await barFrame("r1", DAY2); // the next day's bars, already on the wire, do not land
     expect(scrubber()).toHaveValue("6");
+  });
+
+  it("a replay bar that is not one of the day's bars stops the replay with an error naming it", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    await barFrame("r1", DAY2); // e.g. the lake had nothing that day and the server played the next one
+    expect(lastSent()).toEqual({ type: "replay-stop" });
+    expect(screen.getByRole("alert")).toHaveTextContent(formatIstTime(DAY2));
+    expect(screen.getByRole("alert")).toHaveTextContent("not one of this day's bars");
+    expect(scrubber()).toHaveValue("0");
+    expect(screen.queryByText("End of day reached.")).not.toBeInTheDocument();
+  });
+
+  it("a replay bar whose close differs from the drawn bar stops the replay and says so", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    await barFrame("r1", T0);
+    await barFrame("r1", T0 + 300, 250);
+    expect(lastSent()).toEqual({ type: "replay-stop" });
+    expect(screen.getByRole("alert")).toHaveTextContent("closed at 250, but the chart's bar closed at 101");
+    expect(scrubber()).toHaveValue("1");
   });
 
   it("ignores frames from any other replay run", async () => {
@@ -259,6 +319,37 @@ describe("ReplayPanel", () => {
     ]);
   });
 
+  it("a scrub's pending start uses the speed and play state current when it fires", async () => {
+    await mount();
+    fireEvent.change(scrubber(), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "10" } });
+    await settle();
+    expect(sent()).toEqual([{ type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0 + 600, speed: 10, paused: true }]);
+  });
+
+  it("Stop right after a scrub cancels the scrub's pending start", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    fireEvent.change(scrubber(), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await settle();
+    expect(sent().map((m) => m.type)).toEqual(["replay-start", "replay-stop"]);
+  });
+
+  it("a day change right after a scrub starts only the new day", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    fireEvent.change(scrubber(), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2026-09-24" } });
+    await settle();
+    expect(sent().slice(1)).toEqual([
+      { type: "replay-stop" },
+      { type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: DAY2, speed: 1 },
+    ]);
+  });
+
   it("Step with no replay running starts one paused, then steps", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Step" }));
@@ -274,6 +365,35 @@ describe("ReplayPanel", () => {
     started("r1");
     view.unmount();
     expect(lastSent()).toEqual({ type: "replay-stop" });
+  });
+
+  it("a remounted panel still names its run when the old mount's start is answered late", async () => {
+    const first = await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    first.unmount(); // stop sent before the start was answered
+    await mount();
+    await started("r-old"); // the late answer to the first mount's start
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(lastSent()).toMatchObject({ type: "replay-start", start_time: T0 });
+    await started("r2");
+    await barFrame("r2", T0);
+    expect(scrubber()).toHaveValue("1");
+  });
+
+  it("Play while the stream is down says so and sends nothing; after reconnecting Play works", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Play" })); // answered never: the socket drops
+    await act(() => { ws().readyState = 3; ws().onclose?.(); });
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Stream offline");
+    expect(sent()).toHaveLength(1);
+    await waitFor(() => expect(FakeWS.made).toHaveLength(2), { timeout: 3000 }); // the client reconnects
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(ws().sent).toEqual([{ type: "replay-start", instrument: "NSE:RELIANCE", interval: "5m", start_time: T0, speed: 1 }]);
+    await started("r2");
+    await barFrame("r2", T0);
+    expect(scrubber()).toHaveValue("1");
   });
 
   it("shows a replay error in plain words", async () => {
@@ -306,6 +426,28 @@ describe("ReplayPanel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Play" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     expect(sent()[0]).toMatchObject({ type: "replay-start", interval: "5m", start_time: T0 });
+  });
+
+  it("a daily run's fills, stamped 00:00 IST, appear only when the day's last 5m bar has closed", async () => {
+    apiMock.getChartHistory.mockResolvedValue({ source: "datalake", bars: [0, 1, 2].map((i) => ({ ...bar(T0 + i * 300), time: T0 + i * 300 })) });
+    const MID = T0 - 33300;
+    const dailyRun: RunData = {
+      run_id: "run-d", status: "completed",
+      round_trips: [{ ...trips[0], entry_time: MID, exit_time: MID + 86400 }],
+      trade_markers: [{ time: String(MID), side: "BUY", price: 101, stop: 98, target: 113 }],
+    };
+    await mount({ interval: "D", bars: [bar(MID), bar(MID + 86400)], run: dailyRun });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Play" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    await barFrame("r1", T0, 100);
+    await barFrame("r1", T0 + 300, 100);
+    expect(screen.queryByRole("table", { name: "Replay events" })).not.toBeInTheDocument();
+    expect(h.markers[h.markers.length - 1]).toEqual([]);
+    await barFrame("r1", T0 + 600, 100);
+    expect(within(screen.getByRole("table", { name: "Replay events" })).getByText("Entry long")).toBeInTheDocument();
+    expect(h.markers[h.markers.length - 1]).toEqual([expect.objectContaining({ time: T0 + 600 })]);
+    expect(screen.getByText(/appear when the day's last bar closes/)).toBeInTheDocument();
   });
 
   it("says the day has no bars and offers no Play", async () => {

@@ -2029,7 +2029,7 @@
       "idle": "Clique em Reproduzir ou Avançar para rever este dia.",
       "loading": "Carregando os candles do dia…",
       "noBars": "Não há candles para este dia.",
-      "dailyNote": "Uma execução diária revê o dia em candles de 5 minutos; os indicadores diários não são desenhados aqui.",
+      "dailyNote": "Uma execução diária revê o dia em candles de 5 minutos. As execuções não têm horário no dia, então aparecem quando o último candle do dia fecha; os indicadores diários não são desenhados aqui.",
       "events": "Eventos do replay",
       "noEvents": "Nenhuma operação ainda.",
       "time": "Hora",
@@ -2041,7 +2041,14 @@
       "failed": "O replay parou: {{message}}",
       "closed": "A conexão do stream caiu, então o replay parou.",
       "finished": "Fim do dia alcançado.",
-      "loadFailed": "Não foi possível carregar os candles do dia: {{message}}"
+      "loadFailed": "Não foi possível carregar os candles do dia: {{message}}",
+      "badBar": "O replay enviou um candle às {{time}}, que não é um dos candles deste dia, então foi parado.",
+      "closeMismatch": "O candle do replay às {{time}} fechou em {{server}}, mas o candle do gráfico fechou em {{chart}}, então o replay foi parado.",
+      "offline": "Stream offline: o replay não pode começar até a conexão voltar. Clique em Reproduzir de novo quando voltar.",
+      "sides": {
+        "LONG": "comprada",
+        "SHORT": "vendida"
+      }
     }
   },
   "history": {

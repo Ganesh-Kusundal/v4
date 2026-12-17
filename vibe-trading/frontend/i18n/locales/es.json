@@ -2029,7 +2029,7 @@
       "idle": "Pulsa Reproducir o Paso para repetir este día.",
       "loading": "Cargando las velas del día…",
       "noBars": "No hay velas para este día.",
-      "dailyNote": "Una ejecución diaria repite su día en velas de 5 minutos; sus indicadores diarios no se dibujan aquí.",
+      "dailyNote": "Una ejecución diaria repite su día en velas de 5 minutos. Sus operaciones no tienen hora del día, así que aparecen cuando cierra la última vela del día; sus indicadores diarios no se dibujan aquí.",
       "events": "Eventos de la repetición",
       "noEvents": "Aún no hay operaciones.",
       "time": "Hora",
@@ -2041,7 +2041,14 @@
       "failed": "La repetición se detuvo: {{message}}",
       "closed": "Se cerró la conexión del stream, así que la repetición se detuvo.",
       "finished": "Se llegó al final del día.",
-      "loadFailed": "No se pudieron cargar las velas del día: {{message}}"
+      "loadFailed": "No se pudieron cargar las velas del día: {{message}}",
+      "badBar": "La repetición envió una vela de las {{time}}, que no es una de las velas de este día, así que se detuvo.",
+      "closeMismatch": "La vela de la repetición de las {{time}} cerró en {{server}}, pero la vela del gráfico cerró en {{chart}}, así que la repetición se detuvo.",
+      "offline": "Stream sin conexión: la repetición no puede empezar hasta que vuelva la conexión. Pulsa Reproducir de nuevo entonces.",
+      "sides": {
+        "LONG": "larga",
+        "SHORT": "corta"
+      }
     }
   },
   "history": {

@@ -2029,7 +2029,7 @@
       "idle": "Tekan Putar atau Langkah untuk memutar ulang hari ini.",
       "loading": "Memuat candle hari ini…",
       "noBars": "Tidak ada candle untuk hari ini.",
-      "dailyNote": "Run harian memutar ulang harinya dengan candle 5 menit; indikator hariannya tidak digambar di sini.",
+      "dailyNote": "Run harian memutar ulang harinya dengan candle 5 menit. Transaksinya tidak punya jam, jadi muncul saat candle terakhir hari itu ditutup; indikator hariannya tidak digambar di sini.",
       "events": "Peristiwa putar ulang",
       "noEvents": "Belum ada transaksi.",
       "time": "Waktu",
@@ -2041,7 +2041,14 @@
       "failed": "Putar ulang berhenti: {{message}}",
       "closed": "Koneksi stream terputus, jadi putar ulang berhenti.",
       "finished": "Akhir hari tercapai.",
-      "loadFailed": "Candle hari ini tidak dapat dimuat: {{message}}"
+      "loadFailed": "Candle hari ini tidak dapat dimuat: {{message}}",
+      "badBar": "Putar ulang mengirim candle pukul {{time}}, yang bukan candle hari ini, jadi dihentikan.",
+      "closeMismatch": "Candle putar ulang pukul {{time}} ditutup di {{server}}, tetapi candle grafik ditutup di {{chart}}, jadi putar ulang dihentikan.",
+      "offline": "Stream offline: putar ulang tidak bisa dimulai sampai koneksi kembali. Tekan Putar lagi setelah itu.",
+      "sides": {
+        "LONG": "beli",
+        "SHORT": "jual"
+      }
     }
   },
   "history": {

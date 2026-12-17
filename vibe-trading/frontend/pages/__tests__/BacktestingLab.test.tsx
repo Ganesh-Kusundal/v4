@@ -34,6 +34,7 @@ vi.mock("@/components/charts/EquityChart", () => ({
 const stream = vi.hoisted(() => ({
   listeners: new Set<(e: { type: string; payload: Record<string, unknown> }) => void>(),
   client: {
+    status: "live",
     on: vi.fn(),
     onStatus: vi.fn(() => () => {}),
     replayStart: vi.fn(),

@@ -2029,7 +2029,7 @@
       "idle": "Press Play or Step to replay this day.",
       "loading": "Loading the day's bars…",
       "noBars": "No bars for this day.",
-      "dailyNote": "A daily run replays its day on 5-minute bars; its daily indicators are not drawn here.",
+      "dailyNote": "A daily run replays its day on 5-minute bars. Its fills carry no time of day, so they appear when the day's last bar closes; its daily indicators are not drawn here.",
       "events": "Replay events",
       "noEvents": "No trades yet.",
       "time": "Time",
@@ -2041,7 +2041,14 @@
       "failed": "The replay stopped: {{message}}",
       "closed": "The stream connection closed, so the replay stopped.",
       "finished": "End of day reached.",
-      "loadFailed": "The day's bars could not be loaded: {{message}}"
+      "loadFailed": "The day's bars could not be loaded: {{message}}",
+      "badBar": "The replay sent a bar at {{time}}, which is not one of this day's bars, so it was stopped.",
+      "closeMismatch": "The replay's bar at {{time}} closed at {{server}}, but the chart's bar closed at {{chart}}, so the replay was stopped.",
+      "offline": "Stream offline: the replay cannot start until the connection is back. Press Play again then.",
+      "sides": {
+        "LONG": "long",
+        "SHORT": "short"
+      }
     }
   },
   "history": {

@@ -2029,7 +2029,7 @@
       "idle": "Bu günü tekrar oynatmak için Oynat'a veya Adım'a basın.",
       "loading": "Günün mumları yükleniyor…",
       "noBars": "Bu gün için mum yok.",
-      "dailyNote": "Günlük çalıştırma, günü 5 dakikalık mumlarla oynatır; günlük göstergeleri burada çizilmez.",
+      "dailyNote": "Günlük çalıştırma, günü 5 dakikalık mumlarla oynatır. İşlemlerinin gün içi saati yoktur, bu yüzden günün son mumu kapandığında görünürler; günlük göstergeleri burada çizilmez.",
       "events": "Tekrar oynatma olayları",
       "noEvents": "Henüz işlem yok.",
       "time": "Saat",
@@ -2041,7 +2041,14 @@
       "failed": "Tekrar oynatma durdu: {{message}}",
       "closed": "Akış bağlantısı kapandı, bu yüzden tekrar oynatma durdu.",
       "finished": "Gün sonuna ulaşıldı.",
-      "loadFailed": "Günün mumları yüklenemedi: {{message}}"
+      "loadFailed": "Günün mumları yüklenemedi: {{message}}",
+      "badBar": "Tekrar oynatma {{time}} için bu güne ait olmayan bir mum gönderdi, bu yüzden durduruldu.",
+      "closeMismatch": "Tekrar oynatmanın {{time}} mumu {{server}} fiyatından kapandı, ancak grafikteki mum {{chart}} fiyatından kapandı; bu yüzden tekrar oynatma durduruldu.",
+      "offline": "Akış çevrimdışı: bağlantı geri gelene kadar tekrar oynatma başlayamaz. Geri gelince Oynat'a yeniden basın.",
+      "sides": {
+        "LONG": "uzun",
+        "SHORT": "kısa"
+      }
     }
   },
   "history": {

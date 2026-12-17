@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type PriceBar, type RoundTrip } from "@/lib/api";
-import { getStreamClient } from "@/lib/stream";
+import { getStreamClient, type StreamClient } from "@/lib/stream";
 import { revealUpTo, tradingDaysOf } from "@/lib/backtestStyles";
 import { formatIstTime, formatMetricVal } from "@/lib/formatters";
 import { CandlestickChart, type TradeLevel } from "@/components/charts/CandlestickChart";
@@ -13,6 +13,26 @@ const SCRUB_SETTLE_MS = 300;
 const dayOf = (sec: number) => tradingDaysOf([sec])[0];
 const istMidnight = (day: string) => Date.parse(`${day}T00:00:00+05:30`) / 1000;
 const istOpen = (day: string) => Date.parse(`${day}T09:15:00+05:30`) / 1000;
+const sameClose = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
+
+/**
+ * The server answers every `replay-start` on a socket, in order, with one `replay-started` or one run-less
+ * `replay-error`. Counted per stream client, not per panel mount, so an answer that arrives after a remount
+ * still lines up; reset whenever the socket drops, which answers nothing it was sent.
+ */
+const answers = new WeakMap<StreamClient, { sent: number; seen: number }>();
+function answersOf(client: StreamClient) {
+  let count = answers.get(client);
+  if (!count) {
+    const fresh = { sent: 0, seen: 0 };
+    client.onStatus((status) => {
+      if (status === "reconnecting") Object.assign(fresh, { sent: 0, seen: 0 });
+    });
+    answers.set(client, fresh);
+    count = fresh;
+  }
+  return count;
+}
 
 export interface ReplayPanelProps extends LabTabProps {
   /** "NSE:SYMBOL" the run traded. */
@@ -61,23 +81,39 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [notice, setNotice] = useState<{ alert: boolean; text: string } | null>(null);
-  // Our replay run. Every start is answered in order by `replay-started` (or a run-less `replay-error`),
-  // so only the answer to the latest start names our run; frames of any other run are stale and dropped.
-  const sess = useRef({ sent: 0, seen: 0, live: false, runId: null as string | null });
+  // Our replay run: only the answer to the latest start names it (see `answersOf`); frames of any other run are stale.
+  const sess = useRef({ live: false, runId: null as string | null, sentAt: 0 });
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestSlots = useRef(slots);
-  latestSlots.current = slots;
+  // Read by the stream handler and the scrub timer, which outlive the render that set them up.
+  const now = useRef({ slots, playing, speed });
+  now.current = { slots, playing, speed };
 
+  const cancelScrub = () => {
+    if (settle.current) clearTimeout(settle.current);
+    settle.current = null;
+  };
   const stopServer = () => {
-    // Only while a run of ours is live: the server refuses a second stop of a stopped run.
+    cancelScrub();
+    // Only while a run of ours is live: a stop for a run that is already over has nothing to stop.
     if (sess.current.live) client.replayStop();
     sess.current.live = false;
     sess.current.runId = null;
   };
+  const online = () => client.status === "live" || client.status === "delayed";
   const begin = (at: number, paused: boolean) => {
-    client.replayStart({ instrument, interval: replayInterval, start_time: at, speed, ...(paused ? { paused } : {}) });
-    Object.assign(sess.current, { sent: sess.current.sent + 1, live: true, runId: null });
+    cancelScrub();
+    if (!online()) {
+      // Not queued for later: an answer on a socket that is still reconnecting cannot be matched to it.
+      setPlaying(false);
+      setNotice({ alert: true, text: t("backtestLab.replay.offline") });
+      return false;
+    }
+    client.replayStart({ instrument, interval: replayInterval, start_time: at, speed: now.current.speed, ...(paused ? { paused } : {}) });
+    const count = answersOf(client);
+    count.sent += 1;
+    Object.assign(sess.current, { live: true, runId: null, sentAt: count.sent });
     setNotice(null);
+    return true;
   };
   const fail = (message: unknown) => {
     setPlaying(false);
@@ -88,10 +124,12 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
     const off = client.on(({ type, payload }) => {
       if (type !== "bar" && !type.startsWith("replay-")) return;
       const s = sess.current;
+      const count = answersOf(client);
       const runId = typeof payload.run_id === "string" ? payload.run_id : null;
-      if (type === "replay-started" || (type === "replay-error" && !runId && s.seen < s.sent)) {
-        s.seen += 1;
-        if (s.seen !== s.sent || !s.live) return; // the answer to a start we have since replaced or stopped
+      if ((type === "replay-started" || (type === "replay-error" && !runId)) && count.seen < count.sent) {
+        count.seen += 1;
+        // The answer to a start we have since replaced or stopped (or another mount's).
+        if (count.seen !== s.sentAt || !s.live) return;
         if (runId && type === "replay-started") s.runId = runId;
         else {
           s.live = false;
@@ -109,19 +147,28 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
       }
       if (!s.runId || runId !== s.runId) return;
       if (type === "bar") {
-        if (payload.closed !== true) return;
+        const daySlots = now.current.slots;
+        if (payload.closed !== true || !daySlots) return; // forming bars are not drawn; no bars yet to check against
+        // The chart draws the run's own bars, so each closed replay bar must be one of them, closing at the same price.
         const time = Number(payload.time);
-        const last = latestSlots.current?.at(-1);
-        if (latestSlots.current?.length === 0) {
+        const drawn = daySlots.find((b) => Number(b.time) === time);
+        const reject = (text: string) => {
           stopServer();
           setPlaying(false);
-        } else if (last && time >= Number(last.time)) {
+          setNotice({ alert: true, text });
+        };
+        if (!drawn) return reject(t("backtestLab.replay.badBar", { time: formatIstTime(time) }));
+        const close = Number(payload.close);
+        if (!sameClose(close, drawn.close)) {
+          return reject(t("backtestLab.replay.closeMismatch", { time: formatIstTime(time), server: close, chart: drawn.close }));
+        }
+        setClock(time);
+        if (drawn === daySlots[daySlots.length - 1]) {
           // The server plays on into the following days; the day is over at its last bar.
-          setClock(Number(last.time));
           stopServer();
           setPlaying(false);
           setNotice({ alert: false, text: t("backtestLab.replay.finished") });
-        } else setClock(time);
+        }
       } else if (type === "replay-paused") setPlaying(false);
       else if (type === "replay-resumed") setPlaying(true);
       else if (type === "replay-done" || type === "replay-stopped") {
@@ -133,19 +180,16 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
       }
     });
     const offStatus = client.onStatus((status) => {
-      if (status !== "reconnecting") return;
-      // The server ends a connection's replay with the connection; unanswered starts will never be answered.
-      const wasLive = sess.current.live;
-      sess.current = { sent: 0, seen: 0, live: false, runId: null };
-      if (wasLive) {
-        setPlaying(false);
-        setNotice({ alert: true, text: t("backtestLab.replay.closed") });
-      }
+      // The server ends a connection's replay with the connection. The client also says "reconnecting" on
+      // each retry; by then nothing of ours is live, so only the first one after a drop is reported.
+      if (status !== "reconnecting" || !sess.current.live) return;
+      Object.assign(sess.current, { live: false, runId: null });
+      setPlaying(false);
+      setNotice({ alert: true, text: t("backtestLab.replay.closed") });
     });
     return () => {
       off();
       offStatus();
-      if (settle.current) clearTimeout(settle.current);
       stopServer();
     };
     // Mounted once per run (the page keys the tab by run id); the handlers read refs.
@@ -153,18 +197,16 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
 
   const ready = !!slots && slots.length > 0;
   const shown = clock == null || !slots ? [] : slots.filter((b) => Number(b.time) <= clock);
-  const restartAt = (paused: boolean) => {
+  const restartAt = (paused: boolean): boolean => {
     const next = clock == null || !slots ? undefined : slots.find((b) => Number(b.time) > clock);
-    if (next && day) begin(Number(next.time), paused);
-    else if (day) {
-      setClock(null);
-      begin(istOpen(day), paused);
-    }
+    if (!day || !begin(next ? Number(next.time) : istOpen(day), paused)) return false;
+    if (!next) setClock(null); // from the top: the day had played out
+    return true;
   };
 
   const play = () => {
     if (sess.current.live) client.replayResume();
-    else restartAt(false);
+    else if (!restartAt(false)) return;
     setPlaying(true);
   };
   const pause = () => {
@@ -172,7 +214,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
     setPlaying(false);
   };
   const step = () => {
-    if (!sess.current.live) restartAt(true);
+    if (!sess.current.live && !restartAt(true)) return;
     client.replayStep();
     setPlaying(false);
   };
@@ -187,7 +229,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
     if (sess.current.live) client.replaySpeed(next);
   };
   const changeDay = (next: string) => {
-    const wasLive = sess.current.live;
+    const wasLive = sess.current.live || settle.current != null; // a scrub's start was about to go out
     stopServer();
     setClock(null);
     setNotice(null);
@@ -207,22 +249,29 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
       return;
     }
     const at = Number(slots[count].time);
-    settle.current = setTimeout(() => begin(at, !playing), SCRUB_SETTLE_MS);
+    settle.current = setTimeout(() => begin(at, !now.current.playing), SCRUB_SETTLE_MS);
   };
 
   const dayStart = day ? istMidnight(day) : 0;
   const onDay = (sec: number) => !!day && dayOf(sec) === day;
-  // A fill is marked on the shown bar that contains it: the last bar at or before it, else the first
-  // (a daily run stamps its fills 00:00 IST).
-  const barOf = (sec: number) => shown.reduce((at, b) => (Number(b.time) <= sec ? Number(b.time) : at), Number(shown[0]?.time));
+  // A daily run stamps every fill of the day 00:00 IST: the daily model does not know when in the session it
+  // happened. Revealing it at the first 5m bar would show the day's outcome before the day has played, so a
+  // daily run's fills for the day count as at the day's last bar, i.e. once the session has closed.
+  const lastSlot = slots?.length ? Number(slots[slots.length - 1].time) : Infinity;
+  const revealAt = (sec: number) => (daily && onDay(sec) ? lastSlot : sec);
+  // A fill is marked on the shown bar that contains it: the last bar at or before it, else the first.
+  const barOf = (sec: number) => shown.reduce((bar, b) => (Number(b.time) <= sec ? Number(b.time) : bar), Number(shown[0]?.time));
   const markers = clock == null ? [] : (run.trade_markers ?? [])
-    .filter((m) => onDay(Number(m.time)) && Number(m.time) <= clock)
-    .map((m) => ({ ...m, time: String(barOf(Number(m.time))) }));
-  const shownLevels = clock == null ? [] : revealUpTo(levels, clock).filter((l) => l.until == null || l.until >= dayStart);
+    .filter((m) => onDay(Number(m.time)) && revealAt(Number(m.time)) <= clock)
+    .map((m) => ({ ...m, time: String(barOf(revealAt(Number(m.time)))) }));
+  const shownLevels = clock == null ? [] : revealUpTo(
+    levels.map((l) => ({ ...l, time: revealAt(l.time), ...(l.until != null ? { until: revealAt(l.until) } : {}) })),
+    clock,
+  ).filter((l) => l.until == null || l.until >= dayStart);
   const events: DayEvent[] = clock == null ? [] : (run.round_trips ?? [])
     .flatMap((trip) => [
-      ...(onDay(trip.entry_time) && trip.entry_time <= clock ? [{ time: trip.entry_time, exit: false, trip }] : []),
-      ...(onDay(trip.exit_time) && trip.exit_time <= clock ? [{ time: trip.exit_time, exit: true, trip }] : []),
+      ...(onDay(trip.entry_time) && revealAt(trip.entry_time) <= clock ? [{ time: trip.entry_time, exit: false, trip }] : []),
+      ...(onDay(trip.exit_time) && revealAt(trip.exit_time) <= clock ? [{ time: trip.exit_time, exit: true, trip }] : []),
     ])
     .sort((a, b) => a.time - b.time);
   // Display filtering of server rows: the day's round trips closed by the clock, their own gross_pnl added up. Nothing else is derived.
@@ -313,8 +362,9 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
             <tbody>
               {events.map((e, i) => (
                 <tr key={i} className="border-b last:border-0 [&_td]:py-1">
-                  <td className="font-mono">{formatIstTime(e.time)}</td>
-                  <td>{e.exit ? t("backtestLab.replay.exit") : t("backtestLab.replay.entry", { side: e.trip.side })}</td>
+                  {/* A daily run's fills have no time of day: show the day. */}
+                  <td className="font-mono">{daily ? day : formatIstTime(e.time)}</td>
+                  <td>{e.exit ? t("backtestLab.replay.exit") : t("backtestLab.replay.entry", { side: t(`backtestLab.replay.sides.${e.trip.side}`) })}</td>
                   <td className="text-right font-mono tabular-nums">{e.exit ? e.trip.exit_price : e.trip.entry_price}</td>
                   <td>{e.exit ? e.trip.exit_reason ?? "—" : ""}</td>
                   <td className="text-right font-mono tabular-nums">{e.exit ? formatMetricVal("net_profit", e.trip.gross_pnl) : ""}</td>
