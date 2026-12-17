@@ -187,3 +187,64 @@ describe("API failure recovery", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
+
+describe("toRunData backtest result", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", { getItem: vi.fn(() => ""), setItem: vi.fn(), removeItem: vi.fn() });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const episodes = {
+    basis: "equity_curve", duration_unit: "bars", recovery_rtol: 0, available: true, reason: null, total: 1,
+    items: [{ depth: 0.01, peak: 1790141100, trough: 1790155500, recovery: null, duration_bars: 48 }],
+    current: null,
+  };
+  const trip = {
+    instrument: "NSE:ZZ", entry_time: 1790141400, exit_time: 1790155500, side: "LONG", qty: 98,
+    entry_price: 1010.51, exit_price: 999.5, gross_pnl: -1078.98, return_pct: -1.0895,
+    holding_minutes: 235, exit_reason: "stop",
+  };
+
+  it("keeps the server's numbers untouched", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      status: "success", run_id: "r1", mode: "backtested",
+      result: {
+        metrics: { total_return: -0.01, win_rate: null, net_profit: -1164.58 },
+        equity_curve: [{ time: 1790135100, value: 100000, drawdown: -0.002 }],
+        benchmark_curve: [{ time: 1790135100, value: 100000, drawdown: -0.001 }],
+        trades: [{ time: 1790141400, side: "BUY", price: 1010.5, qty: 98, reason: "b", rejected: false, stop: 1006.4, target: null }],
+        round_trips: [trip],
+        drawdown_episodes: episodes,
+        source: "datalake", bars_used: 69, fill_model: "simulated", square_off_applied: true,
+      },
+    })));
+    const { api } = await loadApiModule();
+    const run = await api.getRun("r1");
+    expect(run.round_trips).toEqual([trip]);
+    expect(run.round_trips?.[0].instrument).toBe("NSE:ZZ");
+    expect(run.round_trips?.[0].exit_reason).toBe("stop");
+    expect(run.metrics?.win_rate).toBeNull();
+    expect(run.metrics?.net_profit).toBe(-1164.58);
+    expect(run.equity_curve?.[0].drawdown).toBe(-0.002);
+    expect(run.benchmark_curve).toHaveLength(1);
+    expect(run.benchmark_curve?.[0].drawdown).toBe(-0.001);
+    expect(run.risk_xray?.drawdown?.episodes).toEqual(episodes);
+    expect(run.bars_used).toBe(69);
+    expect(run.source).toBe("datalake");
+    expect(run.fill_model).toBe("simulated");
+    expect(run.square_off_applied).toBe(true);
+    expect(run.trade_markers?.[0]).toMatchObject({ qty: 98, stop: 1006.4, target: null });
+  });
+
+  it("does not invent a risk panel or round trips for a run without them", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ status: "success", run_id: "r2", result: {} })));
+    const { api } = await loadApiModule();
+    const run = await api.getRun("r2");
+    expect(run.risk_xray).toBeUndefined();
+    expect(run.round_trips).toBeUndefined();
+    expect(run.benchmark_curve).toBeUndefined();
+  });
+});

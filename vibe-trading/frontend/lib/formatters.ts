@@ -40,18 +40,87 @@ const METRIC_LABELS_ZH: Record<string, string> = {
 // tests have a stable label map; localized lookups go through getMetricLabel.
 export const METRIC_LABELS = METRIC_LABELS_EN;
 
+// Keys the server's standard backtest report adds. Kept apart from METRIC_LABELS so the
+// chat/Reports card order (DISPLAY_ORDER) is unchanged; getMetricLabel reads both.
+// Expectancy and the win/loss sizes are before fees, so the label says so.
+const LAB_METRIC_LABELS: Record<string, string> = {
+  net_profit: "Net P&L",
+  cagr: "CAGR",
+  volatility: "Volatility",
+  exposure: "Exposure",
+  num_trades: "Fills",
+  num_round_trips: "Round Trips",
+  profit_factor: "Profit Factor",
+  expectancy: "Expectancy (gross)",
+  avg_win: "Avg Win (gross)",
+  avg_loss: "Avg Loss (gross)",
+  largest_win: "Largest Win (gross)",
+  largest_loss: "Largest Loss (gross)",
+  avg_holding_minutes: "Avg Hold",
+  max_consecutive_losses: "Max Consec. Losses",
+  total_fees: "Total Fees",
+  num_rejected: "Rejected Orders",
+  num_unfilled: "Unfilled Orders",
+  open_at_day_end: "Open at Day End",
+  square_off_unfilled: "Square-off Unfilled",
+  square_off_missing_bar: "Square-off No Bar",
+};
+
 export function getMetricLabel(k: string): string {
   const lang = i18n.language;
-  if (lang.startsWith('zh')) return METRIC_LABELS_ZH[k] || METRIC_LABELS_EN[k] || k;
-  return METRIC_LABELS_EN[k] || k;
+  if (lang.startsWith('zh')) return METRIC_LABELS_ZH[k] || METRIC_LABELS_EN[k] || LAB_METRIC_LABELS[k] || k;
+  return METRIC_LABELS_EN[k] || LAB_METRIC_LABELS[k] || k;
 }
 
-const PCT_KEYS = ["total_return", "annual_return", "win_rate", "max_drawdown", "benchmark_return", "excess_return"];
-const RATIO_KEYS = ["sharpe", "calmar", "sortino", "profit_loss_ratio", "information_ratio"];
-const INT_KEYS = ["trade_count", "max_consecutive_loss"];
-const NEUTRAL_KEYS = new Set(["trade_count", "avg_holding_days", "final_value"]);
+export const LAB_METRIC_GROUPS: Record<"Returns" | "Risk" | "Trades" | "Costs", string[]> = {
+  Returns: ["total_return", "net_profit", "benchmark_return", "cagr"],
+  Risk: ["sharpe", "sortino", "calmar", "max_drawdown", "volatility", "exposure"],
+  Trades: [
+    "num_round_trips", "win_rate", "profit_factor", "expectancy", "avg_win", "avg_loss",
+    "largest_win", "largest_loss", "avg_holding_minutes", "max_consecutive_losses", "num_trades",
+  ],
+  Costs: [
+    "total_fees", "num_rejected", "num_unfilled", "open_at_day_end",
+    "square_off_unfilled", "square_off_missing_bar",
+  ],
+};
 
-export function formatMetricVal(k: string, v: number): string {
+/** Caption for any per-trade P&L column: round trips carry gross P&L. */
+export const TRADES_PNL_NOTE = "P&L is before fees";
+
+const PCT_KEYS = ["total_return", "annual_return", "win_rate", "max_drawdown", "benchmark_return", "excess_return", "cagr"];
+const PLAIN_PCT_KEYS = ["volatility", "exposure"]; // a level, not a gain or loss: no "+"
+const RATIO_KEYS = ["sharpe", "calmar", "sortino", "profit_loss_ratio", "information_ratio"];
+const INT_KEYS = [
+  "trade_count", "max_consecutive_loss", "max_consecutive_losses", "num_trades", "num_round_trips",
+  "num_rejected", "num_unfilled", "open_at_day_end", "square_off_unfilled", "square_off_missing_bar",
+];
+const MONEY_KEYS = ["net_profit", "total_fees", "expectancy", "avg_win", "avg_loss", "largest_win", "largest_loss"];
+const NEUTRAL_KEYS = new Set([
+  "trade_count", "avg_holding_days", "final_value", "num_trades", "num_round_trips", "num_rejected",
+  "num_unfilled", "total_fees", "avg_holding_minutes", "volatility", "exposure", "open_at_day_end",
+  "square_off_unfilled", "square_off_missing_bar",
+]);
+
+const EM_DASH = "—";
+
+function formatRupees(v: number): string {
+  const body = Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${v < 0 && body !== "0.00" ? "-" : ""}₹${body}`;
+}
+
+function formatHolding(minutes: number): string {
+  const m = Math.round(minutes);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+}
+
+export function formatMetricVal(k: string, v: number | null | undefined): string {
+  // A metric the server could not define is null; showing 0 there would be a number nobody computed.
+  if (v == null || !Number.isFinite(v)) return EM_DASH;
+  if (MONEY_KEYS.includes(k)) return formatRupees(v);
+  if (k === "avg_holding_minutes") return formatHolding(v);
+  if (k === "profit_factor") return v.toFixed(2);
+  if (PLAIN_PCT_KEYS.includes(k)) return `${(v * 100).toFixed(2)}%`;
   if (PCT_KEYS.includes(k)) {
     const sign = v > 0 ? "+" : "";
     return `${sign}${(v * 100).toFixed(2)}%`;
@@ -69,10 +138,10 @@ export function formatMetricVal(k: string, v: number): string {
   return v.toFixed(4);
 }
 
-export function metricSentiment(k: string, v: number): "positive" | "neutral" | "negative" {
-  if (NEUTRAL_KEYS.has(k)) return "neutral";
+export function metricSentiment(k: string, v: number | null | undefined): "positive" | "neutral" | "negative" {
+  if (v == null || NEUTRAL_KEYS.has(k)) return "neutral";
   if (k === "max_drawdown") return v > -0.05 ? "positive" : v > -0.2 ? "neutral" : "negative";
-  if (k === "max_consecutive_loss") return v <= 3 ? "positive" : v <= 6 ? "neutral" : "negative";
+  if (k === "max_consecutive_loss" || k === "max_consecutive_losses") return v <= 3 ? "positive" : v <= 6 ? "neutral" : "negative";
   if (k === "win_rate") return v >= 0.5 ? "positive" : v >= 0.35 ? "neutral" : "negative";
   if (k === "sharpe" || k === "calmar" || k === "sortino") return v >= 1.0 ? "positive" : v >= 0.3 ? "neutral" : "negative";
   if (k === "information_ratio") return v >= 0.5 ? "positive" : v >= 0 ? "neutral" : "negative";
