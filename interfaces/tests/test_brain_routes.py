@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from tradex_execution.validation_report_store import ValidationReportStore
 from tradex_interfaces.routes import brain as brain_routes
 from tradex_interfaces.routes.brain import brain_db, get_brain, router
 
+_FORBIDDEN = {"tradex_replay.brain", "tradex_replay.brain_final", "tradex_replay.brain_worker",
+              "tradex_replay.validation"}
 _SRC = Path(__file__).resolve().parents[1] / "src"
 _CONFIG = {
     "symbols": ["RELIANCE"], "timeframe": "5m", "start": "2024-01-01", "end": "2026-12-17",
@@ -129,7 +132,7 @@ def test_runs_newest_first_with_epoch_seconds(client: TestClient, db: Path) -> N
     done = runs[1]
     assert {k: v for k, v in done.items() if k != "started_at"} == {
         "run_id": ids["run"], "strategy_id": "sma_cross", "state": "finished", "cycles": 2,
-        "current_version": 2, "promotable": False,
+        "current_version": 2, "promotable": False, "error": None,
     }
     assert isinstance(done["started_at"], int)
     assert abs(done["started_at"] - datetime.now(UTC).timestamp()) < 60
@@ -310,5 +313,125 @@ def test_no_interfaces_file_imports_the_brain_loop() -> None:
             else:
                 continue
             offenders += [f"{path.name}: {n}" for n in names
-                          if n in {"tradex_replay.brain", "tradex_replay.validation"}]
+                          if n in _FORBIDDEN]
     assert offenders == []
+
+
+# ---------------------------------------------------------------- job routes
+
+
+def _post(client: TestClient, body: dict) -> object:
+    return client.post("/api/brain/jobs", json=body)
+
+
+def test_a_valid_job_is_accepted_and_pending(client: TestClient, db: Path) -> None:
+    run = _seed(db)["run"]
+    reply = _post(client, {"kind": "run_slice", "run_id": run})
+    assert reply.status_code == 202
+    job = client.get(f"/api/brain/jobs/{reply.json()['job_id']}").json()
+    assert job["kind"] == "run_slice" and job["run_id"] == run and job["state"] == "pending"
+    assert (job["error"], job["finished_at"]) == (None, None)
+    assert isinstance(job["created_at"], str)
+
+
+def test_a_start_run_job_may_create_the_ledger_file(client: TestClient, db: Path) -> None:
+    reply = _post(client, {"kind": "start_run", "run_id": None,
+                           "payload": {"strategy_id": "sma_cross"}})
+    assert reply.status_code == 202 and db.exists()
+    assert client.get(f"/api/brain/jobs/{reply.json()['job_id']}").json()["run_id"] is None
+
+
+@pytest.mark.parametrize("body", [
+    {"kind": "nope", "run_id": None},
+    {"kind": "run_slice", "run_id": "RUN", "payload": {"sharpe": 1}},
+    {"kind": "test_proposal", "run_id": "RUN"},
+    {"kind": "run_slice", "run_id": None},
+    {"kind": "start_run", "run_id": "RUN", "payload": {"strategy_id": "sma_cross"}},
+])
+def test_a_job_the_ledger_refuses_is_422(client: TestClient, db: Path, body: dict) -> None:
+    run = _seed(db)["run"]
+    body = {**body, "run_id": run if body["run_id"] == "RUN" else body["run_id"]}
+    assert _post(client, body).status_code == 422
+    ledger = BrainLedger(db)
+    try:
+        assert ledger.jobs(run) == []
+    finally:
+        ledger.close()
+
+
+def test_a_job_for_an_unknown_run_is_404_and_a_bad_body_is_422(
+    client: TestClient, db: Path
+) -> None:
+    _seed(db)
+    assert _post(client, {"kind": "run_slice", "run_id": "nope"}).status_code == 404
+    assert _post(client, {"kind": "run_slice", "run_id": "x", "extra": 1}).status_code == 422
+    assert _post(client, {"kind": "run_slice", "run_id": "x", "payload": [1]}).status_code == 422
+
+
+def test_unknown_job_is_404(client: TestClient, db: Path) -> None:
+    assert client.get("/api/brain/jobs/job9").status_code == 404  # no ledger at all
+    _seed(db)
+    assert client.get("/api/brain/jobs/job9").status_code == 404
+
+
+def test_a_run_s_jobs_come_in_queue_order(client: TestClient, db: Path) -> None:
+    ids = _seed(db)
+    run = ids["run"]
+    first = _post(client, {"kind": "run_slice", "run_id": run}).json()["job_id"]
+    other = _post(client, {"kind": "run_slice", "run_id": ids["other"]}).json()["job_id"]
+    second = _post(client, {"kind": "final_validate", "run_id": run}).json()["job_id"]
+    jobs = client.get(f"/api/brain/runs/{run}/jobs").json()["jobs"]
+    assert [j["job_id"] for j in jobs] == [first, second] and other not in {first, second}
+    assert client.get("/api/brain/runs/nope/jobs").status_code == 404
+
+
+def _counts(db: Path) -> dict[str, int]:
+    conn = sqlite3.connect(db)
+    try:
+        return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]  # noqa: S608
+                for t in ("brain_cycle", "brain_trial", "brain_proposal", "brain_version")}
+    finally:
+        conn.close()
+
+
+def _proposed(db: Path, run: str) -> str:
+    ledger = BrainLedger(db)
+    pid = ledger.record_proposal(f"{run}/c1", source="neighbour", prompt="", reply="",
+                                 diagnosis="d", hypothesis="h", diff={"params.fast": 3},
+                                 status="proposed", reason="", rule_hash="hash-c")
+    ledger.close()
+    return pid
+
+
+def test_discard_a_proposed_proposal(client: TestClient, db: Path) -> None:
+    run = _seed(db)["run"]
+    pid = _proposed(db, run)
+    before = _counts(db)
+    reply = client.post(f"/api/brain/proposals/{pid}/discard")  # the id holds slashes
+    assert (reply.status_code, reply.json()) == (200, {"proposal_id": pid, "status": "discarded"})
+    assert _counts(db) == before
+    shown = {p["proposal_id"]: p["status"] for c in
+             client.get(f"/api/brain/runs/{run}/cycles").json()["cycles"] for p in c["proposals"]}
+    assert shown[pid] == "discarded"
+    assert client.post(f"/api/brain/proposals/{pid}/discard").status_code == 409
+
+
+def test_discard_refuses_a_decided_proposal_and_404s_an_unknown_one(
+    client: TestClient, db: Path
+) -> None:
+    run = _seed(db)["run"]
+    adopted = f"{run}/c0/p0"
+    assert client.post(f"/api/brain/proposals/{adopted}/discard").status_code == 409
+    assert client.post("/api/brain/proposals/nope/discard").status_code == 404
+
+
+def test_a_failed_run_shows_its_error_in_both_run_dtos(client: TestClient, db: Path) -> None:
+    ids = _seed(db)
+    ledger = BrainLedger(db)
+    ledger.set_state(ids["other"], "failed", error="RuntimeError: no bars")
+    ledger.close()
+    detail = client.get(f"/api/brain/runs/{ids['other']}").json()
+    listed = {r["run_id"]: r for r in client.get("/api/brain/runs").json()["runs"]}
+    assert (detail["state"], detail["error"]) == ("failed", "RuntimeError: no bars")
+    assert listed[ids["other"]]["error"] == "RuntimeError: no bars"
+    assert listed[ids["run"]]["error"] is None
