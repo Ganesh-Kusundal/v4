@@ -6,6 +6,9 @@ slice); that result, chained by return from the starting capital, is the only
 reported performance. A proposer suggests up to ``max_proposals`` typed diffs,
 each valid and untried one is run on the same slice at 1x and 2x costs, and the
 best that passes :func:`adopts` becomes the version in force for slice *k + 1*.
+Each of those is a step function (:func:`start_run`, :func:`run_slice`,
+:func:`test_proposal`, :func:`adopt_tested`, and ``brain_final.final_validation``); the
+automatic :func:`run_brain` and the job worker call the same ones.
 After the last slice, :func:`final_validation` runs the version in force once
 through the six-criterion gate on the holdout. Every step is written to the
 ledger (``tradex_execution.brain_ledger``); this module holds no SQL.
@@ -20,8 +23,6 @@ from decimal import Decimal
 from typing import Any
 
 from tradex_analytics.diagnostics import build_diagnostics
-from tradex_analytics.research_validity import deflated_sharpe, param_stability_share_of_grid
-from tradex_analytics.validation_report import TradeValidationReport
 from tradex_application.backtest_runs import warmup_for
 from tradex_domain import Candle, Timeframe
 from tradex_domain.rule_set import (
@@ -34,11 +35,6 @@ from tradex_domain.rule_set import (
     apply_diff,
 )
 from tradex_execution.brain_ledger import BrainLedger
-from tradex_execution.validation_report_store import ValidationReportStore
-
-from tradex_replay.optimization import grid_search
-from tradex_replay.validation import generate_validation_report_by_date
-from tradex_replay.walk_forward import group_by_date, iter_oos_segments_by_date
 
 #: Strategies that declare a stop, so ``risk_fraction`` sizes them; the rest
 #: size without it and the proposer is not offered it.
@@ -195,30 +191,59 @@ def _scorecard(result: Any, bars: Sequence[Candle]) -> dict[str, Any]:
     return build_diagnostics(result, bars).to_dict()["scorecard"]
 
 
-def run_cycle(
-    ledger: BrainLedger,
-    run_id: str,
-    index: int,
-    *,
-    config: BrainConfig,
-    load_bars: LoadBars,
-    run_fn: RunFn,
-    stress_run_fn: RunFn,
-    proposer: Proposer,
-) -> CycleOutcome:
-    """Slice *index*, in the order of the spec's sequence diagram (8.2)."""
+def _slice_bars(
+    config: BrainConfig, rule_set: RuleSet, index: int, load_bars: LoadBars
+) -> tuple[list[Candle], list[Candle]]:
+    """``(warm, bars)`` of slice *index*: one read of the slice plus a warm-up pad."""
     start, end = slices(config)[index]
-    versions = ledger.versions(run_id)
-    rule_set = versions[-1]
     grid_max = {k: max(v) for k, v in STRATEGY_PARAM_GRIDS[rule_set.strategy_id].items()}
     pad = warmup_for(rule_set.strategy_id, {**rule_set.params, **grid_max},
                      Timeframe(config.timeframe))
     loaded = load_bars(config.symbols, config.timeframe, *_window(start - pad, end))
     split = next((i for i, b in enumerate(loaded) if b.timestamp.date() >= start), len(loaded))
     count = warmup_bar_count(rule_set.strategy_id, rule_set.params, len(config.symbols))
-    warm, bars = loaded[max(0, split - count):split], loaded[split:]
+    return loaded[max(0, split - count):split], loaded[split:]
 
-    # The version in force: the reported performance.
+
+def _state(ledger: BrainLedger, run_id: str) -> str | None:
+    return (ledger.get_run(run_id) or {}).get("state")
+
+
+def proposer_name(proposer: Proposer) -> str:
+    """The name a run stores so a worker can rebuild its proposer: ``neighbour``, ``model``."""
+    return getattr(proposer, "__name__", "proposer").removesuffix("_proposer")
+
+
+def start_run(ledger: BrainLedger, config: BrainConfig, rule_set: RuleSet, *, proposer: str) -> str:
+    """A new ``running`` run with everything a later step needs; a bad window raises
+    before any row is written. *rule_set* should carry the strategy's full params."""
+    slices(config)
+    return ledger.create_run({**asdict(config), "proposer": proposer}, rule_set)
+
+
+def run_slice(
+    ledger: BrainLedger,
+    run_id: str,
+    *,
+    config: BrainConfig,
+    load_bars: LoadBars,
+    run_fn: RunFn,
+    proposer: Proposer,
+) -> CycleOutcome:
+    """The next slice (spec 8.2): adopt the previous slice's best tested proposal, trade
+    the version in force on this slice (the reported performance), check the stitched
+    drawdown, and record the proposer's suggestions as ``proposed``, ``invalid`` or
+    ``repeated``. Nothing is tested here; :func:`test_proposal` does that."""
+    if _state(ledger, run_id) != "running":
+        raise ValueError(f"run {run_id} is {_state(ledger, run_id)}, not running")
+    index = len(ledger.cycles(run_id))
+    if index >= len(slices(config)):
+        raise ValueError(f"run {run_id}: every slice has run")
+    adopt_tested(ledger, run_id, config=config)
+    rule_set = ledger.versions(run_id)[-1]
+    start, end = slices(config)[index]
+    warm, bars = _slice_bars(config, rule_set, index, load_bars)
+
     result = run_fn(rule_set, bars, warmup=warm)
     diagnostics = build_diagnostics(result, bars).to_dict()
     scorecard = diagnostics["scorecard"]
@@ -247,7 +272,6 @@ def run_cycle(
     seen = {t["rule_hash"] for t in tried}
     context = ProposalContext(rule_set, diagnostics, tuple(tried), _menu(rule_set.strategy_id),
                               config.max_proposals)
-    candidates: list[tuple[str, RuleSet, Mapping[str, Any], bool, str]] = []
     for n, proposal in enumerate(proposer(context)):
         record = dict(
             source=getattr(proposer, "__name__", "proposer"), prompt=proposal.prompt,
@@ -266,35 +290,92 @@ def run_cycle(
         except RuleSetError as exc:
             ledger.record_proposal(cycle_id, **record, status="invalid", reason=str(exc))
             continue
-        if candidate.rule_hash in seen:
-            ledger.record_proposal(cycle_id, **record, status="repeated",
-                                   reason="this rule set was already tried in this run",
-                                   rule_hash=candidate.rule_hash)
-            continue
+        repeated = candidate.rule_hash in seen
         seen.add(candidate.rule_hash)
-        proposal_id = ledger.record_proposal(cycle_id, **record, status="tested", reason="",
-                                             rule_hash=candidate.rule_hash)
-        at_1x = run_fn(candidate, bars, warmup=warm)
-        card, card_2x = _scorecard(at_1x, bars), _scorecard(stress_run_fn(candidate, bars,
-                                                                          warmup=warm), bars)
-        ledger.record_test(proposal_id, card, at_1x.sharpe, stress_scorecard=card_2x)
-        ok, reason = adopts(scorecard, card, card_2x, min_round_trips=config.min_round_trips)
-        candidates.append((proposal_id, candidate, card, ok, reason))
+        ledger.record_proposal(
+            cycle_id, **record, status="repeated" if repeated else "proposed",
+            reason="this rule set was already tried in this run" if repeated else "",
+            rule_hash=candidate.rule_hash,
+        )
+    return outcome
 
-    passing = [c for c in candidates if c[3]]
-    best = max(passing, key=lambda c: c[2]["net_pnl"]) if passing else None  # first on a tie
-    for proposal_id, _, _, ok, reason in candidates:
-        if best is not None and proposal_id == best[0]:
-            ledger.set_proposal_status(proposal_id, "adopted", reason)
-        elif ok:
-            ledger.set_proposal_status(proposal_id, "rejected",
-                                       f"passed, but {best[0] if best else ''} earned more")
+
+def _candidate(ledger: BrainLedger, run_id: str, proposal: Mapping[str, Any],
+               version: int) -> RuleSet:
+    """The rule set a stored proposal produces from the version it was proposed against."""
+    candidate = apply_diff(ledger.versions(run_id)[version - 1], RuleDiff(proposal["diff"]))
+    if candidate.rule_hash != proposal["rule_hash"]:
+        raise ValueError(f"proposal {proposal['proposal_id']} no longer rebuilds its rule set")
+    return candidate
+
+
+def test_proposal(
+    ledger: BrainLedger,
+    run_id: str,
+    proposal_id: str,
+    *,
+    config: BrainConfig,
+    load_bars: LoadBars,
+    run_fn: RunFn,
+    stress_run_fn: RunFn,
+) -> None:
+    """One ``proposed`` candidate of the latest slice on that slice at 1x and 2x costs:
+    a test and a trial; status ``tested`` until :func:`adopt_tested` decides it."""
+    proposal = next((p for p in ledger.proposals(run_id) if p["proposal_id"] == proposal_id),
+                    None)
+    if proposal is None:
+        raise KeyError(proposal_id)
+    if proposal["status"] != "proposed":
+        raise ValueError(f"proposal {proposal_id} is {proposal['status']}; only a proposed "
+                         "one is tested")
+    cycle = ledger.cycles(run_id)[-1]
+    if proposal["cycle_id"] != cycle["cycle_id"] or _state(ledger, run_id) != "running":
+        raise ValueError(f"proposal {proposal_id}: its slice is no longer the one being decided")
+    in_force = ledger.versions(run_id)[cycle["version"] - 1]
+    candidate = _candidate(ledger, run_id, proposal, cycle["version"])
+    warm, bars = _slice_bars(config, in_force, cycle["index"], load_bars)
+    at_1x = run_fn(candidate, bars, warmup=warm)
+    card_2x = _scorecard(stress_run_fn(candidate, bars, warmup=warm), bars)
+    ledger.record_test(proposal_id, _scorecard(at_1x, bars), at_1x.sharpe,
+                       stress_scorecard=card_2x)
+    ledger.set_proposal_status(proposal_id, "tested", "")
+
+
+test_proposal.__test__ = False  # type: ignore[attr-defined]  # a step, not a pytest test
+
+
+def adopt_tested(ledger: BrainLedger, run_id: str, *, config: BrainConfig) -> int | None:
+    """Decide the latest slice's ``tested`` proposals by :func:`adopts` and adopt the best
+    passing one (the first on a tie) for the next slice; its version, or ``None``.
+    Idempotent: once decided, nothing is ``tested``."""
+    cycles = ledger.cycles(run_id)
+    if not cycles:
+        return None
+    cycle = cycles[-1]
+    tested = [p for p in ledger.proposals(run_id)
+              if p["cycle_id"] == cycle["cycle_id"] and p["status"] == "tested"]
+    decided = [(p, *adopts(cycle["scorecard"], p["trial"]["scorecard"],
+                           p["trial"]["stress_scorecard"], min_round_trips=config.min_round_trips))
+               for p in tested]
+    passing = [d for d in decided if d[1]]
+    best = max(passing, key=lambda d: d[0]["trial"]["scorecard"]["net_pnl"]) if passing else None
+    for p, ok, reason in decided:
+        if best is not None and p is best[0]:
+            ledger.set_proposal_status(p["proposal_id"], "adopted", reason)
         else:
-            ledger.set_proposal_status(proposal_id, "rejected", reason)
-    if best is not None:
-        ledger.adopt(run_id, best[1], best[0])
-    return replace(outcome, tested=len(candidates),
-                   adopted=best[1].version if best is not None else None)
+            ledger.set_proposal_status(p["proposal_id"], "rejected", reason if not ok else
+                                       f"passed, but {best[0]['proposal_id']} earned more")
+    if best is None:
+        return None
+    candidate = _candidate(ledger, run_id, best[0], cycle["version"])
+    ledger.adopt(run_id, candidate, best[0]["proposal_id"])
+    return candidate.version
+
+
+def finish_slices(ledger: BrainLedger, run_id: str, *, config: BrainConfig) -> None:
+    """After the last slice: decide its tested proposals, then the run is ``finished``."""
+    adopt_tested(ledger, run_id, config=config)
+    ledger.set_state(run_id, "finished")
 
 
 def run_brain(
@@ -308,82 +389,29 @@ def run_brain(
     proposer: Proposer,
     on_cycle: Callable[[CycleOutcome], None] | None = None,
 ) -> str:
-    """Every slice in order, until the last or until the run is out; returns the run id.
-
-    *rule_set* should carry the strategy's full params, so the neighbour step and
-    the warm-up see every lookback.
-    """
-    run_id = ledger.create_run(asdict(config), rule_set)
-    for index in range(len(slices(config))):
-        outcome = run_cycle(ledger, run_id, index, config=config, load_bars=load_bars,
-                            run_fn=run_fn, stress_run_fn=stress_run_fn, proposer=proposer)
-        if on_cycle is not None:
-            on_cycle(outcome)
-        if outcome.out:
-            return run_id
-    ledger.set_state(run_id, "finished")
+    """Every step of a run in order, the same functions the worker calls one job at a
+    time: each slice, each of its proposals tested, the adoption. Ends ``finished``,
+    ``out``, or ``failed`` with the error kept (and re-raised)."""
+    run_id = start_run(ledger, config, rule_set, proposer=proposer_name(proposer))
+    try:
+        for _ in slices(config):
+            outcome = run_slice(ledger, run_id, config=config, load_bars=load_bars,
+                                run_fn=run_fn, proposer=proposer)
+            if not outcome.out:
+                proposed = [p["proposal_id"] for p in ledger.proposals(run_id)
+                            if p["cycle_id"] == outcome.cycle_id and p["status"] == "proposed"]
+                for proposal_id in proposed:
+                    test_proposal(ledger, run_id, proposal_id, config=config,
+                                  load_bars=load_bars, run_fn=run_fn,
+                                  stress_run_fn=stress_run_fn)
+                outcome = replace(outcome, tested=len(proposed),
+                                  adopted=adopt_tested(ledger, run_id, config=config))
+            if on_cycle is not None:
+                on_cycle(outcome)
+            if outcome.out:
+                return run_id
+        finish_slices(ledger, run_id, config=config)
+    except Exception as exc:
+        ledger.set_state(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
+        raise
     return run_id
-
-
-def final_validation(
-    ledger: BrainLedger,
-    run_id: str,
-    *,
-    config: BrainConfig,
-    load_bars: LoadBars,
-    run_fn: RunFn,
-    stress_run_fn: RunFn,
-    store: ValidationReportStore,
-) -> TradeValidationReport:
-    """The version in force, once, through the six-criterion gate on the holdout.
-
-    One fold: train on the bars of the ``train_days`` calendar days before the
-    holdout, score on the holdout (both counted in trading days with bars, which
-    is what the entry point counts). The deflated Sharpe deflates the holdout
-    Sharpe against every candidate Sharpe the run recorded plus itself; the
-    stability share comes from the parameter grid on the training span.
-    """
-    state = (ledger.get_run(run_id) or {}).get("state")
-    if state != "finished" and state != "validated":  # a validated run fails on the claim
-        raise ValueError(f"run {run_id} is {state}; only a finished run is validated")
-    ledger.mark_holdout_used(run_id)  # before any holdout bar is read
-    rule_set = ledger.versions(run_id)[-1]
-    h_start, h_end = holdout(config)
-    data = load_bars(config.symbols, config.timeframe,
-                     *_window(h_start - timedelta(days=config.train_days), h_end))
-    by_date, dates = group_by_date(data)
-    train_days = sum(1 for d in dates if d < h_start)
-    test_days = len(dates) - train_days
-    warm = warmup_bar_count(rule_set.strategy_id, rule_set.params, len(config.symbols))
-    run, stress = params_runner(run_fn, rule_set), params_runner(stress_run_fn, rule_set)
-
-    train = [bar for d in dates[:train_days] for bar in by_date[d]]
-    grid = {k: list(v) for k, v in STRATEGY_PARAM_GRIDS[rule_set.strategy_id].items()}
-    trials = grid_search(grid, lambda params: run({**rule_set.params, **params}, train))
-    stability = param_stability_share_of_grid(
-        [r.score for r in trials.results], total_cells=trials.total_combinations
-    )
-    # The walk forward's own holdout run (memoised), so its Sharpe is the one judged.
-    holdout_sharpe = 0.0
-    for _, segment in iter_oos_segments_by_date(by_date, dates, train_days=train_days,
-                                                test_days=test_days, warmup_bars=warm):
-        holdout_sharpe = run(dict(rule_set.params), segment.oos_input).sharpe
-    deflated = deflated_sharpe([*ledger.trial_sharpes(run_id), holdout_sharpe],
-                               observed=holdout_sharpe)
-    report = generate_validation_report_by_date(
-        data,
-        strategy_id=rule_set.strategy_id,
-        parameters={k: v for k, v in rule_set.to_dict().items() if k != "version"},
-        run_fn=run,
-        optimize_fn=lambda _train: dict(rule_set.params),
-        stress_run_fn=stress,
-        deflated_sharpe=deflated.value if deflated is not None else None,
-        param_stability_share_of_grid=stability,
-        train_days=train_days,
-        test_days=test_days,
-        warmup_bars=warm,
-        report_id=f"{run_id}-holdout",
-        store=store,
-    )
-    ledger.set_state(run_id, "validated")
-    return report

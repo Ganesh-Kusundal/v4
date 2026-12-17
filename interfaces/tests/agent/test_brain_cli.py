@@ -211,16 +211,71 @@ def test_proposer_model_builds_the_configured_chat_model(tmp_path, monkeypatch):
 
 
 def test_replay_uses_the_stored_replies_and_names_a_missing_run(tmp_path, monkeypatch, capsys):
-    from tradex_domain.rule_set import RuleSet
-    from tradex_execution.brain_ledger import BrainLedger
-
     seen = _capture_proposer(monkeypatch)
     db = tmp_path / "b.sqlite"
-    ledger = BrainLedger(db)
-    run_id = ledger.create_run({}, RuleSet(strategy_id="sma_cross", params={}))
-    ledger.close()
+    run_id = _model_run(db)
     main([*_RUN, "--replay", run_id, "--db", str(db)])
     assert seen["proposer"].__name__ == "replay_proposer"
 
     assert main([*_RUN, "--replay", "run99-nope", "--db", str(db)]) != 0
     assert "run99-nope" in capsys.readouterr().out
+
+
+def _model_run(db, *, proposer="model", **config) -> str:
+    """A stored run made with ``_RUN``'s arguments (plus *config* overrides)."""
+    from dataclasses import asdict
+
+    from tradex_domain.rule_set import RuleSet
+    from tradex_execution.brain_ledger import BrainLedger
+    from tradex_replay.brain import BrainConfig
+
+    made = BrainConfig(symbols=("AAA",), start=date(2024, 1, 1), end=date(2026, 12, 17))
+    ledger = BrainLedger(db)
+    run_id = ledger.create_run(
+        {**asdict(made), **config, "proposer": proposer},
+        RuleSet(strategy_id="sma_cross", params={"fast": 5, "slow": 20}),
+    )
+    ledger.close()
+    return run_id
+
+
+def test_replay_refuses_arguments_that_differ_from_the_original_run(tmp_path, monkeypatch, capsys):
+    seen = _capture_proposer(monkeypatch)
+    db = tmp_path / "b.sqlite"
+    run_id = _model_run(db, timeframe="15m")
+    assert main([*_RUN, "--replay", run_id, "--db", str(db)]) == 1
+    assert "timeframe is '5m' here but '15m' in that run" in capsys.readouterr().out
+    assert seen == {}
+
+
+def test_replay_refuses_a_run_the_model_did_not_propose_for(tmp_path, monkeypatch, capsys):
+    seen = _capture_proposer(monkeypatch)
+    db = tmp_path / "b.sqlite"
+    run_id = _model_run(db, proposer="neighbour")
+    assert main([*_RUN, "--replay", run_id, "--db", str(db)]) == 1
+    assert "proposer was neighbour" in capsys.readouterr().out
+    assert seen == {}
+
+
+def test_worker_once_runs_one_job_and_records_a_failure(tmp_path, capsys):
+    from tradex_execution.brain_ledger import BrainLedger
+
+    db = tmp_path / "b.sqlite"
+    assert main(["worker", "--once", "--db", str(db)]) == 0  # nothing queued
+    ledger = BrainLedger(db)
+    start = ledger.enqueue("start_run", None, {
+        "strategy_id": "sma_cross", "proposer": "neighbour", "symbols": ["AAA"],
+        "start": "2024-01-01", "end": "2026-12-17",
+    })
+    broken = ledger.enqueue("run_slice", "run99-nope", {})
+    assert main(["worker", "--once", "--db", str(db)]) == 0
+    assert ledger.get_job(start).state == "done"
+    assert ledger.get_job(broken).state == "pending"  # --once took one job
+    (run,) = ledger.list_runs()
+    assert run["config"]["proposer"] == "neighbour"
+    assert run["rule_set"]["params"] == {"fast": 5, "slow": 20}
+    assert main(["worker", "--once", "--db", str(db)]) == 1
+    assert ledger.get_job(broken).state == "failed"
+    assert "run99-nope" in ledger.get_job(broken).error
+    assert "run_slice run99-nope: KeyError" in capsys.readouterr().out
+    ledger.close()

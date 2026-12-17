@@ -5,14 +5,17 @@ six-criterion gate (``tradex_replay.validation``) over lake bars, prints the
 criteria and the verdict, and stores the report. ``run`` walks the evolution
 loop (``tradex_replay.brain``) over lake bars into the brain ledger, then
 validates the version in force once on the holdout. Exit code 0 only if the
-report passed.
+report passed. ``worker`` runs the jobs Brain Lab queues (manual mode), one step
+each, with the same step functions.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import time as clock
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -31,13 +34,16 @@ from tradex_replay.brain import (
     BrainConfig,
     CycleOutcome,
     LoadBars,
-    final_validation,
+    Proposer,
+    RunFn,
     holdout,
     neighbour_proposer,
     params_runner,
     run_brain,
     warmup_bar_count,
 )
+from tradex_replay.brain_final import final_validation
+from tradex_replay.brain_worker import run_job
 from tradex_replay.optimization import grid_search
 from tradex_replay.validation import (
     ValidationRunError,
@@ -95,6 +101,10 @@ def _parser() -> argparse.ArgumentParser:
                      "proposing (pass the same arguments as the original run)")
     run.add_argument("--db", type=Path, default=None,
                      help="ledger and report store (default: the brain's own file)")
+    worker = commands.add_parser("worker", help="run the jobs Brain Lab queues")
+    worker.add_argument("--db", type=Path, default=None,
+                        help="ledger and report store (default: the brain's own file)")
+    worker.add_argument("--once", action="store_true", help="handle at most one job, then exit")
     return parser
 
 
@@ -251,8 +261,13 @@ def run(args: argparse.Namespace) -> int:
     report = None
     try:
         if args.replay:
-            if ledger.get_run(args.replay) is None:
+            original = ledger.get_run(args.replay)
+            if original is None:
                 print(f"no run {args.replay} in {db}")
+                return 1
+            mismatch = _replay_mismatch(ledger, original, config, seed)
+            if mismatch:
+                print(f"--replay {args.replay}: {mismatch}")
                 return 1
             proposer = replay_proposer(ledger, args.replay)
         run_id = run_brain(ledger, config, seed, load_bars=load, run_fn=run_fn,
@@ -276,9 +291,70 @@ def run(args: argparse.Namespace) -> int:
     return 0 if report is not None and report.passed else 1
 
 
+def _replay_mismatch(
+    ledger: BrainLedger, original: Mapping[str, Any], config: BrainConfig, seed: RuleSet
+) -> str | None:
+    """Why a replay of *original* with these arguments would not re-parse its replies."""
+    stored = dict(original["config"])
+    name = stored.pop("proposer", None) or next(  # runs from before the name was stored
+        (p["source"] for p in ledger.proposals(original["run_id"])), "").removesuffix("_proposer")
+    if name != "model":
+        return f"its proposer was {name or 'unknown'}, so it has no model replies to re-parse"
+    built = json.loads(json.dumps(asdict(config), default=str))
+    seeds = ("seed ", seed.to_dict(), original["rule_set"])
+    for where, mine, theirs in (("", built, stored), seeds):
+        for key in [*mine, *(k for k in theirs if k not in mine)]:
+            if mine.get(key) != theirs.get(key):
+                return f"{where}{key} is {mine.get(key)!r} here but {theirs.get(key)!r} in that run"
+    return None
+
+
+_POLL_SECONDS = 1.0
+
+
+def _proposer_for(name: str) -> Proposer:
+    if name == "neighbour":
+        return neighbour_proposer
+    if name == "model":
+        if configured_provider() in ("", "echo"):
+            raise ValueError("the model proposer needs TRADEX_AGENT_PROVIDER set to a real "
+                             "provider")
+        return model_proposer(get_chat_model())
+    raise ValueError(f"unknown proposer {name!r}")
+
+
+def _runs_for(config: BrainConfig) -> tuple[RunFn, RunFn]:
+    return (make_run_fn(capital=config.capital),
+            make_run_fn(capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER))
+
+
+def worker(args: argparse.Namespace) -> int:
+    """Claim, run, finish; a failed job is recorded and the loop goes on."""
+    db = args.db or default_brain_db()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    ledger = BrainLedger(db)
+    store = ValidationReportStore(db, rehydrate=rehydrate_report)
+    try:
+        while True:
+            job = ledger.claim_next()
+            if job is None:
+                if args.once:
+                    return 0
+                clock.sleep(_POLL_SECONDS)
+                continue
+            error = run_job(ledger, job, load_bars=load_bars, runs_for=_runs_for,
+                            proposer_for=_proposer_for, store=store)
+            print(f"{job.job_id} {job.kind} {job.run_id or '-'}: {error or 'done'}", flush=True)
+            if args.once:
+                return 0 if error is None else 1
+    finally:
+        ledger.close()
+        store.close()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    return run(args) if args.command == "run" else validate(args)
+    return {"run": run, "worker": worker}.get(args.command, validate)(args)
 
 
 if __name__ == "__main__":

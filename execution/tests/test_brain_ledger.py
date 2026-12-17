@@ -91,3 +91,123 @@ def test_states_and_statuses_are_checked(tmp_path):
     with pytest.raises(ValueError):
         _proposal(ledger, cycle, "maybe")
     ledger.close()
+
+
+def _cycle(ledger: BrainLedger, run: str, index: int = 0) -> str:
+    return ledger.record_cycle(
+        run, index, (date(2024, 1, 1), date(2024, 1, 2)), 1, CARD, {},
+        equity_end=1.0, equity_peak=1.0, drawdown=0.0,
+    )
+
+
+def test_two_workers_never_claim_the_same_job(tmp_path):
+    import threading
+
+    db = tmp_path / "brain.sqlite"
+    first, second = BrainLedger(db), BrainLedger(db)
+    run = first.create_run({}, SEED)
+    queued = [first.enqueue("run_slice", run, {}) for _ in range(60)]
+    claimed: list[list[str]] = [[], []]
+
+    def work(ledger: BrainLedger, out: list[str]) -> None:
+        while (job := ledger.claim_next()) is not None:
+            out.append(job.job_id)
+
+    threads = [threading.Thread(target=work, args=(led, out))
+               for led, out in zip((first, second), claimed, strict=True)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(claimed[0] + claimed[1]) == sorted(queued)
+    assert {j.state for j in first.jobs(run)} == {"running"}
+    first.close()
+    second.close()
+
+
+def test_sequence_numbers_are_read_inside_the_write(tmp_path):
+    import threading
+
+    db = tmp_path / "brain.sqlite"
+    first, second = BrainLedger(db), BrainLedger(db)
+    cycle = _cycle(first, first.create_run({}, SEED))
+    errors: list[Exception] = []
+
+    def write(ledger: BrainLedger) -> None:
+        try:
+            for _ in range(100):
+                _proposal(ledger, cycle, "proposed")
+                ledger.create_run({}, SEED)
+        except Exception as exc:  # noqa: BLE001 - the assertion below reports it
+            errors.append(exc)
+
+    threads = [threading.Thread(target=write, args=(led,)) for led in (first, second)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert len(first.list_runs()) == 201
+    first.close()
+    second.close()
+
+
+def test_jobs_take_known_kinds_and_inputs_and_finish_with_their_error(tmp_path):
+    ledger = BrainLedger(tmp_path / "brain.sqlite")
+    run = ledger.create_run({}, SEED)
+    with pytest.raises(ValueError, match="kind"):
+        ledger.enqueue("promote", run, {})
+    with pytest.raises(ValueError, match="payload"):
+        ledger.enqueue("run_slice", run, {"net_pnl": 1.0})
+    with pytest.raises(ValueError, match="run_id"):
+        ledger.enqueue("run_slice", None, {})
+    start = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
+    test = ledger.enqueue("test_proposal", run, {"proposal_id": "p"})
+    assert ledger.get_job(start).state == "pending"
+    assert ledger.claim_next().job_id == start
+    ledger.finish(start, error=None)
+    assert ledger.claim_next().job_id == test
+    ledger.finish(test, error="lake unreachable")
+    failed = ledger.get_job(test)
+    assert (failed.state, failed.error) == ("failed", "lake unreachable")
+    assert ledger.get_job(start).state == "done"
+    assert [j.job_id for j in ledger.jobs(run)] == [test]
+    assert ledger.claim_next() is None
+    ledger.close()
+
+
+def test_the_first_job_table_is_recreated(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "brain.sqlite"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        "CREATE TABLE brain_run (run_id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, "
+        "state TEXT NOT NULL, config TEXT NOT NULL, rule_set TEXT NOT NULL, "
+        "holdout_used INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, "
+        "started REAL NOT NULL, finished_at TEXT, wall_seconds REAL);"
+        "CREATE TABLE brain_job (job_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, kind TEXT "
+        "NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL);"
+    )
+    conn.close()
+    ledger = BrainLedger(db)
+    job = ledger.enqueue("start_run", None, {})
+    assert ledger.get_job(job).run_id is None
+    run = ledger.create_run({}, SEED)
+    ledger.set_state(run, "failed", error="boom")
+    assert (ledger.get_run(run)["state"], ledger.get_run(run)["error"]) == ("failed", "boom")
+    ledger.close()
+
+
+def test_only_a_proposed_proposal_can_be_discarded(tmp_path):
+    ledger = BrainLedger(tmp_path / "brain.sqlite")
+    cycle = _cycle(ledger, ledger.create_run({}, SEED))
+    proposed = _proposal(ledger, cycle, "proposed")
+    tested = _proposal(ledger, cycle, "tested")
+    ledger.discard_proposal(proposed)
+    assert ledger.proposals(ledger.list_runs()[0]["run_id"])[0]["status"] == "discarded"
+    with pytest.raises(ValueError, match="tested"):
+        ledger.discard_proposal(tested)
+    with pytest.raises(KeyError):
+        ledger.discard_proposal("nope")
+    ledger.close()

@@ -6,7 +6,9 @@ text (money in scorecards as floats, the convention of ``Diagnostics.to_dict``).
 
 Ids are derived from sequence and content, never from the clock, so two runs
 with the same inputs write the same rows; the only wall-clock columns are a
-run's ``created_at``, ``finished_at`` and ``wall_seconds``.
+run's ``created_at``, ``finished_at`` and ``wall_seconds`` (and the job rows').
+Sequence numbers are read inside the write transaction that uses them, so two
+processes on one file cannot mint the same id.
 """
 
 from __future__ import annotations
@@ -16,7 +18,8 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -24,11 +27,14 @@ from typing import Any
 from tradex_domain.rule_set import RuleSet
 
 from tradex_execution._sqlite import configure_sqlite
+from tradex_execution.brain_jobs import Job, JobQueue
 
-RUN_STATES = frozenset({"running", "out", "finished", "validated"})
-PROPOSAL_STATUSES = frozenset({"invalid", "repeated", "tested", "adopted", "rejected", "discarded"})
+RUN_STATES = frozenset({"running", "out", "finished", "validated", "failed"})
+PROPOSAL_STATUSES = frozenset(
+    {"proposed", "invalid", "repeated", "tested", "adopted", "rejected", "discarded"}
+)
 
-__all__ = ["PROPOSAL_STATUSES", "RUN_STATES", "BrainLedger", "HoldoutAlreadyUsed"]
+__all__ = ["PROPOSAL_STATUSES", "RUN_STATES", "BrainLedger", "HoldoutAlreadyUsed", "Job"]
 
 
 class HoldoutAlreadyUsed(RuntimeError):
@@ -43,7 +49,7 @@ def _load(text: str | None) -> Any:
     return None if text is None else json.loads(text)
 
 
-class BrainLedger:
+class BrainLedger(JobQueue):
     """The ``brain_*`` tables in *path* (``":memory:"`` for an ephemeral ledger)."""
 
     _DDL = """
@@ -57,7 +63,8 @@ class BrainLedger:
         created_at    TEXT    NOT NULL,
         started       REAL    NOT NULL,
         finished_at   TEXT,
-        wall_seconds  REAL
+        wall_seconds  REAL,
+        error         TEXT
     );
     CREATE TABLE IF NOT EXISTS brain_version (
         run_id        TEXT    NOT NULL REFERENCES brain_run(run_id),
@@ -101,14 +108,6 @@ class BrainLedger:
         stress_scorecard TEXT NOT NULL,
         sharpe           REAL NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS brain_job (
-        job_id      TEXT PRIMARY KEY,
-        run_id      TEXT NOT NULL REFERENCES brain_run(run_id),
-        kind        TEXT NOT NULL,
-        payload     TEXT NOT NULL,
-        state       TEXT NOT NULL,
-        created_at  TEXT NOT NULL
-    );
     """
 
     def __init__(self, path: str | Path = ":memory:") -> None:
@@ -116,14 +115,27 @@ class BrainLedger:
         self._conn.row_factory = sqlite3.Row
         configure_sqlite(self._conn)
         self._conn.executescript(self._DDL)
+        if "error" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(brain_run)")}:
+            self._conn.execute("ALTER TABLE brain_run ADD COLUMN error TEXT")  # pre-Task-9 files
+        self._create_jobs()
         self._conn.commit()
         self._lock = threading.Lock()
 
-    def _write(self, sql: str, args: tuple[Any, ...]) -> sqlite3.Cursor:
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction, holding the file's write lock from its first read."""
         with self._lock:
-            cursor = self._conn.execute(sql, args)
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._conn
+            except BaseException:
+                self._conn.rollback()
+                raise
             self._conn.commit()
-        return cursor
+
+    def _write(self, sql: str, args: tuple[Any, ...]) -> sqlite3.Cursor:
+        with self._tx() as conn:
+            return conn.execute(sql, args)
 
     def _rows(self, sql: str, args: tuple[Any, ...]) -> list[sqlite3.Row]:
         return self._conn.execute(sql, args).fetchall()
@@ -132,23 +144,22 @@ class BrainLedger:
 
     def create_run(self, config: Mapping[str, Any], rule_set: RuleSet) -> str:
         """A new ``running`` run with *rule_set* as version 1."""
-        seq = self._conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM brain_run").fetchone()[0]
         body = _json(config) or ""
         digest = hashlib.sha256(f"{body}|{rule_set.rule_hash}".encode()).hexdigest()[:8]
-        run_id = f"run{seq}-{digest}"
-        with self._lock:
-            self._conn.execute(
+        with self._tx() as conn:
+            seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM brain_run").fetchone()[0]
+            run_id = f"run{seq}-{digest}"
+            conn.execute(
                 "INSERT INTO brain_run (run_id, seq, state, config, rule_set, created_at, started) "
                 "VALUES (?, ?, 'running', ?, ?, ?, ?)",
                 (run_id, seq, body, _json(rule_set.to_dict()),
                  datetime.now(UTC).isoformat(), time.time()),
             )
-            self._conn.execute(
+            conn.execute(
                 "INSERT INTO brain_version (run_id, version, rule_set, rule_hash, from_proposal) "
                 "VALUES (?, ?, ?, ?, NULL)",
                 (run_id, rule_set.version, _json(rule_set.to_dict()), rule_set.rule_hash),
             )
-            self._conn.commit()
         return run_id
 
     def record_cycle(
@@ -191,17 +202,18 @@ class BrainLedger:
     ) -> str:
         """One proposal as received; *rule_hash* is the rule set it would produce, if valid."""
         _check(status, PROPOSAL_STATUSES, "proposal status")
-        seq = self._conn.execute(
-            "SELECT COUNT(*) FROM brain_proposal WHERE cycle_id = ?", (cycle_id,)
-        ).fetchone()[0]
-        proposal_id = f"{cycle_id}/p{seq}"
-        self._write(
-            "INSERT INTO brain_proposal (proposal_id, cycle_id, seq, source, prompt, reply, "
-            "diagnosis, hypothesis, diff, rule_hash, status, reason) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (proposal_id, cycle_id, seq, source, prompt, reply, diagnosis, hypothesis,
-             _json(None if diff is None else dict(diff)), rule_hash, status, reason),
-        )
+        with self._tx() as conn:
+            seq = conn.execute(
+                "SELECT COUNT(*) FROM brain_proposal WHERE cycle_id = ?", (cycle_id,)
+            ).fetchone()[0]
+            proposal_id = f"{cycle_id}/p{seq}"
+            conn.execute(
+                "INSERT INTO brain_proposal (proposal_id, cycle_id, seq, source, prompt, reply, "
+                "diagnosis, hypothesis, diff, rule_hash, status, reason) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (proposal_id, cycle_id, seq, source, prompt, reply, diagnosis, hypothesis,
+                 _json(None if diff is None else dict(diff)), rule_hash, status, reason),
+            )
         return proposal_id
 
     def set_proposal_status(self, proposal_id: str, status: str, reason: str) -> None:
@@ -210,6 +222,21 @@ class BrainLedger:
             "UPDATE brain_proposal SET status = ?, reason = ? WHERE proposal_id = ?",
             (status, reason, proposal_id),
         )
+
+    def discard_proposal(self, proposal_id: str) -> None:
+        """A person's "discard": only a ``proposed`` (untested) proposal; computes nothing."""
+        cursor = self._write(
+            "UPDATE brain_proposal SET status = 'discarded', reason = 'discarded by a person' "
+            "WHERE proposal_id = ? AND status = 'proposed'",
+            (proposal_id,),
+        )
+        if cursor.rowcount == 0:
+            row = self._rows("SELECT status FROM brain_proposal WHERE proposal_id = ?",
+                             (proposal_id,))
+            if not row:
+                raise KeyError(proposal_id)
+            raise ValueError(f"proposal {proposal_id} is {row[0]['status']}; only a proposed "
+                             "one can be discarded")
 
     def record_test(
         self,
@@ -240,16 +267,17 @@ class BrainLedger:
              from_proposal),
         )
 
-    def set_state(self, run_id: str, state: str) -> None:
-        """Any state but ``running`` also stamps the finish and the wall time so far."""
+    def set_state(self, run_id: str, state: str, *, error: str | None = None) -> None:
+        """Any state but ``running`` also stamps the finish and the wall time so far;
+        *error* is kept with a ``failed`` run."""
         _check(state, RUN_STATES, "run state")
         if state == "running":
             self._write("UPDATE brain_run SET state = ? WHERE run_id = ?", (state, run_id))
             return
         self._write(
-            "UPDATE brain_run SET state = ?, finished_at = ?, wall_seconds = ? - started "
-            "WHERE run_id = ?",
-            (state, datetime.now(UTC).isoformat(), time.time(), run_id),
+            "UPDATE brain_run SET state = ?, error = ?, finished_at = ?, "
+            "wall_seconds = ? - started WHERE run_id = ?",
+            (state, error, datetime.now(UTC).isoformat(), time.time(), run_id),
         )
 
     def mark_holdout_used(self, run_id: str) -> None:
@@ -267,7 +295,7 @@ class BrainLedger:
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         """``run_id, state, config, rule_set (the seed, as a dict), holdout_used,
-        created_at, finished_at, wall_seconds``, or ``None``."""
+        created_at, finished_at, wall_seconds, error``, or ``None``."""
         rows = self._rows("SELECT * FROM brain_run WHERE run_id = ?", (run_id,))
         return _run(rows[0]) if rows else None
 
@@ -379,4 +407,5 @@ def _run(row: sqlite3.Row) -> dict[str, Any]:
         "created_at": row["created_at"],
         "finished_at": row["finished_at"],
         "wall_seconds": row["wall_seconds"],
+        "error": row["error"],
     }

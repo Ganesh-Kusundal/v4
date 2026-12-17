@@ -24,12 +24,13 @@ from tradex_replay.brain import (
     BrainConfig,
     Proposal,
     adopts,
-    final_validation,
     holdout,
     neighbour_proposer,
     run_brain,
     slices,
 )
+from tradex_replay.brain_final import final_validation
+from tradex_replay.brain_worker import run_job
 from tradex_replay.validation import rehydrate_report
 
 INST = Equity.of("NSE", "AAA")
@@ -242,7 +243,7 @@ def test_a_20_percent_stitched_drawdown_ends_the_run_out(ledger):
 
 
 def test_final_validation_uses_all_trials_for_the_deflated_sharpe_and_only_holdout_bars(ledger):
-    run, runs, stress, lake = _run(ledger, ADOPT_8)
+    run, runs, stress, lake = _run(ledger, {**ADOPT_8, ((8, 20), H_START): {"sharpe": 2.5}})
     assert max(end for _, end in lake.requests) < datetime.combine(H_START, time.min)
     before = len(lake.requests)
     report = final_validation(
@@ -253,7 +254,7 @@ def test_final_validation_uses_all_trials_for_the_deflated_sharpe_and_only_holdo
         datetime.combine(H_START - timedelta(days=CONFIG.train_days), time.min),
         datetime.combine(CONFIG.end, time.max),
     )]
-    holdout_sharpe = 8 / 10  # the version in force is fast=8; flat runs score fast / 10
+    holdout_sharpe = 2.5  # the warm run over the holdout bars only (not the walk's own run)
     trials = ledger.trial_sharpes(run)
     assert len(trials) == 4
     expected = deflated_sharpe([*trials, holdout_sharpe], observed=holdout_sharpe)
@@ -303,3 +304,125 @@ def test_run_twice_with_the_same_inputs_gives_identical_ledgers(tmp_path):
         dumps.append((run, _dump(led, run)))
         led.close()
     assert dumps[0] == dumps[1]
+
+
+def test_a_refused_validation_does_not_burn_the_holdout(ledger):
+    run, runs, stress, lake = _run(ledger, proposer=lambda context: [])
+    with pytest.raises(ValueError, match="no candidate"):
+        final_validation(ledger, run, config=CONFIG, load_bars=lake, run_fn=runs,
+                         stress_run_fn=stress, store=_store())
+    assert ledger.get_run(run)["holdout_used"] is False
+
+
+def test_a_run_that_raises_ends_failed_with_its_error(ledger):
+    def broken(rule_set, bars, warmup=()):
+        raise RuntimeError("engine down")
+
+    with pytest.raises(RuntimeError):
+        run_brain(ledger, CONFIG, SEED, load_bars=Lake(), run_fn=broken, stress_run_fn=broken,
+                  proposer=neighbour_proposer)
+    (run,) = ledger.list_runs()
+    assert run["state"] == "failed"
+    assert "engine down" in run["error"]
+
+
+def test_a_bad_window_leaves_no_run_row(ledger):
+    short = replace(CONFIG, end=CONFIG.start + timedelta(days=15))
+    with pytest.raises(ValueError):
+        run_brain(ledger, short, SEED, load_bars=Lake(), run_fn=Runs(), stress_run_fn=Runs(),
+                  proposer=neighbour_proposer)
+    assert ledger.list_runs() == []
+
+
+def test_two_runs_on_one_rule_set_keep_both_reports(ledger):
+    store, wanted = _store(), []
+    for _ in range(2):
+        run, runs, stress, lake = _run(ledger, ADOPT_8)
+        final_validation(ledger, run, config=CONFIG, load_bars=lake, run_fn=runs,
+                         stress_run_fn=stress, store=store)
+        wanted.append(f"{run}-holdout")
+    assert sorted(r.report_id for r in store.stored_rows("sma_cross")) == sorted(wanted)
+
+
+# ------------------------------------------------------------- manual mode: jobs
+
+START = {
+    "strategy_id": "sma_cross", "proposer": "neighbour", "symbols": ["AAA"],
+    "start": "2024-01-01", "end": "2024-02-19", "train_days": 10, "slice_days": 10,
+    "holdout_days": 10, "min_round_trips": 3,
+}
+
+
+def _worker(ledger, table=ADOPT_8):
+    runs, stress, lake, store = Runs(table), Runs(table, stress=True), Lake(), _store()
+
+    def work() -> list[str | None]:
+        errors = []
+        while (job := ledger.claim_next()) is not None:
+            errors.append(run_job(
+                ledger, job, load_bars=lake, runs_for=lambda config: (runs, stress),
+                proposer_for={"neighbour": neighbour_proposer}.__getitem__, store=store,
+            ))
+        return errors
+
+    return work
+
+
+def _manual_run(ledger) -> str:
+    work = _worker(ledger)
+    ledger.enqueue("start_run", None, START)
+    assert work() == [None]
+    run = ledger.list_runs()[-1]["run_id"]
+    for _ in slices(CONFIG):
+        ledger.enqueue("run_slice", run, {})
+        assert work() == [None]
+        for p in ledger.proposals(run):
+            if p["status"] == "proposed":
+                ledger.enqueue("test_proposal", run, {"proposal_id": p["proposal_id"]})
+        assert set(work()) <= {None}
+    ledger.enqueue("final_validate", run, {})
+    assert work() == [None]
+    return run
+
+
+def test_jobs_leave_the_same_ledger_as_the_automatic_run(tmp_path):
+    auto = BrainLedger(tmp_path / "auto.sqlite")
+    run, runs, stress, lake = _run(auto, ADOPT_8)
+    final_validation(auto, run, config=CONFIG, load_bars=lake, run_fn=runs,
+                     stress_run_fn=stress, store=_store())
+    manual = BrainLedger(tmp_path / "manual.sqlite")
+    assert _dump(manual, _manual_run(manual)) == _dump(auto, run)
+    assert {j.state for j in manual.jobs(run)} == {"done"}
+    auto.close()
+    manual.close()
+
+
+def test_a_test_proposal_job_records_a_test_and_a_trial(ledger):
+    work = _worker(ledger)
+    ledger.enqueue("start_run", None, START)
+    work()
+    run = ledger.list_runs()[0]["run_id"]
+    ledger.enqueue("run_slice", run, {})
+    work()
+    first, second = ledger.proposals(run)
+    assert (first["status"], first["trial"]) == ("proposed", None)
+    ledger.enqueue("test_proposal", run, {"proposal_id": first["proposal_id"]})
+    assert work() == [None]
+    tested = ledger.proposals(run)[0]
+    assert tested["status"] == "tested"
+    assert tested["trial"]["scorecard"]["round_trips"] == 5
+    assert len(ledger.trial_sharpes(run)) == 1
+    ledger.discard_proposal(second["proposal_id"])
+    ledger.enqueue("test_proposal", run, {"proposal_id": second["proposal_id"]})
+    (error,) = work()
+    assert "discarded" in error
+    assert len(ledger.trial_sharpes(run)) == 1
+
+
+def test_a_final_validate_job_on_a_used_holdout_finishes_with_that_error(ledger):
+    run = _manual_run(ledger)
+    job = ledger.enqueue("final_validate", run, {})
+    (error,) = _worker(ledger)()
+    assert "HoldoutAlreadyUsed" in error
+    assert (ledger.get_job(job).state, ledger.get_job(job).error) == ("failed", error)
+    assert ledger.get_run(run)["state"] == "validated"
