@@ -334,6 +334,9 @@ def worker(args: argparse.Namespace) -> int:
     db.parent.mkdir(parents=True, exist_ok=True)
     ledger = BrainLedger(db)
     store = ValidationReportStore(db, rehydrate=rehydrate_report)
+    # A job left running was interrupted: this is the only worker on the file.
+    for job_id in ledger.fail_running("interrupted: worker restarted"):
+        print(f"{job_id}: interrupted: worker restarted", flush=True)
     try:
         while True:
             job = ledger.claim_next()

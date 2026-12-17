@@ -60,13 +60,14 @@ def run_job(
     is ``failed`` too; a step that fails before writing anything can be retried.
     """
     cycles = len(ledger.cycles(job.run_id)) if job.run_id else 0
+    created = None
     try:
         if job.kind == "start_run":
             payload = dict(job.payload)
             strategy_id, proposer = payload.pop("strategy_id"), payload.pop("proposer", "neighbour")
             proposer_for(proposer)  # an unknown proposer fails before a run exists
             seed = RuleSet(strategy_id=strategy_id, params=dict(STRATEGY_DEFAULTS[strategy_id]))
-            start_run(ledger, config_from_dict(payload), seed, proposer=proposer)
+            created = start_run(ledger, config_from_dict(payload), seed, proposer=proposer)
         else:
             run = ledger.get_run(job.run_id or "")
             if run is None:
@@ -90,5 +91,5 @@ def run_job(
             ledger.set_state(job.run_id, "failed", error=error)
         ledger.finish(job.job_id, error=error)
         return error
-    ledger.finish(job.job_id, error=None)
+    ledger.finish(job.job_id, error=None, run_id=created)
     return None

@@ -272,10 +272,29 @@ def test_worker_once_runs_one_job_and_records_a_failure(tmp_path, capsys):
     assert ledger.get_job(start).state == "done"
     assert ledger.get_job(broken).state == "pending"  # --once took one job
     (run,) = ledger.list_runs()
+    assert ledger.get_job(start).run_id == run["run_id"]
     assert run["config"]["proposer"] == "neighbour"
     assert run["rule_set"]["params"] == {"fast": 5, "slow": 20}
     assert main(["worker", "--once", "--db", str(db)]) == 1
     assert ledger.get_job(broken).state == "failed"
     assert "run99-nope" in ledger.get_job(broken).error
     assert "run_slice run99-nope: KeyError" in capsys.readouterr().out
+    ledger.close()
+
+
+def test_a_starting_worker_fails_a_job_left_running_and_runs_the_next(tmp_path, capsys):
+    from tradex_execution.brain_ledger import BrainLedger
+
+    db = tmp_path / "b.sqlite"
+    ledger = BrainLedger(db)
+    payload = {"strategy_id": "sma_cross", "symbols": ["AAA"], "start": "2024-01-01",
+               "end": "2026-12-17"}
+    stuck = ledger.enqueue("start_run", None, payload)
+    queued = ledger.enqueue("start_run", None, payload)
+    ledger.claim_next()  # a worker that died mid-job
+    assert main(["worker", "--once", "--db", str(db)]) == 0
+    assert (ledger.get_job(stuck).state, ledger.get_job(stuck).error) == (
+        "failed", "interrupted: worker restarted")
+    assert ledger.get_job(queued).state == "done"
+    assert f"{stuck}: interrupted" in capsys.readouterr().out
     ledger.close()

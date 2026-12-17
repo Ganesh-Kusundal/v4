@@ -191,7 +191,7 @@ def test_the_first_job_table_is_recreated(tmp_path):
     )
     conn.close()
     ledger = BrainLedger(db)
-    job = ledger.enqueue("start_run", None, {})
+    job = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
     assert ledger.get_job(job).run_id is None
     run = ledger.create_run({}, SEED)
     ledger.set_state(run, "failed", error="boom")
@@ -210,4 +210,28 @@ def test_only_a_proposed_proposal_can_be_discarded(tmp_path):
         ledger.discard_proposal(tested)
     with pytest.raises(KeyError):
         ledger.discard_proposal("nope")
+    ledger.close()
+
+
+def test_a_start_run_payload_is_checked_at_enqueue(tmp_path):
+    ledger = BrainLedger(tmp_path / "brain.sqlite")
+    with pytest.raises(ValueError, match="sharpe"):
+        ledger.enqueue("start_run", None, {"strategy_id": "sma_cross", "sharpe": 9})
+    with pytest.raises(ValueError, match="strategy_id"):
+        ledger.enqueue("start_run", None, {"symbols": ["AAA"]})
+    assert ledger.claim_next() is None
+    ledger.close()
+
+
+def test_a_restarting_worker_fails_the_jobs_left_running(tmp_path):
+    ledger = BrainLedger(tmp_path / "brain.sqlite")
+    stuck = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
+    queued = ledger.enqueue("start_run", None, {"strategy_id": "sma_cross"})
+    assert ledger.claim_next().job_id == stuck  # never finished
+    assert ledger.fail_running("interrupted: worker restarted") == [stuck]
+    job = ledger.get_job(stuck)
+    assert (job.state, job.error) == ("failed", "interrupted: worker restarted")
+    assert ledger.claim_next().job_id == queued
+    ledger.finish(queued, error=None, run_id="run7-abc")
+    assert ledger.get_job(queued).run_id == "run7-abc"
     ledger.close()

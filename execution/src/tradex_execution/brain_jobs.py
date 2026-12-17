@@ -15,9 +15,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-#: Kind -> the payload keys it takes (``None``: checked when the job runs).
-JOB_INPUTS: Mapping[str, frozenset[str] | None] = {
-    "start_run": None,
+#: Kind -> the payload keys it may take; all of them, except ``start_run``, which needs
+#: only ``strategy_id`` (its values are checked again when the job runs).
+JOB_INPUTS: Mapping[str, frozenset[str]] = {
+    "start_run": frozenset({
+        "strategy_id", "proposer", "symbols", "start", "end", "timeframe", "train_days",
+        "slice_days", "holdout_days", "capital", "max_drawdown", "min_round_trips",
+        "max_proposals",
+    }),
     "run_slice": frozenset(),
     "test_proposal": frozenset({"proposal_id"}),
     "final_validate": frozenset(),
@@ -77,9 +82,11 @@ class JobQueue:
             raise ValueError(f"job kind {kind!r} is not one of {sorted(JOB_INPUTS)}")
         if (run_id is None) != (kind == "start_run"):
             raise ValueError(f"{kind}: {'takes no' if kind == 'start_run' else 'needs a'} run_id")
-        wanted = JOB_INPUTS[kind]
-        if wanted is not None and set(payload) != wanted:
-            raise ValueError(f"{kind}: payload keys {sorted(payload)}, expected {sorted(wanted)}")
+        wanted, keys = JOB_INPUTS[kind], set(payload)
+        required = {"strategy_id"} if kind == "start_run" else wanted
+        if not required <= keys <= wanted:
+            raise ValueError(f"{kind}: payload keys {sorted(keys)}; it needs {sorted(required)} "
+                             f"and takes only {sorted(wanted)}")
         with self._tx() as conn:
             seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM brain_job").fetchone()[0]
             conn.execute(
@@ -101,14 +108,29 @@ class JobQueue:
             ).fetchone()
         return _job(row) if row else None
 
-    def finish(self, job_id: str, *, error: str | None) -> None:
-        """``done``, or ``failed`` with *error*."""
+    def finish(self, job_id: str, *, error: str | None, run_id: str | None = None) -> None:
+        """``done``, or ``failed`` with *error*; *run_id* names the run a ``start_run`` made."""
         with self._tx() as conn:
             conn.execute(
-                "UPDATE brain_job SET state = ?, error = ?, finished_at = ? WHERE job_id = ?",
+                "UPDATE brain_job SET state = ?, error = ?, finished_at = ?, "
+                "run_id = COALESCE(?, run_id) WHERE job_id = ?",
                 ("done" if error is None else "failed", error, datetime.now(UTC).isoformat(),
-                 job_id),
+                 run_id, job_id),
             )
+
+    def fail_running(self, error: str) -> list[str]:
+        """Fail every ``running`` job with *error*; the ids. For a worker that starts up.
+
+        shortcut: one worker per ledger file, upgrade to a heartbeat/lease if several
+        workers are needed.
+        """
+        with self._tx() as conn:
+            rows = conn.execute(
+                "UPDATE brain_job SET state = 'failed', error = ?, finished_at = ? "
+                "WHERE state = 'running' RETURNING job_id",
+                (error, datetime.now(UTC).isoformat()),
+            ).fetchall()
+        return sorted(row["job_id"] for row in rows)
 
     def get_job(self, job_id: str) -> Job | None:
         row = self._conn.execute("SELECT * FROM brain_job WHERE job_id = ?", (job_id,)).fetchone()

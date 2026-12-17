@@ -240,6 +240,10 @@ def run_slice(
     if index >= len(slices(config)):
         raise ValueError(f"run {run_id}: every slice has run")
     adopt_tested(ledger, run_id, config=config)
+    for p in ledger.proposals(run_id):  # manual mode: what nobody tested is closed off
+        if p["status"] == "proposed":
+            ledger.set_proposal_status(p["proposal_id"], "discarded",
+                                       "not tested before the next slice")
     rule_set = ledger.versions(run_id)[-1]
     start, end = slices(config)[index]
     warm, bars = _slice_bars(config, rule_set, index, load_bars)

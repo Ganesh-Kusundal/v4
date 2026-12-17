@@ -426,3 +426,26 @@ def test_a_final_validate_job_on_a_used_holdout_finishes_with_that_error(ledger)
     assert "HoldoutAlreadyUsed" in error
     assert (ledger.get_job(job).state, ledger.get_job(job).error) == ("failed", error)
     assert ledger.get_run(run)["state"] == "validated"
+
+
+def test_a_start_run_job_names_the_run_it_created(ledger):
+    job = ledger.enqueue("start_run", None, START)
+    _worker(ledger)()
+    assert ledger.get_job(job).run_id == ledger.list_runs()[0]["run_id"]
+
+
+def test_proposals_left_untested_are_discarded_when_the_next_slice_runs(ledger):
+    work = _worker(ledger)
+    ledger.enqueue("start_run", None, START)
+    work()
+    run = ledger.list_runs()[0]["run_id"]
+    ledger.enqueue("run_slice", run, {})
+    work()
+    first, second = ledger.proposals(run)
+    ledger.enqueue("test_proposal", run, {"proposal_id": first["proposal_id"]})
+    ledger.enqueue("run_slice", run, {})
+    assert work() == [None, None]
+    left = {p["proposal_id"]: p for p in ledger.proposals(run)}[second["proposal_id"]]
+    assert (left["status"], left["reason"]) == ("discarded", "not tested before the next slice")
+    assert {p["status"] for p in ledger.proposals(run)
+            if p["cycle_id"] == ledger.cycles(run)[-1]["cycle_id"]} == {"proposed"}
