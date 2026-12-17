@@ -640,6 +640,118 @@
         "title": "CoverageOut",
         "type": "object"
       },
+      "CriterionDto": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "number"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "threshold",
+          "value",
+          "passed"
+        ],
+        "title": "CriterionDto",
+        "type": "object"
+      },
+      "CycleDto": {
+        "additionalProperties": false,
+        "properties": {
+          "cycle_id": {
+            "title": "Cycle Id",
+            "type": "string"
+          },
+          "drawdown": {
+            "title": "Drawdown",
+            "type": "number"
+          },
+          "equity_end": {
+            "title": "Equity End",
+            "type": "number"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalDto"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticRowDto"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "scorecard": {
+            "$ref": "#/components/schemas/Scorecard"
+          },
+          "skipped_by_reason": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped By Reason",
+            "type": "object"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "window": {
+            "$ref": "#/components/schemas/WindowDto"
+          }
+        },
+        "required": [
+          "cycle_id",
+          "index",
+          "window",
+          "version",
+          "scorecard",
+          "rows",
+          "skipped_by_reason",
+          "equity_end",
+          "drawdown",
+          "proposals"
+        ],
+        "title": "CycleDto",
+        "type": "object"
+      },
+      "CyclesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleDto"
+            },
+            "title": "Cycles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cycles"
+        ],
+        "title": "CyclesResponse",
+        "type": "object"
+      },
       "DayStateResponse": {
         "additionalProperties": false,
         "description": "``GET /day-state`` \u2014 trading-day machine state (or 503 when unbound).",
@@ -826,6 +938,81 @@
         "title": "DeskWorkspaceResponse",
         "type": "object"
       },
+      "DiagnosticRowDto": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Loss"
+          },
+          "avg_win": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Win"
+          },
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "dimension": {
+            "title": "Dimension",
+            "type": "string"
+          },
+          "fees": {
+            "title": "Fees",
+            "type": "number"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "net_pnl": {
+            "title": "Net Pnl",
+            "type": "number"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          },
+          "worst_mae": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Mae"
+          }
+        },
+        "required": [
+          "dimension",
+          "bucket",
+          "n",
+          "wins",
+          "net_pnl",
+          "avg_win",
+          "avg_loss",
+          "fees",
+          "worst_mae"
+        ],
+        "title": "DiagnosticRowDto",
+        "type": "object"
+      },
       "EntityOut": {
         "properties": {
           "created_at": {
@@ -921,6 +1108,47 @@
           "revision"
         ],
         "title": "EntityPutOut",
+        "type": "object"
+      },
+      "EquityPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "time",
+          "value"
+        ],
+        "title": "EquityPoint",
+        "type": "object"
+      },
+      "FinalReportDto": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionDto"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "passed",
+          "criteria"
+        ],
+        "title": "FinalReportDto",
         "type": "object"
       },
       "FutureChainResponse": {
@@ -1078,6 +1306,35 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HardRailsDto": {
+        "additionalProperties": false,
+        "properties": {
+          "capital": {
+            "title": "Capital",
+            "type": "number"
+          },
+          "costs": {
+            "title": "Costs",
+            "type": "string"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown",
+            "type": "number"
+          },
+          "square_off": {
+            "title": "Square Off",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capital",
+          "max_drawdown",
+          "costs",
+          "square_off"
+        ],
+        "title": "HardRailsDto",
         "type": "object"
       },
       "HealthResponse": {
@@ -3381,6 +3638,86 @@
         "title": "MarketViewBody",
         "type": "object"
       },
+      "MenuFieldDto": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "off_allowed": {
+            "title": "Off Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "choices",
+          "low",
+          "high",
+          "off_allowed"
+        ],
+        "title": "MenuFieldDto",
+        "type": "object"
+      },
+      "MenuResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "grids": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {},
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Grids",
+            "type": "object"
+          },
+          "menu": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MenuFieldDto"
+            },
+            "title": "Menu",
+            "type": "object"
+          }
+        },
+        "required": [
+          "menu",
+          "grids"
+        ],
+        "title": "MenuResponse",
+        "type": "object"
+      },
       "MessageIn": {
         "properties": {
           "model": {
@@ -4556,6 +4893,69 @@
         "title": "ProfileResponse",
         "type": "object"
       },
+      "ProposalDto": {
+        "additionalProperties": false,
+        "properties": {
+          "diagnosis": {
+            "title": "Diagnosis",
+            "type": "string"
+          },
+          "diff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff"
+          },
+          "hypothesis": {
+            "title": "Hypothesis",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "proposal_id",
+          "source",
+          "diagnosis",
+          "hypothesis",
+          "diff",
+          "status",
+          "reason",
+          "trial"
+        ],
+        "title": "ProposalDto",
+        "type": "object"
+      },
       "ProposalResponse": {
         "additionalProperties": false,
         "properties": {
@@ -5461,6 +5861,249 @@
         "title": "RestrictionsResponse",
         "type": "object"
       },
+      "RuleSetDto": {
+        "additionalProperties": false,
+        "description": "``RuleSet.to_dict()``: its decimals travel as strings, as the ledger stores them.",
+        "properties": {
+          "entry_window": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entry Window",
+            "type": "array"
+          },
+          "gap_max_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Max Pct"
+          },
+          "loss_cooldown_bars": {
+            "title": "Loss Cooldown Bars",
+            "type": "integer"
+          },
+          "min_rel_volume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Rel Volume"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "regime_filter": {
+            "title": "Regime Filter",
+            "type": "string"
+          },
+          "risk_fraction": {
+            "title": "Risk Fraction",
+            "type": "string"
+          },
+          "side": {
+            "title": "Side",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "time_exit_bars": {
+            "title": "Time Exit Bars",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "vwap_side": {
+            "title": "Vwap Side",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "params",
+          "side",
+          "regime_filter",
+          "vwap_side",
+          "entry_window",
+          "gap_max_pct",
+          "min_rel_volume",
+          "loss_cooldown_bars",
+          "time_exit_bars",
+          "risk_fraction",
+          "version"
+        ],
+        "title": "RuleSetDto",
+        "type": "object"
+      },
+      "RunConfigDto": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "holdout_days": {
+            "title": "Holdout Days",
+            "type": "integer"
+          },
+          "max_proposals": {
+            "title": "Max Proposals",
+            "type": "integer"
+          },
+          "min_round_trips": {
+            "title": "Min Round Trips",
+            "type": "integer"
+          },
+          "slice_days": {
+            "title": "Slice Days",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "train_days": {
+            "title": "Train Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "symbols",
+          "timeframe",
+          "start",
+          "end",
+          "train_days",
+          "slice_days",
+          "holdout_days",
+          "min_round_trips",
+          "max_proposals"
+        ],
+        "title": "RunConfigDto",
+        "type": "object"
+      },
+      "RunDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/RunConfigDto"
+          },
+          "equity": {
+            "items": {
+              "$ref": "#/components/schemas/EquityPoint"
+            },
+            "title": "Equity",
+            "type": "array"
+          },
+          "final_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinalReportDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "hard_rails": {
+            "$ref": "#/components/schemas/HardRailsDto"
+          },
+          "holdout_used": {
+            "title": "Holdout Used",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "survivorship_note": {
+            "title": "Survivorship Note",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionDto"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Seconds"
+          }
+        },
+        "required": [
+          "run_id",
+          "strategy_id",
+          "state",
+          "started_at",
+          "finished_at",
+          "wall_seconds",
+          "config",
+          "hard_rails",
+          "versions",
+          "equity",
+          "holdout_used",
+          "final_report",
+          "survivorship_note"
+        ],
+        "title": "RunDetail",
+        "type": "object"
+      },
       "RunOut": {
         "properties": {
           "args": {
@@ -5523,6 +6166,50 @@
         "title": "RunStatusResponse",
         "type": "object"
       },
+      "RunSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "current_version": {
+            "title": "Current Version",
+            "type": "integer"
+          },
+          "cycles": {
+            "title": "Cycles",
+            "type": "integer"
+          },
+          "promotable": {
+            "title": "Promotable",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "strategy_id",
+          "state",
+          "started_at",
+          "cycles",
+          "current_version",
+          "promotable"
+        ],
+        "title": "RunSummary",
+        "type": "object"
+      },
       "RunSummaryOut": {
         "properties": {
           "args": {
@@ -5554,6 +6241,23 @@
           "created_at"
         ],
         "title": "RunSummaryOut",
+        "type": "object"
+      },
+      "RunsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "RunsResponse",
         "type": "object"
       },
       "SafetyKillSwitchResponse": {
@@ -5880,6 +6584,92 @@
           "results"
         ],
         "title": "ScannerRunResponse",
+        "type": "object"
+      },
+      "Scorecard": {
+        "additionalProperties": false,
+        "properties": {
+          "expectancy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy"
+          },
+          "fees": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fees"
+          },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          },
+          "round_trips": {
+            "title": "Round Trips",
+            "type": "integer"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          }
+        },
+        "required": [
+          "net_pnl",
+          "max_drawdown_pct",
+          "win_rate",
+          "expectancy",
+          "profit_factor",
+          "round_trips",
+          "fees"
+        ],
+        "title": "Scorecard",
         "type": "object"
       },
       "SearchResultItem": {
@@ -6242,6 +7032,106 @@
         "title": "ToolsOut",
         "type": "object"
       },
+      "TrialDto": {
+        "additionalProperties": false,
+        "properties": {
+          "scorecard": {
+            "$ref": "#/components/schemas/Scorecard"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "stress_scorecard": {
+            "$ref": "#/components/schemas/Scorecard"
+          }
+        },
+        "required": [
+          "scorecard",
+          "stress_scorecard",
+          "sharpe"
+        ],
+        "title": "TrialDto",
+        "type": "object"
+      },
+      "TriedDto": {
+        "additionalProperties": false,
+        "properties": {
+          "cycle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle"
+          },
+          "diff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "rule_hash": {
+            "title": "Rule Hash",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cycle",
+          "rule_hash",
+          "diff",
+          "status",
+          "reason",
+          "net_pnl"
+        ],
+        "title": "TriedDto",
+        "type": "object"
+      },
+      "TriedResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "tried": {
+            "items": {
+              "$ref": "#/components/schemas/TriedDto"
+            },
+            "title": "Tried",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tried"
+        ],
+        "title": "TriedResponse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -6280,6 +7170,29 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VersionDto": {
+        "additionalProperties": false,
+        "properties": {
+          "rule_hash": {
+            "title": "Rule Hash",
+            "type": "string"
+          },
+          "rule_set": {
+            "$ref": "#/components/schemas/RuleSetDto"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "rule_hash",
+          "rule_set"
+        ],
+        "title": "VersionDto",
         "type": "object"
       },
       "VolSurfaceDiagnosticsRequest": {
@@ -6545,6 +7458,25 @@
           }
         },
         "title": "VolSurfaceResponse",
+        "type": "object"
+      },
+      "WindowDto": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "WindowDto",
         "type": "object"
       },
       "WorkspaceDetail": {
@@ -8120,6 +9052,174 @@
         "summary": "Compute Transform Endpoint",
         "tags": [
           "charts"
+        ]
+      }
+    },
+    "/api/brain/menu": {
+      "get": {
+        "operationId": "get_menu_api_brain_menu_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MenuResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Menu",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs": {
+      "get": {
+        "operationId": "list_runs_api_brain_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_brain_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs/{run_id}/cycles": {
+      "get": {
+        "operationId": "get_cycles_api_brain_runs__run_id__cycles_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CyclesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cycles",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs/{run_id}/tried": {
+      "get": {
+        "operationId": "get_tried_api_brain_runs__run_id__tried_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tried",
+        "tags": [
+          "brain"
         ]
       }
     },

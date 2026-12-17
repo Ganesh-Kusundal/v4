@@ -587,6 +587,9 @@ def create_app(
     app.include_router(create_research_router(session))
     app.include_router(options_router)
     app.include_router(artifacts_router)
+    from tradex_interfaces.routes.brain import router as brain_router
+
+    app.include_router(brain_router)
     # Desk: construct from the already-booted session (one journal/engine/
     # broker). Candidate source is not yet wired by runtime (W4B assembly
     # inputs have no session-level supplier) — propose() therefore 404s
