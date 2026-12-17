@@ -23,7 +23,8 @@ it("proposal card shows diagnosis, hypothesis, diff, test result, status and rea
   expect(within(invalid).getByText(/not tested/i)).toBeInTheDocument();
 
   // The slice scorecard and the diagnostic table come from the cycle as stored.
-  expect(screen.getByText("-3.2%")).toBeInTheDocument();
+  expect(screen.getByText("-3.21%")).toBeInTheDocument(); // the ledger's -3.2145678901234, two decimals
+  expect(screen.getByText("620.12")).toBeInTheDocument(); // worst MAE, two decimals
   expect(screen.getByRole("table", { name: /diagnostics/i })).toBeInTheDocument();
   expect(screen.getByText(/vwap_side: 12/)).toBeInTheDocument();
 });

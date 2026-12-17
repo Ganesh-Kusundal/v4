@@ -76,6 +76,8 @@ export interface BrainRun {
   holdout_used: boolean;
   final_report: { passed: boolean; criteria: FinalCriterion[] } | null;
   survivorship_note: string;
+  /** Why a `failed` run failed (backend adds it with that state). */
+  error?: string | null;
 }
 
 /** Values other than `round_trips` are null when the slice had no trades. */
@@ -163,6 +165,16 @@ export interface GraphNode {
   /** The measured context row (action nodes). */
   row?: DiagnosticRow;
   lowSample?: boolean;
+}
+
+/** A run that ended early ("out": drawdown hit the limit; "failed"): its final validation cannot run. */
+export function isStopped(state: string): boolean {
+  return state === "out" || state === "failed";
+}
+
+/** A ledger float for display: two decimals, an unknown value "—". */
+export function fixed2(v: number | null | undefined): string {
+  return v == null || !Number.isFinite(v) ? "—" : v.toFixed(2);
 }
 
 /** Fewer measured trades than this and a context's counts say little: the page greys it. */

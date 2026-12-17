@@ -2152,7 +2152,8 @@
       "passed": "geçti",
       "notPassed": "geçmedi",
       "notRun": "Son doğrulama henüz çalışmadı.",
-      "holdoutUsed": "Ayrılan dönem kullanıldı."
+      "holdoutUsed": "Ayrılan dönem kullanıldı.",
+      "cannotRun": "Son doğrulama çalıştırılamaz: bu çalıştırma erken durdu."
     },
     "tried": {
       "title": "Denenen fikirler",
@@ -2189,6 +2190,18 @@
       "reason": "Gerekçe",
       "test": "Test",
       "discard": "Vazgeç"
+    },
+    "retry": "Yeniden dene",
+    "refresh": "Yenile",
+    "promotable": "Yükseltilebilir: {{value}}",
+    "yes": "evet",
+    "no": "hayır",
+    "measuredUnder": "Dilim s{{version}} ile ölçüldü",
+    "stopped": {
+      "out": "Bu çalıştırma durdu: düşüş sınıra ulaştı.",
+      "failed": "Bu çalıştırma başarısız oldu.",
+      "noValidation": "Son doğrulama çalıştırılamaz.",
+      "error": "Hata: {{message}}"
     }
   },
   "history": {

@@ -33,7 +33,7 @@ it("final report shows each criterion pass or fail and the verdict; without one 
         final_report: {
           passed: false,
           criteria: [
-            { name: "oos_sharpe", threshold: 1.0, value: -3.4, passed: false },
+            { name: "oos_sharpe", threshold: 1.0, value: -3.412345678, passed: false },
             { name: "round_trips", threshold: 30, value: 41, passed: true },
           ],
         },
@@ -45,6 +45,17 @@ it("final report shows each criterion pass or fail and the verdict; without one 
   const rows = within(table).getAllByRole("row");
   expect(within(rows[1]).getByText("oos_sharpe")).toBeInTheDocument();
   expect(within(rows[1]).getByText("fail")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("1.00")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("-3.41")).toBeInTheDocument();
   expect(within(rows[2]).getByText("pass")).toBeInTheDocument();
   expect(screen.getByText(/verdict: not passed/i)).toBeInTheDocument();
+});
+
+it("a run that stopped or failed says the final validation cannot run, not that it is pending", () => {
+  for (const state of ["out", "failed"]) {
+    const { unmount } = render(<DataPanel run={{ ...RUN, state }} tried={[]} />);
+    expect(screen.getByText(/final validation cannot run/i)).toBeInTheDocument();
+    expect(screen.queryByText(/has not run/i)).toBeNull();
+    unmount();
+  }
 });

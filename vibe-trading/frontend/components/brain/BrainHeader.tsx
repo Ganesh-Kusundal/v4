@@ -9,10 +9,32 @@ const BUTTON = "rounded-md border px-3 py-1.5 text-sm disabled:opacity-50";
 const PROFILES = ["sma_cross", "bracket_breakout", "mean_reversion"] as const;
 const PCT = new Intl.NumberFormat("en-IN", { style: "percent", maximumFractionDigits: 2 });
 
-interface Props {
+/** The run picker and Refresh: kept on screen even when the open run failed to load. */
+export function RunPicker({ runs, runId, onRun, onRefresh }: {
   runs: BrainRunSummary[];
-  run: BrainRun;
+  runId: string | null;
   onRun: (runId: string) => void;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="grid gap-1 text-sm">
+        <span>{t("brainLab.run")}</span>
+        <select value={runId ?? ""} onChange={(e) => onRun(e.target.value)} className={FIELD}>
+          {runs.map((r) => (
+            <option key={r.run_id} value={r.run_id}>{t("brainLab.runOption", { id: r.run_id, strategy: r.strategy_id, state: r.state })}</option>
+          ))}
+        </select>
+      </label>
+      <button type="button" onClick={onRefresh} className={cn(BUTTON, "py-2")}>{t("brainLab.refresh")}</button>
+    </div>
+  );
+}
+
+interface Props {
+  run: BrainRun;
+  promotable: boolean;
   version: number;
   onVersion: (version: number) => void;
   compare: number | null;
@@ -25,10 +47,10 @@ interface Props {
 /**
  * Profile, version and slice pickers, the run's hard rails as read-only pills, and the actions.
  * Starting a run and the actions arrive in a later task: their controls are present and disabled.
+ * The run picker is `RunPicker`, rendered by the page so a run that fails to load can be left.
  */
-export function BrainHeader({ runs, run, onRun, version, onVersion, compare, onCompare, cycles, cycleIndex, onCycle }: Props) {
+export function BrainHeader({ run, promotable, version, onVersion, compare, onCompare, cycles, cycleIndex, onCycle }: Props) {
   const { t } = useTranslation();
-  const promotable = runs.find((r) => r.run_id === run.run_id)?.promotable ?? false;
   const rails = run.hard_rails;
   const pills = [
     [t("brainLab.rails.capital"), formatInrCurrency(rails.capital, 0)],
@@ -58,15 +80,7 @@ export function BrainHeader({ runs, run, onRun, version, onVersion, compare, onC
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="grid gap-1 text-sm">
-          <span>{t("brainLab.run")}</span>
-          <select value={run.run_id} onChange={(e) => onRun(e.target.value)} className={FIELD}>
-            {runs.map((r) => (
-              <option key={r.run_id} value={r.run_id}>{t("brainLab.runOption", { id: r.run_id, strategy: r.strategy_id, state: r.state })}</option>
-            ))}
-          </select>
-        </label>
+      <div className="grid gap-3 sm:grid-cols-3">
         <label className="grid gap-1 text-sm">
           <span>{t("brainLab.version")}</span>
           <select value={version} onChange={(e) => onVersion(Number(e.target.value))} className={FIELD}>
@@ -105,8 +119,11 @@ export function BrainHeader({ runs, run, onRun, version, onVersion, compare, onC
         <div role="group" aria-label={t("brainLab.actions")} className="ms-auto flex flex-wrap items-center gap-1.5">
           <button type="button" disabled className={BUTTON}>{t("brainLab.runSlice")}</button>
           <button type="button" disabled className={BUTTON}>{t("brainLab.finalValidation")}</button>
-          {/* Wired in a later task; until then it does nothing even when the stored report says promotable. */}
-          <button type="button" disabled={!promotable} className={BUTTON}>{t("brainLab.promote")}</button>
+          {/* Promotion is not in this build: the button stays disabled; the run's flag is shown as text. */}
+          <button type="button" disabled aria-describedby="brain-promotable" className={BUTTON}>{t("brainLab.promote")}</button>
+          <span id="brain-promotable" className="text-xs text-muted-foreground">
+            {t("brainLab.promotable", { value: promotable ? t("brainLab.yes") : t("brainLab.no") })}
+          </span>
         </div>
       </div>
     </section>

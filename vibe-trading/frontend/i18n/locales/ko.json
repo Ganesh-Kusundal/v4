@@ -2152,7 +2152,8 @@
       "passed": "passed",
       "notPassed": "not passed",
       "notRun": "The final validation has not run.",
-      "holdoutUsed": "The holdout has been used."
+      "holdoutUsed": "The holdout has been used.",
+      "cannotRun": "The final validation cannot run: this run stopped early."
     },
     "tried": {
       "title": "Tried ideas",
@@ -2189,6 +2190,18 @@
       "reason": "Reason",
       "test": "Test",
       "discard": "Discard"
+    },
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "promotable": "Promotable: {{value}}",
+    "yes": "yes",
+    "no": "no",
+    "measuredUnder": "Slice measured under v{{version}}",
+    "stopped": {
+      "out": "This run stopped: drawdown reached the limit.",
+      "failed": "This run failed.",
+      "noValidation": "The final validation cannot run.",
+      "error": "Error: {{message}}"
     }
   },
   "history": {

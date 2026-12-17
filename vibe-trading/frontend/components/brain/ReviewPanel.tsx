@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { MetricsCard } from "@/components/chat/MetricsCard";
-import { diffText, lowSample, type BrainCycle, type BrainProposal, type Scorecard } from "@/lib/brain";
+import { diffText, fixed2, lowSample, type BrainCycle, type BrainProposal, type Scorecard } from "@/lib/brain";
 import { formatMetricVal } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
@@ -12,7 +12,7 @@ const asMetrics = (sc: Scorecard) => ({
   net_profit: sc.net_pnl, win_rate: sc.win_rate, expectancy: sc.expectancy,
   profit_factor: sc.profit_factor, num_round_trips: sc.round_trips, total_fees: sc.fees,
 });
-const pct = (v: number | null) => (v == null ? "—" : `${v}%`); // already a percentage in the ledger
+const pct = (v: number | null) => (v == null ? "—" : `${fixed2(v)}%`); // already a percentage in the ledger
 
 function ProposalCard({ p }: { p: BrainProposal }) {
   const { t } = useTranslation();
@@ -105,7 +105,7 @@ export function ReviewPanel({ cycle }: { cycle: BrainCycle | null }) {
                   <td className={NUM}>{formatMetricVal("avg_win", r.avg_win)}</td>
                   <td className={NUM}>{formatMetricVal("avg_loss", r.avg_loss)}</td>
                   <td className={NUM}>{formatMetricVal("total_fees", r.fees)}</td>
-                  <td className={NUM}>{r.worst_mae ?? "—"}</td>
+                  <td className={NUM}>{fixed2(r.worst_mae)}</td>
                 </tr>
               ))}
             </tbody>

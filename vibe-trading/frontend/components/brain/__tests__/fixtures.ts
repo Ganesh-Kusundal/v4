@@ -45,9 +45,9 @@ export const CYCLES: BrainCycle[] = [
   },
   {
     cycle_id: "c1", index: 1, window: { start: "2025-04-06", end: "2025-07-10" }, version: 2,
-    scorecard: SCORE,
+    scorecard: { ...SCORE, max_drawdown_pct: -3.2145678901234 },
     rows: [
-      { dimension: "trend", bucket: "chop", n: 12, wins: 3, net_pnl: -900.0, avg_win: 110.0, avg_loss: -85.0, fees: 1400.0, worst_mae: 620.0 },
+      { dimension: "trend", bucket: "chop", n: 12, wins: 3, net_pnl: -900.0, avg_win: 110.0, avg_loss: -85.0, fees: 1400.0, worst_mae: 620.1234567 },
       { dimension: "trend", bucket: "up", n: 40, wins: 22, net_pnl: 300.0, avg_win: null, avg_loss: null, fees: 800.0, worst_mae: null },
     ],
     skipped_by_reason: { vwap_side: 12 },

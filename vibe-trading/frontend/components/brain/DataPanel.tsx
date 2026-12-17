@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { diffText, type BrainRun, type TriedEntry } from "@/lib/brain";
+import { diffText, fixed2, isStopped, type BrainRun, type TriedEntry } from "@/lib/brain";
 import { cn } from "@/lib/utils";
 
 const HEADING = "text-xs font-medium uppercase tracking-wide text-muted-foreground";
@@ -15,7 +15,7 @@ export function DataPanel({ run, tried }: { run: BrainRun; tried: TriedEntry[] }
     [t("brainLab.data.slicing"), t("brainLab.data.slicingValue", { train: config.train_days, slice: config.slice_days, holdout: config.holdout_days })],
     [t("brainLab.data.squareOff"), run.hard_rails.square_off],
     [t("brainLab.data.state"), run.state],
-    [t("brainLab.data.wall"), run.wall_seconds == null ? "—" : t("brainLab.data.seconds", { seconds: run.wall_seconds })],
+    [t("brainLab.data.wall"), run.wall_seconds == null ? "—" : t("brainLab.data.seconds", { seconds: fixed2(run.wall_seconds) })],
   ];
 
   return (
@@ -53,8 +53,8 @@ export function DataPanel({ run, tried }: { run: BrainRun; tried: TriedEntry[] }
                 {run.final_report.criteria.map((c) => (
                   <tr key={c.name}>
                     <td className="font-mono">{c.name}</td>
-                    <td className="text-end tabular-nums">{c.threshold}</td>
-                    <td className="text-end tabular-nums">{c.value ?? "—"}</td>
+                    <td className="text-end tabular-nums">{fixed2(c.threshold)}</td>
+                    <td className="text-end tabular-nums">{fixed2(c.value)}</td>
                     <td className={cn("text-end font-medium", c.passed ? "text-success" : "text-danger")}>
                       {c.passed ? t("brainLab.final.pass") : t("brainLab.final.fail")}
                     </td>
@@ -67,7 +67,7 @@ export function DataPanel({ run, tried }: { run: BrainRun; tried: TriedEntry[] }
             </p>
           </>
         ) : (
-          <p className="text-muted-foreground">{t("brainLab.final.notRun")}</p>
+          <p className="text-muted-foreground">{isStopped(run.state) ? t("brainLab.final.cannotRun") : t("brainLab.final.notRun")}</p>
         )}
         {run.holdout_used ? <p className="text-xs text-muted-foreground">{t("brainLab.final.holdoutUsed")}</p> : null}
       </section>

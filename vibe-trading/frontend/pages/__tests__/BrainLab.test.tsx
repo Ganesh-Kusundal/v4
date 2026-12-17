@@ -101,12 +101,77 @@ it("a failed fetch shows the error, not an empty page", async () => {
   render(<BrainLab />);
   expect(await screen.findByRole("alert")).toHaveTextContent("ledger unreadable (500)");
   expect(screen.queryByText(/tradex-brain run/)).toBeNull();
+  apiMock.getBrainRuns.mockResolvedValue({ runs: [SUMMARY] });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("region", { name: "Action" })).toBeInTheDocument();
 });
 
-it("a failed run fetch shows the error too", async () => {
-  apiMock.getBrainCycles.mockRejectedValue(new Error("unknown run"));
+it("a failed run fetch keeps the run picker: another run opens, and Retry refetches", async () => {
+  const RUN_A = { ...SUMMARY, run_id: "run-a", started_at: 1765000000 };
+  apiMock.getBrainRuns.mockResolvedValue({ runs: [SUMMARY, RUN_A] });
+  apiMock.getBrainRun.mockImplementation(async (id: string) => ({ ...RUN, run_id: id }));
+  apiMock.getBrainCycles.mockImplementation(async (id: string) => {
+    if (id === "run-b") throw new Error("unknown run");
+    return { cycles: CYCLES };
+  });
   render(<BrainLab />);
   expect(await screen.findByRole("alert")).toHaveTextContent("unknown run");
+  const picker = screen.getByRole("combobox", { name: "Run" });
+
+  // Retry asks again for the same run.
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(apiMock.getBrainCycles.mock.calls.filter(([id]) => id === "run-b")).toHaveLength(2));
+  expect(await screen.findByRole("alert")).toHaveTextContent("unknown run");
+
+  fireEvent.change(picker, { target: { value: "run-a" } });
+  expect(await screen.findByRole("region", { name: "Action" })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a stopped run says drawdown reached the limit and the final validation cannot run", async () => {
+  apiMock.getBrainRun.mockResolvedValue({ ...RUN, state: "out" });
+  await renderReady();
+  const banner = screen.getByRole("status");
+  expect(banner).toHaveTextContent(/drawdown reached the limit/i);
+  expect(banner).toHaveTextContent(/final validation cannot run/i);
+  expect(screen.queryByText(/final validation has not run/i)).toBeNull();
+});
+
+it("a failed run says so and shows its error", async () => {
+  apiMock.getBrainRun.mockResolvedValue({ ...RUN, state: "failed", error: "lake partition unreadable" });
+  await renderReady();
+  const banner = screen.getByRole("status");
+  expect(banner).toHaveTextContent(/run failed/i);
+  expect(banner).toHaveTextContent("lake partition unreadable");
+  expect(banner).toHaveTextContent(/final validation cannot run/i);
+});
+
+it("a finished run shows no stopped banner", async () => {
+  await renderReady();
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("promote stays disabled even for a promotable run, and says whether the run is promotable", async () => {
+  apiMock.getBrainRuns.mockResolvedValue({ runs: [{ ...SUMMARY, promotable: true }] });
+  await renderReady();
+  expect(screen.getByRole("button", { name: "Promote" })).toBeDisabled();
+  expect(screen.getByText("Promotable: yes")).toBeInTheDocument();
+});
+
+it("notes which version the open slice was measured under when another version is selected", async () => {
+  await renderReady();
+  expect(screen.queryByText(/slice measured under/i)).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: "Version" }), { target: { value: "1" } });
+  expect(screen.getByText("Slice measured under v2")).toBeInTheDocument();
+});
+
+it("Refresh refetches the run list and the open run", async () => {
+  await renderReady();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(apiMock.getBrainRuns).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(apiMock.getBrainCycles).toHaveBeenCalledTimes(2));
+  expect(apiMock.getBrainRun).toHaveBeenLastCalledWith("run-b");
+  expect(screen.getByRole("region", { name: "Action" })).toBeInTheDocument();
 });
 
 it("replay tab plays a symbol of the run over the open slice's window", async () => {
