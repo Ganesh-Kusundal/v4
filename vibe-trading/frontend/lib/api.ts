@@ -202,6 +202,39 @@ export interface TradeMarker {
   qty?: number;
   reason?: string;
   text?: string;
+  /** Protective levels the order carried; null when it had none. */
+  stop?: number | null;
+  target?: number | null;
+  /** A research run's fill the engine refused; it never opened or closed anything. */
+  rejected?: boolean;
+}
+
+/** One closed position, straight from the server. P&L is before fees; times are epoch seconds. */
+export interface RoundTrip {
+  instrument: string;
+  entry_time: number;
+  exit_time: number;
+  side: "LONG" | "SHORT";
+  qty: number;
+  entry_price: number;
+  exit_price: number;
+  gross_pnl: number;
+  return_pct: number;
+  holding_minutes: number;
+  exit_reason: string | null;
+}
+
+/** A strategy a research run accepts (`GET /api/analytics/strategies` `backtestable`). */
+export interface BacktestStrategy {
+  id: string;
+  params: { name: string; type: string; default: number }[];
+}
+
+/** One `GET /api/analytics/indicators` entry; `overlay` ones draw on the price pane. */
+export interface IndicatorCatalogueEntry {
+  id: string;
+  name: string;
+  placement: "overlay" | "pane";
 }
 
 export interface IndicatorPoint {
@@ -223,6 +256,9 @@ export interface BacktestMetrics {
   sharpe: number;
   win_rate: number;
   trade_count: number;
+  // At runtime the server sends null for a metric it cannot define (no trades, no loss, intraday
+  // CAGR). The index stays `number` because Compare/runCards/StrategyResearchDashboard type their
+  // metrics as Record<string, number>; read these through formatMetricVal, which takes null.
   [key: string]: number;
 }
 
@@ -298,18 +334,19 @@ export interface ValidationData {
 }
 
 export interface RiskDrawdownPeriod {
-  peak: string | null;
-  trough: string | null;
-  recovery: string | null;
+  // Strings from the portfolio X-ray; epoch seconds from a backtest's equity curve.
+  peak: string | number | null;
+  trough: string | number | null;
+  recovery: string | number | null;
   depth: number;
   duration_bars: number;
 }
 
 export type RiskDrawdownEpisodes = {
-  basis: "constant_weight_model";
+  basis: "constant_weight_model" | "equity_curve";
   duration_unit: "bars";
   recovery_rtol: number;
-  limit: number;
+  limit?: number;
 } & (
   | { available: true; reason: null; total: number; items: RiskDrawdownPeriod[]; current: RiskDrawdownPeriod | null }
   | { available: false; reason: "missing_return_observations" | "empty_path" | "non_finite_wealth" | "non_positive_wealth"; total: null; items: []; current: null }
@@ -457,6 +494,14 @@ export interface RunData {
   indicator_series?: Record<string, Record<string, IndicatorPoint[]>>;
   trade_markers?: TradeMarker[];
   equity_curve?: EquityPoint[];
+  benchmark_curve?: EquityPoint[];
+  round_trips?: RoundTrip[];
+  /** Equity-curve drawdown episodes (times are epoch seconds); not part of `risk_xray`. */
+  drawdown_episodes?: RiskDrawdownEpisodes;
+  /** Backtest result's `source` (e.g. "datalake"), in-window bar count and square-off flag. */
+  source?: string;
+  bars_used?: number;
+  square_off_applied?: boolean;
   trade_log?: Array<Record<string, string>>;
   artifacts_equity_csv?: Array<Record<string, string>>;
   artifacts_metrics_csv?: Array<Record<string, string>>;
@@ -889,18 +934,19 @@ function llmSettingsView(out: S["LlmSettingsOut"]): LLMSettings {
 function toRunData(wire: S["ResearchRunResponse"]): RunData {
   const result = (wire.result ?? null) as Record<string, unknown> | null;
   const metrics = (result?.metrics as BacktestMetrics | undefined) ?? undefined;
-  const rawCurve = Array.isArray(result?.equity_curve) ? (result?.equity_curve as Array<Record<string, unknown>>) : [];
-  const equity_curve: EquityPoint[] = rawCurve.map((point) => ({
-    time: (() => { const v = point.time ?? point.timestamp ?? point.date; return typeof v === "string" ? v : String(v ?? ""); })(),
-    equity: (point.equity ?? point.value) as string | number,
-    drawdown: (point.drawdown ?? "") as string | number,
-  }));
+  const toCurve = (raw: unknown): EquityPoint[] =>
+    (Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : []).map((point) => ({
+      time: (() => { const v = point.time ?? point.timestamp ?? point.date; return typeof v === "string" ? v : String(v ?? ""); })(),
+      equity: (point.equity ?? point.value) as string | number,
+      drawdown: (point.drawdown ?? "") as string | number,
+    }));
+  const equity_curve = toCurve(result?.equity_curve);
   const trades = Array.isArray(result?.trades) ? (result?.trades as Array<Record<string, unknown>>) : [];
   return {
     status: wire.status,
     run_id: wire.run_id,
     mode: wire.mode,
-    fill_model: wire.fill_model,
+    fill_model: wire.fill_model ?? (result?.fill_model as string | undefined),
     spec_hash: wire.spec_hash,
     created_at: wire.created_at,
     finished_at: wire.finished_at,
@@ -909,13 +955,23 @@ function toRunData(wire: S["ResearchRunResponse"]): RunData {
     result,
     metrics,
     equity_curve,
+    benchmark_curve: Array.isArray(result?.benchmark_curve) ? toCurve(result?.benchmark_curve) : undefined,
+    drawdown_episodes: result?.drawdown_episodes as RiskDrawdownEpisodes | undefined,
+    round_trips: Array.isArray(result?.round_trips) ? (result?.round_trips as RoundTrip[]) : undefined,
+    source: result?.source as string | undefined,
+    bars_used: result?.bars_used as number | undefined,
+    square_off_applied: result?.square_off_applied as boolean | undefined,
     trade_markers: trades.map((t) => ({
-      time: str(t.time),
+      // The run result stamps fills in epoch seconds (a number); str() would turn that into "".
+      time: t.time == null ? "" : String(t.time),
       code: str(t.code),
       side: (str(t.side, "BUY") === "SELL" ? "SELL" : "BUY") as TradeMarker["side"],
       price: Number(t.price ?? 0),
       qty: t.qty === undefined ? undefined : Number(t.qty),
       reason: str(t.reason),
+      stop: t.stop === undefined ? undefined : (t.stop as number | null),
+      target: t.target === undefined ? undefined : (t.target as number | null),
+      rejected: t.rejected === undefined ? undefined : t.rejected === true,
     })),
     artifacts_positions_csv: Array.isArray(result?.positions)
       ? (result?.positions as Array<Record<string, string>>)
@@ -1379,6 +1435,32 @@ export const api = {
         volume: bar.v,
       })),
     };
+  },
+
+  /* Backtesting Lab: the strategies a research run accepts, each with its params and server defaults. */
+  getBacktestStrategies: async (): Promise<BacktestStrategy[]> => {
+    const wire = await getJson<S["StrategiesResponse"]>("/api/analytics/strategies");
+    return wire.backtestable as unknown as BacktestStrategy[];
+  },
+
+  /* The backend indicator registry (ids, placement, plots). */
+  getIndicatorCatalogue: async (): Promise<IndicatorCatalogueEntry[]> => {
+    const wire = await getJson<S["IndicatorCatalogueResponse"]>("/api/analytics/indicators");
+    return wire.indicators as unknown as IndicatorCatalogueEntry[];
+  },
+
+  /* One registered indicator over a datalake window, as chart series keyed `${id}.${plot}`
+     (a key the chart cannot mistake for its built-in overlays); null warm-up points are dropped. */
+  computeIndicator: async (body: S["IndicatorComputeRequest"], signal?: AbortSignal): Promise<Record<string, IndicatorPoint[]>> => {
+    const wire = await postJson<S["IndicatorComputeResponse"]>("/api/analytics/indicators/compute", body, { signal });
+    const out: Record<string, IndicatorPoint[]> = {};
+    for (const point of wire.points) {
+      for (const [plot, value] of Object.entries(point)) {
+        if (plot === "time" || typeof value !== "number") continue;
+        (out[`${wire.id}.${plot}`] ??= []).push({ time: String(point.time), value });
+      }
+    }
+    return out;
   },
 };
 
