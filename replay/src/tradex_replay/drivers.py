@@ -91,12 +91,20 @@ def run_backtest(
         if reusable is not None:
             return pickle.loads(store.result_bytes(reusable.run_id))  # noqa: S301
 
-    _pre_signals = len(getattr(strategy, "signals", []) or [])
     if strategy not in pipeline.strategy_instances:
         pipeline.register_strategy(strategy)
     version = str(getattr(strategy, "version", "1.0.0"))
 
-    for event in data:
+    warmup_count = min(int(getattr(data, "warmup_count", 0) or 0), len(data))
+    if warmup_count:
+        for event in data[:warmup_count]:
+            if pipeline.on_handler_error == "abort" and pipeline.pipeline_errors:
+                break
+            pipeline.step(event, warmup=True)
+        pipeline.end_warmup()
+    _pre_signals = len(getattr(strategy, "signals", []) or [])
+
+    for event in data[warmup_count:]:
         if pipeline.on_handler_error == "abort" and pipeline.pipeline_errors:
             break
         pipeline.step(event)

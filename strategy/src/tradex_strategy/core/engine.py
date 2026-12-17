@@ -229,6 +229,18 @@ class ReactiveStrategyEngine:
         self._latest_quotes: dict[InstrumentId, Quote] = {}
         self._positions_provider = positions_provider
         self._balance_provider = balance_provider
+        # Warmup mode: bars prime analytics and strategy rolling state, but
+        # emit no orders and flush no pending queue. Set only around a
+        # backtest warmup boundary (Pipeline.step(warmup=True)).
+        self._warmup = False
+
+    def begin_warmup(self) -> None:
+        """Enter warmup: ingest bars into strategies without publishing orders."""
+        self._warmup = True
+
+    def end_warmup(self) -> None:
+        """Leave warmup; the next bar is a requested-window bar."""
+        self._warmup = False
 
     def _make_context(self, **overrides: Any) -> StrategyContext:
         """Create a StrategyContext with current engine state.
@@ -381,7 +393,7 @@ class ReactiveStrategyEngine:
                     self._bar_count_by_instrument[inst_id] = (
                         self._bar_count_by_instrument.get(inst_id, 0) + 1
                     )
-                if self._fill_reference == "next_open":
+                if self._fill_reference == "next_open" and not self._warmup:
                     # Fill prior deferred orders at THIS bar's open, then let the
                     # strategy evaluate the bar (its own signal waits for the next).
                     self._flush_pending(candle)
@@ -408,7 +420,8 @@ class ReactiveStrategyEngine:
                 strategy_id=strategy.strategy_id,
             )
             result = strategy.on_bar(ctx, candle)
-            self._maybe_publish_order(result, strategy, candle)
+            if not self._warmup:
+                self._maybe_publish_order(result, strategy, candle)
             return result
         return handler
 

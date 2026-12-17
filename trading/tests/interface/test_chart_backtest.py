@@ -130,7 +130,20 @@ class TestBacktestEndpoint:
         if len(candles) < 25:
             pytest.skip("window too thin for sma(20)")
 
-        direct = _engine_with_costs(_CAPITAL).run(_strategy(instrument), candles)
+        # The route reports the requested window only: warmup bars prime the
+        # strategy but are not marks. Align the direct run at the same boundary.
+        from tradex_application.backtest_runs import BacktestTape
+
+        windowed = [c for c in candles if c.timestamp < end]
+        warmup_count = sum(1 for c in windowed if c.timestamp < start)
+        direct = _engine_with_costs(_CAPITAL).run(
+            _strategy(instrument),
+            BacktestTape(
+                windowed,
+                warmup_count=warmup_count,
+                window_start=start,
+            ),
+        )
         resp = client.post(
             "/api/analytics/backtest",
             json={**_WINDOW, "strategy": "sma_cross", "initial_capital": _CAPITAL},

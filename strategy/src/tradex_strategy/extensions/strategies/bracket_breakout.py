@@ -141,6 +141,11 @@ class BracketBreakoutStrategy:
     def on_stop(self, context: StrategyContext) -> None:
         """No-op stop hook."""
 
+    def reset_after_warmup(self) -> None:
+        """Drop transient position state primed by warmup bars, keep rolling bars."""
+        self._position = None
+        self._exit_due = None
+
     def on_bar(self, context: StrategyContext, candle: Any) -> Signal | None:
         """Protect an open position, else look for a breakout to enter on."""
         high = float(candle.ohlc.high.value)

@@ -204,6 +204,42 @@ def test_a_position_that_rides_overnight_is_counted(client):
     assert _ist(result["round_trips"][-1]["exit_time"]).date() == _DAYS[1]
 
 
+def test_chart_and_research_agree_on_the_in_window_run():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from tradex_interfaces.routes.chart import create_chart_router
+
+    app = FastAPI()
+    app.include_router(create_chart_router(None))
+    app.include_router(create_research_router())
+    client = TestClient(app)
+
+    params = {"fast": 5, "slow": 20}
+    researched = _run(client, symbol="ZZWAVE", strategy="sma_cross", params=params)
+    resp = client.post(
+        "/api/analytics/backtest",
+        json={
+            "exchange": "NSE",
+            "symbol": "ZZWAVE",
+            "interval": "5m",
+            "strategy": "sma_cross",
+            "params": params,
+            "initial_capital": 100000,
+            "from": _epoch(_DAYS[0]),
+            "to": _epoch(_DAYS[1] + timedelta(days=1)),
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    chart = resp.json()
+    # The old chart contract is unchanged: these keys and no research report.
+    assert {"metrics", "equity_curve", "trades"} <= set(chart)
+    assert not {"round_trips", "benchmark_curve", "source"} & set(chart)
+    for key in _OLD_METRIC_KEYS:
+        assert chart["metrics"][key] == pytest.approx(researched["metrics"][key]), key
+    assert chart["equity_curve"] == researched["equity_curve"]
+    assert chart["trades"] == researched["trades"]
+
+
 def test_report_keys_leave_the_old_payload_untouched():
     from tradex_interfaces.routes import chart
 

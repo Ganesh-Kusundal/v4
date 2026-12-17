@@ -1,0 +1,275 @@
+"""The canonical backtest run service runs only the requested window.
+
+Warmup bars feed indicator and strategy state, but they are not trades, marks,
+benchmarks or day counts. These tests pin that boundary at the service, plus the
+first-bar indicator value a naive trim would lose.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from tradex_domain import make_candle
+from tradex_domain.enums import Timeframe
+from tradex_domain.instruments import Equity
+
+from tradex_application.backtest_runs import (
+    BacktestRunService,
+    BacktestRunSpec,
+)
+
+_INSTRUMENT = Equity.of("NSE", "TEST")
+_TF = Timeframe.M5
+_WARMUP_DAY = date(2026, 6, 1)
+_WINDOW_DAY = date(2026, 6, 2)
+
+
+def _candle(
+    day: date,
+    hour: int,
+    minute: int,
+    close: float,
+    *,
+    open_: float | None = None,
+    high: float | None = None,
+    low: float | None = None,
+) -> Any:
+    open_price = close if open_ is None else open_
+    return make_candle(
+        _INSTRUMENT,
+        _TF,
+        open=open_price,
+        high=close if high is None else high,
+        low=close if low is None else low,
+        close=close,
+        volume=1_000,
+        timestamp=datetime(day.year, day.month, day.day, hour, minute),
+    )
+
+
+def _engine_factory(initial_capital: Any = None) -> Any:
+    from tradex_execution.fees import FeeCalculator
+    from tradex_execution.risk import RiskManager
+    from tradex_execution.slippage import PercentageSlippageModel
+    from tradex_replay.backtest import BacktestEngine
+
+    risk = RiskManager(allow_short=True)
+    risk.fail_closed_cash = True
+    return BacktestEngine(
+        initial_capital=int(initial_capital or 100_000),
+        fee_calculator=FeeCalculator(),
+        slippage_model=PercentageSlippageModel(Decimal("0.0005")),
+        risk_manager=risk,
+    )
+
+
+class _Loader:
+    def __init__(self, candles: list[Any]) -> None:
+        self.candles = candles
+        self.calls: list[tuple[Any, Any, datetime, datetime]] = []
+
+    def __call__(self, instrument: Any, timeframe: Any, start: datetime, end: datetime) -> list[Any]:
+        self.calls.append((instrument, timeframe, start, end))
+        return list(self.candles)
+
+
+class _Service:
+    def __init__(self, candles: list[Any], *, warmup: timedelta = timedelta(days=1)) -> None:
+        self.loader = _Loader(candles)
+        self.warmup = warmup
+        self.service = BacktestRunService(
+            loader=self.loader,
+            engine_factory=_engine_factory,
+        )
+
+    def run(self, **overrides: Any) -> Any:
+        start = datetime.combine(_WINDOW_DAY, datetime.min.time())
+        end = datetime.combine(_WINDOW_DAY + timedelta(days=1), datetime.min.time())
+        fields: dict[str, Any] = {
+            "instrument": _INSTRUMENT,
+            "timeframe": _TF,
+            "start": start,
+            "end": end,
+            "strategy_id": "sma_cross",
+            "params": {"fast": 2, "slow": 3},
+            "initial_capital": 100_000,
+            "warmup": self.warmup,
+        }
+        fields.update(overrides)
+        return self.service.run(BacktestRunSpec(**fields))
+
+
+def _warmup_candles() -> list[Any]:
+    # 09:15 10, 09:20 10, 09:25 12, 09:30 12: a crossover on the warmup day
+    # that would have entered at the 09:30 open if warmup bars traded.
+    return [
+        _candle(_WARMUP_DAY, 9, 15, 10),
+        _candle(_WARMUP_DAY, 9, 20, 10),
+        _candle(_WARMUP_DAY, 9, 25, 12),
+        _candle(_WARMUP_DAY, 9, 30, 12),
+    ]
+
+
+def _window_candles() -> list[Any]:
+    # The same shape on the requested day: the golden SMA values on the first
+    # requested bar are fast = (12 + 10) / 2 = 11 and slow = (12 + 12 + 10) / 3.
+    return [
+        _candle(_WINDOW_DAY, 9, 15, 10),
+        _candle(_WINDOW_DAY, 9, 20, 10),
+        _candle(_WINDOW_DAY, 9, 25, 12),
+        _candle(_WINDOW_DAY, 9, 30, 12),
+    ]
+
+
+def test_only_requested_window_is_reported() -> None:
+    candles = _warmup_candles() + _window_candles()
+    runner = _Service(candles)
+
+    output = runner.run()
+
+    start = datetime.combine(_WINDOW_DAY, datetime.min.time())
+    end = datetime.combine(_WINDOW_DAY + timedelta(days=1), datetime.min.time())
+    assert runner.loader.calls == [(_INSTRUMENT, _TF, start - timedelta(days=1), end)]
+    assert output.bars_used == len(_window_candles())
+    assert output.warmup_bars == len(_warmup_candles())
+    assert output.window_start == start
+    assert output.source == "datalake"
+    assert [c.timestamp for c in output.window_candles] == [
+        c.timestamp for c in _window_candles()
+    ]
+
+    first_window = output.window_candles[0].timestamp
+    assert output.result.fills, "the warmed run should trade in the window"
+    assert all(f["time"] >= first_window for f in output.result.fills)
+    assert all(f["time"].date() == _WINDOW_DAY for f in output.result.fills)
+    assert all(s.timestamp >= first_window for s in output.result.trades)
+
+    # Seed + one mark per requested bar, never per warmup bar.
+    assert len(output.result.equity_curve) == len(output.window_candles) + 1
+
+    # What the report builder sees is the requested window only: the benchmark
+    # and equity curves line up on those timestamps and count.
+    closes = [float(c.ohlc.close.value) for c in output.window_candles]
+    assert len(closes) == len(_window_candles())
+    assert all(c.timestamp < first_window for c in _warmup_candles())
+
+
+def test_warmup_primes_indicator_on_first_requested_bar() -> None:
+    runner = _Service(_warmup_candles() + _window_candles())
+
+    output = runner.run()
+
+    first_window = output.window_candles[0].timestamp
+    signals_at_open = [s for s in output.result.trades if s.timestamp == first_window]
+    assert [s.reason for s in signals_at_open] == ["sma_cross_down"]
+
+
+def test_cagr_span_uses_requested_window_not_warmup() -> None:
+    from tradex_analytics.reports import cagr
+
+    # 40-day window ending long after a one-day warmup. The first window bar
+    # crosses up (fast=1, slow=2) and the last mark records the move.
+    warmup = [
+        _candle(date(2026, 1, 1), 9, 15, 100),
+        _candle(date(2026, 1, 1), 9, 20, 100),
+    ]
+    window = [
+        _candle(date(2026, 1, 2), 9, 15, 110),
+        _candle(date(2026, 1, 2), 9, 20, 110, open_=110),
+        _candle(date(2026, 2, 11), 9, 15, 120),
+    ]
+    runner = _Service(warmup + window, warmup=timedelta(days=1))
+    spec_overrides = {
+        "params": {"fast": 1, "slow": 2},
+        "start": datetime(2026, 1, 2),
+        "end": datetime(2026, 2, 12),
+    }
+    output = runner.service.run(
+        BacktestRunSpec(
+            instrument=_INSTRUMENT,
+            timeframe=_TF,
+            start=spec_overrides["start"],
+            end=spec_overrides["end"],
+            strategy_id="sma_cross",
+            params=spec_overrides["params"],
+            initial_capital=100_000,
+            warmup=timedelta(days=1),
+        )
+    )
+    assert output.result.total_return > 0
+    window_span = (
+        output.window_candles[-1].timestamp - output.window_candles[0].timestamp
+    ).total_seconds() / 86400
+    all_span = (
+        (warmup + window)[-1].timestamp - (warmup + window)[0].timestamp
+    ).total_seconds() / 86400
+    assert window_span == 40.0
+    assert all_span == 41.0
+    assert cagr(output.result.total_return, window_span) != cagr(
+        output.result.total_return, all_span
+    )
+
+
+def test_open_at_day_end_ignores_warmup() -> None:
+    from tradex_analytics import days_open_at_close
+
+    # The warmup day ends at 09:30 while holding a position from its warmup
+    # signal; the requested day is squared off at 15:00.
+    warmup = _warmup_candles()
+    window = [
+        _candle(_WINDOW_DAY, 9, 15, 10),
+        _candle(_WINDOW_DAY, 9, 20, 10),
+        _candle(_WINDOW_DAY, 9, 25, 12),
+        _candle(_WINDOW_DAY, 9, 30, 12),
+        _candle(_WINDOW_DAY, 14, 55, 12),
+        _candle(_WINDOW_DAY, 15, 0, 12),
+    ]
+    output = _Service(warmup + window).run(
+        params={
+            "fast": 2,
+            "slow": 3,
+            "square_off_time": "15:00",
+        }
+    )
+
+    assert output.square_off_applied is True
+    assert all(f["time"].date() == _WINDOW_DAY for f in output.result.fills)
+    assert (
+        days_open_at_close(
+            output.result.fills,
+            [c.timestamp for c in output.window_candles],
+        )
+        == 0
+    )
+
+
+def test_bracket_position_from_warmup_does_not_hold_the_window() -> None:
+    # Warmup breaks out on its third bar, which would leave _position set.
+    warmup = [
+        _candle(_WARMUP_DAY, 9, 15, 100, high=101, low=99),
+        _candle(_WARMUP_DAY, 9, 20, 100, high=101, low=99),
+        _candle(_WARMUP_DAY, 9, 25, 110, high=111, low=109),
+    ]
+    window = [
+        _candle(_WINDOW_DAY, 9, 15, 120, high=121, low=119),
+        _candle(_WINDOW_DAY, 9, 20, 120, high=121, low=119),
+    ]
+    output = _Service(warmup + window).run(
+        strategy_id="bracket_breakout",
+        params={"lookback": 2, "atr_period": 2, "stop_atr": 1.0, "reward": 2.0},
+    )
+
+    first_window = output.window_candles[0].timestamp
+    entries = [s for s in output.result.trades if s.timestamp == first_window]
+    assert [s.reason for s in entries] == ["breakout_up"]
+
+
+def test_empty_requested_window_raises_no_bars_even_with_warmup() -> None:
+    from tradex_application.backtest_runs import BacktestNoBarsError
+
+    runner = _Service(_warmup_candles())
+    with pytest.raises(BacktestNoBarsError):
+        runner.run()

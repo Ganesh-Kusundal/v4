@@ -25,8 +25,6 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
-from tradex_domain.timeframe import interval_seconds
-
 from tradex_interfaces.contracts import (
     ResearchPlanRequest,
     ResearchRunListItem,
@@ -171,6 +169,7 @@ def _validate_submit(body: ResearchPlanRequest) -> tuple[Any, str]:
 
 
 def _execute_backtested(body: ResearchPlanRequest) -> dict[str, Any]:
+    from tradex_application.backtest_runs import BacktestRunService, BacktestRunSpec
     from tradex_interfaces.routes.chart import INTERVAL_TIMEFRAME
 
     if not body.universe:
@@ -178,28 +177,34 @@ def _execute_backtested(body: ResearchPlanRequest) -> dict[str, Any]:
     instrument = _parse_instrument_id(body.universe[0])
     tf = INTERVAL_TIMEFRAME[body.interval]
     start, end = _window(body.from_utc, body.to_utc)
-    candles = _backtest_candles(instrument, tf, start - timedelta(days=1), end)
-    if not candles:
-        raise ValueError(
-            f"no bars for {instrument.instrument_id} in the requested window"
+    service = BacktestRunService(
+        loader=_backtest_candles,
+        engine_factory=_backtest_engine,
+        strategy_factory=lambda strategy_id, inst, params: _build_strategy(
+            strategy_id, inst, params
+        ),
+    )
+    output = service.run(
+        BacktestRunSpec(
+            instrument=instrument,
+            timeframe=tf,
+            start=start,
+            end=end,
+            strategy_id=body.strategy.id,
+            params=dict(body.strategy.params),
+            initial_capital=body.initial_capital,
+            warmup=timedelta(days=1),
+            source="datalake",
         )
-    params = dict(body.strategy.params)
-    square_off = params.pop("square_off_time", None)
-    strategy = _build_strategy(body.strategy.id, instrument, params)
-    if square_off is not None:
-        from tradex_strategy.core.square_off import SquareOff, parse_square_off
-
-        strategy = SquareOff(strategy, parse_square_off(str(square_off)), interval_seconds(tf))
-    engine = _backtest_engine(body.initial_capital)
-    result = engine.run(strategy, candles)
+    )
     payload = _backtest_driver_payload(
-        result,
-        candles,
+        output.result,
+        output.window_candles,
         report=True,
         initial_capital=body.initial_capital,
-        square_off=square_off is not None,
+        square_off=output.square_off_applied,
     )
-    payload["source"] = "datalake"
+    payload["source"] = output.source
     return payload
 
 

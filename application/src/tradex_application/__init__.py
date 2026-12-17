@@ -7,6 +7,13 @@ results, and raises domain/application-level errors — zero HTTP coupling.
 
 from __future__ import annotations
 
+from tradex_application.backtest_runs import (
+    BacktestNoBarsError,
+    BacktestRunOutput,
+    BacktestRunService,
+    BacktestRunSpec,
+    BacktestTape,
+)
 from tradex_application.orders import (
     BrokerCapabilityError,
     build_bracket_request,
@@ -27,6 +34,11 @@ from tradex_application.pipeline import (
 )
 
 __all__ = [
+    "BacktestNoBarsError",
+    "BacktestRunOutput",
+    "BacktestRunService",
+    "BacktestRunSpec",
+    "BacktestTape",
     "BrokerCapabilityError",
     "CallableClock",
     "ExecutionKnobs",

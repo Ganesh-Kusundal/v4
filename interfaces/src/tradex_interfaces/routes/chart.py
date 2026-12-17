@@ -714,6 +714,12 @@ async def _run_backtest_impl(body: BacktestRequest) -> BacktestResponse:
     import asyncio
     from datetime import timedelta
 
+    from tradex_application.backtest_runs import (
+        BacktestNoBarsError,
+        BacktestRunService,
+        BacktestRunSpec,
+    )
+
     symbol = body.symbol
     exchange = body.exchange
     if not symbol:
@@ -728,19 +734,41 @@ async def _run_backtest_impl(body: BacktestRequest) -> BacktestResponse:
         raise HTTPException(status_code=422, detail="unsupported interval")
     instrument = _resolve_instrument(exchange, symbol)
     start, end = _window(body.from_utc, body.to_utc)
+    params = dict(body.params or {})
 
     # Validate strategy before the empty-lake early return so unknown names
     # always 422 (scanner validates id first for the same reason).
-    strategy = _build_strategy(
-        body.strategy,
-        instrument,
-        body.params or {},
-    )
+    _build_strategy(body.strategy, instrument, params)
 
-    candles = await asyncio.to_thread(
-        _backtest_candles, instrument, tf, start - timedelta(days=1), end
+    engines: list[Any] = []
+
+    def _factory(initial_capital: Any) -> Any:
+        engine = _backtest_engine(initial_capital)
+        engines.append(engine)
+        return engine
+
+    def _strategy_factory(strategy_id: str, inst: Any, strategy_params: dict[str, Any]) -> Any:
+        return _build_strategy(strategy_id, inst, strategy_params)
+
+    service = BacktestRunService(
+        loader=_backtest_candles,
+        engine_factory=_factory,
+        strategy_factory=_strategy_factory,
     )
-    if not candles:
+    spec = BacktestRunSpec(
+        instrument=instrument,
+        timeframe=tf,
+        start=start,
+        end=end,
+        strategy_id=body.strategy,
+        params=params,
+        initial_capital=body.initial_capital,
+        warmup=timedelta(days=1),
+        source="datalake",
+    )
+    try:
+        output = await asyncio.to_thread(service.run, spec)
+    except BacktestNoBarsError as exc:
         # No bars is an error, not a 200 with empty metrics (W1E T3):
         # an empty result here means the lake has nothing for this
         # window, and serving it as a successful empty backtest is
@@ -748,17 +776,15 @@ async def _run_backtest_impl(body: BacktestRequest) -> BacktestResponse:
         raise HTTPException(
             status_code=404,
             detail=f"no bars for {exchange}:{symbol} in the requested window",
-        )
-
-    engine = _backtest_engine(body.initial_capital)
-    try:
-        result = await asyncio.to_thread(engine.run, strategy, candles)
+        ) from exc
     except ValueError as exc:
         # The run overran its capital. The engine raises rather than
         # absorbing it (AC-2); a request whose premise cannot be funded is
         # a bad request, not a server fault, so it is 422 with the same
         # message the operator would see in the engine's log.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    engine = engines[0] if engines else None
+    result = output.result
     # The fail-closed risk gate refuses an unaffordable BUY before the
     # ledger floor can raise, so the run "completes" with every order
     # rejected. A run that never traded because the cash gate denied it is
@@ -777,7 +803,7 @@ async def _run_backtest_impl(body: BacktestRequest) -> BacktestResponse:
             "pay for the strategy's orders",
         )
 
-    return BacktestResponse(**_backtest_driver_payload(result, candles))
+    return BacktestResponse(**_backtest_driver_payload(result, output.window_candles))
 
 
 async def _run_scanner_impl(body: ScannerRunRequest) -> ScannerRunResponse:

@@ -42,6 +42,13 @@ class SquareOff:
             raise AttributeError(name)
         return getattr(self._inner, name)
 
+    def reset_after_warmup(self) -> None:
+        """Warmup bars were not part of the requested window."""
+        self._exited.clear()
+        reset = getattr(self._inner, "reset_after_warmup", None)
+        if callable(reset):
+            reset()
+
     def on_bar(self, context: StrategyContext, candle: Any) -> Signal | None:
         signal = self._inner.on_bar(context, candle)
         if candle.timestamp.time() < self._trigger:

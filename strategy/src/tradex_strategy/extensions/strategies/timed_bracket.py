@@ -95,6 +95,11 @@ class TimedBracketStrategy:
     def on_stop(self, context: StrategyContext) -> None:
         """No-op stop hook."""
 
+    def reset_after_warmup(self) -> None:
+        """Warmup bars are not part of the requested session."""
+        self._entered = False
+        self._exited = False
+
     def on_bar(self, context: StrategyContext, candle: Any) -> Signal | None:
         clock = candle.timestamp.time()
         if not self._entered:

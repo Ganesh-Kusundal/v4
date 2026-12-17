@@ -400,7 +400,7 @@ class BacktestEngine:
         return run_backtest(
             pipeline,
             strategy,
-            list(data),
+            data,
             sharpe_frequency=self._sharpe_frequency,
             store=self._result_store,
             manifest=self._experiment_manifest,

@@ -61,6 +61,9 @@ _BODY = {
     "symbol": "RELIANCE",
     "interval": "D",
     "strategy": "sma_cross",
+    # 2026-06-01 00:00 .. 2026-06-04 00:00 IST, matching _stub_candles().
+    "from": 1780252200,
+    "to": 1780511400,
 }
 
 
