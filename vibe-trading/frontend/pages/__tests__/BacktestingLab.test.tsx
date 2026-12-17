@@ -31,17 +31,20 @@ vi.mock("@/components/charts/EquityChart", () => ({
   },
 }));
 
-vi.mock("@/lib/stream", () => ({
-  getStreamClient: () => ({
-    on: () => () => {},
+const stream = vi.hoisted(() => ({
+  listeners: new Set<(e: { type: string; payload: Record<string, unknown> }) => void>(),
+  client: {
+    on: vi.fn(),
+    onStatus: vi.fn(() => () => {}),
     replayStart: vi.fn(),
     replayPause: vi.fn(),
     replayResume: vi.fn(),
     replayStep: vi.fn(),
     replaySpeed: vi.fn(),
     replayStop: vi.fn(),
-  }),
+  },
 }));
+vi.mock("@/lib/stream", () => ({ getStreamClient: () => stream.client }));
 
 const STRATEGIES = [
   { id: "sma_cross", params: [{ name: "fast", type: "int", default: 5 }, { name: "slow", type: "int", default: 20 }] },
@@ -92,6 +95,11 @@ const completed = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stream.listeners.clear();
+  stream.client.on.mockImplementation((l) => {
+    stream.listeners.add(l);
+    return () => stream.listeners.delete(l);
+  });
   chartProps.candle.length = 0;
   chartProps.equity.length = 0;
   apiMock.getBacktestStrategies.mockResolvedValue(STRATEGIES);
@@ -234,6 +242,38 @@ describe("BacktestingLab results", () => {
     expect(within(rows[1]).getByText("target")).toBeInTheDocument();
     fireEvent.click(rows[1]);
     expect(screen.getByTestId("lab-selected-day")).toHaveTextContent("2026-09-23");
+    // ...and opens it in the Replay tab
+    expect(screen.getByRole("tab", { name: "Replay" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Day")).toHaveValue("2026-09-23");
+  });
+
+  it("has no bare replay buttons outside the Replay tab", async () => {
+    await runIt();
+    await screen.findByRole("tab", { name: "Replay" });
+    expect(screen.queryByText("Replay clock")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Start replay|Stop replay/ })).not.toBeInTheDocument();
+  });
+
+  it("a replay error stays in the Replay tab; the Chart tab still draws", async () => {
+    await runIt();
+    fireEvent.click(await screen.findByRole("tab", { name: "Replay" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+    expect(stream.client.replayStart).toHaveBeenCalledWith(expect.objectContaining({ instrument: "NSE:RELIANCE", interval: "5m" }));
+    act(() => { for (const l of stream.listeners) l({ type: "replay-error", payload: { type: "replay-error", message: "no datalake history" } }); });
+    expect(screen.getByRole("alert")).toHaveTextContent("The replay stopped: no datalake history");
+    fireEvent.click(screen.getByRole("tab", { name: "Chart" }));
+    expect(screen.getByTestId("candles")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("starting a new run stops the replay", async () => {
+    await runIt();
+    fireEvent.click(await screen.findByRole("tab", { name: "Replay" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+    act(() => { for (const l of stream.listeners) l({ type: "replay-started", payload: { type: "replay-started", run_id: "r1" } }); });
+    expect(stream.client.replayStop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    expect(stream.client.replayStop).toHaveBeenCalledTimes(1);
   });
 });
 

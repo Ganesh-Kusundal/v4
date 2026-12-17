@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "チャート",
       "equity": "資産曲線",
-      "trades": "取引"
+      "trades": "取引",
+      "replay": "リプレイ"
     },
     "indicators": "インジケーター",
     "noBars": "この期間のバーはありません。",
@@ -2014,6 +2015,33 @@
       "requestFailed": "リクエストに失敗しました",
       "runLookupFailed": "実行の取得に失敗しました",
       "submitFailed": "実行の送信に失敗しました"
+    },
+    "replay": {
+      "controls": "リプレイ操作",
+      "day": "日付",
+      "play": "再生",
+      "pause": "一時停止",
+      "step": "1本進む",
+      "speed": "速度",
+      "stop": "停止",
+      "position": "足の位置",
+      "positionValue": "{{shown}} / {{total}} 本",
+      "idle": "「再生」か「1本進む」でこの日をリプレイします。",
+      "loading": "この日の足を読み込み中…",
+      "noBars": "この日の足はありません。",
+      "dailyNote": "日足の実行はこの日を5分足でリプレイします。日足の指標はここには描画しません。",
+      "events": "リプレイのイベント",
+      "noEvents": "まだ取引はありません。",
+      "time": "時刻",
+      "event": "イベント",
+      "price": "価格",
+      "entry": "エントリー {{side}}",
+      "exit": "エグジット",
+      "dayPnl": "この日のここまでの損益：",
+      "failed": "リプレイが停止しました：{{message}}",
+      "closed": "ストリーム接続が切れたため、リプレイを停止しました。",
+      "finished": "この日の終わりに達しました。",
+      "loadFailed": "この日の足を読み込めませんでした：{{message}}"
     }
   },
   "history": {

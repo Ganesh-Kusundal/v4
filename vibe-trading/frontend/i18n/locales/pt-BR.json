@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "Gráfico",
       "equity": "Curva de patrimônio",
-      "trades": "Operações"
+      "trades": "Operações",
+      "replay": "Replay"
     },
     "indicators": "Indicadores",
     "noBars": "Nenhuma barra neste período.",
@@ -2014,6 +2015,33 @@
       "requestFailed": "a solicitação falhou",
       "runLookupFailed": "Falha ao consultar a execução",
       "submitFailed": "Falha ao enviar a execução"
+    },
+    "replay": {
+      "controls": "Controles do replay",
+      "day": "Dia",
+      "play": "Reproduzir",
+      "pause": "Pausar",
+      "step": "Avançar",
+      "speed": "Velocidade",
+      "stop": "Parar",
+      "position": "Posição do candle",
+      "positionValue": "{{shown}} de {{total}} candles",
+      "idle": "Clique em Reproduzir ou Avançar para rever este dia.",
+      "loading": "Carregando os candles do dia…",
+      "noBars": "Não há candles para este dia.",
+      "dailyNote": "Uma execução diária revê o dia em candles de 5 minutos; os indicadores diários não são desenhados aqui.",
+      "events": "Eventos do replay",
+      "noEvents": "Nenhuma operação ainda.",
+      "time": "Hora",
+      "event": "Evento",
+      "price": "Preço",
+      "entry": "Entrada {{side}}",
+      "exit": "Saída",
+      "dayPnl": "P&L do dia até agora:",
+      "failed": "O replay parou: {{message}}",
+      "closed": "A conexão do stream caiu, então o replay parou.",
+      "finished": "Fim do dia alcançado.",
+      "loadFailed": "Não foi possível carregar os candles do dia: {{message}}"
     }
   },
   "history": {

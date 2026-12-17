@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "Chart",
       "equity": "Equity",
-      "trades": "Trades"
+      "trades": "Trades",
+      "replay": "Replay"
     },
     "indicators": "Indicators",
     "noBars": "No bars for this window.",
@@ -2014,6 +2015,33 @@
       "requestFailed": "request failed",
       "runLookupFailed": "Run lookup failed",
       "submitFailed": "Run submission failed"
+    },
+    "replay": {
+      "controls": "Replay controls",
+      "day": "Day",
+      "play": "Play",
+      "pause": "Pause",
+      "step": "Step",
+      "speed": "Speed",
+      "stop": "Stop",
+      "position": "Bar position",
+      "positionValue": "{{shown}} of {{total}} bars",
+      "idle": "Press Play or Step to replay this day.",
+      "loading": "Loading the day's bars…",
+      "noBars": "No bars for this day.",
+      "dailyNote": "A daily run replays its day on 5-minute bars; its daily indicators are not drawn here.",
+      "events": "Replay events",
+      "noEvents": "No trades yet.",
+      "time": "Time",
+      "event": "Event",
+      "price": "Price",
+      "entry": "Entry {{side}}",
+      "exit": "Exit",
+      "dayPnl": "Day P&L so far:",
+      "failed": "The replay stopped: {{message}}",
+      "closed": "The stream connection closed, so the replay stopped.",
+      "finished": "End of day reached.",
+      "loadFailed": "The day's bars could not be loaded: {{message}}"
     }
   },
   "history": {

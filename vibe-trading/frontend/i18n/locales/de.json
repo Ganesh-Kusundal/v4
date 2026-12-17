@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "Chart",
       "equity": "Kapitalkurve",
-      "trades": "Trades"
+      "trades": "Trades",
+      "replay": "Wiedergabe"
     },
     "indicators": "Indikatoren",
     "noBars": "Keine Balken in diesem Zeitraum.",
@@ -2014,6 +2015,33 @@
       "requestFailed": "Anfrage fehlgeschlagen",
       "runLookupFailed": "Abruf des Laufs fehlgeschlagen",
       "submitFailed": "Senden des Laufs fehlgeschlagen"
+    },
+    "replay": {
+      "controls": "Wiedergabe-Steuerung",
+      "day": "Tag",
+      "play": "Abspielen",
+      "pause": "Pause",
+      "step": "Schritt",
+      "speed": "Tempo",
+      "stop": "Stopp",
+      "position": "Kerzenposition",
+      "positionValue": "{{shown}} von {{total}} Kerzen",
+      "idle": "Drücken Sie Abspielen oder Schritt, um diesen Tag wiederzugeben.",
+      "loading": "Kerzen des Tages werden geladen…",
+      "noBars": "Für diesen Tag gibt es keine Kerzen.",
+      "dailyNote": "Ein Tageslauf spielt seinen Tag auf 5-Minuten-Kerzen ab; seine Tagesindikatoren werden hier nicht gezeichnet.",
+      "events": "Ereignisse der Wiedergabe",
+      "noEvents": "Noch keine Trades.",
+      "time": "Zeit",
+      "event": "Ereignis",
+      "price": "Preis",
+      "entry": "Einstieg {{side}}",
+      "exit": "Ausstieg",
+      "dayPnl": "G&V des Tages bisher:",
+      "failed": "Die Wiedergabe wurde beendet: {{message}}",
+      "closed": "Die Stream-Verbindung wurde getrennt, daher wurde die Wiedergabe beendet.",
+      "finished": "Tagesende erreicht.",
+      "loadFailed": "Die Kerzen des Tages konnten nicht geladen werden: {{message}}"
     }
   },
   "history": {

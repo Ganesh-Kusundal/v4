@@ -10,9 +10,9 @@ import {
   type PriceBar,
   type RunData,
 } from "@/lib/api";
-import { getStreamClient } from "@/lib/stream";
 import { planFor, STYLE_PRESETS, tradingDaysOf, type LabStyle } from "@/lib/backtestStyles";
 import { formatIstTime, LAB_METRIC_GROUPS } from "@/lib/formatters";
+import { ReplayPanel } from "@/components/backtest/ReplayPanel";
 import { SetupBar, type SetupValues } from "@/components/backtest/SetupBar";
 import { MetricsCard } from "@/components/chat/MetricsCard";
 import { CandlestickChart, type TradeLevel } from "@/components/charts/CandlestickChart";
@@ -21,7 +21,7 @@ import { RiskDrawdownPanel } from "@/components/charts/RiskDrawdownPanel";
 import { TradesTab } from "@/components/run/TradesTab";
 import { cn } from "@/lib/utils";
 
-/** What every lab tab renders from. A Replay tab is one more entry in `tabs` below and gets the same. */
+/** What every lab tab renders from (the `tabs` below). */
 export interface LabTabProps {
   run: RunData;
   /** The run window's bars from the market-history client, chart-ready (time = UTC epoch seconds as a string). */
@@ -95,7 +95,7 @@ const istAxis = (curve?: EquityPoint[]) => curve?.map((p) => ({ ...p, time: form
 
 /**
  * Backtesting lab: a research run (202 + run id, polled back) with every number from the server.
- * Setup -> planFor body; results as grouped metric cards and Chart / Equity / Trades tabs.
+ * Setup -> planFor body; results as grouped metric cards and Chart / Equity / Trades / Replay tabs.
  */
 export function BacktestingLab() {
   const { t } = useTranslation();
@@ -123,7 +123,6 @@ export function BacktestingLab() {
   const [chartError, setChartError] = useState<string | null>(null);
   const [indicatorError, setIndicatorError] = useState<string | null>(null);
   const [capitalError, setCapitalError] = useState<string | null>(null);
-  const [replayStatus, setReplayStatus] = useState<string>("idle");
   // The one run (or pending submission) this page follows; any other response is stale and ignored.
   const activeRun = useRef<string | null>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,16 +150,6 @@ export function BacktestingLab() {
       .catch(() => {});
     return () => { live = false; };
   }, [t]);
-
-  useEffect(() => {
-    const client = getStreamClient();
-    const off = client.on((envelope) => {
-      if (envelope.type.startsWith("replay-") || envelope.type === "replay_stopped") {
-        setReplayStatus(envelope.type);
-      }
-    });
-    return off;
-  }, []);
 
   const update = (patch: Partial<SetupValues>) => {
     if (patch.capital !== undefined) setCapitalError(null);
@@ -314,13 +303,27 @@ export function BacktestingLab() {
     {
       id: "trades",
       label: t("backtestLab.tabs.trades"),
-      render: (p) => <TradesTab trips={p.run.round_trips ?? []} onOpenDay={p.onSelectDay} />,
+      render: (p) => (
+        <TradesTab
+          trips={p.run.round_trips ?? []}
+          onOpenDay={(day) => {
+            p.onSelectDay(day);
+            setTab("replay");
+          }}
+        />
+      ),
+    },
+    {
+      id: "replay",
+      label: t("backtestLab.tabs.replay"),
+      // Keyed by run: a new run unmounts the panel, which stops its replay.
+      render: (p) => (submitted ? (
+        <ReplayPanel key={p.run.run_id} {...p} instrument={`NSE:${submitted.symbol}`} interval={submitted.body.interval} levels={levels} />
+      ) : null),
     },
   ];
   const active = tabs.find((x) => x.id === tab) ?? tabs[0];
 
-  const client = () => getStreamClient();
-  const replayInstrument = `NSE:${values.symbol.trim().toUpperCase() || "RELIANCE"}`;
   const failure = error ?? (run?.status === "failed" ? run.error?.message ?? run.status : null);
 
   return (
@@ -421,22 +424,6 @@ export function BacktestingLab() {
           </div>
         </section>
       ) : null}
-
-      <section className="rounded-xl border bg-card p-5 shadow-sm" aria-label="Replay controls">
-        <h2 className="font-semibold">Replay clock</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Clock commands go over the stream connection for {replayInstrument}; stop is terminal and
-          answers with a sequenced replay-stopped frame. Last replay event: {replayStatus}
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground" onClick={() => client().replayStart({ instrument: replayInstrument, interval: "5m" })}>Start replay</button>
-          <button type="button" className="rounded-md border px-3 py-1.5 text-sm" onClick={() => client().replayPause()}>Pause</button>
-          <button type="button" className="rounded-md border px-3 py-1.5 text-sm" onClick={() => client().replayResume()}>Resume</button>
-          <button type="button" className="rounded-md border px-3 py-1.5 text-sm" onClick={() => client().replayStep()}>Step</button>
-          <button type="button" className="rounded-md border px-3 py-1.5 text-sm" onClick={() => client().replaySpeed(2)}>Speed 2x</button>
-          <button type="button" className="rounded-md border px-3 py-1.5 text-sm text-danger" onClick={() => client().replayStop()}>Stop replay</button>
-        </div>
-      </section>
     </div>
   );
 }

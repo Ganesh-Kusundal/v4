@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "차트",
       "equity": "자산 곡선",
-      "trades": "거래"
+      "trades": "거래",
+      "replay": "리플레이"
     },
     "indicators": "지표",
     "noBars": "이 기간에는 봉이 없습니다.",
@@ -2014,6 +2015,33 @@
       "requestFailed": "요청 실패",
       "runLookupFailed": "실행 조회 실패",
       "submitFailed": "실행 제출 실패"
+    },
+    "replay": {
+      "controls": "리플레이 컨트롤",
+      "day": "날짜",
+      "play": "재생",
+      "pause": "일시정지",
+      "step": "한 봉 진행",
+      "speed": "속도",
+      "stop": "정지",
+      "position": "봉 위치",
+      "positionValue": "{{total}}개 중 {{shown}}개 봉",
+      "idle": "재생 또는 한 봉 진행을 눌러 이 날을 리플레이하세요.",
+      "loading": "이 날의 봉을 불러오는 중…",
+      "noBars": "이 날에는 봉이 없습니다.",
+      "dailyNote": "일봉 실행은 이 날을 5분봉으로 리플레이하며, 일봉 지표는 여기에 그리지 않습니다.",
+      "events": "리플레이 이벤트",
+      "noEvents": "아직 거래가 없습니다.",
+      "time": "시간",
+      "event": "이벤트",
+      "price": "가격",
+      "entry": "진입 {{side}}",
+      "exit": "청산",
+      "dayPnl": "오늘 지금까지 손익:",
+      "failed": "리플레이가 중지되었습니다: {{message}}",
+      "closed": "스트림 연결이 끊어져 리플레이가 중지되었습니다.",
+      "finished": "장 마감에 도달했습니다.",
+      "loadFailed": "이 날의 봉을 불러올 수 없습니다: {{message}}"
     }
   },
   "history": {

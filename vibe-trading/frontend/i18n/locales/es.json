@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "Gráfico",
       "equity": "Curva de capital",
-      "trades": "Operaciones"
+      "trades": "Operaciones",
+      "replay": "Repetición"
     },
     "indicators": "Indicadores",
     "noBars": "No hay barras en este periodo.",
@@ -2014,6 +2015,33 @@
       "requestFailed": "la solicitud falló",
       "runLookupFailed": "No se pudo consultar la ejecución",
       "submitFailed": "No se pudo enviar la ejecución"
+    },
+    "replay": {
+      "controls": "Controles de repetición",
+      "day": "Día",
+      "play": "Reproducir",
+      "pause": "Pausa",
+      "step": "Paso",
+      "speed": "Velocidad",
+      "stop": "Detener",
+      "position": "Posición de la vela",
+      "positionValue": "{{shown}} de {{total}} velas",
+      "idle": "Pulsa Reproducir o Paso para repetir este día.",
+      "loading": "Cargando las velas del día…",
+      "noBars": "No hay velas para este día.",
+      "dailyNote": "Una ejecución diaria repite su día en velas de 5 minutos; sus indicadores diarios no se dibujan aquí.",
+      "events": "Eventos de la repetición",
+      "noEvents": "Aún no hay operaciones.",
+      "time": "Hora",
+      "event": "Evento",
+      "price": "Precio",
+      "entry": "Entrada {{side}}",
+      "exit": "Salida",
+      "dayPnl": "P&L del día hasta ahora:",
+      "failed": "La repetición se detuvo: {{message}}",
+      "closed": "Se cerró la conexión del stream, así que la repetición se detuvo.",
+      "finished": "Se llegó al final del día.",
+      "loadFailed": "No se pudieron cargar las velas del día: {{message}}"
     }
   },
   "history": {

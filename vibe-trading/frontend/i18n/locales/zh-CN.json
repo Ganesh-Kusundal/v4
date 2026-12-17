@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "图表",
       "equity": "净值",
-      "trades": "交易"
+      "trades": "交易",
+      "replay": "回放"
     },
     "indicators": "指标",
     "noBars": "该区间没有K线。",
@@ -2014,6 +2015,33 @@
       "requestFailed": "请求失败",
       "runLookupFailed": "查询运行失败",
       "submitFailed": "提交运行失败"
+    },
+    "replay": {
+      "controls": "回放控制",
+      "day": "日期",
+      "play": "播放",
+      "pause": "暂停",
+      "step": "单步",
+      "speed": "速度",
+      "stop": "停止",
+      "position": "K线位置",
+      "positionValue": "第 {{shown}} / {{total}} 根K线",
+      "idle": "按“播放”或“单步”回放这一天。",
+      "loading": "正在加载当天的K线…",
+      "noBars": "这一天没有K线。",
+      "dailyNote": "日线回测以 5 分钟K线回放当天；此处不绘制其日线指标。",
+      "events": "回放事件",
+      "noEvents": "暂无交易。",
+      "time": "时间",
+      "event": "事件",
+      "price": "价格",
+      "entry": "入场 {{side}}",
+      "exit": "出场",
+      "dayPnl": "当日累计盈亏：",
+      "failed": "回放已停止：{{message}}",
+      "closed": "数据流连接已断开，回放已停止。",
+      "finished": "已到当日收盘。",
+      "loadFailed": "无法加载当天的K线：{{message}}"
     }
   },
   "history": {

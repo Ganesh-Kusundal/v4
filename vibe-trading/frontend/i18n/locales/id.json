@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "Grafik",
       "equity": "Kurva ekuitas",
-      "trades": "Transaksi"
+      "trades": "Transaksi",
+      "replay": "Putar ulang"
     },
     "indicators": "Indikator",
     "noBars": "Tidak ada bar pada periode ini.",
@@ -2014,6 +2015,33 @@
       "requestFailed": "permintaan gagal",
       "runLookupFailed": "Gagal memuat proses",
       "submitFailed": "Gagal mengirim proses"
+    },
+    "replay": {
+      "controls": "Kontrol putar ulang",
+      "day": "Hari",
+      "play": "Putar",
+      "pause": "Jeda",
+      "step": "Langkah",
+      "speed": "Kecepatan",
+      "stop": "Berhenti",
+      "position": "Posisi candle",
+      "positionValue": "{{shown}} dari {{total}} candle",
+      "idle": "Tekan Putar atau Langkah untuk memutar ulang hari ini.",
+      "loading": "Memuat candle hari ini…",
+      "noBars": "Tidak ada candle untuk hari ini.",
+      "dailyNote": "Run harian memutar ulang harinya dengan candle 5 menit; indikator hariannya tidak digambar di sini.",
+      "events": "Peristiwa putar ulang",
+      "noEvents": "Belum ada transaksi.",
+      "time": "Waktu",
+      "event": "Peristiwa",
+      "price": "Harga",
+      "entry": "Masuk {{side}}",
+      "exit": "Keluar",
+      "dayPnl": "L/R hari ini sejauh ini:",
+      "failed": "Putar ulang berhenti: {{message}}",
+      "closed": "Koneksi stream terputus, jadi putar ulang berhenti.",
+      "finished": "Akhir hari tercapai.",
+      "loadFailed": "Candle hari ini tidak dapat dimuat: {{message}}"
     }
   },
   "history": {

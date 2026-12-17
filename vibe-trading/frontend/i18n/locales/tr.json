@@ -1989,7 +1989,8 @@
     "tabs": {
       "chart": "Grafik",
       "equity": "Özsermaye",
-      "trades": "İşlemler"
+      "trades": "İşlemler",
+      "replay": "Tekrar oynat"
     },
     "indicators": "Göstergeler",
     "noBars": "Bu aralıkta çubuk yok.",
@@ -2014,6 +2015,33 @@
       "requestFailed": "istek başarısız oldu",
       "runLookupFailed": "Çalıştırma sorgulanamadı",
       "submitFailed": "Çalıştırma gönderilemedi"
+    },
+    "replay": {
+      "controls": "Tekrar oynatma kontrolleri",
+      "day": "Gün",
+      "play": "Oynat",
+      "pause": "Duraklat",
+      "step": "Adım",
+      "speed": "Hız",
+      "stop": "Durdur",
+      "position": "Mum konumu",
+      "positionValue": "{{total}} mumdan {{shown}}",
+      "idle": "Bu günü tekrar oynatmak için Oynat'a veya Adım'a basın.",
+      "loading": "Günün mumları yükleniyor…",
+      "noBars": "Bu gün için mum yok.",
+      "dailyNote": "Günlük çalıştırma, günü 5 dakikalık mumlarla oynatır; günlük göstergeleri burada çizilmez.",
+      "events": "Tekrar oynatma olayları",
+      "noEvents": "Henüz işlem yok.",
+      "time": "Saat",
+      "event": "Olay",
+      "price": "Fiyat",
+      "entry": "Giriş {{side}}",
+      "exit": "Çıkış",
+      "dayPnl": "Günün şimdiye kadarki K/Z'si:",
+      "failed": "Tekrar oynatma durdu: {{message}}",
+      "closed": "Akış bağlantısı kapandı, bu yüzden tekrar oynatma durdu.",
+      "finished": "Gün sonuna ulaşıldı.",
+      "loadFailed": "Günün mumları yüklenemedi: {{message}}"
     }
   },
   "history": {
