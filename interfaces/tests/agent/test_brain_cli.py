@@ -311,3 +311,18 @@ def test_a_second_worker_on_one_ledger_is_refused_and_once_releases_the_lock(tmp
     assert main(["worker", "--once", "--db", str(db)]) == 0
     with open(f"{db}.worker.lock", "w") as after:  # --once let it go
         fcntl.flock(after, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_a_worker_that_fails_at_startup_lets_the_lock_go(tmp_path, monkeypatch):
+    import fcntl
+
+    def broken(ledger):
+        raise RuntimeError("startup failed")
+
+    monkeypatch.setattr(brain_cli, "recover_interrupted", broken)
+    db = tmp_path / "b.sqlite"
+    with pytest.raises(RuntimeError) as failed:  # the traceback keeps the worker's frame alive
+        main(["worker", "--once", "--db", str(db)])
+    with open(f"{db}.worker.lock", "w") as after:
+        fcntl.flock(after, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert "startup failed" in str(failed.value)

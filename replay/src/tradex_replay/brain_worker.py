@@ -41,8 +41,8 @@ def config_from_dict(data: Mapping[str, Any]) -> BrainConfig:
     if unknown:
         raise ValueError(f"unknown config field(s): {sorted(unknown)}")
     symbols = data.get("symbols")
-    if isinstance(symbols, str) or not symbols or not all(isinstance(x, str) and x
-                                                          for x in symbols):
+    if not isinstance(symbols, list) or not symbols or not all(isinstance(x, str) and x
+                                                               for x in symbols):
         raise ValueError(f"symbols must be a non-empty list of names, got {symbols!r}")
     return BrainConfig(**{k: _PARSE.get(k, lambda v: v)(v) for k, v in data.items()})
 

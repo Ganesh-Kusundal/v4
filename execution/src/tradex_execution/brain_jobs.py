@@ -88,10 +88,13 @@ class JobQueue:
             raise ValueError(f"{kind}: payload keys {sorted(keys)}; it needs {sorted(required)} "
                              f"and takes only {sorted(wanted)}")
         symbols = payload.get("symbols", ["-"])
-        if isinstance(symbols, str) or not symbols or not all(
+        if not isinstance(symbols, list) or not symbols or not all(
             isinstance(x, str) and x for x in symbols
         ):
             raise ValueError(f"{kind}: symbols must be a non-empty list of names, got {symbols!r}")
+        strategy_id = payload.get("strategy_id", "-")
+        if not isinstance(strategy_id, str) or not strategy_id:
+            raise ValueError(f"{kind}: strategy_id must be a name, got {strategy_id!r}")
         with self._tx() as conn:
             seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM brain_job").fetchone()[0]
             conn.execute(

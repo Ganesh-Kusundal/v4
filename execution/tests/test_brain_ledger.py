@@ -254,3 +254,16 @@ def test_a_trial_is_recorded_only_with_its_move_to_tested(tmp_path):
         ledger.record_tested(done, CARD, 1.0, stress_scorecard=CARD)
     assert ledger.trial_sharpes(run) == []
     ledger.close()
+
+
+@pytest.mark.parametrize("payload", [
+    {"strategy_id": "sma_cross", "symbols": 5},
+    {"strategy_id": "sma_cross", "symbols": {"RELIANCE": 1}},
+    {"strategy_id": ""},
+    {"strategy_id": 7},
+])
+def test_start_run_inputs_of_the_wrong_type_are_a_value_error(tmp_path, payload):
+    ledger = BrainLedger(tmp_path / "brain.sqlite")
+    with pytest.raises(ValueError):
+        ledger.enqueue("start_run", None, payload)
+    ledger.close()

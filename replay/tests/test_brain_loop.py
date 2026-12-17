@@ -548,3 +548,15 @@ def test_final_validate_discards_what_the_last_slice_left_untested(ledger):
     status = {p["proposal_id"]: (p["status"], p["reason"]) for p in ledger.proposals(run)}
     assert status[left["proposal_id"]] == ("discarded", "not tested before the final validation")
     assert status[tested["proposal_id"]][0] == "adopted"
+
+
+def test_final_validation_refuses_a_run_whose_last_slice_broke_the_limit(ledger):
+    table = {((5, 20), S2): {"ret": -0.25}}
+    run, runs, stress, lake = _run(ledger, table)
+    assert ledger.get_run(run)["state"] == "out"
+    ledger.set_state(run, "running")  # killed after the last slice, before marking it out
+    with pytest.raises(ValueError, match="out"):
+        final_validation(ledger, run, config=CONFIG, load_bars=lake, run_fn=runs,
+                         stress_run_fn=stress, store=_store())
+    assert ledger.get_run(run)["state"] == "out"
+    assert ledger.get_run(run)["holdout_used"] is False

@@ -345,11 +345,12 @@ def worker(args: argparse.Namespace) -> int:
         lock.close()
         print("another worker is running on this ledger")
         return 1
-    ledger = BrainLedger(db)
-    store = ValidationReportStore(db, rehydrate=rehydrate_report)
-    for job_id in recover_interrupted(ledger):
-        print(f"{job_id}: interrupted: worker restarted", flush=True)
-    try:
+    ledger = store = None
+    try:  # from here on, every exit releases the lock
+        ledger = BrainLedger(db)
+        store = ValidationReportStore(db, rehydrate=rehydrate_report)
+        for job_id in recover_interrupted(ledger):
+            print(f"{job_id}: interrupted: worker restarted", flush=True)
         while True:
             job = ledger.claim_next()
             if job is None:
@@ -363,8 +364,10 @@ def worker(args: argparse.Namespace) -> int:
             if args.once:
                 return 0 if error is None else 1
     finally:
-        ledger.close()
-        store.close()
+        if ledger is not None:
+            ledger.close()
+        if store is not None:
+            store.close()
         lock.close()  # releases the lock
 
 
