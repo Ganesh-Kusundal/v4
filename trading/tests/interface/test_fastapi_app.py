@@ -370,9 +370,23 @@ def test_option_chain_endpoint_resolves_and_serializes():
     exp = data["expiries"][0]
     assert exp["expiry"] == "2026-10-30"
     assert len(exp["pairs"]) == 1
+    # No reference price on this fixture: no ATM strike is invented.
+    assert exp["atm_strike"] is None
     assert exp["pairs"][0]["strike"] == "120000"
     assert "call" in exp["pairs"][0]
     assert "put" in exp["pairs"][0]
+
+
+def test_option_chain_static_reports_nearest_atm_strike():
+    """The static chain carries the server-marked strike nearest the reference price."""
+    app = create_app(session=_make_nfo_chain_session())
+    client = TestClient(app)
+
+    r = client.get("/api/market/option-chain/NIFTY")
+    assert r.status_code == 200
+    exp = r.json()["expiries"][0]
+    assert exp["reference_price"] == "23200"
+    assert exp["atm_strike"] == "23000"
 
 
 def test_option_chain_endpoint_bare_symbol_uses_registry():
@@ -523,6 +537,7 @@ def test_option_chain_live_nfo_attaches_greeks_and_oi():
     data = r.json()
     assert data["live"] is True
     pairs = data["expiries"][0]["pairs"]
+    assert data["expiries"][0]["atm_strike"] == "23000"
     # ATM-centred window picks the nearest strike; both legs get live data.
     any_call = any(p.get("call_live") for p in pairs)
     assert any_call

@@ -47,6 +47,15 @@ def resolve_underlying_instrument(session: Any, raw: str) -> Any:
     raise LookupError(f"unknown underlying instrument: {stripped!r}")
 
 
+def _atm_strike(pairs: Any, reference_price: Any) -> str | None:
+    """Nearest listed strike to *reference_price* as a string, or None without both."""
+    if reference_price is None or not pairs:
+        return None
+    reference = float(reference_price.value)
+    nearest = min(pairs, key=lambda pair: abs(float(pair.strike.value) - reference))
+    return str(nearest.strike.value)
+
+
 def serialize_option_chain(chain: Any) -> dict:
     """Serialize an OptionChain into a JSON-friendly dict."""
     expiries = []
@@ -57,6 +66,7 @@ def serialize_option_chain(chain: Any) -> dict:
                 "reference_price": (
                     str(exp.reference_price.value) if exp.reference_price is not None else None
                 ),
+                "atm_strike": _atm_strike(exp.pairs, exp.reference_price),
                 "pairs": [
                     {
                         "strike": str(p.strike.value),
@@ -168,6 +178,7 @@ def enrich_chain_live(session: Any, chain: Any, max_strikes: int = 11) -> dict:
                 "reference_price": (
                     str(exp.reference_price.value) if exp.reference_price is not None else None
                 ),
+                "atm_strike": _atm_strike(exp.pairs, exp.reference_price),
                 "pairs": pairs_out,
             }
         )
