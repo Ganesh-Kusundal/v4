@@ -181,6 +181,15 @@ def _merge(
         "day_change_pct": a.day_change_pct, "evidence": _evidence_wire(a, failed),
     }
     if rec is not None:
+        # The user's plan inputs as of now (an edit may have landed while gathering).
+        c = rec.candidate
+        if c is not None:
+            measured["candidate"] = dataclasses.replace(
+                cand, chasing_confirmed=c.chasing_confirmed, total_capital=c.total_capital,
+                max_risk_pct=c.max_risk_pct, planned_stop_loss=c.planned_stop_loss,
+                planned_target=c.planned_target, side=c.side, product_mode=c.product_mode,
+                key_levels_note=c.key_levels_note,
+            )
         return dataclasses.replace(rec, **measured)
     ct = req.catalyst_type if req and req.catalyst_type in CATALYST_TYPES else None
     return HydratableCandidate(

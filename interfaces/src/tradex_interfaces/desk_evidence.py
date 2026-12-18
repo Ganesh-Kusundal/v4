@@ -152,7 +152,8 @@ def build_sources(app_state: Any, session: Any | None) -> EvidenceSources:
         )
         bars = []
         for c in series.candles:
-            ts = c.timestamp if c.timestamp.tzinfo else c.timestamp.replace(tzinfo=UTC)  # naive = UTC, as history.py
+            # naive = UTC, as history.py reads it
+            ts = c.timestamp if c.timestamp.tzinfo else c.timestamp.replace(tzinfo=UTC)
             t = ts.astimezone(IST).replace(tzinfo=None)
             if 9 * 60 + 15 <= t.hour * 60 + t.minute <= _CLOSE_MINUTES:
                 bars.append(Bar(

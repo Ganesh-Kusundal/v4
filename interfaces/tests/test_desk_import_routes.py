@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date
@@ -140,11 +141,48 @@ def test_refresh_keeps_the_planned_entry_of_a_watchlist_stock():
     assert stored["TCS"].candidate.planned_entry == 500.0  # a RAW stock follows the price
 
 
-def test_two_imports_at_once_store_one_candidate_each():
+def _block_gather(monkeypatch, symbol):
+    """Hold gather_inputs for `symbol` until released; returns (started, release)."""
+    started, release = threading.Event(), threading.Event()
+    real = desk_routes.gather_inputs
+
+    def gather(sym, *a, **kw):
+        if sym == symbol:
+            started.set()
+            assert release.wait(10)
+        return real(sym, *a, **kw)
+
+    monkeypatch.setattr(desk_routes, "gather_inputs", gather)
+    return started, release
+
+
+def test_overlapping_imports_both_land_and_nothing_duplicates(monkeypatch):
     c = _client()
-    with ThreadPoolExecutor(2) as pool:
-        list(pool.map(lambda s: _post(c, s), [["RELIANCE", "TCS"], ["TCS", "INFY"]]))
-    assert sorted(_rows(c.get("/api/desk/state").json())) == ["INFY", "RELIANCE", "TCS"]
+    started, release = _block_gather(monkeypatch, "RELIANCE")
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(_post, c, ["RELIANCE", "TCS"])
+        assert started.wait(10)
+        assert _post(c, ["TCS", "INFY"]).status_code == 200  # runs to completion meanwhile
+        release.set()
+        assert first.result(10).status_code == 200
+    ids = [r["record"]["id"] for r in c.get("/api/desk/state").json()["candidates"]]
+    assert sorted(ids) == ["INFY", "RELIANCE", "TCS"]
+
+
+def test_a_plan_edit_saved_while_refreshing_is_not_overwritten(monkeypatch):
+    c = _client()
+    rev = _post(c, ["RELIANCE"]).json()["revision"]
+    started, release = _block_gather(monkeypatch, "RELIANCE")
+    with ThreadPoolExecutor(1) as pool:
+        refresh = pool.submit(c.post, REFRESH, json={})
+        assert started.wait(10)
+        put = c.put("/api/desk/state", json={"revision": rev, "state": {"candidates": [
+            {"id": "RELIANCE", "positionPlan": {"plannedStopLoss": 480.0}}]}})
+        assert put.status_code == 200
+        release.set()
+        assert refresh.result(10).status_code == 200
+    row = _rows(c.get("/api/desk/state").json())["RELIANCE"]
+    assert row["plan"]["planned_stop_loss"] == 480.0
 
 
 def test_more_than_thirty_symbols_is_refused():
