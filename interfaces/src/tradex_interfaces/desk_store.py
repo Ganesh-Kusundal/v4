@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
+from typing import Any
 
 from tradex_application.desk.state_codec import (
     DeskBlobError,
@@ -43,3 +45,30 @@ class DeskStateStore:
 
     def close(self) -> None:
         self._store.close()
+
+
+class StoreBinding:
+    """DeskBinding over a DeskStateStore (``store=None``: in memory, for tests)."""
+
+    def __init__(
+        self,
+        limits: Any,
+        state: DeskState | None = None,
+        rev: int = 0,
+        store: DeskStateStore | None = None,
+    ) -> None:
+        self.limits = limits
+        self.lock = asyncio.Lock()
+        self._store = store
+        self._state = state if state is not None else DeskState()
+        self._rev = rev
+
+    def get(self) -> tuple[DeskState, int]:
+        return self._state, self._rev
+
+    def set(self, state: DeskState, *, bump: bool) -> int:
+        rev = self._rev + 1 if bump else self._rev
+        if self._store is not None:
+            self._store.save(state, rev)  # persist first: a failed write leaves memory unchanged
+        self._state, self._rev = state, rev
+        return rev

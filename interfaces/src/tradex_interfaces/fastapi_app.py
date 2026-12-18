@@ -622,32 +622,44 @@ def create_app(
             )
     from tradex_interfaces.routes.desk import create_desk_router
 
-    # Desk workspace state: one in-process value, read by /desk/state and
-    # written by the heatmap syncs. Bound only when the operator's risk policy
-    # resolves (the sizer needs it); otherwise the routes keep answering 503.
-    # shortcut: in memory, lost on restart; persist it when the desk gains
-    # state worth keeping across restarts (journal, candidates).
-    _desk_state_provider = _desk_state_sink = None
+    # Desk workspace state: durable in its own sqlite file, read by /desk/state
+    # and written by the user's saves and the heatmap syncs. Bound only when the
+    # operator's risk policy resolves (the sizer needs it) and the stored blob
+    # reads; otherwise the routes keep answering 503 and the file is untouched.
+    _desk_binding = None
     try:
-        from tradex_application.desk.workspace import DeskState
         from tradex_config.env import from_env as _from_env
 
         _desk_limits = _from_env().risk.to_limits()
-        app.state.desk_state = DeskState()
-        _desk_state_provider = lambda: (app.state.desk_state, _desk_limits)  # noqa: E731
+        from json import JSONDecodeError as _JSONDecodeError
 
-        def _desk_state_sink(state: Any) -> None:
-            app.state.desk_state = state
+        from tradex_application.desk.state_codec import DeskBlobError
+        from tradex_interfaces.desk_store import (
+            DeskStateStore,
+            StoreBinding,
+            default_desk_db_path,
+        )
 
+        _desk_db = default_desk_db_path()
+        _desk_store = DeskStateStore(_desk_db)
+        try:
+            _desk_state, _desk_rev = _desk_store.load()
+            _desk_binding = StoreBinding(_desk_limits, _desk_state, _desk_rev, _desk_store)
+        except (DeskBlobError, _JSONDecodeError):
+            import logging as _logging
+
+            _logging.getLogger(__name__).error(
+                "desk state in %s is unreadable; /desk state routes unavailable "
+                "and the file is left untouched",
+                _desk_db,
+                exc_info=True,
+            )
     except Exception:  # noqa: BLE001 - incomplete risk policy: desk state stays unbound
         pass
-    app.include_router(create_desk_router(
-            _desk, state_provider=_desk_state_provider, state_sink=_desk_state_sink
-        )
-    )
+    app.include_router(create_desk_router(_desk, binding=_desk_binding))
     app.include_router(create_market_overview_router(
-            state_provider=(lambda: app.state.desk_state) if _desk_state_provider else None,
-            state_sink=_desk_state_sink,
+            state_provider=(lambda: _desk_binding.get()[0]) if _desk_binding else None,
+            state_sink=(lambda s: _desk_binding.set(s, bump=False)) if _desk_binding else None,
         )
     )
     # The agent's `propose_order` tool reaches the same desk the routes do

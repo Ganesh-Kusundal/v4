@@ -26,6 +26,7 @@ from tradex_domain.enums import OrderStatus  # noqa: E402
 from tradex_domain.execution import OrderReceipt  # noqa: E402
 from tradex_domain.risk_budget import UNBOUNDED, RiskLimits  # noqa: E402
 from tradex_domain.value_objects import OrderId  # noqa: E402
+from tradex_interfaces.desk_store import StoreBinding
 from tradex_interfaces.routes.desk import create_desk_router  # noqa: E402
 from tradex_interfaces.routes.options import router as options_router  # noqa: E402
 
@@ -223,7 +224,7 @@ def desk_client() -> TestClient:
     app.include_router(
         create_desk_router(
             _desk(),
-            state_provider=lambda: (DeskState(), _LIMITS),
+            binding=StoreBinding(_LIMITS),
         )
     )
     return TestClient(app)

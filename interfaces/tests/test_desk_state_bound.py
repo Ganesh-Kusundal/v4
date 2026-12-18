@@ -18,7 +18,8 @@ _RISK = {
 }
 
 
-def test_desk_state_answers_and_keeps_a_synced_heatmap(monkeypatch) -> None:
+def test_desk_state_answers_and_keeps_a_synced_heatmap(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("TRADEX_DESK_DB", str(tmp_path / "desk.sqlite"))
     for key, value in _RISK.items():
         monkeypatch.setenv(key, value)
     client = TestClient(create_app())

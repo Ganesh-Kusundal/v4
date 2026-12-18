@@ -759,6 +759,22 @@ class DeskWorkspaceResponse(VersionedResponse):
     is_no_trade_day: bool | None = None
     sectors: list[dict[str, Any]] = Field(default_factory=list)
     candidates: list[dict[str, Any]] = Field(default_factory=list)
+    revision: int = 0
+    no_trade_banner: bool = False
+    trading_day: dict[str, Any] | None = None
+    news_events: list[Any] = Field(default_factory=list)
+    journal_entries: list[dict[str, Any]] = Field(default_factory=list)
+    archived_days: list[dict[str, Any]] = Field(default_factory=list)
+    revenge_cooldown_active: bool = False
+    last_loss_symbol: str | None = None
+    guardrails: list[dict[str, Any]] = Field(default_factory=list)
+    journal_analytics: dict[str, Any] | None = None
+    import_errors: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class DeskStatePutRequest(_Strict):
+    revision: int
+    state: dict[str, Any]
 
 
 class HeatmapSyncRequest(_Strict):
@@ -1338,6 +1354,7 @@ __all__ = [
     "DeskConfirmResponse",
     "DeskEvaluateRequest",
     "DeskProposeRequest",
+    "DeskStatePutRequest",
     "DeskWorkspaceResponse",
     "GateResultResponse",
     "HeatmapSyncRequest",

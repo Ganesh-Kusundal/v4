@@ -5,16 +5,18 @@ No desk logic lives here: propose/confirm/cancel delegate to ``Desk``
 ``hydrate_workspace``, and heatmap sync to ``sync_heatmap`` (the T8 heatmap
 port consumes the same service). The ``Desk`` instance and the workspace
 state provider are bound by INT at registration
-(``app.include_router(create_desk_router(desk, state_provider=...))``);
+(``app.include_router(create_desk_router(desk, binding=...))``);
 unbound routes answer 503 rather than inventing a desk. The module-level
 ``router`` is the unbound instance used for schema export.
 """
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from collections.abc import Callable
-from typing import Any
+from datetime import date, datetime
+from typing import Any, Protocol
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -30,12 +32,18 @@ from tradex_application.desk.proposals import (
 )
 from tradex_application.desk.types import Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
+    ChasingNotConfirmedError,
     DeskState,
     HeatmapSector,
+    HydratedWorkspace,
+    WatchlistCapError,
+    apply_intents,
     hydrate_workspace,
+    roll_trading_day,
     sync_heatmap,
 )
 from tradex_application.orders import BrokerCapabilityError
+from tradex_domain.market_calendar import IST
 from tradex_domain.risk_budget import RiskLimits
 
 from tradex_interfaces.contracts import (
@@ -44,6 +52,7 @@ from tradex_interfaces.contracts import (
     DeskConfirmResponse,
     DeskEvaluateRequest,
     DeskProposeRequest,
+    DeskStatePutRequest,
     DeskWorkspaceResponse,
     GateResultResponse,
     HeatmapSyncRequest,
@@ -51,8 +60,39 @@ from tradex_interfaces.contracts import (
     ProposalResponse,
 )
 
-StateProvider = Callable[[], "tuple[DeskState, RiskLimits] | None"]
-StateSink = Callable[[DeskState], None]
+
+class DeskBinding(Protocol):
+    limits: RiskLimits
+    lock: asyncio.Lock  # every read-modify-write of desk state holds it
+
+    def get(self) -> tuple[DeskState, int]: ...  # (state, intent_rev)
+
+    def set(self, state: DeskState, *, bump: bool) -> int: ...  # persists; returns intent_rev
+
+
+def workspace_response(
+    hydrated: HydratedWorkspace, revision: int, **extra: Any
+) -> DeskWorkspaceResponse:
+    wire = dataclasses.asdict(hydrated)
+    st = wire.get("state") or {}
+    return DeskWorkspaceResponse(
+        passing_count=wire.get("passing_count"),
+        watchlist_count=wire.get("watchlist_count"),
+        is_no_trade_day=wire.get("is_no_trade_day"),
+        no_trade_banner=wire.get("no_trade_banner", False),
+        sectors=list(st.get("sectors") or []),
+        candidates=list(wire.get("candidates") or []),
+        revision=revision,
+        trading_day=st.get("trading_day"),
+        news_events=list(st.get("news_events") or []),
+        journal_entries=list(st.get("journal_entries") or []),
+        archived_days=list(st.get("archived_days") or []),
+        revenge_cooldown_active=bool(st.get("revenge_cooldown_active")),
+        last_loss_symbol=st.get("last_loss_symbol"),
+        guardrails=list(wire.get("guardrails") or []),
+        journal_analytics=wire.get("journal_analytics"),
+        **extra,
+    )
 
 
 def _proposal_wire(p: Proposal) -> ProposalResponse:
@@ -87,8 +127,9 @@ def _gate_wire(result: GateResult) -> GateResultResponse:
 def create_desk_router(
     desk: Desk | None = None,
     *,
-    state_provider: StateProvider | None = None,
-    state_sink: StateSink | None = None,
+    binding: DeskBinding | None = None,
+    evidence: Any | None = None,
+    today: Callable[[], date] = lambda: datetime.now(IST).date(),
 ) -> APIRouter:
     router = APIRouter(prefix="/api/desk", tags=["desk"])
 
@@ -97,11 +138,18 @@ def create_desk_router(
             raise HTTPException(status_code=503, detail="desk not bound")
         return desk
 
-    def _state() -> tuple[DeskState, RiskLimits]:
-        bound = state_provider() if state_provider is not None else None
-        if bound is None:
+    def _binding() -> DeskBinding:
+        if binding is None:
             raise HTTPException(status_code=503, detail="desk state not bound")
-        return bound
+        return binding
+
+    def _rolled(b: DeskBinding) -> tuple[DeskState, int]:
+        """Caller holds the lock. Persists the day roll, never hydrated state."""
+        state, rev = b.get()
+        rolled = roll_trading_day(state, today())
+        if rolled is not state:
+            return rolled, b.set(rolled, bump=True)
+        return state, rev
 
     @router.post(
         "/propose",
@@ -189,24 +237,36 @@ def create_desk_router(
         response_model=DeskWorkspaceResponse,
     )
     async def desk_state() -> DeskWorkspaceResponse:
-        state, limits = _state()
-        hydrated = hydrate_workspace(state, limits)
-        wire = dataclasses.asdict(hydrated)
-        state_wire = wire.get("state") or {}
-        return DeskWorkspaceResponse(
-            passing_count=wire.get("passing_count"),
-            watchlist_count=wire.get("watchlist_count"),
-            is_no_trade_day=wire.get("is_no_trade_day"),
-            sectors=list(state_wire.get("sectors") or []),
-            candidates=list(wire.get("candidates") or []),
-        )
+        b = _binding()
+        async with b.lock:
+            state, rev = _rolled(b)
+        return workspace_response(hydrate_workspace(state, b.limits), rev)
+
+    @router.put(
+        "/state",
+        response_model=DeskWorkspaceResponse,
+    )
+    async def put_desk_state(body: DeskStatePutRequest) -> DeskWorkspaceResponse:
+        b = _binding()
+        async with b.lock:
+            state, rev = _rolled(b)
+            if body.revision != rev:
+                raise HTTPException(
+                    status_code=409, detail={"message": "stale revision", "revision": rev}
+                )
+            try:
+                state = apply_intents(state, body.state)
+            except (WatchlistCapError, ChasingNotConfirmedError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            rev = b.set(state, bump=True)
+        return workspace_response(hydrate_workspace(state, b.limits), rev)
 
     @router.post(
         "/workspace/heatmap",
         response_model=HeatmapSyncResponse,
     )
     async def sync_heatmap_route(body: HeatmapSyncRequest) -> HeatmapSyncResponse:
-        state, _limits = _state()
+        b = _binding()
         sectors = [
             HeatmapSector(
                 sector=str(raw.get("sector", "")),
@@ -219,9 +279,10 @@ def create_desk_router(
             )
             for raw in body.sectors
         ]
-        synced = sync_heatmap(state, sectors, heatmap_as_of=body.as_of)
-        if state_sink is not None:
-            state_sink(synced)
+        async with b.lock:
+            state, _rev = b.get()
+            synced = sync_heatmap(state, sectors, heatmap_as_of=body.as_of)
+            b.set(synced, bump=False)
         return HeatmapSyncResponse(
             as_of=body.as_of,
             sectors=[dataclasses.asdict(s) for s in synced.sectors],
