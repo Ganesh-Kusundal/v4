@@ -361,11 +361,24 @@ class HeldClampSizer:
         # position would leave a residual, so it is sized to the position.
         if not reducing or sized == units or (sized < units and not reduce_only):
             return decision
-        ratio = units / sized
+        # Never scale past the inner sizer's notional ceiling: risk rejects
+        # an over-ceiling order every bar, so a position larger than the
+        # ceiling could never square off. Take the ceiling quantity and let
+        # repeated bars walk the remainder down.
+        target = units
+        ceiling = _positive(getattr(self._inner, "max_order_value", None))
+        price = _positive(reference_price)
+        if ceiling is not None and price is not None:
+            cap = (ceiling / price).to_integral_value(rounding=ROUND_FLOOR)
+            if cap >= sized:
+                target = min(units, cap)
+        if target == sized:
+            return decision
+        ratio = target / sized
         return replace(
             decision,
-            quantity=Quantity(units),
-            reason=f"{decision.reason}; exit sized to held {units}",
+            quantity=Quantity(target),
+            reason=f"{decision.reason}; exit sized to held {target}",
             clamped_by=CLAMP_HELD_POSITION,
             lots=decision.lots * ratio if decision.lots is not None else None,
             notional=decision.notional * ratio if decision.notional is not None else None,
