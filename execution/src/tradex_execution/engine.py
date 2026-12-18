@@ -910,6 +910,166 @@ class ExecutionEngine:
             },
         )
 
+    def _evaluate_risk(
+        self,
+        *,
+        order: Order | None,
+        request: OrderRequest,
+        reserved_cid: CorrelationId | None,
+    ) -> tuple[Order | None, bool]:
+        """The risk verdict and its durable record; returns ``(order, risk_rejected)``.
+
+        Lifted out of ``_run_pipeline_body``: same statements, same order.
+        """
+        risk_rejected = False
+        risk_approved = True
+        if self._risk is not None:
+            # A raising risk manager is not a verdict. The key is handed back
+            # before the exception propagates: otherwise the correlation id is
+            # stranded as ``reserved`` and every retry of it answers
+            # ``idempotency_in_flight`` for the life of the process.
+            try:
+                risk_approved = bool(self._risk.check(request))
+            except BaseException:
+                self._release_reservation(reserved_cid)
+                raise
+        if self._risk is not None and not risk_approved:
+            log.warning("Risk check failed for order")
+            risk_rejected = True
+            order = self._make_order(request, OrderStatus.REJECTED)
+            self._order_manager.on_order_created(order)
+            # M2: release the reservation on risk-reject so the cid is
+            # immediately reusable. Risk rejection is a terminal state for
+            # the request — the order never reaches the cancel path and
+            # would otherwise leak the cid forever. Released BEFORE the
+            # publish/append below: those can raise, and a rejection that
+            # fails to publish must not take the key down with it.
+            self._release_reservation(reserved_cid)
+            _rejected_event = OrderRejected(
+                order=order,
+                reason="risk_check_failed",
+                correlation_id=request.correlation_id,
+            )
+            # Wave C1 + durable-before-publish: persist risk verdict +
+            # rejection FIRST; only a durable rejection may be published.
+            # A failed append publishes NOTHING and raises (the caller never
+            # receives a REJECTED receipt the log cannot account for).
+            if not self._append(
+                RiskDecision(
+                    request=request,
+                    approved=False,
+                    reason="risk_check_failed",
+                    correlation_id=request.correlation_id,
+                )
+            ) or not self._append(_rejected_event):
+                log.error(
+                    "Risk rejection not durable for %s (cid=%s); nothing published",
+                    order.order_id, request.correlation_id,
+                )
+                raise RuntimeError("order_rejected_not_durable")
+            self._bus.publish(_rejected_event)
+            if self._metrics is not None:
+                self._metrics.counter("orders.rejected").inc()
+                self._metrics.counter("risk.rejected").inc()
+        elif self._risk is not None:
+            # Risk passed — persist the approval. A failed write means the log
+            # cannot account for this order, so it must not reach the venue.
+            if not self._append(
+                RiskDecision(
+                    request=request,
+                    approved=True,
+                    correlation_id=request.correlation_id,
+                )
+            ):
+                log.error(
+                    "Risk approval not durable for %s; order not sent to venue",
+                    request.correlation_id,
+                )
+                self._release_reservation(reserved_cid)
+                raise RuntimeError("risk_decision_not_durable")
+        return order, risk_rejected
+
+    def _settle_submission(
+        self,
+        *,
+        cid: Any,
+        fill: Fill | None,
+        order: Order,
+        request: OrderRequest,
+        reserved_cid: CorrelationId | None,
+    ) -> Order:
+        """Apply a synchronous fill, or record the submitted receipt when there is none.
+
+        Lifted out of ``_run_pipeline_body``: same statements, same order.
+        """
+        if fill is not None:
+            # Guard: skip position update if fill source owns projection
+            # (PaperBroker projects positions itself). Idempotent against
+            # _apply_fill: the order is FILLED before OrderFilled is published.
+            # No fee is quoted here any more: quoting is pure but the
+            # accrual commit must wait until the fill lands durably
+            # (inside _apply_fill_to_book), or a refused/non-durable
+            # fill spends cap headroom it never used. None means
+            # "quote inside"; a projection-owning source charges 0.
+            charged_fee: Decimal | None = (
+                None
+                if not getattr(self._fill, "position_projection_owned", False)
+                else Decimal(0)
+            )
+            if fill.correlation_id is None and cid is not None:
+                fill = replace(fill, correlation_id=cid)
+            try:
+                order = self._apply_fill_to_book(order, fill, charged_fee, cid)
+            except Exception as exc:
+                if isinstance(exc, FillCashRefused):
+                    # R11: the venue-ACKed order is already in the OMS and the
+                    # log; without a terminal event it would stay ACK forever.
+                    # A failed terminal append must neither mask the original
+                    # FillCashRefused nor strand the reservation below, so it
+                    # is logged here and the release + re-raise still run.
+                    try:
+                        self._reject_after_cash_refusal(order, str(exc), cid)
+                    except Exception:
+                        log.exception(
+                            "cash-refused terminal REJECTED not durable for %s",
+                            order.order_id,
+                        )
+                # The fill did not take effect. Release the reservation so the
+                # client can retry: leaving it reserved makes every later
+                # attempt answer PENDING/idempotency_in_flight forever, and
+                # leaving it completed (the previous behaviour) replays a
+                # receipt for an order that never applied (M-3).
+                if reserved_cid is not None and self._guard is not None:
+                    with self._guard_lock:
+                        self._guard.release(reserved_cid)
+                raise
+            log.info(
+                "Order filled: %s qty=%s price=%s (cid=%s)",
+                order.order_id, fill.quantity, fill.price, cid,
+            )
+            if self._metrics is not None:
+                self._metrics.counter("orders.submitted").inc()
+                self._metrics.counter("orders.filled").inc()
+        else:
+            # An ACK-only broker submission is still a completed idempotent
+            # request. Persist the provider order id before returning so a
+            # client retry cannot submit a second live order while waiting for
+            # the asynchronous fill stream.
+            if reserved_cid is not None and self._guard is not None:
+                with self._guard_lock:
+                    self._guard.record_result(
+                        reserved_cid,
+                        OrderReceipt(
+                            order_id=order.order_id,
+                            status=order.status,
+                            message="submitted",
+                            correlation_id=request.correlation_id,
+                        ),
+                    )
+            if self._metrics is not None:
+                self._metrics.counter("orders.submitted").inc()
+        return order
+
     def _run_pipeline_body(
         self, request: OrderRequest, *, sync: bool
     ) -> OrderReceipt | None:
@@ -1019,72 +1179,11 @@ class ExecutionEngine:
         # assigned, and the unknown-outcome path still has to record an order.
         order: Order | None = None
         fill: Fill | None = None
-        risk_rejected = False
-        risk_approved = True
-        if self._risk is not None:
-            # A raising risk manager is not a verdict. The key is handed back
-            # before the exception propagates: otherwise the correlation id is
-            # stranded as ``reserved`` and every retry of it answers
-            # ``idempotency_in_flight`` for the life of the process.
-            try:
-                risk_approved = bool(self._risk.check(request))
-            except BaseException:
-                self._release_reservation(reserved_cid)
-                raise
-        if self._risk is not None and not risk_approved:
-            log.warning("Risk check failed for order")
-            risk_rejected = True
-            order = self._make_order(request, OrderStatus.REJECTED)
-            self._order_manager.on_order_created(order)
-            # M2: release the reservation on risk-reject so the cid is
-            # immediately reusable. Risk rejection is a terminal state for
-            # the request — the order never reaches the cancel path and
-            # would otherwise leak the cid forever. Released BEFORE the
-            # publish/append below: those can raise, and a rejection that
-            # fails to publish must not take the key down with it.
-            self._release_reservation(reserved_cid)
-            _rejected_event = OrderRejected(
-                order=order,
-                reason="risk_check_failed",
-                correlation_id=request.correlation_id,
-            )
-            # Wave C1 + durable-before-publish: persist risk verdict +
-            # rejection FIRST; only a durable rejection may be published.
-            # A failed append publishes NOTHING and raises (the caller never
-            # receives a REJECTED receipt the log cannot account for).
-            if not self._append(
-                RiskDecision(
-                    request=request,
-                    approved=False,
-                    reason="risk_check_failed",
-                    correlation_id=request.correlation_id,
-                )
-            ) or not self._append(_rejected_event):
-                log.error(
-                    "Risk rejection not durable for %s (cid=%s); nothing published",
-                    order.order_id, request.correlation_id,
-                )
-                raise RuntimeError("order_rejected_not_durable")
-            self._bus.publish(_rejected_event)
-            if self._metrics is not None:
-                self._metrics.counter("orders.rejected").inc()
-                self._metrics.counter("risk.rejected").inc()
-        elif self._risk is not None:
-            # Risk passed — persist the approval. A failed write means the log
-            # cannot account for this order, so it must not reach the venue.
-            if not self._append(
-                RiskDecision(
-                    request=request,
-                    approved=True,
-                    correlation_id=request.correlation_id,
-                )
-            ):
-                log.error(
-                    "Risk approval not durable for %s; order not sent to venue",
-                    request.correlation_id,
-                )
-                self._release_reservation(reserved_cid)
-                raise RuntimeError("risk_decision_not_durable")
+        order, risk_rejected = self._evaluate_risk(
+            order=order,
+            request=request,
+            reserved_cid=reserved_cid,
+        )
 
         if risk_rejected:
             if order is None:
@@ -1353,72 +1452,13 @@ class ExecutionEngine:
                     else None
                 )
 
-        if fill is not None:
-            # Guard: skip position update if fill source owns projection
-            # (PaperBroker projects positions itself). Idempotent against
-            # _apply_fill: the order is FILLED before OrderFilled is published.
-            # No fee is quoted here any more: quoting is pure but the
-            # accrual commit must wait until the fill lands durably
-            # (inside _apply_fill_to_book), or a refused/non-durable
-            # fill spends cap headroom it never used. None means
-            # "quote inside"; a projection-owning source charges 0.
-            charged_fee: Decimal | None = (
-                None
-                if not getattr(self._fill, "position_projection_owned", False)
-                else Decimal(0)
-            )
-            if fill.correlation_id is None and cid is not None:
-                fill = replace(fill, correlation_id=cid)
-            try:
-                order = self._apply_fill_to_book(order, fill, charged_fee, cid)
-            except Exception as exc:
-                if isinstance(exc, FillCashRefused):
-                    # R11: the venue-ACKed order is already in the OMS and the
-                    # log; without a terminal event it would stay ACK forever.
-                    # A failed terminal append must neither mask the original
-                    # FillCashRefused nor strand the reservation below, so it
-                    # is logged here and the release + re-raise still run.
-                    try:
-                        self._reject_after_cash_refusal(order, str(exc), cid)
-                    except Exception:
-                        log.exception(
-                            "cash-refused terminal REJECTED not durable for %s",
-                            order.order_id,
-                        )
-                # The fill did not take effect. Release the reservation so the
-                # client can retry: leaving it reserved makes every later
-                # attempt answer PENDING/idempotency_in_flight forever, and
-                # leaving it completed (the previous behaviour) replays a
-                # receipt for an order that never applied (M-3).
-                if reserved_cid is not None and self._guard is not None:
-                    with self._guard_lock:
-                        self._guard.release(reserved_cid)
-                raise
-            log.info(
-                "Order filled: %s qty=%s price=%s (cid=%s)",
-                order.order_id, fill.quantity, fill.price, cid,
-            )
-            if self._metrics is not None:
-                self._metrics.counter("orders.submitted").inc()
-                self._metrics.counter("orders.filled").inc()
-        else:
-            # An ACK-only broker submission is still a completed idempotent
-            # request. Persist the provider order id before returning so a
-            # client retry cannot submit a second live order while waiting for
-            # the asynchronous fill stream.
-            if reserved_cid is not None and self._guard is not None:
-                with self._guard_lock:
-                    self._guard.record_result(
-                        reserved_cid,
-                        OrderReceipt(
-                            order_id=order.order_id,
-                            status=order.status,
-                            message="submitted",
-                            correlation_id=request.correlation_id,
-                        ),
-                    )
-            if self._metrics is not None:
-                self._metrics.counter("orders.submitted").inc()
+        order = self._settle_submission(
+            cid=cid,
+            fill=fill,
+            order=order,
+            request=request,
+            reserved_cid=reserved_cid,
+        )
 
         if not sync:
             return None

@@ -50,7 +50,8 @@
     "about": "Hakkında",
     "sessionsLoadFailed": "Konuşmalar yüklenemiyor.",
     "researchArtifacts": "Araştırma çıktıları",
-    "researchLab": "Araştırma laboratuvarı"
+    "researchLab": "Araştırma laboratuvarı",
+    "brainLab": "Strateji Beyni Laboratuvarı"
   },
   "researchArtifacts": {
     "compareTitle": "Revizyon karşılaştırması",
@@ -840,7 +841,7 @@
   },
   "options": {
     "title": "Opsiyon Laboratuvarı",
-    "subtitle": "Strateji oluşturucu, vade sonu kâr/zararı, spot × zımni oynaklık senaryoları, portföy Yunanları ve canlı ABD opsiyon zinciri.",
+    "subtitle": "NSE F&O için strateji oluşturucu, opsiyon zinciri kullanım fiyatı seçici, vade getirisi, senaryo matrisi ve portföy Greeks.",
     "disclaimer": "Yalnızca araştırma içindir. Teorik fiyatlar ve senaryo sonuçları model tahminleridir, yatırım tavsiyesi değildir.",
     "errorGeneric": "Analiz başarısız",
     "exportJson": "JSON dışa aktar",
@@ -858,7 +859,12 @@
       "ironCondor": "Demir kondor",
       "ironButterfly": "Demir kelebek",
       "callButterfly": "Alım opsiyonu kelebeği",
-      "ratioCallSpread": "Oranlı alım opsiyonu spreadi"
+      "ratioCallSpread": "Oranlı alım opsiyonu spreadi",
+      "categories": {
+        "buying": "Alım",
+        "spreads": "Spreadler",
+        "neutral": "Nötr"
+      }
     },
     "builder": {
       "title": "Strateji oluşturucu",
@@ -982,7 +988,7 @@
       "tolerance": "Tolerans"
     },
     "chain": {
-      "title": "ABD opsiyon zinciri",
+      "title": "Opsiyon Zinciri",
       "ticker": "Sembol",
       "expiration": "Vade sonu",
       "load": "Yükle",
@@ -1001,7 +1007,16 @@
       "atm": "Başabaşta",
       "noData": "Bu seçim için sözleşme döndürülmedi.",
       "errorTitle": "Opsiyon zinciri alınamıyor",
-      "retry": "Tekrar Dene"
+      "retry": "Tekrar Dene",
+      "pickerHint": "Odaklanılan bacağı ayarlamak için bir kullanım fiyatına tıklayın; + yeni bir bacak ekler.",
+      "pickCall": "{{strike}} seviyesindeki alımı kullan",
+      "pickPut": "{{strike}} seviyesindeki satımı kullan",
+      "addCall": "{{strike}} seviyesinde alım ekle",
+      "addPut": "{{strike}} seviyesinde satım ekle",
+      "colCall": "Alım",
+      "colStrike": "Kullanım fiyatı",
+      "colPut": "Satım",
+      "pickExpiry": "Opsiyon zincirini yüklemek için bir vade tarihi seçin."
     },
     "expiryScenarios": {
       "input": "Vade sonu fiyatları (isteğe bağlı, virgülle ayrılmış)",
@@ -1030,6 +1045,27 @@
       "scenarioBasis": "İki strateji de tamamlanmış isteği ve aynı spot × oynaklık ızgarasını kullanır. Fark, strateji eksi temeldir ve yalnızca açıklayıcıdır.",
       "deltaGrid": "Kâr/zarar farkı",
       "gridCapped": "Karşılaştırma ızgaraları en fazla {{count}} spot noktası kullanır."
+    },
+    "context": {
+      "label": "Piyasa bağlamı",
+      "underlying": "Dayanak varlık",
+      "expiry": "Vade",
+      "spot": "Spot",
+      "daysToExpiry": "Vadeye kalan gün",
+      "load": "Zinciri yükle",
+      "loading": "Zincir yükleniyor…",
+      "manualHint": "Zincir fiyatı yok — spot fiyatı ve vadeye kalan günü düzenleyin.",
+      "source": {
+        "live": "Canlı zincir",
+        "core": "Zincir anlık görüntüsü",
+        "manual": "Manuel"
+      }
+    },
+    "views": {
+      "label": "Analiz görünümleri",
+      "payoff": "Kâr/zarar eğrisi",
+      "scenarios": "Senaryolar",
+      "greeks": "Greeks ve Yüzey"
     }
   },
   "alphaZoo": {
@@ -1749,7 +1785,8 @@
       "runtime": "Aracı kurum bağlantılarını ve işlem çalışma durumunu kontrol edin.",
       "settings": "Modelleri, veri kaynaklarını ve aracı kurum bağlantılarını yapılandırın.",
       "researchArtifacts": "Kanıta dayalı analizleri oturumlar arasında kaydedin ve yeniden kullanın.",
-      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
+      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın.",
+      "brainLab": "Strateji beyninin denediklerini okuyun: dilimler, kural sürümleri, öneriler ve test sonuçları."
     },
     "instructions": {
       "reports": "Önce araştırma asistanından bir stratejiyi geriye dönük test etmesini isteyin, ardından sonuçları burada açın. PDF ve diğer sohbet belgelerini özgün konuşmadan indirin.",
@@ -1759,7 +1796,8 @@
       "runtime": "Önce Ayarlar veya Portföy’de bir aracı kurum bağlantısı kurun. Kullanılabilir işlemler, kurumun yeteneklerine ve verdiğiniz yetkiye bağlıdır.",
       "settings": "Başlamak için bir model yapılandırın. Gerektikçe veri kaynakları veya aracı kurum bağlantıları ekleyin; kamuya açık piyasa araştırması için aracı kurum hesabı gerekmez.",
       "researchArtifacts": "Önceki analizleri arayın, herhangi bir revizyonu açın veya yeni kanıtla bağlantılı revizyon oluşturun. Eski sonuçlar değişmez.",
-      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
+      "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın.",
+      "brainLab": "tradex-brain komutuyla bir çalıştırma başlatın, ardından her dilimi okumak için burada açın."
     }
   },
   "analysis": {
@@ -1955,6 +1993,275 @@
     "rolling": "Kayan",
     "expanding": "Genişleyen",
     "invalidChoices": "Her seçenek için bir değer girin."
+  },
+  "backtestLab": {
+    "title": "Geriye Dönük Test Laboratuvarı",
+    "subtitle": "Çalıştırmalar sunucuda hesaplanır; bu sayfadaki her sayı sunucudan gelir.",
+    "symbol": "Sembol",
+    "style": "Tarz",
+    "styles": {
+      "intraday": "Gün içi",
+      "swing": "Salınım",
+      "positional": "Pozisyonel"
+    },
+    "interval": "Aralık",
+    "strategy": "Strateji",
+    "loadingStrategies": "Stratejiler yükleniyor…",
+    "strategiesFailed": "Stratejiler yüklenemedi: {{message}}",
+    "parameters": "Parametreler",
+    "capital": "Başlangıç sermayesi",
+    "from": "Başlangıç",
+    "to": "Bitiş",
+    "squareOff": "Açık pozisyonlar {{time}} IST'de kapatılır",
+    "run": "Testi çalıştır",
+    "submitting": "Gönderiliyor…",
+    "reset": "Sıfırla",
+    "status": "Çalıştırma {{id}} · {{status}} · kullanılan çubuk {{bars}} · kaynak {{source}} · gerçekleşme modeli {{fillModel}}",
+    "selectedDay": "Seçilen gün: {{day}}",
+    "groups": {
+      "Returns": "Getiri",
+      "Risk": "Riskler",
+      "Trades": "İşlemler",
+      "Costs": "Maliyetler"
+    },
+    "tabs": {
+      "chart": "Grafik",
+      "equity": "Özsermaye",
+      "trades": "İşlemler",
+      "replay": "Tekrar oynat"
+    },
+    "indicators": "Göstergeler",
+    "noBars": "Bu aralıkta çubuk yok.",
+    "chartFailed": "Grafik verileri yüklenemedi: {{message}}",
+    "trips": {
+      "caption": "Kapanan işlemler",
+      "entry": "Giriş",
+      "exit": "Çıkış",
+      "side": "Yön",
+      "qty": "Miktar",
+      "entryPrice": "Giriş fiyatı",
+      "exitPrice": "Çıkış fiyatı",
+      "pnl": "K/Z",
+      "returnPct": "Getiri",
+      "held": "Tutma süresi",
+      "exitReason": "Çıkış nedeni",
+      "none": "Kapanan işlem yok.",
+      "pnlNote": "K/Z ücretler öncesidir"
+    },
+    "capitalInvalid": "Pozitif bir tutar girin.",
+    "errors": {
+      "requestFailed": "istek başarısız oldu",
+      "runLookupFailed": "Çalıştırma sorgulanamadı",
+      "submitFailed": "Çalıştırma gönderilemedi"
+    },
+    "replay": {
+      "controls": "Tekrar oynatma kontrolleri",
+      "day": "Gün",
+      "play": "Oynat",
+      "pause": "Duraklat",
+      "step": "Adım",
+      "speed": "Hız",
+      "stop": "Durdur",
+      "position": "Mum konumu",
+      "positionValue": "{{total}} mumdan {{shown}}",
+      "idle": "Bu günü tekrar oynatmak için Oynat'a veya Adım'a basın.",
+      "loading": "Günün mumları yükleniyor…",
+      "noBars": "Bu gün için mum yok.",
+      "dailyNote": "Günlük çalıştırma, günü 5 dakikalık mumlarla oynatır. İşlemlerinin gün içi saati yoktur, bu yüzden günün son mumu kapandığında görünürler; günlük göstergeleri burada çizilmez.",
+      "events": "Tekrar oynatma olayları",
+      "noEvents": "Henüz işlem yok.",
+      "time": "Saat",
+      "event": "Olay",
+      "price": "Fiyat",
+      "entry": "Giriş {{side}}",
+      "exit": "Çıkış",
+      "dayPnl": "Günün şimdiye kadarki K/Z'si:",
+      "failed": "Tekrar oynatma durdu: {{message}}",
+      "closed": "Akış bağlantısı kapandı, bu yüzden tekrar oynatma durdu.",
+      "finished": "Gün sonuna ulaşıldı.",
+      "loadFailed": "Günün mumları yüklenemedi: {{message}}",
+      "badBar": "Tekrar oynatma {{time}} için bu güne ait olmayan bir mum gönderdi, bu yüzden durduruldu.",
+      "closeMismatch": "Tekrar oynatmanın {{time}} mumu {{server}} fiyatından kapandı, ancak grafikteki mum {{chart}} fiyatından kapandı; bu yüzden tekrar oynatma durduruldu.",
+      "offline": "Akış çevrimdışı: bağlantı geri gelene kadar tekrar oynatma başlayamaz. Geri gelince Oynat'a yeniden basın.",
+      "sides": {
+        "LONG": "uzun",
+        "SHORT": "kısa"
+      }
+    }
+  },
+  "brainLab": {
+    "title": "Strateji Beyni Laboratuvarı",
+    "subtitle": "Strateji beyninin dilim dilim denedikleri. Her değer defterinden okunur; bu sayfa hiçbir şey hesaplamaz.",
+    "loading": "Beyin defteri yükleniyor…",
+    "errors": {
+      "requestFailed": "İstek başarısız oldu"
+    },
+    "empty": {
+      "title": "Henüz beyin çalıştırması yok",
+      "body": "Komut satırından ileriye doğru kayan bir çalıştırma başlatın:",
+      "slow": "Bir çalıştırma uzun sürebilir: her dilim, her adayı tüm sembolleri üzerinde test eder."
+    },
+    "run": "Çalıştırma",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profil",
+    "profiles": {
+      "sma_cross": "Temel",
+      "bracket_breakout": "Kırılım",
+      "mean_reversion": "Ortalamaya dönüş",
+      "optionsSelling": "Opsiyon satışı",
+      "optionsBuying": "Opsiyon alımı"
+    },
+    "noOptions": "Opsiyon profilleri devre dışı: veri gölünde opsiyon verisi yok.",
+    "version": "Sürüm",
+    "compare": "Karşılaştır",
+    "compareNone": "Hiçbiri",
+    "slice": "Dilim",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · s{{version}}",
+    "noSlices": "Henüz kayıtlı dilim yok.",
+    "constraints": "Kısıtlar",
+    "rails": {
+      "capital": "Sermaye",
+      "maxDrawdown": "Azami düşüş",
+      "costs": "Maliyetler"
+    },
+    "actions": "Eylemler",
+    "runSlice": "Sonraki dilimi çalıştır",
+    "finalValidation": "Son doğrulama",
+    "promote": "Yükselt",
+    "tabs": {
+      "graph": "Karar grafiği",
+      "replay": "Tekrar oynatma",
+      "diff": "Kural farkı"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Faktörler",
+        "context": "Bağlam",
+        "regime": "Rejim",
+        "setup": "Kurulum",
+        "action": "Eylem",
+        "execution": "Uygulama"
+      },
+      "counts": "n {{n}} · {{wins}} kazanç",
+      "avg": "ort. kazanç {{win}} · ort. kayıp {{loss}}",
+      "lowSample": "düşük örneklem",
+      "noContexts": "Bu dilimde işlem yok.",
+      "note": "Kural düğümleri seçili sürümün değerlerini gösterir. Eylem, açık dilimin her bağlamında olanı gösterir: tahmin değil, ölçülen sayılar. n değeri 30'un altındaki bağlam soluk gösterilir."
+    },
+    "diff": {
+      "pick": "Karşılaştırmak için bir sürüm seçin.",
+      "none": "Bu sürümler arasında hiçbir kural değişmedi.",
+      "changed": "Değişen alanlar",
+      "field": "Alan",
+      "raw": "s{{version}} (ham JSON)"
+    },
+    "replay": {
+      "symbol": "Sembol",
+      "note": "Açık dilim boyunca çalıştırmanın bir sembolüne ait veri gölü çubukları. Defter yalnızca neden başına atlama sayılarını tutar; atlanan kurulumlar ve rejim bantları çizilmez.",
+      "failed": "Çubuklar yüklenemedi: {{message}}",
+      "noBars": "Dilim penceresinde bu sembol için çubuk yok."
+    },
+    "data": {
+      "title": "Veri",
+      "symbols": "Semboller",
+      "timeframe": "Zaman dilimi",
+      "window": "Pencere",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Eğitim / dilim / ayrılan",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} gün",
+      "squareOff": "Pozisyon kapatma",
+      "state": "Durum",
+      "wall": "Geçen süre",
+      "seconds": "{{seconds}} sn",
+      "survivorship": "Hayatta kalma yanlılığı"
+    },
+    "final": {
+      "title": "Son doğrulama",
+      "criterion": "Ölçüt",
+      "threshold": "Eşik",
+      "value": "Değer",
+      "result": "Sonuç",
+      "pass": "geçti",
+      "fail": "kaldı",
+      "verdict": "Karar: {{verdict}}",
+      "passed": "geçti",
+      "notPassed": "geçmedi",
+      "notRun": "Son doğrulama henüz çalışmadı.",
+      "holdoutUsed": "Ayrılan dönem kullanıldı.",
+      "cannotRun": "Son doğrulama çalıştırılamaz: bu çalıştırma erken durdu."
+    },
+    "tried": {
+      "title": "Denenen fikirler",
+      "none": "Henüz bir şey denenmedi.",
+      "cycle": "dilim #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Dilim karnesi",
+      "maxDrawdown": "Azami düşüş",
+      "skipped": "Atlanan kurulumlar",
+      "diagnostics": "Tanılama",
+      "cols": {
+        "context": "Bağlam",
+        "n": "n",
+        "wins": "Kazanç",
+        "net": "Net K/Z",
+        "avgWin": "Ort. kazanç",
+        "avgLoss": "Ort. kayıp",
+        "fees": "Ücretler",
+        "worstMae": "En kötü MAE"
+      },
+      "proposals": "Öneriler",
+      "noProposals": "Bu dilimde öneri yok.",
+      "proposal": "Öneri {{id}}",
+      "diagnosis": "Teşhis",
+      "hypothesis": "Hipotez",
+      "diff": "Fark",
+      "testResult": "Test sonucu",
+      "trialNet": "Net K/Z",
+      "stressNet": "Stres altında net K/Z",
+      "trips": "Gidiş-dönüş işlemler",
+      "sharpe": "Sharpe",
+      "notTested": "Test edilmedi",
+      "reason": "Gerekçe",
+      "test": "Test",
+      "discard": "Vazgeç"
+    },
+    "retry": "Yeniden dene",
+    "refresh": "Yenile",
+    "promotable": "Yükseltilebilir: {{value}}",
+    "yes": "evet",
+    "no": "hayır",
+    "measuredUnder": "Dilim s{{version}} ile ölçüldü",
+    "stopped": {
+      "out": "Bu çalıştırma durdu: düşüş sınıra ulaştı.",
+      "failed": "Bu çalıştırma başarısız oldu.",
+      "noValidation": "Son doğrulama çalıştırılamaz.",
+      "error": "Hata: {{message}}"
+    },
+    "jobs": {
+      "active": "İş {{kind}}: {{state}}.",
+      "workerHint": "İşler çalışan süreçte yürür; başlatmak için:",
+      "testFirstHint": "Sonraki dilimi çalıştırmadan önce bir öneriyi test edin: test edilmeyen öneriler atılır ve Son doğrulama en az bir test edilmiş öneri gerektirir."
+    },
+    "start": {
+      "open": "Yeni çalıştırma",
+      "title": "Çalıştırma başlat",
+      "strategy": "Strateji",
+      "symbols": "Semboller (virgülle ayrılmış)",
+      "from": "Başlangıç",
+      "to": "Bitiş",
+      "timeframe": "Zaman dilimi",
+      "proposer": "Öneren",
+      "proposers": {
+        "neighbour": "Komşu (ızgara adımları)",
+        "model": "Yapay zekâ modeli"
+      },
+      "submit": "Çalıştırmayı başlat",
+      "errors": {
+        "symbols": "En az bir sembol girin.",
+        "range": "Bitiş tarihi başlangıç tarihiyle aynı ya da ondan sonra olmalı."
+      }
+    }
   },
   "history": {
     "retrying": "Bağlantı kesildi · {{seconds}} saniye sonra otomatik yeniden deneme",

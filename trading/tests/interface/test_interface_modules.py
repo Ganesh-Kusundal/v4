@@ -56,15 +56,14 @@ class TestBuildParser:
         assert args.reload is False
 
     def test_parser_serve_with_overrides(self) -> None:
-        """serve --host/--port/--broker/--api-key should parse."""
+        """serve --host/--port/--broker should parse."""
         parser = _build_parser()
         args = parser.parse_args(
-            ["serve", "--host", "0.0.0.0", "--port", "9090", "--broker", "UPSTOX", "--api-key", "k"]
+            ["serve", "--host", "0.0.0.0", "--port", "9090", "--broker", "UPSTOX"]
         )
         assert args.host == "0.0.0.0"
         assert args.port == 9090
         assert args.broker == "UPSTOX"
-        assert args.api_key == "k"
 
     def test_parser_serve_workers_and_reload(self) -> None:
         """serve --workers/--reload should parse."""
@@ -175,7 +174,6 @@ class TestRunCli:
         _session, kwargs = start.call_args
         assert kwargs["host"] == "127.0.0.1"
         assert kwargs["port"] == 8080
-        assert kwargs["api_key"] is None
         assert kwargs["workers"] == 1
         assert kwargs["reload"] is False
 
@@ -190,14 +188,13 @@ class TestRunCli:
             "tradex_interfaces.fastapi_app.start_fastapi_server"
         ) as start:
             result = run_cli(
-                ["serve", "--workers", "3", "--reload", "--api-key", "k",
+                ["serve", "--workers", "3", "--reload",
                  "--allow-split-brain-workers"]
             )
         assert result == 0
         _session, kwargs = start.call_args
         assert kwargs["workers"] == 3
         assert kwargs["reload"] is True
-        assert kwargs["api_key"] == "k"
 
     def test_serve_failure_returns_1(self) -> None:
         """serve should print a loud failure and return 1 on server error."""

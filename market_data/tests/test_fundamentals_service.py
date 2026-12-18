@@ -16,7 +16,6 @@ import pytest
 from gateway_support import FakeBroker, FakeClock
 from tradex_domain.fundamentals import PHASE1_FIELDS, FundamentalsSnapshot
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.config import FundamentalsConfig
 from tradex_market_data.directory import InstrumentDirectory
 from tradex_market_data.errors import (
@@ -25,6 +24,7 @@ from tradex_market_data.errors import (
     InstrumentNotFound,
     UnsupportedField,
 )
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.fundamentals.service import FundamentalsService
 from tradex_market_data.fundamentals.store import FundamentalsStore
 

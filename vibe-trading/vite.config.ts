@@ -4,6 +4,25 @@ import path from "path";
 import { defineConfig } from "vite";
 
 export default defineConfig(() => {
+  const ui = {
+    // I4: loopback only. 0.0.0.0 + allowedHosts:true exposed the UI server to
+    // the LAN; host exposure is an explicit opt-in via VITE_DEV_HOST (e.g. a
+    // container dev shell), never the default.
+    host: process.env.VITE_DEV_HOST || "127.0.0.1",
+    port: 3090,
+    strictPort: true,
+    allowedHosts: process.env.VITE_DEV_HOST ? (true as const) : ["localhost", "127.0.0.1", "[::1]"],
+    // The API serves everything the UI calls under one namespace, so one
+    // entry proxies it (ws for /api/stream) and no API path can collide with
+    // a page route.
+    proxy: {
+      "/api": {
+        target: process.env.VITE_CORE_URL || "http://127.0.0.1:8000",
+        ws: true,
+        changeOrigin: true,
+      },
+    },
+  };
   return {
     plugins: [
       react(),
@@ -27,43 +46,11 @@ export default defineConfig(() => {
         "@": path.resolve(import.meta.dirname, "./frontend"),
       },
     },
-    server: {
-      // I4: dev server binds loopback only. 0.0.0.0 + allowedHosts:true
-      // exposed the standalone dev server to the LAN. Production serving
-      // is the Python core (fastapi_app.mount_ui_static serves dist/);
-      // host exposure here is an explicit opt-in via VITE_DEV_HOST (e.g. a
-      // container dev shell), never the default.
-      host: process.env.VITE_DEV_HOST || "127.0.0.1",
-      port: 3000,
-      allowedHosts:
-        process.env.VITE_DEV_HOST
-          ? true
-          : ["localhost", "127.0.0.1", "[::1]"],
-      hmr: process.env.DISABLE_HMR !== "true",
-      watch: process.env.DISABLE_HMR === "true" ? null : {},
-      // W4F T2: the dev loop is Vite alone; every API/stream namespace is
-      // proxied to the Python core (ws:true for the stream socket).
-      proxy: Object.fromEntries(
-        [
-          ["/api", false],
-          ["/v1", false],
-          ["/ws", true],
-          ["/stream", true],
-          ["/health", false],
-          ["/metrics", false],
-          ["/desk", false],
-          ["/options", false],
-          ["/portfolio", false],
-          ["/positions", false],
-          ["/holdings", false],
-          ["/safety", false],
-          ["/account", false],
-        ].map(([prefix, ws]) => [
-          prefix,
-          { target: process.env.VITE_CORE_URL || "http://127.0.0.1:8000", ws, changeOrigin: true },
-        ]),
-      ),
-    },
+    // The UI is its own server on 3090 in both modes: `vite` (dev) and
+    // `vite preview` (built dist/). The API is a separate server (8000) that
+    // serves no pages; VITE_CORE_URL is the one place its address is set.
+    server: { ...ui, hmr: process.env.DISABLE_HMR !== "true", watch: process.env.DISABLE_HMR === "true" ? null : {} },
+    preview: ui,
     build: {
       rollupOptions: {
         output: {

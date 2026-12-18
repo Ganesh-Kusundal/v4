@@ -11,18 +11,29 @@ interface Props {
   data: EquityPoint[];
   height?: number;
   drawdownZones?: DrawdownZone[];
+  /** The server's benchmark_curve: same time axis as `data`, drawn as a second line. */
+  benchmark?: EquityPoint[];
 }
 
-export function EquityChart({ data, height = 300, drawdownZones }: Props) {
+/** Chart series from the server's points. Drawdown is the server's fraction (as %); none is computed here. */
+export function equitySeries(data: EquityPoint[], benchmark?: EquityPoint[]) {
+  const bench = benchmark && benchmark.length > 0 ? new Map(benchmark.map((b) => [b.time, Number(b.equity)])) : null;
+  return {
+    dates: data.map((d) => d.time),
+    equity: data.map((d) => Number(d.equity)),
+    drawdown: data.map((d) => (Number(d.drawdown) * 100).toFixed(2)),
+    benchmark: bench ? data.map((d) => bench.get(d.time) ?? null) : null,
+  };
+}
+
+export function EquityChart({ data, height = 300, drawdownZones, benchmark }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useChartLifecycle(ref, () => {
     const t = getChartTheme();
     const zones = drawdownZones ?? [];
 
-    const dates = data.map((d) => d.time);
-    const equity = data.map((d) => Number(d.equity));
-    const drawdown = data.map((d) => (Number(d.drawdown) * 100).toFixed(2));
+    const { dates, equity, drawdown, benchmark: bench } = equitySeries(data, benchmark);
     const minDD = Math.min(...drawdown.map(Number));
 
     return {
@@ -54,7 +65,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
         right: 8, top: 0,
         iconStyle: { borderColor: t.textColor },
       },
-      legend: { data: ["Equity", "Drawdown%"], textStyle: { color: t.textColor, fontSize: 11 }, right: 60, top: 4 },
+      legend: { data: bench ? ["Equity", "Benchmark", "Drawdown%"] : ["Equity", "Drawdown%"], textStyle: { color: t.textColor, fontSize: 11 }, right: 60, top: 4 },
       grid: [
         { left: 8, right: 8, top: 36, height: "56%", containLabel: true },
         { left: 8, right: 8, top: "68%", height: "20%", containLabel: true },
@@ -65,7 +76,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
       ],
       yAxis: [
         {
-          type: "value", gridIndex: 0,
+          type: "value", gridIndex: 0, scale: true, // a curve near its capital is flat on an axis from 0
           splitLine: { lineStyle: { color: t.gridColor } },
           axisLabel: { color: t.textColor, fontSize: 10, formatter: (v: number) => abbreviateNum(v) },
         },
@@ -98,6 +109,11 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
             },
           } : {}),
         },
+        ...(bench ? [{
+          name: "Benchmark", type: "line", xAxisIndex: 0, yAxisIndex: 0,
+          data: bench, smooth: false, symbol: "none", connectNulls: true,
+          lineStyle: { color: t.textColor, width: 1, type: "dashed" },
+        }] : []),
         {
           name: "Drawdown%", type: "line", xAxisIndex: 1, yAxisIndex: 1,
           data: drawdown, smooth: false, symbol: "none",
@@ -111,7 +127,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
         },
       ],
     };
-  }, [data, drawdownZones]);
+  }, [data, drawdownZones, benchmark]);
 
   if (data.length === 0) {
     return <div className="text-muted-foreground text-sm p-4">{i18n.t("charts.noEquityData")}</div>;

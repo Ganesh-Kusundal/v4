@@ -52,7 +52,7 @@ from tradex_runtime.writer_lock import SingleWriterLock
 def _fake_broker() -> MagicMock:
     """A broker stand-in with the surface ``session.stop()`` tears down.
 
-    Same shape as ``trading/tests/runtime/test_live_boot_fail_closed.py``'s
+    Same shape as ``runtime/tests/test_live_boot_fail_closed.py``'s
     fake: a mock whose ``close`` is observable, so "was the broker torn down"
     is a real assertion rather than an inferred one.
     """
@@ -112,7 +112,7 @@ def test_lifespan_shutdown_stops_the_session_and_releases_its_resources(
     under every signal including SIGTERM.
     """
     session, broker, writer_lock = _session(tmp_path)
-    app = create_app(session, api_key=None)
+    app = create_app(session)
 
     assert session.state is SessionState.READY
     assert writer_lock._held is True  # noqa: SLF001
@@ -148,7 +148,7 @@ def test_lifespan_shutdown_runs_without_a_signal_being_delivered(tmp_path) -> No
     makes the guarantee hold when a supervisor sends SIGTERM instead.
     """
     session, _broker, _lock = _session(tmp_path)
-    app = create_app(session, api_key=None)
+    app = create_app(session)
 
     with TestClient(app):
         pass
@@ -164,7 +164,7 @@ def test_lifespan_teardown_is_exactly_once_per_cycle(tmp_path) -> None:
     so a second call is a no-op rather than a double teardown.
     """
     session, _broker, _lock = _session(tmp_path)
-    app = create_app(session, api_key=None)
+    app = create_app(session)
 
     with TestClient(app):
         pass
@@ -184,7 +184,7 @@ def test_lifespan_teardown_error_does_not_propagate(tmp_path) -> None:
     logs for exactly this reason.
     """
     session, _broker, _lock = _session(tmp_path)
-    app = create_app(session, api_key=None)
+    app = create_app(session)
 
     def _boom() -> None:
         raise RuntimeError("teardown exploded")
@@ -254,7 +254,7 @@ def test_lifespan_teardown_tolerates_a_session_without_stop() -> None:
     ``create_app`` accepts any session-ish object; the lifespan must degrade to
     a no-op rather than an AttributeError on a partial double.
     """
-    app = create_app(object(), api_key=None)
+    app = create_app(object())
 
     with TestClient(app):
         pass

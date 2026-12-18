@@ -185,7 +185,7 @@ class ScannerUniverseUnavailableError(RuntimeError):
     ``validate_scanner_definition`` rejects a non-list universe today, and a
     blanket rejection of an *empty* one is not available to it without
     changing what a non-strict caller (replay, backtest) is allowed to do —
-    ``trading/tests/strategy/test_strategy_scanner.py`` pins an empty
+    ``strategy/tests/test_strategy_scanner.py`` pins an empty
     non-strict universe to an empty result.  Strictness is the property that
     distinguishes "ask a question about the market" from "replay the bars I
     fed you", so the refusal lives with it.

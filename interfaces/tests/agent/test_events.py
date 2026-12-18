@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tradex_interfaces.agent.events import (
+from tradex_agent.events import (
     EVENT_TYPES,
     Event,
     MessageDelta,

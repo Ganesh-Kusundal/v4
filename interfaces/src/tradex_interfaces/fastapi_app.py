@@ -13,12 +13,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
-from tradex_http import keys_match
 
 #: One origin policy for the whole app: the CORS allow-list below and the CSRF
 #: guard in ``auth.deps`` both read this, so they cannot drift apart.
 from tradex_interfaces.auth.origin import (  # noqa: E402  (cycle-free leaf)
     UI_ORIGIN_ENV_VAR,
+    allowed_ui_origins,
     resolve_ui_origin,
 )
 
@@ -79,9 +79,9 @@ class _StateResolvedCORSMiddleware(CORSMiddleware):
     def __init__(self, app: Any, origin_source: Any) -> None:
         super().__init__(
             app,
-            allow_origins=[
-                resolve_ui_origin(getattr(origin_source, "state", None))
-            ],
+            allow_origins=allowed_ui_origins(
+                getattr(origin_source, "state", None)
+            ),
             allow_methods=["*"],
             allow_headers=["*"],
         )
@@ -201,14 +201,8 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
     try:
         yield
     finally:
-        # Compat-router teardown (W3B T10): stop its hub + executors; the
-        # broker session itself is stopped by _stop_bound_session below.
-        _hub = getattr(app.state, "hub", None)
-        if _hub is not None:
-            try:
-                _hub.stop()
-            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
-                pass
+        # Compat-router teardown (W3B T10): shut its executors; the broker
+        # session itself is stopped by _stop_bound_session below.
         for _name in ("batch_executor", "history_executor", "executor"):
             _ex = getattr(app.state, _name, None)
             if _ex is not None:
@@ -260,27 +254,38 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
 
         from tradex_interfaces.routes._compat_v1 import (
             _run,
-            _run_history,
             wire_compat_state,
         )
+        from tradex_interfaces.routes.deps import data_broker, session_own
 
-        cfg = GatewayConfig.from_env()
-        if cfg.api_key is None and not cfg.allow_anon:
-            # Core posture (D10): no gateway key configured in the core
-            # process — the core app is loopback-bound, so compat routes
-            # run anon rather than failing wiring entirely.
+        # A booted session carries the one market-data graph (router,
+        # directory, history) that feed recovery already uses: reuse it, so
+        # the API and recovery share broker health state and caches.
+        graph = session_own(session, "market_graph")
+        if graph is not None:
+            cfg = graph.config
+            app.state.config = cfg
+            app.state.runtimes = graph.runtimes
+            if data_broker(session) is not session.broker:
+                app.state.book_runtimes = {
+                    "paper": BrokerRuntime("paper", session.broker)
+                }
+        else:
+            # A hand-built session (tests): build a private graph here.
+            cfg = GatewayConfig.from_env()
+            # No app-level auth: the core app is loopback-bound, compat routes run anon.
             from dataclasses import replace as _dc_replace
 
-            cfg = _dc_replace(cfg, allow_anon=True)
-        cfg = cfg.validate()
-        broker_id = getattr(session, "broker_id", "paper")
-        name = str(getattr(broker_id, "value", broker_id)).lower()
-        app.state.config = cfg
-        app.state.runtimes = {
-            name: BrokerRuntime(name, session.broker, session=session)
-        }
-        # Compat counters live on their own _Metrics (hub callbacks use
-        # inc/set signatures the core MetricsRegistry does not expose).
+            cfg = _dc_replace(cfg, api_key=None, allow_anon=True)
+            cfg = cfg.validate()
+            broker_id = getattr(session, "broker_id", "paper")
+            name = str(getattr(broker_id, "value", broker_id)).lower()
+            app.state.config = cfg
+            app.state.runtimes = {
+                name: BrokerRuntime(name, session.broker, session=session)
+            }
+        # Compat counters live on their own _Metrics (router callbacks use an
+        # inc signature the core MetricsRegistry does not expose).
         # wire_compat_state reads app.state.metrics — hide the core
         # registry during wiring, then restore it so core /metrics keeps
         # rendering the observability registry.
@@ -289,16 +294,13 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         app.state.executor = ThreadPoolExecutor(
             max_workers=cfg.broker_workers, thread_name_prefix="compat-broker"
         )
-        app.state.batch_executor = ThreadPoolExecutor(
-            max_workers=cfg.broker_workers, thread_name_prefix="compat-batch"
-        )
-        app.state.history_executor = ThreadPoolExecutor(
-            max_workers=max(2, cfg.broker_workers // 2),
-            thread_name_prefix="compat-history",
-        )
         app.state.run = partial(_run, app.state)
-        app.state.run_history = partial(_run_history, app.state)
-        wire_compat_state(app)
+        wire_compat_state(app, graph)
+        # One Yahoo client: the overview loader uses the graph's, so its
+        # history cache is shared with /v1/news and YH: quotes.
+        from tradex_interfaces.routes.market_overview import bind_yahoo
+
+        bind_yahoo(getattr(app.state.runtimes.get("yahoo"), "broker", None))
         app.state.compat_metrics = app.state.metrics
         if _core_metrics is not None:
             app.state.metrics = _core_metrics
@@ -308,65 +310,8 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         )
 
 
-#: Paths/API namespaces that must never be answered with the SPA shell:
-#: an unmatched request under one of these is a real 404, not a client route.
-_UI_RESERVED_PREFIXES = ("/api/", "/ws/", "/v1/", "/health", "/metrics", "/desk/", "/auth/")
-
-
-def default_ui_dist_dir() -> Any:
-    """Built-UI directory: ``<repo>/vibe-trading/dist``, anchored at this file."""
-    from pathlib import Path
-
-    return Path(__file__).resolve().parents[3] / "vibe-trading" / "dist"
-
-
-def mount_ui_static(app: FastAPI, dist_dir: Any = None) -> bool:
-    """Serve the built UI from ``dist/`` with an SPA fallback (W4F T1).
-
-    Registered last on the app: API and stream routes added earlier win in
-    routing order. Existing files under ``dist/`` are served as-is; any other
-    extensionless GET outside the reserved API namespaces returns
-    ``index.html`` so deep links (``/runs/:id``, ``/options``, ...) load.
-    No-op (returns ``False``) when no built UI is present.
-    """
-    from pathlib import Path
-
-    from fastapi.responses import FileResponse
-
-    dist = Path(dist_dir) if dist_dir is not None else default_ui_dist_dir()
-    index = dist / "index.html"
-    if not index.is_file():
-        return False
-    dist_resolved = dist.resolve()
-
-    @app.get("/{full_path:path}", include_in_schema=False)
-    async def _ui_fallback(full_path: str, request: Request) -> Any:
-        path = "/" + full_path.lstrip("/")
-        if path.startswith(_UI_RESERVED_PREFIXES):
-            return JSONResponse(
-                status_code=404,
-                content={"error": {"code": "not_found", "message": "not found"}},
-            )
-        # Containment: resolve() collapses .. and follows symlinks, so a
-        # candidate escaping dist/ (plain, %2e%2e- or ..%2f-encoded — Starlette
-        # decodes before routing) never serves. Escapes fall through to the
-        # dotted-asset 404 below.
-        candidate = (dist / full_path).resolve()
-        if full_path and candidate.is_relative_to(dist_resolved) and candidate.is_file():
-            return FileResponse(candidate)
-        if "." in full_path.rsplit("/", 1)[-1]:
-            return JSONResponse(
-                status_code=404,
-                content={"error": {"code": "not_found", "message": "not found"}},
-            )
-        return FileResponse(index)
-
-    return True
-
-
 def create_app(
     session: Any | None = None,
-    api_key: str | None = None,
     outbound_max: int = OUTBOUND_QUEUE_MAX,
     max_body_bytes: int = MAX_REQUEST_BODY_BYTES,
 ) -> FastAPI:
@@ -392,7 +337,7 @@ def create_app(
     _STATUS_CODE_MAP: dict[int, str] = {
         400: "validation_error",
         401: "auth_invalid",
-        403: "csrf_missing",
+        403: "forbidden",
         404: "not_found",
         409: "conflict",
         413: "payload_too_large",
@@ -408,15 +353,7 @@ def create_app(
         request: Request, exc: HTTPException
     ) -> JSONResponse:
         detail = exc.detail
-        if exc.status_code == 401:
-            code = (
-                str(detail)
-                if str(detail) in {"auth_missing", "auth_invalid"}
-                else "auth_invalid"
-            )
-        elif exc.status_code == 403:
-            code = "csrf_missing"
-        elif exc.status_code == 409 and isinstance(detail, dict):
+        if exc.status_code == 409 and isinstance(detail, dict):
             if detail.get("message") == "stale revision":
                 code = "stale_revision"
             else:
@@ -471,27 +408,63 @@ def create_app(
             headers=_headers,
         )
 
-    @app.exception_handler(RequestValidationError)
-    async def _validation_exception_handler(
-        request: Request, exc: RequestValidationError
+    @app.exception_handler(Exception)
+    async def _unhandled_exception_handler(
+        request: Request, exc: Exception
     ) -> JSONResponse:
+        # Same envelope as every other error, so the UI can parse it and the
+        # id on screen finds this log line. The message stays generic: the
+        # exception text belongs in the log, not in a response.
         _cid = _request_correlation_id(request)
+        log.error(
+            "unhandled error %s %s correlation_id=%s",
+            request.method, request.url.path, _cid, exc_info=exc,
+        )
         return JSONResponse(
-            status_code=422,
+            status_code=500,
             content={
                 "error": {
-                    "code": "validation_error",
-                    "message": str(exc),
+                    "code": "internal",
+                    "message": "internal server error",
                     "correlation_id": _cid,
                 }
             },
             headers={"X-Correlation-Id": _cid},
         )
 
-    # CORS: lock to the served UI origin. When dist/ is mounted the UI and API
-    # share an origin (single-origin prod); in dev Vite proxies /api + /ws to
-    # 8000 so the browser origin is localhost:5173. Allow only that host set,
-    # never "*" now that signed API access exists.
+    @app.exception_handler(RequestValidationError)
+    async def _validation_exception_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        _cid = _request_correlation_id(request)
+        log.warning(
+            "request validation failed %s %s correlation_id=%s: %s",
+            request.method, request.url.path, _cid, exc,
+        )
+        parts: list[str] = []
+        for err in exc.errors():
+            loc = ".".join(
+                str(part)
+                for part in err.get("loc", ())
+                if part not in ("body", "query", "path", "header")
+            )
+            msg = str(err.get("msg", "invalid value"))
+            parts.append(f"{loc}: {msg}" if loc else msg)
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": "; ".join(parts) or "invalid request",
+                    "correlation_id": _cid,
+                }
+            },
+            headers={"X-Correlation-Id": _cid},
+        )
+
+    # CORS: lock to the UI origin. The UI is a separate server (dev or built,
+    # port 3090) that proxies /api here, so the browser origin is the UI's.
+    # Allow only that origin, never "*".
     #
     # Registered first, exactly as before, so this stays the outermost user
     # middleware. The allow-list itself is resolved when Starlette builds the
@@ -501,6 +474,15 @@ def create_app(
     # before CORS/router/body-parse work happens at all.
     app.add_middleware(_BodySizeLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(_StateResolvedCORSMiddleware, origin_source=app)
+    # Host check (outermost): with no login, a web page that re-points its own
+    # domain at 127.0.0.1 (DNS rebinding) would otherwise be same-origin with
+    # this API. "testserver" is Starlette's TestClient host, not resolvable.
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "localhost", "testserver"],
+    )
     # Chart data plane (closed-bar history, indicator compute, strategy
     # backtests): one router the openalgo-charts frontend is built against.
     # Workspace persistence lives under runtime/ (gitignored state).
@@ -538,8 +520,10 @@ def create_app(
 
     app.include_router(create_research_router(session))
     app.include_router(options_router)
-    app.include_router(create_market_overview_router())
     app.include_router(artifacts_router)
+    from tradex_interfaces.routes.brain import router as brain_router
+
+    app.include_router(brain_router)
     # Desk: construct from the already-booted session (one journal/engine/
     # broker). Candidate source is not yet wired by runtime (W4B assembly
     # inputs have no session-level supplier) — propose() therefore 404s
@@ -572,29 +556,67 @@ def create_app(
             )
     from tradex_interfaces.routes.desk import create_desk_router
 
-    app.include_router(create_desk_router(_desk))
+    # Desk workspace state: durable in its own sqlite file, read by /desk/state
+    # and written by the user's saves and the heatmap syncs. Bound only when the
+    # operator's risk policy resolves (the sizer needs it) and the stored blob
+    # reads; otherwise the routes keep answering 503 and the file is untouched.
+    _desk_binding = None
+    try:
+        from tradex_config.env import from_env as _from_env
+
+        _desk_limits = _from_env().risk.to_limits()
+        from json import JSONDecodeError as _JSONDecodeError
+
+        from tradex_application.desk.state_codec import DeskBlobError
+        from tradex_interfaces.desk_store import (
+            DeskStateStore,
+            StoreBinding,
+            default_desk_db_path,
+        )
+
+        _desk_db = default_desk_db_path()
+        _desk_store = DeskStateStore(_desk_db)
+        try:
+            _desk_state, _desk_rev = _desk_store.load()
+            _desk_binding = StoreBinding(_desk_limits, _desk_state, _desk_rev, _desk_store)
+        except (DeskBlobError, _JSONDecodeError):
+            import logging as _logging
+
+            _logging.getLogger(__name__).error(
+                "desk state in %s is unreadable; /desk state routes unavailable "
+                "and the file is left untouched",
+                _desk_db,
+                exc_info=True,
+            )
+    except Exception:  # noqa: BLE001 - incomplete risk policy: desk state stays unbound
+        pass
+    _desk_evidence = None
+    if _desk_binding is not None:
+        from tradex_interfaces.desk_evidence import build_sources
+
+        _desk_evidence = build_sources(app.state, session)
+    app.include_router(
+        create_desk_router(_desk, binding=_desk_binding, evidence=_desk_evidence)
+    )
+    app.include_router(create_market_overview_router(
+            state_provider=(lambda: _desk_binding.get()[0]) if _desk_binding else None,
+            state_sink=(lambda s: _desk_binding.set(s, bump=False)) if _desk_binding else None,
+        )
+    )
     # The agent's `propose_order` tool reaches the same desk the routes do
     # (W4D T2), so the instance is published rather than only bound to a router.
     app.state.desk = _desk
     app.state.session = session
-    app.state.api_key = api_key
 
-    # -- Session store and auth routes (B8) ------------------------------------
-    # Always created; when no api_key is configured the store is present but
-    # the login endpoint returns 503 (no credentials configured).
     from tradex_interfaces.auth.rate_limit import InMemoryRateLimiter
-    from tradex_interfaces.auth.routes import router as _auth_router
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
 
-    app.state.session_store = InMemorySessionStore()
     # The one origin for this app. Assigned before the first request, which is
     # when Starlette builds the middleware stack and resolves the CORS
-    # allow-list — so CORS and CSRF read the same string.
+    # allow-list — so CORS and the WS origin check read the same string.
     app.state.ui_origin = resolve_ui_origin(app.state)
     # C5: rate limiter for money commands; stored on app.state so tests get an
     # isolated instance per app and the dep reads it at request time.
     app.state.rate_limiter = InMemoryRateLimiter()
-    app.include_router(_auth_router)
     # Per-app refcounting registry: shares the session's live MarketFeed
     # across every /ws/stream connection. None for paper/no-feed sessions.
     app.state.feed_registry = None
@@ -617,13 +639,7 @@ def create_app(
 
     from tradex_interfaces.auth.rate_limit import rate_limit_money as _rlm
     from tradex_interfaces.routes import (
-        account as _account_route,
-    )
-    from tradex_interfaces.routes import (
         agent as _agent_route,
-    )
-    from tradex_interfaces.routes import (
-        extensions as _extensions_route,
     )
     from tradex_interfaces.routes import (
         health as _health_route,
@@ -632,89 +648,42 @@ def create_app(
         market_data as _market_data_route,
     )
     from tradex_interfaces.routes import (
+        mcp as _mcp_route,
+    )
+    from tradex_interfaces.routes import (
         orders as _orders_route,
     )
     from tradex_interfaces.routes import (
         portfolio as _portfolio_route,
     )
 
-    app.include_router(
-        _orders_route.create_orders_router(),
+    app.include_router(_orders_route.create_orders_router(),
         dependencies=[_Depends(_rlm)],
     )
     for _r in (
         _health_route.router,
         _portfolio_route.router,
         _market_data_route.router,
-        _account_route.router,
-        _extensions_route.router,
         # Agent sessions + SSE turns. Its store is created lazily on
         # app.state, so tests can point it at a tmp database.
         _agent_route.router,
+        _mcp_route.router,
     ):
         app.include_router(_r)
 
     # --- WebSocket (ReactiveBus bridge) ----------------------------------------
     # Delegated to routes.stream.ws_stream — closure state is now explicit.
     #
-    # B8 auth gate: authentication is evaluated HERE, before calling ws_stream,
-    # so stream.py (owned by B6) does not need modification.
-    #
-    # Three paths (checked in order):
-    #   1. Session cookie (new)   — validated against app.state.session_store
-    #   2. ?api_key= query param  — legacy/loopback-dev, constant-time compare
-    #   3. No auth configured     — dev/paper mode, allow through
-    #
-    # When path (1) succeeds, ws_stream is called via _AuthProxyApp which
-    # presents api_key=None — this prevents stream.py's own redundant key check
-    # from closing a legitimately session-authenticated connection.  All other
-    # app state (session, feed_registry, metrics, …) is delegated unchanged.
-    #
-    # B6 integration note: stream.py currently contains its own api_key check
-    # (lines 88–95 of routes/stream.py).  That check is harmless when the
-    # legacy path is used (both layers validate the same key) and is bypassed
-    # via _AuthProxyApp when the session path is used.  When B6 refactors
-    # stream.py, it should replace that check with a call to
-    # ``auth.ws_validate(app, ws)`` and remove the query-string credential path.
+    # No login: the origin check below is the only gate.
 
-    class _AuthProxyState:
-        """Delegate all state attributes but override api_key to None.
-
-        Used to tell stream.py's internal auth check that auth was already
-        handled at the gateway layer (session-cookie path).
-        """
-
-        def __init__(self, real_state: Any) -> None:
-            self._real = real_state
-
-        @property
-        def api_key(self) -> None:  # noqa: D401 – property, not function
-            return None  # auth already validated; stream.py should skip its check
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._real, name)
-
-    class _AuthProxyApp:
-        """Minimal app proxy that exposes api_key=None to stream.py."""
-
-        def __init__(self, real_app: Any) -> None:
-            self._real = real_app
-            self.state = _AuthProxyState(real_app.state)
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._real, name)
-
-    @app.websocket("/ws/stream")
-    @app.websocket("/stream")  # canonical envelope path (W3D T2); /ws/stream kept for existing clients
+    @app.websocket("/api/stream")
     async def _ws_stream_endpoint(ws: WebSocket) -> None:
-        from urllib.parse import parse_qs
-
         # WS Origin check before accept. Cross-origin browser handshakes are
         # rejected; non-browser clients without an Origin header are allowed
         # only when TRADEX_UI_ORIGIN is unset (dev/paper default).
         _origin = ws.headers.get("origin")
-        _ui_origin = resolve_ui_origin(app.state)
-        if _origin is not None and _origin != _ui_origin:
+        # This server serves no pages, so its own origin is not a UI origin.
+        if _origin is not None and _origin not in allowed_ui_origins(app.state):
             await ws.close(code=1008, reason="origin not allowed")
             return
         if _origin is None and os.environ.get(UI_ORIGIN_ENV_VAR):
@@ -723,36 +692,8 @@ def create_app(
 
         from tradex_interfaces.routes.stream import ws_stream
 
-        _store = getattr(app.state, "session_store", None)
-        _expected_key = getattr(app.state, "api_key", None)
-        _authenticated = False
-        _via_session = False
-
-        # Path 1: session cookie (browser same-origin upgrade sends it automatically)
-        if _store is not None:
-            _raw_id = ws.cookies.get("tradex_session")
-            if _raw_id:
-                _record = _store.lookup(_raw_id)
-                if _record is not None:
-                    _authenticated = True
-                    _via_session = True
-
-        # Path 2: legacy API key in query string (loopback-dev / programmatic)
-        if not _authenticated and _expected_key is not None:
-            _provided = parse_qs(ws.url.query).get("api_key", [None])[0]
-            if keys_match(_provided, str(_expected_key)):
-                _authenticated = True
-
-        # Reject when auth is configured but neither credential was valid
-        if not _authenticated and _expected_key is not None:
-            await ws.close(code=1008, reason="authentication required")
-            return
-
-        # Use proxy app for session-cookie path so stream.py skips its redundant check
-        _effective_app = _AuthProxyApp(app) if _via_session else app
-
         await ws_stream(
-            _effective_app,
+            app,
             ws,
             session=app.state.session,
             registry=app.state.feed_registry,
@@ -779,20 +720,11 @@ def create_app(
     async def _metrics_endpoint(request: Request) -> Response:
         from fastapi import HTTPException
 
-        from tradex_interfaces.auth.deps import require_auth
-
-        expected_key = getattr(request.app.state, "api_key", None)
-        try:
-            require_auth(request)
-        except HTTPException:
-            raise
-        # Bind restriction: when no auth is configured, only loopback clients
-        # may read metrics.
-        if expected_key is None:
-            client = request.client
-            host = client.host if client else None
-            if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-                raise HTTPException(status_code=403, detail="metrics restricted to loopback")
+        # Only loopback clients may read metrics.
+        client = request.client
+        host = client.host if client else None
+        if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+            raise HTTPException(status_code=403, detail="metrics restricted to loopback")
         return Response(
             content=app.state.metrics.render_prometheus(),
             media_type="text/plain; version=0.0.4",
@@ -809,9 +741,11 @@ def create_app(
     if session is not None and getattr(session, "broker", None) is not None:
         _wire_compat(app, session)
 
-    # Built-UI serving (W4F T1): registered last so every API/stream route
-    # above wins; deep links fall back to dist/index.html.
-    mount_ui_static(app)
+    # API only: the UI is its own server (vibe-trading, port 3090) and reaches
+    # this one through its /api proxy.
+    from tradex_interfaces.routes.surface import router as surface_router
+
+    app.include_router(surface_router)
 
     return app
 
@@ -832,7 +766,6 @@ from tradex_interfaces._helpers import (  # noqa: E402
 #: an in-memory TradingSession object is not (it holds threads/sockets).
 _SERVE_ENV_BROKER = "TRADEX_SERVE_BROKER"
 _SERVE_ENV_MODE = "TRADEX_SERVE_MODE"
-_SERVE_ENV_API_KEY = "TRADEX_SERVE_API_KEY"
 _SERVE_ENV_HOST = "TRADEX_SERVE_HOST"
 
 
@@ -845,15 +778,6 @@ def _normalize_session_mode(mode: str | None) -> str:
 
 def _normalize_bind_host(host: str) -> str:
     return host.strip().lower()
-
-
-def _require_api_key_for_live(mode: str | None, api_key: str | None) -> None:
-    """Require authentication for live mode, independent of broker identity."""
-    if _normalize_session_mode(mode) == "live" and not api_key:
-        raise ValueError(
-            "live mode requires an API key (set TRADEX_SERVE_API_KEY / "
-            "pass api_key=)"
-        )
 
 
 def _require_loopback_bind(
@@ -887,6 +811,92 @@ def _require_live_bind_loopback(
     _require_loopback_bind(broker, mode, host)
 
 
+def price_paper_from_lake(session: Any) -> None:
+    """Give a served paper broker the datalake's last bar as its market.
+
+    Paper has no feed, so without this every quote is a synthetic 100 and a
+    manual order fills at whatever price it names. Only the serve entry points
+    call this: a test or replay session keeps its own seeded tape.
+    """
+    import time
+    from decimal import Decimal
+
+    from tradex_brokers.paper.adapter import PaperBroker
+    from tradex_domain.errors import SDKError
+    from tradex_market_data.errors import GatewayError
+
+    broker = getattr(session, "broker", None)
+    if not isinstance(broker, PaperBroker):
+        return
+    # After the check: the storage import is heavy, and a non-paper serve
+    # should not pay for it before it binds.
+    from tradex_domain.market_calendar import IST
+    from tradex_market_data.cache import TTLCache
+    from tradex_market_data.parquet_storage import ParquetStorage
+    from tradex_market_data.paths import DATALAKE_ROOT
+
+    store = ParquetStorage(DATALAKE_ROOT)
+    cache = TTLCache()
+
+    def last_price(instrument: Any) -> tuple[Decimal, Any] | None:
+        symbol = str(instrument.symbol)
+        now = time.monotonic()
+        hit = cache.get(symbol, now)
+        if hit is None:
+            try:
+                bar = store.last_close(symbol)
+            except ValueError:  # not a storable symbol name
+                bar = None
+            hit = (bar,)
+            cache.put(symbol, hit, 60.0, now)  # a sync lands within a minute
+        if hit[0] is None:
+            return None
+        stamp, close = hit[0]
+        return Decimal(str(close)), stamp.replace(tzinfo=IST)
+
+    from tradex_interfaces.routes.deps import data_broker
+
+    data = data_broker(session)
+    if data is broker:
+        broker.reference_price = last_price
+        return
+
+    live_cache = TTLCache()
+    # The live feed's last tick per instrument: a streamed symbol is priced
+    # with no venue call at all (a position poll must not cost a REST round
+    # trip per holding).
+    ticks: dict[str, tuple[Decimal, Any, float]] = {}
+    bus = getattr(session, "bus", None)
+    if bus is not None:
+        from tradex_domain.market import Quote
+
+        def _remember(quote: Any) -> None:
+            ticks[str(quote.instrument.instrument_id)] = (
+                Decimal(str(quote.ltp.value)), quote.timestamp, time.monotonic(),
+            )
+
+        bus.of_type(Quote).subscribe(_remember)
+
+    def live_price(instrument: Any) -> tuple[Decimal, Any] | None:
+        """The data broker's last traded price; the lake's close if it fails."""
+        key = str(instrument.instrument_id)
+        now = time.monotonic()
+        tick = ticks.get(key)
+        if tick is not None and now - tick[2] < 5.0:
+            return tick[0], tick[1]
+        hit = live_cache.get(key, now)
+        if hit is None:
+            try:
+                quote = data.get_quote(instrument)
+                hit = (Decimal(str(quote.ltp.value)), quote.timestamp)
+            except (SDKError, GatewayError, OSError):  # a venue failure must not unprice paper
+                return last_price(instrument)
+            live_cache.put(key, hit, 5.0, now)  # one venue call per symbol per 5s
+        return hit
+
+    broker.reference_price = live_price
+
+
 def serve_app() -> FastAPI:
     """Build the spawned worker/reload app from the controlled serve spec.
 
@@ -903,9 +913,7 @@ def serve_app() -> FastAPI:
 
     broker = os.environ.get(_SERVE_ENV_BROKER, "PAPER").strip().upper()
     mode = _normalize_session_mode(os.environ.get(_SERVE_ENV_MODE, "live"))
-    api_key = os.environ.get(_SERVE_ENV_API_KEY) or None
     host = _normalize_bind_host(os.environ.get(_SERVE_ENV_HOST, "127.0.0.1"))
-    _require_api_key_for_live(mode, api_key)
     _require_loopback_bind(broker, mode, host)
 
     # Every mode builds its config from ``from_env`` rather than a literal
@@ -919,10 +927,12 @@ def serve_app() -> FastAPI:
     # below — including the uvicorn-spawn path for workers>1 and --reload —
     # carries a running monitor with no factory plumbing here.
     config = serve_config(from_env(), broker_id=BrokerId(broker), mode=mode)
-    wire = bool(config.execution.strategy_ids) if mode == "live" else False
+    wire = bool(config.execution.rule_sets) or (
+        mode == "live" and bool(config.execution.strategy_ids)
+    )
     if mode == "paper":
         session = boot(
-            config, wire_strategies=False,
+            config, wire_strategies=wire,
         )
     elif mode == "live":
         session = boot(
@@ -932,14 +942,14 @@ def serve_app() -> FastAPI:
         session = boot(
             config, wire_strategies=False,
         )
-    return create_app(session, api_key=api_key)
+    price_paper_from_lake(session)
+    return create_app(session)
 
 
 def start_fastapi_server(
     session: Any = None,
     host: str = "127.0.0.1",
     port: int = 8080,
-    api_key: str | None = None,
     workers: int = 1,
     reload: bool = False,
 ) -> None:
@@ -964,7 +974,6 @@ def start_fastapi_server(
     raw_mode = getattr(session, "mode", None) if session is not None else "paper"
     mode = _normalize_session_mode(raw_mode if isinstance(raw_mode, str) else "live")
     normalized_host = _normalize_bind_host(host)
-    _require_api_key_for_live(mode, api_key)
     _require_loopback_bind(broker_id, mode, normalized_host)
     if (workers > 1 or reload) and mode == "live":
         # Every spawned worker/reload process rebuilds its own session via
@@ -993,10 +1002,6 @@ def start_fastapi_server(
         os.environ[_SERVE_ENV_BROKER] = broker_id
         os.environ[_SERVE_ENV_MODE] = mode
         os.environ[_SERVE_ENV_HOST] = normalized_host
-        if api_key is not None:
-            os.environ[_SERVE_ENV_API_KEY] = api_key
-        else:
-            os.environ.pop(_SERVE_ENV_API_KEY, None)
         uvicorn.run(
             "tradex_interfaces.fastapi_app:serve_app",
             factory=True,
@@ -1011,7 +1016,7 @@ def start_fastapi_server(
     # so a later factory-mode serve in this process cannot read a stale spec.
     os.environ.pop(_SERVE_ENV_BROKER, None)
     os.environ.pop(_SERVE_ENV_MODE, None)
-    os.environ.pop(_SERVE_ENV_API_KEY, None)
     os.environ.pop(_SERVE_ENV_HOST, None)
-    app = create_app(session, api_key=api_key)
+    price_paper_from_lake(session)
+    app = create_app(session)
     uvicorn.run(app, host=normalized_host, port=port)

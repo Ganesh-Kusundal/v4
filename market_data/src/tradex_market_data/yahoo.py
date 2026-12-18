@@ -35,7 +35,6 @@ from tradex_domain.rate_limiting import (
 )
 from tradex_domain.value_objects import InstrumentId, Price, Quantity
 
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.budget import (
     REQUEST_BUDGET_SECONDS,
     current_budget,
@@ -43,6 +42,7 @@ from tradex_market_data.budget import (
 )
 from tradex_market_data.cache import SingleFlight, TTLCache
 from tradex_market_data.config import _as_bool, _as_positive_int
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.history import MAX_BARS
 
 # Process-wide: one Yahoo per process, whichever service asks.
@@ -72,10 +72,9 @@ RATE_LIMIT_RETRY_AFTER = 60.0
 #: milliseconds. Anything outside the window is dropped rather than guessed at.
 MILLIS_STAMP_FLOOR = 1e11
 PUBLISH_MS_CEILING = 4_102_444_800_000.0  # 2100-01-01
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-)
+# Yahoo answers 429 to the full Chrome/124 string this used to send (measured
+# 2026-12-14: same URL, same second, 200 with the short form).
+USER_AGENT = "Mozilla/5.0"
 
 #: transport(url, headers) -> (status, body, reply headers); raises on network failure.
 Transport = Callable[[str, Mapping[str, str]], tuple[int, bytes, Mapping[str, str]]]
@@ -620,7 +619,7 @@ def _instrument(instrument_id: InstrumentId) -> Instrument:
     )
 
 
-class YahooRuntime(BrokerRuntime):
+class YahooRuntime(BrokerRuntime[YahooBroker]):
     """The Yahoo adapter as a router-orderable runtime; exclusive, see ``BrokerRuntime``."""
 
     exclusive = True

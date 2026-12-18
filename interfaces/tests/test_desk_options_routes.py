@@ -26,6 +26,7 @@ from tradex_domain.enums import OrderStatus  # noqa: E402
 from tradex_domain.execution import OrderReceipt  # noqa: E402
 from tradex_domain.risk_budget import UNBOUNDED, RiskLimits  # noqa: E402
 from tradex_domain.value_objects import OrderId  # noqa: E402
+from tradex_interfaces.desk_store import StoreBinding
 from tradex_interfaces.routes.desk import create_desk_router  # noqa: E402
 from tradex_interfaces.routes.options import router as options_router  # noqa: E402
 
@@ -59,7 +60,7 @@ def options_client() -> TestClient:
 
 
 def test_options_payoff_route(options_client: TestClient) -> None:
-    resp = options_client.post("/options/payoff", json={**BASE, "legs": LEGS})
+    resp = options_client.post("/api/options/payoff", json={**BASE, "legs": LEGS})
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["status"] == "ok"
@@ -69,7 +70,7 @@ def test_options_payoff_route(options_client: TestClient) -> None:
 
 def test_options_compare_route(options_client: TestClient) -> None:
     resp = options_client.post(
-        "/options/strategy-compare",
+        "/api/options/strategy-compare",
         json={
             **BASE,
             "strategies": [
@@ -84,14 +85,14 @@ def test_options_compare_route(options_client: TestClient) -> None:
 
 def test_options_surface_routes(options_client: TestClient) -> None:
     resp = options_client.post(
-        "/options/volatility-surface",
+        "/api/options/volatility-surface",
         json={"observations": OBS, "spot": 100},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["points"]
 
     resp = options_client.post(
-        "/options/volatility-surface/diagnostics",
+        "/api/options/volatility-surface/diagnostics",
         json={
             "observations": OBS,
             "spot": 100,
@@ -107,7 +108,7 @@ def test_options_surface_malformed_observations_422(
     options_client: TestClient,
 ) -> None:
     resp = options_client.post(
-        "/options/volatility-surface",
+        "/api/options/volatility-surface",
         json={"observations": [{"strike": 100}], "spot": 100},
     )
     assert resp.status_code == 422, resp.text
@@ -223,7 +224,7 @@ def desk_client() -> TestClient:
     app.include_router(
         create_desk_router(
             _desk(),
-            state_provider=lambda: (DeskState(), _LIMITS),
+            binding=StoreBinding(_LIMITS),
         )
     )
     return TestClient(app)
@@ -236,31 +237,31 @@ def test_desk_unbound_answers_503() -> None:
     app = FastAPI()
     app.include_router(unbound_router)
     client = TestClient(app)
-    assert client.post("/desk/propose", json={"candidate_id": "x"}).status_code == 503
-    assert client.get("/desk/state").status_code == 503
+    assert client.post("/api/desk/propose", json={"candidate_id": "x"}).status_code == 503
+    assert client.get("/api/desk/state").status_code == 503
 
 
 def test_desk_propose_confirm_cancel(desk_client: TestClient) -> None:
-    missing = desk_client.post("/desk/propose", json={"candidate_id": "nope"})
+    missing = desk_client.post("/api/desk/propose", json={"candidate_id": "nope"})
     assert missing.status_code == 404, missing.text
 
-    proposed = desk_client.post("/desk/propose", json={"candidate_id": "cand-1"})
+    proposed = desk_client.post("/api/desk/propose", json={"candidate_id": "cand-1"})
     assert proposed.status_code == 200, proposed.text
     proposal = proposed.json()
     assert proposal["state"] == "proposed"
     assert proposal["fee_schedule"] == "unverified"
 
-    fetched = desk_client.get(f"/desk/proposals/{proposal['proposal_id']}")
+    fetched = desk_client.get(f"/api/desk/proposals/{proposal['proposal_id']}")
     assert fetched.status_code == 200, fetched.text
 
     confirmed = desk_client.post(
-        f"/desk/proposals/{proposal['proposal_id']}/confirm"
+        f"/api/desk/proposals/{proposal['proposal_id']}/confirm"
     )
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["order_id"] == "O1"
 
     cancelled = desk_client.post(
-        "/desk/orders/O1/cancel", json={"idempotency_key": "k1"}
+        "/api/desk/orders/O1/cancel", json={"idempotency_key": "k1"}
     )
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["status"].upper() == "CANCELLED"
@@ -268,7 +269,7 @@ def test_desk_propose_confirm_cancel(desk_client: TestClient) -> None:
 
 def test_desk_evaluate_route(desk_client: TestClient) -> None:
     resp = desk_client.post(
-        "/desk/evaluate",
+        "/api/desk/evaluate",
         json={
             "candidate": {
                 "symbol": "RELIANCE",
@@ -294,12 +295,12 @@ def test_desk_evaluate_route(desk_client: TestClient) -> None:
 
 
 def test_desk_state_and_heatmap_routes(desk_client: TestClient) -> None:
-    state = desk_client.get("/desk/state")
+    state = desk_client.get("/api/desk/state")
     assert state.status_code == 200, state.text
     assert state.json()["passing_count"] == 0
 
     synced = desk_client.post(
-        "/desk/workspace/heatmap",
+        "/api/desk/workspace/heatmap",
         json={
             "as_of": "2026-12-14",
             "sectors": [

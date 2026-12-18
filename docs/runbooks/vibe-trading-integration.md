@@ -74,7 +74,7 @@ These tests cover tool allowlist/safety, schema validation, JSON-RPC dispatch, a
 The MCP server speaks JSON-RPC 2.0 over stdio, one message per line. Start it with:
 
 ```bash
-uv run --no-sync python -m tradex_interfaces.agent
+uv run --no-sync python -m tradex_interfaces.agent_bridge
 ```
 
 ### Initialize
@@ -126,7 +126,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"place_order","arguments":{}}}' \
-| uv run --no-sync python -m tradex_interfaces.agent
+| uv run --no-sync python -m tradex_interfaces.agent_bridge
 ```
 
 Expected:

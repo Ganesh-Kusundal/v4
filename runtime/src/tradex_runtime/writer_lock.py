@@ -41,8 +41,6 @@ import logging
 import os
 from pathlib import Path
 
-from tradex_config.schema import default_runtime_dir_str
-
 log = logging.getLogger(__name__)
 
 # Errors meaning "someone else already holds the flock".

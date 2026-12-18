@@ -347,13 +347,19 @@ export function IntradayEdge() {
   const wsInstruments = useMemo(() => {
     if (!liveEnabled || activeTab === "journal") return [];
     const ids = new Set<string>(["IDX:NIFTY", "IDX:SENSEX", "IDX:BANKNIFTY"]);
-    for (const c of (workspace?.state.candidates ?? []).slice(0, 15)) {
+    // shortcut: 450 stays under the smallest broker stream cap (Upstox 500);
+    // one id over the cap and the server refuses the whole batch. Read the cap
+    // from the subscribe ack if a universe ever outgrows this.
+    const add = (id: string) => {
+      if (ids.size < 450) ids.add(id);
+    };
+    for (const c of workspace?.state.candidates ?? []) {
       const clean = toDisplaySymbol(c.symbol);
-      if (clean && !clean.includes(" ")) ids.add(`NSE:${clean}`);
+      if (clean && !clean.includes(" ")) add(`NSE:${clean}`);
     }
-    for (const item of (screener?.items ?? []).slice(0, 25)) {
+    for (const item of screener?.items ?? []) {
       const clean = toDisplaySymbol(item.symbol);
-      if (clean && !clean.includes(" ")) ids.add(`NSE:${clean}`);
+      if (clean && !clean.includes(" ")) add(`NSE:${clean}`);
     }
     return Array.from(ids);
   }, [liveEnabled, activeTab, workspace?.state.candidates, screener?.items]);
@@ -574,7 +580,9 @@ export function IntradayEdge() {
                   ? "Paused (Journal)"
                   : wsStatus === "live"
                     ? "Live · WS"
-                    : "Auto-Poll"}
+                    : wsStatus === "delayed"
+                      ? "Last close · no live feed"
+                      : "Auto-Poll"}
             </span>
             {latestUpdateMs && (
               <span className="font-mono text-[10px] opacity-80">

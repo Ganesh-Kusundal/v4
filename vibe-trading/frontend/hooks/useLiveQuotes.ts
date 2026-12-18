@@ -5,7 +5,7 @@ import { reduceQuotes, type LiveQuote, type QuotesState } from "@/lib/reducers";
 export type { LiveQuote };
 export type LiveTickQuote = LiveQuote;
 
-export type LiveSocketStatus = "idle" | "connecting" | "live" | "reconnecting";
+export type LiveSocketStatus = "idle" | "connecting" | "live" | "delayed" | "reconnecting";
 
 export interface UseLiveQuotesOptions {
   enabled?: boolean;
@@ -88,6 +88,9 @@ export function useLiveQuotes(
 
     subscribedRef.current = normalizedList;
     client.subscribe(normalizedList);
+    // The socket may already be open (another panel opened it): no status
+    // event will come, so read where it stands now.
+    setStatus(client.status);
 
     return () => {
       off();

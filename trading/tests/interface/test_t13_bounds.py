@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -54,7 +53,7 @@ def test_oversized_body_is_413_before_parse() -> None:
     client = TestClient(create_app(session=None), raise_server_exceptions=False)
     payload = json.dumps({"bars": [_bar(0)], "params": {"pad": "x" * (4 * 1024 * 1024)}})
     resp = client.post(
-        "/api/charts/transforms/heikin-ashi",
+        "/api/analytics/transforms/heikin-ashi",
         content=payload,
         headers={"Content-Type": "application/json"},
     )
@@ -72,7 +71,7 @@ def test_oversized_chunked_body_is_413() -> None:
         yield b'"}}'
 
     resp = client.post(
-        "/api/charts/transforms/heikin-ashi",
+        "/api/analytics/transforms/heikin-ashi",
         content=chunks(),
         headers={"Content-Type": "application/json"},
     )
@@ -87,7 +86,7 @@ def test_oversized_chunked_body_is_413() -> None:
 def test_transform_bars_beyond_cap_refused_pre_compute() -> None:
     client = TestClient(create_app(session=None))
     resp = client.post(
-        "/api/charts/transforms/heikin-ashi",
+        "/api/analytics/transforms/heikin-ashi",
         json={"bars": [_bar(i) for i in range(20_001)]},
     )
     assert resp.status_code == 422, resp.text
@@ -96,7 +95,7 @@ def test_transform_bars_beyond_cap_refused_pre_compute() -> None:
 def test_profile_bars_beyond_cap_refused_pre_compute() -> None:
     client = TestClient(create_app(session=None))
     resp = client.post(
-        "/api/charts/profiles/volume-profile",
+        "/api/analytics/profiles/volume-profile",
         json={"bars": [_bar(i) for i in range(20_001)]},
     )
     assert resp.status_code == 422, resp.text
@@ -144,7 +143,7 @@ def _ws_client() -> TestClient:
 
 def test_subscribe_bars_beyond_cap_refused() -> None:
     client = _ws_client()
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_json(
             {
                 "type": "subscribe_bars",
@@ -234,35 +233,7 @@ def test_barrier_enqueue_never_evicts_and_reports_overflow() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_expired_session_not_counted_and_evicted_by_active_count() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
 
-    store = InMemorySessionStore()
-    raw_id, record = store.create("operator")
-    record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    assert store.active_count() == 0
-    assert record.session_id_hash not in store._records
-
-
-def test_expired_session_evicted_on_lookup() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
-
-    store = InMemorySessionStore()
-    raw_id, record = store.create("operator")
-    record.idle_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    assert store.lookup(raw_id) is None
-    assert record.session_id_hash not in store._records
-
-
-def test_expired_sessions_swept_on_create() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
-
-    store = InMemorySessionStore()
-    _, stale = store.create("operator")
-    stale.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    store.create("operator")
-    assert stale.session_id_hash not in store._records
-    assert store.active_count() == 1
 
 
 def test_drained_rate_bucket_removed() -> None:
@@ -276,12 +247,3 @@ def test_drained_rate_bucket_removed() -> None:
     assert "alice" not in limiter._buckets
     assert "bob" in limiter._buckets
 
-
-def test_unexpired_session_survives_sweeps() -> None:
-    from tradex_interfaces.auth.session_store import InMemorySessionStore
-
-    store = InMemorySessionStore()
-    raw_id, _ = store.create("operator")
-    store.create("operator")
-    assert store.lookup(raw_id) is not None
-    assert store.active_count() == 2

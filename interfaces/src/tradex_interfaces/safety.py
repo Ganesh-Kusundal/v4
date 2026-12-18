@@ -1,40 +1,26 @@
-"""The AC-17 safety surface: everything ``GET /api/charts/safety`` reports.
-
-The route is a thin shell over this module. Two rules shape it.
-
-**Severity is derived, never read.** :func:`derive_severity` takes the
-*observed facts* of a discrepancy — a quantity that disagrees, a status that
-disagrees, a funds difference, a side the venue could not be read for — and
-computes the severity from them. It never consults
-``tradex_execution.reconciliation.DriftItem.severity``, which is a stored field
-whose existing values contradict AC-17 (it has a ``MEDIUM`` AC-17 does not, and
-calls a status mismatch ``LOW`` where AC-17 calls it ``HIGH``). A caller that
-passed that field in would be laundering a stored verdict into a derived one,
-which is the whole thing AC-17 is written against. :class:`DriftFact` has no
-``severity`` attribute, so the omission is structural rather than a rule to
-remember.
-
-**Unknown is not zero.** A session that has never run a reconciliation reports
-``last_checked_at = None`` and every severity count at zero, and
-:attr:`SafetyReport.boot_refused` is ``False`` — but so is
-:attr:`SafetyReport.reconciliation_checked``. A caller deciding whether it may
-trade reads the second, not the first: a never-checked reconciliation has no
-CRITICAL drift because nothing looked, not because there is none.
-
-Nothing here imports FastAPI. The module is testable without a session and
-without an app, which is what makes the severity rule unit-testable per branch.
-"""
+"""Assemble the safety response; unchecked reconciliation remains distinct from zero drift."""
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
 from enum import StrEnum
 from logging import getLogger
 from typing import Any
 
+from tradex_analytics.validation_report import rehydrate_report
+from tradex_application.rule_set_files import brain_store_path
+from tradex_application.safety import (
+    BOOT_REFUSING_SEVERITIES,
+    DriftFact,
+    drift_facts,
+    refuses_boot,
+    severity_totals,
+)
+from tradex_execution.read_only import open_reports_read_only
 from tradex_execution.reconciliation import (  # noqa: F401 — lane-5e adoption surface (REF-12: logic lives in execution, re-exported here for the safety surface and its tests)  # noqa: F401 — REF-13: canonical metric names live in tradex_observability.metrics; reconciliation re-exports them so interfaces (which may not import observability) stays legal
     METRIC_ADOPTED,
     METRIC_CLEARED,
@@ -58,174 +44,16 @@ from tradex_execution.reconciliation import (  # noqa: F401 — lane-5e adoption
     read_venue_positions,
     unsettled_local_instruments,
 )
+from tradex_execution.validation_report_store import (
+    ValidationReportStore,
+    ValidationReportStoreError,
+)
 from tradex_runtime.reconciliation_monitor import (
     ReconciliationMonitorSeams,
     build_reconciliation_monitor_seams,
 )
 
 log = getLogger(__name__)
-
-#: Funds differences at or below this are noise from paise-level rounding, not
-#: drift. AC-17: "a funds difference above one rupee is HIGH".
-FUNDS_DRIFT_THRESHOLD_INR: Decimal = Decimal("1")
-
-#: Severities that refuse boot, named once. AC-17: "only HIGH and CRITICAL
-#: refuse boot" — LOW does not, and a LOW-only reconciliation must let a
-#: session start.
-BOOT_REFUSING_SEVERITIES: frozenset[str] = frozenset({"HIGH", "CRITICAL"})
-
-#: Every severity the surface reports, in ascending order. The response carries
-#: a count for each whether or not it is zero, so a consumer can render a row
-#: without inventing the missing ones.
-SEVERITIES: tuple[str, ...] = ("LOW", "HIGH", "CRITICAL")
-
-
-class DriftKind(StrEnum):
-    """The three things a reconciliation compares.
-
-    A closed set because the severity rule is exhaustive over it: a fourth kind
-    would need a fourth branch, and a branch that silently defaulted to LOW is
-    the failure this module exists to prevent.
-    """
-
-    POSITION = "position"
-    ORDER = "order"
-    FUNDS = "funds"
-
-
-@dataclass(frozen=True, slots=True)
-class DriftFact:
-    """What was *observed* about one discrepancy, and nothing else.
-
-    Every field is a measurement or a presence flag. There is deliberately no
-    ``severity`` field: :func:`derive_severity` computes it, so no caller can
-    assert a verdict the rule would not have reached.
-    """
-
-    kind: DriftKind
-    #: A quantity disagreement — order quantity, filled quantity, or a
-    #: position's local-versus-venue net. ``False`` when the two agree.
-    quantity_mismatch: bool = False
-    #: A status disagreement — order status, including a venue status the local
-    #: book has not caught up with. ``False`` when the two agree.
-    status_mismatch: bool = False
-    #: Absolute funds difference in rupees, for :attr:`DriftKind.FUNDS`. ``0.0``
-    #: when there is no funds difference to measure.
-    funds_difference: Decimal = Decimal("0")
-    #: The venue could not be read for this key — the local book has a row the
-    #: venue has no answer for, or vice versa. True means *absent*, not *zero*:
-    #: the reading is missing, which is why it is CRITICAL rather than HIGH.
-    venue_read_missing: bool = False
-
-
-def derive_severity(fact: DriftFact) -> str:
-    """The severity AC-17 defines for one observed discrepancy.
-
-    The rule, in the order it is applied, and why that order:
-
-    * **A missing venue read is CRITICAL.** Checked first because it is the
-      most severe and because a missing read can *also* look like a quantity
-      disagreement — the venue side is zero precisely because nothing came
-      back. Reading the missing read as "we hold 100, they hold 0" would file
-      the only genuinely unknown state as a plain HIGH and let it start a
-      session.
-    * **A quantity or status mismatch is HIGH.** Both are the book
-      disagreeing with the venue about something that decides what is held.
-    * **A funds difference above one rupee is HIGH.** Strictly above: exactly
-      one rupee is not above one rupee, and is LOW.
-    * **Anything below is LOW.** The floor, not a verdict about safety.
-
-    The branch order is the specification's own, and the first match wins, so a
-    fact that trips two rules takes the more severe one — which is what "only
-    HIGH and CRITICAL refuse boot" requires, since a lower reading would let it
-    through.
-    """
-    if fact.venue_read_missing:
-        return "CRITICAL"
-    if fact.quantity_mismatch or fact.status_mismatch:
-        return "HIGH"
-    if fact.kind is DriftKind.FUNDS and fact.funds_difference > FUNDS_DRIFT_THRESHOLD_INR:
-        return "HIGH"
-    return "LOW"
-
-
-def refuses_boot(severity: str) -> bool:
-    """Whether *severity* refuses boot. HIGH and CRITICAL do; LOW does not."""
-    return severity in BOOT_REFUSING_SEVERITIES
-
-
-def severity_totals(facts: Iterable[DriftFact]) -> dict[str, int]:
-    """Count *facts* by derived severity, with every severity present at zero.
-
-    A consumer renders a row per severity, so a missing key is a rendering
-    bug waiting to happen; the totals always carry all three.
-    """
-    totals = dict.fromkeys(SEVERITIES, 0)
-    for fact in facts:
-        totals[derive_severity(fact)] += 1
-    return totals
-
-
-def facts_from_drift_item(item: DriftItem) -> DriftFact:
-    """Read a :class:`DriftItem`'s *observations* into a :class:`DriftFact`.
-
-    This is the one place ``DriftItem`` is touched, and it reads only the
-    measurement fields — ``kind``, the quantities, and the reason text that
-    names the comparison that failed. ``item.severity`` is never read, so
-    feeding the engine's stored verdict in is not expressible.
-
-    The mapping is a *translation*, not a guess at intent: the reason strings
-    are the ``ReconciliationEngine``'s own vocabulary (``"quantity mismatch"``,
-    ``"status lag"``, ``"missing broker order"``), and each one names a
-    comparison whose failure is a fact. A reason this module does not recognise
-    yields no measurement rather than an invented one, and then falls through
-    to LOW — see :func:`derive_severity`, where LOW is the floor.
-    """
-    reason = (item.reason or "").lower()
-    kind = DriftKind.ORDER if "order" in item.kind else (
-        DriftKind.FUNDS if "funds" in item.kind else DriftKind.POSITION
-    )
-
-    # A "missing local/broker order" is a read that came back absent, so it is
-    # the missing-venue-read fact, not a quantity disagreement.
-    venue_missing = "missing" in reason
-
-    quantity_mismatch = (
-        "quantity mismatch" in reason
-        or item.diff != Decimal("0")
-    )
-    status_mismatch = "status" in reason
-
-    # Funds: the engine stores whole ``Account`` objects, so the difference is
-    # measured here rather than carried on the item.
-    funds_difference = _funds_difference(item) if kind is DriftKind.FUNDS else Decimal("0")
-
-    return DriftFact(
-        kind=kind,
-        quantity_mismatch=quantity_mismatch,
-        status_mismatch=status_mismatch,
-        funds_difference=funds_difference,
-        venue_read_missing=venue_missing,
-    )
-
-
-def _funds_difference(item: DriftItem) -> Decimal:
-    """Absolute balance/equity difference between the two stored accounts."""
-    local, remote = item.local, item.remote
-    for attribute in ("balance", "equity"):
-        left = getattr(local, attribute, None)
-        right = getattr(remote, attribute, None)
-        left_amount = getattr(left, "amount", None)
-        right_amount = getattr(right, "amount", None)
-        if left_amount is not None and right_amount is not None:
-            return abs(Decimal(str(left_amount)) - Decimal(str(right_amount)))
-    return Decimal("0")
-
-
-def drift_facts(items: Sequence[DriftItem]) -> list[DriftFact]:
-    """Translate drift items into facts, in order."""
-    return [facts_from_drift_item(item) for item in items]
-
 
 #: The three promotion answers AC-17 names. Note these are NOT the store's
 #: vocabulary: ``ValidationReportStore.promotion_status`` returns ``passed`` /
@@ -501,6 +329,46 @@ def _registry_runtimes(registry: Any) -> list[Any]:
     return list(list_all())
 
 
+# Only an identity the rule-set files mint reads the brain store; a plain id that
+# merely starts with ``ruleset:`` stays on the session store.
+_RULE_SET_ID = re.compile(r"ruleset:[a-z0-9][a-z0-9-]{2,39}@[0-9a-f]{12}")
+
+# A brain store that cannot be read is "not evaluated", never a failed response.
+_BRAIN_READ_ERRORS = (
+    sqlite3.Error, OSError, ValueError, TypeError, KeyError, ValidationReportStoreError,
+)  # TypeError/KeyError: a row with a NULL metric or a missing column
+
+
+def _open_brain_reports() -> ValidationReportStore | None:
+    """The brain store's reports, opened read-only: never created, ``None`` when unreadable.
+
+    A rule set is validated by ``rule_set_validate`` into the brain store, not the
+    session's store. A missing file or table is "not evaluated"; so is a file that
+    cannot be read, which is logged.
+    """
+    path = brain_store_path()
+    try:
+        return open_reports_read_only(path, rehydrate_report)
+    except _BRAIN_READ_ERRORS:
+        log.warning("brain store %s is unreadable; rule sets read as not evaluated", path,
+                    exc_info=True)
+        return None
+
+
+def _rule_set_standing(
+    brain: ValidationReportStore | None, strategy_id: str,
+) -> tuple[str, Any | None]:
+    """``(store status, latest report)`` for a rule-set identity, from the open brain store."""
+    if brain is None:
+        return "not_evaluated", None
+    try:
+        return brain.promotion_status(strategy_id), brain.latest(strategy_id)
+    except _BRAIN_READ_ERRORS:
+        log.warning("brain store report for %s is unreadable; reading as not evaluated",
+                    strategy_id, exc_info=True)
+        return "not_evaluated", None
+
+
 def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
     """Each registered strategy's lifecycle and promotion standing.
 
@@ -519,11 +387,29 @@ def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
     # engine (no strategy wiring) degrades to zeros rather than failing the
     # whole report — the lifecycle columns below are still worth reading.
     engine = getattr(session, "strategy_engine", None)
+    ids = [str(getattr(getattr(r, "artifact", None), "strategy_id", "") or "") for r in runtimes]
+    # One open per report, and none at all when no rule set is registered.
+    brain = _open_brain_reports() if any(_RULE_SET_ID.fullmatch(i) for i in ids) else None
+    try:
+        return tuple(_rows_for(runtimes, ids, store, brain, engine))
+    finally:
+        if brain is not None:
+            brain.close()
+
+
+def _rows_for(
+    runtimes: list[Any], ids: list[str], store: Any, brain: ValidationReportStore | None,
+    engine: Any,
+) -> list[StrategySafety]:
     rows: list[StrategySafety] = []
-    for runtime in runtimes:
+    for runtime, strategy_id in zip(runtimes, ids, strict=True):
         artifact = getattr(runtime, "artifact", None)
-        strategy_id = str(getattr(artifact, "strategy_id", "") or "")
-        report = store.latest(strategy_id) if store is not None else None
+        if _RULE_SET_ID.fullmatch(strategy_id):
+            status, report = _rule_set_standing(brain, strategy_id)
+        elif store is not None:
+            status, report = store.promotion_status(strategy_id), store.latest(strategy_id)
+        else:
+            status, report = "not_evaluated", None
         stats = (
             engine.order_stats(strategy_id)
             if engine is not None and hasattr(engine, "order_stats")
@@ -534,11 +420,7 @@ def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
                 strategy_id=strategy_id,
                 version=str(getattr(artifact, "version", "") or ""),
                 lifecycle_state=_lifecycle_value(runtime),
-                promotion_status=(
-                    promotion_status(store.promotion_status(strategy_id))
-                    if store is not None
-                    else PromotionStatus.NOT_EVALUATED.value
-                ),
+                promotion_status=promotion_status(status),
                 report_id=str(getattr(report, "report_id", "") or "") or None,
                 promotion_failures=tuple(getattr(report, "failures", ()) or ()),
                 order_failures=int(stats.get("order_failures", 0) or 0),
@@ -666,23 +548,18 @@ def _rerun_reconciliation(session: Any) -> list[DriftItem]:
 
 
 __all__ = [
-    "BOOT_REFUSING_SEVERITIES",
-    "FUNDS_DRIFT_THRESHOLD_INR",
     "METRIC_ADOPTED",
     "METRIC_CLEARED",
     "METRIC_LAST_ADOPTED",
     "METRIC_READ_FAILED",
     "METRIC_REFUSED",
     "METRIC_SKIPPED",
-    "SEVERITIES",
     "SKIP_UNREADABLE_INSTRUMENT",
     "SKIP_UNREADABLE_POSITION",
     "SKIP_UNREADABLE_QUANTITY",
     "SKIP_UNSETTLED_FILL",
     "SKIP_VENUE_OMITTED",
     "AdoptionOutcome",
-    "DriftFact",
-    "DriftKind",
     "PromotionStatus",
     "REFUSAL_UNSETTLED_GUARD_UNAVAILABLE",
     "ReconciliationMonitorSeams",
@@ -695,15 +572,10 @@ __all__ = [
     "adopt_venue_positions",
     "build_reconciliation_monitor_seams",
     "build_safety_report",
-    "derive_severity",
     "derive_venue_adoption",
-    "drift_facts",
-    "facts_from_drift_item",
     "feed_state",
     "promotion_status",
     "read_venue_positions",
-    "refuses_boot",
-    "severity_totals",
     "unsettled_local_instruments",
     "unresolved_unknown_orders",
 ]

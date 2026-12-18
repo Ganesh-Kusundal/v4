@@ -38,34 +38,14 @@ def test_pyproject_names_no_gateway_member() -> None:
         assert needle not in text, f"pyproject.toml still names {needle}"
 
 
-#: ``/v1/*`` paths the slimmed compat router (wave 4c) no longer serves.
-#: The kept surface is exactly ``/v1/health``, ``/v1/brokers`` and
-#: ``/v1/news``; everything else moved to core routes or is gone. The old
-#: standalone compat app's own ``/metrics`` is gone with it (core
-#: ``/metrics`` remains and is not a compat path).
-_DELETED_V1_PREFIXES = (
-    "/v1/quote",
-    "/v1/quotes",
-    "/v1/history",
-    "/v1/depth",
-    "/v1/option-chain",
-    "/v1/futures",
-    "/v1/expired",
-    "/v1/portfolio",
-    "/v1/fundamentals",
-    "/v1/instruments",
-    "/v1/metrics",
-    "/v1/stream",
-)
-
-
-def test_slimmed_v1_surface_stays_slimmed() -> None:
+def test_no_route_outside_the_api_namespace() -> None:
+    """One API surface: everything is under ``/api/``. The only exceptions are
+    the two process probes and the metrics scrape. ``/v1/*``, ``/ws/stream``
+    and the bare paths (``/orders``, ``/positions``, ...) are gone."""
     from tradex_interfaces.fastapi_app import create_app
 
     app = create_app(session=None)
-    paths = set(app.openapi()["paths"])
-    assert {"/v1/health", "/v1/brokers", "/v1/news"} <= paths
-    offenders = sorted(
-        path for path in paths if path.startswith(_DELETED_V1_PREFIXES)
-    )
-    assert offenders == [], f"deleted /v1 surface re-registered: {offenders}"
+    outside = sorted(p for p in app.openapi()["paths"] if not p.startswith("/api/"))
+    assert outside == ["/health/live", "/health/ready", "/metrics"]
+    sockets = {r.path for r in app.router.routes if type(r).__name__ == "APIWebSocketRoute"}
+    assert sockets == {"/api/stream"}

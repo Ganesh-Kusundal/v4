@@ -23,6 +23,12 @@ log = logging.getLogger(__name__)
 _MAX_ESCALATION_STEPS = 64
 
 
+#: A socket that dies this soon after opening was refused by the venue, not
+#: dropped by the network (Dhan closed every socket ~0.3s after open for hours
+#: on 2026-12-18 while REST and the token were fine).
+_REFUSED_SECONDS = 2.0
+
+
 class WSReconnectManager:
     """WebSocket reconnection backoff — retries **indefinitely** (AC-12/3b).
 
@@ -118,6 +124,11 @@ class WSReconnectManager:
         """Reset the retry counter (e.g. after a successful reconnection)."""
         with self._lock:
             self._attempt = 0
+
+    def escalate(self) -> None:
+        """Skip the flat base cadence: the next delays grow from ``base_delay``."""
+        with self._lock:
+            self._attempt = max(self._attempt, self._max_retries)
 
     @property
     def attempt_count(self) -> int:
@@ -339,7 +350,20 @@ class AutoReconnectMixin:
             # here with no new socket, and must not extend its lifetime.
             if self._dropped_at <= self._last_success_at:
                 self._dropped_at = time.monotonic()
+            lifetime = self._dropped_at - self._last_success_at
+            refused = lifetime < _REFUSED_SECONDS
+            if refused:
+                # Closed right after open: the venue is refusing us (a block or a
+                # connection quota), not a network drop. Hammering at the base
+                # delay is what keeps such a block alive, so back off at once.
+                self._reconnect.escalate()
             delay = self._reconnect.next_delay()
+            if refused:
+                log.warning(
+                    "%s_ws_refused: the venue closed the socket %.1fs after it opened "
+                    "(attempt %d); next attempt in %.0fs",
+                    self._log_prefix, lifetime, self._reconnect.attempt_count, delay,
+                )
             self._reconnect_thread = threading.Thread(
                 target=self._reconnect_worker, args=(delay,), daemon=True
             )

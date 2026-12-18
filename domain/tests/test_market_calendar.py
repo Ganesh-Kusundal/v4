@@ -52,6 +52,12 @@ def test_nse_holidays_2026_seeded_from_store_evidence() -> None:
     # tracked symbol even after a clean Dhan backfill.
     assert date(2026, 5, 28) in NSE_HOLIDAYS_2026
     assert date(2026, 6, 26) in NSE_HOLIDAYS_2026
+    # Same evidence, found 2026-12-14: a sync over 9-30 Nov could not converge
+    # while these two were read as missing sessions for all 500 symbols.
+    assert {date(2026, 11, 10), date(2026, 11, 24)} <= NSE_HOLIDAYS_2026
+    # 16 weekday closures in the published 2026 list, Christmas included.
+    assert date(2026, 12, 25) in NSE_HOLIDAYS_2026
+    assert len(NSE_HOLIDAYS_2026) == 16
 
 
 def test_is_market_open_takes_an_explicit_instant() -> None:

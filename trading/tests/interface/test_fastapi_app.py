@@ -25,9 +25,9 @@ from trading.tests.risk_support import app_config  # noqa: E402
 def test_health():
     app = create_app()
     client = TestClient(app)
-    r = client.get("/health")
+    r = client.get("/health/live")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    assert r.json() == {"status": "ok", "check": "live"}
 
 
 def test_health_live():
@@ -57,17 +57,11 @@ def test_health_ready():
 def test_positions_no_session():
     app = create_app()
     client = TestClient(app)
-    r = client.get("/positions")
+    r = client.get("/api/portfolio")
     assert r.status_code == 200
-    assert r.json() == []
+    assert r.json() == {"account": None, "positions": []}
 
 
-def test_positions_with_filter():
-    app = create_app()
-    client = TestClient(app)
-    r = client.get("/positions?instrument=NSE")
-    assert r.status_code == 200
-    assert r.json() == []
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +71,7 @@ def test_positions_with_filter():
 def test_list_orders_no_session():
     app = create_app()
     client = TestClient(app)
-    r = client.get("/orders")
+    r = client.get("/api/orders")
     assert r.status_code == 200
     assert r.json() == []
 
@@ -85,7 +79,7 @@ def test_list_orders_no_session():
 def test_list_orders_pagination_params():
     app = create_app()
     client = TestClient(app)
-    r = client.get("/orders?status=open&limit=10&offset=5")
+    r = client.get("/api/orders?status=open&limit=10&offset=5")
     assert r.status_code == 200
     assert r.json() == []
 
@@ -93,7 +87,7 @@ def test_list_orders_pagination_params():
 def test_get_order_no_session():
     app = create_app()
     client = TestClient(app)
-    r = client.get("/orders/abc123")
+    r = client.get("/api/orders/abc123")
     assert r.status_code == 404
 
 
@@ -101,7 +95,7 @@ def test_place_order_no_session():
     app = create_app()
     client = TestClient(app)
     r = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "no-session-post"},
     )
@@ -112,7 +106,7 @@ def test_modify_order_no_session():
     app = create_app()
     client = TestClient(app)
     r = client.put(
-        "/orders/abc123",
+        "/api/orders/abc123",
         json={"quantity": 10},
         headers={"Idempotency-Key": "no-session-modify"},
     )
@@ -153,7 +147,7 @@ def test_modify_order_end_to_end_paper_session(tmp_path):
 
         client = TestClient(create_app(session=session))
         r = client.put(
-            "/orders/e2e-1",
+            "/api/orders/e2e-1",
             json={
                 "symbol": "RELIANCE",
                 "side": "BUY",
@@ -178,7 +172,7 @@ def test_cancel_order_no_session():
     app = create_app()
     client = TestClient(app)
     r = client.delete(
-        "/orders/abc123",
+        "/api/orders/abc123",
         headers={"Idempotency-Key": "no-session-cancel"},
     )
     assert r.status_code == 400
@@ -188,11 +182,6 @@ def test_cancel_order_no_session():
 # Account
 # ---------------------------------------------------------------------------
 
-def test_account_no_session():
-    app = create_app()
-    client = TestClient(app)
-    r = client.get("/account")
-    assert r.status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -202,14 +191,14 @@ def test_account_no_session():
 def test_get_quote_no_session():
     app = create_app()
     client = TestClient(app)
-    r = client.get("/quotes/NSE:RELIANCE")
-    assert r.status_code == 404
+    r = client.get("/api/market/quotes/NSE:RELIANCE")
+    assert r.status_code == 503
 
 
 def test_search_instruments_no_session():
     app = create_app()
     client = TestClient(app)
-    r = client.get("/search?q=RELIANCE")
+    r = client.get("/api/market/instruments?q=RELIANCE")
     assert r.status_code == 200
     assert r.json() == []
 
@@ -271,11 +260,11 @@ def test_account_response_model():
 # ---------------------------------------------------------------------------
 
 def test_auth_no_key_configured():
-    """When no api_key is set, POST should succeed (no auth required)."""
+    """POST needs no credentials."""
     app = create_app()
     client = TestClient(app)
     r = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "post-missing-session-auth-test"},
     )
@@ -286,27 +275,11 @@ def test_auth_no_key_configured():
 
 
 
-def test_auth_key_configured_accepts_correct():
-    """When api_key is set, correct key should pass auth."""
-    app = create_app(api_key="secret-key")
-    client = TestClient(app)
-    r = client.post(
-        "/orders",
-        json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
-        headers={"X-API-Key": "secret-key", "Idempotency-Key": "post-auth-ok"},
-    )
-    assert r.status_code == 503
-
-
-
-
-
-
 def test_keyless_server_still_serves_everything():
-    """require_auth is a no-op unkeyed, so paper/dev is unaffected."""
-    app = create_app(api_key=None)
+    """No login: nothing answers 401/403."""
+    app = create_app()
     client = TestClient(app)
-    for path in ("/health", "/orders", "/positions", "/api/charts/strategies"):
+    for path in ("/health/live", "/api/orders", "/api/portfolio", "/api/analytics/strategies"):
         r = client.get(path)
         assert r.status_code not in (401, 403), f"{path} broke on a keyless server: {r.status_code}"
 
@@ -389,7 +362,7 @@ def test_option_chain_endpoint_resolves_and_serializes():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/option-chain/MCX:GOLD")
+    r = client.get("/api/market/option-chain/MCX:GOLD")
     assert r.status_code == 200
     data = r.json()
     assert data["underlying"] == "MCX:GOLD"
@@ -397,9 +370,23 @@ def test_option_chain_endpoint_resolves_and_serializes():
     exp = data["expiries"][0]
     assert exp["expiry"] == "2026-10-30"
     assert len(exp["pairs"]) == 1
+    # No reference price on this fixture: no ATM strike is invented.
+    assert exp["atm_strike"] is None
     assert exp["pairs"][0]["strike"] == "120000"
     assert "call" in exp["pairs"][0]
     assert "put" in exp["pairs"][0]
+
+
+def test_option_chain_static_reports_nearest_atm_strike():
+    """The static chain carries the server-marked strike nearest the reference price."""
+    app = create_app(session=_make_nfo_chain_session())
+    client = TestClient(app)
+
+    r = client.get("/api/market/option-chain/NIFTY")
+    assert r.status_code == 200
+    exp = r.json()["expiries"][0]
+    assert exp["reference_price"] == "23200"
+    assert exp["atm_strike"] == "23000"
 
 
 def test_option_chain_endpoint_bare_symbol_uses_registry():
@@ -408,7 +395,7 @@ def test_option_chain_endpoint_bare_symbol_uses_registry():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/option-chain/GOLD")
+    r = client.get("/api/market/option-chain/GOLD")
     assert r.status_code == 200
     assert r.json()["underlying"] == "MCX:GOLD"
 
@@ -419,7 +406,7 @@ def test_option_chain_endpoint_unknown_underlying_404():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/option-chain/UNKNOWNTHING")
+    r = client.get("/api/market/option-chain/UNKNOWNTHING")
     assert r.status_code == 404
 
 
@@ -429,7 +416,7 @@ def test_option_chain_endpoint_passes_expiry_filter():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/option-chain/MCX:GOLD?expiry=2026-10-30")
+    r = client.get("/api/market/option-chain/MCX:GOLD?expiry=2026-10-30")
     assert r.status_code == 200
     session.broker.get_option_chain.assert_called()
     _inst, expiry = session.broker.get_option_chain.call_args.args
@@ -442,7 +429,7 @@ def test_future_chain_endpoint():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/future-chain/MCX:GOLD")
+    r = client.get("/api/market/future-chain/MCX:GOLD")
     assert r.status_code == 200
     data = r.json()
     assert data["underlying"] == "MCX:GOLD"
@@ -456,7 +443,7 @@ def test_future_chain_endpoint_unknown_underlying_404():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/future-chain/UNKNOWNTHING")
+    r = client.get("/api/market/future-chain/UNKNOWNTHING")
     assert r.status_code == 404
 
 
@@ -471,7 +458,7 @@ def test_option_chain_live_mcx_keeps_ltp_window_no_batch():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/option-chain/MCX:GOLD?live=true")
+    r = client.get("/api/market/option-chain/MCX:GOLD?live=true")
     assert r.status_code == 200
     data = r.json()
     assert data["live"] is True
@@ -545,11 +532,12 @@ def test_option_chain_live_nfo_attaches_greeks_and_oi():
     app = create_app(session=session)
     client = TestClient(app)
 
-    r = client.get("/option-chain/NIFTY?live=true")
+    r = client.get("/api/market/option-chain/NIFTY?live=true")
     assert r.status_code == 200
     data = r.json()
     assert data["live"] is True
     pairs = data["expiries"][0]["pairs"]
+    assert data["expiries"][0]["atm_strike"] == "23000"
     # ATM-centred window picks the nearest strike; both legs get live data.
     any_call = any(p.get("call_live") for p in pairs)
     assert any_call
@@ -596,7 +584,7 @@ def test_post_order_with_session():
         "order_type": "MARKET",
     }
     r = client.post(
-        "/orders",
+        "/api/orders",
         json=body,
         headers={"Idempotency-Key": "post-session-1"},
     )
@@ -621,7 +609,7 @@ def test_post_order_with_instrument_id():
         "quantity": 5,
     }
     r = client.post(
-        "/orders",
+        "/api/orders",
         json=body,
         headers={"Idempotency-Key": "post-instrument-1"},
     )
@@ -644,12 +632,12 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
     import tradex_domain
     import tradex_market_data.parquet_storage as parquet_storage
     from tradex_domain.enums import Timeframe
-    from tradex_runtime.session_impl import TradingSession
 
     # Fake lake so the WS replay run below can actually start.
     from tradex_domain.instruments import Equity
     from tradex_domain.market import OHLC, Candle
     from tradex_domain.value_objects import Price, Quantity
+    from tradex_runtime.session_impl import TradingSession
 
     _candles = [
         Candle(
@@ -702,8 +690,8 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
         )
     )
     try:
-        client = TestClient(create_app(session=session, api_key="secret"))
-        with client.websocket_connect("/ws/stream?api_key=secret") as ws:
+        client = TestClient(create_app(session=session))
+        with client.websocket_connect("/api/stream") as ws:
             ws._receive_timeout = 8
             ws.send_json({
                 "type": "replay-start",
@@ -730,7 +718,7 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
             # source (SimulatedFillSource, W3A ruling) fills from the
             # request price, not the cache quote.
             allowed = client.post(
-                "/orders",
+                "/api/orders",
                 json={
                     "exchange": "NSE",
                     "symbol": "RELIANCE",
@@ -740,7 +728,6 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
                     "price": "100.25",
                 },
                 headers={
-                    "X-API-Key": "secret",
                     "Idempotency-Key": "replay-run-order-1",
                 },
             )
@@ -762,7 +749,7 @@ def test_post_order_missing_fields():
 
     body = {"exchange": "NSE", "symbol": "REL"}
     r = client.post(
-        "/orders",
+        "/api/orders",
         json=body,
         headers={"Idempotency-Key": "post-missing-fields"},
     )
@@ -776,7 +763,7 @@ def test_post_order_missing_instrument():
 
     body = {"side": "BUY", "quantity": 1}
     r = client.post(
-        "/orders",
+        "/api/orders",
         json=body,
         headers={"Idempotency-Key": "post-missing-instrument"},
     )
@@ -793,8 +780,8 @@ def test_post_order_same_key_reaches_engine_with_same_correlation_id():
         "quantity": 1,
     }
     headers = {"Idempotency-Key": "same-key"}
-    first = client.post("/orders", json=body, headers=headers)
-    second = client.post("/orders", json=body, headers=headers)
+    first = client.post("/api/orders", json=body, headers=headers)
+    second = client.post("/api/orders", json=body, headers=headers)
     assert first.status_code == 200
     assert second.status_code == 200
     assert session.engine.submit.call_count == 2
@@ -821,8 +808,8 @@ def test_post_order_http_retry_is_deduplicated_by_engine(tmp_path):
             "price": "100",
         }
         headers = {"Idempotency-Key": "http-retry-1"}
-        first = client.post("/orders", json=body, headers=headers)
-        second = client.post("/orders", json=body, headers=headers)
+        first = client.post("/api/orders", json=body, headers=headers)
+        second = client.post("/api/orders", json=body, headers=headers)
         assert first.status_code == 200, first.text
         assert second.status_code == 200, second.text
         assert first.json()["order_id"] == second.json()["order_id"]
@@ -836,7 +823,7 @@ def test_websocket_no_session():
     app = create_app(session=None)
     client = TestClient(app)
     with pytest.raises(Exception):
-        with client.websocket_connect("/ws/stream"):
+        with client.websocket_connect("/api/stream"):
             pass  # should be rejected
 
 
@@ -852,13 +839,13 @@ def test_websocket_connect_and_disconnect():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text("ping")
     # Exiting the context triggers disconnect + disposable cleanup
 
 
 def test_websocket_forwards_depth():
-    """Depth events for subscribed instruments are forwarded over /ws/stream."""
+    """Depth events for subscribed instruments are forwarded over /api/stream."""
     import json as _json
     from decimal import Decimal
 
@@ -875,7 +862,7 @@ def test_websocket_forwards_depth():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["NSE:RELIANCE"],
@@ -939,7 +926,7 @@ def test_websocket_depth_gates_non_nse():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["IDX:NIFTY"],
@@ -979,7 +966,7 @@ def test_websocket_subscribe_acks_and_filters():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["NSE:RELIANCE", "NSE:TCS"],
@@ -1039,7 +1026,7 @@ def test_websocket_subscribe_invalid_instrument_errors():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["NOT-A-VALID-ID"],
@@ -1130,7 +1117,7 @@ def test_websocket_stats_surfaces_drop_counter():
     app = create_app(session=session, outbound_max=2)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({"type": "stats"}))
         msg = ws.receive_json()
         assert msg["type"] == "stats"
@@ -1161,7 +1148,7 @@ def test_websocket_tiny_outbound_queue_still_forwards_quotes():
     app = create_app(session=session, outbound_max=2)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["NSE:RELIANCE"],
@@ -1249,7 +1236,7 @@ def test_websocket_subscribe_acks_feed_capabilities():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["NSE:RELIANCE"],
@@ -1259,6 +1246,49 @@ def test_websocket_subscribe_acks_feed_capabilities():
         assert ack["feed"]["depth_levels"] == 20
         assert ack["feed"]["max_stream_instruments"] == 1000
         assert ack["feed"]["dropped"] == 0  # drop counter surfaced in the ack
+
+
+def test_websocket_subscribe_without_broker_stream_acks_not_live():
+    """A broker with no tick stream (paper): the subscribe is accepted, the
+    ack says ``live`` false, and the snapshot still carries its last price."""
+    import json as _json
+    from decimal import Decimal
+
+    from tradex_brokers.common.capabilities import dhan_capabilities
+    from tradex_brokers.common.streaming import StreamBackendMissing
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price
+
+    class _NoStreamBroker:
+        capabilities = dhan_capabilities()
+
+        def get_quote(self, instrument):
+            return Quote(instrument=instrument, ltp=Price(value=Decimal("7")))
+
+        def subscribe_quotes(self, instruments, handler):
+            raise StreamBackendMissing("stream backend not bound")
+
+        def unsubscribe(self, sub):
+            pass
+
+        def set_reconnect_hook(self, cb):
+            pass
+
+    session = _make_feed_session(_NoStreamBroker(), capabilities=dhan_capabilities())
+    client = TestClient(create_app(session=session))
+
+    with client.websocket_connect("/api/stream") as ws:
+        ws.send_text(_json.dumps({
+            "type": "subscribe",
+            "instruments": ["NSE:RELIANCE"],
+            "snapshot": True,
+        }))
+        ack = ws.receive_json()
+        assert ack["type"] == "subscribed"
+        assert ack["feed"]["live"] is False
+        quote = ws.receive_json()
+        assert quote["type"] == "quote"
+        assert Decimal(str(quote["ltp"])) == Decimal("7")
 
 
 def test_websocket_subscribe_over_cap_errors_loudly():
@@ -1295,7 +1325,7 @@ def test_websocket_subscribe_over_cap_errors_loudly():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["NSE:RELIANCE", "NSE:TCS"],
@@ -1348,7 +1378,7 @@ def test_websocket_subscribe_snapshot_pushes_current_quote():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({
             "type": "subscribe",
             "instruments": ["NSE:RELIANCE"],
@@ -1419,7 +1449,7 @@ def test_websocket_subscribe_orders_forwards_broker_order_events():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({"type": "subscribe_orders"}))
         ack = ws.receive_json()
         assert ack["type"] == "subscribed_orders"
@@ -1467,7 +1497,7 @@ def test_websocket_subscribe_orders_no_backend_falls_back_to_bus():
     app = create_app(session=session)
     client = TestClient(app)
 
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ws.send_text(_json.dumps({"type": "subscribe_orders"}))
         ack = ws.receive_json()
         assert ack["type"] == "subscribed_orders"
@@ -1527,7 +1557,6 @@ class TestStartFastapiServer:
         pytest.importorskip("uvicorn")
         monkeypatch.delenv("TRADEX_SERVE_BROKER", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_MODE", raising=False)
-        monkeypatch.delenv("TRADEX_SERVE_API_KEY", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_HOST", raising=False)
 
     @staticmethod
@@ -1589,17 +1618,6 @@ class TestStartFastapiServer:
         assert uvicorn_run.call_args.kwargs["factory"] is True
         assert uvicorn_run.call_args.kwargs["reload"] is True
 
-    def test_factory_forwards_api_key_in_env(self):
-        """The API key travels in the environment for spawned workers."""
-        import os
-
-        session = self._ready_session()
-        with patch("uvicorn.run") as uvicorn_run:
-            start_fastapi_server(session, workers=2, api_key="secret")
-        assert os.environ.get("TRADEX_SERVE_API_KEY") == "secret"
-        assert uvicorn_run.call_args.kwargs["factory"] is True
-
-
 # ---------------------------------------------------------------------------
 # End-to-end: real paper TradingSession through the served API
 # ---------------------------------------------------------------------------
@@ -1657,7 +1675,7 @@ class TestPaperSessionEndToEnd:
         # ignores the cache quote — a priceless MARKET order is rejected
         # ("without a positive price") even alone, no pollution involved.
         r = client.post(
-            "/orders",
+            "/api/orders",
             json={
                 "exchange": "NSE",
                 "symbol": "RELIANCE",
@@ -1673,19 +1691,19 @@ class TestPaperSessionEndToEnd:
         assert order_id
 
         # The filled order is visible in the session's order book.
-        r = client.get("/orders")
+        r = client.get("/api/orders")
         assert r.status_code == 200
         ids = [o["order_id"] for o in r.json()]
         assert order_id in ids
 
         # And fetchable by id (raw string id from the URL path).
-        r = client.get(f"/orders/{order_id}")
+        r = client.get(f"/api/orders/{order_id}")
         assert r.status_code == 200
         assert r.json()["order_id"] == order_id
 
     def test_filled_limit_order_projects_position(self, client):
         r = client.post(
-            "/orders",
+            "/api/orders",
             json={
                 "exchange": "NSE",
                 "symbol": "TCS",
@@ -1698,38 +1716,26 @@ class TestPaperSessionEndToEnd:
         )
         assert r.status_code == 200
 
-        r = client.get("/positions")
+        r = client.get("/api/portfolio")
         assert r.status_code == 200
-        positions = r.json()
+        positions = r.json()["positions"]
         matches = [p for p in positions if "TCS" in p["instrument"]]
         assert matches, positions
         pos = matches[0]
-        assert pos["quantity"] == "5"
-        assert pos["avg_price"] == "100"
-        assert pos["is_long"] is True
+        assert pos["quantity"] == 5
+        assert pos["avg_price"] == 100
 
     def test_account_returns_paper_balance(self, client):
-        r = client.get("/account")
+        r = client.get("/api/portfolio")
         assert r.status_code == 200
-        assert r.json()["balance"] is not None
+        assert r.json()["account"]["balance"] is not None
 
-    def test_history_endpoint_returns_bars(self, client):
-        """GET /history is capability-loud on paper, not empty-but-200.
-
-        The endpoint used to assert ``200`` with ``[]``, which a caller cannot
-        tell from "the market was shut". C5d made the broker refuse, and this
-        route now reports the refusal the same way ``/option-chain`` already
-        did one test below: 500 with a message naming the missing capability.
-        """
-        r = client.get("/history/NSE:RELIANCE?timeframe=1d")
-        assert r.status_code == 500
-        assert "supports_history" in r.json()["error"]["message"]
 
     def test_option_chain_is_capability_loud_on_paper(self, client):
         """Paper declares no option-chain support — the API reflects the real
         session capability surface (500 + capability message) rather than
         fabricating chain data."""
-        r = client.get("/option-chain/NSE:RELIANCE")
+        r = client.get("/api/market/option-chain/NSE:RELIANCE")
         assert r.status_code == 500
         assert "supports_option_chain" in r.json()["error"]["message"]
 
@@ -1747,7 +1753,6 @@ class TestStartFastapiServerGuards:
         pytest.importorskip("uvicorn")
         monkeypatch.delenv("TRADEX_SERVE_BROKER", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_MODE", raising=False)
-        monkeypatch.delenv("TRADEX_SERVE_API_KEY", raising=False)
         monkeypatch.delenv("TRADEX_SERVE_HOST", raising=False)
 
     @staticmethod
@@ -1769,15 +1774,14 @@ class TestStartFastapiServerGuards:
         session.broker_id = "UPSTOX"
         with patch("uvicorn.run") as uvicorn_run:
             with pytest.raises(ValueError, match="live brokers re-authenticate"):
-                start_fastapi_server(session, workers=2, api_key="secret")
+                start_fastapi_server(session, workers=2)
             with pytest.raises(ValueError, match="live brokers re-authenticate"):
-                start_fastapi_server(session, reload=True, api_key="secret")
+                start_fastapi_server(session, reload=True)
         uvicorn_run.assert_not_called()
 
     def test_object_path_leaves_no_stale_spec(self, monkeypatch):
         """Single-process serve must not leak the serve spec into the env."""
         monkeypatch.setenv("TRADEX_SERVE_BROKER", "STALE")
-        monkeypatch.setenv("TRADEX_SERVE_API_KEY", "stale-key")
         session = self._ready_session()
         with patch("uvicorn.run"):
             start_fastapi_server(session, port=8081)
@@ -1785,17 +1789,15 @@ class TestStartFastapiServerGuards:
 
         assert os.environ.get("TRADEX_SERVE_BROKER") is None
         assert os.environ.get("TRADEX_SERVE_MODE") is None
-        assert os.environ.get("TRADEX_SERVE_API_KEY") is None
         assert os.environ.get("TRADEX_SERVE_HOST") is None
 
     def test_serve_app_factory_builds_ready_paper_session(self, monkeypatch):
         """serve_app() — the code that runs in each spawned worker — builds a
-        READY paper session app and forwards the env API key."""
+        READY paper session app."""
         from tradex_interfaces.fastapi_app import serve_app
 
         monkeypatch.setenv("TRADEX_SERVE_BROKER", "PAPER")
         monkeypatch.setenv("TRADEX_SERVE_MODE", "paper")
-        monkeypatch.setenv("TRADEX_SERVE_API_KEY", "worker-secret")
         monkeypatch.setenv("TRADEX_SERVE_HOST", "127.0.0.1")
         # AC-10: a boot needs a named risk policy, and from_env is the only
         # route that carries one into this factory (used by every spawned
@@ -1809,7 +1811,6 @@ class TestStartFastapiServerGuards:
         app = serve_app()
         assert isinstance(app, FastAPI)
         assert str(app.state.session.state) == "READY"
-        assert app.state.api_key == "worker-secret"
         # Stop the session this test booted. serve_app now builds a real
         # reconciliation monitor, whose polling thread is named
         # "reconciliation-monitor"; without this the thread outlives the test
@@ -1825,3 +1826,24 @@ class TestStartFastapiServerGuards:
 #: other paper/live boot. Not a risk test: real, huge value caps and an
 #: explicit UNBOUNDED on the P&L guards.
 _CFG = app_config()
+
+
+def test_booted_session_shares_one_market_graph_with_the_app(tmp_path) -> None:
+    """Boot builds the router/directory/history once; the app reuses them."""
+    from tradex_runtime.session_impl import TradingSession
+
+    session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path)))
+    try:
+        graph = session.market_graph
+        assert graph is not None
+        app = create_app(session=session)
+        assert app.state.router is graph.router
+        assert app.state.directory is graph.directory
+        assert app.state.runtimes is graph.runtimes
+        assert "paper" in graph.config.brokers
+        from tradex_interfaces.routes import market_overview
+
+        yahoo = graph.runtimes.get("yahoo")
+        assert market_overview._yahoo is getattr(yahoo, "broker", None)
+    finally:
+        session.stop()

@@ -21,7 +21,10 @@ from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
 from tradex_replay.backtest import BacktestEngine
 
-_LAKE = Path(__file__).resolve().parents[2] / "data/ohlcv/symbol=SIGNATURE/year=2026/month=09/data.parquet"
+_LAKE = (
+    Path(__file__).resolve().parents[2]
+    / "data/ohlcv/symbol=SIGNATURE/year=2026/month=09/data.parquet"
+)
 _FRACTION = Decimal("0.25")
 _ORDER_QTY = 100
 

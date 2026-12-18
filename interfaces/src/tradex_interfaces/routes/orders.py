@@ -56,11 +56,6 @@ from tradex_execution.engine import (
 )
 
 from tradex_interfaces._helpers import engine_order_gate
-from tradex_interfaces.auth import (
-    audit_identity,
-    require_auth,
-    require_csrf_if_session,
-)
 from tradex_interfaces.contracts import (
     BracketOrderRequestDto,
     OrderUpdateRequest,
@@ -218,7 +213,7 @@ def _live_orders_enabled(request: Request | None, session: Any) -> bool:
 
 
 @_base_router.get(
-    "/orders", response_model=list[OrderResponse]
+    "/api/orders", response_model=list[OrderResponse]
 )
 async def list_orders(
     status: str | None = None,
@@ -239,7 +234,7 @@ async def list_orders(
 
 
 @_base_router.get(
-    "/orders/{order_id}", response_model=OrderResponse
+    "/api/orders/{order_id}", response_model=OrderResponse
 )
 async def get_order(
     order_id: str,
@@ -251,6 +246,42 @@ async def get_order(
         return OrderResponse(order_id=str(order.order_id), status=chart_order_status(order.status))
     except Exception as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+def _paper_priced(session: Any, order_request: Any) -> Any:
+    """Price a manual paper order at the instrument's last real price.
+
+    A served paper session has no feed, and the simulated fill takes the
+    order's own price as the market: "buy at 50" filled at 50 on a stock
+    trading at 1,280. With a reference the order fills there, and a limit the
+    market has not reached is refused — nothing would ever fill it.
+    """
+    from dataclasses import replace
+
+    from tradex_brokers.paper.adapter import PaperBroker
+    from tradex_domain.enums import OrderSide, OrderType
+    from tradex_domain.value_objects import Price
+
+    broker = getattr(session, "broker", None)
+    if not isinstance(broker, PaperBroker) or broker.reference_price is None:
+        return order_request
+    if order_request.order_type not in (OrderType.MARKET, OrderType.LIMIT):
+        return order_request
+    reference = broker.reference_price(order_request.instrument)
+    if reference is None:
+        raise ValueError(
+            f"paper has no stored price for {order_request.instrument.instrument_id}"
+        )
+    last = reference[0]
+    limit = order_request.price
+    if order_request.order_type == OrderType.LIMIT and limit is not None:
+        buying = order_request.side == OrderSide.BUY
+        if (limit.value < last) if buying else (limit.value > last):
+            raise ValueError(
+                f"limit {limit.value} is {'below' if buying else 'above'} the last "
+                f"price {last}; paper mode has no live feed, so it would never fill"
+            )
+    return replace(order_request, price=Price(value=last))
 
 
 async def place_order(
@@ -268,7 +299,9 @@ async def place_order(
     if is_live and not _live_orders_enabled(request, session):
         raise HTTPException(status_code=503, detail="live_orders_disabled")
     try:
-        order_request = build_order_request(payload, correlation_id)
+        order_request = _paper_priced(
+            session, build_order_request(payload, correlation_id)
+        )
         receipt = app_submit_order(session.engine, order_request)
         return _map_receipt(receipt)
     except HTTPException:
@@ -315,7 +348,9 @@ async def place_bracket_order(
     if broker is None:
         raise HTTPException(status_code=503, detail=BROKER_UNAVAILABLE_MESSAGE)
     try:
-        order_request = app_build_bracket_request(payload, correlation_id)
+        order_request = _paper_priced(
+            session, app_build_bracket_request(payload, correlation_id)
+        )
         receipt = app_submit_bracket_order(session.engine, broker, order_request)
         return _map_receipt(receipt)
     except BrokerCapabilityError as exc:
@@ -417,7 +452,7 @@ def _make_audit_dep(action: str):
     """
 
     def _audit(request: Request) -> None:
-        identity = audit_identity(request)
+        identity = f"ip:{request.client.host if request.client else 'unknown'}"
         log.info(
             "audit.order action=%s identity=%s path=%s",
             action,
@@ -438,40 +473,35 @@ def create_orders_router() -> APIRouter:
     app_router.include_router(_run_queries_router)
 
     # Mutation dependencies for every state-changing order route:
-    #   1. require_auth      — valid session/API key when one is configured
-    #                          (fail-open only in no-key paper/dev mode)
-    #   2. require_csrf_if_session — CSRF enforcement when authenticated via session
-    #   3. _make_audit_dep     — structured audit log with caller identity
+    #   _make_audit_dep    #   3. _make_audit_dep     — structured audit log with caller identity
     def _mut_deps(action: str) -> list:
         return [
-            Depends(require_auth),
-            Depends(require_csrf_if_session),
             Depends(_make_audit_dep(action)),
         ]
 
     app_router.add_api_route(
-        "/orders",
+        "/api/orders",
         place_order,
         methods=["POST"],
         response_model=OrderResponse,
         dependencies=_mut_deps("place_order"),
     )
     app_router.add_api_route(
-        "/orders/bracket",
+        "/api/orders/bracket",
         place_bracket_order,
         methods=["POST"],
         response_model=OrderResponse,
         dependencies=_mut_deps("place_bracket_order"),
     )
     app_router.add_api_route(
-        "/orders/{order_id}",
+        "/api/orders/{order_id}",
         modify_order,
         methods=["PUT"],
         response_model=OrderResponse,
         dependencies=_mut_deps("modify_order"),
     )
     app_router.add_api_route(
-        "/orders/{order_id}",
+        "/api/orders/{order_id}",
         cancel_order,
         methods=["DELETE"],
         response_model=OrderResponse,

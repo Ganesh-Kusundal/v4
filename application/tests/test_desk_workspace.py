@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from tradex_application.desk.types import Candidate, MarketEvidence
+from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
     ArchivedDay,
     DeskDay,
@@ -119,7 +119,7 @@ def test_blank_fresh_day() -> None:
     assert state.sectors[0].liquid_peers == ("HDFCBANK", "ICICIBANK", "AXISBANK")
 
 
-def test_heatmap_sync_replaces_sectors_and_uses_heatmap_date() -> None:
+def test_heatmap_sync_replaces_sectors_and_leaves_the_date() -> None:
     from tradex_application.desk.workspace import HeatmapSector as HS
 
     state = build_blank_fresh_day("2026-12-01")
@@ -138,10 +138,13 @@ def test_heatmap_sync_replaces_sectors_and_uses_heatmap_date() -> None:
         ],
         heatmap_as_of="2026-12-04",
     )
-    assert synced.trading_day.date == "2026-12-04"
+    assert synced.trading_day.date == "2026-12-01"
     assert synced.sectors[0].change_pct == 1.25 and synced.sectors[0].status == "Strong"
     kept = sync_heatmap(state, [], heatmap_as_of=None)
     assert kept.trading_day.date == "2026-12-01" and kept.sectors == ()
+
+
+ATTEST = Attestations(circuit_prone=False, fresh_news_confirmed=True)
 
 
 def _passing_candidate() -> Candidate:
@@ -190,6 +193,7 @@ def _state(status: str, candidate: Candidate, market: MarketEvidence) -> DeskSta
         market=market,
         current_price=market.price,
         day_change_pct=market.day_change_pct,
+        attest=ATTEST,
     )
     return DeskState(
         trading_day=DeskDay(
@@ -248,6 +252,7 @@ def test_intents_known_candidate_ignores_server_owned_fields() -> None:
                 current_price=100,
                 order_id="O1",
                 cancel_idempotency_key="k1",
+                attest=ATTEST,
             ),
         ),
     )

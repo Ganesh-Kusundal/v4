@@ -117,13 +117,16 @@ class TestLakeSimulateRoute:
         assert body["start_date"] == fixture["bars"][-body["trading_days"]]["time"]
         assert body["end_date"] == fixture["bars"][-1]["time"]
 
-    def test_unaffordable_default_capital_is_422(self, _lake):
+    def test_default_capital_trades_without_cash_rejections(self, _lake):
+        """The engine sizes a buy to the cash it has, so the default request
+        runs instead of failing on an order the capital cannot pay for."""
         resp = _client().post(
             "/api/lake/simulate",
             json={"symbol": "FIXTURE.NS", "strategy": "sma_crossover"},
         )
-        assert resp.status_code == 422, resp.text
-        assert "insufficient buying power" in resp.json()["error"]["message"]
+        assert resp.status_code == 200, resp.text
+        buys = [t for t in resp.json()["trades"] if t["side"] == "BUY"]
+        assert buys and not any(t["rejected"] for t in buys)
 
     def test_applied_block_declares_driver_usage(self, _lake):
         """params echo the request; ``applied`` states what the driver used.

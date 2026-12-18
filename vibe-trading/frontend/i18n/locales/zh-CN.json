@@ -36,7 +36,8 @@
       "runtime": "查看券商连接和交易运行状态。",
       "settings": "配置模型、数据源和券商连接。",
       "researchArtifacts": "跨会话保存并复用有证据支持的分析。",
-      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
+      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。",
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
     },
     "instructions": {
       "reports": "先在研究助手中描述策略并完成回测，再到这里打开结果。聊天生成的 PDF 等文档在原对话中下载。",
@@ -46,7 +47,8 @@
       "runtime": "先在设置或持仓页配置券商连接。可用的交易操作取决于该券商的能力和你的授权。",
       "settings": "初次使用先配置模型。按任务需要添加数据源或券商连接；研究公开行情无需连接券商账户。",
       "researchArtifacts": "搜索历史分析，展开任意修订，或添加新证据创建关联修订。旧结论保持不变。",
-      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
+      "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。",
+      "brainLab": "Start a run with the tradex-brain command, then open it here to read each slice."
     }
   },
   "layout": {
@@ -76,7 +78,8 @@
     "about": "关于",
     "sessionsLoadFailed": "无法加载会话。",
     "researchArtifacts": "研究资料",
-    "researchLab": "研究实验室"
+    "researchLab": "研究实验室",
+    "brainLab": "Brain Lab"
   },
   "researchArtifacts": {
     "compareTitle": "修订比较",
@@ -866,7 +869,7 @@
   },
   "options": {
     "title": "期权实验室",
-    "subtitle": "策略构建器、到期损益、标的价 × 隐含波动率情景、组合希腊值与美股实时期权链。",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "仅供研究参考。理论定价与情景结果为模型估算，不构成投资建议。",
     "errorGeneric": "分析失败",
     "exportJson": "导出 JSON",
@@ -884,7 +887,12 @@
       "ironCondor": "铁鹰式组合",
       "ironButterfly": "铁蝴蝶式组合",
       "callButterfly": "看涨蝴蝶式组合",
-      "ratioCallSpread": "看涨比率价差"
+      "ratioCallSpread": "看涨比率价差",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "策略构建器",
@@ -1008,7 +1016,7 @@
       "tolerance": "容差"
     },
     "chain": {
-      "title": "美股期权链",
+      "title": "期权链",
       "ticker": "代码",
       "expiration": "到期日",
       "load": "加载",
@@ -1027,7 +1035,16 @@
       "atm": "平值",
       "noData": "该选择下未返回合约。",
       "errorTitle": "期权链不可用",
-      "retry": "重试"
+      "retry": "重试",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "到期价格（可选，逗号分隔）",
@@ -1056,6 +1073,27 @@
       "scenarioBasis": "两个方案使用同一份已完成请求和统一的标的价 × 波动率网格。差值为备选方案减基准方案，仅作描述，不构成推荐。",
       "deltaGrid": "盈亏差值",
       "gridCapped": "比较网格最多使用 {{count}} 个标的价点。"
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {
@@ -1955,6 +1993,275 @@
     "rolling": "滚动窗口",
     "expanding": "扩展窗口",
     "invalidChoices": "请填写每个候选值，逗号之间不能留空。"
+  },
+  "backtestLab": {
+    "title": "回测实验室",
+    "subtitle": "回测在服务器上计算；本页每个数字都来自服务器。",
+    "symbol": "代码",
+    "style": "风格",
+    "styles": {
+      "intraday": "日内",
+      "swing": "波段",
+      "positional": "中长线"
+    },
+    "interval": "周期",
+    "strategy": "策略",
+    "loadingStrategies": "正在加载策略…",
+    "strategiesFailed": "无法加载策略：{{message}}",
+    "parameters": "参数",
+    "capital": "初始资金",
+    "from": "开始",
+    "to": "结束",
+    "squareOff": "未平仓位将于 {{time}} IST 平仓",
+    "run": "运行回测",
+    "submitting": "提交中…",
+    "reset": "重置",
+    "status": "运行 {{id}} · {{status}} · 使用K线 {{bars}} · 数据源 {{source}} · 成交模型 {{fillModel}}",
+    "selectedDay": "已选日期：{{day}}",
+    "groups": {
+      "Returns": "收益",
+      "Risk": "风险",
+      "Trades": "交易",
+      "Costs": "成本"
+    },
+    "tabs": {
+      "chart": "图表",
+      "equity": "净值",
+      "trades": "交易",
+      "replay": "回放"
+    },
+    "indicators": "指标",
+    "noBars": "该区间没有K线。",
+    "chartFailed": "无法加载图表数据：{{message}}",
+    "trips": {
+      "caption": "已平仓交易",
+      "entry": "开仓",
+      "exit": "平仓",
+      "side": "方向",
+      "qty": "数量",
+      "entryPrice": "开仓价",
+      "exitPrice": "平仓价",
+      "pnl": "盈亏",
+      "returnPct": "收益率",
+      "held": "持仓时长",
+      "exitReason": "平仓原因",
+      "none": "没有已平仓交易。",
+      "pnlNote": "盈亏未扣除费用"
+    },
+    "capitalInvalid": "请输入正数金额。",
+    "errors": {
+      "requestFailed": "请求失败",
+      "runLookupFailed": "查询运行失败",
+      "submitFailed": "提交运行失败"
+    },
+    "replay": {
+      "controls": "回放控制",
+      "day": "日期",
+      "play": "播放",
+      "pause": "暂停",
+      "step": "单步",
+      "speed": "速度",
+      "stop": "停止",
+      "position": "K线位置",
+      "positionValue": "第 {{shown}} / {{total}} 根K线",
+      "idle": "按“播放”或“单步”回放这一天。",
+      "loading": "正在加载当天的K线…",
+      "noBars": "这一天没有K线。",
+      "dailyNote": "日线回测以 5 分钟K线回放当天。其成交没有具体时刻，因此在当天最后一根K线收盘时才显示；此处不绘制其日线指标。",
+      "events": "回放事件",
+      "noEvents": "暂无交易。",
+      "time": "时间",
+      "event": "事件",
+      "price": "价格",
+      "entry": "入场 {{side}}",
+      "exit": "出场",
+      "dayPnl": "当日累计盈亏：",
+      "failed": "回放已停止：{{message}}",
+      "closed": "数据流连接已断开，回放已停止。",
+      "finished": "已到当日收盘。",
+      "loadFailed": "无法加载当天的K线：{{message}}",
+      "badBar": "回放发来了 {{time}} 的K线，它不属于这一天的K线，因此回放已停止。",
+      "closeMismatch": "回放在 {{time}} 的K线收于 {{server}}，而图表上的K线收于 {{chart}}，因此回放已停止。",
+      "offline": "数据流离线：连接恢复前无法开始回放。恢复后请再按“播放”。",
+      "sides": {
+        "LONG": "多头",
+        "SHORT": "空头"
+      }
+    }
+  },
+  "brainLab": {
+    "title": "Brain Lab",
+    "subtitle": "What the strategy brain tried, slice by slice. Every value is read from its ledger; this page computes nothing.",
+    "loading": "Loading the brain ledger…",
+    "errors": {
+      "requestFailed": "Request failed"
+    },
+    "empty": {
+      "title": "No brain runs yet",
+      "body": "Start a walk-forward run from the command line:",
+      "slow": "A run can take a long time: every slice backtests each candidate over all of its symbols."
+    },
+    "run": "Run",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profile",
+    "profiles": {
+      "sma_cross": "Baseline",
+      "bracket_breakout": "Breakout",
+      "mean_reversion": "Mean reversion",
+      "optionsSelling": "Options selling",
+      "optionsBuying": "Options buying"
+    },
+    "noOptions": "Options profiles are disabled: the lake has no options data.",
+    "version": "Version",
+    "compare": "Compare with",
+    "compareNone": "None",
+    "slice": "Slice",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · v{{version}}",
+    "noSlices": "No slices recorded yet.",
+    "constraints": "Constraints",
+    "rails": {
+      "capital": "Capital",
+      "maxDrawdown": "Max DD",
+      "costs": "Costs"
+    },
+    "actions": "Actions",
+    "runSlice": "Run next slice",
+    "finalValidation": "Final validation",
+    "promote": "Promote",
+    "tabs": {
+      "graph": "Decision graph",
+      "replay": "Replay",
+      "diff": "Rule diff"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Factors",
+        "context": "Context",
+        "regime": "Regime",
+        "setup": "Setup",
+        "action": "Action",
+        "execution": "Execution"
+      },
+      "counts": "N {{n}} · {{wins}} won",
+      "avg": "avg win {{win}} · avg loss {{loss}}",
+      "lowSample": "low sample",
+      "noContexts": "No trades in this slice.",
+      "note": "Rule nodes show the selected version's values. Action shows what happened in each context of the open slice: measured counts, not estimates. A context with N under 30 is greyed."
+    },
+    "diff": {
+      "pick": "Pick a version to compare with.",
+      "none": "No rule changed between these versions.",
+      "changed": "Changed fields",
+      "field": "Field",
+      "raw": "v{{version}} (raw JSON)"
+    },
+    "replay": {
+      "symbol": "Symbol",
+      "note": "Lake bars for one symbol of the run over the open slice. The ledger keeps only skip counts per reason, so skipped setups and regime bands are not drawn.",
+      "failed": "Could not load bars: {{message}}",
+      "noBars": "No bars for this symbol in the slice window."
+    },
+    "data": {
+      "title": "Data",
+      "symbols": "Symbols",
+      "timeframe": "Timeframe",
+      "window": "Window",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Train / slice / holdout",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} days",
+      "squareOff": "Square-off",
+      "state": "State",
+      "wall": "Wall time",
+      "seconds": "{{seconds}} s",
+      "survivorship": "Survivorship"
+    },
+    "final": {
+      "title": "Final validation",
+      "criterion": "Criterion",
+      "threshold": "Threshold",
+      "value": "Value",
+      "result": "Result",
+      "pass": "pass",
+      "fail": "fail",
+      "verdict": "Verdict: {{verdict}}",
+      "passed": "passed",
+      "notPassed": "not passed",
+      "notRun": "The final validation has not run.",
+      "holdoutUsed": "The holdout has been used.",
+      "cannotRun": "The final validation cannot run: this run stopped early."
+    },
+    "tried": {
+      "title": "Tried ideas",
+      "none": "Nothing tried yet.",
+      "cycle": "slice #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Slice scorecard",
+      "maxDrawdown": "Max drawdown",
+      "skipped": "Skipped setups",
+      "diagnostics": "Diagnostics",
+      "cols": {
+        "context": "Context",
+        "n": "N",
+        "wins": "Won",
+        "net": "Net P&L",
+        "avgWin": "Avg win",
+        "avgLoss": "Avg loss",
+        "fees": "Fees",
+        "worstMae": "Worst MAE"
+      },
+      "proposals": "Proposals",
+      "noProposals": "No proposals in this slice.",
+      "proposal": "Proposal {{id}}",
+      "diagnosis": "Diagnosis",
+      "hypothesis": "Hypothesis",
+      "diff": "Diff",
+      "testResult": "Test result",
+      "trialNet": "Net P&L",
+      "stressNet": "Stressed net P&L",
+      "trips": "Round trips",
+      "sharpe": "Sharpe",
+      "notTested": "Not tested",
+      "reason": "Reason",
+      "test": "Test",
+      "discard": "Discard"
+    },
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "promotable": "Promotable: {{value}}",
+    "yes": "yes",
+    "no": "no",
+    "measuredUnder": "Slice measured under v{{version}}",
+    "stopped": {
+      "out": "This run stopped: drawdown reached the limit.",
+      "failed": "This run failed.",
+      "noValidation": "The final validation cannot run.",
+      "error": "Error: {{message}}"
+    },
+    "jobs": {
+      "active": "Job {{kind}}: {{state}}.",
+      "workerHint": "Jobs run in the worker: start it with",
+      "testFirstHint": "Test a proposal before running the next slice: untested proposals are discarded, and Final validation needs at least one tested proposal."
+    },
+    "start": {
+      "open": "New run",
+      "title": "Start a run",
+      "strategy": "Strategy",
+      "symbols": "Symbols (comma-separated)",
+      "from": "From",
+      "to": "To",
+      "timeframe": "Timeframe",
+      "proposer": "Proposer",
+      "proposers": {
+        "neighbour": "Neighbour (grid steps)",
+        "model": "Model"
+      },
+      "submit": "Start run",
+      "errors": {
+        "symbols": "Enter at least one symbol.",
+        "range": "The end date must be on or after the start date."
+      }
+    }
   },
   "history": {
     "retrying": "连接中断 · {{seconds}} 秒后自动续传",

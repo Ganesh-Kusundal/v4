@@ -15,6 +15,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "tradex-agent",
     "tradex-analytics",
     "tradex-application",
     "tradex-brokers",
@@ -46,7 +47,7 @@ dev = [
     { name = "tradex-brokers", extras = ["upstox"], editable = "brokers" },
     { name = "tradex-config", editable = "config" },
     { name = "tradex-domain", editable = "domain" },
-    { name = "tradex-duckdb", editable = "services/duckdb-analytics" },
+    { name = "tradex-duckdb", extras = ["mcp"], editable = "services/duckdb-analytics" },
     { name = "tradex-execution", editable = "execution" },
     { name = "tradex-interfaces", editable = "interfaces" },
     { name = "tradex-market-data", editable = "market_data" },
@@ -1914,6 +1915,46 @@ wheels = [
 ]
 
 [[package]]
+name = "tradex-agent"
+version = "0.1.0"
+source = { editable = "agent" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "tradex-analytics" },
+    { name = "tradex-application" },
+    { name = "tradex-domain" },
+    { name = "tradex-duckdb" },
+    { name = "tradex-execution" },
+    { name = "tradex-market-data" },
+    { name = "tradex-replay" },
+    { name = "tradex-strategy" },
+]
+
+[package.optional-dependencies]
+llm = [
+    { name = "anthropic" },
+    { name = "openai" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anthropic", marker = "extra == 'llm'", specifier = ">=0.40,<1" },
+    { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "openai", marker = "extra == 'llm'", specifier = ">=1,<3" },
+    { name = "pydantic", specifier = ">=2,<3" },
+    { name = "tradex-analytics", editable = "analytics" },
+    { name = "tradex-application", editable = "application" },
+    { name = "tradex-domain", editable = "domain" },
+    { name = "tradex-duckdb", editable = "services/duckdb-analytics" },
+    { name = "tradex-execution", editable = "execution" },
+    { name = "tradex-market-data", editable = "market_data" },
+    { name = "tradex-replay", editable = "replay" },
+    { name = "tradex-strategy", editable = "strategy" },
+]
+provides-extras = ["llm"]
+
+[[package]]
 name = "tradex-analytics"
 version = "0.1.0"
 source = { editable = "analytics" }
@@ -2012,6 +2053,7 @@ source = { editable = "services/duckdb-analytics" }
 dependencies = [
     { name = "duckdb" },
     { name = "pyarrow" },
+    { name = "tradex-domain" },
 ]
 
 [package.optional-dependencies]
@@ -2024,7 +2066,6 @@ mcp = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "pydantic" },
-    { name = "tradex-domain" },
 ]
 test = [
     { name = "pytest" },
@@ -2041,7 +2082,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=14" },
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "tradex-domain", marker = "extra == 'mcp'", editable = "domain" },
+    { name = "tradex-domain", editable = "domain" },
 ]
 provides-extras = ["mcp", "analytics", "test"]
 
@@ -2077,17 +2118,17 @@ dependencies = [
     { name = "duckdb" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "pandas" },
     { name = "pydantic" },
+    { name = "tradex-agent" },
     { name = "tradex-analytics" },
     { name = "tradex-application" },
     { name = "tradex-brokers" },
     { name = "tradex-config" },
     { name = "tradex-domain" },
+    { name = "tradex-duckdb" },
     { name = "tradex-execution" },
-    { name = "tradex-http" },
     { name = "tradex-market-data" },
-    { name = "tradex-reactive" },
-    { name = "tradex-replay" },
     { name = "tradex-runtime" },
     { name = "tradex-strategy" },
     { name = "uvicorn" },
@@ -2096,28 +2137,26 @@ dependencies = [
 
 [package.optional-dependencies]
 agent = [
-    { name = "anthropic" },
-    { name = "openai" },
+    { name = "tradex-agent", extra = ["llm"] },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", marker = "extra == 'agent'", specifier = ">=0.40,<1" },
     { name = "duckdb", specifier = ">=0.10,<2" },
     { name = "fastapi", specifier = ">=0.110,<1" },
     { name = "httpx", specifier = ">=0.27,<1" },
-    { name = "openai", marker = "extra == 'agent'", specifier = ">=1,<3" },
+    { name = "pandas", specifier = ">=2,<3" },
     { name = "pydantic", specifier = ">=2,<3" },
+    { name = "tradex-agent", editable = "agent" },
+    { name = "tradex-agent", extras = ["llm"], marker = "extra == 'agent'", editable = "agent" },
     { name = "tradex-analytics", editable = "analytics" },
     { name = "tradex-application", editable = "application" },
     { name = "tradex-brokers", editable = "brokers" },
     { name = "tradex-config", editable = "config" },
     { name = "tradex-domain", editable = "domain" },
+    { name = "tradex-duckdb", editable = "services/duckdb-analytics" },
     { name = "tradex-execution", editable = "execution" },
-    { name = "tradex-http", editable = "httputil" },
     { name = "tradex-market-data", editable = "market_data" },
-    { name = "tradex-reactive", editable = "reactive" },
-    { name = "tradex-replay", editable = "replay" },
     { name = "tradex-runtime", editable = "runtime" },
     { name = "tradex-strategy", editable = "strategy" },
     { name = "uvicorn", specifier = ">=0.29,<1" },
@@ -2179,7 +2218,6 @@ dependencies = [
     { name = "tradex-domain" },
     { name = "tradex-execution" },
     { name = "tradex-market-data" },
-    { name = "tradex-reactive" },
     { name = "tradex-strategy" },
 ]
 
@@ -2191,7 +2229,6 @@ requires-dist = [
     { name = "tradex-domain", editable = "domain" },
     { name = "tradex-execution", editable = "execution" },
     { name = "tradex-market-data", editable = "market_data" },
-    { name = "tradex-reactive", editable = "reactive" },
     { name = "tradex-strategy", editable = "strategy" },
 ]
 
@@ -2201,6 +2238,7 @@ version = "0.1.0"
 source = { editable = "runtime" }
 dependencies = [
     { name = "rx" },
+    { name = "tradex-analytics" },
     { name = "tradex-application" },
     { name = "tradex-brokers" },
     { name = "tradex-config" },
@@ -2216,6 +2254,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "rx", specifier = ">=3.2,<4" },
+    { name = "tradex-analytics", editable = "analytics" },
     { name = "tradex-application", editable = "application" },
     { name = "tradex-brokers", editable = "brokers" },
     { name = "tradex-config", editable = "config" },
@@ -2235,14 +2274,12 @@ source = { editable = "strategy" }
 dependencies = [
     { name = "tradex-analytics" },
     { name = "tradex-domain" },
-    { name = "tradex-market-data" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "tradex-analytics", editable = "analytics" },
     { name = "tradex-domain", editable = "domain" },
-    { name = "tradex-market-data", editable = "market_data" },
 ]
 
 [[package]]

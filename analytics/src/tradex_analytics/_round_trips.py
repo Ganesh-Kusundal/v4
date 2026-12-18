@@ -26,13 +26,14 @@ from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Any
 
 from tradex_domain.enums import OrderSide
 from tradex_domain.execution import Fill
 from tradex_domain.market import Candle
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.trades import Trade as DomainTrade
 from tradex_domain.utils import q2
 
@@ -490,3 +491,138 @@ def _closed_trip(
         net_pnl=q2(lot.realized),
         holding_period=exit_time - lot.since,
     )
+
+
+def _signed_fills(records: Sequence[Any]) -> list[tuple[datetime, Decimal, Any]]:
+    """Non-rejected fills as ``(time, signed quantity, record)``, oldest first."""
+    out: list[tuple[datetime, Decimal, Any]] = []
+    for record in records:
+        if _field(record, "rejected"):
+            continue
+        when = _time_of(record)
+        qty = Decimal(str(_quantity_of(record)))
+        if when is None or qty == 0:
+            continue
+        out.append((when, qty if _is_buy(_field(record, "side")) else -qty, record))
+    out.sort(key=lambda row: row[0])
+    return out
+
+
+def _instrument_name(record: Any) -> str | None:
+    """The instrument a fill record names (``None`` if it names none)."""
+    named = _field(record, "instrument")
+    return None if named is None else str(getattr(named, "instrument_id", named))
+
+
+def exit_reasons(records: Sequence[Any]) -> dict[tuple[str | None, datetime], str | None]:
+    """What closed an instrument's position, keyed by ``(instrument, time)``.
+
+    A fill *reduces* when it opposes the position that instrument holds, which
+    covers a partial exit and the closing leg of a reversal. A protective exit
+    is named by its ``exit_kind`` (``"stop"``/``"target"``); any other exit by
+    the ``reason`` of the signal behind it; ``None`` when the record names
+    neither. The first reducing fill at a time wins. Look a trip up by
+    ``(trip.symbol, trip.exit_time)``: positions are per instrument, so two
+    instruments closing at one timestamp keep their own reasons.
+    """
+    reasons: dict[tuple[str | None, datetime], str | None] = {}
+    positions: dict[str | None, Decimal] = {}
+    for when, signed, record in _signed_fills(records):
+        name = _instrument_name(record)
+        position = positions.get(name, Decimal(0))
+        if position * signed < 0:
+            reasons.setdefault(
+                (name, when), _field(record, "exit_kind") or _field(record, "reason") or None
+            )
+        positions[name] = position + signed
+    return reasons
+
+
+def _open_after_each_day(
+    records: Sequence[Any], last_bar: dict[Any, datetime]
+) -> list[tuple[Any, bool]]:
+    """``(day, any instrument still holds a position after the day's last bar)``."""
+    fills = sorted(
+        ((to_ist_naive(w), _instrument_name(r), s) for w, s, r in _signed_fills(records)),
+        key=lambda row: row[0],
+    )
+    positions: dict[str | None, Decimal] = {}
+    cursor = 0
+    out = []
+    for day, day_end in sorted(last_bar.items()):
+        while cursor < len(fills) and fills[cursor][0] <= day_end:
+            _, name, signed = fills[cursor]
+            positions[name] = positions.get(name, Decimal(0)) + signed
+            cursor += 1
+        out.append((day, any(positions.values())))
+    return out
+
+
+def days_open_at_close(records: Sequence[Any], bar_times: Iterable[datetime]) -> int:
+    """Trading days whose last bar still had an open position.
+
+    A day is the calendar date of a bar in *bar_times*; a position is open when
+    the non-rejected *records* leave any instrument non-flat after every fill at
+    or before that day's last bar. Fill and bar stamps are compared as IST wall
+    clock.
+    """
+    last_bar: dict[Any, datetime] = {}
+    for stamp in bar_times:
+        stamp = to_ist_naive(stamp)
+        last_bar[stamp.date()] = max(stamp, last_bar.get(stamp.date(), stamp))
+    return sum(is_open for _, is_open in _open_after_each_day(records, last_bar))
+
+
+def bars_in_position(records: Sequence[Any], bar_times: Iterable[datetime]) -> int:
+    """Bars of *bar_times* at which a position was open after every fill at or before the bar.
+
+    A bar a position was entered on counts and the bar it was closed on does not; fill and bar
+    stamps are compared as IST wall clock.
+    """
+    stamps = {i: to_ist_naive(stamp) for i, stamp in enumerate(bar_times)}
+    return sum(is_open for _, is_open in _open_after_each_day(records, stamps))
+
+
+def square_off_end_of_day(
+    records: Sequence[Any],
+    bar_times: Iterable[datetime],
+    trigger_time: time,
+) -> dict[str, Any]:
+    """Which trading days square-off left open, and why.
+
+    A day is open when the non-rejected fills leave a non-zero position after
+    its last bar. It is ``square_off_unfilled`` when that day had at least one
+    bar at or after *trigger_time* (an exit was due and did not flatten), and
+    ``missing_trigger_bar`` when the session ended before any bar reached the
+    trigger (gap or half day).
+    """
+    last_bar: dict[Any, datetime] = {}
+    trigger_seen: set[Any] = set()
+    for stamp in bar_times:
+        stamp = to_ist_naive(stamp)
+        day = stamp.date()
+        last_bar[day] = max(stamp, last_bar.get(day, stamp))
+        if stamp.time() >= trigger_time:
+            trigger_seen.add(day)
+    open_days = unfilled = missing = 0
+    for day, is_open in _open_after_each_day(records, last_bar):
+        if is_open:
+            open_days += 1
+            if day in trigger_seen:
+                unfilled += 1
+            else:
+                missing += 1
+    if unfilled and missing:
+        reason = "square_off_unfilled,missing_trigger_bar"
+    elif unfilled:
+        reason = "square_off_unfilled"
+    elif missing:
+        reason = "missing_trigger_bar"
+    else:
+        reason = None
+    return {
+        "open_at_day_end": open_days,
+        "square_off_unfilled": unfilled,
+        "square_off_missing_bar": missing,
+        "square_off_reason": reason,
+    }

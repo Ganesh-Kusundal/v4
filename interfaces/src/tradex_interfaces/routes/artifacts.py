@@ -1,4 +1,4 @@
-"""``/api/research-artifacts`` — revisioned artifacts over the agent entity store (W4A T8).
+"""``/api/research/artifacts`` — revisioned artifacts over the agent entity store (W4A T8).
 
 Node kept artifacts in a process list of revisions; here each artifact is one
 entity (kind ``research-artifacts``) in the W4D ``AgentStore`` whose payload
@@ -20,9 +20,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from tradex_agent.store import AgentStore
 
-from tradex_interfaces.agent.store import AgentStore
-from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     ArtifactCompareEnvelope,
     ArtifactComparisonResponse,
@@ -35,7 +34,7 @@ from tradex_interfaces.contracts import (
 )
 from tradex_interfaces.routes.agent import get_agent_store
 
-router = APIRouter(prefix="/api/research-artifacts", tags=["research-artifacts"])
+router = APIRouter(prefix="/api/research/artifacts", tags=["research-artifacts"])
 
 _KIND = "research-artifacts"
 _MAX_DIFF_CELLS = 1_000_000
@@ -211,7 +210,7 @@ def _find_pair(
     return frm, to
 
 
-@router.get("", dependencies=[Depends(require_auth)], response_model=ResearchArtifactListResponse)
+@router.get("", response_model=ResearchArtifactListResponse)
 async def list_artifacts(
     query: str = "", store: AgentStore = Depends(get_agent_store)
 ) -> ResearchArtifactListResponse:
@@ -232,7 +231,6 @@ async def list_artifacts(
 
 @router.post(
     "",
-    dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     response_model=ResearchArtifactCreateResponse,
 )
 async def create_artifact(
@@ -281,7 +279,6 @@ async def create_artifact(
 
 @router.get(
     "/revision/{revision_id}",
-    dependencies=[Depends(require_auth)],
     response_model=ResearchArtifactCreateResponse,
 )
 async def get_revision(
@@ -297,7 +294,6 @@ async def get_revision(
 
 @router.get(
     "/{artifact_id}/compare",
-    dependencies=[Depends(require_auth)],
     response_model=ArtifactCompareEnvelope,
 )
 async def compare_revisions(
@@ -314,7 +310,6 @@ async def compare_revisions(
 
 @router.get(
     "/{artifact_id}/export",
-    dependencies=[Depends(require_auth)],
     response_model=ArtifactExportResponse,
 )
 async def export_artifact(
@@ -374,7 +369,6 @@ async def export_artifact(
 
 @router.get(
     "/{artifact_id}",
-    dependencies=[Depends(require_auth)],
     response_model=ResearchArtifactOneResponse,
 )
 async def get_artifact(

@@ -104,7 +104,7 @@ class _FakeSession:
 
 
 def _post_order(
-    session: _FakeSession, key: str, body: dict | None = None, path: str = "/orders",
+    session: _FakeSession, key: str, body: dict | None = None, path: str = "/api/orders",
 ) -> Any:
     client = TestClient(create_app(session=session))
     return client.post(
@@ -221,7 +221,7 @@ def test_bracket_cnc_maps_to_delivery() -> None:
     session = _FakeSession()
     resp = _post_order(
         session, "bracket-product-cnc", _bracket_body(product="CNC"),
-        path="/orders/bracket",
+        path="/api/orders/bracket",
     )
     assert resp.status_code == 200, resp.text
     request = session.engine.submitted[0]
@@ -233,7 +233,7 @@ def test_bracket_nrml_maps_to_margin() -> None:
     session = _FakeSession()
     resp = _post_order(
         session, "bracket-product-nrml", _bracket_body(product="NRML"),
-        path="/orders/bracket",
+        path="/api/orders/bracket",
     )
     assert resp.status_code == 200, resp.text
     request = session.engine.submitted[0]
@@ -243,7 +243,7 @@ def test_bracket_nrml_maps_to_margin() -> None:
 def test_bracket_absent_product_keeps_existing_default() -> None:
     session = _FakeSession()
     resp = _post_order(
-        session, "bracket-product-absent", _bracket_body(), path="/orders/bracket",
+        session, "bracket-product-absent", _bracket_body(), path="/api/orders/bracket",
     )
     assert resp.status_code == 200, resp.text
     request = session.engine.submitted[0]
@@ -254,7 +254,7 @@ def test_bracket_unknown_product_422_not_silent_default() -> None:
     session = _FakeSession()
     resp = _post_order(
         session, "bracket-product-garbage", _bracket_body(product="GARBAGE"),
-        path="/orders/bracket",
+        path="/api/orders/bracket",
     )
     assert resp.status_code == 422, resp.text
     assert "GARBAGE" in resp.text

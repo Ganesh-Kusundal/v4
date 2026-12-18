@@ -87,4 +87,21 @@ describe("StrategyResearchDashboard empty state", () => {
     expect(screen.queryByText("This run has no backtest data to chart")).not.toBeInTheDocument();
     expect(screen.getByText("exit signal")).toBeInTheDocument();
   });
+
+  it("shows a dash, not zero, for a metric the server sent as null", () => {
+    render(<StrategyResearchDashboard run={makeRun({
+      equity_curve: [
+        { time: "2026-01-01", equity: 100, drawdown: 0 },
+        { time: "2026-01-02", equity: 101, drawdown: 0 },
+      ],
+      metrics: {
+        final_value: 1_010_000, total_return: 0.01, annual_return: null, max_drawdown: -0.01,
+        sharpe: null, win_rate: null, trade_count: 0,
+      } as unknown as RunData["metrics"],
+    })} />);
+
+    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByText("0.0%")).not.toBeInTheDocument();
+    expect(screen.queryByText("0.00")).not.toBeInTheDocument();
+  });
 });

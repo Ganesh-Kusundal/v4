@@ -46,6 +46,9 @@ log = logging.getLogger(__name__)
 #: Metadata keys, identical to the ``OrderRequest`` fields they feed.
 STOP_KEY: Final = "stop_loss_price"
 TARGET_KEY: Final = "target_price"
+#: ``Signal.metadata`` flag: this signal closes a position and must never open
+#: one. The sizer refuses it when there is nothing on the other side to reduce.
+REDUCE_ONLY_KEY: Final = "reduce_only"
 TRAILING_KEY: Final = "trailing_jump"
 
 

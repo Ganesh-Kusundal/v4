@@ -12,21 +12,39 @@ Pure computation, no I/O — the caller owns persistence.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import logging
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, time
 from decimal import Decimal
+from typing import Any
 
 from tradex_domain.execution import Fill, Position
 from tradex_domain.utils import q2
 
-from tradex_analytics._round_trips import _ZERO, Trade, round_trip_trades
+from tradex_analytics._round_trips import (
+    _ZERO,
+    Trade,
+    bars_in_position,
+    exit_reasons,
+    round_trip_trades,
+    round_trips_from_fills,
+    square_off_end_of_day,
+)
 from tradex_analytics.probability import win_rate
 from tradex_analytics.reports import (
     NumericValue,
+    buy_and_hold,
+    cagr,
+    drawdown_episodes,
     max_drawdown,
     sharpe_ratio,
     sortino_ratio,
+    total_return,
 )
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Per-strategy P&L (AC-9)
@@ -199,6 +217,46 @@ def _equity_returns(equity_curve: Sequence[NumericValue] | None) -> list[float]:
     return returns
 
 
+def average_holding_minutes(trades: Sequence[Trade]) -> float:
+    """Mean time in a position per trade, in minutes (0 for no trades)."""
+    if not trades:
+        return 0.0
+    return sum(t.holding_period.total_seconds() for t in trades) / len(trades) / 60
+
+
+def max_consecutive_losses(trades: Sequence[Trade]) -> int:
+    """Longest run of trades with negative net P&L, in the order given."""
+    streak = longest = 0
+    for t in trades:
+        streak = streak + 1 if t.net_pnl < 0 else 0
+        longest = max(longest, streak)
+    return longest
+
+
+def trade_summary(trades: Sequence[Trade]) -> dict[str, float | int | None]:
+    """The run report's trade block: ``compute_statistics`` plus holding time and loss streak.
+
+    Figures that are undefined rather than zero come back ``None``: everything
+    with no trades; ``profit_factor``, ``avg_loss`` and ``largest_loss`` with no
+    losing trade; ``avg_win`` and ``largest_win`` with no winner.
+    """
+    stats = compute_statistics(trades)
+    has_trades = stats.total_trades > 0
+    has_wins, has_losses = stats.winning_trades > 0, stats.losing_trades > 0
+    return {
+        "num_round_trips": stats.total_trades,
+        "win_rate": stats.win_rate if has_trades else None,
+        "profit_factor": stats.profit_factor if has_losses else None,
+        "expectancy": float(stats.expectancy) if has_trades else None,
+        "avg_win": float(stats.average_winner) if has_wins else None,
+        "avg_loss": float(stats.average_loser) if has_losses else None,
+        "largest_win": float(stats.largest_win) if has_wins else None,
+        "largest_loss": float(stats.largest_loss) if has_losses else None,
+        "avg_holding_minutes": average_holding_minutes(trades) if has_trades else None,
+        "max_consecutive_losses": max_consecutive_losses(trades) if has_trades else None,
+    }
+
+
 def compute_statistics(
     trades: Sequence[Trade],
     *,
@@ -298,3 +356,154 @@ def compute_statistics(
     )
 
 
+
+
+# ---------------------------------------------------------------------------
+# The run report
+# ---------------------------------------------------------------------------
+
+
+def _with_drawdown(points: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """``{time, value}`` points plus ``drawdown``: ``value / running peak - 1`` (<= 0).
+
+    Same sign as the run's ``max_drawdown`` metric.
+    """
+    out: list[dict[str, Any]] = []
+    peak = 0.0
+    for p in points:
+        peak = max(peak, p["value"])
+        out.append({**p, "drawdown": p["value"] / peak - 1 if peak > 0 else 0.0})
+    return out
+
+
+def _drawdown_report(points: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Drawdown episodes of the equity series, in the ``RiskDrawdownPanel`` shape.
+
+    ``depth`` is a positive fraction; ``peak``/``trough``/``recovery`` are the
+    points' ``time`` (``recovery`` ``None`` while unrecovered); items run
+    deepest first and ``current`` is the still-open episode, if any.
+    """
+    base: dict[str, Any] = {"basis": "equity_curve", "duration_unit": "bars", "recovery_rtol": 0.0}
+    values = [p["value"] for p in points]
+    reason = (
+        "empty_path" if not values
+        else "non_finite_wealth" if not all(math.isfinite(v) for v in values)
+        else "non_positive_wealth" if any(v <= 0 for v in values)
+        else None
+    )
+    if reason:
+        return {
+            **base, "available": False, "reason": reason,
+            "total": None, "items": [], "current": None,
+        }
+
+    def at(index: int | None) -> Any:
+        return None if index is None else points[index]["time"]
+
+    rows = [
+        (
+            e["recovered"],
+            {
+                "depth": e["max_depth"],
+                "peak": at(e["peak_index"]),
+                "trough": at(e["trough_index"]),
+                "recovery": at(e["recovery_index"]),
+                "duration_bars": e["duration"],
+            },
+        )
+        for e in drawdown_episodes(values)["episodes"]
+    ]
+    items = sorted((row for _, row in rows), key=lambda row: -row["depth"])
+    current = next((row for recovered, row in rows if not recovered), None)
+    return {
+        **base, "available": True, "reason": None,
+        "total": len(items), "items": items, "current": current,
+    }
+
+
+def build_backtest_report(
+    result: Any,
+    *,
+    equity_points: Sequence[Mapping[str, Any]],
+    bar_times: Sequence[datetime],
+    closes: Sequence[float],
+    capital: float,
+    to_epoch: Callable[[datetime], int],
+    intraday: bool = False,
+    square_off: bool = False,
+    square_off_trigger: time | None = None,
+) -> dict[str, Any]:
+    """Everything a research run reports beyond the chart payload, in one place.
+
+    *result* is the engine's ``BacktestResult`` (read: ``fills``,
+    ``total_return``, ``volatility``, ``sortino``, ``calmar``).
+    *equity_points* are ``{time, value}`` marks (epoch seconds), tail-aligned to
+    the last candles; *bar_times* / *closes* are every candle's time and close.
+    *to_epoch* turns a fill or bar datetime into the same epoch seconds.
+
+    Definitions, stated once: per-trip P&L is gross of fees (fees are the run's
+    ``total_fees``); ``exposure`` is the share of the run's bars during which a
+    position was open (``None`` with no bars); ``cagr`` is ``None`` for an
+    *intraday* run, where annualising a few sessions would mislead.
+
+    Returns ``metrics`` (to merge over the chart's), ``round_trips`` (one row
+    per instrument per position lifecycle), ``equity_curve`` and
+    ``benchmark_curve`` (both with ``drawdown``) and ``drawdown_episodes``.
+    A benchmark that cannot be aligned to the equity series is omitted, not guessed.
+    """
+    trips = round_trips_from_fills(result.fills)
+    reasons = exit_reasons(result.fills)
+    round_trips = [
+        {
+            "instrument": t.symbol,
+            "entry_time": to_epoch(t.entry_time),
+            "exit_time": to_epoch(t.exit_time),
+            "side": t.side,
+            "qty": float(t.quantity),
+            "entry_price": float(t.entry_price),
+            "exit_price": float(t.exit_price),
+            "gross_pnl": float(t.gross_pnl),
+            "return_pct": float(t.gross_pnl / (t.entry_price * t.quantity)) * 100,
+            "holding_minutes": t.holding_period.total_seconds() / 60,
+            "exit_reason": reasons.get((t.symbol, t.exit_time)),
+        }
+        for t in trips
+    ]
+
+    held: list[float] = []
+    if len(closes) < len(equity_points):
+        log.warning(
+            "benchmark dropped: %d closes cannot cover %d equity points",
+            len(closes), len(equity_points),
+        )
+    else:
+        held = buy_and_hold(closes[len(closes) - len(equity_points):], capital)
+    benchmark = [{"time": p["time"], "value": v} for p, v in zip(equity_points, held, strict=False)]
+
+    days = (bar_times[-1] - bar_times[0]).total_seconds() / 86400 if bar_times else 0
+    if square_off:
+        status = square_off_end_of_day(result.fills, bar_times, square_off_trigger or time(0, 0))
+    else:
+        status = dict.fromkeys(
+            ("open_at_day_end", "square_off_unfilled", "square_off_missing_bar",
+             "square_off_reason")
+        )
+    return {
+        "metrics": {
+            **trade_summary(trips),
+            "net_profit": equity_points[-1]["value"] - capital if equity_points else None,
+            "benchmark_return": total_return(held) if held else None,
+            "cagr": None if intraday else cagr(float(result.total_return), days),
+            "volatility": float(result.volatility),
+            "sortino": float(result.sortino),
+            "calmar": float(result.calmar),
+            "exposure": (
+                bars_in_position(result.fills, bar_times) / len(bar_times) if bar_times else None
+            ),
+            **status,
+        },
+        "round_trips": round_trips,
+        "equity_curve": _with_drawdown(equity_points),
+        "benchmark_curve": _with_drawdown(benchmark),
+        "drawdown_episodes": _drawdown_report(equity_points),
+    }

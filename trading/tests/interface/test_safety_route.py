@@ -15,6 +15,15 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from tradex_application.safety import (
+    BOOT_REFUSING_SEVERITIES,
+    DriftFact,
+    DriftKind,
+    derive_severity,
+    facts_from_drift_item,
+    refuses_boot,
+    severity_totals,
+)
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType, TimeInForce
 from tradex_domain.events import OrderPlaced
 from tradex_domain.execution import Order
@@ -22,16 +31,9 @@ from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
 from tradex_execution.reconciliation import DriftItem, DriftSeverity
 from tradex_interfaces.safety import (
-    BOOT_REFUSING_SEVERITIES,
-    DriftFact,
-    DriftKind,
     PromotionStatus,
     build_safety_report,
-    derive_severity,
-    facts_from_drift_item,
     promotion_status,
-    refuses_boot,
-    severity_totals,
     unresolved_unknown_orders,
 )
 
@@ -283,7 +285,7 @@ class _Session:
 class TestRouteHappyPath:
     def test_the_route_answers_without_a_session(self):
         """An unbooted server is a safety fact, not a 500."""
-        response = _client(None).get("/api/charts/safety")
+        response = _client(None).get("/api/safety/report")
         assert response.status_code == 200
         body = response.json()
         assert body["feed"]["state"] is None
@@ -294,7 +296,7 @@ class TestRouteHappyPath:
         assert body["strategies"] == []
 
     def test_the_response_carries_every_ac17_section(self):
-        body = _client(None).get("/api/charts/safety").json()
+        body = _client(None).get("/api/safety/report").json()
         assert {
             "feed", "unknown_orders", "reconciliation", "strategies",
             "boot_refused", "reconciliation_checked",
@@ -306,7 +308,7 @@ class TestRouteHappyPath:
             events=[_reconciliation_event(checked)],
             drifts=[],
         )
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
         assert body["reconciliation"]["last_checked_at"] == checked.isoformat()
         assert body["reconciliation_checked"] is True
 
@@ -315,7 +317,7 @@ class TestRouteHappyPath:
 
         The route must not let 'no reconciliation has run' read as a pass.
         """
-        body = _client(_Session()).get("/api/charts/safety").json()
+        body = _client(_Session()).get("/api/safety/report").json()
         assert body["reconciliation_checked"] is False
         assert body["reconciliation"]["last_checked_at"] is None
         assert body["boot_refused"] is False
@@ -337,7 +339,7 @@ class TestUnknownOrders:
             orders=[order],
             events=[OrderPlaced(order=order, timestamp=filed)],
         )
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
 
         assert len(body["unknown_orders"]) == 1
         row = body["unknown_orders"][0]
@@ -353,7 +355,7 @@ class TestUnknownOrders:
         """
         filled = _unknown_order().transition_to(OrderStatus.FILLED)
         session = _Session(orders=[filled], events=[])
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
         assert body["unknown_orders"] == []
 
     def test_an_unknown_order_with_no_recorded_time_reports_no_age(self):
@@ -364,7 +366,7 @@ class TestUnknownOrders:
         most needs to see.
         """
         session = _Session(orders=[_unknown_order()], events=[])
-        row = _client(session).get("/api/charts/safety").json()["unknown_orders"][0]
+        row = _client(session).get("/api/safety/report").json()["unknown_orders"][0]
         assert row["age_seconds"] is None
         assert row["since"] is None
 
@@ -376,7 +378,7 @@ class TestUnknownOrders:
         """
         order = _unknown_order().transition_to(OrderStatus.CANCELLED)
         body = _client(_Session(orders=[order], events=[])).get(
-            "/api/charts/safety",
+            "/api/safety/report",
         ).json()
         assert body["unknown_orders"] == []
 
@@ -395,7 +397,7 @@ class TestReconciliationSeverities:
         session = _Session(
             events=[_reconciliation_event(NOW)], drifts=drifts,
         )
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
         assert body["reconciliation"]["totals_by_severity"]["LOW"] == 1
         assert body["boot_refused"] is False
 
@@ -407,7 +409,7 @@ class TestReconciliationSeverities:
         session = _Session(
             events=[_reconciliation_event(NOW)], drifts=drifts,
         )
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
         assert body["reconciliation"]["totals_by_severity"]["HIGH"] == 1
         assert body["boot_refused"] is True
 
@@ -419,7 +421,7 @@ class TestReconciliationSeverities:
         session = _Session(
             events=[_reconciliation_event(NOW)], drifts=drifts,
         )
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
         assert body["reconciliation"]["totals_by_severity"]["CRITICAL"] == 1
         assert body["boot_refused"] is True
 
@@ -437,7 +439,7 @@ class TestReconciliationSeverities:
         session = _Session(
             events=[_reconciliation_event(NOW)], drifts=drifts,
         )
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
         totals = body["reconciliation"]["totals_by_severity"]
         assert totals == {"LOW": 0, "HIGH": 1, "CRITICAL": 0}
 
@@ -450,7 +452,7 @@ class TestReconciliationSeverities:
         session = _Session(
             events=[_reconciliation_event(NOW)], drifts=drifts,
         )
-        body = _client(session).get("/api/charts/safety").json()
+        body = _client(session).get("/api/safety/report").json()
         assert body["reconciliation"]["refusing"] == 1
         assert body["boot_refused"] is True
 
@@ -507,7 +509,7 @@ class TestStrategyPromotionRows:
             registry=self._registry([self._runtime("s1", "running")]),
             store=self._store([report]),
         )
-        row = _client(session).get("/api/charts/safety").json()["strategies"][0]
+        row = _client(session).get("/api/safety/report").json()["strategies"][0]
         assert row["strategy_id"] == "s1"
         assert row["lifecycle_state"] == "running"
         assert row["promotion_status"] == "promotable"
@@ -521,7 +523,7 @@ class TestStrategyPromotionRows:
             registry=self._registry([self._runtime("s1", "stopped")]),
             store=self._store([failing]),
         )
-        row = _client(session).get("/api/charts/safety").json()["strategies"][0]
+        row = _client(session).get("/api/safety/report").json()["strategies"][0]
         assert row["promotion_status"] == "not_promotable"
         assert row["report_id"] == "rep-1"
         assert row["promotion_failures"], "a not_promotable strategy must name its failures"
@@ -539,7 +541,7 @@ class TestStrategyPromotionRows:
             registry=self._registry([self._runtime("s-unrun", "created")]),
             store=self._store([]),
         )
-        row = _client(session).get("/api/charts/safety").json()["strategies"][0]
+        row = _client(session).get("/api/safety/report").json()["strategies"][0]
         assert row["promotion_status"] == "not_evaluated"
         assert row["report_id"] is None
         assert row["promotion_failures"] == []
@@ -547,7 +549,7 @@ class TestStrategyPromotionRows:
 
     def test_a_strategy_with_no_store_at_all_is_not_evaluated(self):
         session = _Session(registry=self._registry([self._runtime("s1", "created")]))
-        row = _client(session).get("/api/charts/safety").json()["strategies"][0]
+        row = _client(session).get("/api/safety/report").json()["strategies"][0]
         assert row["promotion_status"] == "not_evaluated"
 
     def test_the_store_rehydrates_rather_than_trusting_a_verdict_column(self):
@@ -590,7 +592,7 @@ class TestStrategyPromotionRows:
         runtimes = [self._runtime("a", "running"), self._runtime("b", "failed")]
         session = _Session(registry=self._registry(runtimes), store=self._store([]))
         rows = {r["strategy_id"]: r for r in _client(session).get(
-            "/api/charts/safety",
+            "/api/safety/report",
         ).json()["strategies"]}
         assert rows["a"]["lifecycle_state"] == "running"
         assert rows["b"]["lifecycle_state"] == "failed"

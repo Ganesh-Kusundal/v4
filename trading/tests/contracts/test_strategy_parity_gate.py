@@ -60,7 +60,7 @@ from tradex_strategy.core.protocols import Strategy
 from tradex_strategy.core.spec_validator import validate_strategy_spec
 from tradex_strategy.extensions import all_definitions, all_strategies
 
-_GOLDENS = Path(__file__).resolve().parents[1] / "analytics" / "goldens"
+_GOLDENS = Path(__file__).resolve().parents[3] / "analytics" / "tests" / "goldens"
 _INSTRUMENT = Equity.of("NSE", "RELIANCE")
 _IST = timezone(timedelta(hours=5, minutes=30))
 

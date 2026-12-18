@@ -16,14 +16,17 @@ const SENTIMENT_GLYPH: Partial<Record<string, string>> = { positive: "▲", nega
 const SENTIMENT_SR_KEY: Partial<Record<string, string>> = { positive: "metrics.good", negative: "metrics.poor" };
 
 interface Props {
-  metrics: Record<string, number>;
+  metrics: Record<string, number | null>;
   compact?: boolean;
+  /** Show exactly these keys, in order, a null one as "—"; default DISPLAY_ORDER keys that have a value. */
+  keys?: string[];
+  /** Use the research lab's labels (its trip figures are gross of fees). */
+  lab?: boolean;
 }
 
-export const MetricsCard = memo(function MetricsCard({ metrics, compact = false }: Props) {
-  const entries = DISPLAY_ORDER
-    .filter((k) => metrics[k] != null)
-    .map((k) => ({ k, v: metrics[k] }));
+export const MetricsCard = memo(function MetricsCard({ metrics, compact = false, keys, lab = false }: Props) {
+  const entries = (keys ?? DISPLAY_ORDER.filter((k) => metrics[k] != null))
+    .map((k) => ({ k, v: metrics[k] ?? null }));
 
   if (entries.length === 0) return null;
 
@@ -38,10 +41,10 @@ export const MetricsCard = memo(function MetricsCard({ metrics, compact = false 
         <div
           key={k}
           className="text-center py-1"
-          title={i18n.t(`metrics.gloss.${k}` as never)}
+          title={i18n.exists(`metrics.gloss.${k}`) ? i18n.t(`metrics.gloss.${k}` as never) : undefined}
         >
           <p className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">
-            {getMetricLabel(k)}
+            {getMetricLabel(k, lab)}
           </p>
           <p className={cn(
             "text-sm font-semibold font-mono tabular-nums mt-0.5",

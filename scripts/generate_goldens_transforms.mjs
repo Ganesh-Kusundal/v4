@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { resolveLibrary } from "./library-dist.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = join(here, "..", "trading", "tests", "analytics", "goldens", "transforms");
+const outDir = join(here, "..", "analytics", "tests", "goldens", "transforms");
 const lib = resolveLibrary({ kinds: ["transform"] });
 const {
   HeikinAshiTransform,

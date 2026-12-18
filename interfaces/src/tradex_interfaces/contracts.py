@@ -15,7 +15,7 @@ wire-compat choice, not a default.
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from tradex_domain.constants import API_SCHEMA_VERSION
@@ -60,6 +60,10 @@ MAX_SUBSCRIBE_BARS = 64
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+
+
 
 
 class ApiErrorDetail(BaseModel):
@@ -157,20 +161,9 @@ class ScannerRunRequest(_Strict):
     as_of: str | None = None
 
 
-class BacktestConfig(_Strict):
-    """Typed backtest-engine knobs (W1E T4) — the one config both the chart
-    and agent backtest entries accept.
-
-    Deliberately value-only: ``fee_calculator`` / ``slippage_model`` /
-    ``risk_manager`` are **not** fields, so no caller can switch costs or the
-    cash floor off in a run whose numbers are read as evidence. Unknown keys
-    are rejected (``extra="forbid"``) rather than silently ignored.
-    """
-
-    initial_capital: float | None = None
-    partial_fills: bool = False
-    max_fill_fraction: float | None = None
-    latency_bars: int = 0
+# Defined beside the engine builder that reads it (the agent package cannot
+# import this layer); this name stays the one the routes use.
+from tradex_agent.schemas import BacktestConfig as BacktestConfig  # noqa: E402
 
 
 class BacktestResponse(VersionedResponse):
@@ -253,12 +246,6 @@ class SeasonalityRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class SymbolsResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    symbols: list[dict[str, Any]]
-    source: str
-    universe: str | None = None
 
 
 class HistoryResponse(VersionedResponse):
@@ -308,21 +295,8 @@ class SeasonalityResponse(VersionedResponse):
     meta: dict[str, Any]
 
 
-class BookResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    orders: list[dict[str, Any]]
-    positions: list[dict[str, Any]]
 
 
-class ChartAccountResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    account_id: str
-    balance: str
-    margin: str
-    unrealized_pnl: str
-    positions: list[dict[str, Any]]
 
 
 class StrategiesResponse(VersionedResponse):
@@ -383,17 +357,8 @@ class WorkspacePutResponse(VersionedResponse):
     updated_at: str | None = None
 
 
-class HoldingRow(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    instrument_id: str
-    quantity: float
 
 
-class ExtensionsResponse(VersionedResponse):
-    model_config = ConfigDict(extra="forbid")
-
-    capabilities: dict[str, Any]
 
 
 class RestrictionsResponse(VersionedResponse):
@@ -535,14 +500,6 @@ class LakeBacktestIntradayScreenerResponse(_LakeEnvelope):
     has_gap: bool
 
 
-class LakeCandlesResponse(_LakeEnvelope):
-    """``POST /api/lake/candles`` success envelope."""
-
-    ok: bool
-    source: str
-    symbol: str
-    interval: str
-    bars: list[dict[str, Any]]
 
 
 class LakeGapSyncResponse(_LakeEnvelope):
@@ -802,6 +759,35 @@ class DeskWorkspaceResponse(VersionedResponse):
     is_no_trade_day: bool | None = None
     sectors: list[dict[str, Any]] = Field(default_factory=list)
     candidates: list[dict[str, Any]] = Field(default_factory=list)
+    revision: int = 0
+    no_trade_banner: bool = False
+    trading_day: dict[str, Any] | None = None
+    news_events: list[Any] = Field(default_factory=list)
+    journal_entries: list[dict[str, Any]] = Field(default_factory=list)
+    archived_days: list[dict[str, Any]] = Field(default_factory=list)
+    revenge_cooldown_active: bool = False
+    last_loss_symbol: str | None = None
+    guardrails: list[dict[str, Any]] = Field(default_factory=list)
+    journal_analytics: dict[str, Any] | None = None
+    import_errors: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class DeskImportRequest(_Strict):
+    symbols: list[str] = Field(min_length=1, max_length=30)
+    source: str = Field(min_length=1)  # "Top Gainers" | "Top Losers" | "Volume Shockers" | "Manual" | ...
+    sector: str | None = None
+    catalyst_type: str | None = None  # one of CATALYST_TYPES
+    catalyst_description: str | None = None
+    orb_minutes: Literal[15, 30] = 15
+
+
+class DeskRefreshRequest(_Strict):
+    ids: list[str] | None = None  # None = every stored candidate
+
+
+class DeskStatePutRequest(_Strict):
+    revision: int
+    state: dict[str, Any]
 
 
 class HeatmapSyncRequest(_Strict):
@@ -830,7 +816,7 @@ class _OptionsParams(_Strict):
     volatility: float
     multiplier: float
     commission_rate: float
-    dividend_yield: float
+    dividend_yield: float = 0.0
     underlying_qty: float = 0.0
     spot_min: float | None = None
     spot_max: float | None = None
@@ -842,6 +828,8 @@ class _OptionsParams(_Strict):
 
 class OptionsPayoffRequest(_OptionsParams):
     legs: list[dict[str, Any]]
+    #: The UI's name for the primary strategy; display only, not computed on.
+    label: str | None = None
 
 
 class OptionsCompareRequest(_OptionsParams):
@@ -1155,27 +1143,8 @@ class CompatBrokerRow(CompatBrokerHealthRow):
     capabilities: Any = None
 
 
-class CompatHealthResponse(BaseModel):
-    """``GET /v1/health`` — summary always; ``brokers``/``feed`` only when
-    the caller passes the API-key check. The route uses
-    ``response_model_exclude_none=True`` so the unauthorised summary keeps
-    its exact two-key shape (``status``/``ready`` are never ``None``)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: str
-    ready: bool
-    brokers: list[CompatBrokerHealthRow] | None = None
-    feed: dict[str, Any] | None = None
 
 
-class CompatBrokersResponse(BaseModel):
-    """``GET /v1/brokers`` — broker rows plus the configured primaries."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    brokers: list[CompatBrokerRow]
-    primaries: dict[str, Any]
 
 
 class CompatNewsResponse(BaseModel):
@@ -1347,15 +1316,11 @@ __all__ = [
     "MAX_SUBSCRIBE_INSTRUMENTS",
     "BacktestRequest",
     "BacktestResponse",
-    "BookResponse",
     "BracketOrderRequestDto",
-    "ChartAccountResponse",
-    "ExtensionsResponse",
     "FutureChainResponse",
     "FutureContract",
     "HistoryBar",
     "HistoryResponse",
-    "HoldingRow",
     "IndicatorCatalogueResponse",
     "IndicatorComputeRequest",
     "IndicatorComputeResponse",
@@ -1374,7 +1339,6 @@ __all__ = [
     "SeriesComputeRequest",
     "SeriesTransformResponse",
     "StrategiesResponse",
-    "SymbolsResponse",
     "WSIndicatorSubRequest",
     "WSIndicatorUnsubRequest",
     "WSReplaySeekRequest",
@@ -1403,6 +1367,7 @@ __all__ = [
     "DeskConfirmResponse",
     "DeskEvaluateRequest",
     "DeskProposeRequest",
+    "DeskStatePutRequest",
     "DeskWorkspaceResponse",
     "GateResultResponse",
     "HeatmapSyncRequest",
@@ -1425,7 +1390,6 @@ __all__ = [
     "ResearchRunSubmitResponse",
     "LakeBacktestIntradayScreenerResponse",
     "LakeBreadthResponse",
-    "LakeCandlesResponse",
     "LakeCorrelationResponse",
     "LakeGapSyncResponse",
     "LakeGapSyncStatusResponse",
@@ -1438,8 +1402,6 @@ __all__ = [
     "RestrictionsResponse",
     "CompatBrokerHealthRow",
     "CompatBrokerRow",
-    "CompatBrokersResponse",
-    "CompatHealthResponse",
     "CompatNewsResponse",
     "DayStateResponse",
     "RunStatusResponse",

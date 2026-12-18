@@ -233,12 +233,12 @@ was wrong even before the shim removal.
 ### Indicator parity goldens (chart library, UI removed)
 
 The chart UI (`frontend/` + the `openalgo-charts` clone) was removed on
-2026-09-29; the REST + WS surface remains (`/api/charts/*`, `/ws/stream`) and
+2026-09-29; the REST + WS surface remains (`/api/*`, `/api/stream`) and
 is what tests and tooling target. What remains of the chart-library
 relationship is the **golden-parity gate**: `frontend/` used to depend on
 `openalgo-charts: file:../openalgo-charts`, a **gitignored** clone of an
 independent upstream repo, and the golden fixtures under
-`trading/tests/analytics/goldens/` are a snapshot of that library's TypeScript
+`analytics/tests/goldens/` are a snapshot of that library's TypeScript
 indicator math at the commit pinned in `openalgo-charts.pin`. To re-derive or
 regenerate fixtures, clone the library at the pin (`OPENALGO_CHARTS_ROOT`
 overrides the expected `<repo>/openalgo-charts` location).
@@ -257,7 +257,7 @@ npm install && npm run build
 fixture: seed a scratch root, serve with the override, and the real lake is never
 touched.
 
-**Bumping the library pin.** `trading/tests/analytics/test_golden_parity*.py`
+**Bumping the library pin.** `analytics/tests/test_golden_parity*.py`
 asserts the backend against **checked-in** fixtures captured from the library's
 TypeScript indicator math, so those tests do not read `openalgo-charts/` at all:
 they pass against a library whose math has drifted, and equally against fixtures
@@ -268,8 +268,8 @@ a stale snapshot while the repo pinned v2.3.2 (be7418e) — so the pin now lives
 ```bash
 cd openalgo-charts && git checkout <new-sha> && npm install && npm run build
 cd .. && scripts/regenerate-goldens.sh            # refuses an unpinned/stale checkout
-git diff --stat trading/tests/analytics/goldens   # the diff IS the review
-.venv/bin/python -m pytest trading/tests/analytics -q
+git diff --stat analytics/tests/goldens   # the diff IS the review
+.venv/bin/python -m pytest analytics/tests -q
 ```
 
 The pin bump to v2.3.2 (be7418e) was not plumbing: it changed indicator input defaults
@@ -282,10 +282,10 @@ evidence that the fixtures reflect the pin.
 
 Everything computational lives in the backend packages (`tradex_runtime`,
 `tradex_analytics`, `tradex_market_data`): bars from
-`/api/charts/history/{exchange}:{symbol}` (datalake-first, broker fallback),
+`/api/market/history/{instrument}` (datalake-first, broker fallback),
 indicators from the backend registry, backtests/scanners via `BacktestEngine`/
-`ScannerEngine` (`POST /api/charts/backtest`, `POST /api/charts/scanner/run`),
-and forming bars/replay over `/ws/stream` (`subscribe_bars`,
+`ScannerEngine` (`POST /api/analytics/backtest`, `POST /api/analytics/scanner/run`),
+and forming bars/replay over `/api/stream` (`subscribe_bars`,
 `replay_start/pause/resume/speed/stop`). Replay drives the SAME BarAggregator
 path as live quotes via `SyntheticTickGenerator`. Chart timestamps are UTC
 seconds of IST wall clock (`interfaces/src/tradex_interfaces/routes/chart.py`).
@@ -346,6 +346,39 @@ compared against a post-split market, and a lot opened after the ex-date is not
 re-based at all. A drawn bracket is therefore evidence of what the model did, not
 only of what the strategy declared; the reference producer is
 `strategy/src/tradex_strategy/extensions/strategies/bracket_breakout.py`.
+
+---
+
+### Rule-set files — a validated rule set the session trades
+
+A rule-set file is one content-hashed JSON document binding a `RuleSet` to its
+symbols and timeframe (`application/src/tradex_application/rule_set_files.py`). It
+lives at `<runtime dir>/brain/rule_sets/<name>.json` (`rule_sets_dir()`); its
+identity is `ruleset:<name>@<hash>`, so editing it by hand makes a new identity with
+no validation report. Validation reports live in the brain store
+(`brain_store_path()`), and the trading-status surface reads a `ruleset:` id's
+promotion status from there, read-only (a missing store is `not_evaluated`).
+
+MCP tools (`agent/src/tradex_agent/brain_tools.py`): `brain_list_runs`,
+`brain_get_run`, `rule_set_list`, `rule_set_get`, plus the two that write,
+`rule_set_save` (a file) and `rule_set_validate` (a report row). Those two are
+MCP-only (`MCP_ONLY_TOOL_NAMES`): served only by the local stdio MCP server
+(`tradex-agent`, which runs them in-process), refused and unlisted over
+`POST /api/mcp`, and not offered to the in-app chat agent.
+
+`TRADEX_RULE_SETS=name1,name2` names the files a session trades; `boot()` loads them
+(`load_rule_set_strategies`) when wiring strategies. `tradex serve` wires strategies whenever rule sets are named, so a loader refusal stops the start. A session that names rule sets
+trades only those (the examples are off, and live refuses to also name
+`TRADEX_STRATEGY_IDS`). Boot refuses, naming the file: a file that cannot be loaded
+(missing, malformed or unsafe); a symbol not in `TRADEX_FEED_INSTRUMENTS`; two rule
+sets on one symbol; a file `risk_fraction` that differs from the session's (a file
+never changes sizing); and, in live, no passing validation report for the exact file
+(an edited file is a new identity).
+
+Every rule set runs behind `BarRollup` (`runtime/src/tradex_runtime/bar_rollup.py`),
+1m included: it feeds the rule set only complete bars rolled up from the session's
+1-minute bars, as a backtest saw them, and stamps them in naive IST, which is what
+makes the 15:00 square-off mean 15:00 IST on UTC-stamped live bars.
 
 ---
 
@@ -473,7 +506,7 @@ market_data/     → `tradex_market_data` (parquet storage, parallel fetcher)
 analytics/       → `tradex_analytics` (indicators)
 execution/       → `tradex_execution` (engine, sqlite event store)
 interfaces/      → `tradex_interfaces` (FastAPI routes, WS, the `tradex` CLI)
-httputil/        → `tradex_http` (leaf: `keys_match`, the one constant-time API-key check used by the core API)
+httputil/        → `tradex_http` (leaf: `keys_match`, a constant-time key compare; unused by the core API since app-level auth was removed)
 ```
 
 **Dependency direction:** `domain` ← `brokers` ← the extracted packages (`config`,
@@ -486,7 +519,20 @@ clock; a candidate measures VWAP, opening-range completeness, pace, beta, tick a
 news evidence from core session bars; the screener covers the Nifty 500 universe
 with elapsed-window pace; the sizer is fee-net and matches the Python fee legs;
 workspace state persists in the core blob store with a revision check; and bracket
-execution goes propose → confirm → core `POST /orders/bracket`.
+execution goes propose → confirm → core `POST /api/orders/bracket`.
+
+The desk's candidates are imported and measured server-side by
+`POST /api/desk/candidates/import` (`interfaces/src/tradex_interfaces/desk_evidence.py`
+gathers the inputs, `assemble_candidate` in
+`application/src/tradex_application/desk/candidate.py` measures them). Desk state is
+durable in `desk.sqlite` under the runtime dir (`TRADEX_DESK_DB` overrides;
+`interfaces/src/tradex_interfaces/desk_store.py`) behind a revision-checked
+`PUT /api/desk/state`. Circuit-prone, catalyst type, news freshness and
+corporate-action verification are user attestations applied by `effective_candidate`
+(`application/src/tradex_application/desk/workspace.py`). Index daily bars use the
+lake name `NIFTY` (`"NIFTY 50"` resolves to no bars). The 409/422 contract is the
+flattened error envelope; a 409 means re-GET the state and retry. Order proposals
+from the desk remain unwired.
 
 > **Correction (W5D, 2026-12-12).** This paragraph used to name the TypeScript
 > implementations (`marketData.ts`, `intradayIndicators.ts`, `intradayFees.ts`)

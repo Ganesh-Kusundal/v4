@@ -277,7 +277,8 @@ class UniverseSyncManager:
                     ))
                 elif old_exists and new_exists:
                     log.warning(
-                        "Rename conflict: both %s and %s have data (ISIN %s) — manual merge required",
+                        "Rename conflict: both %s and %s have data (ISIN %s) "
+                        "— manual merge required",
                         inst.symbol,
                         broker_symbol,
                         csv_isin,
@@ -499,7 +500,8 @@ class UniverseSyncManager:
     def retry_failed(
         self,
         *,
-        off_peak: bool = False,  # Reserved for future use: when True, could apply different batch sizing / rate limits
+        # Reserved for future use: when True, could apply different batch sizing / rate limits
+        off_peak: bool = False,
         max_attempts: int = 3,
         start=None,
         end=None,
@@ -577,7 +579,8 @@ class UniverseSyncManager:
         all_failures = self.load_failures()
 
         # Pre-compute set of successfully fetched symbols for O(1) lookup
-        # Normalize by extracting the symbol part from instrument_id (e.g., "NSE:RELIANCE" -> "RELIANCE")
+        # Normalize by extracting the symbol part from instrument_id
+        # (e.g., "NSE:RELIANCE" -> "RELIANCE")
         fetched_symbols: set[str] = set()
         if report:
             for inst in getattr(report, "fetched_instruments", []):

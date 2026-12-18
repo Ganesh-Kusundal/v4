@@ -36,7 +36,8 @@
       "runtime": "브로커 연결과 거래 실행 상태를 확인합니다.",
       "settings": "모델, 데이터 소스, 브로커 연결을 설정합니다.",
       "researchArtifacts": "근거 기반 분석을 세션 간에 저장하고 재사용합니다.",
-      "researchLab": "거래 비용, 고정 매개변수의 표본 외 성과, 팩터 정의와 저장된 증거를 검증합니다."
+      "researchLab": "거래 비용, 고정 매개변수의 표본 외 성과, 팩터 정의와 저장된 증거를 검증합니다.",
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
     },
     "instructions": {
       "reports": "먼저 도우미에게 전략 백테스트를 요청한 후 여기에서 결과를 엽니다. 대화에서 생성한 PDF 등은 원래 대화에서 다운로드하세요.",
@@ -46,7 +47,8 @@
       "runtime": "먼저 설정 또는 보유 자산 페이지에서 브로커를 연결하세요. 사용 가능한 거래 작업은 브로커 기능과 사용자의 승인에 따라 달라집니다.",
       "settings": "먼저 모델을 설정하세요. 필요에 따라 데이터 소스나 브로커 연결을 추가하면 됩니다. 공개 시장 리서치에는 브로커 계좌가 필요하지 않습니다.",
       "researchArtifacts": "이전 분석을 검색하고,원하는 리비전을 열거나, 새 증거로 연결된 리비전을 만드세요. 이전 결론은 변경되지 않습니다.",
-      "researchLab": "거래 비용, 고정 매개변수의 표본 외 성과, 팩터 정의와 저장된 증거를 검증합니다."
+      "researchLab": "거래 비용, 고정 매개변수의 표본 외 성과, 팩터 정의와 저장된 증거를 검증합니다.",
+      "brainLab": "Start a run with the tradex-brain command, then open it here to read each slice."
     }
   },
   "layout": {
@@ -76,7 +78,8 @@
     "about": "소개",
     "sessionsLoadFailed": "대화를 불러올 수 없습니다.",
     "researchArtifacts": "연구 산출물",
-    "researchLab": "리서치 실험실"
+    "researchLab": "리서치 실험실",
+    "brainLab": "Brain Lab"
   },
   "researchArtifacts": {
     "compareTitle": "리비전 비교",
@@ -866,7 +869,7 @@
   },
   "options": {
     "title": "옵션 랩",
-    "subtitle": "전략 빌더, 만기 손익, 현물가 × IV 시나리오, 포트폴리오 그리스, 미국 실시간 옵션 체인.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "연구 목적 전용입니다. 이론 가격과 시나리오 결과는 모델 추정치이며 투자 조언이 아닙니다.",
     "errorGeneric": "분석에 실패했습니다",
     "exportJson": "Export JSON",
@@ -884,7 +887,12 @@
       "ironCondor": "아이언 콘도르",
       "ironButterfly": "아이언 버터플라이",
       "callButterfly": "콜 버터플라이",
-      "ratioCallSpread": "레시오 콜 스프레드"
+      "ratioCallSpread": "레시오 콜 스프레드",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "전략 빌더",
@@ -1008,7 +1016,7 @@
       "tolerance": "허용 오차"
     },
     "chain": {
-      "title": "미국 옵션 체인",
+      "title": "옵션 체인",
       "ticker": "티커",
       "expiration": "만기일",
       "load": "불러오기",
@@ -1027,7 +1035,16 @@
       "atm": "ATM",
       "noData": "이 선택에 대한 계약이 반환되지 않았습니다.",
       "errorTitle": "옵션 체인을 사용할 수 없습니다",
-      "retry": "재시도"
+      "retry": "재시도",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "만기 가격 (선택, 쉼표 구분)",
@@ -1056,6 +1073,27 @@
       "scenarioBasis": "두 전략은 완료된 요청과 동일한 스팟×IV 그리드를 사용합니다. 차이는 전략에서 기준을 뺀 값이며 설명용입니다.",
       "deltaGrid": "손익 차이",
       "gridCapped": "비교 그리드는 최대 {{count}}개의 스팟 포인트를 사용합니다."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {
@@ -1955,6 +1993,275 @@
     "rolling": "이동 구간",
     "expanding": "확장 구간",
     "invalidChoices": "모든 후보 값을 입력하세요."
+  },
+  "backtestLab": {
+    "title": "백테스트 랩",
+    "subtitle": "실행은 서버에서 계산되며, 이 페이지의 모든 숫자는 서버 값입니다.",
+    "symbol": "종목",
+    "style": "스타일",
+    "styles": {
+      "intraday": "당일",
+      "swing": "스윙",
+      "positional": "포지션"
+    },
+    "interval": "주기",
+    "strategy": "전략",
+    "loadingStrategies": "전략을 불러오는 중…",
+    "strategiesFailed": "전략을 불러올 수 없습니다: {{message}}",
+    "parameters": "매개변수",
+    "capital": "초기 자본",
+    "from": "시작",
+    "to": "종료",
+    "squareOff": "미결 포지션은 {{time}} IST에 청산됩니다",
+    "run": "백테스트 실행",
+    "submitting": "제출 중…",
+    "reset": "초기화",
+    "status": "실행 {{id}} · {{status}} · 사용 봉 {{bars}} · 출처 {{source}} · 체결 모델 {{fillModel}}",
+    "selectedDay": "선택한 날짜: {{day}}",
+    "groups": {
+      "Returns": "수익",
+      "Risk": "위험",
+      "Trades": "거래",
+      "Costs": "비용"
+    },
+    "tabs": {
+      "chart": "차트",
+      "equity": "자산 곡선",
+      "trades": "거래",
+      "replay": "리플레이"
+    },
+    "indicators": "지표",
+    "noBars": "이 기간에는 봉이 없습니다.",
+    "chartFailed": "차트 데이터를 불러올 수 없습니다: {{message}}",
+    "trips": {
+      "caption": "청산된 거래",
+      "entry": "진입",
+      "exit": "청산",
+      "side": "방향",
+      "qty": "수량",
+      "entryPrice": "진입가",
+      "exitPrice": "청산가",
+      "pnl": "손익",
+      "returnPct": "수익률",
+      "held": "보유 시간",
+      "exitReason": "청산 사유",
+      "none": "청산된 거래가 없습니다.",
+      "pnlNote": "손익은 수수료 차감 전입니다"
+    },
+    "capitalInvalid": "양수 금액을 입력하세요.",
+    "errors": {
+      "requestFailed": "요청 실패",
+      "runLookupFailed": "실행 조회 실패",
+      "submitFailed": "실행 제출 실패"
+    },
+    "replay": {
+      "controls": "리플레이 컨트롤",
+      "day": "날짜",
+      "play": "재생",
+      "pause": "일시정지",
+      "step": "한 봉 진행",
+      "speed": "속도",
+      "stop": "정지",
+      "position": "봉 위치",
+      "positionValue": "{{total}}개 중 {{shown}}개 봉",
+      "idle": "재생 또는 한 봉 진행을 눌러 이 날을 리플레이하세요.",
+      "loading": "이 날의 봉을 불러오는 중…",
+      "noBars": "이 날에는 봉이 없습니다.",
+      "dailyNote": "일봉 실행은 이 날을 5분봉으로 리플레이합니다. 체결에는 시각이 없어 그날 마지막 봉이 마감될 때 표시되며, 일봉 지표는 여기에 그리지 않습니다.",
+      "events": "리플레이 이벤트",
+      "noEvents": "아직 거래가 없습니다.",
+      "time": "시간",
+      "event": "이벤트",
+      "price": "가격",
+      "entry": "진입 {{side}}",
+      "exit": "청산",
+      "dayPnl": "오늘 지금까지 손익:",
+      "failed": "리플레이가 중지되었습니다: {{message}}",
+      "closed": "스트림 연결이 끊어져 리플레이가 중지되었습니다.",
+      "finished": "장 마감에 도달했습니다.",
+      "loadFailed": "이 날의 봉을 불러올 수 없습니다: {{message}}",
+      "badBar": "리플레이가 {{time}} 봉을 보냈지만 이 날의 봉이 아니어서 중지했습니다.",
+      "closeMismatch": "리플레이의 {{time}} 봉 종가는 {{server}}인데 차트의 봉 종가는 {{chart}}이어서 리플레이를 중지했습니다.",
+      "offline": "스트림 오프라인: 연결이 돌아올 때까지 리플레이를 시작할 수 없습니다. 돌아오면 재생을 다시 누르세요.",
+      "sides": {
+        "LONG": "롱",
+        "SHORT": "숏"
+      }
+    }
+  },
+  "brainLab": {
+    "title": "Brain Lab",
+    "subtitle": "What the strategy brain tried, slice by slice. Every value is read from its ledger; this page computes nothing.",
+    "loading": "Loading the brain ledger…",
+    "errors": {
+      "requestFailed": "Request failed"
+    },
+    "empty": {
+      "title": "No brain runs yet",
+      "body": "Start a walk-forward run from the command line:",
+      "slow": "A run can take a long time: every slice backtests each candidate over all of its symbols."
+    },
+    "run": "Run",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profile",
+    "profiles": {
+      "sma_cross": "Baseline",
+      "bracket_breakout": "Breakout",
+      "mean_reversion": "Mean reversion",
+      "optionsSelling": "Options selling",
+      "optionsBuying": "Options buying"
+    },
+    "noOptions": "Options profiles are disabled: the lake has no options data.",
+    "version": "Version",
+    "compare": "Compare with",
+    "compareNone": "None",
+    "slice": "Slice",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · v{{version}}",
+    "noSlices": "No slices recorded yet.",
+    "constraints": "Constraints",
+    "rails": {
+      "capital": "Capital",
+      "maxDrawdown": "Max DD",
+      "costs": "Costs"
+    },
+    "actions": "Actions",
+    "runSlice": "Run next slice",
+    "finalValidation": "Final validation",
+    "promote": "Promote",
+    "tabs": {
+      "graph": "Decision graph",
+      "replay": "Replay",
+      "diff": "Rule diff"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Factors",
+        "context": "Context",
+        "regime": "Regime",
+        "setup": "Setup",
+        "action": "Action",
+        "execution": "Execution"
+      },
+      "counts": "N {{n}} · {{wins}} won",
+      "avg": "avg win {{win}} · avg loss {{loss}}",
+      "lowSample": "low sample",
+      "noContexts": "No trades in this slice.",
+      "note": "Rule nodes show the selected version's values. Action shows what happened in each context of the open slice: measured counts, not estimates. A context with N under 30 is greyed."
+    },
+    "diff": {
+      "pick": "Pick a version to compare with.",
+      "none": "No rule changed between these versions.",
+      "changed": "Changed fields",
+      "field": "Field",
+      "raw": "v{{version}} (raw JSON)"
+    },
+    "replay": {
+      "symbol": "Symbol",
+      "note": "Lake bars for one symbol of the run over the open slice. The ledger keeps only skip counts per reason, so skipped setups and regime bands are not drawn.",
+      "failed": "Could not load bars: {{message}}",
+      "noBars": "No bars for this symbol in the slice window."
+    },
+    "data": {
+      "title": "Data",
+      "symbols": "Symbols",
+      "timeframe": "Timeframe",
+      "window": "Window",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Train / slice / holdout",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} days",
+      "squareOff": "Square-off",
+      "state": "State",
+      "wall": "Wall time",
+      "seconds": "{{seconds}} s",
+      "survivorship": "Survivorship"
+    },
+    "final": {
+      "title": "Final validation",
+      "criterion": "Criterion",
+      "threshold": "Threshold",
+      "value": "Value",
+      "result": "Result",
+      "pass": "pass",
+      "fail": "fail",
+      "verdict": "Verdict: {{verdict}}",
+      "passed": "passed",
+      "notPassed": "not passed",
+      "notRun": "The final validation has not run.",
+      "holdoutUsed": "The holdout has been used.",
+      "cannotRun": "The final validation cannot run: this run stopped early."
+    },
+    "tried": {
+      "title": "Tried ideas",
+      "none": "Nothing tried yet.",
+      "cycle": "slice #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Slice scorecard",
+      "maxDrawdown": "Max drawdown",
+      "skipped": "Skipped setups",
+      "diagnostics": "Diagnostics",
+      "cols": {
+        "context": "Context",
+        "n": "N",
+        "wins": "Won",
+        "net": "Net P&L",
+        "avgWin": "Avg win",
+        "avgLoss": "Avg loss",
+        "fees": "Fees",
+        "worstMae": "Worst MAE"
+      },
+      "proposals": "Proposals",
+      "noProposals": "No proposals in this slice.",
+      "proposal": "Proposal {{id}}",
+      "diagnosis": "Diagnosis",
+      "hypothesis": "Hypothesis",
+      "diff": "Diff",
+      "testResult": "Test result",
+      "trialNet": "Net P&L",
+      "stressNet": "Stressed net P&L",
+      "trips": "Round trips",
+      "sharpe": "Sharpe",
+      "notTested": "Not tested",
+      "reason": "Reason",
+      "test": "Test",
+      "discard": "Discard"
+    },
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "promotable": "Promotable: {{value}}",
+    "yes": "yes",
+    "no": "no",
+    "measuredUnder": "Slice measured under v{{version}}",
+    "stopped": {
+      "out": "This run stopped: drawdown reached the limit.",
+      "failed": "This run failed.",
+      "noValidation": "The final validation cannot run.",
+      "error": "Error: {{message}}"
+    },
+    "jobs": {
+      "active": "Job {{kind}}: {{state}}.",
+      "workerHint": "Jobs run in the worker: start it with",
+      "testFirstHint": "Test a proposal before running the next slice: untested proposals are discarded, and Final validation needs at least one tested proposal."
+    },
+    "start": {
+      "open": "New run",
+      "title": "Start a run",
+      "strategy": "Strategy",
+      "symbols": "Symbols (comma-separated)",
+      "from": "From",
+      "to": "To",
+      "timeframe": "Timeframe",
+      "proposer": "Proposer",
+      "proposers": {
+        "neighbour": "Neighbour (grid steps)",
+        "model": "Model"
+      },
+      "submit": "Start run",
+      "errors": {
+        "symbols": "Enter at least one symbol.",
+        "range": "The end date must be on or after the start date."
+      }
+    }
   },
   "history": {
     "retrying": "연결 중단 · {{seconds}}초 후 자동 재시도",

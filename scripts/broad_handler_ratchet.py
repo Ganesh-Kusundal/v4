@@ -54,7 +54,10 @@ def count(root: Path) -> dict[str, int]:
         parts = pkg.relative_to(root).parts
         # Skip venvs, node_modules, and nested worktrees: only the repo's own
         # top-level packages count (INT fix after ** glob swept them in).
-        if any(p == ".venv" or p == "node_modules" or p == ".worktrees" or p.startswith(".") for p in parts):
+        if any(
+            p == ".venv" or p == "node_modules" or p == ".worktrees" or p.startswith(".")
+            for p in parts
+        ):
             continue
         n = 0
         for f in sorted(pkg.rglob("*.py")):

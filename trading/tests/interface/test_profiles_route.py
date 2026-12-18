@@ -1,4 +1,4 @@
-"""POST /api/charts/profiles/{id} — stateless profile/seasonality endpoint.
+"""POST /api/analytics/profiles/{id} — stateless profile/seasonality endpoint.
 
 The route is stateless: bars come in the body, so no datalake/session is
 needed — these tests never gate on ``datalake_or_skip``. The seasonality
@@ -21,7 +21,7 @@ from tradex_analytics.profiles import compute_profile  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 
 FIXTURES = json.loads(
-    (Path(__file__).parents[1] / "analytics" / "goldens" / "fixtures.json").read_text()
+    (Path(__file__).parents[3] / "analytics" / "tests" / "goldens" / "fixtures.json").read_text()
 )
 BARS = [
     {"time": t, "open": o, "high": h, "low": low, "close": c, "volume": v}
@@ -57,7 +57,7 @@ def _client() -> TestClient:
 def test_profiles_endpoint_volume_profile() -> None:
     client = _client()
     resp = client.post(
-        "/api/charts/profiles/volume-profile",
+        "/api/analytics/profiles/volume-profile",
         json={"id": "volume-profile", "params": {}, "bars": BARS},
     )
     assert resp.status_code == 200, resp.text
@@ -69,7 +69,7 @@ def test_profiles_endpoint_volume_profile() -> None:
 def test_profiles_endpoint_seasonality() -> None:
     client = _client()
     resp = client.post(
-        "/api/charts/profiles/seasonality",
+        "/api/analytics/profiles/seasonality",
         json={"id": "seasonality", "params": {"start_year": 2015}, "bars": _seasonality_bars()},
     )
     assert resp.status_code == 200, resp.text
@@ -81,7 +81,7 @@ def test_profiles_endpoint_seasonality() -> None:
 def test_profiles_endpoint_unknown_id_422() -> None:
     client = _client()
     resp = client.post(
-        "/api/charts/profiles/no-such",
+        "/api/analytics/profiles/no-such",
         json={"id": "no-such", "params": {}, "bars": BARS},
     )
     assert resp.status_code == 422

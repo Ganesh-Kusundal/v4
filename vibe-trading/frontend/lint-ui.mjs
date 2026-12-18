@@ -141,7 +141,8 @@ for (const file of roots.flatMap((d) => walk(d))) {
   const callSiteFiles = new Set([
     "frontend/lib/api.ts",
     "frontend/lib/intradayEdge.ts",
-    "frontend/lib/client.ts",
+    // client.ts is not listed: it holds the ApiPath type, not call paths, and
+    // tsc already checks every path passed to it against the schema.
     "frontend/lib/stream.ts",
   ]);
   if (schemaPaths.length && callSiteFiles.has(rel)) {
@@ -151,7 +152,7 @@ for (const file of roots.flatMap((d) => walk(d))) {
     while ((lit = literalRe.exec(rawText))) {
       const candidate = lit[1] ?? lit[2] ?? lit[3] ?? "";
       if (!candidate.startsWith("/")) continue;
-      if (candidate.startsWith("/stream") || candidate.startsWith("/ws/stream")) continue;
+      if (candidate.startsWith("/api/stream")) continue; // WebSocket: not in the OpenAPI schema
       const withoutQueryTemplate = candidate.split("${qs")[0];
       const normalized = withoutQueryTemplate.replace(/\$\{[^}]*\}/g, "PARAM").replace(/\/$/, "");
       if (!pathMatchesSchema(normalized)) {

@@ -356,6 +356,19 @@ def compat_app(runtimes=None, config=None, *, yahoo_config=None, yahoo_transport
     if yahoo_transport is not None:
         app.state.yahoo_transport = yahoo_transport
     wire_compat_state(app)
+    # Test-only services: no route or assistant tool reads these, so the
+    # production wiring does not build them.
+    from tradex_market_data.expired import ExpiredService
+    from tradex_market_data.history import HistoryService
+    from tradex_market_data.quotes import DepthService
+
+    directory, router = app.state.directory, app.state.router
+    app.state.history = HistoryService(
+        directory, router,
+        executor=app.state.batch_executor, timeout=cfg.request_timeout * 0.9,
+    )
+    app.state.depth = DepthService(directory, router)
+    app.state.expired = ExpiredService(directory, router)
     app.state.compat_metrics = app.state.metrics
     if core_metrics is not None:
         app.state.metrics = core_metrics

@@ -16,6 +16,7 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
+from tradex_agent.store import AgentStore  # noqa: E402
 from tradex_application.desk.indicators import Bar  # noqa: E402
 from tradex_application.desk.workspace import DeskState  # noqa: E402
 from tradex_application.market_overview import (  # noqa: E402
@@ -25,7 +26,6 @@ from tradex_application.market_overview import (  # noqa: E402
 from tradex_domain.execution import Position  # noqa: E402
 from tradex_domain.instruments import Equity  # noqa: E402
 from tradex_domain.value_objects import Money, Price, Quantity  # noqa: E402
-from tradex_interfaces.agent.store import AgentStore  # noqa: E402
 from tradex_interfaces.routes import portfolio as portfolio_routes  # noqa: E402
 from tradex_interfaces.routes.artifacts import router as artifacts_router  # noqa: E402
 from tradex_interfaces.routes.market_overview import (  # noqa: E402
@@ -124,7 +124,7 @@ def test_overview_routes(overview_client: TestClient) -> None:
     assert body["range"] == "1M"
     assert body["indices"]
 
-    heat = overview_client.get("/api/market/indian-heatmap")
+    heat = overview_client.get("/api/market/heatmap")
     assert heat.status_code == 200, heat.text
     assert heat.json()["sectors"]
     # The computed sectors were synced into desk state through W4B's service.
@@ -147,7 +147,7 @@ def artifacts_client(tmp_path: Any) -> TestClient:
 
 def test_artifact_lifecycle_and_compare(artifacts_client: TestClient) -> None:
     first = artifacts_client.post(
-        "/api/research-artifacts",
+        "/api/research/artifacts",
         json={
             "artifact_id": "art-1",
             "subject": "Banking outlook",
@@ -161,28 +161,28 @@ def test_artifact_lifecycle_and_compare(artifacts_client: TestClient) -> None:
     assert rev1["verification_status"] == "unverified"
 
     second = artifacts_client.post(
-        "/api/research-artifacts",
+        "/api/research/artifacts",
         json={"artifact_id": "art-1", "content": "line one\nline CHANGED\n"},
     )
     rev2 = second.json()["revision"]
     assert rev2["revision_number"] == 2
     assert rev2["previous_revision_id"] == rev1["revision_id"]
 
-    listing = artifacts_client.get("/api/research-artifacts?query=banking")
+    listing = artifacts_client.get("/api/research/artifacts?query=banking")
     assert listing.status_code == 200, listing.text
     assert listing.json()["count"] == 2
 
-    one = artifacts_client.get("/api/research-artifacts/art-1")
+    one = artifacts_client.get("/api/research/artifacts/art-1")
     assert one.status_code == 200, one.text
     assert len(one.json()["revisions"]) == 2
 
     by_rev = artifacts_client.get(
-        f"/api/research-artifacts/revision/{rev2['revision_id']}"
+        f"/api/research/artifacts/revision/{rev2['revision_id']}"
     )
     assert by_rev.status_code == 200, by_rev.text
 
     compare = artifacts_client.get(
-        "/api/research-artifacts/art-1/compare",
+        "/api/research/artifacts/art-1/compare",
         params={
             "from_revision_id": rev1["revision_id"],
             "to_revision_id": rev2["revision_id"],
@@ -195,12 +195,12 @@ def test_artifact_lifecycle_and_compare(artifacts_client: TestClient) -> None:
     assert "+line CHANGED" in comparison["content"]["diff"]
 
     missing = artifacts_client.get(
-        "/api/research-artifacts/art-1/compare",
+        "/api/research/artifacts/art-1/compare",
         params={"from_revision_id": "nope", "to_revision_id": rev2["revision_id"]},
     )
     assert missing.status_code == 404
 
-    export = artifacts_client.get("/api/research-artifacts/art-1/export?format=markdown")
+    export = artifacts_client.get("/api/research/artifacts/art-1/export?format=markdown")
     assert export.status_code == 200, export.text
     body = export.json()
     assert body["filename"] == "art-1.md"
@@ -233,7 +233,7 @@ def test_portfolio_csv_export(monkeypatch: pytest.MonkeyPatch) -> None:
     app.include_router(portfolio_routes.router)
     client = TestClient(app)
 
-    resp = client.get("/portfolio/export.csv")
+    resp = client.get("/api/portfolio/export.csv")
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"].startswith("text/csv")
     lines = resp.text.strip().splitlines()
@@ -251,15 +251,11 @@ def test_compat_slim_routes_registered_once() -> None:
     from tradex_interfaces.fastapi_app import create_app
 
     paths = create_app().openapi()["paths"]
-    # Slim compat reality (wave-4c): news/health/brokers only, exactly once.
-    for expected in ("/v1/news", "/v1/health", "/v1/brokers"):
-        assert expected in paths, expected
+    assert "/api/market/news" in paths
     for absent in (
         "/v1/expired/options/{underlying}",
         "/v1/expired/futures/{underlying}",
         "/v1/expired/candles",
     ):
         assert absent not in paths, absent
-    for fragment in ("news", "health", "brokers"):
-        matches = [p for p in paths if fragment in p and p.startswith("/v1/")]
-        assert matches == [f"/v1/{fragment}"], (fragment, matches)
+    assert not [p for p in paths if p.startswith("/v1/")]

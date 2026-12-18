@@ -149,7 +149,7 @@ def test_sim_source_pushes_indicators():
 def test_ws_indicator_sub_ack_and_error():
     app, _bus = _make_app()
     client = TestClient(app)
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         ack = _indicator_sub(ws, ids=["sma"])
         assert ack["type"] == "indicator-subscribed"
         assert ack["indicators"][0]["ids"] == ["sma"]
@@ -162,7 +162,7 @@ def test_ws_indicator_sub_ack_and_error():
 def test_ws_indicator_unsub_ack():
     app, _bus = _make_app()
     client = TestClient(app)
-    with client.websocket_connect("/ws/stream") as ws:
+    with client.websocket_connect("/api/stream") as ws:
         _indicator_sub(ws, ids=["sma", "ema"])
         ws.send_text(json.dumps({
             "type": "indicator-unsub",

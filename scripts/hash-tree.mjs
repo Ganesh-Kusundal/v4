@@ -2,7 +2,7 @@
  * A content hash of a file tree, in one place so the writer and the checker of a
  * hash cannot disagree about how it was computed.
  *
- * Algorithm, stated once because `trading/tests/analytics/test_goldens_provenance.py`
+ * Algorithm, stated once because `analytics/tests/test_goldens_provenance.py`
  * re-implements it in Python and the two must produce identical hex:
  *
  *   files   = every regular file under `dir`, recursively, excluding `exclude`

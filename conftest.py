@@ -28,78 +28,154 @@ By pinning in ``pytest_configure`` (step 1), we guarantee the variable is set
 before *any* Python code in the test suite runs, including module-level
 constants, class bodies, and decorator arguments.
 
-The same hook snapshots ``<repo>/runtime`` and ``pytest_sessionfinish`` fails
-the session if anything under it appeared or changed, so the next regression
-of this class cannot pass quietly.
+The same hook installs a process-local Python audit guard that rejects and
+records pytest writes under ``<repo>/runtime``. Writes made by another process,
+such as a running server, are outside the guard's scope and do not fail tests.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parent
 _REPO_RUNTIME_DIR = _REPO_ROOT / "runtime"
 
+_WRITE_OPEN_FLAGS = (
+    os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+)
+_MUTATING_PATH_EVENTS: dict[str, tuple[int, ...]] = {
+    "os.mkdir": (0,),
+    "os.rmdir": (0,),
+    "os.remove": (0,),
+    "os.truncate": (0,),
+    "os.rename": (0, 1),
+    "os.symlink": (1,),
+    "os.link": (1,),
+}
+
+
+def _resolved_path(value: Any) -> Path | None:
+    if not isinstance(value, (str, bytes, os.PathLike)):
+        return None
+    try:
+        return Path(os.fsdecode(os.fspath(value))).resolve()
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _sqlite_database_path(value: Any) -> Path | None:
+    if isinstance(value, bytes):
+        value = os.fsdecode(value)
+    if isinstance(value, str):
+        if value in ("", ":memory:"):
+            return None
+        if value.startswith("file:"):
+            parts = urlsplit(value)
+            if parse_qs(parts.query).get("mode") == ["memory"]:
+                return None
+            value = unquote(parts.path)
+            if not value:
+                return None
+    return _resolved_path(value)
+
+
+class RuntimeWriteGuard:
+    """Reject mutations under one protected root made by this Python process."""
+
+    def __init__(self, root: Path | str) -> None:
+        self.root = Path(root).resolve()
+        self._active = False
+        self._violations: list[str] = []
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    @property
+    def violations(self) -> tuple[str, ...]:
+        return tuple(self._violations)
+
+    def install(self) -> None:
+        self._active = True
+        sys.addaudithook(self._audit)
+
+    def close(self) -> None:
+        self._active = False
+
+    def _protects(self, target: Path) -> bool:
+        try:
+            target.relative_to(self.root)
+        except ValueError:
+            return False
+        if "__pycache__" in target.parts or target.suffix == ".pyc":
+            return False
+        return True
+
+    def _event_targets(self, event: str, args: tuple[Any, ...]) -> tuple[Path, ...]:
+        if event == "open":
+            path, mode, flags = args
+            mutates = (
+                any(character in (mode or "") for character in "wax+")
+                or bool((flags or 0) & _WRITE_OPEN_FLAGS)
+            )
+            if not mutates:
+                return ()
+            target = _resolved_path(path)
+            return (target,) if target is not None else ()
+        if event == "sqlite3.connect":
+            target = _sqlite_database_path(args[0])
+            return (target,) if target is not None else ()
+        indexes = _MUTATING_PATH_EVENTS.get(event)
+        if indexes is None:
+            return ()
+        targets: list[Path] = []
+        for index in indexes:
+            if index < len(args):
+                target = _resolved_path(args[index])
+                if target is not None:
+                    targets.append(target)
+        return tuple(targets)
+
+    def _audit(self, event: str, args: tuple[Any, ...]) -> None:
+        if not self._active:
+            return
+        for target in self._event_targets(event, args):
+            if not self._protects(target):
+                continue
+            relative = target.relative_to(self.root).as_posix()
+            if relative not in self._violations:
+                self._violations.append(relative)
+            raise PermissionError(
+                f"test runtime isolation: blocked write to runtime/{relative}"
+            )
+
 #: The directory pinned for this session, created in ``pytest_configure``.
 _pinned_runtime_dir: str | None = None
 #: ``TRADEX_RUNTIME_DIR`` as it was before this session pinned it.
 _previous_runtime_dir: str | None = None
-#: ``<repo>/runtime`` contents at configure time, as ``path -> (mtime_ns, size)``.
-_runtime_snapshot: dict[str, tuple[int, int]] | None = None
+#: The process-local write guard installed for this session.
+_runtime_guard: RuntimeWriteGuard | None = None
 
 
-def snapshot_runtime_dir(root: Path | str | None = None) -> dict[str, tuple[int, int]]:
-    """Map every file under *root* to ``(mtime_ns, size)``.
-
-    *root* defaults to the repository's ``runtime/`` directory. Keys are paths
-    relative to *root*, so a snapshot survives a differing absolute prefix.
-    Directories are not recorded: only writes matter here, and an existing
-    directory being re-created is not one. Bytecode caches are not recorded
-    either — ``runtime/`` also holds the ``tradex_runtime`` *source*, so the
-    interpreter rewrites a ``.pyc`` there whenever a module is edited. That is
-    a build artefact of tracked source, not operator state, and failing the
-    suite for it would make every edit to that package a red run.
-    """
-    base = _REPO_RUNTIME_DIR if root is None else Path(root)
-    if not base.is_dir():
-        return {}
-    snapshot: dict[str, tuple[int, int]] = {}
-    for path in base.rglob("*"):
-        if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-            continue
-        try:
-            stat = path.stat()
-        except OSError:  # deleted between the walk and the stat
-            continue
-        snapshot[str(path.relative_to(base))] = (stat.st_mtime_ns, stat.st_size)
-    return snapshot
-
-
-def changed_runtime_paths(
-    before: dict[str, tuple[int, int]],
-    after: dict[str, tuple[int, int]],
-) -> list[str]:
-    """Paths that are new or modified between two :func:`snapshot_runtime_dir`."""
-    return sorted(
-        path for path, signature in after.items() if before.get(path) != signature
+def runtime_dir_guard() -> RuntimeWriteGuard:
+    """Return the active guard protecting the repository's ``runtime/``."""
+    assert _runtime_guard is not None, (
+        "pytest_configure did not install the repository runtime guard"
     )
+    return _runtime_guard
 
 
 def runtime_dir_violations() -> list[str]:
-    """Paths under the repository's ``runtime/`` that this session created or changed.
-
-    Empty means the suite is hermetic with respect to the repository; a
-    non-empty list is what :func:`pytest_sessionfinish` turns into a failed
-    session.
-    """
-    if _runtime_snapshot is None:
-        return []
-    return changed_runtime_paths(_runtime_snapshot, snapshot_runtime_dir())
+    """Repository-runtime paths this pytest process attempted to mutate."""
+    return [] if _runtime_guard is None else list(_runtime_guard.violations)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -116,7 +192,7 @@ def pytest_configure(config: pytest.Config) -> None:
         If the pin fails or if a previous session left the variable set in a
         way that would indicate incomplete cleanup.
     """
-    global _pinned_runtime_dir, _previous_runtime_dir, _runtime_snapshot
+    global _pinned_runtime_dir, _previous_runtime_dir, _runtime_guard
 
     # Safety check: if we're being called twice in the same process (e.g.
     # multiple pytest.main() calls), refuse rather than silently leaking state.
@@ -135,12 +211,13 @@ def pytest_configure(config: pytest.Config) -> None:
         "TRADEX_RUNTIME_DIR was overwritten between setting and verification"
     )
 
-    _runtime_snapshot = snapshot_runtime_dir()
+    _runtime_guard = RuntimeWriteGuard(_REPO_RUNTIME_DIR)
+    _runtime_guard.install()
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Restore the previous runtime root and drop the pinned directory."""
-    global _pinned_runtime_dir, _previous_runtime_dir, _runtime_snapshot
+    global _pinned_runtime_dir, _previous_runtime_dir, _runtime_guard
     if _previous_runtime_dir is None:
         os.environ.pop("TRADEX_RUNTIME_DIR", None)
     else:
@@ -149,15 +226,17 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     if _pinned_runtime_dir is not None:
         shutil.rmtree(_pinned_runtime_dir, ignore_errors=True)
         _pinned_runtime_dir = None
-    _runtime_snapshot = None
+    if _runtime_guard is not None:
+        _runtime_guard.close()
+        _runtime_guard = None
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Fail the session if the suite wrote into ``<repo>/runtime``."""
+    """Fail the session if pytest attempted to write into ``<repo>/runtime``."""
     offenders = runtime_dir_violations()
     if not offenders:
         return
-    print("\nhermeticity violation: the suite wrote into the repository's runtime/")
+    print("\ntest runtime isolation violation: pytest attempted to write into runtime/")
     for path in offenders:
         print(f"  runtime/{path}")
     if exitstatus == pytest.ExitCode.OK:

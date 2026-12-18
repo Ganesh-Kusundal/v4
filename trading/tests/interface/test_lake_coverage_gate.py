@@ -35,6 +35,7 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 
 from tradex_interfaces.routes import lake_query as lake  # noqa: E402
+from tradex_market_data.paths import BENCHMARK_SYMBOLS  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[3]
 _LAKE = _REPO / "data" / "ohlcv"
@@ -77,11 +78,15 @@ _ROW_KEYS = {
 
 
 def _recorded_members() -> list[str]:
-    """Symbol partitions on disk — the same directory listing the gate counts."""
+    """Stock partitions on disk — the same directory listing the gate counts.
+
+    Index and ETF benchmarks share the lake since 2026-12-14 and are not
+    members of the screened universe, here or in the gate."""
     return sorted(
-        p.name.split("=", 1)[1]
+        name
         for p in _LAKE.glob("symbol=*")
         if p.is_dir() and "=" in p.name
+        and (name := p.name.split("=", 1)[1]) not in BENCHMARK_SYMBOLS
     )
 
 
@@ -89,6 +94,7 @@ def _recorded_files_for(day: date) -> list[str]:
     return sorted(
         str(p)
         for p in _LAKE.glob(f"symbol=*/year={day.year}/month={day.month:02d}/*.parquet")
+        if p.parts[-4].split("=", 1)[1] not in BENCHMARK_SYMBOLS
     )
 
 
@@ -281,10 +287,8 @@ def test_the_router_ships_the_added_key_without_dropping_anything(
     """The bare-router wire check: ``coverage`` reaches the client, not just the dict."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from tradex_interfaces.auth.deps import require_auth
 
     app = FastAPI()
-    app.dependency_overrides[require_auth] = lambda: None
     app.include_router(lake.router)
     with TestClient(app) as client:
         resp = client.post(

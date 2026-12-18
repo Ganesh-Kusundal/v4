@@ -283,6 +283,28 @@ class Pipeline:
         self.strategy_engine.register(strategy)
         self.strategy_instances.append(strategy)
 
+    def end_warmup(self) -> None:
+        """Close the warmup boundary before the first requested bar.
+
+        Warmup bars were fed to analytics and to ``strategy.on_bar`` so their
+        rolling state is primed, but they must leave no trace in the run:
+        transient position/exit state is reset, and every signal emitted so
+        far is marked as already seen by the recording bridge. The result
+        derivation captures its own signal cursor after this call, so warmup
+        signals are never reported as trades either.
+        """
+        for strategy in list(self.strategy_instances):
+            reset = getattr(strategy, "reset_after_warmup", None)
+            if callable(reset):
+                reset()
+            state = self._bridge_state.setdefault(id(strategy), _BridgeStrategyState())
+            signals = getattr(strategy, "signals", []) or []
+            state.cursor = len(signals)
+            state.last_seen = signals[-1] if signals else None
+            state.seen_by_instrument.clear()
+        self._bridge_pending.clear()
+        self._claimed_signal_ids.clear()
+
     # -- bus handlers (the one recording + protection wiring) ------------
 
     def _wire_handlers(self) -> None:
@@ -325,7 +347,9 @@ class Pipeline:
             "price": float(f.price.value),
             "qty": float(f.quantity.value),
             "rejected": False,
-            "reason": "",
+            # The reason of the signal behind the order that filled; a
+            # protective exit has none of its own (``exit_kind`` names it).
+            "reason": self.strategy_engine.signal_reason(getattr(f, "correlation_id", None)),
             "exit_kind": exit_kind,
             "dual_hit": dual_hit,
             "stop": stop,
@@ -530,13 +554,15 @@ class Pipeline:
         )
         sid = getattr(owner, "strategy_id", "strategy") if owner is not None else "strategy"
         version = str(getattr(owner, "version", "1.0.0")) if owner is not None else "1.0.0"
+        correlation_id = CorrelationId(
+            value=mint_correlation_id("backtest-bridge", self._bridge_seq)
+        )
+        self.strategy_engine.note_signal_reason(correlation_id, getattr(signal, "reason", "") or "")
         request = protective_request(
             signal=signal,
             entry=open_price,
             quantity=decision.quantity,
-            correlation_id=CorrelationId(
-                value=mint_correlation_id("backtest-bridge", self._bridge_seq)
-            ),
+            correlation_id=correlation_id,
             tag=f"{sid}@{version}",
             reference_timestamp=candle.timestamp,
         )
@@ -562,8 +588,14 @@ class Pipeline:
             len(q) for q in self._bridge_pending.values()
         )
 
-    def step(self, event: Any) -> list[DomainEvent]:
-        """Advance the pipeline by one event; returns domain events emitted."""
+    def step(self, event: Any, *, warmup: bool = False) -> list[DomainEvent]:
+        """Advance the pipeline by one event; returns domain events emitted.
+
+        ``warmup=True`` feeds the event to the strategy engine (analytics and
+        ``strategy.on_bar``) but records nothing: no orders are published, no
+        bridge signals are queued, and no equity mark is taken. Call
+        :meth:`end_warmup` once, before the first requested-window event.
+        """
         collected: list[DomainEvent] = []
         previous = self._collecting
         self._collecting = collected
@@ -579,6 +611,13 @@ class Pipeline:
                     self._bar_count_by_instrument.get(inst, 0) + 1
                 )
                 self._apply_ca_for(event.timestamp)
+                if warmup:
+                    self.strategy_engine.begin_warmup()
+                    try:
+                        self.bus.publish(event)
+                    finally:
+                        self.strategy_engine.end_warmup()
+                    return collected
                 self._flush_bridge_pending(event)
                 if self.protection is not None:
                     self.protection.flush_remainder(event)

@@ -226,18 +226,27 @@ class TestDatalakeRoot:
         foreign = tmp_path / "elsewhere"
         foreign.mkdir()
         monkeypatch.chdir(foreign)  # cwd without data/, like trading/ on 09-02
-        client = TestClient(create_app(session=None))
+        from types import SimpleNamespace
+
+        from tradex_brokers.paper.adapter import PaperBroker
+        from tradex_market_data.graph import build_market_graph
+
+        broker = PaperBroker()
+        session = SimpleNamespace(
+            broker=broker, broker_id="paper", market_graph=build_market_graph({"paper": broker})
+        )
+        client = TestClient(create_app(session=session))
         # An explicit window around the fixture. With none supplied the route
         # defaults to [now - lookback, now], and a fixture dated a fortnight ago
         # would then be correctly reported as empty -- which is the route working,
         # not the regression this guards.
         ist = ZoneInfo("Asia/Kolkata")
         resp = client.get(
-            "/api/charts/history/NSE:RELIANCE",
+            "/api/market/history/NSE:RELIANCE",
             params={
-                "interval": "5m",
-                "from": int(datetime(2026, 8, 3, tzinfo=ist).timestamp()),
-                "to": int(datetime(2026, 8, 6, tzinfo=ist).timestamp()),
+                "timeframe": "5m",
+                "from": int(datetime(2026, 8, 3, tzinfo=ist).timestamp() * 1000),
+                "to": int(datetime(2026, 8, 6, tzinfo=ist).timestamp() * 1000),
             },
         )
         assert resp.status_code == 200

@@ -13,7 +13,7 @@ from tradex_domain.market import HistoricalSeries
 from tradex_domain.value_objects import Price, Quantity
 from tradex_market_data.parallel_fetcher import (
     ParallelHistoryFetcher,
-    _default_workers,
+    default_workers,
     fetch_with_backoff,
 )
 
@@ -221,8 +221,8 @@ class TestRangedFetch:
 
 
 def test_default_workers_follow_the_measured_ceilings() -> None:
-    assert _default_workers("dhan") == 6
-    assert _default_workers("upstox") == 4
+    assert default_workers("dhan") == 6
+    assert default_workers("upstox") == 4
 
 
 def test_fetch_with_backoff_retries_after_partial_failure() -> None:

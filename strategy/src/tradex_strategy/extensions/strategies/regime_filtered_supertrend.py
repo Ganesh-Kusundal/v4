@@ -102,6 +102,14 @@ class RegimeFilteredSupertrendStrategy(StudyStrategyBase):
         self._quantity = 0.0
         self._pending_entry_side: OrderSide | None = None
 
+    def reset_after_warmup(self) -> None:
+        """Drop position state primed by warmup bars, keep indicator history."""
+        self._position_side = None
+        self._entry_price = None
+        self._quantity = 0.0
+        self._pending_entry_side = None
+        self._time_exit.clear()
+
     def on_bar(self, context, candle):
         self._bar_index += 1
         self._cooldown.record_bar()

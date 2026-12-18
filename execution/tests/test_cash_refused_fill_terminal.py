@@ -1,4 +1,5 @@
-"""R11: a sync fill refused for cash ends REJECTED (durable); the cash gate counts pending buys and fees."""
+"""R11: a sync fill refused for cash ends REJECTED (durable); the cash gate counts
+pending buys and fees."""
 from __future__ import annotations
 
 from datetime import UTC, datetime

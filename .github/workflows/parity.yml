@@ -62,6 +62,7 @@ jobs:
               "tradex_runtime",
               "duck_analytics",
               "tradex_http",
+              "tradex_agent",
           ]
           for name in packages:
               importlib.import_module(name)
@@ -78,4 +79,4 @@ jobs:
         run: uv run --no-sync python -m pytest trading/tests/parity/test_recon_golden.py -q
 
       - name: Shared accounting contract
-        run: uv run --no-sync python -m pytest trading/tests/execution/test_position_math.py -q
+        run: uv run --no-sync python -m pytest execution/tests/test_position_math.py -q

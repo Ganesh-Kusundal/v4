@@ -78,7 +78,7 @@ def _cap_for_broker(broker: Any, broker_name: str, timeframe: Timeframe | str) -
     return int(cap) if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else base
 
 
-def _default_workers(broker_name: str) -> int:
+def default_workers(broker_name: str) -> int:
     """Provider-aware concurrency, from measurement (2026-12-13, 40 symbols).
 
     Dhan: a call takes 1.1-2.4s, so 2 workers reached ~1 req/s and never met
@@ -381,6 +381,6 @@ class ParallelHistoryFetcher:
 
 __all__ = [
     "ParallelHistoryFetcher",
-    "_default_workers",
+    "default_workers",
     "fetch_with_backoff",
 ]

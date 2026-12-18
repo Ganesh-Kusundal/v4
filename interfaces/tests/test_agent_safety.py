@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from tradex_interfaces.agent.schemas import (
+from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
     is_order_capable_name,
     validate_backtest_args,
 )
-from tradex_interfaces.agent.server import handle_request
-from tradex_interfaces.agent.tools import TOOL_SPECS
+from tradex_agent.server import handle_request
+from tradex_agent.tools import TOOL_SPECS
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,7 @@ def test_allowlist_contains_only_read_only_tools() -> None:
 
 
 def test_tools_list_is_sourced_from_allowlist() -> None:
-    body = handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    body = handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, allow_mcp_only=True)
     names = {t["name"] for t in body["result"]["tools"]}
     assert names == set(ALLOWED_TOOL_NAMES)
 

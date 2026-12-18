@@ -357,6 +357,7 @@ class SyncService:
             min_gap_stamps=self._config.min_gap_stamps,
             tail_days=self._config.tail_days,
             include_open_stamps=self._config.include_open_stamps,
+            last_1m=self._last_1m,
         )
 
     def _clip_ranges(

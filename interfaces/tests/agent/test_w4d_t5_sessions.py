@@ -7,9 +7,9 @@ import threading
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tradex_interfaces.agent.llm import ChatMessage
-from tradex_interfaces.agent.loop import run_turn
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent.llm import ChatMessage
+from tradex_agent.loop import run_turn
+from tradex_agent.store import AgentStore
 from tradex_interfaces.routes.agent import router
 
 
@@ -31,8 +31,6 @@ def store(tmp_path) -> AgentStore:
 def client(store) -> TestClient:
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = store
     return TestClient(app)
 

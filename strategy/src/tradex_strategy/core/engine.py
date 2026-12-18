@@ -206,6 +206,11 @@ class ReactiveStrategyEngine:
         # the engine ``_bar_count`` at the time the signal was deferred
         # (used by the max-age sweep).
         self._pending: dict[InstrumentId, list[dict]] = {}
+        # Signal reason by CorrelationId value, so a fill (which carries the
+        # id of the order it filled) can name the signal that produced it.
+        # shortcut: never pruned, one short string per signal; prune on
+        # session roll if a live run's signal count ever makes it matter.
+        self._signal_reasons: dict[str, str] = {}
         # 0 == no expiry (backward-compat). > 0 == cancel after N bars.
         self._pending_max_age_bars = pending_max_age_bars
         self._fill_delay_bars = fill_delay_bars
@@ -224,6 +229,18 @@ class ReactiveStrategyEngine:
         self._latest_quotes: dict[InstrumentId, Quote] = {}
         self._positions_provider = positions_provider
         self._balance_provider = balance_provider
+        # Warmup mode: bars prime analytics and strategy rolling state, but
+        # emit no orders and flush no pending queue. Set only around a
+        # backtest warmup boundary (Pipeline.step(warmup=True)).
+        self._warmup = False
+
+    def begin_warmup(self) -> None:
+        """Enter warmup: ingest bars into strategies without publishing orders."""
+        self._warmup = True
+
+    def end_warmup(self) -> None:
+        """Leave warmup; the next bar is a requested-window bar."""
+        self._warmup = False
 
     def _make_context(self, **overrides: Any) -> StrategyContext:
         """Create a StrategyContext with current engine state.
@@ -326,6 +343,17 @@ class ReactiveStrategyEngine:
         digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
         return CorrelationId(value=f"strat-{digest}")
 
+    def note_signal_reason(self, correlation_id: CorrelationId | None, reason: str) -> None:
+        """Remember *reason* as the name of the signal behind *correlation_id*."""
+        if correlation_id is not None:
+            self._signal_reasons[correlation_id.value] = reason
+
+    def signal_reason(self, correlation_id: CorrelationId | None) -> str:
+        """The reason of the signal that minted *correlation_id* (``""`` if unknown)."""
+        if correlation_id is None:
+            return ""
+        return self._signal_reasons.get(correlation_id.value, "")
+
     def _first_sight_of_candle(self, candle: Any, inst_id: Any) -> bool:
         """Whether *candle* still needs its once-per-bar bookkeeping.
 
@@ -365,7 +393,7 @@ class ReactiveStrategyEngine:
                     self._bar_count_by_instrument[inst_id] = (
                         self._bar_count_by_instrument.get(inst_id, 0) + 1
                     )
-                if self._fill_reference == "next_open":
+                if self._fill_reference == "next_open" and not self._warmup:
                     # Fill prior deferred orders at THIS bar's open, then let the
                     # strategy evaluate the bar (its own signal waits for the next).
                     self._flush_pending(candle)
@@ -392,7 +420,8 @@ class ReactiveStrategyEngine:
                 strategy_id=strategy.strategy_id,
             )
             result = strategy.on_bar(ctx, candle)
-            self._maybe_publish_order(result, strategy, candle)
+            if not self._warmup:
+                self._maybe_publish_order(result, strategy, candle)
             return result
         return handler
 
@@ -689,6 +718,7 @@ class ReactiveStrategyEngine:
         version = str(getattr(strategy, "version", "1.0.0"))
         result.metadata.setdefault("strategy_version", version)
         correlation_id = self._correlation_id(strategy_id, event)
+        self.note_signal_reason(correlation_id, getattr(result, "reason", "") or "")
         tag = f"{strategy_id}@{version}"
         if self._fill_reference == "next_open":
             # Defer: fill at the next Candle of this instrument (its open),

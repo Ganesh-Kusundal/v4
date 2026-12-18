@@ -19,11 +19,11 @@ from pydantic import BaseModel, ConfigDict
 from tradex_domain.constants import NO_SESSION_BOUND
 
 from tradex_interfaces._helpers import engine_order_gate
-from tradex_interfaces.auth import require_auth, require_csrf_if_session
 from tradex_interfaces.contracts import (
     SafetyKillSwitchResponse,
     SafetyLiveOrdersResponse,
     SafetyStatusResponse,
+    SafetyWireResponse,
 )
 from tradex_interfaces.routes.deps import get_session
 
@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 #: Prefix of ``ExecutionEngine.arm_live``'s refusal while the switch is tripped.
 _ARM_WHILE_TRIPPED = "cannot arm live orders while the kill switch is tripped"
 
-router = APIRouter(prefix="/safety", tags=["safety"])
+router = APIRouter(prefix="/api/safety", tags=["safety"])
 
 
 class KillSwitchRequest(BaseModel):
@@ -136,7 +136,7 @@ def _run_command(engine: Any, names: tuple[str, ...], *args: Any) -> Any:
 
 
 @router.get(
-    "", dependencies=[Depends(require_auth)], response_model=SafetyStatusResponse
+    "", response_model=SafetyStatusResponse
 )
 async def safety_status(
     session: Any | None = Depends(get_session),
@@ -148,7 +148,6 @@ async def safety_status(
 
 @router.post(
     "/kill-switch",
-    dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     response_model=SafetyKillSwitchResponse,
 )
 async def safety_kill_switch(
@@ -170,7 +169,6 @@ async def safety_kill_switch(
 
 @router.post(
     "/live-orders",
-    dependencies=[Depends(require_auth), Depends(require_csrf_if_session)],
     response_model=SafetyLiveOrdersResponse,
 )
 async def safety_live_orders(
@@ -200,3 +198,15 @@ async def safety_live_orders(
 
 
 __all__ = ["router"]
+
+
+@router.get("/report", response_model=SafetyWireResponse)
+async def safety_report(session: Any | None = Depends(get_session)) -> SafetyWireResponse:
+    """The whole safety picture in one call (AC-17): feed state, unresolved
+    UNKNOWN orders, reconciliation drift by derived severity, and each
+    strategy's lifecycle. ``build_safety_report`` derives every number. No
+    session is reported as absent, not as an error: an unbooted server is
+    itself a safety fact."""
+    from tradex_interfaces.safety import build_safety_report
+
+    return SafetyWireResponse.model_validate(build_safety_report(session).to_wire())

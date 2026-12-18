@@ -65,27 +65,31 @@ describe("generated-client contract at the api boundary", () => {
     expect(runs[0].fill_model).toBe("simulated");
   });
 
-  it("builds the portfolio snapshot only from server positions/holdings/account fields", async () => {
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url === "/positions") {
-        return jsonResponse([{
-          instrument: "NSE:RELIANCE", quantity: "10", avg_price: "2400", mark_price: "2500",
-          unrealized_pnl: "1000", realized_pnl: "0", total_pnl: "1000",
-          is_long: true, is_short: false, marked_at: "2026-01-01T00:00:00Z",
-        }]);
-      }
-      if (url === "/holdings") {
-        return jsonResponse([{ instrument_id: "NSE:TCS", quantity: 5 }]);
-      }
-      return jsonResponse({ balance: "50000", equity: "150000", margin: "10000" });
-    });
+  it("builds the portfolio snapshot from the one /api/portfolio read", async () => {
+    const fetchMock = vi.fn(async (_url: string) =>
+      jsonResponse({
+        account: { balance: 50000, equity: 150000, margin: 10000, currency: "INR" },
+        positions: [
+          {
+            instrument: "NSE:RELIANCE", quantity: 10, avg_price: 2400, mark_price: 2500,
+            unrealized_pnl: 1000, realized_pnl: 0, ts: 1767225600000, mark_source: "LTP",
+          },
+          { instrument: "NSE:TCS", quantity: -5, avg_price: 3000, unrealized_pnl: 0, realized_pnl: 0 },
+        ],
+      }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const { api } = await loadApiModule();
     const { snapshot } = await api.getPortfolio();
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/portfolio"]);
     expect(snapshot?.totals.inr).toBe(150000);
     expect(snapshot?.accounts[0].broker_account?.balance).toBe(50000);
     expect(snapshot?.positions).toHaveLength(2);
-    expect(snapshot?.positions[0]).toMatchObject({ symbol: "RELIANCE", quantity: 10, priced: true });
-    expect(snapshot?.positions[1]).toMatchObject({ symbol: "TCS", quantity: 5, priced: false });
+    expect(snapshot?.positions[0]).toMatchObject({
+      symbol: "RELIANCE", quantity: 10, priced: true, updated_at: "2026-01-01T00:00:00.000Z",
+    });
+    expect(snapshot?.positions[1]).toMatchObject({
+      symbol: "TCS", quantity: -5, priced: false, position_kind: "position",
+    });
   });
 });

@@ -19,6 +19,9 @@ directory, not ``<repo>/runtime``**. This is why the pin happens in
 from __future__ import annotations
 
 import os
+import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -68,19 +71,13 @@ def test_the_guard_reports_a_clean_repository_runtime_dir(pytestconfig) -> None:
     )
 
 
-def test_the_guard_snapshot_detects_a_new_file(tmp_path: Path, pytestconfig) -> None:
-    """The guard is not vacuously empty: a new file under the root is reported."""
+def test_pytest_configure_installs_the_repository_runtime_guard(pytestconfig) -> None:
     root_conftest = _root_conftest(pytestconfig)
 
-    root = tmp_path / "runtime"
-    root.mkdir()
-    before = root_conftest.snapshot_runtime_dir(root)
-    assert root_conftest.changed_runtime_paths(before, before) == []
+    guard = root_conftest.runtime_dir_guard()
 
-    (root / "state.db").write_bytes(b"x")
-
-    after = root_conftest.snapshot_runtime_dir(root)
-    assert root_conftest.changed_runtime_paths(before, after) == ["state.db"]
+    assert guard.root == (_REPO_ROOT / "runtime").resolve()
+    assert guard.active is True
 
 
 def test_import_time_appconfig_sees_pinned_dir() -> None:
@@ -132,3 +129,125 @@ def test_paths_module_resolves_pinned_dir() -> None:
     assert resolved == expected, (
         f"default_runtime_dir() resolved to {resolved}, expected {expected}"
     )
+
+
+def test_guard_blocks_a_protected_write_and_records_it(tmp_path: Path, pytestconfig) -> None:
+    root_conftest = _root_conftest(pytestconfig)
+    protected = tmp_path / "runtime"
+    protected.mkdir()
+    guard = root_conftest.RuntimeWriteGuard(protected)
+    guard.install()
+    try:
+        assert guard.root == protected.resolve()
+        assert guard.active is True
+        with pytest.raises(PermissionError, match=r"runtime/state\.db"):
+            (protected / "state.db").write_text("leak", encoding="utf-8")
+        assert not (protected / "state.db").exists()
+        assert guard.violations == ("state.db",)
+    finally:
+        guard.close()
+    assert guard.active is False
+
+
+def test_guard_allows_reads_and_writes_outside_the_protected_root(
+    tmp_path: Path, pytestconfig
+) -> None:
+    root_conftest = _root_conftest(pytestconfig)
+    protected = tmp_path / "runtime"
+    protected.mkdir()
+    existing = protected / "existing.txt"
+    existing.write_text("readable", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    guard = root_conftest.RuntimeWriteGuard(protected)
+    guard.install()
+    try:
+        assert existing.read_text(encoding="utf-8") == "readable"
+        (outside / "allowed.txt").write_text("ok", encoding="utf-8")
+        assert guard.violations == ()
+    finally:
+        guard.close()
+
+
+def test_guard_keeps_the_bytecode_cache_exemption(tmp_path: Path, pytestconfig) -> None:
+    root_conftest = _root_conftest(pytestconfig)
+    protected = tmp_path / "runtime"
+    package = protected / "pkg"
+    package.mkdir(parents=True)
+    cache = package / "__pycache__"
+    guard = root_conftest.RuntimeWriteGuard(protected)
+    guard.install()
+    try:
+        cache.mkdir()
+        (cache / "module.cpython-312.pyc").write_bytes(b"bytecode")
+        assert guard.violations == ()
+    finally:
+        guard.close()
+
+
+def test_guard_blocks_sqlite_connections_into_the_protected_root(
+    tmp_path: Path, pytestconfig
+) -> None:
+    root_conftest = _root_conftest(pytestconfig)
+    protected = tmp_path / "runtime"
+    protected.mkdir()
+    database = protected / "orders.sqlite"
+    guard = root_conftest.RuntimeWriteGuard(protected)
+    guard.install()
+    try:
+        with pytest.raises(PermissionError, match=r"runtime/orders\.sqlite"):
+            sqlite3.connect(database)
+        assert not database.exists()
+        assert guard.violations == ("orders.sqlite",)
+    finally:
+        guard.close()
+
+
+def test_guard_blocks_delete_and_rename_into_or_out_of_the_root(
+    tmp_path: Path, pytestconfig
+) -> None:
+    root_conftest = _root_conftest(pytestconfig)
+    protected = tmp_path / "runtime"
+    protected.mkdir()
+    existing = protected / "existing.txt"
+    existing.write_text("keep", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    guard = root_conftest.RuntimeWriteGuard(protected)
+    guard.install()
+    try:
+        with pytest.raises(PermissionError, match=r"runtime/existing\.txt"):
+            existing.unlink()
+        with pytest.raises(PermissionError, match=r"runtime/existing\.txt"):
+            existing.rename(tmp_path / "moved.txt")
+        with pytest.raises(PermissionError, match=r"runtime/copied\.txt"):
+            outside.rename(protected / "copied.txt")
+        assert existing.read_text(encoding="utf-8") == "keep"
+        assert outside.exists()
+        assert not (protected / "copied.txt").exists()
+        assert guard.violations == ("existing.txt", "copied.txt")
+    finally:
+        guard.close()
+
+
+def test_another_process_can_write_while_the_guard_is_installed(
+    tmp_path: Path, pytestconfig
+) -> None:
+    root_conftest = _root_conftest(pytestconfig)
+    protected = tmp_path / "runtime"
+    protected.mkdir()
+    target = protected / "paper.sqlite-wal"
+    guard = root_conftest.RuntimeWriteGuard(protected)
+    guard.install()
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "from pathlib import Path; Path(__import__('sys').argv[1])"
+             ".write_text('server', encoding='utf-8')", str(target)],
+            capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        assert target.read_text(encoding="utf-8") == "server"
+        assert guard.violations == ()
+    finally:
+        guard.close()

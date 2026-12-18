@@ -15,6 +15,7 @@ const GREEN = "#3b9b8f";
 const SLATE = "#8f98a6";
 
 function num(value: unknown): number | null {
+  if (value == null) return null; // Number(null) is 0: a metric the server could not define is not zero
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }

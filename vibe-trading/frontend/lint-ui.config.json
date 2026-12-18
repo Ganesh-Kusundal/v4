@@ -74,15 +74,11 @@
       "reason": "shared display formatting (INR grouping/sign)"
     },
     {
-      "file": "shared/marketView.ts",
-      "reason": "pure selector over server sector rows (comparisons only, no arithmetic); frontend no longer consumes it \u2014 retained for the backend sector-panel test"
-    },
-    {
       "file": "frontend/components/intraday/ProcessJournalTab.tsx",
       "reason": "journal form: sign of the user-typed P&L is normalized from the user-chosen result (Loss/Breakeven/Profit input construction, no market value)"
     },
     {
-      "file": "frontend/components/options/OptionsChainTable.tsx",
+      "file": "frontend/components/options/OptionChainPicker.tsx",
       "reason": "nearest-strike row selection/truncation around the server ATM strike (ordering only)"
     },
     {

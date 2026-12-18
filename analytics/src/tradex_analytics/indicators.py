@@ -883,7 +883,7 @@ def vwap_session(candles: list) -> list[float | None]:
 # Single dispatch seam: the first-class REGISTRY is the source of truth.
 # We store the full-fidelity catalog spec (trigrams/plots/levels/fn) so the
 # catalogue, compute and engine all read one place — no lossy mirror.
-from tradex_analytics.registry import (
+from tradex_analytics.registry import (  # noqa: E402
     REGISTRY,  # noqa: E402
     IndicatorSpec,  # noqa: E402,F401
 )

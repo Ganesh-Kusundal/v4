@@ -22,7 +22,7 @@ def _client():
 
 def test_backtest_extra_keys_rejected():
     r = _client().post(
-        "/api/charts/backtest",
+        "/api/analytics/backtest",
         json={"symbol": "RELIANCE", "extra": 1},
         headers={"Idempotency-Key": "k"} if False else {},
     )
@@ -32,7 +32,7 @@ def test_backtest_extra_keys_rejected():
 
 def test_backtest_unknown_strategy_422():
     r = _client().post(
-        "/api/charts/backtest",
+        "/api/analytics/backtest",
         json={"symbol": "RELIANCE", "strategy": "nope"},
     )
     assert r.status_code in (401, 403, 422)

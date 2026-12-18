@@ -3,11 +3,13 @@ import {
   formatMetricVal,
   metricSentiment,
   formatTimestamp,
+  formatIstTime,
   abbreviateNum,
   DISPLAY_ORDER,
   METRIC_LABELS,
   pctToFraction,
   fractionToPct,
+  LAB_METRIC_GROUPS,
 } from "../formatters";
 
 describe("getMetricLabel", () => {
@@ -64,6 +66,10 @@ describe("formatMetricVal", () => {
 });
 
 describe("metricSentiment", () => {
+  it("a profit factor below 1 loses money, so it is poor", () => {
+    expect(metricSentiment("profit_factor", 0.77)).toBe("negative");
+    expect(metricSentiment("profit_factor", 1.4)).toBe("positive");
+  });
   it("returns neutral for neutral keys regardless of value", () => {
     expect(metricSentiment("trade_count", 100)).toBe("neutral");
     expect(metricSentiment("avg_holding_days", 0)).toBe("neutral");
@@ -133,6 +139,12 @@ describe("formatTimestamp", () => {
   });
 });
 
+describe("formatIstTime", () => {
+  it("shows true UTC epoch seconds on the IST wall clock", () => {
+    expect(formatIstTime(1790141400)).toMatch(/^23 Sept? 2026, 11:00$/); // 05:30Z
+  });
+});
+
 describe("abbreviateNum", () => {
   it("abbreviates billions", () => {
     expect(abbreviateNum(1_500_000_000)).toBe("1.5B");
@@ -165,5 +177,38 @@ describe("percent unit conversions", () => {
     expect(pctToFraction(30)).toBeCloseTo(0.3);
     expect(pctToFraction(0.1)).toBeCloseTo(0.001);
     expect(fractionToPct(0.05)).toBeCloseTo(5);
+  });
+});
+
+describe("lab metrics", () => {
+  it("formats the standard backtest numbers", () => {
+    expect(formatMetricVal("total_return", 0.0406)).toBe("+4.06%");
+    expect(formatMetricVal("max_drawdown", -0.0056)).toBe("-0.56%");
+    expect(formatMetricVal("total_fees", 55.81)).toBe("₹55.81");
+    expect(formatMetricVal("net_profit", 123456.7)).toBe("₹1,23,456.70");
+    expect(formatMetricVal("net_profit", -1164.58)).toBe("-₹1,164.58");
+    expect(formatMetricVal("avg_holding_minutes", 95)).toBe("1h 35m");
+    expect(formatMetricVal("avg_holding_minutes", 40)).toBe("40m");
+    expect(formatMetricVal("avg_holding_minutes", 28800)).toBe("20d 0h");
+    expect(formatMetricVal("num_round_trips", 27)).toBe("27");
+    expect(formatMetricVal("profit_factor", 1.8)).toBe("1.80");
+  });
+
+  it("renders a missing value as a dash, never 0", () => {
+    expect(formatMetricVal("win_rate", null)).toBe("—");
+    expect(formatMetricVal("net_profit", undefined)).toBe("—");
+    expect(formatMetricVal("total_return", Number.NaN)).toBe("—");
+    expect(formatMetricVal("unknown_key", null)).toBe("—");
+  });
+
+  it("gives every grouped key a label", () => {
+    expect(Object.keys(LAB_METRIC_GROUPS)).toEqual(["Returns", "Risk", "Trades", "Costs"]);
+    for (const keys of Object.values(LAB_METRIC_GROUPS)) {
+      for (const k of keys) expect(getMetricLabel(k)).not.toBe(k);
+    }
+    // The lab's trip figures are before fees; the chat/Reports win rate is not relabelled.
+    expect(getMetricLabel("win_rate", true)).toBe("Win Rate (gross)");
+    expect(getMetricLabel("profit_factor", true)).toBe("Profit Factor (gross)");
+    expect(getMetricLabel("win_rate")).toBe("Win Rate");
   });
 });

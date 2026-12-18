@@ -29,12 +29,13 @@ import pytest
 _ROOT = Path(__file__).resolve().parent.parent
 _PYPROJECT = _ROOT / "pyproject.toml"
 
-#: The ceilings spec 0002 lane 0d set, with the worst offender in src/ that
-#: forced each one. Raising any of these requires a spec, not a config edit.
+#: The ceilings, each equal to the worst offender in src/ when it was last
+#: lowered (docs/specs/2026-12-14-complexity-ceilings.md). Raising any of these
+#: requires a spec, not a config edit.
 EXPECTED_THRESHOLDS: dict[str, int] = {
-    "max-complexity": 300,
-    "max-branches": 300,
-    "max-statements": 850,
+    "max-complexity": 47,
+    "max-branches": 50,
+    "max-statements": 160,
 }
 
 
@@ -86,7 +87,7 @@ def test_tests_stay_exempt_from_complexity_rules() -> None:
 
 
 def test_ruff_baseline_matches_the_measured_count() -> None:
-    """The lint wall is at 110 and must not grow without a deliberate commit.
+    """The lint wall is at 0 and must not grow without a deliberate commit.
 
     The gate is a count, so a raised baseline is indistinguishable from new debt
     being accepted. scripts/ruff_ratchet.py --set-baseline exists for the
@@ -94,11 +95,13 @@ def test_ruff_baseline_matches_the_measured_count() -> None:
     can never quietly disagree.
 
     The literal moves only with the baseline: it was left at 111 when the wall
-    was lowered to 110, which is the drift this pin exists to prevent.
+    was lowered to 110, which is the drift this pin exists to prevent. The wall
+    reached 0 in the architecture-remediation Wave 0 cleanup (Task 1), which
+    cleared the auto-fixable classes and hand-fixed the remaining E501/F841s.
     """
     baseline = (_ROOT / ".ruff_baseline").read_text(encoding="utf-8").strip()
-    assert baseline == "110", (
-        f".ruff_baseline is {baseline}, not 110. If the wall genuinely shrank, "
+    assert baseline == "0", (
+        f".ruff_baseline is {baseline}, not 0. If the wall genuinely shrank, "
         f"commit the lower number deliberately; if it grew, that is new debt."
     )
 

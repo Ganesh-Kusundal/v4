@@ -5,9 +5,9 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from gateway_support import FakeBroker, equity, index, option
 from tradex_domain.instruments import Index
-from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.directory import InstrumentDirectory, parse_canonical
 from tradex_market_data.errors import BadRequest, InstrumentNotFound
+from tradex_market_data.feed.broker_runtime import BrokerRuntime
 
 
 def _directory(*brokers: FakeBroker) -> InstrumentDirectory:

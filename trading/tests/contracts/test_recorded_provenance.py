@@ -84,8 +84,8 @@ DATA_KINDS = {
 GENERATOR_SOURCE_MARKERS = (
     "brokers/src/tradex_brokers/paper",
     "trading/tests/parity",
-    "trading/tests/execution",
-    "trading/tests/replay",
+    "execution/tests",
+    "replay/tests",
     "synthetic",
     "simulator",
 )

@@ -18,6 +18,7 @@ interface MetricDef {
 }
 
 function fmt(v: unknown, type: "pct" | "num" | "int" | "days" = "num"): string {
+  if (v == null) return "\u2014"; // Number(null) is 0
   const n = Number(v);
   if (!Number.isFinite(n)) return "\u2014";
   if (type === "pct") return (n * 100).toFixed(2) + "%";
@@ -34,7 +35,7 @@ type DiffPresentation = {
 
 function diffClass(a: unknown, b: unknown, higherIsBetter: boolean): DiffPresentation {
   const na = Number(a), nb = Number(b);
-  if (!Number.isFinite(na) || !Number.isFinite(nb)) {
+  if (a == null || b == null || !Number.isFinite(na) || !Number.isFinite(nb)) {
     return { className: "", verdict: null, glyph: null };
   }
   const better = higherIsBetter ? nb > na : nb < na;
@@ -72,8 +73,8 @@ const METRICS: MetricDef[] = [
   { key: "volatility",             label: i18n.t("compare.volatility"),           type: "pct", higherIsBetter: false },
   { key: "win_rate",               label: i18n.t("compare.winRate"),             type: "pct", higherIsBetter: true },
   { key: "profit_factor",          label: i18n.t("compare.profitFactor"),        type: "num", higherIsBetter: true },
-  { key: "avg_win",                label: i18n.t("compare.avgWin"),              type: "pct", higherIsBetter: true },
-  { key: "avg_loss",               label: i18n.t("compare.avgLoss"),             type: "pct", higherIsBetter: false },
+  { key: "avg_win",                label: i18n.t("compare.avgWin"),              type: "num", higherIsBetter: true },
+  { key: "avg_loss",               label: i18n.t("compare.avgLoss"),             type: "num", higherIsBetter: false },
   { key: "trade_count",            label: i18n.t("compare.trades"),               type: "int", higherIsBetter: true },
   { key: "max_consecutive_losses", label: i18n.t("compare.maxConsecLosses"),   type: "int", higherIsBetter: false },
   { key: "exposure_time",          label: i18n.t("compare.exposureTime"),        type: "pct", higherIsBetter: true },

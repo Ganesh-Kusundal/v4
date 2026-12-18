@@ -10,7 +10,6 @@ from tradex_interfaces import fastapi_app as fa
 def _env(monkeypatch):
     monkeypatch.setenv(fa._SERVE_ENV_BROKER, "DHAN")
     monkeypatch.setenv(fa._SERVE_ENV_MODE, "live")
-    monkeypatch.setenv(fa._SERVE_ENV_API_KEY, "test-key")
     monkeypatch.setenv(fa._SERVE_ENV_HOST, "127.0.0.1")
     monkeypatch.delenv("TRADEX_STRATEGY_IDS", raising=False)
     monkeypatch.delenv("TRADEX_PERSISTENCE_PATH", raising=False)
@@ -27,7 +26,7 @@ def _capture_boot(monkeypatch):
         return object()
 
     monkeypatch.setattr(startup, "boot", fake_boot)
-    monkeypatch.setattr(fa, "create_app", lambda session, api_key=None: "app")
+    monkeypatch.setattr(fa, "create_app", lambda session: "app")
     return captured
 
 

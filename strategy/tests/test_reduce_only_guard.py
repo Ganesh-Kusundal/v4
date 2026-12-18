@@ -1,0 +1,59 @@
+"""A reduce-only signal can close a position; it can never open one."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from tradex_domain import OrderSide
+from tradex_domain.instruments import Equity
+from tradex_strategy.core.signal_builder import build_signal
+from tradex_strategy.core.sizing import HeldClampSizer, PositionSizer
+
+INSTRUMENT = Equity.of("NSE", "RELIANCE")
+PRICE = Decimal("1000")
+
+
+def _size(side: OrderSide, held: int, *, reduce_only: bool = True):
+    inner = PositionSizer(
+        max_order_value=Decimal("100000"), fallback_notional=Decimal("100000"),
+    )
+    signal = build_signal(INSTRUMENT, side, "exit", reduce_only=reduce_only)
+    return HeldClampSizer(inner, lambda _i: Decimal(held)).size(
+        signal, reference_price=PRICE
+    )
+
+
+def test_exit_with_nothing_held_is_refused() -> None:
+    decision = _size(OrderSide.SELL, held=0)
+    assert decision.quantity is None
+    assert "nothing" in decision.reason
+
+
+def test_cover_with_nothing_held_is_refused() -> None:
+    assert _size(OrderSide.BUY, held=0).quantity is None
+
+
+def test_exit_on_the_wrong_side_is_refused() -> None:
+    """A SELL exit while short would add to the short, not reduce it."""
+    assert _size(OrderSide.SELL, held=-10).quantity is None
+
+
+def test_exit_against_a_position_is_clamped_to_it() -> None:
+    decision = _size(OrderSide.SELL, held=10)
+    assert decision.quantity is not None and decision.quantity.value == Decimal("10")
+
+
+def test_an_ordinary_signal_with_nothing_held_is_still_an_entry() -> None:
+    decision = _size(OrderSide.SELL, held=0, reduce_only=False)
+    assert decision.quantity is not None and decision.quantity.value == Decimal("100")
+
+
+def test_reduce_only_exit_flattens_a_position_larger_than_its_notional_size() -> None:
+    """Sized by notional the exit is 100; the position is 150, and 'exit' means all of it."""
+    decision = _size(OrderSide.SELL, held=150)
+    assert decision.quantity is not None and decision.quantity.value == Decimal("150")
+
+
+def test_an_ordinary_partial_exit_keeps_its_own_size() -> None:
+    decision = _size(OrderSide.SELL, held=150, reduce_only=False)
+    assert decision.quantity is not None and decision.quantity.value == Decimal("100")

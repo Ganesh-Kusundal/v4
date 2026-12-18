@@ -39,8 +39,6 @@ def test_serve_forwards_live_host_and_broker() -> None:
                 "::1",
                 "--broker",
                 "dhan",
-                "--api-key",
-                "secret",
             ]
         )
 
@@ -70,8 +68,6 @@ def test_live_non_loopback_serve_fails_before_session_creation(
                 "0.0.0.0",
                 "--broker",
                 "dhan",
-                "--api-key",
-                "secret",
             ]
         )
 
@@ -84,36 +80,6 @@ def test_live_non_loopback_serve_fails_before_session_creation(
     start.assert_not_called()
 
 
-def test_live_missing_key_fails_before_session_creation(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with patch(
-        "tradex_runtime.session_impl.TradingSession.live",
-    ) as live, patch(
-        "tradex_interfaces.fastapi_app.start_fastapi_server",
-    ) as start:
-        result = run_cli(
-            [
-                "serve",
-                "--host",
-                "127.0.0.1",
-                "--broker",
-                "dhan",
-            ]
-        )
-
-    assert result == 1
-    output = capsys.readouterr().out
-    assert "API key" in output
-    live.assert_not_called()
-    start.assert_not_called()
-
-
-# --- F15: split-brain workers -------------------------------------------------
-# Each uvicorn worker/reload child boots its OWN session (own paper book,
-# own rate limits) while sharing the runtime files and datalake, so orders
-# land in different books per worker. Refuse --workers>1/--reload for every
-# mode by default; --allow-split-brain-workers is the explicit opt-in.
 
 
 def test_paper_workers_refused_before_boot(capsys: pytest.CaptureFixture[str]) -> None:
@@ -121,7 +87,7 @@ def test_paper_workers_refused_before_boot(capsys: pytest.CaptureFixture[str]) -
         "tradex_interfaces.fastapi_app.start_fastapi_server",
     ) as start:
         result = run_cli(
-            ["serve", "--broker", "PAPER", "--workers", "3", "--api-key", "k"]
+            ["serve", "--broker", "PAPER", "--workers", "3"]
         )
     assert result == 1
     output = capsys.readouterr().out
@@ -135,7 +101,7 @@ def test_paper_reload_refused_before_boot(capsys: pytest.CaptureFixture[str]) ->
     with patch("tradex_runtime.startup.boot") as boot, patch(
         "tradex_interfaces.fastapi_app.start_fastapi_server",
     ) as start:
-        result = run_cli(["serve", "--broker", "PAPER", "--reload", "--api-key", "k"])
+        result = run_cli(["serve", "--broker", "PAPER", "--reload"])
     assert result == 1
     assert "--allow-split-brain-workers" in capsys.readouterr().out
     boot.assert_not_called()
@@ -149,7 +115,7 @@ def test_live_workers_refused_before_boot(capsys: pytest.CaptureFixture[str]) ->
         "tradex_interfaces.fastapi_app.start_fastapi_server",
     ) as start:
         result = run_cli(
-            ["serve", "--broker", "dhan", "--workers", "2", "--api-key", "secret"]
+            ["serve", "--broker", "dhan", "--workers", "2"]
         )
     assert result == 1
     assert "--allow-split-brain-workers" in capsys.readouterr().out
@@ -167,7 +133,7 @@ def test_workers_forwarded_only_with_split_brain_flag() -> None:
         result = run_cli(
             [
                 "serve", "--broker", "PAPER", "--workers", "3", "--reload",
-                "--api-key", "k", "--allow-split-brain-workers",
+                "--allow-split-brain-workers",
             ]
         )
     assert result == 0

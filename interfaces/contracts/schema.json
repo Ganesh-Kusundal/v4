@@ -1,45 +1,6 @@
 {
   "components": {
     "schemas": {
-      "AccountResponse": {
-        "properties": {
-          "balance": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Balance"
-          },
-          "equity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Equity"
-          },
-          "margin": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Margin"
-          }
-        },
-        "title": "AccountResponse",
-        "type": "object"
-      },
       "ArtifactCompareEnvelope": {
         "additionalProperties": false,
         "properties": {
@@ -247,38 +208,6 @@
           }
         },
         "title": "BacktestResponse",
-        "type": "object"
-      },
-      "BookResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "orders": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Orders",
-            "type": "array"
-          },
-          "positions": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Positions",
-            "type": "array"
-          },
-          "schema_version": {
-            "default": "1.0.0",
-            "title": "Schema Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "orders",
-          "positions"
-        ],
-        "title": "BookResponse",
         "type": "object"
       },
       "BracketOrderRequestDto": {
@@ -594,81 +523,6 @@
         "title": "CandidateBody",
         "type": "object"
       },
-      "ChartAccountResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "account_id": {
-            "title": "Account Id",
-            "type": "string"
-          },
-          "balance": {
-            "title": "Balance",
-            "type": "string"
-          },
-          "margin": {
-            "title": "Margin",
-            "type": "string"
-          },
-          "positions": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Positions",
-            "type": "array"
-          },
-          "schema_version": {
-            "default": "1.0.0",
-            "title": "Schema Version",
-            "type": "string"
-          },
-          "unrealized_pnl": {
-            "title": "Unrealized Pnl",
-            "type": "string"
-          }
-        },
-        "required": [
-          "account_id",
-          "balance",
-          "margin",
-          "unrealized_pnl",
-          "positions"
-        ],
-        "title": "ChartAccountResponse",
-        "type": "object"
-      },
-      "CompatBrokerHealthRow": {
-        "additionalProperties": true,
-        "description": "One broker row inside ``GET /v1/health`` (authorised shape).",
-        "properties": {
-          "available": {
-            "title": "Available",
-            "type": "boolean"
-          },
-          "budget": {
-            "title": "Budget"
-          },
-          "error": {
-            "title": "Error"
-          },
-          "health": {
-            "additionalProperties": true,
-            "title": "Health",
-            "type": "object"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "available",
-          "health"
-        ],
-        "title": "CompatBrokerHealthRow",
-        "type": "object"
-      },
       "CompatBrokerRow": {
         "additionalProperties": true,
         "description": "One broker row inside ``GET /v1/brokers`` (adds ``capabilities``).",
@@ -702,76 +556,6 @@
           "health"
         ],
         "title": "CompatBrokerRow",
-        "type": "object"
-      },
-      "CompatBrokersResponse": {
-        "additionalProperties": false,
-        "description": "``GET /v1/brokers`` \u2014 broker rows plus the configured primaries.",
-        "properties": {
-          "brokers": {
-            "items": {
-              "$ref": "#/components/schemas/CompatBrokerRow"
-            },
-            "title": "Brokers",
-            "type": "array"
-          },
-          "primaries": {
-            "additionalProperties": true,
-            "title": "Primaries",
-            "type": "object"
-          }
-        },
-        "required": [
-          "brokers",
-          "primaries"
-        ],
-        "title": "CompatBrokersResponse",
-        "type": "object"
-      },
-      "CompatHealthResponse": {
-        "additionalProperties": false,
-        "description": "``GET /v1/health`` \u2014 summary always; ``brokers``/``feed`` only when\nthe caller passes the API-key check. The route uses\n``response_model_exclude_none=True`` so the unauthorised summary keeps\nits exact two-key shape (``status``/``ready`` are never ``None``).",
-        "properties": {
-          "brokers": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/CompatBrokerHealthRow"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Brokers"
-          },
-          "feed": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Feed"
-          },
-          "ready": {
-            "title": "Ready",
-            "type": "boolean"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "ready"
-        ],
-        "title": "CompatHealthResponse",
         "type": "object"
       },
       "CompatNewsResponse": {
@@ -854,6 +638,118 @@
           "source"
         ],
         "title": "CoverageOut",
+        "type": "object"
+      },
+      "CriterionDto": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "number"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "threshold",
+          "value",
+          "passed"
+        ],
+        "title": "CriterionDto",
+        "type": "object"
+      },
+      "CycleDto": {
+        "additionalProperties": false,
+        "properties": {
+          "cycle_id": {
+            "title": "Cycle Id",
+            "type": "string"
+          },
+          "drawdown": {
+            "title": "Drawdown",
+            "type": "number"
+          },
+          "equity_end": {
+            "title": "Equity End",
+            "type": "number"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalDto"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticRowDto"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "scorecard": {
+            "$ref": "#/components/schemas/Scorecard"
+          },
+          "skipped_by_reason": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped By Reason",
+            "type": "object"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "window": {
+            "$ref": "#/components/schemas/WindowDto"
+          }
+        },
+        "required": [
+          "cycle_id",
+          "index",
+          "window",
+          "version",
+          "scorecard",
+          "rows",
+          "skipped_by_reason",
+          "equity_end",
+          "drawdown",
+          "proposals"
+        ],
+        "title": "CycleDto",
+        "type": "object"
+      },
+      "CyclesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleDto"
+            },
+            "title": "Cycles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cycles"
+        ],
+        "title": "CyclesResponse",
         "type": "object"
       },
       "DayStateResponse": {
@@ -1042,6 +938,100 @@
         "title": "DeskWorkspaceResponse",
         "type": "object"
       },
+      "DiagnosticRowDto": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Loss"
+          },
+          "avg_win": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Win"
+          },
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "dimension": {
+            "title": "Dimension",
+            "type": "string"
+          },
+          "fees": {
+            "title": "Fees",
+            "type": "number"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "net_pnl": {
+            "title": "Net Pnl",
+            "type": "number"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          },
+          "worst_mae": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst Mae"
+          }
+        },
+        "required": [
+          "dimension",
+          "bucket",
+          "n",
+          "wins",
+          "net_pnl",
+          "avg_win",
+          "avg_loss",
+          "fees",
+          "worst_mae"
+        ],
+        "title": "DiagnosticRowDto",
+        "type": "object"
+      },
+      "DiscardResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "status"
+        ],
+        "title": "DiscardResponse",
+        "type": "object"
+      },
       "EntityOut": {
         "properties": {
           "created_at": {
@@ -1139,24 +1129,45 @@
         "title": "EntityPutOut",
         "type": "object"
       },
-      "ExtensionsResponse": {
+      "EquityPoint": {
         "additionalProperties": false,
         "properties": {
-          "capabilities": {
-            "additionalProperties": true,
-            "title": "Capabilities",
-            "type": "object"
+          "time": {
+            "title": "Time",
+            "type": "integer"
           },
-          "schema_version": {
-            "default": "1.0.0",
-            "title": "Schema Version",
-            "type": "string"
+          "value": {
+            "title": "Value",
+            "type": "number"
           }
         },
         "required": [
-          "capabilities"
+          "time",
+          "value"
         ],
-        "title": "ExtensionsResponse",
+        "title": "EquityPoint",
+        "type": "object"
+      },
+      "FinalReportDto": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionDto"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "passed",
+          "criteria"
+        ],
+        "title": "FinalReportDto",
         "type": "object"
       },
       "FutureChainResponse": {
@@ -1316,6 +1327,35 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HardRailsDto": {
+        "additionalProperties": false,
+        "properties": {
+          "capital": {
+            "title": "Capital",
+            "type": "number"
+          },
+          "costs": {
+            "title": "Costs",
+            "type": "string"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown",
+            "type": "number"
+          },
+          "square_off": {
+            "title": "Square Off",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capital",
+          "max_drawdown",
+          "costs",
+          "square_off"
+        ],
+        "title": "HardRailsDto",
+        "type": "object"
+      },
       "HealthResponse": {
         "exclude_none": true,
         "properties": {
@@ -1429,125 +1469,6 @@
           }
         },
         "title": "HeatmapSyncResponse",
-        "type": "object"
-      },
-      "HistoryBar": {
-        "additionalProperties": false,
-        "description": "Single OHLCV bar.",
-        "properties": {
-          "close": {
-            "title": "Close",
-            "type": "number"
-          },
-          "high": {
-            "title": "High",
-            "type": "number"
-          },
-          "low": {
-            "title": "Low",
-            "type": "number"
-          },
-          "open": {
-            "title": "Open",
-            "type": "number"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          },
-          "volume": {
-            "title": "Volume",
-            "type": "number"
-          }
-        },
-        "required": [
-          "timestamp",
-          "open",
-          "high",
-          "low",
-          "close",
-          "volume"
-        ],
-        "title": "HistoryBar",
-        "type": "object"
-      },
-      "HistoryResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "bars": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Bars",
-            "type": "array"
-          },
-          "exchange": {
-            "title": "Exchange",
-            "type": "string"
-          },
-          "interval": {
-            "title": "Interval",
-            "type": "string"
-          },
-          "last_closed_time": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Closed Time"
-          },
-          "schema_version": {
-            "default": "1.0.0",
-            "title": "Schema Version",
-            "type": "string"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "symbol": {
-            "title": "Symbol",
-            "type": "string"
-          },
-          "timeframe_resampled": {
-            "title": "Timeframe Resampled",
-            "type": "string"
-          }
-        },
-        "required": [
-          "symbol",
-          "exchange",
-          "interval",
-          "source",
-          "timeframe_resampled",
-          "last_closed_time",
-          "bars"
-        ],
-        "title": "HistoryResponse",
-        "type": "object"
-      },
-      "HoldingRow": {
-        "additionalProperties": false,
-        "properties": {
-          "instrument_id": {
-            "title": "Instrument Id",
-            "type": "string"
-          },
-          "quantity": {
-            "title": "Quantity",
-            "type": "number"
-          }
-        },
-        "required": [
-          "instrument_id",
-          "quantity"
-        ],
-        "title": "HoldingRow",
         "type": "object"
       },
       "IndianHeatmapResponse": {
@@ -1712,6 +1633,133 @@
           "meta"
         ],
         "title": "IndicatorComputeResponse",
+        "type": "object"
+      },
+      "JobAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "JobAccepted",
+        "type": "object"
+      },
+      "JobDto": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "kind",
+          "run_id",
+          "state",
+          "error",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "JobDto",
+        "type": "object"
+      },
+      "JobRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Payload",
+            "type": "object"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "JobRequest",
+        "type": "object"
+      },
+      "JobsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobDto"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "title": "JobsResponse",
         "type": "object"
       },
       "KeyState": {
@@ -2125,66 +2173,6 @@
           "rows"
         ],
         "title": "LakeBreadthResponse",
-        "type": "object"
-      },
-      "LakeCandlesRequest": {
-        "properties": {
-          "days": {
-            "default": 126,
-            "title": "Days",
-            "type": "integer"
-          },
-          "interval": {
-            "default": "1d",
-            "title": "Interval",
-            "type": "string"
-          },
-          "symbol": {
-            "default": "",
-            "title": "Symbol",
-            "type": "string"
-          }
-        },
-        "title": "LakeCandlesRequest",
-        "type": "object"
-      },
-      "LakeCandlesResponse": {
-        "additionalProperties": true,
-        "description": "``POST /api/lake/candles`` success envelope.",
-        "properties": {
-          "bars": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Bars",
-            "type": "array"
-          },
-          "interval": {
-            "title": "Interval",
-            "type": "string"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "symbol": {
-            "title": "Symbol",
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "source",
-          "symbol",
-          "interval",
-          "bars"
-        ],
-        "title": "LakeCandlesResponse",
         "type": "object"
       },
       "LakeCorrelationRequest": {
@@ -3464,6 +3452,67 @@
         "title": "LlmTestOut",
         "type": "object"
       },
+      "MarketHistory": {
+        "additionalProperties": true,
+        "description": "``HistoryService`` wire dict. Each bar is ``{t, o, h, l, c, v}`` with\n``t`` in epoch milliseconds.",
+        "properties": {
+          "bars": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Bars",
+            "type": "array"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "coverage": {
+            "additionalProperties": true,
+            "title": "Coverage",
+            "type": "object"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument",
+          "timeframe",
+          "source",
+          "bars",
+          "coverage"
+        ],
+        "title": "MarketHistory",
+        "type": "object"
+      },
       "MarketOverviewResponse": {
         "additionalProperties": true,
         "properties": {
@@ -3532,6 +3581,130 @@
           "breadth"
         ],
         "title": "MarketOverviewResponse",
+        "type": "object"
+      },
+      "MarketQuote": {
+        "additionalProperties": true,
+        "description": "``QuoteService`` payload, returned whole (``greeks``/``iv`` when present).",
+        "properties": {
+          "ask": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask"
+          },
+          "bid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bid"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "ltp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ltp"
+          },
+          "ohlc": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ohlc"
+          },
+          "oi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oi"
+          },
+          "prev_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Close"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          }
+        },
+        "required": [
+          "instrument"
+        ],
+        "title": "MarketQuote",
         "type": "object"
       },
       "MarketViewBody": {
@@ -3609,6 +3782,86 @@
           "atr14"
         ],
         "title": "MarketViewBody",
+        "type": "object"
+      },
+      "MenuFieldDto": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "off_allowed": {
+            "title": "Off Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "choices",
+          "low",
+          "high",
+          "off_allowed"
+        ],
+        "title": "MenuFieldDto",
+        "type": "object"
+      },
+      "MenuResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "grids": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {},
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Grids",
+            "type": "object"
+          },
+          "menu": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MenuFieldDto"
+            },
+            "title": "Menu",
+            "type": "object"
+          }
+        },
+        "required": [
+          "menu",
+          "grids"
+        ],
+        "title": "MenuResponse",
         "type": "object"
       },
       "MessageIn": {
@@ -3854,6 +4107,7 @@
             "type": "number"
           },
           "dividend_yield": {
+            "default": 0.0,
             "title": "Dividend Yield",
             "type": "number"
           },
@@ -3953,7 +4207,6 @@
           "volatility",
           "multiplier",
           "commission_rate",
-          "dividend_yield",
           "strategies"
         ],
         "title": "OptionsCompareRequest",
@@ -4070,6 +4323,7 @@
             "type": "number"
           },
           "dividend_yield": {
+            "default": 0.0,
             "title": "Dividend Yield",
             "type": "number"
           },
@@ -4094,6 +4348,17 @@
               }
             ],
             "title": "Expiry Spot Values"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "legs": {
             "items": {
@@ -4169,7 +4434,6 @@
           "volatility",
           "multiplier",
           "commission_rate",
-          "dividend_yield",
           "legs"
         ],
         "title": "OptionsPayoffRequest",
@@ -4615,28 +4879,65 @@
         "title": "PlanStrategyBody",
         "type": "object"
       },
-      "PositionResponse": {
+      "PortfolioAccount": {
+        "description": "What the broker reported. A figure it did not report is null, never zero.",
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance"
+          },
+          "currency": {
+            "default": "INR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin"
+          }
+        },
+        "title": "PortfolioAccount",
+        "type": "object"
+      },
+      "PortfolioPosition": {
         "properties": {
           "avg_price": {
             "title": "Avg Price",
-            "type": "string"
+            "type": "number"
           },
           "instrument": {
             "title": "Instrument",
             "type": "string"
           },
-          "is_long": {
-            "title": "Is Long",
-            "type": "boolean"
-          },
-          "is_short": {
-            "title": "Is Short",
-            "type": "boolean"
-          },
           "mark_price": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "number"
               },
               {
                 "type": "null"
@@ -4655,37 +4956,28 @@
             ],
             "title": "Mark Source"
           },
-          "mark_stale": {
-            "default": false,
-            "title": "Mark Stale",
-            "type": "boolean"
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
           },
-          "marked_at": {
+          "realized_pnl": {
+            "title": "Realized Pnl",
+            "type": "number"
+          },
+          "ts": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Marked At"
-          },
-          "quantity": {
-            "title": "Quantity",
-            "type": "string"
-          },
-          "realized_pnl": {
-            "title": "Realized Pnl",
-            "type": "string"
-          },
-          "total_pnl": {
-            "title": "Total Pnl",
-            "type": "string"
+            "title": "Ts"
           },
           "unrealized_pnl": {
             "title": "Unrealized Pnl",
-            "type": "string"
+            "type": "number"
           }
         },
         "required": [
@@ -4693,12 +4985,35 @@
           "quantity",
           "avg_price",
           "realized_pnl",
-          "unrealized_pnl",
-          "total_pnl",
-          "is_long",
-          "is_short"
+          "unrealized_pnl"
         ],
-        "title": "PositionResponse",
+        "title": "PortfolioPosition",
+        "type": "object"
+      },
+      "PortfolioResponse": {
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortfolioAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioPosition"
+            },
+            "title": "Positions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "positions"
+        ],
+        "title": "PortfolioResponse",
         "type": "object"
       },
       "ProfileResponse": {
@@ -4722,6 +5037,69 @@
           "result"
         ],
         "title": "ProfileResponse",
+        "type": "object"
+      },
+      "ProposalDto": {
+        "additionalProperties": false,
+        "properties": {
+          "diagnosis": {
+            "title": "Diagnosis",
+            "type": "string"
+          },
+          "diff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff"
+          },
+          "hypothesis": {
+            "title": "Hypothesis",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "proposal_id",
+          "source",
+          "diagnosis",
+          "hypothesis",
+          "diff",
+          "status",
+          "reason",
+          "trial"
+        ],
+        "title": "ProposalDto",
         "type": "object"
       },
       "ProposalResponse": {
@@ -4799,106 +5177,6 @@
           "models"
         ],
         "title": "ProviderModelsOut",
-        "type": "object"
-      },
-      "QuoteResponse": {
-        "description": "Real-time quote envelope.",
-        "properties": {
-          "ask": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ask"
-          },
-          "bid": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bid"
-          },
-          "exchange": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exchange"
-          },
-          "instrument_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Instrument Id"
-          },
-          "last_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Price"
-          },
-          "schema_version": {
-            "default": "1.0.0",
-            "title": "Schema Version",
-            "type": "string"
-          },
-          "symbol": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Symbol"
-          },
-          "timestamp": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timestamp"
-          },
-          "volume": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Volume"
-          }
-        },
-        "title": "QuoteResponse",
         "type": "object"
       },
       "ReportCreatedOut": {
@@ -5729,6 +6007,261 @@
         "title": "RestrictionsResponse",
         "type": "object"
       },
+      "RuleSetDto": {
+        "additionalProperties": false,
+        "description": "``RuleSet.to_dict()``: its decimals travel as strings, as the ledger stores them.",
+        "properties": {
+          "entry_window": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entry Window",
+            "type": "array"
+          },
+          "gap_max_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Max Pct"
+          },
+          "loss_cooldown_bars": {
+            "title": "Loss Cooldown Bars",
+            "type": "integer"
+          },
+          "min_rel_volume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Rel Volume"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "regime_filter": {
+            "title": "Regime Filter",
+            "type": "string"
+          },
+          "risk_fraction": {
+            "title": "Risk Fraction",
+            "type": "string"
+          },
+          "side": {
+            "title": "Side",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "time_exit_bars": {
+            "title": "Time Exit Bars",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "vwap_side": {
+            "title": "Vwap Side",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "params",
+          "side",
+          "regime_filter",
+          "vwap_side",
+          "entry_window",
+          "gap_max_pct",
+          "min_rel_volume",
+          "loss_cooldown_bars",
+          "time_exit_bars",
+          "risk_fraction",
+          "version"
+        ],
+        "title": "RuleSetDto",
+        "type": "object"
+      },
+      "RunConfigDto": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "holdout_days": {
+            "title": "Holdout Days",
+            "type": "integer"
+          },
+          "max_proposals": {
+            "title": "Max Proposals",
+            "type": "integer"
+          },
+          "min_round_trips": {
+            "title": "Min Round Trips",
+            "type": "integer"
+          },
+          "slice_days": {
+            "title": "Slice Days",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "train_days": {
+            "title": "Train Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "symbols",
+          "timeframe",
+          "start",
+          "end",
+          "train_days",
+          "slice_days",
+          "holdout_days",
+          "min_round_trips",
+          "max_proposals"
+        ],
+        "title": "RunConfigDto",
+        "type": "object"
+      },
+      "RunDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/RunConfigDto"
+          },
+          "equity": {
+            "items": {
+              "$ref": "#/components/schemas/EquityPoint"
+            },
+            "title": "Equity",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "final_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinalReportDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "hard_rails": {
+            "$ref": "#/components/schemas/HardRailsDto"
+          },
+          "holdout_used": {
+            "title": "Holdout Used",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "survivorship_note": {
+            "title": "Survivorship Note",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionDto"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Seconds"
+          }
+        },
+        "required": [
+          "run_id",
+          "strategy_id",
+          "state",
+          "started_at",
+          "finished_at",
+          "wall_seconds",
+          "error",
+          "config",
+          "hard_rails",
+          "versions",
+          "equity",
+          "holdout_used",
+          "final_report",
+          "survivorship_note"
+        ],
+        "title": "RunDetail",
+        "type": "object"
+      },
       "RunOut": {
         "properties": {
           "args": {
@@ -5791,6 +6324,62 @@
         "title": "RunStatusResponse",
         "type": "object"
       },
+      "RunSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "current_version": {
+            "title": "Current Version",
+            "type": "integer"
+          },
+          "cycles": {
+            "title": "Cycles",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "promotable": {
+            "title": "Promotable",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "strategy_id",
+          "state",
+          "started_at",
+          "error",
+          "cycles",
+          "current_version",
+          "promotable"
+        ],
+        "title": "RunSummary",
+        "type": "object"
+      },
       "RunSummaryOut": {
         "properties": {
           "args": {
@@ -5822,6 +6411,23 @@
           "created_at"
         ],
         "title": "RunSummaryOut",
+        "type": "object"
+      },
+      "RunsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "RunsResponse",
         "type": "object"
       },
       "SafetyKillSwitchResponse": {
@@ -6150,6 +6756,92 @@
         "title": "ScannerRunResponse",
         "type": "object"
       },
+      "Scorecard": {
+        "additionalProperties": false,
+        "properties": {
+          "expectancy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectancy"
+          },
+          "fees": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fees"
+          },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          },
+          "round_trips": {
+            "title": "Round Trips",
+            "type": "integer"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          }
+        },
+        "required": [
+          "net_pnl",
+          "max_drawdown_pct",
+          "win_rate",
+          "expectancy",
+          "profit_factor",
+          "round_trips",
+          "fees"
+        ],
+        "title": "Scorecard",
+        "type": "object"
+      },
       "SearchResultItem": {
         "additionalProperties": false,
         "description": "Single search result row.",
@@ -6444,43 +7136,53 @@
         "title": "StrategiesResponse",
         "type": "object"
       },
-      "SymbolsResponse": {
-        "additionalProperties": false,
+      "SystemStatus": {
+        "description": "Readiness, the data brokers with their health, who is asked first per\ncapability, the order venue's capability flags, and the live feed.",
         "properties": {
-          "schema_version": {
-            "default": "1.0.0",
-            "title": "Schema Version",
-            "type": "string"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "symbols": {
+          "brokers": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/CompatBrokerRow"
             },
-            "title": "Symbols",
+            "title": "Brokers",
             "type": "array"
           },
-          "universe": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Universe"
+          "capabilities": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "feed": {
+            "additionalProperties": true,
+            "title": "Feed",
+            "type": "object"
+          },
+          "primaries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Primaries",
+            "type": "object"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
-          "symbols",
-          "source"
+          "status",
+          "ready",
+          "brokers",
+          "primaries",
+          "capabilities",
+          "feed"
         ],
-        "title": "SymbolsResponse",
+        "title": "SystemStatus",
         "type": "object"
       },
       "ToolsOut": {
@@ -6498,6 +7200,106 @@
           "tools"
         ],
         "title": "ToolsOut",
+        "type": "object"
+      },
+      "TrialDto": {
+        "additionalProperties": false,
+        "properties": {
+          "scorecard": {
+            "$ref": "#/components/schemas/Scorecard"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "stress_scorecard": {
+            "$ref": "#/components/schemas/Scorecard"
+          }
+        },
+        "required": [
+          "scorecard",
+          "stress_scorecard",
+          "sharpe"
+        ],
+        "title": "TrialDto",
+        "type": "object"
+      },
+      "TriedDto": {
+        "additionalProperties": false,
+        "properties": {
+          "cycle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle"
+          },
+          "diff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "rule_hash": {
+            "title": "Rule Hash",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cycle",
+          "rule_hash",
+          "diff",
+          "status",
+          "reason",
+          "net_pnl"
+        ],
+        "title": "TriedDto",
+        "type": "object"
+      },
+      "TriedResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "tried": {
+            "items": {
+              "$ref": "#/components/schemas/TriedDto"
+            },
+            "title": "Tried",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tried"
+        ],
+        "title": "TriedResponse",
         "type": "object"
       },
       "ValidationError": {
@@ -6538,6 +7340,29 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VersionDto": {
+        "additionalProperties": false,
+        "properties": {
+          "rule_hash": {
+            "title": "Rule Hash",
+            "type": "string"
+          },
+          "rule_set": {
+            "$ref": "#/components/schemas/RuleSetDto"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "rule_hash",
+          "rule_set"
+        ],
+        "title": "VersionDto",
         "type": "object"
       },
       "VolSurfaceDiagnosticsRequest": {
@@ -6805,6 +7630,25 @@
         "title": "VolSurfaceResponse",
         "type": "object"
       },
+      "WindowDto": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "WindowDto",
+        "type": "object"
+      },
       "WorkspaceDetail": {
         "additionalProperties": false,
         "properties": {
@@ -6940,24 +7784,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/account": {
-      "get": {
-        "operationId": "get_account_account_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AccountResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Account"
-      }
-    },
     "/api/agent/coverage": {
       "get": {
         "description": "Where the lake's coverage for a symbol begins and ends.\n\nThe same function the agent's ``data_coverage`` tool calls, so a coverage\ncard and a model's answer cannot disagree about where the lake ends.",
@@ -7935,32 +8761,10 @@
         ]
       }
     },
-    "/api/charts/account": {
-      "get": {
-        "description": "Account snapshot for the chart host's account panel.\n\nReturns balance, margin, net P&L and the positions the engine is\ncurrently holding. Paper mode reports the paper broker's cash + positions;\nlive brokers report whatever ``get_account`` returns. No session means\nan empty snapshot (the panel shows its empty state).",
-        "operationId": "get_account_api_charts_account_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChartAccountResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Account",
-        "tags": [
-          "charts"
-        ]
-      }
-    },
-    "/api/charts/backtest": {
+    "/api/analytics/backtest": {
       "post": {
         "description": "Backtest one strategy over a datalake window via BacktestEngine.\n\nBody: {exchange, symbol, interval, from?, to?, strategy, params?,\ninitial_capital?}. The engine is the SAME spine live uses\n(ExecutionEngine + PositionAccountant + fees); this endpoint only wires\ndatalake bars into it. Trades come back as chart markers; the equity\ncurve as an overlayable line.\n\nThe engine is built by :func:`_backtest_engine`, so fees, slippage and\nthe cash gate are always on. A run whose capital cannot pay for a fill\nraises out of the engine and is answered 422 with the typed error\nenvelope \u2014 the alternative, which is what this route used to do, is a\n200 carrying a curve that flatters the strategy (AC-2).\n\nThe engine grinds the window bar by bar, so ``run`` is handed to a\nworker thread: ``/ws/stream`` shares this event loop, and a backtest\nleft on it stalls the live feed for its whole duration.",
-        "operationId": "run_backtest_api_charts_backtest_post",
+        "operationId": "run_backtest_api_analytics_backtest_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7999,137 +8803,10 @@
         ]
       }
     },
-    "/api/charts/book": {
-      "get": {
-        "description": "Chart-shaped working book: orders + positions in the trade tier's\nvocabulary (openalgo-charts Order/Position). Read-only; writes go\nthrough the existing /orders endpoints so they traverse the same\nexecution spine as every other client.",
-        "operationId": "get_book_api_charts_book_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BookResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Book",
-        "tags": [
-          "charts"
-        ]
-      }
-    },
-    "/api/charts/history/{exchange}:{symbol}": {
-      "get": {
-        "description": "Closed OHLCV bars for the chart, oldest first.\n\nSource precedence: parquet datalake first (offline, deterministic),\nbroker history as fallback when the datalake has nothing in-window.\nResponse carries ``last_closed_time`` so the live subscription knows\nwhere to take over \u2014 the server-side half of the never-cache-the-\nforming-bar rule.",
-        "operationId": "get_history_api_charts_history__exchange___symbol__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "exchange",
-            "required": true,
-            "schema": {
-              "title": "Exchange",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "symbol",
-            "required": true,
-            "schema": {
-              "title": "Symbol",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "interval",
-            "required": false,
-            "schema": {
-              "default": "5m",
-              "title": "Interval",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "from",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "From"
-            }
-          },
-          {
-            "in": "query",
-            "name": "to",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "To"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 5000,
-              "maximum": 20000,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HistoryResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get History",
-        "tags": [
-          "charts"
-        ]
-      }
-    },
-    "/api/charts/indicators": {
+    "/api/analytics/indicators": {
       "get": {
         "description": "The whole indicator catalogue: ids, param schemas, plot shapes.\n\nThe frontend builds its indicator menu entirely from this; adding an\nentry to the backend registry is the entire act of shipping an\nindicator to the UI.",
-        "operationId": "list_indicators_api_charts_indicators_get",
+        "operationId": "list_indicators_api_analytics_indicators_get",
         "responses": {
           "200": {
             "content": {
@@ -8148,10 +8825,10 @@
         ]
       }
     },
-    "/api/charts/indicators/compute": {
+    "/api/analytics/indicators/compute": {
       "post": {
         "description": "Compute one registered indicator over the SAME bar window the\nchart holds, so returned points are index-aligned with its bars.\n\nBody: {exchange, symbol, interval, from?, to?, id, params?}.\nPoints carry null (never NaN \u2014 json.dumps would emit a bare NaN and\nbreak JSON parsing) wherever the indicator has no value yet.",
-        "operationId": "compute_indicator_endpoint_api_charts_indicators_compute_post",
+        "operationId": "compute_indicator_endpoint_api_analytics_indicators_compute_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8190,10 +8867,10 @@
         ]
       }
     },
-    "/api/charts/profiles/{profile_id}": {
+    "/api/analytics/profiles/{profile_id}": {
       "post": {
         "description": "Compute one profile study (or the seasonality table) over the bar\nwindow the chart holds (stateless).\n\nBody: {id, params?, bars: [{time, open, high, low, close, volume}]}.\nSeasonality dispatches to ``compute_seasonality`` (it returns a table,\nnot a profile); every other id routes to ``compute_profile``. No\ndatalake or session is touched \u2014 bars come from the request body.",
-        "operationId": "compute_profile_endpoint_api_charts_profiles__profile_id__post",
+        "operationId": "compute_profile_endpoint_api_analytics_profiles__profile_id__post",
         "parameters": [
           {
             "in": "path",
@@ -8243,32 +8920,10 @@
         ]
       }
     },
-    "/api/charts/safety": {
-      "get": {
-        "description": "The whole safety picture in one call (AC-17).\n\nFeed state and last-event age, unresolved UNKNOWN orders with their age\nand correlation id, reconciliation drift counted by *derived* severity\nwith the time it was last checked, and per strategy its lifecycle\nstate, promotion status, report id and any promotion failures.\n\nThe handler is a shell: ``safety.build_safety_report`` derives every\nnumber, including the severity rule, so none of it can be tested only\nthrough HTTP. A session is optional and its absence is reported as\nabsent \u2014 an unbooted server is itself a safety fact, not a 500.",
-        "operationId": "get_safety_api_charts_safety_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SafetyWireResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Safety",
-        "tags": [
-          "charts"
-        ]
-      }
-    },
-    "/api/charts/scanner/run": {
+    "/api/analytics/scanner/run": {
       "post": {
         "description": "Run one discovered scanner across its universe via ScannerEngine.\n\nBody: {id, window_days?, as_of?}. The engine is the same one the strategy\nruntime uses; the market provider reads the datalake, so scanning is\noffline and deterministic (no broker calls). The scan is CPU/IO bound\nover every universe partition, so it runs in a worker thread \u2014 the\nevent loop must stay free for bar streaming while it grinds.\n\n``as_of`` is the decision instant: the clock the scan is made at,\nand the end of the provider read window.  It is required \u2014 a scan\nwith no clock has no \"as of\", and the old behaviour (a wall-clock\nwindow that the engine never even received, so every scan read\nnothing and reported a successful empty result) is the defect this\nreplaces.\n\nThree answers, and the status says which one it is:\n\n* 200 with ``results`` and a ``coverage`` object \u2014 the scan ran.\n  Coverage states how many instruments were readable, how many held\n  no bar, and how many of those held none because a read raised.  An\n  empty ``results`` here is the honest \"nothing matched\", and it is\n  only believed because the coverage beside it says the universe was\n  actually read.\n* 422 \u2014 the named window is one the datalake has nothing in.  The\n  caller chose an instant the record cannot answer.\n* 502 \u2014 the route's own input failed: a provider read raised, or the\n  scanner's universe was empty, so nothing could be read at all.  Not\n  the caller's request being wrong, and not this endpoint being\n  unavailable; the rationale is at the ``except`` below.",
-        "operationId": "run_scanner_api_charts_scanner_run_post",
+        "operationId": "run_scanner_api_analytics_scanner_run_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8307,10 +8962,10 @@
         ]
       }
     },
-    "/api/charts/seasonality": {
+    "/api/analytics/seasonality": {
       "post": {
         "description": "Monthly seasonality heatmap over a datalake bar window.\n\nBody: {exchange, symbol, interval, from?, to?, params?}. ``params``\naccepts the engine's camelCase settings (startYear, cutoffPercent,\n...) or snake_case; the query params above override the same keys\nwhen present. Bars come from the parquet datalake (offline, like\nthe compute endpoint) already in the {time, close} shape\n``compute_seasonality`` tabulates. An unknown symbol yields an\nempty table, never a 500.",
-        "operationId": "compute_seasonality_endpoint_api_charts_seasonality_post",
+        "operationId": "compute_seasonality_endpoint_api_analytics_seasonality_post",
         "parameters": [
           {
             "in": "query",
@@ -8495,10 +9150,10 @@
         ]
       }
     },
-    "/api/charts/strategies": {
+    "/api/analytics/strategies": {
       "get": {
         "description": "Auto-discovered strategies (extensions package) + scanners.",
-        "operationId": "list_strategies_api_charts_strategies_get",
+        "operationId": "list_strategies_api_analytics_strategies_get",
         "responses": {
           "200": {
             "content": {
@@ -8517,80 +9172,10 @@
         ]
       }
     },
-    "/api/charts/symbols": {
-      "get": {
-        "description": "Symbols available to chart, type-ahead ready.\n\n``source=datalake`` (default): every symbol actually in the datalake \u2014\nthe chart can only render what exists, so this is the honest list.\n``source=universe``: the universe CSV members (pre-datalake fallback).\nSearch (``q``) is a case-insensitive substring filter over the result.",
-        "operationId": "list_symbols_api_charts_symbols_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source",
-            "required": false,
-            "schema": {
-              "default": "datalake",
-              "title": "Source",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "universe",
-            "required": false,
-            "schema": {
-              "default": "nifty50",
-              "title": "Universe",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SymbolsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Symbols",
-        "tags": [
-          "charts"
-        ]
-      }
-    },
-    "/api/charts/transforms/{transform_id}": {
+    "/api/analytics/transforms/{transform_id}": {
       "post": {
         "description": "Rebucket a bar window through one series transform (stateless).\n\nBody: {id, params?, bars: [{time, open, high, low, close, volume}]}.\nNo datalake or session is touched \u2014 the chart posts its visible\nwindow and gets the transformed bars back verbatim.",
-        "operationId": "compute_transform_endpoint_api_charts_transforms__transform_id__post",
+        "operationId": "compute_transform_endpoint_api_analytics_transforms__transform_id__post",
         "parameters": [
           {
             "in": "path",
@@ -8637,6 +9222,341 @@
         "summary": "Compute Transform Endpoint",
         "tags": [
           "charts"
+        ]
+      }
+    },
+    "/api/brain/jobs": {
+      "post": {
+        "operationId": "post_job_api_brain_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Job",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/jobs/{job_id}": {
+      "get": {
+        "operationId": "get_job_api_brain_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDto"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Job",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/menu": {
+      "get": {
+        "operationId": "get_menu_api_brain_menu_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MenuResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Menu",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/proposals/{proposal_id}/discard": {
+      "post": {
+        "operationId": "discard_proposal_api_brain_proposals__proposal_id__discard_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscardResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Proposal",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs": {
+      "get": {
+        "operationId": "list_runs_api_brain_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_brain_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs/{run_id}/cycles": {
+      "get": {
+        "operationId": "get_cycles_api_brain_runs__run_id__cycles_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CyclesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Cycles",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs/{run_id}/jobs": {
+      "get": {
+        "operationId": "get_run_jobs_api_brain_runs__run_id__jobs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Jobs",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
+    "/api/brain/runs/{run_id}/tried": {
+      "get": {
+        "operationId": "get_tried_api_brain_runs__run_id__tried_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tried",
+        "tags": [
+          "brain"
         ]
       }
     },
@@ -8791,36 +9711,25 @@
         ]
       }
     },
-    "/api/intraday/restrictions/{exchange}:{symbol}": {
-      "get": {
-        "description": "Restriction facts for one instrument, or 404 when unknown.",
-        "operationId": "get_restrictions_api_intraday_restrictions__exchange___symbol__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "exchange",
-            "required": true,
-            "schema": {
-              "title": "Exchange",
-              "type": "string"
+    "/api/desk/evaluate": {
+      "post": {
+        "operationId": "evaluate_api_desk_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskEvaluateRequest"
+              }
             }
           },
-          {
-            "in": "path",
-            "name": "symbol",
-            "required": true,
-            "schema": {
-              "title": "Symbol",
-              "type": "string"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RestrictionsResponse"
+                  "$ref": "#/components/schemas/GateResultResponse"
                 }
               }
             },
@@ -8837,9 +9746,248 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Get Restrictions",
+        "summary": "Evaluate",
         "tags": [
-          "intraday"
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/orders/{order_id}/cancel": {
+      "post": {
+        "operationId": "cancel_order_api_desk_orders__order_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskCancelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Order",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "get_proposal_api_desk_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Proposal",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/proposals/{proposal_id}/confirm": {
+      "post": {
+        "operationId": "confirm_proposal_api_desk_proposals__proposal_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskConfirmResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Proposal",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/propose": {
+      "post": {
+        "operationId": "propose_api_desk_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/state": {
+      "get": {
+        "operationId": "desk_state_api_desk_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Desk State",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/workspace/heatmap": {
+      "post": {
+        "operationId": "sync_heatmap_route_api_desk_workspace_heatmap_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeatmapSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeatmapSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Heatmap Route",
+        "tags": [
+          "desk"
         ]
       }
     },
@@ -8879,47 +10027,6 @@
           }
         },
         "summary": "Lake Breadth",
-        "tags": [
-          "lake"
-        ]
-      }
-    },
-    "/api/lake/candles": {
-      "post": {
-        "operationId": "lake_candles_api_lake_candles_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LakeCandlesRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LakeCandlesResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Lake Candles",
         "tags": [
           "lake"
         ]
@@ -9315,9 +10422,49 @@
         ]
       }
     },
-    "/api/market/indian-heatmap": {
+    "/api/market/future-chain/{underlying}": {
       "get": {
-        "operationId": "indian_heatmap_api_market_indian_heatmap_get",
+        "description": "Future contracts on an underlying, derived from the loaded master.",
+        "operationId": "get_future_chain_api_market_future_chain__underlying__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "underlying",
+            "required": true,
+            "schema": {
+              "title": "Underlying",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FutureChainResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Future Chain"
+      }
+    },
+    "/api/market/heatmap": {
+      "get": {
+        "operationId": "indian_heatmap_api_market_heatmap_get",
         "responses": {
           "200": {
             "content": {
@@ -9334,6 +10481,289 @@
         "tags": [
           "market-overview"
         ]
+      }
+    },
+    "/api/market/history/{instrument}": {
+      "get": {
+        "description": "Bars, datalake first then broker. Without ``from`` the window is the\nlast 365 days for daily and longer bars, else the last 30 days.",
+        "operationId": "market_history_api_market_history__instrument__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument",
+            "required": true,
+            "schema": {
+              "title": "Instrument",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeframe",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "title": "Timeframe",
+              "type": "string"
+            }
+          },
+          {
+            "description": "epoch ms; default below",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "epoch ms; default below",
+              "title": "From"
+            }
+          },
+          {
+            "description": "epoch ms; default now",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "epoch ms; default now",
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market History",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/instruments": {
+      "get": {
+        "description": "Search instruments by query string.",
+        "operationId": "search_instruments_api_market_instruments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SearchResultItem"
+                  },
+                  "title": "Response Search Instruments Api Market Instruments Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Instruments"
+      }
+    },
+    "/api/market/news": {
+      "get": {
+        "operationId": "news_api_market_news_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "instruments",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Instruments",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatNewsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "News"
+      }
+    },
+    "/api/market/option-chain/{underlying}": {
+      "get": {
+        "description": "Option chain for an underlying.\n\n``underlying`` accepts ``EXCHANGE:SYMBOL`` (e.g. ``MCX:GOLD``), a\nregistry alias/key, or a bare symbol resolved from the loaded master.\nNFO/BFO chains come from the live REST endpoint (OI/volume/greeks);\nMCX and other non-NFO exchanges are derived from the instrument master.\nAn optional ``expiry`` (YYYY-MM-DD) filters to a single expiry.\n``live=true`` enriches the nearest expiry's strikes with real-time\nLTP / OI / volume (best-effort batch quotes for the ATM region).",
+        "operationId": "get_option_chain_api_market_option_chain__underlying__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "underlying",
+            "required": true,
+            "schema": {
+              "title": "Underlying",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expiry",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expiry"
+            }
+          },
+          {
+            "in": "query",
+            "name": "live",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Live",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionChainResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Option Chain"
       }
     },
     "/api/market/overview": {
@@ -9389,7 +10819,663 @@
         ]
       }
     },
-    "/api/research-artifacts": {
+    "/api/market/quotes/{instrument}": {
+      "get": {
+        "description": "One quote: 1 s cache, single flight, broker failover.",
+        "operationId": "market_quote_api_market_quotes__instrument__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument",
+            "required": true,
+            "schema": {
+              "title": "Instrument",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketQuote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Quote",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/restrictions/{exchange}:{symbol}": {
+      "get": {
+        "description": "Restriction facts for one instrument, or 404 when unknown.",
+        "operationId": "get_restrictions_api_market_restrictions__exchange___symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "exchange",
+            "required": true,
+            "schema": {
+              "title": "Exchange",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestrictionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Restrictions",
+        "tags": [
+          "intraday"
+        ]
+      }
+    },
+    "/api/mcp": {
+      "post": {
+        "description": "Handle one JSON-RPC 2.0 MCP request or notification over loopback HTTP.",
+        "operationId": "mcp_rpc_api_mcp_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Mcp Rpc",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/options/payoff": {
+      "post": {
+        "operationId": "options_payoff_api_options_payoff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionsPayoffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsPayoffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Options Payoff",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/options/strategy-compare": {
+      "post": {
+        "operationId": "options_compare_api_options_strategy_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionsCompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsCompareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Options Compare",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/options/volatility-surface": {
+      "post": {
+        "operationId": "volatility_surface_api_options_volatility_surface_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolSurfaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolSurfaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Volatility Surface",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/options/volatility-surface/diagnostics": {
+      "post": {
+        "operationId": "volatility_surface_diagnostics_api_options_volatility_surface_diagnostics_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolSurfaceDiagnosticsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolSurfaceDiagnosticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Volatility Surface Diagnostics",
+        "tags": [
+          "options"
+        ]
+      }
+    },
+    "/api/orders": {
+      "get": {
+        "operationId": "list_orders_api_orders_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrderResponse"
+                  },
+                  "title": "Response List Orders Api Orders Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Orders"
+      },
+      "post": {
+        "operationId": "place_order_api_orders_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceOrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Place Order"
+      }
+    },
+    "/api/orders/bracket": {
+      "post": {
+        "operationId": "place_bracket_order_api_orders_bracket_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BracketOrderRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Place Bracket Order"
+      }
+    },
+    "/api/orders/{order_id}": {
+      "delete": {
+        "operationId": "cancel_order_api_orders__order_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Order"
+      },
+      "get": {
+        "operationId": "get_order_api_orders__order_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Order"
+      },
+      "put": {
+        "operationId": "modify_order_api_orders__order_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Modify Order"
+      }
+    },
+    "/api/portfolio": {
+      "get": {
+        "description": "The session's own book and its account in one read, on the one wire\nconvention: numbers, ``ts`` in epoch milliseconds. Replaces ``/positions``,\n``/holdings`` and ``/account``.",
+        "operationId": "get_portfolio_api_portfolio_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Portfolio",
+        "tags": [
+          "portfolio"
+        ]
+      }
+    },
+    "/api/portfolio/export.csv": {
+      "get": {
+        "description": "CSV export over the canonical position rows (Node /api/portfolio/export.csv).\n\nSame header/columns as the Node desk export; values come from the core\nprojection rows, never a second book. Exempt from the response-model\nguard: a CSV download is not a JSON wire shape.",
+        "operationId": "export_portfolio_csv_api_portfolio_export_csv_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {},
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Portfolio positions as CSV"
+          }
+        },
+        "summary": "Export Portfolio Csv"
+      }
+    },
+    "/api/research/artifacts": {
       "get": {
         "operationId": "list_artifacts_api_research_artifacts_get",
         "parameters": [
@@ -9471,7 +11557,7 @@
         ]
       }
     },
-    "/api/research-artifacts/revision/{revision_id}": {
+    "/api/research/artifacts/revision/{revision_id}": {
       "get": {
         "operationId": "get_revision_api_research_artifacts_revision__revision_id__get",
         "parameters": [
@@ -9513,7 +11599,7 @@
         ]
       }
     },
-    "/api/research-artifacts/{artifact_id}": {
+    "/api/research/artifacts/{artifact_id}": {
       "get": {
         "operationId": "get_artifact_api_research_artifacts__artifact_id__get",
         "parameters": [
@@ -9555,7 +11641,7 @@
         ]
       }
     },
-    "/api/research-artifacts/{artifact_id}/compare": {
+    "/api/research/artifacts/{artifact_id}/compare": {
       "get": {
         "operationId": "compare_revisions_api_research_artifacts__artifact_id__compare_get",
         "parameters": [
@@ -9617,7 +11703,7 @@
         ]
       }
     },
-    "/api/research-artifacts/{artifact_id}/export": {
+    "/api/research/artifacts/{artifact_id}/export": {
       "get": {
         "operationId": "export_artifact_api_research_artifacts__artifact_id__export_get",
         "parameters": [
@@ -9701,9 +11787,9 @@
         ]
       }
     },
-    "/api/runs": {
+    "/api/research/runs": {
       "get": {
-        "operationId": "list_runs_api_runs_get",
+        "operationId": "list_runs_api_research_runs_get",
         "parameters": [
           {
             "in": "query",
@@ -9724,7 +11810,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ResearchRunListItem"
                   },
-                  "title": "Response List Runs Api Runs Get",
+                  "title": "Response List Runs Api Research Runs Get",
                   "type": "array"
                 }
               }
@@ -9748,7 +11834,7 @@
         ]
       },
       "post": {
-        "operationId": "submit_run_api_runs_post",
+        "operationId": "submit_run_api_research_runs_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9787,9 +11873,9 @@
         ]
       }
     },
-    "/api/runs/{run_id}": {
+    "/api/research/runs/{run_id}": {
       "get": {
-        "operationId": "get_run_api_runs__run_id__get",
+        "operationId": "get_run_api_research_runs__run_id__get",
         "parameters": [
           {
             "in": "path",
@@ -9829,9 +11915,9 @@
         ]
       }
     },
-    "/api/runs/{run_id}/preview": {
+    "/api/research/runs/{run_id}/preview": {
       "get": {
-        "operationId": "get_run_preview_api_runs__run_id__preview_get",
+        "operationId": "get_run_preview_api_research_runs__run_id__preview_get",
         "parameters": [
           {
             "in": "path",
@@ -9871,1279 +11957,9 @@
         ]
       }
     },
-    "/auth/login": {
-      "post": {
-        "description": "Bootstrap a server-side session.\n\nAccepts ``{\"password\": \"...\"}`` in the request body.  During the\nmigration window the password is checked against the configured API key\n(``app.state.api_key``).  A successful login:\n  - creates a fresh server-side session;\n  - writes an HttpOnly session cookie;\n  - returns a CSRF token for immediate client use.\n\nThe API key itself is never echoed in the response.",
-        "operationId": "login_auth_login_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Login Auth Login Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Login",
-        "tags": [
-          "auth"
-        ]
-      }
-    },
-    "/auth/logout": {
-      "post": {
-        "description": "Revoke the current session and clear the session cookie.\n\nIdempotent: always clears the cookie regardless of whether a valid session\nwas found.  A revoked session is immediately invalid for HTTP and WebSocket.",
-        "operationId": "logout_auth_logout_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Logout Auth Logout Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Logout",
-        "tags": [
-          "auth"
-        ]
-      }
-    },
-    "/auth/session": {
+    "/api/research/runs/{run_id}/status": {
       "get": {
-        "description": "Return non-secret session metadata.\n\nSafe to call on every page load or tab focus.  The response body never\ncontains the raw session ID, API key, or CSRF secret.\n\nWhen authenticated the response includes a ``csrf_token`` safe to hold\nin JavaScript memory (not localStorage/sessionStorage) for use as\n``X-CSRF-Token`` on mutations.",
-        "operationId": "read_session_auth_session_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Read Session Auth Session Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Read Session",
-        "tags": [
-          "auth"
-        ]
-      }
-    },
-    "/day-state": {
-      "get": {
-        "operationId": "day_state_day_state_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DayStateResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Day State"
-      }
-    },
-    "/desk/evaluate": {
-      "post": {
-        "operationId": "evaluate_desk_evaluate_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeskEvaluateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GateResultResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Evaluate",
-        "tags": [
-          "desk"
-        ]
-      }
-    },
-    "/desk/orders/{order_id}/cancel": {
-      "post": {
-        "operationId": "cancel_order_desk_orders__order_id__cancel_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "title": "Order Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeskCancelRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeskCancelResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Order",
-        "tags": [
-          "desk"
-        ]
-      }
-    },
-    "/desk/proposals/{proposal_id}": {
-      "get": {
-        "operationId": "get_proposal_desk_proposals__proposal_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "proposal_id",
-            "required": true,
-            "schema": {
-              "title": "Proposal Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProposalResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Proposal",
-        "tags": [
-          "desk"
-        ]
-      }
-    },
-    "/desk/proposals/{proposal_id}/confirm": {
-      "post": {
-        "operationId": "confirm_proposal_desk_proposals__proposal_id__confirm_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "proposal_id",
-            "required": true,
-            "schema": {
-              "title": "Proposal Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeskConfirmResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Confirm Proposal",
-        "tags": [
-          "desk"
-        ]
-      }
-    },
-    "/desk/propose": {
-      "post": {
-        "operationId": "propose_desk_propose_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeskProposeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProposalResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Propose",
-        "tags": [
-          "desk"
-        ]
-      }
-    },
-    "/desk/state": {
-      "get": {
-        "operationId": "desk_state_desk_state_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeskWorkspaceResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Desk State",
-        "tags": [
-          "desk"
-        ]
-      }
-    },
-    "/desk/workspace/heatmap": {
-      "post": {
-        "operationId": "sync_heatmap_route_desk_workspace_heatmap_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HeatmapSyncRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HeatmapSyncResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Sync Heatmap Route",
-        "tags": [
-          "desk"
-        ]
-      }
-    },
-    "/extensions": {
-      "get": {
-        "description": "List broker capability flags.",
-        "operationId": "list_extensions_extensions_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExtensionsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Extensions"
-      }
-    },
-    "/future-chain/{underlying}": {
-      "get": {
-        "description": "Future contracts on an underlying, derived from the loaded master.",
-        "operationId": "get_future_chain_future_chain__underlying__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "underlying",
-            "required": true,
-            "schema": {
-              "title": "Underlying",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FutureChainResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Future Chain"
-      }
-    },
-    "/health": {
-      "get": {
-        "operationId": "health_health_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Health"
-      }
-    },
-    "/health/live": {
-      "get": {
-        "operationId": "health_live_health_live_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Health Live"
-      }
-    },
-    "/health/ready": {
-      "get": {
-        "operationId": "health_ready_health_ready_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Health Ready"
-      }
-    },
-    "/history/{instrument_id}": {
-      "get": {
-        "description": "Get historical bars for an instrument.",
-        "operationId": "get_history_history__instrument_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "instrument_id",
-            "required": true,
-            "schema": {
-              "title": "Instrument Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "timeframe",
-            "required": false,
-            "schema": {
-              "default": "1d",
-              "title": "Timeframe",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 100,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/HistoryBar"
-                  },
-                  "title": "Response Get History History  Instrument Id  Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get History"
-      }
-    },
-    "/holdings": {
-      "get": {
-        "description": "Get holdings (long-term positions).",
-        "operationId": "get_holdings_holdings_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/HoldingRow"
-                  },
-                  "title": "Response Get Holdings Holdings Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Get Holdings"
-      }
-    },
-    "/metrics": {
-      "get": {
-        "operationId": "_metrics_endpoint_metrics_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": " Metrics Endpoint"
-      }
-    },
-    "/option-chain/{underlying}": {
-      "get": {
-        "description": "Option chain for an underlying.\n\n``underlying`` accepts ``EXCHANGE:SYMBOL`` (e.g. ``MCX:GOLD``), a\nregistry alias/key, or a bare symbol resolved from the loaded master.\nNFO/BFO chains come from the live REST endpoint (OI/volume/greeks);\nMCX and other non-NFO exchanges are derived from the instrument master.\nAn optional ``expiry`` (YYYY-MM-DD) filters to a single expiry.\n``live=true`` enriches the nearest expiry's strikes with real-time\nLTP / OI / volume (best-effort batch quotes for the ATM region).",
-        "operationId": "get_option_chain_option_chain__underlying__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "underlying",
-            "required": true,
-            "schema": {
-              "title": "Underlying",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "expiry",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Expiry"
-            }
-          },
-          {
-            "in": "query",
-            "name": "live",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Live",
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OptionChainResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Option Chain"
-      }
-    },
-    "/options/payoff": {
-      "post": {
-        "operationId": "options_payoff_options_payoff_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OptionsPayoffRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OptionsPayoffResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Options Payoff",
-        "tags": [
-          "options"
-        ]
-      }
-    },
-    "/options/strategy-compare": {
-      "post": {
-        "operationId": "options_compare_options_strategy_compare_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OptionsCompareRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OptionsCompareResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Options Compare",
-        "tags": [
-          "options"
-        ]
-      }
-    },
-    "/options/volatility-surface": {
-      "post": {
-        "operationId": "volatility_surface_options_volatility_surface_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VolSurfaceRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VolSurfaceResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Volatility Surface",
-        "tags": [
-          "options"
-        ]
-      }
-    },
-    "/options/volatility-surface/diagnostics": {
-      "post": {
-        "operationId": "volatility_surface_diagnostics_options_volatility_surface_diagnostics_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VolSurfaceDiagnosticsRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VolSurfaceDiagnosticsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Volatility Surface Diagnostics",
-        "tags": [
-          "options"
-        ]
-      }
-    },
-    "/orders": {
-      "get": {
-        "operationId": "list_orders_orders_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/OrderResponse"
-                  },
-                  "title": "Response List Orders Orders Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Orders"
-      },
-      "post": {
-        "operationId": "place_order_orders_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PlaceOrderRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Place Order"
-      }
-    },
-    "/orders/bracket": {
-      "post": {
-        "operationId": "place_bracket_order_orders_bracket_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BracketOrderRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Place Bracket Order"
-      }
-    },
-    "/orders/{order_id}": {
-      "delete": {
-        "operationId": "cancel_order_orders__order_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "title": "Order Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Order"
-      },
-      "get": {
-        "operationId": "get_order_orders__order_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "title": "Order Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Order"
-      },
-      "put": {
-        "operationId": "modify_order_orders__order_id__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "order_id",
-            "required": true,
-            "schema": {
-              "title": "Order Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Key"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OrderUpdateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Modify Order"
-      }
-    },
-    "/portfolio/export.csv": {
-      "get": {
-        "description": "CSV export over the canonical position rows (Node /api/portfolio/export.csv).\n\nSame header/columns as the Node desk export; values come from the core\nprojection rows, never a second book. Exempt from the response-model\nguard: a CSV download is not a JSON wire shape.",
-        "operationId": "export_portfolio_csv_portfolio_export_csv_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/csv": {},
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Portfolio positions as CSV"
-          }
-        },
-        "summary": "Export Portfolio Csv"
-      }
-    },
-    "/positions": {
-      "get": {
-        "operationId": "get_positions_positions_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "instrument",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Instrument"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PositionResponse"
-                  },
-                  "title": "Response Get Positions Positions Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Positions"
-      }
-    },
-    "/quotes/{exchange}:{symbol}": {
-      "get": {
-        "description": "Get real-time quote for an instrument.",
-        "operationId": "get_quote_quotes__exchange___symbol__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "exchange",
-            "required": true,
-            "schema": {
-              "title": "Exchange",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "symbol",
-            "required": true,
-            "schema": {
-              "title": "Symbol",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/QuoteResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Quote"
-      }
-    },
-    "/runs/{run_id}/status": {
-      "get": {
-        "operationId": "run_status_runs__run_id__status_get",
+        "operationId": "run_status_api_research_runs__run_id__status_get",
         "parameters": [
           {
             "in": "path",
@@ -11180,9 +11996,9 @@
         "summary": "Run Status"
       }
     },
-    "/safety": {
+    "/api/safety": {
       "get": {
-        "operationId": "safety_status_safety_get",
+        "operationId": "safety_status_api_safety_get",
         "responses": {
           "200": {
             "content": {
@@ -11201,9 +12017,9 @@
         ]
       }
     },
-    "/safety/kill-switch": {
+    "/api/safety/kill-switch": {
       "post": {
-        "operationId": "safety_kill_switch_safety_kill_switch_post",
+        "operationId": "safety_kill_switch_api_safety_kill_switch_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -11242,9 +12058,9 @@
         ]
       }
     },
-    "/safety/live-orders": {
+    "/api/safety/live-orders": {
       "post": {
-        "operationId": "safety_live_orders_safety_live_orders_post",
+        "operationId": "safety_live_orders_api_safety_live_orders_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -11283,158 +12099,117 @@
         ]
       }
     },
-    "/search": {
+    "/api/safety/report": {
       "get": {
-        "description": "Search instruments by query string.",
-        "operationId": "search_instruments_search_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": true,
-            "schema": {
-              "title": "Q",
-              "type": "string"
-            }
-          }
-        ],
+        "description": "The whole safety picture in one call (AC-17): feed state, unresolved\nUNKNOWN orders, reconciliation drift by derived severity, and each\nstrategy's lifecycle. ``build_safety_report`` derives every number. No\nsession is reported as absent, not as an error: an unbooted server is\nitself a safety fact.",
+        "operationId": "safety_report_api_safety_report_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SearchResultItem"
-                  },
-                  "title": "Response Search Instruments Search Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/SafetyWireResponse"
                 }
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Search Instruments"
+        "summary": "Safety Report",
+        "tags": [
+          "safety"
+        ]
       }
     },
-    "/v1/brokers": {
+    "/api/system/day-state": {
       "get": {
-        "operationId": "brokers_v1_brokers_get",
+        "operationId": "day_state_api_system_day_state_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CompatBrokersResponse"
+                  "$ref": "#/components/schemas/DayStateResponse"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Brokers"
+        "summary": "Day State"
       }
     },
-    "/v1/health": {
+    "/api/system/status": {
       "get": {
-        "operationId": "compat_health_v1_health_get",
+        "operationId": "system_status_api_system_status_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CompatHealthResponse"
+                  "$ref": "#/components/schemas/SystemStatus"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Compat Health"
+        "summary": "System Status",
+        "tags": [
+          "system"
+        ]
       }
     },
-    "/v1/news": {
+    "/health/live": {
       "get": {
-        "operationId": "news_v1_news_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "instruments",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Instruments",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "broker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Broker"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maximum": 50,
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Page Size"
-            }
-          }
-        ],
+        "operationId": "health_live_health_live_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CompatNewsResponse"
+                  "$ref": "#/components/schemas/HealthResponse"
                 }
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
+          }
+        },
+        "summary": "Health Live"
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "health_ready_health_ready_get",
+        "responses": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/HealthResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Successful Response"
           }
         },
-        "summary": "News"
+        "summary": "Health Ready"
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "_metrics_endpoint_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": " Metrics Endpoint"
       }
     }
   }

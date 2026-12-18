@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tradex_interfaces.agent import server as agent_server
-from tradex_interfaces.agent.events import parse_sse_block
-from tradex_interfaces.agent.llm import AgentConfigError, ToolCall
-from tradex_interfaces.agent.schemas import ALLOWED_TOOL_NAMES, TOOL_SPECS
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent import server as agent_server
+from tradex_agent.events import parse_sse_block
+from tradex_agent.llm import AgentConfigError, ToolCall
+from tradex_agent.schemas import ALLOWED_TOOL_NAMES, TOOL_SPECS
+from tradex_agent.store import AgentStore
 from tradex_interfaces.routes.agent import MAX_MESSAGE_CHARS, router
 
 
@@ -22,8 +24,6 @@ def _sse(text: str) -> list[dict]:
 def app(tmp_path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = AgentStore(tmp_path / "agent.db")
     return app
 
@@ -213,26 +213,61 @@ def test_a_run_is_listed_and_fetchable(client, app, scripted, monkeypatch) -> No
     assert client.get("/api/agent/runs/nope").status_code == 404
 
 
-def test_a_configured_key_gates_every_agent_route(client, app, scripted) -> None:
-    app.state.api_key = "secret"
-    app.state.agent_model = scripted(text="hello")
-    assert client.get("/api/agent/tools").status_code == 401
-    sid = _new_session_auth(client)
-    r = client.post(
-        f"/api/agent/sessions/{sid}/messages",
-        json={"text": "hi"},
-        headers={"x-api-key": "secret"},
-    )
-    assert r.status_code == 200
-
-
-def _new_session_auth(client: TestClient) -> str:
-    r = client.post("/api/agent/sessions", json={}, headers={"x-api-key": "secret"})
-    return r.json()["session_id"]
-
-
 def test_the_real_app_mounts_the_agent_router(tmp_path, monkeypatch) -> None:
     from tradex_interfaces.fastapi_app import create_app
 
     client = TestClient(create_app(session=None))
     assert client.get("/api/agent/tools").status_code == 200
+
+
+def test_a_silent_turn_sends_keepalives_that_are_not_stored(client, app, monkeypatch) -> None:
+    """A slow model round must not look like a dead stream to the chat page."""
+    import time
+
+    from tradex_agent.llm import ChatMessage
+    from tradex_interfaces.routes import agent as agent_routes
+
+    class _Slow:
+        def complete(self, messages, tools):
+            time.sleep(0.3)
+            return ChatMessage(role="assistant", content="done")
+
+    monkeypatch.setattr(agent_routes, "_KEEPALIVE_S", 0.05)
+    app.state.agent_model = _Slow()
+    sid = _new_session(client)
+    r = client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "hi"})
+    kinds = [b["event"] for b in _sse(r.text)]
+    assert "llm_waiting" in kinds and kinds[-1] == "turn.done"
+    replayed = [b["event"] for b in _sse(client.get(f"/api/agent/sessions/{sid}/events").text)]
+    assert "llm_waiting" not in replayed and replayed[-1] == "turn.done"
+
+
+def test_a_second_turn_is_refused_while_one_is_running(client, app, scripted) -> None:
+    import threading
+
+    app.state.agent_model = scripted([], "ok")
+    sid = _new_session(client)
+    app.state.agent_cancels = {sid: threading.Event()}  # a turn in flight
+    r = client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "again"})
+    assert r.status_code == 409 and "still answering" in r.json()["detail"]
+    # ...and once it ends the session takes a message again.
+    app.state.agent_cancels.clear()
+    r = client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "again"})
+    assert r.status_code == 200
+    assert sid not in app.state.agent_cancels
+
+
+def test_a_tool_can_call_the_apps_own_routes(client, app, scripted) -> None:
+    """`_api` runs the app's route in-process from the turn's worker thread."""
+
+    @app.get("/api/safety")
+    def _safety() -> dict:
+        return {"orders_allowed": False, "orders_allowed_reason": "kill switch"}
+
+    app.state.agent_model = model = scripted([ToolCall("get_trading_state", {})], "halted")
+    sid = _new_session(client)
+    r = client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "can I trade?"})
+    assert [b["event"] for b in _sse(r.text)][-1] == "turn.done"
+    seen = json.loads(model.seen[1][-1].content)
+    assert seen["safety"]["orders_allowed_reason"] == "kill switch"
+    assert seen["day"]["error"] == "http_404"  # a missing route is a stated failure

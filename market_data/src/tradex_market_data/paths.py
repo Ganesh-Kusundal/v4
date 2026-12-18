@@ -137,4 +137,22 @@ def lake_lock(root: Path | str) -> Iterator[None]:
         rlock.release()
 
 
-__all__ = ["datalake_root", "lake_lock", "store_lake_root"]
+#: Market Overview benchmarks stored in the lake beside the equity universe:
+#: lake symbol -> the Dhan master instrument (exchange, symbol) it comes from.
+#: Lake symbols carry no spaces (they are partition names). Stock analytics
+#: (breadth, screeners, momentum) must leave these out: an index is not a stock.
+BENCHMARK_SYMBOLS: dict[str, tuple[str, str]] = {
+    "NIFTY": ("IDX", "NIFTY"),
+    "BANKNIFTY": ("IDX", "BANKNIFTY"),
+    "SENSEX": ("IDX", "SENSEX"),
+    "INDIAVIX": ("IDX", "INDIA VIX"),
+    "NIFTYIT": ("IDX", "NIFTYIT"),
+    "NIFTYAUTO": ("IDX", "NIFTY AUTO"),
+    "NIFTYPHARMA": ("IDX", "NIFTY PHARMA"),
+    "NIFTYFMCG": ("IDX", "NIFTY FMCG"),
+    "NIFTYMETAL": ("IDX", "NIFTY METAL"),
+    "NIFTYENERGY": ("IDX", "NIFTY ENERGY"),
+    "GOLDBEES": ("NSE", "GOLDBEES"),
+}
+
+__all__ = ["BENCHMARK_SYMBOLS", "datalake_root", "lake_lock", "store_lake_root"]

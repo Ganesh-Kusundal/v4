@@ -79,8 +79,7 @@ export function IntradayChartSidecar({
       void activeRange;
       const payload = await api.getChartHistory(`NSE:${cleanSymbol}`, { interval });
       if (reqId !== reqIdRef.current) return;
-      const rows = (Array.isArray(payload.bars) ? payload.bars : []) as Array<Record<string, unknown>>;
-      setBars(rows.map(toPriceBar));
+      setBars(payload.bars.map((bar) => toPriceBar({ ...bar })));
       setSource(payload.source || "unavailable");
       setLastFetchedAt(
         new Date().toLocaleTimeString("en-IN", {
@@ -236,7 +235,7 @@ export function IntradayChartSidecar({
                 )}
               >
                 <Wifi className="h-2.5 w-2.5" aria-hidden="true" />
-                <span>{wsStatus === "live" ? "Live WS" : wsStatus === "connecting" ? "Connecting WS" : "60s Poll"}</span>
+                <span>{wsStatus === "live" ? "Live WS" : wsStatus === "connecting" ? "Connecting WS" : wsStatus === "delayed" ? "No live feed" : "60s Poll"}</span>
               </span>
               <span className="font-mono tabular-nums">
                 {mergedBars.length} bars

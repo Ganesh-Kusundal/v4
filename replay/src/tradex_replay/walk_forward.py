@@ -54,6 +54,7 @@ from tradex_analytics.research_validity import (
 from tradex_domain import Timeframe
 
 from tradex_replay.backtest import BacktestResult
+from tradex_replay.drivers import last_mark_per_timestamp
 from tradex_replay.optimization import _default_score
 
 log = logging.getLogger(__name__)
@@ -141,6 +142,9 @@ class WalkForwardStep:
     #: gaps too.
     oos_start: datetime | None = None
     oos_end: datetime | None = None
+    #: The scored bars' timestamps, one per point of :attr:`oos_equity_curve`
+    #: after its seed, so the stitched series can keep one point per bar time.
+    oos_stamps: tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +168,8 @@ class WalkForwardReport:
     #: here so a report is judged on the series it graded: a caller that
     #: recomputed a Sharpe from the per fold results would be reading a different
     #: object, which is the mistake this whole report exists to prevent.
+    #: One point per bar time (the last mark of each), not per event, so a
+    #: multi-symbol run is annualised per bar like a single-symbol one.
     oos_equity_curve: tuple[float, ...] = ()
 
     @property
@@ -734,6 +740,7 @@ def _fold(
         oos_equity_curve=oos_equity_segment(oos, len(oos_bars)),
         oos_start=stamps[0] if stamps else None,
         oos_end=stamps[-1] if stamps else None,
+        oos_stamps=tuple(getattr(bar, "timestamp", None) for bar in oos_bars),
     )
 
 
@@ -781,7 +788,11 @@ def _stitched_curve(steps: Sequence[WalkForwardStep]) -> list[float]:
     object, and the one thing a validation report must not do is take a number
     from somewhere other than the series it graded.
     """
-    segments = [s.oos_equity_curve for s in steps if len(s.oos_equity_curve) > 1]
+    segments = [
+        last_mark_per_timestamp(s.oos_equity_curve, s.oos_stamps)
+        for s in steps
+        if len(s.oos_equity_curve) > 1
+    ]
     if segments:
         stitched: list[float] = [segments[0][0]]
         for seg in segments:

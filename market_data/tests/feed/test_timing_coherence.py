@@ -9,7 +9,6 @@ stale window that feeds it has even elapsed).
 from __future__ import annotations
 
 import pytest
-
 from tradex_brokers.common.ws_shared import WS_PING_INTERVAL, WS_PING_TIMEOUT
 from tradex_market_data.config import GatewayConfig
 

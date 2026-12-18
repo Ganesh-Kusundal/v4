@@ -47,11 +47,38 @@ def _extra_routers() -> list[Any]:
 
 
 def build_schema() -> dict[str, Any]:
-    """The OpenAPI document: the INT-registered app plus W4A's pending routers."""
+    """The OpenAPI document: the INT-registered app plus W4A's pending routers.
+
+    ``create_app`` now registers all five W4A routers itself, so re-including
+    them here would duplicate every operation (FastAPI warns ``Duplicate
+    Operation ID`` and the snapshot carries each route twice). Skip any extra
+    router whose endpoints are already on the app; include only genuinely
+    pending ones, which is what ``_extra_routers`` exists for.
+    """
     from tradex_interfaces.fastapi_app import create_app
 
     app = create_app()
+    # Key by (path, method) from the app's own OpenAPI document, not by
+    # endpoint identity: factory-built routers (desk/research/
+    # market_overview) mint fresh endpoint closures per call, and
+    # ``app.routes`` may hold lazy ``_IncludedRouter`` wrappers without
+    # ``path``. The document is the same surface ``include_router`` adds to.
+    registered = {
+        (path, method.upper())
+        for path, item in app.openapi().get("paths", {}).items()
+        for method in item
+    }
+
+    def _already_registered(router: Any) -> bool:
+        return all(
+            (route.path, method) in registered
+            for route in router.routes
+            for method in (getattr(route, "methods", None) or ())
+        )
+
     for router in _extra_routers():
+        if _already_registered(router):
+            continue
         app.include_router(router)
     schema: dict[str, Any] = app.openapi()
     assert isinstance(schema, dict)

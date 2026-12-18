@@ -2,7 +2,7 @@
  * The one stream connection (W4E T1/T3). The only `WebSocket` site in the
  * frontend.
  *
- * Protocol (W3D): socket `/stream?stream=<id>&from_seq=<n>`; every frame is
+ * Protocol (W3D): socket `/api/stream?stream=<id>&from_seq=<n>`; every frame is
  * an envelope `{v, stream, seq, type, ts_event, ts_emit, source, payload}`
  * with a per-stream `seq`. Legacy bare fields are mirrored at top level by
  * the server until 4c, so this module normalises each frame to the envelope
@@ -52,7 +52,10 @@ export function normalizeEnvelope(raw: Record<string, unknown>): Envelope | null
 }
 
 type Listener = (envelope: Envelope) => void;
-type StatusListener = (status: "connecting" | "live" | "reconnecting" | "idle") => void;
+/** `delayed`: the socket is open but the server has no tick feed (paper), so
+ * prices are last-known values and nothing will stream. */
+export type StreamStatus = "connecting" | "live" | "delayed" | "reconnecting" | "idle";
+type StatusListener = (status: StreamStatus) => void;
 
 export class StreamClient {
   private ws: WebSocket | null = null;
@@ -64,11 +67,20 @@ export class StreamClient {
   private attempt = 0;
   private disposed = false;
   private seenAgentIds = new Set<string>();
+  /** Instruments the page wants, with how many holders each has. The socket
+   * is told only on 0 -> 1 and 1 -> 0, and the whole set is sent again
+   * whenever the server starts a stream that does not know it. */
+  private wanted = new Map<string, number>();
+  /** Other commands issued while the socket was still opening. */
+  private pending: string[] = [];
+  /** False once a subscribe ack says the server has no tick feed. */
+  private feedLive = true;
 
   constructor(private urlFactory: () => string) {}
 
-  get status(): "connecting" | "live" | "reconnecting" | "idle" {
-    return this.ws?.readyState === WebSocket.OPEN ? "live" : this.disposed ? "idle" : "connecting";
+  get status(): StreamStatus {
+    if (this.ws?.readyState === WebSocket.OPEN) return this.feedLive ? "live" : "delayed";
+    return this.disposed ? "idle" : "connecting";
   }
 
   on(listener: Listener): () => void {
@@ -86,7 +98,7 @@ export class StreamClient {
     };
   }
 
-  private emitStatus(status: "connecting" | "live" | "reconnecting" | "idle"): void {
+  private emitStatus(status: StreamStatus): void {
     for (const listener of this.statusListeners) listener(status);
   }
 
@@ -127,11 +139,16 @@ export class StreamClient {
     const query = params.toString();
     const ws = new WebSocket(query ? `${base}?${query}` : base);
     this.ws = ws;
+    // A resumed stream still holds its subscriptions on the server; a
+    // connection without a stream id starts with none.
+    const resuming = this.streamId !== null;
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.attempt = 0;
-      this.emitStatus("live");
+      if (!resuming) this.resubscribe();
+      for (const message of this.pending.splice(0)) ws.send(message);
+      this.emitStatus(this.status);
     };
     ws.onmessage = (event) => {
       if (this.ws !== ws) return;
@@ -146,6 +163,16 @@ export class StreamClient {
       if (envelope.stream) this.streamId = this.streamId ?? envelope.stream;
       if (envelope.type === "stream_opened" && typeof envelope.payload.stream === "string") {
         this.streamId = envelope.payload.stream;
+        // The server did not know our stream (restart, or the detach grace
+        // ran out): it has no subscriptions for us, so send them again.
+        if (envelope.payload.resumed === false) this.resubscribe();
+      }
+      if (envelope.type === "subscribed") {
+        const live = (envelope.payload.feed as { live?: unknown } | undefined)?.live;
+        if (typeof live === "boolean" && live !== this.feedLive) {
+          this.feedLive = live;
+          this.emitStatus(this.status);
+        }
       }
       const checked = checkSeq(this.seqs, envelope);
       this.seqs = checked.state;
@@ -172,18 +199,52 @@ export class StreamClient {
     };
   }
 
+  private get open(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
   send(message: Record<string, unknown>): void {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
+    const text = JSON.stringify(message);
+    if (this.open) this.ws!.send(text);
+    // Still opening: keep it for onopen instead of dropping it. Bounded, so
+    // a socket that never opens cannot grow this without limit.
+    else if (!this.disposed && this.pending.length < 100) this.pending.push(text);
+  }
+
+  private sendSubscribe(instruments: string[]): void {
+    if (instruments.length && this.open) {
+      this.ws!.send(JSON.stringify({ type: "subscribe", instruments, depth: "off", snapshot: true }));
     }
   }
 
+  private resubscribe(): void {
+    this.sendSubscribe([...this.wanted.keys()]);
+  }
+
   subscribe(instruments: string[]): void {
-    if (instruments.length) this.send({ type: "subscribe", instruments, depth: "off", snapshot: true });
+    const fresh: string[] = [];
+    for (const id of instruments) {
+      const holders = this.wanted.get(id) ?? 0;
+      this.wanted.set(id, holders + 1);
+      if (holders === 0) fresh.push(id);
+    }
+    // Not open yet: onopen sends the whole wanted set.
+    this.sendSubscribe(fresh);
   }
 
   unsubscribe(instruments: string[]): void {
-    if (instruments.length) this.send({ type: "unsubscribe", instruments });
+    const gone: string[] = [];
+    for (const id of instruments) {
+      const holders = this.wanted.get(id) ?? 0;
+      if (holders <= 1) {
+        if (this.wanted.delete(id)) gone.push(id);
+      } else {
+        this.wanted.set(id, holders - 1);
+      }
+    }
+    if (gone.length && this.open) {
+      this.ws!.send(JSON.stringify({ type: "unsubscribe", instruments: gone }));
+    }
   }
 
   subscribeBars(bars: Array<{ instrument: string; interval: string }>): void {
@@ -248,7 +309,7 @@ export function getStreamClient(): StreamClient {
   if (!singleton) {
     singleton = new StreamClient(() => {
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      return `${proto}//${window.location.host}/stream`;
+      return `${proto}//${window.location.host}/api/stream`;
     });
   }
   return singleton;

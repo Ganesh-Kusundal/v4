@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-// W4F: the Node backend is deleted. Dev is plain Vite, which proxies every
-// API/stream namespace to the Python core; production serving is the core's
-// static mount. These tests pin that decision.
+// W4F: the Node backend is deleted. The UI is plain Vite on its own port, dev
+// (`vite`) and built (`vite preview`), and both proxy the /api namespace to the
+// Python core, which serves no pages. These tests pin that decision.
 describe("Vite dev proxy to the Python core", () => {
   const root = path.resolve(__dirname, "../..");
   const config = fs.readFileSync(path.join(root, "vite.config.ts"), "utf8");
@@ -14,13 +14,18 @@ describe("Vite dev proxy to the Python core", () => {
     devDependencies: Record<string, string>;
   };
 
-  it("proxies API and stream namespaces to the core with ws enabled", () => {
-    expect(config).toContain("proxy");
-    expect(config).toContain("ws");
+  it("proxies the one /api namespace to the core with ws enabled", () => {
     expect(config).toContain("127.0.0.1:8000");
-    for (const prefix of ["/api", "/ws", "/stream"]) {
-      expect(config).toContain(`"${prefix}"`);
-    }
+    expect(config).toContain("ws: true");
+    const proxy = config.slice(config.indexOf("proxy: {"), config.indexOf("build: {"));
+    // One entry: every REST call and the stream live under /api.
+    expect(proxy.match(/^\s+"[^"]+": \{$/gm)?.map((line) => line.trim())).toEqual(['"/api": {']);
+  });
+
+  it("the built UI is served by vite preview with the same host, port and proxy", () => {
+    expect(config).toContain("preview: ui,");
+    expect(config).toContain("server: { ...ui,");
+    expect(pkg.scripts.preview).toBe("vite preview");
   });
 
   it("dev script is plain vite (no Node server)", () => {
@@ -36,10 +41,11 @@ describe("Vite dev proxy to the Python core", () => {
     for (const dep of ["@types/express", "@types/ws", "tsx"]) {
       expect(pkg.devDependencies[dep]).toBeUndefined();
     }
-    // zod stays: openui widgets and shared/schemas use it.
+    // zod stays: the openui widgets use it.
     expect(pkg.dependencies.zod).toBeDefined();
-    // openapi-typescript stays: it is the client generator.
-    expect(pkg.devDependencies["openapi-typescript"]).toBeDefined();
+    // The client generator stays, pinned in the script: it cannot be a
+    // devDependency because it requires TypeScript 5 and this project is on 7.
+    expect(pkg.scripts["gen:api"]).toContain("openapi-typescript@7.13.0");
   });
 
   it("the Node server and backend tree are gone", () => {

@@ -42,7 +42,8 @@
       "runtime": "اتصال کارگزاران و وضعیت اجرای معاملات را بررسی کنید.",
       "settings": "مدل‌ها، منابع داده و اتصال کارگزاران را تنظیم کنید.",
       "researchArtifacts": "تحلیل‌های مبتنی بر شواهد را میان نشست‌ها ذخیره و دوباره استفاده کنید.",
-      "researchLab": "هزینه‌ها، پارامترهای ثابت خارج از نمونه، تعریف عوامل و شواهد ذخیره‌شده را بررسی کنید."
+      "researchLab": "هزینه‌ها، پارامترهای ثابت خارج از نمونه، تعریف عوامل و شواهد ذخیره‌شده را بررسی کنید.",
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
     },
     "instructions": {
       "reports": "ابتدا از دستیار پژوهش بخواهید راهبردی را پس‌آزمایی کند، سپس نتیجه را اینجا باز کنید. PDFها و سایر اسناد ساخته‌شده در گفتگو را از همان گفتگو دریافت کنید.",
@@ -52,7 +53,8 @@
       "runtime": "ابتدا در تنظیمات یا سبد دارایی یک اتصال کارگزاری بسازید. عملیات قابل استفاده به قابلیت‌های کارگزار و مجوز شما بستگی دارد.",
       "settings": "برای شروع یک مدل تنظیم کنید. منابع داده یا اتصال کارگزاران را بر اساس نیاز اضافه کنید؛ پژوهش با داده‌های عمومی به حساب کارگزاری نیاز ندارد.",
       "researchArtifacts": "تحلیل‌های قبلی را جستجو کنید، هر بازبینی را باز کنید یا با شواهد جدید یک بازبینی پیوندی بسازید. نتایج قبلی تغییر نمی‌کند.",
-      "researchLab": "هزینه‌ها، پارامترهای ثابت خارج از نمونه، تعریف عوامل و شواهد ذخیره‌شده را بررسی کنید."
+      "researchLab": "هزینه‌ها، پارامترهای ثابت خارج از نمونه، تعریف عوامل و شواهد ذخیره‌شده را بررسی کنید.",
+      "brainLab": "Start a run with the tradex-brain command, then open it here to read each slice."
     }
   },
   "layout": {
@@ -82,7 +84,8 @@
     "about": "درباره",
     "sessionsLoadFailed": "گفتگوها بارگذاری نمی‌شوند.",
     "researchArtifacts": "خروجی‌های پژوهش",
-    "researchLab": "آزمایشگاه پژوهش"
+    "researchLab": "آزمایشگاه پژوهش",
+    "brainLab": "Brain Lab"
   },
   "researchArtifacts": {
     "compareTitle": "مقایسه بازبینی‌ها",
@@ -872,7 +875,7 @@
   },
   "options": {
     "title": "آزمایشگاه آپشن",
-    "subtitle": "سازنده استراتژی، بازده سررسید، ماتریس سناریوی قیمت×IV، گریک‌های پورتفولیو و زنجیره زنده آپشن آمریکا.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "فقط پژوهشی. قیمت‌گذاری نظری و خروجی سناریوها برآورد مدل‌اند، نه توصیه سرمایه‌گذاری.",
     "errorGeneric": "تحلیل ناموفق بود",
     "exportJson": "صادرات JSON",
@@ -890,7 +893,12 @@
       "ironCondor": "آیرون کاندور",
       "ironButterfly": "آیرون باترفلای",
       "callButterfly": "باترفلای کال",
-      "ratioCallSpread": "اسپرد کال نسبتی"
+      "ratioCallSpread": "اسپرد کال نسبتی",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "سازنده استراتژی",
@@ -1014,7 +1022,7 @@
       "tolerance": "رواداری"
     },
     "chain": {
-      "title": "زنجیره آپشن آمریکا",
+      "title": "زنجیره اختیار",
       "ticker": "نماد",
       "expiration": "سررسید",
       "load": "بارگذاری",
@@ -1033,7 +1041,16 @@
       "atm": "برابر",
       "noData": "برای این انتخاب قراردادی برنگشت.",
       "errorTitle": "زنجیره آپشن در دسترس نیست",
-      "retry": "تلاش دوباره"
+      "retry": "تلاش دوباره",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "قیمت‌های سررسید (اختیاری، جداشده با ویرگول)",
@@ -1062,6 +1079,27 @@
       "scenarioBasis": "هر دو راهبرد از درخواست تکمیل‌شده و شبکه مشترک قیمت × نوسان استفاده می‌کنند. اختلاف، راهبرد منهای مبنا و صرفاً توصیفی است.",
       "deltaGrid": "اختلاف سود و زیان",
       "gridCapped": "شبکه‌های مقایسه حداکثر از {{count}} نقطه قیمت استفاده می‌کنند."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {
@@ -1955,6 +1993,275 @@
     "rolling": "غلتان",
     "expanding": "گسترش‌یابنده",
     "invalidChoices": "برای هر گزینه یک مقدار وارد کنید."
+  },
+  "backtestLab": {
+    "title": "آزمایشگاه بک‌تست",
+    "subtitle": "اجراها روی سرور محاسبه می‌شوند؛ هر عدد این صفحه از سرور است.",
+    "symbol": "نماد",
+    "style": "سبک",
+    "styles": {
+      "intraday": "روزانه",
+      "swing": "نوسانی",
+      "positional": "میان‌مدت"
+    },
+    "interval": "بازه زمانی",
+    "strategy": "استراتژی",
+    "loadingStrategies": "در حال بارگذاری استراتژی‌ها…",
+    "strategiesFailed": "بارگذاری استراتژی‌ها ممکن نشد: {{message}}",
+    "parameters": "پارامترها",
+    "capital": "سرمایه اولیه",
+    "from": "از",
+    "to": "تا",
+    "squareOff": "موقعیت‌های باز در ساعت {{time}} IST بسته می‌شوند",
+    "run": "اجرای بک‌تست",
+    "submitting": "در حال ارسال…",
+    "reset": "بازنشانی",
+    "status": "اجرا {{id}} · {{status}} · کندل‌های استفاده‌شده {{bars}} · منبع {{source}} · مدل اجرا {{fillModel}}",
+    "selectedDay": "روز انتخاب‌شده: {{day}}",
+    "groups": {
+      "Returns": "بازده",
+      "Risk": "ریسک",
+      "Trades": "معاملات",
+      "Costs": "هزینه‌ها"
+    },
+    "tabs": {
+      "chart": "نمودار",
+      "equity": "منحنی سرمایه",
+      "trades": "معاملات",
+      "replay": "بازپخش"
+    },
+    "indicators": "اندیکاتورها",
+    "noBars": "در این بازه کندلی نیست.",
+    "chartFailed": "بارگذاری داده‌های نمودار ممکن نشد: {{message}}",
+    "trips": {
+      "caption": "معاملات بسته‌شده",
+      "entry": "ورود",
+      "exit": "خروج",
+      "side": "جهت",
+      "qty": "مقدار",
+      "entryPrice": "قیمت ورود",
+      "exitPrice": "قیمت خروج",
+      "pnl": "سود/زیان",
+      "returnPct": "بازده",
+      "held": "مدت نگهداری",
+      "exitReason": "دلیل خروج",
+      "none": "معامله بسته‌شده‌ای نیست.",
+      "pnlNote": "سود/زیان پیش از کارمزد است"
+    },
+    "capitalInvalid": "یک مبلغ مثبت وارد کنید.",
+    "errors": {
+      "requestFailed": "درخواست ناموفق بود",
+      "runLookupFailed": "دریافت اجرا ناموفق بود",
+      "submitFailed": "ارسال اجرا ناموفق بود"
+    },
+    "replay": {
+      "controls": "کنترل‌های بازپخش",
+      "day": "روز",
+      "play": "پخش",
+      "pause": "توقف موقت",
+      "step": "یک گام",
+      "speed": "سرعت",
+      "stop": "توقف",
+      "position": "موقعیت کندل",
+      "positionValue": "{{shown}} از {{total}} کندل",
+      "idle": "برای بازپخش این روز، پخش یا یک گام را بزنید.",
+      "loading": "در حال بارگیری کندل‌های روز…",
+      "noBars": "برای این روز کندلی نیست.",
+      "dailyNote": "اجرای روزانه این روز را روی کندل‌های ۵ دقیقه‌ای بازپخش می‌کند. معاملات آن زمانِ درون روز ندارند، پس با بسته شدن آخرین کندل روز نشان داده می‌شوند؛ اندیکاتورهای روزانه‌اش اینجا رسم نمی‌شوند.",
+      "events": "رویدادهای بازپخش",
+      "noEvents": "هنوز معامله‌ای نیست.",
+      "time": "زمان",
+      "event": "رویداد",
+      "price": "قیمت",
+      "entry": "ورود {{side}}",
+      "exit": "خروج",
+      "dayPnl": "سود/زیان روز تا اینجا:",
+      "failed": "بازپخش متوقف شد: {{message}}",
+      "closed": "اتصال جریان داده قطع شد، بنابراین بازپخش متوقف شد.",
+      "finished": "به پایان روز رسید.",
+      "loadFailed": "کندل‌های روز بارگیری نشد: {{message}}",
+      "badBar": "بازپخش کندلی در {{time}} فرستاد که از کندل‌های این روز نیست، بنابراین متوقف شد.",
+      "closeMismatch": "کندل بازپخش در {{time}} روی {{server}} بسته شد، اما کندل نمودار روی {{chart}} بسته شده است، بنابراین بازپخش متوقف شد.",
+      "offline": "جریان داده آفلاین است: تا بازگشت اتصال، بازپخش شروع نمی‌شود. پس از آن دوباره پخش را بزنید.",
+      "sides": {
+        "LONG": "خرید",
+        "SHORT": "فروش"
+      }
+    }
+  },
+  "brainLab": {
+    "title": "Brain Lab",
+    "subtitle": "What the strategy brain tried, slice by slice. Every value is read from its ledger; this page computes nothing.",
+    "loading": "Loading the brain ledger…",
+    "errors": {
+      "requestFailed": "Request failed"
+    },
+    "empty": {
+      "title": "No brain runs yet",
+      "body": "Start a walk-forward run from the command line:",
+      "slow": "A run can take a long time: every slice backtests each candidate over all of its symbols."
+    },
+    "run": "Run",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profile",
+    "profiles": {
+      "sma_cross": "Baseline",
+      "bracket_breakout": "Breakout",
+      "mean_reversion": "Mean reversion",
+      "optionsSelling": "Options selling",
+      "optionsBuying": "Options buying"
+    },
+    "noOptions": "Options profiles are disabled: the lake has no options data.",
+    "version": "Version",
+    "compare": "Compare with",
+    "compareNone": "None",
+    "slice": "Slice",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · v{{version}}",
+    "noSlices": "No slices recorded yet.",
+    "constraints": "Constraints",
+    "rails": {
+      "capital": "Capital",
+      "maxDrawdown": "Max DD",
+      "costs": "Costs"
+    },
+    "actions": "Actions",
+    "runSlice": "Run next slice",
+    "finalValidation": "Final validation",
+    "promote": "Promote",
+    "tabs": {
+      "graph": "Decision graph",
+      "replay": "Replay",
+      "diff": "Rule diff"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Factors",
+        "context": "Context",
+        "regime": "Regime",
+        "setup": "Setup",
+        "action": "Action",
+        "execution": "Execution"
+      },
+      "counts": "N {{n}} · {{wins}} won",
+      "avg": "avg win {{win}} · avg loss {{loss}}",
+      "lowSample": "low sample",
+      "noContexts": "No trades in this slice.",
+      "note": "Rule nodes show the selected version's values. Action shows what happened in each context of the open slice: measured counts, not estimates. A context with N under 30 is greyed."
+    },
+    "diff": {
+      "pick": "Pick a version to compare with.",
+      "none": "No rule changed between these versions.",
+      "changed": "Changed fields",
+      "field": "Field",
+      "raw": "v{{version}} (raw JSON)"
+    },
+    "replay": {
+      "symbol": "Symbol",
+      "note": "Lake bars for one symbol of the run over the open slice. The ledger keeps only skip counts per reason, so skipped setups and regime bands are not drawn.",
+      "failed": "Could not load bars: {{message}}",
+      "noBars": "No bars for this symbol in the slice window."
+    },
+    "data": {
+      "title": "Data",
+      "symbols": "Symbols",
+      "timeframe": "Timeframe",
+      "window": "Window",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Train / slice / holdout",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} days",
+      "squareOff": "Square-off",
+      "state": "State",
+      "wall": "Wall time",
+      "seconds": "{{seconds}} s",
+      "survivorship": "Survivorship"
+    },
+    "final": {
+      "title": "Final validation",
+      "criterion": "Criterion",
+      "threshold": "Threshold",
+      "value": "Value",
+      "result": "Result",
+      "pass": "pass",
+      "fail": "fail",
+      "verdict": "Verdict: {{verdict}}",
+      "passed": "passed",
+      "notPassed": "not passed",
+      "notRun": "The final validation has not run.",
+      "holdoutUsed": "The holdout has been used.",
+      "cannotRun": "The final validation cannot run: this run stopped early."
+    },
+    "tried": {
+      "title": "Tried ideas",
+      "none": "Nothing tried yet.",
+      "cycle": "slice #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Slice scorecard",
+      "maxDrawdown": "Max drawdown",
+      "skipped": "Skipped setups",
+      "diagnostics": "Diagnostics",
+      "cols": {
+        "context": "Context",
+        "n": "N",
+        "wins": "Won",
+        "net": "Net P&L",
+        "avgWin": "Avg win",
+        "avgLoss": "Avg loss",
+        "fees": "Fees",
+        "worstMae": "Worst MAE"
+      },
+      "proposals": "Proposals",
+      "noProposals": "No proposals in this slice.",
+      "proposal": "Proposal {{id}}",
+      "diagnosis": "Diagnosis",
+      "hypothesis": "Hypothesis",
+      "diff": "Diff",
+      "testResult": "Test result",
+      "trialNet": "Net P&L",
+      "stressNet": "Stressed net P&L",
+      "trips": "Round trips",
+      "sharpe": "Sharpe",
+      "notTested": "Not tested",
+      "reason": "Reason",
+      "test": "Test",
+      "discard": "Discard"
+    },
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "promotable": "Promotable: {{value}}",
+    "yes": "yes",
+    "no": "no",
+    "measuredUnder": "Slice measured under v{{version}}",
+    "stopped": {
+      "out": "This run stopped: drawdown reached the limit.",
+      "failed": "This run failed.",
+      "noValidation": "The final validation cannot run.",
+      "error": "Error: {{message}}"
+    },
+    "jobs": {
+      "active": "Job {{kind}}: {{state}}.",
+      "workerHint": "Jobs run in the worker: start it with",
+      "testFirstHint": "Test a proposal before running the next slice: untested proposals are discarded, and Final validation needs at least one tested proposal."
+    },
+    "start": {
+      "open": "New run",
+      "title": "Start a run",
+      "strategy": "Strategy",
+      "symbols": "Symbols (comma-separated)",
+      "from": "From",
+      "to": "To",
+      "timeframe": "Timeframe",
+      "proposer": "Proposer",
+      "proposers": {
+        "neighbour": "Neighbour (grid steps)",
+        "model": "Model"
+      },
+      "submit": "Start run",
+      "errors": {
+        "symbols": "Enter at least one symbol.",
+        "range": "The end date must be on or after the start date."
+      }
+    }
   },
   "history": {
     "retrying": "اتصال قطع شد · تلاش مجدد خودکار تا {{seconds}} ثانیه دیگر",

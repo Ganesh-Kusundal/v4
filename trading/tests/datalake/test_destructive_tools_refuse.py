@@ -43,7 +43,10 @@ class _BrokenRegistry:
 def _csv(tmp_path: Path) -> Path:
     d = tmp_path / "csv"
     d.mkdir()
-    (d / "u_list.csv").write_text("Company Name,Industry,Symbol,Series,ISIN Code\nA,x,KEEPME,EQ,INE000000001\n")
+    (d / "u_list.csv").write_text(
+        "Company Name,Industry,Symbol,Series,ISIN Code\n"
+        "A,x,KEEPME,EQ,INE000000001\n"
+    )
     return d
 
 
@@ -68,7 +71,9 @@ def test_unresolvable_lookup_keeps_data(tmp_path):
 
 def test_no_broker_keeps_data(tmp_path):
     lake = _lake(tmp_path / "lake", ["KEEPME", "GONE"])
-    UniverseSyncManager(None, None, csv_dir=_csv(tmp_path), datalake_root=lake).refresh_universe("u")
+    UniverseSyncManager(
+        None, None, csv_dir=_csv(tmp_path), datalake_root=lake
+    ).refresh_universe("u")
     assert (lake / "ohlcv" / "symbol=GONE").exists()
 
 

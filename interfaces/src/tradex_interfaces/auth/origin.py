@@ -1,16 +1,8 @@
 """Single source of truth for the allowed browser origin.
 
-Two consumers must agree on exactly one origin string: the CORS middleware
-(``create_app`` in :mod:`tradex_interfaces.fastapi_app`) and the CSRF guard
-(``require_csrf_if_session`` in :mod:`tradex_interfaces.auth.deps`). When they
-disagree the API degrades to two half-policies:
-
-  * CORS allows a browser origin the CSRF guard does not trust, so the
-    preflight succeeds for an origin that is not the real UI. Nothing
-    sensitive leaks (the CSRF guard still rejects), but the browser spends a
-    round trip and the operator gets a misleading "CORS is configured" signal.
-  * CORS refuses the origin the CSRF guard trusts, so the real UI is blocked
-    outright.
+Read by the CORS middleware and the WebSocket origin check (``create_app``
+in :mod:`tradex_interfaces.fastapi_app`); the app has no login, so this origin
+is the only browser gate.
 
 Precedence (highest first):
 
@@ -54,8 +46,7 @@ log = logging.getLogger(__name__)
 #: Accepted here only so it can be rejected — see :func:`_configured`.
 _WILDCARD = "*"
 
-#: Attribute on ``app.state`` holding the resolved origin. Read by the CSRF
-#: guard in ``auth.deps`` and by the CORS middleware in ``fastapi_app``.
+#: Attribute on ``app.state`` holding the resolved origin.
 UI_ORIGIN_STATE_ATTR: Final[str] = "ui_origin"
 
 #: Environment variable consulted when ``app.state.ui_origin`` is unset.
@@ -108,7 +99,30 @@ def resolve_ui_origin(state: object = None) -> str:
     return DEFAULT_UI_ORIGIN
 
 
+_LOOPBACK_TWIN = {"127.0.0.1": "localhost", "localhost": "127.0.0.1"}
+
+
+def allowed_ui_origins(state: object = None) -> list[str]:
+    """The UI origin under both loopback names.
+
+    ``http://localhost:3090`` and ``http://127.0.0.1:3090`` are the same dev
+    server, but a browser sends whichever name was typed, and allowing only
+    one left the other with a refused socket and no explanation. A
+    non-loopback origin has no twin and stays the single allowed value.
+    """
+    from urllib.parse import urlsplit
+
+    origin = resolve_ui_origin(state)
+    parts = urlsplit(origin)
+    twin = _LOOPBACK_TWIN.get(parts.hostname or "")
+    if twin is None:
+        return [origin]
+    port = f":{parts.port}" if parts.port else ""
+    return [origin, f"{parts.scheme}://{twin}{port}"]
+
+
 __all__ = [
+    "allowed_ui_origins",
     "DEFAULT_UI_ORIGIN",
     "UI_ORIGIN_ENV_VAR",
     "UI_ORIGIN_STATE_ATTR",

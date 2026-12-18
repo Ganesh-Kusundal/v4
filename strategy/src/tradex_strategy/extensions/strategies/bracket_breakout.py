@@ -14,6 +14,13 @@ While a position is open the bar's own range decides the exit: a low at or
 through the stop exits at the stop, a high at or through the target exits at the
 target. Nothing else closes a position, and no position is added to.
 
+**The exit itself is the engine's.** The declared pair rides the order as
+protective legs, and those legs close the position on the bar that touches a
+level. The strategy signals an exit of its own only as a backstop: on the *next*
+bar, and only if the engine still shows the position open (the pair was dropped
+as invalid, say). Signalling on the touching bar exited twice — the second
+order arrived after the legs had closed the trade and was booked as a new entry.
+
 **One convention worth knowing:** when a single bar's range covers both the stop
 and the target, OHLC cannot say which came first. The strategy resolves it as the
 **stop**, the pessimistic reading, because a backtest that assumes the favourable
@@ -91,6 +98,9 @@ class BracketBreakoutStrategy:
         #: entry signal declared, kept verbatim so the exit and the drawn
         #: bracket can never disagree.
         self._position: dict[str, Any] | None = None
+        #: ``(closing side, reason)`` of a level touched on the previous bar,
+        #: held one bar so the engine's protective legs get to act first.
+        self._exit_due: tuple[OrderSide, str] | None = None
         self._signals: list[Signal] = []
 
     @property
@@ -131,20 +141,26 @@ class BracketBreakoutStrategy:
     def on_stop(self, context: StrategyContext) -> None:
         """No-op stop hook."""
 
+    def reset_after_warmup(self) -> None:
+        """Drop transient position state primed by warmup bars, keep rolling bars."""
+        self._position = None
+        self._exit_due = None
+
     def on_bar(self, context: StrategyContext, candle: Any) -> Signal | None:
         """Protect an open position, else look for a breakout to enter on."""
         high = float(candle.ohlc.high.value)
         low = float(candle.ohlc.low.value)
         close = float(candle.ohlc.close.value)
 
-        exit_signal = self._exit_for_bar(candle, context.timestamp)
+        backstop = self._backstop_exit(context)
+        touched = self._exit_for_bar(candle)
         self._highs.append(high)
         self._lows.append(low)
         self._closes.append(close)
-        if exit_signal is not None:
-            return exit_signal
-
-        if self._position is not None:
+        if backstop is not None:
+            return backstop
+        # No entry on the bar that touched a level, as before.
+        if touched or self._position is not None:
             return None
         return self._entry(close, context.timestamp)
 
@@ -159,6 +175,15 @@ class BracketBreakoutStrategy:
     def on_fill(self, context: StrategyContext, fill: Any) -> None:
         """No-op fill hook — the position is tracked from the entry decision."""
 
+    def on_signal_dropped(self, signal: Signal) -> None:
+        """A wrapper dropped *signal* before it became an order.
+
+        If it is the entry the position was marked for (the same object, so the
+        match is exact), forget the position so it cannot block the next entry.
+        """
+        if self._position is not None and self._position.get("signal") is signal:
+            self._position = None
+
     def on_event(self, event: object) -> None:
         """No-op event hook."""
 
@@ -169,31 +194,40 @@ class BracketBreakoutStrategy:
 
     # -- internals ---------------------------------------------------------------
 
-    def _exit_for_bar(self, candle: Any, timestamp: Any) -> Signal | None:
-        """Close the open position if this bar reached either declared level.
+    def _backstop_exit(self, context: StrategyContext) -> Signal | None:
+        """Exit a level touched last bar, if the engine has not already."""
+        due, self._exit_due = self._exit_due, None
+        if due is None:
+            return None
+        held = getattr(context, "position", None)
+        if held is None or held.quantity.value == 0:
+            return None  # the protective legs closed it
+        side, reason = due
+        return self._signal(side, reason, context.timestamp, reduce_only=True)
+
+    def _exit_for_bar(self, candle: Any) -> bool:
+        """Note that this bar reached a declared level; the exit is deferred.
 
         The stop is tested first: a bar spanning both levels leaves their order
         unknowable, and assuming the favourable one would inflate every affected
-        trade. Exits are reported at the level, not at the bar's extreme — the
-        level is where the order was, and a stop is the price the strategy said
-        it would leave at.
+        trade.
         """
         position = self._position
         if position is None:
-            return None
+            return False
         stop = Price(value=Decimal(str(position["stop"])))
         target = Price(value=Decimal(str(position["target"])))
         side = position["side"]
         hit_stop = domain_stop_hit(candle, stop, side)
         hit_target = domain_target_hit(candle, target, side)
         if not hit_stop and not hit_target:
-            return None
+            return False
         self._position = None
-        return self._signal(
+        self._exit_due = (
             OrderSide.SELL if side is OrderSide.BUY else OrderSide.BUY,
             "stop_hit" if hit_stop else "target_hit",
-            timestamp,
         )
+        return True
 
     def _entry(self, close: float, timestamp: Any) -> Signal | None:
         """Enter on a close beyond the previous *lookback* bars' extreme."""
@@ -223,8 +257,11 @@ class BracketBreakoutStrategy:
             if side is OrderSide.BUY
             else reference - self._reward * risk
         )
-        self._position = {"side": side, "entry": reference, "stop": stop, "target": target}
-        return self._signal(side, reason, timestamp, stop=stop, target=target)
+        signal = self._signal(side, reason, timestamp, stop=stop, target=target)
+        self._position = {
+            "side": side, "entry": reference, "stop": stop, "target": target, "signal": signal,
+        }
+        return signal
 
     def _simple_atr(self) -> float | None:
         """Average true range over the trailing *atr_period* bars.
@@ -260,6 +297,7 @@ class BracketBreakoutStrategy:
         *,
         stop: float | None = None,
         target: float | None = None,
+        reduce_only: bool = False,
     ) -> Signal:
         """Record and return a signal, declaring levels only when entering."""
         signal = build_signal(
@@ -269,6 +307,7 @@ class BracketBreakoutStrategy:
             timestamp,
             stop=stop,
             target=target,
+            reduce_only=reduce_only,
         )
         self._signals.append(signal)
         return signal

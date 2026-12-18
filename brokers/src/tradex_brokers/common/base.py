@@ -155,7 +155,7 @@ class BaseBroker:
         *,
         capabilities: BrokerCapabilities,
         transport: Any = None,
-        registry: Any = None,
+        registry: InstrumentRegistry | None = None,
         allow_order_operations: bool = True,
         instrument_loader: Callable[[], Iterable[Mapping[str, Any]]] | None = None,
     ) -> None:
@@ -206,7 +206,7 @@ class BaseBroker:
         cls,
         *,
         fetch: Callable[..., Any],
-        registry: Any = None,
+        registry: InstrumentRegistry | None = None,
         token_manager: TokenLifecyclePort | None = None,
         allow_order_operations: bool = True,
         instrument_loader: Callable[[], Iterable[Mapping[str, Any]]] | None = None,
@@ -936,7 +936,7 @@ class BaseBroker:
     # ------------------------------------------------------------------
 
     @property
-    def registry(self) -> Any:
+    def registry(self) -> InstrumentRegistry:
         return self._registry
 
 

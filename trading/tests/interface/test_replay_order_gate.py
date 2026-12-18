@@ -96,16 +96,16 @@ def test_replay_mode_rejects_all_mutations() -> None:
     session = _FakeSession("replay")
     client = TestClient(create_app(session=session))
 
-    post = client.post("/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "k1"})
+    post = client.post("/api/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "k1"})
     bracket = client.post(
-        "/orders/bracket",
+        "/api/orders/bracket",
         json={**_ORDER_BODY, "stop_loss_price": "2400", "target_price": "2600"},
         headers={"Idempotency-Key": "k2"},
     )
     put = client.put(
-        "/orders/ord-1", json={"quantity": "20"}, headers={"Idempotency-Key": "k3"}
+        "/api/orders/ord-1", json={"quantity": "20"}, headers={"Idempotency-Key": "k3"}
     )
-    delete = client.delete("/orders/ord-1", headers={"Idempotency-Key": "k4"})
+    delete = client.delete("/api/orders/ord-1", headers={"Idempotency-Key": "k4"})
 
     for resp in (post, bracket, put, delete):
         assert resp.status_code == 422, resp.text
@@ -120,7 +120,7 @@ def test_non_replay_modes_pass_through(mode: str | None) -> None:
     client = TestClient(create_app(session=session))
 
     resp = client.post(
-        "/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "k1"}
+        "/api/orders", json=_ORDER_BODY, headers={"Idempotency-Key": "k1"}
     )
     assert resp.status_code == 200, resp.text
     assert session.engine.calls == ["submit"]

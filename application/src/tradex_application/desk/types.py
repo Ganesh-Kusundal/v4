@@ -34,6 +34,17 @@ class Candidate:
 
 
 @dataclass(frozen=True, slots=True)
+class Attestations:
+    """What the user vouches for, layered over measured evidence (never replaces it)."""
+
+    circuit_prone: bool | None = None  # None = unanswered
+    catalyst_type: str | None = None  # None = use the measured classification
+    catalyst_description: str = ""
+    fresh_news_confirmed: bool = False
+    corporate_action_verified: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class MarketEvidence:
     price: float
     day_change_pct: float

@@ -1,5 +1,13 @@
 # TradeX v4 — Architecture, Tree & Flows
 
+> **Snapshot of 2026-09-29, not the current tree.** For the current tree run
+> `git ls-files`. Since the snapshot: the agent is its own package
+> (`agent/src/tradex_agent`, was `tradex_interfaces.agent`), and per-package
+> tests moved from `trading/tests/<package>/` to `<package>/tests/` (indicator
+> goldens are in `analytics/tests/goldens/`). Paths below that start with
+> `trading/tests/{runtime,execution,strategy,analytics,application,replay,reactive,sdk}`
+> are the old locations.
+
 > **How this document was produced.** §2 renders the git-tracked tree at the
 > 2026-09-29 audit (1,212 files then; 1,220 today). The rendering is not
 > exhaustive: files added after the audit are absent, and modules deleted since
@@ -27,7 +35,7 @@ Core design commitments:
 | Capability-loud adapters — closed by default, typed `SDKError` on the unsupported | `brokers/common/capabilities.py` | `trading/tests/parity` |
 | `FillSource` seam — swap Simulated/Paper/Broker without touching the engine | `execution/fill_sources.py` | parity gate |
 | **One path to the venue** — `ExecutionEngine.submit()` is the only door (AC-22) | `execution/engine.py` | `tests/test_import_boundaries.py`, parity gate |
-| Shared trading calendar, not per-mode literals | `domain/market_calendar.py` | `trading/tests/runtime/test_calendar.py` |
+| Shared trading calendar, not per-mode literals | `domain/market_calendar.py` | `runtime/tests/test_calendar.py` |
 
 ---
 
@@ -3352,7 +3360,7 @@ and live. `trading/tests/parity` + `trading/tests/contracts` is that gate
 ### 7.8 HTTP API — `tradex serve`
 
 ```
-tradex serve [--host --port --broker PAPER|DHAN|UPSTOX --api-key --workers --reload]
+tradex serve [--host --port --broker PAPER|DHAN|UPSTOX --workers --reload]
    │
    ├─ refuses to bind unless the session is READY
    ├─ builds the reconciliation monitor it starts
@@ -3367,9 +3375,8 @@ FastAPI (tradex_interfaces/fastapi_app.py)
    │    /health/ready  (session READY; 503 otherwise)               │
    │    /positions  /orders  /quotes  /option-chain  /chart  …      │
    │                                                               │
-   └── POST/PUT/DELETE /orders/* ── gated by X-API-Key ───────────┘
-        with --api-key set: missing/wrong → 403
-        without:            writes are unauthenticated
+   └── POST/PUT/DELETE /orders/* ── no login, no key ─────────────┘
+        loopback bind + UI-origin CORS are the only gates
 ```
 
 `serve` is **session-bound** — an in-memory `TradingSession` cannot be pickled

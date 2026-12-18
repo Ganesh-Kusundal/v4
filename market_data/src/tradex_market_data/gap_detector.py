@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import pandas as pd
@@ -216,6 +216,7 @@ class GapDetector:
         max_workers: int = 1,
         tail_days: int | None = None,
         include_open_stamps: bool = False,
+        last_1m: time = _DHAN_LAST_1M,
     ) -> GapScan:
         """Scan the universe once and classify every finding.
 
@@ -261,7 +262,8 @@ class GapDetector:
             open_edges = frozenset(t for t in expected if t.time() == _MARKET_OPEN)
             close_edges = frozenset(
                 t for t in expected
-                if t.time() == _MARKET_CLOSE or t.time() > _DHAN_LAST_1M
+                # the source's own ceiling: Upstox serves to 15:29, Dhan to 15:14
+                if t.time() == _MARKET_CLOSE or t.time() > last_1m
             )
             edge_set = open_edges | close_edges
             interior = [t for t in missing if t not in edge_set]

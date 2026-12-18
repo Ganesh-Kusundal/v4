@@ -6,8 +6,8 @@ import io
 import json
 
 import pytest
-from tradex_interfaces.agent.server import handle_request, serve
-from tradex_interfaces.agent.tools import TOOL_SPECS
+from tradex_agent.server import handle_request, serve
+from tradex_agent.tools import TOOL_SPECS
 
 
 def test_initialize_reports_server_info() -> None:
@@ -18,7 +18,7 @@ def test_initialize_reports_server_info() -> None:
 
 
 def test_tools_list_advertises_specs() -> None:
-    body = handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    body = handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, allow_mcp_only=True)
     names = {t["name"] for t in body["result"]["tools"]}
     assert names == {spec["name"] for spec in TOOL_SPECS}
 
@@ -152,7 +152,7 @@ def test_tools_call_market_history_dispatches(monkeypatch) -> None:
         def load(self, instrument, timeframe, start, end, *, allow_broker=False):
             return window
 
-    monkeypatch.setattr("tradex_interfaces.agent.tools.MarketWindowLoader", lambda: _Loader())
+    monkeypatch.setattr("tradex_agent.tools.MarketWindowLoader", lambda: _Loader())
 
     body = handle_request(
         {

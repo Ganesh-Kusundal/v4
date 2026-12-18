@@ -42,7 +42,8 @@
       "runtime": "Comprueba conexiones de brókeres y el estado de ejecución de operaciones.",
       "settings": "Configura modelos, fuentes de datos y conexiones de brókeres.",
       "researchArtifacts": "Guarda y reutiliza análisis respaldados por evidencia entre sesiones.",
-      "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas."
+      "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas.",
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
     },
     "instructions": {
       "reports": "Primero pide al asistente un backtest de una estrategia y abre aquí sus resultados. Descarga los PDF y documentos generados en el chat desde la conversación original.",
@@ -52,7 +53,8 @@
       "runtime": "Primero configura una conexión de bróker en Ajustes o Cartera. Las operaciones disponibles dependen de sus capacidades y de tu autorización.",
       "settings": "Configura un modelo para empezar. Añade datos o conexiones de brókeres según lo necesites; investigar datos públicos de mercado no requiere una cuenta de bróker.",
       "researchArtifacts": "Busca análisis anteriores, abre cualquier revisión o crea una revisión vinculada con nueva evidencia. Las conclusiones anteriores no cambian.",
-      "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas."
+      "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas.",
+      "brainLab": "Start a run with the tradex-brain command, then open it here to read each slice."
     }
   },
   "layout": {
@@ -82,7 +84,8 @@
     "about": "Acerca de",
     "sessionsLoadFailed": "No se pueden cargar las conversaciones.",
     "researchArtifacts": "Artefactos de investigación",
-    "researchLab": "Laboratorio de investigación"
+    "researchLab": "Laboratorio de investigación",
+    "brainLab": "Brain Lab"
   },
   "researchArtifacts": {
     "compareTitle": "Comparación de revisiones",
@@ -872,7 +875,7 @@
   },
   "options": {
     "title": "Laboratorio de Opciones",
-    "subtitle": "Constructor de estrategias, perfil de vencimiento, escenarios spot × IV, griegas de cartera y cadena de opciones de EE. UU. en vivo.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "Solo para investigación. Los precios teóricos y los escenarios son estimaciones de modelos, no asesoramiento de inversión.",
     "errorGeneric": "Error en el análisis",
     "exportJson": "Exportar JSON",
@@ -890,7 +893,12 @@
       "ironCondor": "Cóndor de hierro",
       "ironButterfly": "Mariposa de hierro",
       "callButterfly": "Mariposa de calls",
-      "ratioCallSpread": "Spread ratio de calls"
+      "ratioCallSpread": "Spread ratio de calls",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "Constructor de estrategias",
@@ -1014,7 +1022,7 @@
       "tolerance": "Tolerancia"
     },
     "chain": {
-      "title": "Cadena de opciones de EE. UU.",
+      "title": "Cadena de opciones",
       "ticker": "Símbolo",
       "expiration": "Vencimiento",
       "load": "Cargar",
@@ -1033,7 +1041,16 @@
       "atm": "ATM",
       "noData": "No se devolvieron contratos para esta selección.",
       "errorTitle": "Cadena de opciones no disponible",
-      "retry": "Reintentar"
+      "retry": "Reintentar",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "Precios al vencimiento (opcional, separados por comas)",
@@ -1062,6 +1079,27 @@
       "scenarioBasis": "Ambas estrategias usan la solicitud completada y una cuadrícula compartida de precio × volatilidad. La diferencia es estrategia menos base, solo descriptiva.",
       "deltaGrid": "Diferencia de P&L",
       "gridCapped": "Las cuadrículas comparativas usan como máximo {{count}} puntos de precio."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {
@@ -1955,6 +1993,275 @@
     "rolling": "Móvil",
     "expanding": "Expansiva",
     "invalidChoices": "Introduce un valor para cada opción."
+  },
+  "backtestLab": {
+    "title": "Laboratorio de backtesting",
+    "subtitle": "Las ejecuciones se calculan en el servidor; cada cifra de esta página es del servidor.",
+    "symbol": "Símbolo",
+    "style": "Estilo",
+    "styles": {
+      "intraday": "Intradía",
+      "swing": "Swing",
+      "positional": "Posicional"
+    },
+    "interval": "Intervalo",
+    "strategy": "Estrategia",
+    "loadingStrategies": "Cargando estrategias…",
+    "strategiesFailed": "No se pudieron cargar las estrategias: {{message}}",
+    "parameters": "Parámetros",
+    "capital": "Capital inicial",
+    "from": "Desde",
+    "to": "Hasta",
+    "squareOff": "Las posiciones abiertas se cierran a las {{time}} IST",
+    "run": "Ejecutar backtest",
+    "submitting": "Enviando…",
+    "reset": "Restablecer",
+    "status": "Ejecución {{id}} · {{status}} · barras usadas {{bars}} · fuente {{source}} · modelo de ejecución {{fillModel}}",
+    "selectedDay": "Día seleccionado: {{day}}",
+    "groups": {
+      "Returns": "Rentabilidad",
+      "Risk": "Riesgo",
+      "Trades": "Operaciones",
+      "Costs": "Costes"
+    },
+    "tabs": {
+      "chart": "Gráfico",
+      "equity": "Curva de capital",
+      "trades": "Operaciones",
+      "replay": "Repetición"
+    },
+    "indicators": "Indicadores",
+    "noBars": "No hay barras en este periodo.",
+    "chartFailed": "No se pudieron cargar los datos del gráfico: {{message}}",
+    "trips": {
+      "caption": "Operaciones cerradas",
+      "entry": "Entrada",
+      "exit": "Salida",
+      "side": "Lado",
+      "qty": "Cant.",
+      "entryPrice": "Precio de entrada",
+      "exitPrice": "Precio de salida",
+      "pnl": "P&G",
+      "returnPct": "Rentabilidad",
+      "held": "Duración",
+      "exitReason": "Motivo de salida",
+      "none": "No hay operaciones cerradas.",
+      "pnlNote": "P&G antes de comisiones"
+    },
+    "capitalInvalid": "Introduce un importe positivo.",
+    "errors": {
+      "requestFailed": "la solicitud falló",
+      "runLookupFailed": "No se pudo consultar la ejecución",
+      "submitFailed": "No se pudo enviar la ejecución"
+    },
+    "replay": {
+      "controls": "Controles de repetición",
+      "day": "Día",
+      "play": "Reproducir",
+      "pause": "Pausa",
+      "step": "Paso",
+      "speed": "Velocidad",
+      "stop": "Detener",
+      "position": "Posición de la vela",
+      "positionValue": "{{shown}} de {{total}} velas",
+      "idle": "Pulsa Reproducir o Paso para repetir este día.",
+      "loading": "Cargando las velas del día…",
+      "noBars": "No hay velas para este día.",
+      "dailyNote": "Una ejecución diaria repite su día en velas de 5 minutos. Sus operaciones no tienen hora del día, así que aparecen cuando cierra la última vela del día; sus indicadores diarios no se dibujan aquí.",
+      "events": "Eventos de la repetición",
+      "noEvents": "Aún no hay operaciones.",
+      "time": "Hora",
+      "event": "Evento",
+      "price": "Precio",
+      "entry": "Entrada {{side}}",
+      "exit": "Salida",
+      "dayPnl": "P&L del día hasta ahora:",
+      "failed": "La repetición se detuvo: {{message}}",
+      "closed": "Se cerró la conexión del stream, así que la repetición se detuvo.",
+      "finished": "Se llegó al final del día.",
+      "loadFailed": "No se pudieron cargar las velas del día: {{message}}",
+      "badBar": "La repetición envió una vela de las {{time}}, que no es una de las velas de este día, así que se detuvo.",
+      "closeMismatch": "La vela de la repetición de las {{time}} cerró en {{server}}, pero la vela del gráfico cerró en {{chart}}, así que la repetición se detuvo.",
+      "offline": "Stream sin conexión: la repetición no puede empezar hasta que vuelva la conexión. Pulsa Reproducir de nuevo entonces.",
+      "sides": {
+        "LONG": "larga",
+        "SHORT": "corta"
+      }
+    }
+  },
+  "brainLab": {
+    "title": "Brain Lab",
+    "subtitle": "What the strategy brain tried, slice by slice. Every value is read from its ledger; this page computes nothing.",
+    "loading": "Loading the brain ledger…",
+    "errors": {
+      "requestFailed": "Request failed"
+    },
+    "empty": {
+      "title": "No brain runs yet",
+      "body": "Start a walk-forward run from the command line:",
+      "slow": "A run can take a long time: every slice backtests each candidate over all of its symbols."
+    },
+    "run": "Run",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profile",
+    "profiles": {
+      "sma_cross": "Baseline",
+      "bracket_breakout": "Breakout",
+      "mean_reversion": "Mean reversion",
+      "optionsSelling": "Options selling",
+      "optionsBuying": "Options buying"
+    },
+    "noOptions": "Options profiles are disabled: the lake has no options data.",
+    "version": "Version",
+    "compare": "Compare with",
+    "compareNone": "None",
+    "slice": "Slice",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · v{{version}}",
+    "noSlices": "No slices recorded yet.",
+    "constraints": "Constraints",
+    "rails": {
+      "capital": "Capital",
+      "maxDrawdown": "Max DD",
+      "costs": "Costs"
+    },
+    "actions": "Actions",
+    "runSlice": "Run next slice",
+    "finalValidation": "Final validation",
+    "promote": "Promote",
+    "tabs": {
+      "graph": "Decision graph",
+      "replay": "Replay",
+      "diff": "Rule diff"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Factors",
+        "context": "Context",
+        "regime": "Regime",
+        "setup": "Setup",
+        "action": "Action",
+        "execution": "Execution"
+      },
+      "counts": "N {{n}} · {{wins}} won",
+      "avg": "avg win {{win}} · avg loss {{loss}}",
+      "lowSample": "low sample",
+      "noContexts": "No trades in this slice.",
+      "note": "Rule nodes show the selected version's values. Action shows what happened in each context of the open slice: measured counts, not estimates. A context with N under 30 is greyed."
+    },
+    "diff": {
+      "pick": "Pick a version to compare with.",
+      "none": "No rule changed between these versions.",
+      "changed": "Changed fields",
+      "field": "Field",
+      "raw": "v{{version}} (raw JSON)"
+    },
+    "replay": {
+      "symbol": "Symbol",
+      "note": "Lake bars for one symbol of the run over the open slice. The ledger keeps only skip counts per reason, so skipped setups and regime bands are not drawn.",
+      "failed": "Could not load bars: {{message}}",
+      "noBars": "No bars for this symbol in the slice window."
+    },
+    "data": {
+      "title": "Data",
+      "symbols": "Symbols",
+      "timeframe": "Timeframe",
+      "window": "Window",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Train / slice / holdout",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} days",
+      "squareOff": "Square-off",
+      "state": "State",
+      "wall": "Wall time",
+      "seconds": "{{seconds}} s",
+      "survivorship": "Survivorship"
+    },
+    "final": {
+      "title": "Final validation",
+      "criterion": "Criterion",
+      "threshold": "Threshold",
+      "value": "Value",
+      "result": "Result",
+      "pass": "pass",
+      "fail": "fail",
+      "verdict": "Verdict: {{verdict}}",
+      "passed": "passed",
+      "notPassed": "not passed",
+      "notRun": "The final validation has not run.",
+      "holdoutUsed": "The holdout has been used.",
+      "cannotRun": "The final validation cannot run: this run stopped early."
+    },
+    "tried": {
+      "title": "Tried ideas",
+      "none": "Nothing tried yet.",
+      "cycle": "slice #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Slice scorecard",
+      "maxDrawdown": "Max drawdown",
+      "skipped": "Skipped setups",
+      "diagnostics": "Diagnostics",
+      "cols": {
+        "context": "Context",
+        "n": "N",
+        "wins": "Won",
+        "net": "Net P&L",
+        "avgWin": "Avg win",
+        "avgLoss": "Avg loss",
+        "fees": "Fees",
+        "worstMae": "Worst MAE"
+      },
+      "proposals": "Proposals",
+      "noProposals": "No proposals in this slice.",
+      "proposal": "Proposal {{id}}",
+      "diagnosis": "Diagnosis",
+      "hypothesis": "Hypothesis",
+      "diff": "Diff",
+      "testResult": "Test result",
+      "trialNet": "Net P&L",
+      "stressNet": "Stressed net P&L",
+      "trips": "Round trips",
+      "sharpe": "Sharpe",
+      "notTested": "Not tested",
+      "reason": "Reason",
+      "test": "Test",
+      "discard": "Discard"
+    },
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "promotable": "Promotable: {{value}}",
+    "yes": "yes",
+    "no": "no",
+    "measuredUnder": "Slice measured under v{{version}}",
+    "stopped": {
+      "out": "This run stopped: drawdown reached the limit.",
+      "failed": "This run failed.",
+      "noValidation": "The final validation cannot run.",
+      "error": "Error: {{message}}"
+    },
+    "jobs": {
+      "active": "Job {{kind}}: {{state}}.",
+      "workerHint": "Jobs run in the worker: start it with",
+      "testFirstHint": "Test a proposal before running the next slice: untested proposals are discarded, and Final validation needs at least one tested proposal."
+    },
+    "start": {
+      "open": "New run",
+      "title": "Start a run",
+      "strategy": "Strategy",
+      "symbols": "Symbols (comma-separated)",
+      "from": "From",
+      "to": "To",
+      "timeframe": "Timeframe",
+      "proposer": "Proposer",
+      "proposers": {
+        "neighbour": "Neighbour (grid steps)",
+        "model": "Model"
+      },
+      "submit": "Start run",
+      "errors": {
+        "symbols": "Enter at least one symbol.",
+        "range": "The end date must be on or after the start date."
+      }
+    }
   },
   "history": {
     "retrying": "Conexión interrumpida · reintento automático en {{seconds}} s",

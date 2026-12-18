@@ -1,12 +1,10 @@
 # market_data/tests/test_universe_sync_refresh.py
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 from tradex_domain.enums import ExchangeId
 from tradex_domain.universe import Equity
 from tradex_domain.value_objects import InstrumentId
-from tradex_market_data.universe_sync import UniverseDelta, UniverseSyncManager
+from tradex_market_data.universe_sync import UniverseSyncManager
 
 
 def make_equity(symbol: str) -> Equity:

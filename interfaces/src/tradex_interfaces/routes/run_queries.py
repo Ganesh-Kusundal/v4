@@ -102,7 +102,7 @@ def resolve_run_status(app: Any, run_id: str) -> str | None:
     return None
 
 
-@router.get("/day-state", response_model=DayStateResponse)
+@router.get("/api/system/day-state", response_model=DayStateResponse)
 async def day_state(request: Request) -> DayStateResponse:
     payload = _day_state_payload(request.app)
     if payload is None:
@@ -110,7 +110,7 @@ async def day_state(request: Request) -> DayStateResponse:
     return DayStateResponse.model_validate(payload)
 
 
-@router.get("/runs/{run_id}/status", response_model=RunStatusResponse)
+@router.get("/api/research/runs/{run_id}/status", response_model=RunStatusResponse)
 async def run_status(run_id: str, request: Request) -> RunStatusResponse:
     status = resolve_run_status(request.app, run_id)
     if status is None:

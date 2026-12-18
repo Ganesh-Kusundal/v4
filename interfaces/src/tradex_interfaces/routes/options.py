@@ -9,7 +9,7 @@ merge: ``app.include_router(options_router)``.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from tradex_analytics.options import (
     analyze_options_payoff,
     compare_options_strategies,
@@ -17,7 +17,6 @@ from tradex_analytics.options import (
     diagnose_volatility_surface,
 )
 
-from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import (
     OptionsCompareRequest,
     OptionsCompareResponse,
@@ -29,7 +28,7 @@ from tradex_interfaces.contracts import (
     VolSurfaceResponse,
 )
 
-router = APIRouter(prefix="/options", tags=["options"])
+router = APIRouter(prefix="/api/options", tags=["options"])
 
 
 def _call(fn: object, **kwargs: object) -> dict:
@@ -41,18 +40,16 @@ def _call(fn: object, **kwargs: object) -> dict:
 
 @router.post(
     "/payoff",
-    dependencies=[Depends(require_auth)],
     response_model=OptionsPayoffResponse,
 )
 async def options_payoff(body: OptionsPayoffRequest) -> OptionsPayoffResponse:
-    params = body.model_dump(exclude={"legs"})
+    params = body.model_dump(exclude={"legs", "label"})
     result = _call(analyze_options_payoff, legs=body.legs, **params)
     return OptionsPayoffResponse(**result)
 
 
 @router.post(
     "/strategy-compare",
-    dependencies=[Depends(require_auth)],
     response_model=OptionsCompareResponse,
 )
 async def options_compare(body: OptionsCompareRequest) -> OptionsCompareResponse:
@@ -68,7 +65,6 @@ async def options_compare(body: OptionsCompareRequest) -> OptionsCompareResponse
 
 @router.post(
     "/volatility-surface",
-    dependencies=[Depends(require_auth)],
     response_model=VolSurfaceResponse,
 )
 async def volatility_surface(body: VolSurfaceRequest) -> VolSurfaceResponse:
@@ -84,7 +80,6 @@ async def volatility_surface(body: VolSurfaceRequest) -> VolSurfaceResponse:
 
 @router.post(
     "/volatility-surface/diagnostics",
-    dependencies=[Depends(require_auth)],
     response_model=VolSurfaceDiagnosticsResponse,
 )
 async def volatility_surface_diagnostics(

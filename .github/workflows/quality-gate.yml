@@ -99,7 +99,7 @@ jobs:
           --cov=tradex_replay --cov=tradex_application
           --cov=tradex_market_data --cov=tradex_interfaces
           --cov=tradex_runtime --cov=duck_analytics
-          --cov=tradex_http --cov-branch
+          --cov=tradex_http --cov=tradex_agent --cov-branch
           --cov-fail-under=85
           --cov-report=term-missing --cov-report=json:coverage.json -q
           -m "not live"
@@ -175,6 +175,7 @@ jobs:
               "tradex_runtime",
               "duck_analytics",
               "tradex_http",
+              "tradex_agent",
           ]
           for name in packages:
               importlib.import_module(name)

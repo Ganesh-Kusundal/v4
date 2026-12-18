@@ -15,6 +15,7 @@ exactly what a dropped connection missed.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
 import time
@@ -24,10 +25,9 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-
-from tradex_interfaces.agent import responses as R
-from tradex_interfaces.agent.events import Event, TurnError
-from tradex_interfaces.agent.llm import (
+from tradex_agent import responses as R
+from tradex_agent.events import Event, ToolCallFinished, ToolCallStarted, TurnError
+from tradex_agent.llm import (
     PROVIDERS,
     AgentConfigError,
     ChatMessage,
@@ -35,18 +35,20 @@ from tradex_interfaces.agent.llm import (
     configured_provider,
     get_chat_model,
 )
-from tradex_interfaces.agent.loop import run_turn
-from tradex_interfaces.agent.services import install_from_state
-from tradex_interfaces.agent.reports import render_report
-from tradex_interfaces.agent.schemas import tool_specs
-from tradex_interfaces.agent.store import AgentStore, EntityConflict, default_db_path
-from tradex_interfaces.auth.deps import require_auth, require_csrf_if_session
+from tradex_agent.loop import run_turn
+from tradex_agent.reports import render_report
+from tradex_agent.schemas import tool_specs
+from tradex_agent.services import install_from_state
+from tradex_agent.store import AgentStore, EntityConflict, default_db_path
 
 #: Longest user turn accepted. Beyond this the text is a paste, not a question,
 #: and it would spend a turn's whole context budget on itself.
 MAX_MESSAGE_CHARS = 8000
 
 _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+#: Seconds of silence on a turn stream before a keep-alive frame is sent.
+_KEEPALIVE_S = 10.0
 
 #: Static catalogue. No network call: the picker must work offline, and an
 #: unreachable provider's own /models endpoint is not a dependency of the UI.
@@ -85,7 +87,8 @@ def _or_entry(r: dict[str, Any]) -> dict[str, Any]:
         "id": r["id"],
         "name": r.get("name") or r["id"],
         "context": int(r.get("context_length") or 0),
-        "free": r["id"].endswith(":free") or (pr.get("prompt") == "0" and pr.get("completion") == "0"),
+        "free": r["id"].endswith(":free")
+        or (pr.get("prompt") == "0" and pr.get("completion") == "0"),
         "reasoning": "reasoning" in (r.get("supported_parameters") or []),
         "pricing_prompt": pr.get("prompt"),
         "pricing_completion": pr.get("completion"),
@@ -96,7 +99,8 @@ def _or_entry(r: dict[str, Any]) -> dict[str, Any]:
 def _models_for(key: str, refresh: bool = False) -> list[dict[str, Any]]:
     """Static catalogue, except OpenRouter: its public /models list (free ones included).
 
-    shortcut: process-local 5min cache (``refresh`` bypasses it), any fetch failure falls back to the static list.
+    shortcut: process-local 5min cache (``refresh`` bypasses it), any fetch failure falls
+    back to the static list.
     """
     global _OR_CACHE
     if key != "openrouter":
@@ -117,7 +121,6 @@ def _models_for(key: str, refresh: bool = False) -> list[dict[str, Any]]:
 router = APIRouter(
     prefix="/api/agent",
     tags=["agent"],
-    dependencies=[Depends(require_auth)],
 )
 
 
@@ -203,7 +206,7 @@ def get_coverage(symbol: str | None = None, exchange: str = "NSE") -> Any:
     The same function the agent's ``data_coverage`` tool calls, so a coverage
     card and a model's answer cannot disagree about where the lake ends.
     """
-    from tradex_interfaces.agent.tools import data_coverage
+    from tradex_agent.tools import data_coverage
 
     try:
         return data_coverage(symbol=symbol, exchange=exchange)
@@ -255,7 +258,7 @@ def get_llm_settings(store: AgentStore = Depends(get_agent_store)) -> R.LlmSetti
     return _llm_settings(store)
 
 
-@router.put("/settings/llm", dependencies=[Depends(require_csrf_if_session)])
+@router.put("/settings/llm")
 def put_llm_settings(
     body: LlmSettingsIn, store: AgentStore = Depends(get_agent_store)
 ) -> R.LlmSettingsOut:
@@ -286,7 +289,7 @@ def list_provider_models(
     return {"provider": key, "models": _models_for(key, refresh)}
 
 
-@router.post("/settings/llm/test", dependencies=[Depends(require_csrf_if_session)])
+@router.post("/settings/llm/test")
 def test_llm(request: Request) -> R.LlmTestOut:
     """One tiny completion with the selected model; failure is a result, not a 5xx."""
     try:
@@ -298,7 +301,7 @@ def test_llm(request: Request) -> R.LlmTestOut:
     return {"ok": True}
 
 
-@router.post("/sessions", status_code=201, dependencies=[Depends(require_csrf_if_session)])
+@router.post("/sessions", status_code=201)
 def create_session(
     payload: SessionCreate | None = Body(default=None),
     store: AgentStore = Depends(get_agent_store),
@@ -316,7 +319,7 @@ class SessionRename(BaseModel):
     title: str
 
 
-@router.patch("/sessions/{session_id}", dependencies=[Depends(require_csrf_if_session)])
+@router.patch("/sessions/{session_id}")
 def rename_session(
     session_id: str, body: SessionRename, store: AgentStore = Depends(get_agent_store)
 ) -> R.SessionOut:
@@ -331,14 +334,13 @@ def rename_session(
 @router.delete(
     "/sessions/{session_id}",
     status_code=204,
-    dependencies=[Depends(require_csrf_if_session)],
 )
 def delete_session(session_id: str, store: AgentStore = Depends(get_agent_store)) -> None:
     _require_session(store, session_id)
     store.delete_session(session_id)
 
 
-@router.post("/sessions/{session_id}/cancel", dependencies=[Depends(require_csrf_if_session)])
+@router.post("/sessions/{session_id}/cancel")
 def cancel_run(
     session_id: str, request: Request, store: AgentStore = Depends(get_agent_store)
 ) -> R.CancelOut:
@@ -401,7 +403,6 @@ def get_entity(
 
 @router.put(
     "/entities/{kind}/{entity_id}",
-    dependencies=[Depends(require_csrf_if_session)],
 )
 def put_entity(
     kind: str,
@@ -430,7 +431,6 @@ def put_entity(
 @router.delete(
     "/entities/{kind}/{entity_id}",
     status_code=204,
-    dependencies=[Depends(require_csrf_if_session)],
 )
 def delete_entity(kind: str, entity_id: str, store: AgentStore = Depends(get_agent_store)) -> None:
     _validate_entity_key(kind)
@@ -440,7 +440,6 @@ def delete_entity(kind: str, entity_id: str, store: AgentStore = Depends(get_age
 
 @router.post(
     "/sessions/{session_id}/messages",
-    dependencies=[Depends(require_csrf_if_session)],
 )
 async def post_message(
     session_id: str,
@@ -463,10 +462,23 @@ async def post_message(
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Event | None] = asyncio.Queue()
     flags = _cancel_flags(request)
-    cancel_flag = flags.setdefault(session_id, threading.Event())
-    cancel_flag.clear()
+    if session_id in flags:
+        # A second turn beside a running one doubled every lake scan and
+        # interleaved two answers into one transcript.
+        raise HTTPException(
+            status_code=409,
+            detail="this chat is still answering the previous message; stop it or wait",
+        )
+    cancel_flag = flags[session_id] = threading.Event()
+
+    # The tool the worker is inside, for the keep-alive below: (name, call_id, since).
+    running: list[tuple[str, str, float]] = []
 
     def emit(event: Event) -> None:
+        if isinstance(event, ToolCallStarted):
+            running[:] = [(event.tool, event.call_id, time.monotonic())]
+        elif isinstance(event, ToolCallFinished):
+            running.clear()
         stored = store.append_event(session_id, event)
         # One-stream contract: also hand the event to the app's stream hook, which
         # W3D installs as ``app.state.stream_publish``. Absent until then.
@@ -483,7 +495,8 @@ async def post_message(
     def work() -> None:
         # The ported tools answer from the app's own services (quotes, chains,
         # news, portfolio, desk), so the graph is bound for this turn here.
-        install_from_state(request.app.state)
+        services = install_from_state(request.app.state)
+        services.app, services.loop = request.app, loop
         try:
             run_turn(
                 store=store,
@@ -507,12 +520,31 @@ async def post_message(
         # are all blocking), so it runs on a worker and hands events back to
         # this generator through the queue. Running it inline would freeze the
         # loop for every other request in the process.
-        loop.run_in_executor(None, work)
         while True:
-            item = await queue.get()
+            try:
+                item = await asyncio.wait_for(queue.get(), _KEEPALIVE_S)
+            except TimeoutError:
+                # A model round or a lake scan can be silent for minutes. These
+                # frames are not stored: they say the turn is alive, using the
+                # two names the chat page already keeps a turn open on.
+                if running:
+                    tool, call_id, since = running[0]
+                    beat = {
+                        "tool": tool,
+                        "call_id": call_id,
+                        "elapsed_s": int(time.monotonic() - since),
+                    }
+                    yield f"event: tool_heartbeat\ndata: {json.dumps(beat)}\n\n"
+                else:
+                    yield "event: llm_waiting\ndata: {}\n\n"
+                continue
             if item is None:
                 break
             yield item.to_sse()
+
+    # Started here, not inside the generator: a client that drops before the
+    # body is read would otherwise leave the session marked as running forever.
+    loop.run_in_executor(None, work)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
@@ -575,7 +607,7 @@ class ReportIn(BaseModel):
     run_ids: list[str] = []
 
 
-@router.post("/reports", dependencies=[Depends(require_csrf_if_session)])
+@router.post("/reports")
 def create_report(
     body: ReportIn, store: AgentStore = Depends(get_agent_store)
 ) -> R.ReportCreatedOut:

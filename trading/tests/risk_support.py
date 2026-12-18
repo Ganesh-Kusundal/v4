@@ -19,7 +19,7 @@ Two policies, and the difference between them is the point the gate is about:
 
 Neither factory weakens the gate: both name all five limits, so
 ``require_limits()`` passes because the operator (here: the test) said so, not
-because the check was skipped. ``trading/tests/runtime/test_boot_requires_risk_limits.py``
+because the check was skipped. ``runtime/tests/test_boot_requires_risk_limits.py``
 still pins the refusal and is unaffected by this module.
 
 Why the P&L guards opt out by default

@@ -64,7 +64,7 @@ def test_feed_status_request_returns_the_gate() -> None:
     session = _session_with_feed("resynchronizing")
     app = create_app(session=session)
     try:
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_json({"type": "feed_status"})
             frame = ws.receive_json()
     finally:
@@ -81,7 +81,7 @@ def test_feed_status_request_ready_feed_enables_controls() -> None:
     session = _session_with_feed("ready")
     app = create_app(session=session)
     try:
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_json({"type": "feed_status"})
             frame = ws.receive_json()
     finally:
@@ -96,7 +96,7 @@ def test_subscribed_ack_carries_feed_gate() -> None:
     session = _session_with_feed("resynchronizing")
     app = create_app(session=session)
     try:
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_json(
                 {"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"}
             )
@@ -150,7 +150,7 @@ def test_queue_drops_increment_feed_queue_drops_total() -> None:
 
         # Subscribe and flood the socket with many quotes via bus publishes.
         # With outbound_max=1, the second publish into the full queue causes a drop.
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_json({"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"})
             _ack = ws.receive_json()  # subscribed ack
             inst = Equity.of("NSE", "RELIANCE")

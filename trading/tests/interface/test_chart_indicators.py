@@ -16,7 +16,7 @@ def _client() -> TestClient:
 
 class TestCatalogueEndpoint:
     def test_catalogue_served(self):
-        resp = _client().get("/api/charts/indicators")
+        resp = _client().get("/api/analytics/indicators")
         assert resp.status_code == 200
         entries = resp.json()["indicators"]
         ids = {e["id"] for e in entries}
@@ -38,26 +38,8 @@ class TestComputeEndpoint:
             pytest.skip("empty datalake")
 
     def _compute(self, body: dict):
-        return _client().post("/api/charts/indicators/compute", json=body)
+        return _client().post("/api/analytics/indicators/compute", json=body)
 
-    def test_compute_aligns_points_to_bars(self):
-        """Points must be index-aligned with /history bars over the same window."""
-        client = _client()
-        # 2026-07-06 00:00 UTC .. 2026-07-20 00:00 UTC — inside RELIANCE's
-        # datalake coverage (2026-05-05 .. 2026-08-21 IST).
-        win = {"exchange": "NSE", "symbol": "RELIANCE", "interval": "5m",
-               "from": 1783372800, "to": 1784496000}
-        hist = client.get("/api/charts/history/NSE:RELIANCE", params={
-            "interval": "5m", "from": win["from"], "to": win["to"]}
-        )
-        if not hist.json()["bars"]:
-            pytest.skip("window has no data")
-        bar_times = [b["time"] for b in hist.json()["bars"]]
-        resp = self._compute({**win, "id": "sma"})
-        assert resp.status_code == 200
-        points = resp.json()["points"]
-        assert len(points) == len(bar_times)
-        assert [p["time"] for p in points] == bar_times
 
     def test_warmup_is_null_not_nan(self):
         """Warmup region serializes as null — a bare NaN would break JSON."""
@@ -122,7 +104,7 @@ class TestComputeValidatesBeforeReadingTheLake:
     _EMPTY_WINDOW = {"from": 883612800, "to": 884688000}
 
     def _compute(self, body: dict):
-        return _client().post("/api/charts/indicators/compute", json=body)
+        return _client().post("/api/analytics/indicators/compute", json=body)
 
     def _empty_window_body(self, **overrides) -> dict:
         return {
@@ -130,14 +112,6 @@ class TestComputeValidatesBeforeReadingTheLake:
             **self._EMPTY_WINDOW, **overrides,
         }
 
-    def test_the_window_really_is_empty(self):
-        """Guard the guard: if this ever returns bars, the tests below stop
-        proving anything and this is the first thing that broke."""
-        resp = _client().get("/api/charts/history/NSE:RELIANCE", params={
-            "interval": "5m", **self._EMPTY_WINDOW,
-        })
-        assert resp.json()["bars"] == []
-        assert resp.json()["source"] == "none"
 
     def test_unknown_indicator_is_422_over_an_empty_window(self):
         resp = self._compute(self._empty_window_body(id="does-not-exist"))

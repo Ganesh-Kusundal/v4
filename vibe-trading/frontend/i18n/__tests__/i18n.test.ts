@@ -83,6 +83,40 @@ describe("i18n locale parity", () => {
   });
 });
 
+describe("Options Lab workspace keys", () => {
+  it.each([
+    "options.context.label",
+    "options.context.underlying",
+    "options.context.expiry",
+    "options.context.spot",
+    "options.context.daysToExpiry",
+    "options.context.load",
+    "options.context.loading",
+    "options.context.manualHint",
+    "options.context.source.live",
+    "options.context.source.core",
+    "options.context.source.manual",
+    "options.views.label",
+    "options.views.payoff",
+    "options.views.scenarios",
+    "options.views.greeks",
+    "options.presets.categories.buying",
+    "options.presets.categories.spreads",
+    "options.presets.categories.neutral",
+    "options.chain.pickerHint",
+    "options.chain.pickCall",
+    "options.chain.pickPut",
+    "options.chain.addCall",
+    "options.chain.addPut",
+    "options.chain.colCall",
+    "options.chain.colStrike",
+    "options.chain.colPut",
+    "options.chain.pickExpiry",
+  ])("defines %s in en.json", (key) => {
+    expect(hasPath(en as unknown as Record<string, unknown>, key)).toBe(true);
+  });
+});
+
 // ── interpolation variable parity ──────────────────────────────
 
 /** Recursively collect leaf string values keyed by their dot path. */

@@ -18,11 +18,10 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from tradex_market_data.corporate_actions import CorporateActionStore
 
-from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import RestrictionsResponse
-from tradex_interfaces.routes.deps import require_session
+from tradex_interfaces.routes.deps import data_broker, require_session
 
-router = APIRouter(prefix="/api/intraday", tags=["intraday"])
+router = APIRouter(prefix="/api/market", tags=["intraday"])
 
 corporate_action_store: CorporateActionStore = CorporateActionStore()
 
@@ -71,27 +70,18 @@ def _t2t_state(series: str | None, instrument: Any) -> str:
     return "unknown"
 
 
-@router.get(
-    "/restrictions/{exchange}:{symbol}",
-    dependencies=[Depends(require_auth)],
-    response_model=RestrictionsResponse,
-)
-async def get_restrictions(
-    exchange: str,
-    symbol: str,
-    session: Any = Depends(require_session(404)),
-) -> RestrictionsResponse:
-    """Restriction facts for one instrument, or 404 when unknown."""
-    from fastapi import HTTPException
-
+async def restrictions_for(
+    session: Any, exchange: str, symbol: str
+) -> RestrictionsResponse | None:
+    """Restriction facts for one instrument; ``None`` when it is unknown."""
     wanted = symbol.strip().upper()
-    results = await asyncio.to_thread(session.broker.search, wanted)
+    results = await asyncio.to_thread(data_broker(session).search, wanted)
     instrument = next(
         (item for item in results if str(getattr(item, "symbol", "")).upper() == wanted),
         None,
     )
     if instrument is None:
-        raise HTTPException(status_code=404, detail=f"unknown instrument {exchange}:{wanted}")
+        return None
 
     raw_series = _meta_value(instrument, "series")
     series = str(raw_series).strip().upper() if raw_series else None
@@ -114,3 +104,23 @@ async def get_restrictions(
         lotSize=_as_float(_meta_value(instrument, "lot_size", "lotSize")),
         source="core_directory+corporate_action_store",
     )
+
+
+@router.get(
+    "/restrictions/{exchange}:{symbol}",
+    response_model=RestrictionsResponse,
+)
+async def get_restrictions(
+    exchange: str,
+    symbol: str,
+    session: Any = Depends(require_session(404)),
+) -> RestrictionsResponse:
+    """Restriction facts for one instrument, or 404 when unknown."""
+    from fastapi import HTTPException
+
+    result = await restrictions_for(session, exchange, symbol)
+    if result is None:
+        raise HTTPException(
+            status_code=404, detail=f"unknown instrument {exchange}:{symbol.strip().upper()}"
+        )
+    return result

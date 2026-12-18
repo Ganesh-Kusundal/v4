@@ -68,13 +68,15 @@ def test_equity_curve_rides_candle_times_without_duplicate_tail(monkeypatch):
     monkeypatch.setattr(chart, "_backtest_candles", lambda *a, **k: candles)
     client = TestClient(create_app(session=None))
     r = client.post(
-        "/api/charts/backtest",
+        "/api/analytics/backtest",
         json={"exchange": "NSE", "symbol": "RELIANCE", "interval": "D",
               "from": 1780262400, "to": 1784496000, "strategy": "sma_cross"},
     )
     assert r.status_code == 200, r.text
     times = [p["time"] for p in r.json()["equity_curve"]]
-    assert times == [chart._ist_to_utc_seconds(c.timestamp) for c in candles]
+    start, end = chart._window(1780262400, 1784496000)
+    windowed = [c for c in candles if start <= c.timestamp <= end]
+    assert times == [chart._ist_to_utc_seconds(c.timestamp) for c in windowed]
 
 
 # (3) orders under an active replay run -------------------------------------
@@ -217,7 +219,7 @@ class _active_replay:
         session.engine = _FakeEngine()
         self.session = session
         self.client = TestClient(create_app(session=session))
-        self._ws_context = self.client.websocket_connect("/ws/stream")
+        self._ws_context = self.client.websocket_connect("/api/stream")
         self.ws = self._ws_context.__enter__()
         self.ws._receive_timeout = 8
         self.ws.send_json({
@@ -259,16 +261,19 @@ class _active_replay:
 
 def test_cancel_is_not_blocked_by_an_active_replay_run(monkeypatch):
     with _active_replay(monkeypatch) as c:
-        r = c.delete("/orders/abc", headers={"Idempotency-Key": "k1"})
+        r = c.delete("/api/orders/abc", headers={"Idempotency-Key": "k1"})
         assert r.status_code == 200, r.text
 
 
 def test_submit_and_modify_not_blocked_by_active_replay_run(monkeypatch):
     with _active_replay(monkeypatch) as c:
-        r = c.post("/orders", json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
-                   headers={"Idempotency-Key": "k2"})
+        r = c.post(
+            "/api/orders",
+            json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
+            headers={"Idempotency-Key": "k2"},
+        )
         assert r.status_code == 200, r.text
-        r = c.put("/orders/abc", json={"quantity": 2}, headers={"Idempotency-Key": "k3"})
+        r = c.put("/api/orders/abc", json={"quantity": 2}, headers={"Idempotency-Key": "k3"})
         assert r.status_code == 200, r.text
 
 

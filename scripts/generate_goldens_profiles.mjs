@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { resolveLibrary } from "./library-dist.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = join(here, "..", "trading", "tests", "analytics", "goldens", "profiles");
+const outDir = join(here, "..", "analytics", "tests", "goldens", "profiles");
 const lib = resolveLibrary({ kinds: ["profile", "indicators"] });
 const {
   computeVolumeProfile,

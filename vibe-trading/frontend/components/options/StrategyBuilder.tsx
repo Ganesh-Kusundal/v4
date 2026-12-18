@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import {
   buildPayoffRequest,
   MAX_OPTION_LEGS,
+  PRESET_CATEGORIES,
   STRATEGY_PRESETS,
   type OptionLeg,
   type OptionsLabParams,
@@ -13,6 +14,8 @@ interface Props {
   legs: OptionLeg[];
   params: OptionsLabParams;
   activePresetId: string | null;
+  focusedLeg?: number | null;
+  onFocusLeg?: (index: number) => void;
   onApplyPreset: (presetId: string) => void;
   onLegsChange: (legs: OptionLeg[]) => void;
   onParamsChange: (params: OptionsLabParams) => void;
@@ -25,6 +28,8 @@ export function StrategyBuilder({
   legs,
   params,
   activePresetId,
+  focusedLeg,
+  onFocusLeg,
   onApplyPreset,
   onLegsChange,
   onParamsChange,
@@ -63,23 +68,30 @@ export function StrategyBuilder({
 
       {/* Presets */}
       <div className="mb-1 text-xs font-medium text-muted-foreground">{t("options.presets.label")}</div>
-      <div className="mb-4 flex flex-wrap gap-1.5">
-        {STRATEGY_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            onClick={() => onApplyPreset(preset.id)}
-            className={cn(
-              "rounded border px-2.5 py-1 text-xs transition-colors",
-              activePresetId === preset.id
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-muted-foreground/30 text-muted-foreground hover:border-primary hover:text-foreground",
-            )}
-          >
-            {t(preset.nameKey as never)}
-          </button>
-        ))}
-      </div>
+      {PRESET_CATEGORIES.map((category) => (
+        <div key={category} className="mb-2">
+          <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
+            {t(`options.presets.categories.${category}`)}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {STRATEGY_PRESETS.filter((preset) => preset.category === category).map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onApplyPreset(preset.id)}
+                className={cn(
+                  "rounded border px-2.5 py-1 text-xs transition-colors",
+                  activePresetId === preset.id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-muted-foreground/30 text-muted-foreground hover:border-primary hover:text-foreground",
+                )}
+              >
+                {t(preset.nameKey as never)}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
 
       {/* Legs table */}
       <div className="mb-1 flex items-center justify-between">
@@ -99,7 +111,11 @@ export function StrategyBuilder({
           </thead>
           <tbody>
             {legs.map((leg, i) => (
-              <tr key={i} className="border-t border-border/40">
+              <tr
+                key={i}
+                onClick={() => onFocusLeg?.(i)}
+                className={cn("border-t border-border/40", focusedLeg === i && "bg-primary/10")}
+              >
                 <td className="py-1.5 pe-2">
                   <select
                     value={leg.option_type}
@@ -120,6 +136,7 @@ export function StrategyBuilder({
                     onChange={(e) => updateLeg(i, { strike: parseFloat(e.target.value) })}
                     className={cn(INPUT_CLS, "min-w-20 tabular-nums")}
                     aria-label={`${t("options.builder.strike")} ${i + 1}`}
+                    onFocus={() => onFocusLeg?.(i)}
                   />
                 </td>
                 <td className="py-1.5 pe-2">
@@ -152,7 +169,10 @@ export function StrategyBuilder({
                 <td className="py-1.5 text-end">
                   <button
                     type="button"
-                    onClick={() => removeLeg(i)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      removeLeg(i);
+                    }}
                     disabled={legs.length <= 1}
                     className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-30"
                     aria-label={`${t("options.builder.removeLeg")} ${i + 1}`}
@@ -179,103 +199,49 @@ export function StrategyBuilder({
         <span className="text-[10px] text-muted-foreground/70">{t("options.builder.premiumHint")}</span>
       </div>
 
-      {/* Parameters */}
-      <div className="mt-4 mb-2 text-xs font-medium text-muted-foreground">{t("options.builder.parameters")}</div>
-      <div className="grid grid-cols-2 gap-3">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="option-entry_spot" className="text-[11px] text-muted-foreground">{t("options.builder.entrySpot")}</label>
-          <input
-            type="number"
-            min={0}
-            step="any"
-            id="option-entry_spot"
-            value={Number.isFinite(params.entry_spot) ? params.entry_spot : ""}
-            onChange={(e) => setParam({ entry_spot: parseFloat(e.target.value) })}
-            className={cn(INPUT_CLS, "tabular-nums")}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="option-expiry_days" className="text-[11px] text-muted-foreground">{t("options.builder.expiryDays")}</label>
-          <input
-            type="number"
-            min={0}
-            step={1}
-            id="option-expiry_days"
-            value={Number.isFinite(params.expiry_days) ? params.expiry_days : ""}
-            onChange={(e) => setParam({ expiry_days: parseFloat(e.target.value) })}
-            className={cn(INPUT_CLS, "tabular-nums")}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="option-volatility_pct" className="text-[11px] text-muted-foreground">{t("options.builder.volatility")}</label>
-          <input
-            type="number"
-            min={0}
-            step="any"
-            id="option-volatility_pct"
-            value={Number.isFinite(params.volatility_pct) ? params.volatility_pct : ""}
-            onChange={(e) => setParam({ volatility_pct: parseFloat(e.target.value) })}
-            className={cn(INPUT_CLS, "tabular-nums")}
-          />
-        </div>
-      </div>
-      <details className="mt-3">
+      {/* Assumptions: model inputs, not market context (spot/expiry live in the context bar) */}
+      <details className="mt-4">
         <summary className="cursor-pointer text-xs text-muted-foreground">{t("analysis.advancedParameters")}</summary>
         <div className="mt-3 grid grid-cols-2 gap-3">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="option-risk_free_rate_pct" className="text-[11px] text-muted-foreground">{t("options.builder.riskFreeRate")}</label>
-          <input
-            type="number"
-            step="any"
-            id="option-risk_free_rate_pct"
-            value={Number.isFinite(params.risk_free_rate_pct) ? params.risk_free_rate_pct : ""}
-            onChange={(e) => setParam({ risk_free_rate_pct: parseFloat(e.target.value) })}
-            className={cn(INPUT_CLS, "tabular-nums")}
-          />
+          <div className="flex flex-col gap-1">
+            <label htmlFor="option-volatility_pct" className="text-[11px] text-muted-foreground">{t("options.builder.volatility")}</label>
+            <input type="number" min={0} step="any" id="option-volatility_pct"
+              value={Number.isFinite(params.volatility_pct) ? params.volatility_pct : ""}
+              onChange={(e) => setParam({ volatility_pct: parseFloat(e.target.value) })}
+              className={cn(INPUT_CLS, "tabular-nums")} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="option-risk_free_rate_pct" className="text-[11px] text-muted-foreground">{t("options.builder.riskFreeRate")}</label>
+            <input type="number" step="any" id="option-risk_free_rate_pct"
+              value={Number.isFinite(params.risk_free_rate_pct) ? params.risk_free_rate_pct : ""}
+              onChange={(e) => setParam({ risk_free_rate_pct: parseFloat(e.target.value) })}
+              className={cn(INPUT_CLS, "tabular-nums")} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="option-multiplier" className="text-[11px] text-muted-foreground">{t("options.builder.multiplier")}</label>
+            <input type="number" min={0} step="any" id="option-multiplier"
+              value={Number.isFinite(params.multiplier) ? params.multiplier : ""}
+              onChange={(e) => setParam({ multiplier: parseFloat(e.target.value) })}
+              className={cn(INPUT_CLS, "tabular-nums")} />
+            <span className="text-[10px] text-muted-foreground/70">{t("options.builder.multiplierHint")}</span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="option-underlying_qty" className="text-[11px] text-muted-foreground">{t("options.builder.underlyingQty")}</label>
+            <input type="number" step="any" id="option-underlying_qty"
+              value={Number.isFinite(params.underlying_qty ?? 0) ? params.underlying_qty ?? 0 : ""}
+              onChange={(e) => setParam({ underlying_qty: parseFloat(e.target.value) })}
+              className={cn(INPUT_CLS, "tabular-nums")} />
+            <span className="text-[10px] text-muted-foreground/70">{t("options.builder.underlyingQtyHint")}</span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="option-commission_rate_pct" className="text-[11px] text-muted-foreground">{t("options.builder.commissionRate")}</label>
+            <input type="number" min={0} step="any" id="option-commission_rate_pct"
+              value={Number.isFinite(params.commission_rate_pct) ? params.commission_rate_pct : ""}
+              onChange={(e) => setParam({ commission_rate_pct: parseFloat(e.target.value) })}
+              className={cn(INPUT_CLS, "tabular-nums")} />
+          </div>
         </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="option-multiplier" className="text-[11px] text-muted-foreground">{t("options.builder.multiplier")}</label>
-          <input
-            type="number"
-            min={0}
-            step="any"
-            id="option-multiplier"
-            value={Number.isFinite(params.multiplier) ? params.multiplier : ""}
-            onChange={(e) => setParam({ multiplier: parseFloat(e.target.value) })}
-            className={cn(INPUT_CLS, "tabular-nums")}
-          />
-          <span className="text-[10px] text-muted-foreground/70">{t("options.builder.multiplierHint")}</span>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="option-underlying_qty" className="text-[11px] text-muted-foreground">{t("options.builder.underlyingQty")}</label>
-          <input type="number" step="any" id="option-underlying_qty"
-            value={Number.isFinite(params.underlying_qty ?? 0) ? params.underlying_qty ?? 0 : ""}
-            onChange={(e) => setParam({ underlying_qty: parseFloat(e.target.value) })}
-            className={cn(INPUT_CLS, "tabular-nums")} />
-          <span className="text-[10px] text-muted-foreground/70">{t("options.builder.underlyingQtyHint")}</span>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="option-commission_rate_pct" className="text-[11px] text-muted-foreground">{t("options.builder.commissionRate")}</label>
-          <input
-            type="number"
-            min={0}
-            step="any"
-            id="option-commission_rate_pct"
-            value={Number.isFinite(params.commission_rate_pct) ? params.commission_rate_pct : ""}
-            onChange={(e) => setParam({ commission_rate_pct: parseFloat(e.target.value) })}
-            className={cn(INPUT_CLS, "tabular-nums")}
-          />
-        </div>
-      </div>
-
       </details>
-
-      <div className="mt-3 flex flex-col gap-1">
-        <label htmlFor="option-expiry-spots" className="text-xs text-muted-foreground">{t("options.expiryScenarios.input")}</label>
-        <input id="option-expiry-spots" type="text" value={params.expiry_spots_text ?? ""}
-          onChange={(e) => setParam({ expiry_spots_text: e.target.value })}
-          placeholder="90, 100, 110" className={INPUT_CLS} />
-      </div>
 
       {!inputsValid && (
         <p className="mt-3 rounded border border-warning/30 bg-warning/5 p-2 text-xs text-warning">

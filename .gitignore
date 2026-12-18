@@ -46,6 +46,7 @@ graphify-out/
 .poolside/
 .workbuddy-ai/
 logs/
+.run-logs/
 $JCODE_SCRATCH_DIR/
 
 # Typo duplicate of openalgo-charts/ (never commit)

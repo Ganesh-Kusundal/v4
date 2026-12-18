@@ -22,7 +22,7 @@ def _client():
 
 def test_missing_quantity_rejected():
     r = _client().post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY"},
         headers={"Idempotency-Key": "k1"},
     )
@@ -31,7 +31,7 @@ def test_missing_quantity_rejected():
 
 def test_extra_keys_rejected():
     r = _client().post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1, "foo": 1},
         headers={"Idempotency-Key": "k2"},
     )
@@ -40,7 +40,7 @@ def test_extra_keys_rejected():
 
 def test_bracket_extra_keys_rejected():
     r = _client().post(
-        "/orders/bracket",
+        "/api/orders/bracket",
         json={
             "instrument_id": "NSE:RELIANCE",
             "side": "BUY",
@@ -65,7 +65,7 @@ def test_live_order_gate_disabled():
     session._live_orders_enabled = False
     client = TestClient(create_app(session=session))
     r = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "live-gate"},
     )
@@ -89,7 +89,7 @@ def test_live_order_gate_enabled():
     app = client.app
     app.state.live_orders_enabled = True
     r = client.post(
-        "/orders",
+        "/api/orders",
         json={"instrument_id": "NSE:RELIANCE", "side": "BUY", "quantity": 1},
         headers={"Idempotency-Key": "live-gate-ok"},
     )

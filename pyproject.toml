@@ -46,6 +46,7 @@ pythonpath = [
     "runtime/src",
     "services/duckdb-analytics/src",
     "httputil/src",
+    "agent/src",
     "brokers/tests",
 ]
 filterwarnings = [
@@ -76,7 +77,8 @@ extend-exclude = [
     "benchmarks",   # benchmark harness
     "graphify-out", # generated knowledge graph
     ".kilo",        # agent worktrees — a full second copy of the tree
-    "vibe-trading", # third-party reference clone (HKUDS/Vibe-Trading), not our code
+    ".run-logs",    # untracked local scratch — swept in by a bare `ruff check` otherwise
+    "vibe-trading", # our operator UI (TypeScript, no tracked Python); skips its untracked node_modules
 ]
 
 [tool.ruff.lint]
@@ -97,20 +99,19 @@ extend-exclude = [
 select = ["E", "F", "W", "I", "UP", "C90", "PLR0912", "PLR0915"]
 
 [tool.ruff.lint.mccabe]
-# Current worst in src/ is ws_stream at 282 complexity
-# (interfaces/src/tradex_interfaces/routes/stream.py:49); the next is 71.
-max-complexity = 300
+# The ceiling IS the current worst in src/: RiskManager.check at 47
+# (execution/src/tradex_execution/risk.py); the next is _boot_tail at 41.
+# Lowered from 300 on 2026-12-16 after ws_stream (282) was split; see
+# docs/specs/2026-12-14-complexity-ceilings.md.
+max-complexity = 47
 
 [tool.ruff.lint.pylint]
-# Current worst in src/ is startup.boot at 39 branches
-# (runtime/src/tradex_runtime/startup.py:368) — measured, and recorded here
-# rather than left as a bare 300, because the number is what rots: a reader who
-# assumes it is tight is wrong by 7x. The ceiling is the one spec 0002 lane 0d
-# set and tests/test_complexity_gate.py holds; lowering it is always welcome.
-max-branches = 300
-# Current worst in src/ is ws_stream at 832 statements
-# (interfaces/src/tradex_interfaces/routes/stream.py:49); the next is 250.
-max-statements = 850
+# Both ceilings are the current worst in src/, so any growth past it fails:
+# RiskManager.check at 50 branches (execution/src/tradex_execution/risk.py)
+# and startup._boot_tail at 160 statements (runtime/src/tradex_runtime/startup.py).
+# tests/test_complexity_gate.py holds them; lowering is always welcome.
+max-branches = 50
+max-statements = 160
 
 [tool.ruff.lint.per-file-ignores]
 # Long tests are long scenarios. These three rules exist to stop a god function
@@ -177,6 +178,7 @@ root_packages = [
     "duck_analytics",
     "tradex_application",
     "tradex_http",
+    "tradex_agent",
 ]
 
 [[tool.importlinter.contracts]]
@@ -293,10 +295,7 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "runtime layer"
 type = "forbidden"
-# REF-14 sync: analytics is transitively reachable from runtime through the
-# sanctioned replay/strategy edges, so it cannot stay on a (transitive)
-# forbidden list here. The *direct* runtime -> analytics edge remains policed
-# by tests/test_import_boundaries.py::_ALLOWED, which does not admit it.
+# Runtime uses analytics to reconstruct stored validation reports.
 source_modules = ["tradex_runtime"]
 # W3A T15: runtime is the composition root and calls build_pipeline in
 # application (R7 sanctioned the application home on exactly this basis).
@@ -415,6 +414,19 @@ forbidden_modules = [
     "duck_analytics",
 ]
 
+[[tool.importlinter.contracts]]
+name = "agent layer"
+type = "forbidden"
+# The agent (chat loop, tools, MCP server) sits under interfaces. What it needs
+# from that layer is bound into tradex_agent.services by
+# tradex_interfaces.agent_bridge; app services arrive per turn the same way.
+source_modules = ["tradex_agent"]
+forbidden_modules = [
+    "tradex_interfaces",
+    "tradex_runtime",
+    "tradex_brokers",
+]
+
 [tool.uv.workspace]
 members = [
     "domain",
@@ -444,6 +456,7 @@ members = [
     # declared deps resolve from the root lock instead of a second one.
     "services/duckdb-analytics",
     "httputil",
+    "agent",
 ]
 
 [tool.uv.sources]
@@ -463,6 +476,7 @@ tradex-interfaces = { workspace = true }
 tradex-runtime = { workspace = true }
 tradex-duckdb = { workspace = true }
 tradex-http = { workspace = true }
+tradex-agent = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -492,5 +506,5 @@ dev = [
     # Read-only DuckDB analytics service over the parquet datalake (MCP too).
     # In the dev group so `uv sync` installs it and services/duckdb-analytics/tests
     # is runnable from the root suite rather than only from its own directory.
-    "tradex-duckdb",
+    "tradex-duckdb[mcp]",
 ]

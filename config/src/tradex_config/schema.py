@@ -398,17 +398,23 @@ class ExecutionConfig:
     #: Strategies this session may wire by name. Live requires at least one;
     #: paper/backtest ignore it. Discovered examples are never implied by it.
     strategy_ids: tuple[str, ...] = ()
+    #: Rule-set file names this session trades (``TRADEX_RULE_SETS``). Naming
+    #: any turns the example strategies off for the session.
+    rule_sets: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "strategy_ids",
-            tuple(
-                dict.fromkeys(
-                    item.strip() for item in self.strategy_ids if item.strip()
-                )
-            ),
-        )
+        for field_name in ("strategy_ids", "rule_sets"):
+            object.__setattr__(
+                self,
+                field_name,
+                tuple(
+                    dict.fromkeys(
+                        item.strip()
+                        for item in getattr(self, field_name)
+                        if item.strip()
+                    )
+                ),
+            )
         if self.slippage_bps is not None and not isinstance(
             self.slippage_bps, Decimal
         ):

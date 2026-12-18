@@ -18,13 +18,11 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
-import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from tradex_domain.instruments import Equity
 
-from tradex_interfaces.auth.deps import require_auth
 from tradex_interfaces.contracts import (
     LakeCorrelationResponse,
     LakeSimulatePortfolioResponse,
@@ -35,7 +33,6 @@ from tradex_interfaces.routes.lake_query import (
     _make_query_service,
     _normalize_lake_symbol,
     _ohlcv_base_path,
-    _recent_parquet_files,
 )
 
 router = APIRouter(prefix="/api/lake", tags=["lake"])
@@ -83,15 +80,17 @@ def _load_daily_bars_batch(
     if not valid_lake_syms:
         return {raw: [] for raw in symbols_raw}
 
-    months_back = max(3, min(48, int((int(limit_days) * 1.6) / 28) + 2))
-    files, _ = _recent_parquet_files(months_back=months_back, symbols=valid_lake_syms)
-    if not files:
-        return {raw: [] for raw in symbols_raw}
+    from duck_analytics.config import months_between
 
-    con = duckdb.connect()
+    months_back = max(3, min(48, int((int(limit_days) * 1.6) / 28) + 2))
+    today = date.today()
+    first = today.year * 12 + today.month - months_back  # 0-based month index
+    months = months_between(date(first // 12, first % 12 + 1, 1), today)
     try:
-        con.execute("SET enable_progress_bar = false;")
-        con.execute("SET threads TO 4;")
+        cat, svc = _make_query_service(symbols=tuple(valid_lake_syms), months=months)
+    except FileNotFoundError:
+        return {raw: [] for raw in symbols_raw}
+    try:
         where_end = f"AND timestamp::DATE <= DATE '{end_date}'" if end_date else ""
         sql = f"""
         WITH daily AS (
@@ -104,7 +103,7 @@ def _load_daily_bars_batch(
                 round(last(close ORDER BY timestamp), 4) AS close,
                 round(sum(volume), 2) AS volume,
                 row_number() OVER (PARTITION BY symbol ORDER BY timestamp::DATE DESC) AS rn_desc
-            FROM read_parquet(?, hive_partitioning=true)
+            FROM ohlcv_raw
             WHERE 1=1 {where_end}
             GROUP BY symbol, dt
         )
@@ -113,9 +112,11 @@ def _load_daily_bars_batch(
         WHERE rn_desc <= {int(limit_days)}
         ORDER BY symbol ASC, dt ASC
         """
-        cur = con.execute(sql, [files])
+        # The service's hard cap, and an error past it: a silently truncated
+        # series would shorten some symbol's history.
+        res = svc.execute(sql, limit=50_000, require_complete=True)
         by_lake: dict[str, list[dict[str, Any]]] = {s: [] for s in valid_lake_syms}
-        for sym, time_str, o, h, low, c, v in cur.fetchall():
+        for sym, time_str, o, h, low, c, v in res.rows:
             if o is None or c is None:
                 continue
             by_lake.setdefault(str(sym), []).append(
@@ -130,7 +131,7 @@ def _load_daily_bars_batch(
             )
         return {raw: by_lake.get(raw_to_lake.get(raw, ""), []) for raw in symbols_raw}
     finally:
-        con.close()
+        cat.close()
 
 
 def _load_daily_bars(
@@ -148,7 +149,7 @@ def _load_daily_bars(
     if not sym_dir.is_dir():
         return []
     start_year = max(2020, datetime.now().year - max(1, (limit_days // 220) + 2))
-    cat, svc = _make_query_service()
+    cat, svc = _make_query_service(symbols=(sym,))
     try:
         where_end = f"AND timestamp::DATE <= DATE '{end_date}'" if end_date else ""
         sql = f"""
@@ -367,7 +368,6 @@ def _simulate_response(result: dict[str, Any]) -> Any:
 
 @router.post(
     "/simulate",
-    dependencies=[Depends(require_auth)],
     response_model=LakeSimulateResponse,
 )
 async def lake_simulate(body: LakeSimulateRequest) -> Any:
@@ -452,7 +452,6 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
 
 @router.post(
     "/simulate-portfolio",
-    dependencies=[Depends(require_auth)],
     response_model=LakeSimulatePortfolioResponse,
 )
 async def lake_simulate_portfolio(body: LakePortfolioRequest) -> LakeSimulatePortfolioResponse:
@@ -654,7 +653,6 @@ def _run_correlation(body: LakeCorrelationRequest) -> dict[str, Any]:
 
 @router.post(
     "/correlation",
-    dependencies=[Depends(require_auth)],
     response_model=LakeCorrelationResponse,
 )
 async def lake_correlation(body: LakeCorrelationRequest) -> LakeCorrelationResponse:

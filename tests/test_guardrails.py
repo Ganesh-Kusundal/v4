@@ -478,7 +478,7 @@ def test_dict_route_body_guard_covers_add_api_route_handlers() -> None:
             router = APIRouter()
             async def mutate(body: dict) -> dict:
                 return body
-            router.add_api_route("/orders", mutate, methods=["POST"])
+            router.add_api_route("/api/orders", mutate, methods=["POST"])
             """
         )
     )

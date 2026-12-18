@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from datetime import datetime
+from glob import iglob
 from pathlib import Path
 
 import duckdb
@@ -53,7 +54,10 @@ class DuckDBCatalog:
         digest = hashlib.sha256()
         digest.update(str(Path(self._config.glob).resolve()).encode())
         digest.update(f"|{MARKET_OPEN}|{MARKET_CLOSE}|IST".encode())
-        for path in sorted(Path(self._config.base_path).glob("**/data.parquet")):
+        # The files these views read, not the whole lake: a scoped catalog used
+        # to walk and stat all ~27,000 files (2s+) on every query it answered.
+        files = {Path(f) for pattern in self._config.globs() for f in iglob(pattern)}
+        for path in sorted(files):
             stat = path.stat()
             digest.update(f"|{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}".encode())
         return digest.hexdigest()
@@ -73,7 +77,14 @@ class DuckDBCatalog:
             return self._con
 
     def _register_views(self, con: duckdb.DuckDBPyConnection) -> None:
-        glob = self._config.glob.replace("'", "''")
+        globs = self._config.globs()
+        if not globs:
+            raise FileNotFoundError("no datalake partitions match the requested symbols/months")
+        files = ", ".join("'" + g.replace("'", "''") + "'" for g in globs)
+        # Types are pinned: left to detection, the zero-padded ``month=09``
+        # directories made ``month`` a VARCHAR, so ``month >= 10`` was a binder
+        # error and ``month = 9`` silently matched nothing.
+        hive_types = "{'symbol': VARCHAR, 'year': BIGINT, 'month': BIGINT}"
         session_where = (
             f"CAST(timestamp AS TIME) >= TIME '{MARKET_OPEN}' "
             f"AND CAST(timestamp AS TIME) <= TIME '{MARKET_CLOSE}'"
@@ -81,7 +92,7 @@ class DuckDBCatalog:
         con.execute(
             f"CREATE OR REPLACE VIEW ohlcv_raw AS "
             f"SELECT *, CAST(timestamp AS TIMESTAMP) AS ts "
-            f"FROM read_parquet('{glob}', hive_partitioning=true)"
+            f"FROM read_parquet([{files}], hive_partitioning=true, hive_types={hive_types})"
         )
         con.execute(
             f"CREATE OR REPLACE VIEW ohlcv AS "

@@ -30,7 +30,6 @@ from tradex_reactive.bus import ReactiveBus  # noqa: E402
 
 
 def _make_app(
-    api_key: str | None = "test-key",
     rate_limit_max: int = 5,
     rate_limit_window: int = 60,
 ) -> object:
@@ -42,7 +41,7 @@ def _make_app(
     session.mode = "paper"
     session.engine = MagicMock()
     session.engine.all_orders.return_value = []
-    app = create_app(session=session, api_key=api_key)
+    app = create_app(session=session)
     # Override the default limiter with a tight one so tests don't need 20 hits
     app.state.rate_limiter = InMemoryRateLimiter(
         max_requests=rate_limit_max, window_seconds=rate_limit_window
@@ -51,17 +50,10 @@ def _make_app(
 
 
 def _apikey_client(max_requests: int = 5) -> TestClient:
-    app = _make_app(api_key="test-key", rate_limit_max=max_requests)
+    app = _make_app(rate_limit_max=max_requests)
     return TestClient(app, raise_server_exceptions=False)
 
 
-def _session_client(max_requests: int = 5) -> tuple[TestClient, str]:
-    """Return (TestClient with session cookie, csrf_token)."""
-    app = _make_app(api_key="test-key", rate_limit_max=max_requests)
-    client = TestClient(app, raise_server_exceptions=False)
-    r = client.post("/auth/login", json={"password": "test-key"})
-    assert r.status_code == 200, r.text
-    return client, r.json()["csrf_token"]
 
 
 _ORDER_BODY = {
@@ -157,8 +149,6 @@ class TestRateLimitMoneyDep:
             )
         else:
             state.rate_limiter = None
-        state.session_store = None
-        state.api_key = None
         app = MagicMock()
         app.state = state
         req.app = app
@@ -213,9 +203,9 @@ class TestRateLimitIntegration:
         """Mutations within the budget must not produce 429."""
         client = _apikey_client(max_requests=5)
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
-            headers={"X-API-Key": "test-key", "Idempotency-Key": "k1"},
+            headers={"Idempotency-Key": "k1"},
         )
         # Could be 422 / 503 (no real session behind mock) but NOT 429
         assert r.status_code != 429
@@ -225,28 +215,28 @@ class TestRateLimitIntegration:
         client = _apikey_client(max_requests=2)
         for i in range(2):
             client.post(
-                "/orders",
+                "/api/orders",
                 json=_ORDER_BODY,
-                headers={"X-API-Key": "test-key", "Idempotency-Key": f"k{i}"},
+                headers={"Idempotency-Key": f"k{i}"},
             )
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
-            headers={"X-API-Key": "test-key", "Idempotency-Key": "kfinal"},
+            headers={"Idempotency-Key": "kfinal"},
         )
         assert r.status_code == 429
 
     def test_429_has_retry_after_header(self) -> None:
         client = _apikey_client(max_requests=1)
         client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
-            headers={"X-API-Key": "test-key", "Idempotency-Key": "k0"},
+            headers={"Idempotency-Key": "k0"},
         )
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
-            headers={"X-API-Key": "test-key", "Idempotency-Key": "k1"},
+            headers={"Idempotency-Key": "k1"},
         )
         assert r.status_code == 429
         assert "retry-after" in {h.lower() for h in r.headers}
@@ -257,22 +247,22 @@ class TestRateLimitIntegration:
         # Exhaust the mutation budget
         for i in range(3):
             client.post(
-                "/orders",
+                "/api/orders",
                 json=_ORDER_BODY,
-                headers={"X-API-Key": "test-key", "Idempotency-Key": f"k{i}"},
+                headers={"Idempotency-Key": f"k{i}"},
             )
         # GET must still succeed
-        r = client.get("/orders", headers={"X-API-Key": "test-key"})
+        r = client.get("/api/orders")
         assert r.status_code == 200
 
-    def test_no_api_key_configured_no_rate_limit(self) -> None:
-        """Paper/dev mode (no api_key) passes rate limiter transparently."""
-        app = _make_app(api_key=None, rate_limit_max=1)
+    def test_ip_bucket_rate_limit_is_wired(self) -> None:
+        """The limiter is applied on the client-IP bucket."""
+        app = _make_app(rate_limit_max=1)
         client = TestClient(app, raise_server_exceptions=False)
         # Exhaust budget (the anonymous IP bucket)
         for i in range(3):
             client.post(
-                "/orders",
+                "/api/orders",
                 json=_ORDER_BODY,
                 headers={"Idempotency-Key": f"k{i}"},
             )
@@ -280,7 +270,7 @@ class TestRateLimitIntegration:
         # 429 should fire after the limit. This verifies the dep is still
         # applied even in dev mode (identity = ip:127.0.0.1).
         r = client.post(
-            "/orders",
+            "/api/orders",
             json=_ORDER_BODY,
             headers={"Idempotency-Key": "klast"},
         )
@@ -295,36 +285,6 @@ class TestRateLimitIntegration:
 
 
 class TestIdentityBucketing:
-    def test_session_and_apikey_have_separate_buckets(self) -> None:
-        """A session-authenticated request must not drain the api-key bucket."""
-        app = _make_app(api_key="test-key", rate_limit_max=2)
-        client = TestClient(app, raise_server_exceptions=False)
-
-        # Exhaust the api-key bucket
-        for i in range(2):
-            client.post(
-                "/orders",
-                json=_ORDER_BODY,
-                headers={"X-API-Key": "test-key", "Idempotency-Key": f"k{i}"},
-            )
-
-        # Session-authenticated path should still have its own fresh bucket.
-        r = client.post("/auth/login", json={"password": "test-key"})
-        assert r.status_code == 200
-        csrf = r.json()["csrf_token"]
-
-        r = client.post(
-            "/orders",
-            json=_ORDER_BODY,
-            headers={
-                "X-CSRF-Token": csrf,
-                "Idempotency-Key": "ksession",
-                "Origin": "http://localhost:5173",
-            },
-        )
-        # Should NOT be 429 (session bucket is independent from api_key bucket)
-        assert r.status_code != 429
-
     def test_rate_limiter_exported_from_auth_package(self) -> None:
         """C5 contract: rate_limit_money and InMemoryRateLimiter importable from auth."""
         from tradex_interfaces.auth import (  # noqa: F401
@@ -334,6 +294,6 @@ class TestIdentityBucketing:
 
     def test_rate_limiter_on_app_state_after_create_app(self) -> None:
         """create_app() must wire a rate_limiter onto app.state."""
-        app = create_app(api_key="test-key")
+        app = create_app()
         assert hasattr(app.state, "rate_limiter")
         assert isinstance(app.state.rate_limiter, InMemoryRateLimiter)

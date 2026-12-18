@@ -228,10 +228,11 @@ def test_production_constructs_the_registry_with_no_injected_cache():
 
     from tradex_interfaces.routes import stream as stream_route
 
-    src = inspect.getsource(stream_route.ws_stream)
+    # The connection body lives in the class ws_stream delegates to.
+    src = inspect.getsource(stream_route._WsClientSession)
     calls = [
         node
-        for node in ast.walk(ast.parse(inspect.cleandoc(src)))
+        for node in ast.walk(ast.parse(src))
         if isinstance(node, ast.Call)
         and getattr(node.func, "id", None) == "IndicatorStreamRegistry"
     ]

@@ -5,9 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-from tradex_interfaces.agent.reports import render_report
-from tradex_interfaces.agent.store import AgentStore
+from tradex_agent.reports import render_report
+from tradex_agent.store import AgentStore
 from tradex_interfaces.routes.agent import router
 
 
@@ -15,8 +14,6 @@ from tradex_interfaces.routes.agent import router
 def app(tmp_path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
-    app.state.api_key = None
-    app.state.session_store = None
     app.state.agent_store = AgentStore(tmp_path / "agent.db")
     return app
 
@@ -107,7 +104,10 @@ def test_a_report_with_no_runs_is_a_client_error(client, app) -> None:
         client.post("/api/agent/reports", json={"session_id": sid, "run_ids": []}).status_code
         == 422
     )
-    assert client.post("/api/agent/reports", json={"session_id": "nope", "run_ids": ["x"]}).status_code == 404
+    assert (
+        client.post("/api/agent/reports", json={"session_id": "nope", "run_ids": ["x"]}).status_code
+        == 404
+    )
 
 
 def test_an_ambiguous_pairing_is_printed_as_unknown_not_guessed(app, client) -> None:

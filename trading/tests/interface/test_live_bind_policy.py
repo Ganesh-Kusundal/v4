@@ -17,7 +17,6 @@ def _clean_serve_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "TRADEX_SERVE_BROKER",
         "TRADEX_SERVE_MODE",
-        "TRADEX_SERVE_API_KEY",
         "TRADEX_SERVE_HOST",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -66,40 +65,15 @@ def _session(*, broker: str, mode: str, state: str = "READY") -> MagicMock:
     return session
 
 
-def test_start_checks_api_key_before_live_bind_policy() -> None:
-    with patch("uvicorn.run") as uvicorn_run:
-        with pytest.raises(ValueError, match="API key"):
-            fastapi_app.start_fastapi_server(
-                _session(broker="DHAN", mode="live", state="NEW"),
-                host="0.0.0.0",
-                api_key=None,
-            )
-
-    uvicorn_run.assert_not_called()
-
-
 def test_start_rejects_live_non_loopback_before_readiness() -> None:
     with patch("uvicorn.run") as uvicorn_run:
         with pytest.raises(ValueError) as exc_info:
             fastapi_app.start_fastapi_server(
                 _session(broker="DHAN", mode="live", state="NEW"),
                 host="0.0.0.0",
-                api_key="secret",
             )
 
     assert "loopback" in str(exc_info.value).lower()
-    uvicorn_run.assert_not_called()
-
-
-def test_live_mode_with_paper_broker_requires_api_key() -> None:
-    with patch("uvicorn.run") as uvicorn_run:
-        with pytest.raises(ValueError, match="API key"):
-            fastapi_app.start_fastapi_server(
-                _session(broker="PAPER", mode="live"),
-                host="127.0.0.1",
-                api_key=None,
-            )
-
     uvicorn_run.assert_not_called()
 
 
@@ -109,7 +83,6 @@ def test_live_mode_with_paper_broker_rejects_non_loopback_start() -> None:
             fastapi_app.start_fastapi_server(
                 _session(broker="PAPER", mode="live", state="NEW"),
                 host="0.0.0.0",
-                api_key="secret",
             )
 
     message = str(exc_info.value)
@@ -172,7 +145,6 @@ def test_serve_app_rejects_live_non_loopback_before_session(
 ) -> None:
     monkeypatch.setenv("TRADEX_SERVE_BROKER", "DHAN")
     monkeypatch.setenv("TRADEX_SERVE_MODE", "live")
-    monkeypatch.setenv("TRADEX_SERVE_API_KEY", "secret")
     monkeypatch.setenv("TRADEX_SERVE_HOST", "0.0.0.0")
 
     with patch("tradex_runtime.session_impl.TradingSession.live") as live:
@@ -210,7 +182,7 @@ def test_serve_app_builds_non_live_dhan_session(
     config = boot.call_args.args[0]
     assert config.broker_id is BrokerId.DHAN
     assert config.mode == mode
-    create_app.assert_called_once_with(session, api_key=None)
+    create_app.assert_called_once_with(session)
     assert result is app
 
 

@@ -32,7 +32,7 @@ describe("generated client", () => {
     const { api } = await loadApiModule();
     const blob = await api.downloadPortfolioCsv();
     expect(await blob.text()).toContain("RELIANCE");
-    expect(fetchMock).toHaveBeenCalledWith("/portfolio/export.csv", expect.objectContaining({ method: "GET" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/portfolio/export.csv", expect.objectContaining({ method: "GET" }));
   });
 
   it("preserves the structured T4 error envelope (code, message, correlation_id)", async () => {
@@ -185,5 +185,174 @@ describe("API failure recovery", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await pending;
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("toRunData backtest result", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", { getItem: vi.fn(() => ""), setItem: vi.fn(), removeItem: vi.fn() });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const episodes = {
+    basis: "equity_curve", duration_unit: "bars", recovery_rtol: 0, available: true, reason: null, total: 1,
+    items: [{ depth: 0.01, peak: 1790141100, trough: 1790155500, recovery: null, duration_bars: 48 }],
+    current: null,
+  };
+  const trip = {
+    instrument: "NSE:ZZ", entry_time: 1790141400, exit_time: 1790155500, side: "LONG", qty: 98,
+    entry_price: 1010.51, exit_price: 999.5, gross_pnl: -1078.98, return_pct: -1.0895,
+    holding_minutes: 235, exit_reason: "stop",
+  };
+
+  it("keeps the server's numbers untouched", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      status: "success", run_id: "r1", mode: "backtested",
+      result: {
+        metrics: { total_return: -0.01, win_rate: null, net_profit: -1164.58 },
+        equity_curve: [{ time: 1790135100, value: 100000, drawdown: -0.002 }],
+        benchmark_curve: [{ time: 1790135100, value: 100000, drawdown: -0.001 }],
+        trades: [{ time: 1790141400, side: "BUY", price: 1010.5, qty: 98, reason: "b", rejected: false, stop: 1006.4, target: null }],
+        round_trips: [trip],
+        drawdown_episodes: episodes,
+        source: "datalake", bars_used: 69, fill_model: "simulated", square_off_applied: true,
+      },
+    })));
+    const { api } = await loadApiModule();
+    const run = await api.getRun("r1");
+    expect(run.round_trips).toEqual([trip]);
+    expect(run.round_trips?.[0].instrument).toBe("NSE:ZZ");
+    expect(run.round_trips?.[0].exit_reason).toBe("stop");
+    expect(run.metrics?.win_rate).toBeNull();
+    expect(run.metrics?.net_profit).toBe(-1164.58);
+    expect(run.equity_curve?.[0].drawdown).toBe(-0.002);
+    expect(run.benchmark_curve).toHaveLength(1);
+    expect(run.benchmark_curve?.[0].drawdown).toBe(-0.001);
+    expect(run.drawdown_episodes).toEqual(episodes);
+    expect(run.risk_xray).toBeUndefined();
+    expect(run.bars_used).toBe(69);
+    expect(run.source).toBe("datalake");
+    expect(run.fill_model).toBe("simulated");
+    expect(run.square_off_applied).toBe(true);
+    // The server sends fill times as epoch-second numbers; the marker keeps them (it used to drop them to "").
+    expect(run.trade_markers?.[0]).toMatchObject({ time: "1790141400", qty: 98, stop: 1006.4, target: null, rejected: false });
+  });
+
+  it("does not invent a risk panel or round trips for a run without them", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ status: "success", run_id: "r2", result: {} })));
+    const { api } = await loadApiModule();
+    const run = await api.getRun("r2");
+    expect(run.risk_xray).toBeUndefined();
+    expect(run.drawdown_episodes).toBeUndefined();
+    expect(run.round_trips).toBeUndefined();
+    expect(run.benchmark_curve).toBeUndefined();
+  });
+});
+
+describe("backtesting lab client", () => {
+  it("keys each indicator plot as id.plot and drops warm-up nulls", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      id: "boll", meta: {}, schema_version: "1.0.0",
+      points: [{ time: 100, upper: null, lower: null }, { time: 400, upper: 12, lower: 8 }],
+    })));
+    const { api } = await loadApiModule();
+    const series = await api.computeIndicator({ exchange: "NSE", symbol: "ZZ", interval: "5m", id: "boll", from: 1, to: 2 });
+    expect(series).toEqual({ "boll.upper": [{ time: "400", value: 12 }], "boll.lower": [{ time: "400", value: 8 }] });
+  });
+
+  it("reads the backtestable strategies with their params", async () => {
+    const backtestable = [{ id: "x_new", params: [{ name: "band", type: "float", default: 1.5 }] }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ strategies: [], scanners: [], backtestable, schema_version: "1.0.0" })));
+    const { api } = await loadApiModule();
+    expect(await api.getBacktestStrategies()).toEqual(backtestable);
+  });
+});
+
+describe("options chain client", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", { getItem: vi.fn(() => ""), setItem: vi.fn(), removeItem: vi.fn() });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("maps the core expiries/pairs payload and sends the expiry as an ISO date", async () => {
+    const epoch = Date.UTC(2026, 11, 24) / 1000;
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      underlying: "IDX:NIFTY",
+      live: true,
+      expiries: [{
+        expiry: "2026-12-24",
+        reference_price: "25607.3",
+        atm_strike: "25600",
+        pairs: [{
+          strike: "25600",
+          call: "NFO:NIFTY-24DEC-25600-CE",
+          put: "NFO:NIFTY-24DEC-25600-PE",
+          call_live: { ltp: "120.5", oi: "1000", volume: "50", greeks: { delta: 0.55 } },
+          call_leg: { ltp: 118, bid: 119, ask: 121, iv: 0.14 },
+          put_live: null,
+          put_leg: { ltp: 95, iv: 0.16, greeks: { delta: -0.45 } },
+        }],
+      }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    const res = await api.getOptionsChain("NIFTY", epoch);
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/market/option-chain/NIFTY?expiry=2026-12-24");
+    expect(res.ok).toBe(true);
+    expect(res.source).toBe("live");
+    expect(res.data).toMatchObject({
+      ticker: "NIFTY",
+      underlying_price: 25607.3,
+      atm_strike: 25600,
+      expiration: epoch,
+      expirations: [epoch],
+      calls_count: 1,
+      puts_count: 1,
+    });
+    expect(res.data!.calls[0]).toMatchObject({
+      contract_symbol: "NFO:NIFTY-24DEC-25600-CE",
+      strike: 25600,
+      last_price: 120.5,
+      bid: 119,
+      ask: 121,
+      volume: 50,
+      open_interest: 1000,
+      implied_volatility: 0.14,
+      delta: 0.55,
+      expiration: epoch,
+    });
+    expect(res.data!.puts[0]).toMatchObject({
+      contract_symbol: "NFO:NIFTY-24DEC-25600-PE",
+      strike: 25600,
+      last_price: 95,
+      implied_volatility: 0.16,
+      delta: -0.45,
+    });
+  });
+
+  it("leaves spot and ATM null when the chain carries no reference price", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      underlying: "MCX:GOLD",
+      expiries: [{
+        expiry: "2026-12-30",
+        reference_price: null,
+        atm_strike: null,
+        pairs: [{ strike: "120000", call: "MCX:GOLD-CE", put: "MCX:GOLD-PE" }],
+      }],
+    })));
+    const { api } = await loadApiModule();
+    const res = await api.getOptionsChain("MCX:GOLD");
+
+    expect(res.source).toBe("core");
+    expect(res.data?.underlying_price).toBeNull();
+    expect(res.data?.atm_strike).toBeNull();
+    expect(res.data?.calls[0]).toMatchObject({ strike: 120000, last_price: null, delta: null });
   });
 });

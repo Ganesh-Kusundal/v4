@@ -14,15 +14,17 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 
+from tradex_domain.market_calendar import is_trading_day
 from tradex_domain.risk_budget import RiskLimits
 
 from tradex_application.desk._num import to_fixed
 from tradex_application.desk.candidate import format_inr
 from tradex_application.desk.gates import GateResult, classify_macro_sentiment, evaluate_gates
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Candidate, MarketEvidence
+from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 
 # Thresholds (each pinned on both sides by test_desk_workspace.py).
 LOW_PRICE_PCT_LABEL = 50.0
@@ -162,6 +164,24 @@ class HydratableCandidate:
     order_id: str | None = None
     cancel_idempotency_key: str | None = None
     submission_uncertain: bool | None = None
+    attest: Attestations = Attestations()
+    source: str = ""  # e.g. "Top Gainers", "Manual"
+    evidence: Mapping[str, Any] | None = None  # display only; gates never read it
+
+
+def effective_candidate(rec: HydratableCandidate) -> Candidate | None:
+    """Measured candidate with the user's attestations overlaid; idempotent."""
+    c = rec.candidate
+    if c is None:
+        return None
+    a = rec.attest
+    return replace(
+        c,
+        is_circuit_prone=a.circuit_prone,
+        is_fresh_news=c.is_fresh_news and a.fresh_news_confirmed,
+        corporate_action_verified=c.corporate_action_verified or a.corporate_action_verified,
+        catalyst_type=a.catalyst_type or c.catalyst_type,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,6 +435,27 @@ def build_blank_fresh_day(
     )
 
 
+def roll_trading_day(state: DeskState, today: date) -> DeskState:
+    """Start *today* on first use; on the next trading day archive the old
+    watchlist and drop its unordered candidates and news. Else ``state`` itself."""
+    td = state.trading_day
+    if td is None:
+        return replace(state, trading_day=DeskDay(date=today.isoformat()))
+    if today.isoformat() <= td.date or not is_trading_day(today):
+        return state
+    symbols = tuple(
+        c.symbol for c in state.candidates if c.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE")
+    )
+    archived = state.archived_days + ((ArchivedDay(td.date, symbols),) if symbols else ())
+    return replace(
+        state,
+        trading_day=DeskDay(date=today.isoformat()),
+        archived_days=archived,
+        candidates=tuple(c for c in state.candidates if c.order_id is not None),
+        news_events=(),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class HeatmapSector:
     sector: str
@@ -432,8 +473,10 @@ def sync_heatmap(
     *,
     heatmap_as_of: str | None,
 ) -> DeskState:
-    """``syncServerHeatmapFromIndianMarket``: sectors replaced wholesale, the
-    trading-day date takes the heatmap's session day (never a wall-clock day)."""
+    """``syncServerHeatmapFromIndianMarket``: sectors replaced wholesale. The
+    trading-day date is owned by ``roll_trading_day``: the heatmap's session is
+    usually the previous day, and writing it back made the next roll wipe the
+    watchlist. ``heatmap_as_of`` is accepted for callers but not stored."""
     sectors = tuple(
         SectorPerformance(
             sector=s.sector,
@@ -446,9 +489,7 @@ def sync_heatmap(
         )
         for s in heatmap_sectors
     )
-    td = state.trading_day
-    new_td = replace(td, date=heatmap_as_of or td.date) if td is not None else None
-    return replace(state, sectors=sectors, trading_day=new_td)
+    return replace(state, sectors=sectors)
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +511,7 @@ class HydratedWorkspace:
     passing_count: int
     watchlist_count: int
     is_no_trade_day: bool
+    no_trade_banner: bool
     guardrails: tuple[GuardrailAlert, ...]
     journal_analytics: JournalAnalytics
     candidates: tuple[HydratedCandidate, ...]
@@ -492,14 +534,15 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
         gate: GateResult | None = None
         plan: PositionPlan | None = None
         new_rec = rec
-        if rec.candidate is not None and rec.market is not None:
-            gate = evaluate_gates(rec.candidate, rec.market)
+        eff = effective_candidate(rec)
+        if eff is not None and rec.market is not None:
+            gate = evaluate_gates(eff, rec.market)
             evaluations.append((rec.id, gate))
-            pairs.append((rec.candidate, rec.market))
+            pairs.append((eff, rec.market))
             status = reconcile_status(
                 rec.status, auto_rejected=gate.auto_rejected, all_passed=gate.all_passed
             )
-            c = rec.candidate
+            c = eff
             plan_input = replace(
                 c,
                 planned_entry=c.planned_entry if c.planned_entry > 0 else rec.current_price,
@@ -508,7 +551,7 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
                 else max(1.0, rec.current_price * 0.99),
             )
             plan = plan_position(plan_input, limits)
-            new_rec = replace(rec, status=status, position_plan=plan)
+            new_rec = replace(rec, candidate=eff, status=status, position_plan=plan)
         hydrated.append(HydratedCandidate(new_rec, gate, plan))
 
     from tradex_application.desk.gates import compute_no_trade_day_verdict
@@ -546,6 +589,8 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
             1 for h in hydrated if h.record.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE")
         ),
         is_no_trade_day=is_no_trade,
+        no_trade_banner=is_no_trade
+        and (td.routine_progress.five_point_filter_done or td.manual_no_trade_override),
         guardrails=compute_watchlist_guardrails(views),
         journal_analytics=compute_journal_analytics(state.journal_entries),
         candidates=tuple(hydrated),
@@ -556,7 +601,17 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
 # Intents-only PUT (W1C T2 behaviour, re-asserted in Python)
 # ---------------------------------------------------------------------------
 
-_CANDIDATE_STATUSES = ("RAW", "REJECTED", "FINAL_WATCHLIST", "ACTIVE_TRADE")
+_CLIENT_STATUSES = ("RAW", "REJECTED", "FINAL_WATCHLIST")
+MAX_WATCHLIST = 5
+CATALYST_TYPES = ("Quarterly Results", "Sector News", "Global Cues", "None")
+
+
+class WatchlistCapError(ValueError):
+    pass
+
+
+class ChasingNotConfirmedError(ValueError):
+    pass
 _GIFT_VALUES = ("Positive", "Flat", "Negative")
 _TREND_VALUES = ("Up", "Flat", "Down")
 _PLAN_INTENTS: tuple[tuple[str, str], ...] = (
@@ -671,16 +726,51 @@ def apply_intents(current: DeskState, body: Mapping[str, Any] | None) -> DeskSta
             if not cid and server is None:
                 continue
             rec = server if server is not None else _new_candidate_from_put(raw, cid)
+            before = rec.status
             status = raw.get("status")
-            if isinstance(status, str) and status in _CANDIDATE_STATUSES:
+            # ACTIVE_TRADE is server-owned: a client may neither set nor clear it.
+            if isinstance(status, str) and status in _CLIENT_STATUSES and before != "ACTIVE_TRADE":
                 rec = replace(rec, status=status)
             chasing = raw.get("chasingConfirmed")
             if isinstance(chasing, bool) and rec.candidate is not None:
                 rec = replace(rec, candidate=replace(rec.candidate, chasing_confirmed=chasing))
             rec = _apply_plan_intents(rec, raw)
+            rec = replace(rec, attest=_apply_attest(rec.attest, raw.get("attest")))
+            if (
+                rec.status == "FINAL_WATCHLIST"
+                and before != "FINAL_WATCHLIST"
+                and rec.market is not None
+                and rec.market.day_change_pct >= EXTENDED_DAY_CHANGE_PCT
+                and not (rec.candidate is not None and rec.candidate.chasing_confirmed)
+            ):
+                raise ChasingNotConfirmedError(
+                    f"{rec.symbol} is up 10% or more: confirm liquidity and setup "
+                    "before adding it to the watchlist."
+                )
             out.append(rec)
+        if sum(c.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE") for c in out) > MAX_WATCHLIST:
+            raise WatchlistCapError(f"Watchlist is capped at {MAX_WATCHLIST} active stocks.")
         next_state = replace(next_state, candidates=tuple(out))
     return next_state
+
+
+def _apply_attest(a: Attestations, raw: Any) -> Attestations:
+    """Only the five attestation keys, each type-checked; anything else is ignored."""
+    if not isinstance(raw, Mapping):
+        return a
+    ch: dict[str, Any] = {}
+    if "circuitProne" in raw and (raw["circuitProne"] is None or isinstance(raw["circuitProne"], bool)):
+        ch["circuit_prone"] = raw["circuitProne"]
+    ct = raw.get("catalystType")
+    if ct in CATALYST_TYPES:
+        ch["catalyst_type"] = None if ct == "None" else ct
+    if isinstance(raw.get("catalystDescription"), str):
+        ch["catalyst_description"] = raw["catalystDescription"]
+    for key, attr in (("freshNewsConfirmed", "fresh_news_confirmed"),
+                      ("corporateActionVerified", "corporate_action_verified")):
+        if isinstance(raw.get(key), bool):
+            ch[attr] = raw[key]
+    return replace(a, **ch)
 
 
 def _apply_plan_intents(rec: HydratableCandidate, raw: Mapping[str, Any]) -> HydratableCandidate:
@@ -726,7 +816,7 @@ def _new_candidate_from_put(raw: Mapping[str, Any], cid: str) -> HydratableCandi
         id=cid,
         symbol=str(symbol),
         sector=sector,
-        status=status if isinstance(status, str) and status in _CANDIDATE_STATUSES else "RAW",
+        status=status if isinstance(status, str) and status in _CLIENT_STATUSES else "RAW",
         candidate=candidate,
         market=MarketEvidence(
             price=price,

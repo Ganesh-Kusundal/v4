@@ -71,6 +71,24 @@ class BacktestResult:
     pain_index: float = 0.0
 
 
+def last_mark_per_timestamp(curve: Sequence[float], stamps: Sequence[Any]) -> list[float]:
+    """*curve* with one point per distinct bar time: the last mark at each stamp.
+
+    The engine seeds the curve and then marks once per candle event, so a run
+    over N interleaved symbols has N marks per bar time, and a per-bar
+    annualisation factor over them scales a Sharpe by about 1/sqrt(N).
+    *stamps* are the marked events' timestamps, in order (``len(curve) - 1``).
+    One symbol, a length mismatch or a bar without a stamp returns the curve as
+    it is, so a single-instrument run is untouched.
+    """
+    points = list(curve)
+    n = len(stamps)
+    if len(points) != n + 1 or any(stamp is None for stamp in stamps):
+        return points
+    last_of_stamp = (i for i in range(n) if i + 1 == n or stamps[i + 1] != stamps[i])
+    return [points[0], *(points[i + 1] for i in last_of_stamp)]
+
+
 def run_backtest(
     pipeline: Pipeline,
     strategy: Any,
@@ -91,12 +109,20 @@ def run_backtest(
         if reusable is not None:
             return pickle.loads(store.result_bytes(reusable.run_id))  # noqa: S301
 
-    _pre_signals = len(getattr(strategy, "signals", []) or [])
     if strategy not in pipeline.strategy_instances:
         pipeline.register_strategy(strategy)
     version = str(getattr(strategy, "version", "1.0.0"))
 
-    for event in data:
+    warmup_count = min(int(getattr(data, "warmup_count", 0) or 0), len(data))
+    if warmup_count:
+        for event in data[:warmup_count]:
+            if pipeline.on_handler_error == "abort" and pipeline.pipeline_errors:
+                break
+            pipeline.step(event, warmup=True)
+        pipeline.end_warmup()
+    _pre_signals = len(getattr(strategy, "signals", []) or [])
+
+    for event in data[warmup_count:]:
         if pipeline.on_handler_error == "abort" and pipeline.pipeline_errors:
             break
         pipeline.step(event)
@@ -181,10 +207,15 @@ def _derive_result(
     ]
 
     equity_curve = [float(v) for v in pipeline.equity_curve_dec]
+    # Sharpe-type figures annualise per bar, so they read one mark per bar time.
+    warmup = int(getattr(data, "warmup_count", 0) or 0)
+    stamped = last_mark_per_timestamp(
+        equity_curve, [e.timestamp for e in data[warmup:] if isinstance(e, Candle)]
+    )
     returns: list[float] = []
-    for i in range(1, len(equity_curve)):
-        prev = equity_curve[i - 1]
-        returns.append((equity_curve[i] - prev) / prev if prev != 0.0 else 0.0)
+    for i in range(1, len(stamped)):
+        prev = stamped[i - 1]
+        returns.append((stamped[i] - prev) / prev if prev != 0.0 else 0.0)
 
     frequency = sharpe_frequency
     if frequency == "1m" and data:
@@ -224,7 +255,7 @@ def _derive_result(
     calmar = annualised_return / abs(run_max_dd) if run_max_dd != 0.0 else 0.0
     stats = compute_statistics(
         round_trips_from_fills(recorded_fills),
-        equity_curve=equity_curve,
+        equity_curve=stamped,
         frequency=frequency,
     )
 
@@ -350,4 +381,4 @@ class ReplayRun:
             self._check_abort()
 
 
-__all__ = ["BacktestResult", "ReplayRun", "run_backtest"]
+__all__ = ["BacktestResult", "ReplayRun", "last_mark_per_timestamp", "run_backtest"]

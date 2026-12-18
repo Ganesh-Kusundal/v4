@@ -3,10 +3,10 @@
 # The chart UI was removed 2026-09-29; the pin now documents the commit the
 # golden fixtures were captured from. Read by:
 #   - scripts/library-dist.mjs             (refuses to capture goldens from another commit)
-#   - trading/tests/analytics/test_goldens_provenance.py (asserts the goldens came from it)
+#   - analytics/tests/test_goldens_provenance.py (asserts the goldens came from it)
 #
 # Bumping it is a deliberate act, not a rename: the golden-parity fixtures under
-# trading/tests/analytics/goldens/ are a snapshot of this commit's indicator math,
+# analytics/tests/goldens/ are a snapshot of this commit's indicator math,
 # so a bump requires re-running scripts/regenerate-goldens.sh (which will refuse to
 # run against a checkout that is not at this SHA). See the "Chart UI" section of
 # CLAUDE.md.

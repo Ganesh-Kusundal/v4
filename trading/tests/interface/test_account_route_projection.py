@@ -71,7 +71,7 @@ def test_account_route_sources_its_numbers_from_the_projection() -> None:
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     from tradex_interfaces.fastapi_app import create_app
-    from tradex_interfaces.routes import chart as chart_route
+    from tradex_interfaces.routes import portfolio as chart_route
 
     engine = _engine_with_position()
     calls: list[int] = []
@@ -87,7 +87,7 @@ def test_account_route_sources_its_numbers_from_the_projection() -> None:
     try:
         response = TestClient(
             create_app(session=_StubSession(engine, _account())),
-        ).get("/api/charts/account")
+        ).get("/api/portfolio")
     finally:
         chart_route.execution_projection = original
         engine.shutdown()
@@ -115,7 +115,7 @@ def test_account_route_matches_the_canonical_values() -> None:
         }
         body = TestClient(
             create_app(session=_StubSession(engine, _account())),
-        ).get("/api/charts/account").json()
+        ).get("/api/portfolio").json()
     finally:
         engine.shutdown()
 
@@ -124,7 +124,7 @@ def test_account_route_matches_the_canonical_values() -> None:
     # 100.10 canonicalizes to "100.1"; a float renders 100.1 too, so compare
     # against the canonical decimal rather than a re-derived value.
     assert Decimal(str(served["avg_price"])) == Decimal(expected["avg_price"])
-    assert Decimal(str(served["net_qty"])) == Decimal(expected["quantity"])
+    assert Decimal(str(served["quantity"])) == Decimal(expected["quantity"])
 
 
 def test_a_missing_margin_no_longer_crashes_the_route() -> None:
@@ -142,9 +142,9 @@ def test_a_missing_margin_no_longer_crashes_the_route() -> None:
     try:
         response = TestClient(
             create_app(session=_StubSession(engine, no_margin)),
-        ).get("/api/charts/account")
+        ).get("/api/portfolio")
     finally:
         engine.shutdown()
 
     assert response.status_code == 200
-    assert response.json()["margin"] == "0"
+    assert response.json()["account"]["margin"] is None

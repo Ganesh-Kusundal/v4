@@ -76,10 +76,7 @@ class OrderResponse(BaseModel):
 #: ``fastapi_app``'s HTTPException handler, plus ``"error"``, the fallback
 #: for a status that has no mapping.
 ErrorCode = Literal[
-    "auth_invalid",
-    "auth_missing",
     "conflict",
-    "csrf_missing",
     "error",
     "forbidden",
     "internal",

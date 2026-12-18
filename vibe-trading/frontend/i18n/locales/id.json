@@ -42,7 +42,8 @@
       "runtime": "Periksa koneksi broker dan status pelaksanaan perdagangan.",
       "settings": "Atur model, sumber data, dan koneksi broker.",
       "researchArtifacts": "Simpan dan gunakan kembali analisis berbasis bukti antarsesi.",
-      "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
+      "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan.",
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
     },
     "instructions": {
       "reports": "Minta asisten melakukan backtest strategi terlebih dahulu, lalu buka hasilnya di sini. Unduh PDF dan dokumen yang dibuat di chat dari percakapan asal.",
@@ -52,7 +53,8 @@
       "runtime": "Atur koneksi broker di Pengaturan atau Portofolio terlebih dahulu. Tindakan perdagangan yang tersedia bergantung pada kemampuan broker dan otorisasi Anda.",
       "settings": "Atur model untuk memulai. Tambahkan data atau koneksi broker sesuai kebutuhan; riset data pasar publik tidak memerlukan akun broker.",
       "researchArtifacts": "Cari analisis sebelumnya, buka revisi apa pun, atau buat revisi tertaut dengan bukti baru. Kesimpulan lama tetap tidak berubah.",
-      "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
+      "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan.",
+      "brainLab": "Start a run with the tradex-brain command, then open it here to read each slice."
     }
   },
   "layout": {
@@ -82,7 +84,8 @@
     "about": "Tentang",
     "sessionsLoadFailed": "Percakapan tidak dapat dimuat.",
     "researchArtifacts": "Artefak riset",
-    "researchLab": "Laboratorium riset"
+    "researchLab": "Laboratorium riset",
+    "brainLab": "Brain Lab"
   },
   "researchArtifacts": {
     "compareTitle": "Perbandingan revisi",
@@ -872,7 +875,7 @@
   },
   "options": {
     "title": "Lab Opsi",
-    "subtitle": "Penyusun strategi, payoff saat kedaluwarsa, skenario spot x IV, Greeks portofolio, dan options chain AS live.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "Hanya untuk riset. Pricing teoretis dan output skenario merupakan estimasi model, bukan saran investasi.",
     "errorGeneric": "Analisis gagal",
     "exportJson": "Ekspor JSON",
@@ -890,7 +893,12 @@
       "ironCondor": "Iron Condor",
       "ironButterfly": "Iron Butterfly",
       "callButterfly": "Call Butterfly",
-      "ratioCallSpread": "Ratio Call Spread"
+      "ratioCallSpread": "Ratio Call Spread",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "Penyusun Strategi",
@@ -1014,7 +1022,7 @@
       "tolerance": "Toleransi"
     },
     "chain": {
-      "title": "Options Chain AS",
+      "title": "Rantai Opsi",
       "ticker": "Ticker",
       "expiration": "Kedaluwarsa",
       "load": "Muat",
@@ -1033,7 +1041,16 @@
       "atm": "ATM",
       "noData": "Tidak ada kontrak yang dikembalikan untuk pilihan ini.",
       "errorTitle": "Options chain tidak tersedia",
-      "retry": "Coba lagi"
+      "retry": "Coba lagi",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "Harga saat jatuh tempo (opsional, dipisahkan koma)",
@@ -1062,6 +1079,27 @@
       "scenarioBasis": "Kedua strategi memakai permintaan yang selesai dan grid harga × volatilitas yang sama. Delta adalah strategi dikurangi dasar, hanya deskriptif.",
       "deltaGrid": "Selisih P&L",
       "gridCapped": "Grid perbandingan memakai paling banyak {{count}} titik harga."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {
@@ -1955,6 +1993,275 @@
     "rolling": "Bergulir",
     "expanding": "Meluas",
     "invalidChoices": "Masukkan nilai untuk setiap pilihan."
+  },
+  "backtestLab": {
+    "title": "Lab Backtesting",
+    "subtitle": "Proses dihitung di server; setiap angka di halaman ini berasal dari server.",
+    "symbol": "Simbol",
+    "style": "Gaya",
+    "styles": {
+      "intraday": "Intraday",
+      "swing": "Swing",
+      "positional": "Posisional"
+    },
+    "interval": "Interval",
+    "strategy": "Strategi",
+    "loadingStrategies": "Memuat strategi…",
+    "strategiesFailed": "Strategi tidak dapat dimuat: {{message}}",
+    "parameters": "Parameter",
+    "capital": "Modal awal",
+    "from": "Dari",
+    "to": "Sampai",
+    "squareOff": "Posisi terbuka ditutup pukul {{time}} IST",
+    "run": "Jalankan backtest",
+    "submitting": "Mengirim…",
+    "reset": "Atur ulang",
+    "status": "Proses {{id}} · {{status}} · bar terpakai {{bars}} · sumber {{source}} · model eksekusi {{fillModel}}",
+    "selectedDay": "Hari terpilih: {{day}}",
+    "groups": {
+      "Returns": "Imbal hasil",
+      "Risk": "Risiko",
+      "Trades": "Transaksi",
+      "Costs": "Biaya"
+    },
+    "tabs": {
+      "chart": "Grafik",
+      "equity": "Kurva ekuitas",
+      "trades": "Transaksi",
+      "replay": "Putar ulang"
+    },
+    "indicators": "Indikator",
+    "noBars": "Tidak ada bar pada periode ini.",
+    "chartFailed": "Data grafik tidak dapat dimuat: {{message}}",
+    "trips": {
+      "caption": "Transaksi tertutup",
+      "entry": "Masuk",
+      "exit": "Keluar",
+      "side": "Arah",
+      "qty": "Jml",
+      "entryPrice": "Harga masuk",
+      "exitPrice": "Harga keluar",
+      "pnl": "L/R",
+      "returnPct": "Imbal hasil",
+      "held": "Lama tahan",
+      "exitReason": "Alasan keluar",
+      "none": "Tidak ada transaksi tertutup.",
+      "pnlNote": "L/R sebelum biaya"
+    },
+    "capitalInvalid": "Masukkan jumlah positif.",
+    "errors": {
+      "requestFailed": "permintaan gagal",
+      "runLookupFailed": "Gagal memuat proses",
+      "submitFailed": "Gagal mengirim proses"
+    },
+    "replay": {
+      "controls": "Kontrol putar ulang",
+      "day": "Hari",
+      "play": "Putar",
+      "pause": "Jeda",
+      "step": "Langkah",
+      "speed": "Kecepatan",
+      "stop": "Berhenti",
+      "position": "Posisi candle",
+      "positionValue": "{{shown}} dari {{total}} candle",
+      "idle": "Tekan Putar atau Langkah untuk memutar ulang hari ini.",
+      "loading": "Memuat candle hari ini…",
+      "noBars": "Tidak ada candle untuk hari ini.",
+      "dailyNote": "Run harian memutar ulang harinya dengan candle 5 menit. Transaksinya tidak punya jam, jadi muncul saat candle terakhir hari itu ditutup; indikator hariannya tidak digambar di sini.",
+      "events": "Peristiwa putar ulang",
+      "noEvents": "Belum ada transaksi.",
+      "time": "Waktu",
+      "event": "Peristiwa",
+      "price": "Harga",
+      "entry": "Masuk {{side}}",
+      "exit": "Keluar",
+      "dayPnl": "L/R hari ini sejauh ini:",
+      "failed": "Putar ulang berhenti: {{message}}",
+      "closed": "Koneksi stream terputus, jadi putar ulang berhenti.",
+      "finished": "Akhir hari tercapai.",
+      "loadFailed": "Candle hari ini tidak dapat dimuat: {{message}}",
+      "badBar": "Putar ulang mengirim candle pukul {{time}}, yang bukan candle hari ini, jadi dihentikan.",
+      "closeMismatch": "Candle putar ulang pukul {{time}} ditutup di {{server}}, tetapi candle grafik ditutup di {{chart}}, jadi putar ulang dihentikan.",
+      "offline": "Stream offline: putar ulang tidak bisa dimulai sampai koneksi kembali. Tekan Putar lagi setelah itu.",
+      "sides": {
+        "LONG": "beli",
+        "SHORT": "jual"
+      }
+    }
+  },
+  "brainLab": {
+    "title": "Brain Lab",
+    "subtitle": "What the strategy brain tried, slice by slice. Every value is read from its ledger; this page computes nothing.",
+    "loading": "Loading the brain ledger…",
+    "errors": {
+      "requestFailed": "Request failed"
+    },
+    "empty": {
+      "title": "No brain runs yet",
+      "body": "Start a walk-forward run from the command line:",
+      "slow": "A run can take a long time: every slice backtests each candidate over all of its symbols."
+    },
+    "run": "Run",
+    "runOption": "{{id}} · {{strategy}} · {{state}}",
+    "profile": "Profile",
+    "profiles": {
+      "sma_cross": "Baseline",
+      "bracket_breakout": "Breakout",
+      "mean_reversion": "Mean reversion",
+      "optionsSelling": "Options selling",
+      "optionsBuying": "Options buying"
+    },
+    "noOptions": "Options profiles are disabled: the lake has no options data.",
+    "version": "Version",
+    "compare": "Compare with",
+    "compareNone": "None",
+    "slice": "Slice",
+    "sliceOption": "#{{index}} · {{start}} – {{end}} · v{{version}}",
+    "noSlices": "No slices recorded yet.",
+    "constraints": "Constraints",
+    "rails": {
+      "capital": "Capital",
+      "maxDrawdown": "Max DD",
+      "costs": "Costs"
+    },
+    "actions": "Actions",
+    "runSlice": "Run next slice",
+    "finalValidation": "Final validation",
+    "promote": "Promote",
+    "tabs": {
+      "graph": "Decision graph",
+      "replay": "Replay",
+      "diff": "Rule diff"
+    },
+    "graph": {
+      "columns": {
+        "factors": "Factors",
+        "context": "Context",
+        "regime": "Regime",
+        "setup": "Setup",
+        "action": "Action",
+        "execution": "Execution"
+      },
+      "counts": "N {{n}} · {{wins}} won",
+      "avg": "avg win {{win}} · avg loss {{loss}}",
+      "lowSample": "low sample",
+      "noContexts": "No trades in this slice.",
+      "note": "Rule nodes show the selected version's values. Action shows what happened in each context of the open slice: measured counts, not estimates. A context with N under 30 is greyed."
+    },
+    "diff": {
+      "pick": "Pick a version to compare with.",
+      "none": "No rule changed between these versions.",
+      "changed": "Changed fields",
+      "field": "Field",
+      "raw": "v{{version}} (raw JSON)"
+    },
+    "replay": {
+      "symbol": "Symbol",
+      "note": "Lake bars for one symbol of the run over the open slice. The ledger keeps only skip counts per reason, so skipped setups and regime bands are not drawn.",
+      "failed": "Could not load bars: {{message}}",
+      "noBars": "No bars for this symbol in the slice window."
+    },
+    "data": {
+      "title": "Data",
+      "symbols": "Symbols",
+      "timeframe": "Timeframe",
+      "window": "Window",
+      "range": "{{start}} – {{end}}",
+      "slicing": "Train / slice / holdout",
+      "slicingValue": "{{train}} / {{slice}} / {{holdout}} days",
+      "squareOff": "Square-off",
+      "state": "State",
+      "wall": "Wall time",
+      "seconds": "{{seconds}} s",
+      "survivorship": "Survivorship"
+    },
+    "final": {
+      "title": "Final validation",
+      "criterion": "Criterion",
+      "threshold": "Threshold",
+      "value": "Value",
+      "result": "Result",
+      "pass": "pass",
+      "fail": "fail",
+      "verdict": "Verdict: {{verdict}}",
+      "passed": "passed",
+      "notPassed": "not passed",
+      "notRun": "The final validation has not run.",
+      "holdoutUsed": "The holdout has been used.",
+      "cannotRun": "The final validation cannot run: this run stopped early."
+    },
+    "tried": {
+      "title": "Tried ideas",
+      "none": "Nothing tried yet.",
+      "cycle": "slice #{{cycle}}"
+    },
+    "review": {
+      "scorecard": "Slice scorecard",
+      "maxDrawdown": "Max drawdown",
+      "skipped": "Skipped setups",
+      "diagnostics": "Diagnostics",
+      "cols": {
+        "context": "Context",
+        "n": "N",
+        "wins": "Won",
+        "net": "Net P&L",
+        "avgWin": "Avg win",
+        "avgLoss": "Avg loss",
+        "fees": "Fees",
+        "worstMae": "Worst MAE"
+      },
+      "proposals": "Proposals",
+      "noProposals": "No proposals in this slice.",
+      "proposal": "Proposal {{id}}",
+      "diagnosis": "Diagnosis",
+      "hypothesis": "Hypothesis",
+      "diff": "Diff",
+      "testResult": "Test result",
+      "trialNet": "Net P&L",
+      "stressNet": "Stressed net P&L",
+      "trips": "Round trips",
+      "sharpe": "Sharpe",
+      "notTested": "Not tested",
+      "reason": "Reason",
+      "test": "Test",
+      "discard": "Discard"
+    },
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "promotable": "Promotable: {{value}}",
+    "yes": "yes",
+    "no": "no",
+    "measuredUnder": "Slice measured under v{{version}}",
+    "stopped": {
+      "out": "This run stopped: drawdown reached the limit.",
+      "failed": "This run failed.",
+      "noValidation": "The final validation cannot run.",
+      "error": "Error: {{message}}"
+    },
+    "jobs": {
+      "active": "Job {{kind}}: {{state}}.",
+      "workerHint": "Jobs run in the worker: start it with",
+      "testFirstHint": "Test a proposal before running the next slice: untested proposals are discarded, and Final validation needs at least one tested proposal."
+    },
+    "start": {
+      "open": "New run",
+      "title": "Start a run",
+      "strategy": "Strategy",
+      "symbols": "Symbols (comma-separated)",
+      "from": "From",
+      "to": "To",
+      "timeframe": "Timeframe",
+      "proposer": "Proposer",
+      "proposers": {
+        "neighbour": "Neighbour (grid steps)",
+        "model": "Model"
+      },
+      "submit": "Start run",
+      "errors": {
+        "symbols": "Enter at least one symbol.",
+        "range": "The end date must be on or after the start date."
+      }
+    }
   },
   "history": {
     "retrying": "Koneksi terputus · mencoba kembali otomatis dalam {{seconds}} detik",

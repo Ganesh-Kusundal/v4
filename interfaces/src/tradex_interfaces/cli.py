@@ -81,10 +81,22 @@ def _build_parser() -> argparse.ArgumentParser:
         default="PAPER",
         type=str.upper,
         choices=["PAPER", "DHAN", "UPSTOX"],
-        help="Broker to serve, case-insensitive (default PAPER; live brokers require credentials)",
+        help="Shorthand: PAPER = --orders paper --data none; DHAN/UPSTOX = "
+        "--orders live --data <that broker> (default PAPER)",
     )
     serve_parser.add_argument(
-        "--api-key", default=None, help="Optional API key required on requests"
+        "--data",
+        type=str.lower,
+        choices=["none", "auto", "dhan", "upstox"],
+        help="Where market data comes from. auto = every broker that signs in, "
+        "with per-call failover between them. With --orders paper this gives "
+        "live prices with simulated orders (data brokers cannot place orders)",
+    )
+    serve_parser.add_argument(
+        "--orders",
+        type=str.lower,
+        choices=["paper", "live"],
+        help="Where orders go: paper (simulated) or live (the --data broker)",
     )
     serve_parser.add_argument(
         "--workers",
@@ -341,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_cli(argv)
 
     from tradex_config.env import from_env
+    from tradex_runtime.rule_set_loader import RuleSetRefusal
     from tradex_runtime.startup import boot
 
     # via from_env: the operator's TRADEX_RISK_* policy has to reach boot, and
@@ -352,7 +365,11 @@ def main(argv: list[str] | None = None) -> int:
     # is the session ``tradex serve`` reuses in paper mode: cmd_serve skips
     # its own boot for a bound runtime, so a monitor built only there would
     # never exist for a paper server.
-    session = boot(from_env())
+    try:
+        session = boot(from_env())
+    except RuleSetRefusal as exc:  # TRADEX_RULE_SETS names a file boot refuses
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     runtime = types.SimpleNamespace(
         session=session,
         config=types.SimpleNamespace(environment=session.mode.upper()),
@@ -475,17 +492,21 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
     from tradex_runtime.startup import boot
 
     from tradex_interfaces.fastapi_app import (
-        _require_api_key_for_live,
         _require_loopback_bind,
         start_fastapi_server,
     )
 
-    broker_id = BrokerId(args.broker)
-    mode = "paper" if broker_id is BrokerId.PAPER else "live"
-    reused = broker_id is BrokerId.PAPER and runtime is not None
-    session: Any = None
     try:
-        _require_api_key_for_live(mode, args.api_key)
+        broker_name, data_name = _serve_split(args)
+    except ValueError as exc:
+        print(f"serve failed: {exc}")
+        return 1
+    broker_id = BrokerId(broker_name)
+    mode = "paper" if broker_id is BrokerId.PAPER else "live"
+    reused = broker_id is BrokerId.PAPER and runtime is not None and data_name is None
+    session: Any = None
+    data_brokers: dict[str, Any] = {}
+    try:
         _require_loopback_bind(broker_id, mode, args.host)
         if reused:
             session = getattr(runtime, "session", None)
@@ -503,18 +524,42 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
             config = serve_config(from_env(), broker_id=broker_id, mode=mode)
             # boot() builds and starts the reconciliation daemon itself
             # (T19b) and hands it to the session, which owns its lifecycle.
+            if data_name is not None:
+                # ``main`` already booted a plain paper session on the same
+                # paper journal; two books on one journal is split-brain.
+                bound = getattr(runtime, "session", None)
+                if bound is not None:
+                    bound.stop()
+                # Read-only by construction: order operations stay disabled.
+                from tradex_domain import SDKError
+                from tradex_runtime.live import build_broker_from_env
+
+                names = ("dhan", "upstox") if data_name == "auto" else (data_name,)
+                for name in names:
+                    try:
+                        data_brokers[name] = build_broker_from_env(
+                            name, allow_order_operations=False
+                        )
+                    # Use whoever signs in.
+                    except (SDKError, OSError, ValueError, KeyError, RuntimeError) as exc:
+                        print(f"data broker {name} unavailable: {type(exc).__name__}")
+                if not data_brokers:
+                    raise RuntimeError("no data broker could be built from the environment")
             session = boot(
                 config,
+                # Named rule sets are wired in either mode (the loader's refusals
+                # must stop the start); strategy ids only gate a live session.
                 wire_strategies=(
-                    bool(config.execution.strategy_ids) if mode == "live" else False
+                    bool(config.execution.rule_sets)
+                    or (mode == "live" and bool(config.execution.strategy_ids))
                 ),
+                data_brokers=data_brokers or None,
             )
         assert session is not None
         start_fastapi_server(
             session,
             host=args.host,
             port=args.port,
-            api_key=args.api_key,
             workers=args.workers,
             reload=args.reload,
         )
@@ -527,6 +572,31 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
         if session is not None and not reused:
             session.stop()
     return 0
+
+
+def _serve_split(args: Any) -> tuple[str, str | None]:
+    """Resolve serve's flags to (order broker, data broker or None).
+
+    ``--broker`` alone keeps its old meaning. ``--data``/``--orders`` name the
+    two halves; paper orders with a data broker is the one new combination.
+    """
+    data = getattr(args, "data", None)
+    orders = getattr(args, "orders", None)
+    if data is None and orders is None:
+        return args.broker, None
+    if args.broker != "PAPER":
+        raise ValueError("use --broker alone, or --data/--orders without it")
+    data = data or "none"
+    orders = orders or "paper"
+    if orders == "live":
+        if data in ("none", "auto"):
+            raise ValueError("--orders live needs --data dhan or --data upstox")
+        return data.upper(), None
+    if data == "none":
+        return "PAPER", None
+    if getattr(args, "workers", 1) > 1 or getattr(args, "reload", False):
+        raise ValueError("--data with paper orders runs in one process: drop --workers/--reload")
+    return "PAPER", data
 
 
 def cmd_sync(args: Any) -> int:
@@ -676,7 +746,7 @@ def _run_sync(args: Any) -> int:
     print(f"Window:   {start.date()} -> {end.date()} ({args.timeframe})")
 
     from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
-    from tradex_market_data.parallel_fetcher import _default_workers
+    from tradex_market_data.parallel_fetcher import default_workers
     from tradex_market_data.sync_service import SyncConfig, SyncService
 
     svc = SyncService(
@@ -684,7 +754,7 @@ def _run_sync(args: Any) -> int:
         SyncConfig(
             timeframe=args.timeframe,
             batch_size=args.batch_size,
-            max_workers=args.workers or _default_workers(broker_name),
+            max_workers=args.workers or default_workers(broker_name),
             min_gap_stamps=args.min_gap_stamps,
             tail_days=args.tail_days,
             include_open_stamps=not args.no_open_stamps,

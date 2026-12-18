@@ -54,12 +54,13 @@ Or explore interactively: `npx @modelcontextprotocol/inspector`.
 |---|---|
 | `query(sql, limit?)` | Raw read-only SELECT/WITH against the views |
 | `schema(view?)` | Column list for `ohlcv` / `ohlcv_raw` |
-| `list_symbols()` / `date_range(symbol)` | Lake metadata |
-| `resample(tf, start, end, symbols_json?)` | Canonical OHLCV aggregation (1m→5m/15m/30m/1h/1d) |
-| `run_scan_technical(as_of, …)` | SMA cross-up / RSI-below screen |
-| `run_scan_volume(as_of, …)` | Volume > k × prior-N mean screen |
-| `run_scan_gap_vol(as_of, …)` | Overnight gap % / intraday range % screen |
-| `run_breadth(as_of, dma?)` | % above N-DMA + advances/declines per day |
+| `list_symbols()` | All symbols present in the datalake, sorted |
+| `date_range(symbol)` | Min/max stored timestamp for one symbol |
+| `resample(timeframe, start, end, symbols_json?)` | Canonical OHLCV aggregation (1m→5m/15m/30m/1h/1d/1w) |
+| `run_screener(as_of, …)` | Top-gainer screener at the 09:45 decision point |
+| `run_breadth(as_of, dma?, timeframe?)` | % above N-DMA + advances/declines per day |
+| `run_rs_score(as_of, days?, timeframe?, bars_per_day?)` | Relative Strength score per symbol at a point in time |
+| `find_similar_patterns(symbol, as_of, …)` | DTW nearest-neighbors of a symbol's recent close pattern |
 
 All scanner tools **require `as_of`** and never see bars after it
 (point-in-time safe). The raw `query` tool returns a

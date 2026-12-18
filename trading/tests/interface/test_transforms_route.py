@@ -1,4 +1,4 @@
-"""POST /api/charts/transforms/{id} — stateless transform endpoint.
+"""POST /api/analytics/transforms/{id} — stateless transform endpoint.
 
 The route is stateless: bars come in the body, so no datalake/session is
 needed — these tests never gate on ``datalake_or_skip``.
@@ -18,7 +18,7 @@ from tradex_analytics.transforms import compute_transform  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 
 FIXTURES = json.loads(
-    (Path(__file__).parents[1] / "analytics" / "goldens" / "fixtures.json").read_text()
+    (Path(__file__).parents[3] / "analytics" / "tests" / "goldens" / "fixtures.json").read_text()
 )
 BARS = [
     {"time": t, "open": o, "high": h, "low": low, "close": c, "volume": v}
@@ -33,7 +33,7 @@ def _client() -> TestClient:
 def test_transforms_endpoint_matches_compute_transform() -> None:
     client = _client()
     resp = client.post(
-        "/api/charts/transforms/heikin-ashi",
+        "/api/analytics/transforms/heikin-ashi",
         json={"id": "heikin-ashi", "params": {}, "bars": BARS},
     )
     assert resp.status_code == 200, resp.text
@@ -45,7 +45,7 @@ def test_transforms_endpoint_matches_compute_transform() -> None:
 def test_transforms_endpoint_accepts_params() -> None:
     client = _client()
     resp = client.post(
-        "/api/charts/transforms/renko",
+        "/api/analytics/transforms/renko",
         json={"id": "renko", "params": {"box_size": 4}, "bars": BARS},
     )
     assert resp.status_code == 200, resp.text
@@ -55,7 +55,7 @@ def test_transforms_endpoint_accepts_params() -> None:
 def test_transforms_endpoint_unknown_id_422() -> None:
     client = _client()
     resp = client.post(
-        "/api/charts/transforms/no-such",
+        "/api/analytics/transforms/no-such",
         json={"id": "no-such", "params": {}, "bars": BARS},
     )
     assert resp.status_code == 422

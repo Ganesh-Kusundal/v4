@@ -59,6 +59,7 @@ COPY market_data/pyproject.toml ./market_data/
 COPY interfaces/pyproject.toml ./interfaces/
 COPY runtime/pyproject.toml ./runtime/
 COPY httputil/pyproject.toml ./httputil/
+COPY agent/pyproject.toml ./agent/
 COPY services/duckdb-analytics/pyproject.toml ./services/duckdb-analytics/
 
 # The manifests alone are not a resolvable lock, so the sources come in too.

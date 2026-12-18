@@ -10,17 +10,19 @@ requires-python = ">=3.12"
 dependencies = [
     "duckdb>=0.10,<2",
     "pyarrow>=14",
+    # screener.py imports tradex_domain.paths at module top level, so this is
+    # a core dependency, not an [mcp]-only one.
+    "tradex-domain>=0.1.0,<0.2",
 ]
 
 [project.optional-dependencies]
 # mcp 2.0 removed mcp.server.fastmcp; stay on the stable 1.x line.
-# mcp/server.py imports tradex_domain.paths (also screener.py) and
-# duck_analytics.patterns, which imports pandas/numpy at top level -- the
-# [mcp] extra must carry all of them or the MCP entrypoint cannot import (F9).
+# mcp/server.py imports duck_analytics.patterns, which imports pandas/numpy at
+# top level -- the [mcp] extra must carry them or the MCP entrypoint cannot
+# import (F9). tradex-domain is a core dependency above.
 mcp = [
     "mcp>=1.0,<2",
     "pydantic>=2",
-    "tradex-domain>=0.1.0,<0.2",
     "pandas>=2",
     "numpy>=1.26",
 ]

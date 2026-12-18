@@ -54,3 +54,58 @@ it("rejects an oversized restored strategy while allowing legs to be removed", (
   fireEvent.click(screen.getByRole("button", { name: /Remove leg 21/i }));
   expect(JSON.parse(screen.getByTestId("request").textContent!).legs).toHaveLength(20);
 });
+
+it("groups preset chips by strategy category", () => {
+  render(<Builder />);
+  expect(screen.getByText("Buying")).toBeInTheDocument();
+  expect(screen.getByText("Spreads")).toBeInTheDocument();
+  expect(screen.getByText("Neutral")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bull Put Spread" })).toBeInTheDocument();
+});
+
+it("reports the focused leg when a legs-table strike field is focused", () => {
+  const onFocusLeg = vi.fn();
+  render(
+    <StrategyBuilder
+      legs={[{ option_type: "call", strike: 100, qty: 1 }]}
+      params={DEFAULT_PARAMS}
+      activePresetId={null}
+      focusedLeg={null}
+      onFocusLeg={onFocusLeg}
+      onApplyPreset={() => {}}
+      onLegsChange={() => {}}
+      onParamsChange={() => {}}
+    />,
+  );
+  fireEvent.focus(screen.getByLabelText("Strike 1"));
+  expect(onFocusLeg).toHaveBeenCalledWith(0);
+});
+
+it("does not report focus on the row when the remove button is clicked", () => {
+  const onFocusLeg = vi.fn();
+  render(
+    <StrategyBuilder
+      legs={[
+        { option_type: "call", strike: 100, qty: 1 },
+        { option_type: "put", strike: 100, qty: 1 },
+      ]}
+      params={DEFAULT_PARAMS}
+      activePresetId={null}
+      focusedLeg={null}
+      onFocusLeg={onFocusLeg}
+      onApplyPreset={() => {}}
+      onLegsChange={() => {}}
+      onParamsChange={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Remove leg 2/i }));
+  expect(onFocusLeg).not.toHaveBeenCalled();
+});
+
+it("keeps spot and days-to-expiry out of the builder and volatility inside assumptions", () => {
+  render(<Builder />);
+  expect(screen.queryByLabelText("Entry spot")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Days to expiry")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Expiry prices (optional, comma-separated)")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Volatility (%)")).toBeInTheDocument();
+});

@@ -1,7 +1,7 @@
 """W3D T4: the socket snapshot is read-only.
 
-``_snapshot`` in ``routes/stream.py`` fills a missing/paper-placeholder
-quote from the datalake's last close. That value must be delivered on
+``_snapshot`` in ``routes/stream.py`` reads the broker's quote, which on a
+paper session is the datalake's last close. That value must be delivered on
 the socket only — the snapshot must not write it back into broker
 state via ``broker.set_quote`` (a read path mutating the broker).
 """
@@ -24,43 +24,15 @@ from tradex_runtime.metrics import MetricsRegistry
 from tradex_runtime.session_impl import TradingSession
 
 
-class _FakeStore:
-    def __init__(self, root, metrics=None):  # noqa: ANN001 - fake seam
-        self.root = root
-
-    def date_range(self, symbol):  # noqa: ANN001, ANN202 - fake seam
-        now = datetime(2026, 12, 11, 10, 0, tzinfo=UTC)
-        return (now, now)
-
-
-class _FakeLoader:
-    def __init__(self, provider=None):  # noqa: ANN001 - fake seam
-        self.provider = provider
-
-    def history(self, inst, timeframe, start, end):  # noqa: ANN001, ANN202 - fake seam
-        candle = SimpleNamespace(
-            ohlc=SimpleNamespace(close=SimpleNamespace(value=Decimal("250")))
-        )
-        return SimpleNamespace(candles=[candle])
-
-
-def test_snapshot_does_not_write_quotes(monkeypatch) -> None:
+def test_snapshot_does_not_write_quotes() -> None:
     """Snapshot delivers the datalake close but never calls set_quote."""
-    monkeypatch.setattr(
-        "tradex_market_data.parquet_storage.ParquetStorage", _FakeStore
-    )
-    monkeypatch.setattr(
-        "tradex_market_data.market_provider.ParquetMarketProvider",
-        lambda store=None, **kwargs: SimpleNamespace(store=store),
-    )
-    monkeypatch.setattr(
-        "tradex_market_data.window_loader.MarketWindowLoader", _FakeLoader
-    )
-
     metrics = MetricsRegistry()
     bus = ReactiveBus(metrics=metrics)
     broker = PaperBroker()
     broker.connect()
+    # The lake's last close reaches a paper session as the broker's reference
+    # price (``price_paper_from_lake`` in serve mode).
+    broker.reference_price = lambda inst: (Decimal("250"), datetime(2026, 12, 11, tzinfo=UTC))
     set_quote_calls: list = []
     real_set_quote = broker.set_quote
 
@@ -84,7 +56,7 @@ def test_snapshot_does_not_write_quotes(monkeypatch) -> None:
     session.start()
     app = create_app(session=session)
     try:
-        with TestClient(app).websocket_connect("/ws/stream") as ws:
+        with TestClient(app).websocket_connect("/api/stream") as ws:
             ws.send_text(json.dumps({
                 "type": "subscribe",
                 "instruments": ["NSE:RELIANCE"],
