@@ -101,6 +101,26 @@ def test_symbol_outside_the_feed_refuses_and_names_TRADEX_FEED_INSTRUMENTS():
         _load(["orb-one"])
 
 
+def _load_tape(tape):
+    return load_rule_set_strategies(
+        ["orb-one"], feed_instruments=tape, session_risk_fraction=RISK, live=False
+    )
+
+
+def test_a_symbol_on_the_tape_twice_trades_the_nse_instrument():
+    _save()
+    for tape in ((Equity.of("NSE", "RELIANCE"), Equity.of("BSE", "RELIANCE")),
+                 (Equity.of("BSE", "RELIANCE"), Equity.of("NSE", "RELIANCE"))):
+        (strategy,) = _load_tape(tape)
+        assert [str(i) for i in strategy.instruments] == ["NSE:RELIANCE"]
+
+
+def test_a_symbol_only_on_another_exchange_refuses():
+    _save()
+    with pytest.raises(ValueError, match=r"orb-one.*RELIANCE.*TRADEX_FEED_INSTRUMENTS"):
+        _load_tape((Equity.of("BSE", "RELIANCE"),))
+
+
 def test_two_rule_sets_sharing_a_symbol_refuse():
     _save("set-one", ("RELIANCE", "TCS"))
     _save("set-two", ("TCS",))

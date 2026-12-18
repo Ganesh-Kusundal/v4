@@ -115,6 +115,24 @@ def test_other_hooks_are_forwarded():
     assert inner.fills == ["f"] and roll.strategy_id == "inner-id"
 
 
+def test_on_quote_is_answered_and_not_forwarded():
+    class _NoQuote(_Inner):
+        def on_quote(self, context, quote):
+            raise AssertionError("a rule set sees complete bars only")
+
+    assert BarRollup(_NoQuote(), Timeframe.M5).on_quote(StrategyContext(), "q") is None
+    assert BarRollup(_Inner(), Timeframe.M5).on_quote(StrategyContext(), "q") is None
+
+
+@pytest.mark.parametrize(("tf", "width"), [(Timeframe.M5, 5), (Timeframe.M1, 1)])
+def test_a_redelivered_complete_bucket_is_not_emitted_twice(tf, width):
+    first = _minutes(9, 15, width)
+    inner, _ = _run(first + first + _minutes(9, 15 + width, width), tf)
+    assert [c.timestamp for c in inner.bars] == [
+        DAY.replace(hour=9, minute=15), DAY.replace(hour=9, minute=15 + width)
+    ]
+
+
 def test_stale_bucket_bar_does_not_evict_the_current_bucket():
     bars = _minutes(9, 15, 8)  # 09:15..09:22
     late = _bar(9, 16, 1)  # a late 09:16 bar after 09:20+ arrived

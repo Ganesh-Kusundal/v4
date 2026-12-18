@@ -134,6 +134,37 @@ def test_live_boot_with_a_rule_set_and_no_report_refuses_naming_the_file(
         boot(cfg)
 
 
+def test_live_boot_with_a_passing_report_trades_only_the_rule_set(
+    named_tape, monkeypatch, tmp_path
+):
+    from tradex_analytics.validation_report import TradeValidationReport, rehydrate_report
+    from tradex_application.rule_set_files import brain_store_path
+    from tradex_config.schema import PersistenceConfig
+    from tradex_domain import BrokerId
+    from tradex_execution.validation_report_store import ValidationReportStore
+
+    identity = _save().identity
+    store = ValidationReportStore(brain_store_path(), rehydrate=rehydrate_report)
+    store.save(TradeValidationReport(
+        report_id="r1", strategy_id=identity, parameter_set_hash="h1", oos_sharpe=1.8,
+        oos_round_trips=140, oos_fills=260, oos_span_days=210.0, expectancy=12.5,
+        profit_factor=1.6, max_drawdown_pct=-8.25, deflated_sharpe=0.42,
+        param_stability_share_of_grid=0.71, net_pnl_at_2x_costs=180000.0, bar_frequency="1m",
+    ))
+    store.close()
+    monkeypatch.setattr("tradex_runtime.live.build_broker_from_env", lambda *a, **k: MagicMock())
+    cfg = app_config(
+        mode="live", broker_id=BrokerId.DHAN, live_enabled=True, risk=permissive_risk(),
+        persistence=PersistenceConfig(path=str(tmp_path / "orders.db")),
+    )
+    session = boot(replace(cfg, execution=replace(cfg.execution, rule_sets=("orb-one",))))
+    try:
+        assert session.mode == "live"
+        assert set(session.strategy_engine.strategies) == {identity}
+    finally:
+        session.stop()
+
+
 def test_orders_and_positions_carry_the_identity_id():
     identity = _save().identity
     session = boot(_cfg("orb-one"))

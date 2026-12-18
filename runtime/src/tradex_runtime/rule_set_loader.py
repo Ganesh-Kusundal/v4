@@ -1,9 +1,9 @@
 """Boot-time loader: named rule-set files become strategy instances.
 
-Every refusal is a ``ValueError`` (boot's own refusal type) that names the file,
-so an operator reads which rule set to fix. Live additionally requires a passing
-validation report under the file's content-hashed identity, so a file edited by
-hand after validation (new hash, no report) is refused.
+Every refusal is a ``RuleSetRefusal`` (a ``ValueError``, boot's own refusal type)
+that names the file, so an operator reads which rule set to fix. Live additionally
+requires a passing validation report under the file's content-hashed identity, so
+a file edited by hand after validation (new hash, no report) is refused.
 """
 
 from __future__ import annotations
@@ -20,12 +20,16 @@ from tradex_application.rule_set_files import (
 )
 from tradex_application.rule_set_strategy import build_gated_strategy
 from tradex_domain.enums import Timeframe
-from tradex_domain.instruments import Instrument
+from tradex_domain.instruments import Equity, Instrument
 from tradex_domain.timeframe import interval_seconds
 
 from tradex_runtime.bar_rollup import BarRollup
 
 log = logging.getLogger(__name__)
+
+
+class RuleSetRefusal(ValueError):
+    """Boot refused a named rule set; the message names the file and the fix."""
 
 
 def load_rule_set_strategies(
@@ -37,29 +41,32 @@ def load_rule_set_strategies(
     report_store_path: Path | None = None,
 ) -> list[Any]:
     """One strategy instance per rule-set file, each reporting its identity as id."""
-    by_symbol = {str(i.symbol).upper(): i for i in feed_instruments}
+    # By instrument id, not bare symbol: a rule set is validated on NSE bars, so
+    # BSE:RELIANCE on the tape must not stand in for NSE:RELIANCE.
+    tape = {i.instrument_id: i for i in feed_instruments}
     claimed: dict[str, str] = {}
     strategies: list[Any] = []
     for name in names:
         try:
             file = load_rule_set_file(name)
         except ValueError as exc:  # RuleSetFileError names the file
-            raise ValueError(f"rule set {name!r} cannot be loaded: {exc}") from exc
-        outside = [s for s in file.symbols if s not in by_symbol]
+            raise RuleSetRefusal(f"rule set {name!r} cannot be loaded: {exc}") from exc
+        nse = {s: Equity.of("NSE", s).instrument_id for s in file.symbols}
+        outside = [s for s, iid in nse.items() if iid not in tape]
         if outside:
-            raise ValueError(
+            raise RuleSetRefusal(
                 f"rule set {name!r} trades {', '.join(outside)}, which "
                 "TRADEX_FEED_INSTRUMENTS does not name; add them to the tape"
             )
         for symbol in file.symbols:
             if symbol in claimed:
-                raise ValueError(
+                raise RuleSetRefusal(
                     f"rule set {name!r} and {claimed[symbol]!r} both trade {symbol}; "
                     "one symbol takes one rule set"
                 )
             claimed[symbol] = name
         if session_risk_fraction is None or file.rule_set.risk_fraction != session_risk_fraction:
-            raise ValueError(
+            raise RuleSetRefusal(
                 f"rule set {name!r} sizes with risk_fraction "
                 f"{file.rule_set.risk_fraction} but the session is configured with "
                 f"{session_risk_fraction}; the file never changes the session's sizing"
@@ -70,9 +77,7 @@ def load_rule_set_strategies(
         timeframe = Timeframe(file.timeframe)
         gated = build_gated_strategy(
             file.rule_set,
-            {
-                by_symbol[s].instrument_id: by_symbol[s] for s in file.symbols
-            },
+            {iid: tape[iid] for iid in nse.values()},
             interval_seconds=interval_seconds(timeframe),
             strategy_id=identity,
         )
@@ -97,12 +102,12 @@ def _require_passing_report(name: str, identity: str, store_path: Path | None) -
     try:  # read-only: boot never creates or alters the brain store
         store = open_reports_read_only(path, rehydrate_report)
     except sqlite3.Error as exc:
-        raise ValueError(f"{refusal}; the brain store {path} is unreadable: {exc}") from exc
+        raise RuleSetRefusal(f"{refusal}; the brain store {path} is unreadable: {exc}") from exc
     if store is None:  # no file, or a ledger with no reports yet
-        raise ValueError(refusal)
+        raise RuleSetRefusal(refusal)
     try:
         if not store.is_promotable(identity):
-            raise ValueError(refusal)
+            raise RuleSetRefusal(refusal)
         rows = store.stored_rows(identity)
         log.info("rule set %s passed validation on %s", identity, rows[0].created_at)
     finally:

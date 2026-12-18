@@ -58,6 +58,18 @@ def test_a_loader_refusal_stops_a_paper_serve_with_its_message(monkeypatch, caps
     start.assert_not_called()
 
 
+def test_main_prints_a_loader_refusal_and_exits_1_without_a_traceback(monkeypatch, capsys):
+    from tradex_interfaces.cli import main
+
+    for key, value in (("MAX_ORDER_VALUE", "100000"), ("MAX_POSITION_VALUE", "100000"),
+                       ("MAX_ORDERS_PER_MINUTE", "10"), ("MAX_DAILY_LOSS", "-1"),
+                       ("MAX_DRAWDOWN_PCT", "-1")):  # a complete policy, so boot reaches the loader
+        monkeypatch.setenv(f"TRADEX_RISK_{key}", value)
+    monkeypatch.setenv("TRADEX_RULE_SETS", "no-such-set")
+    assert main(["health"]) == 1  # the pre-boot every non-lake command runs
+    assert "no-such-set" in capsys.readouterr().err
+
+
 def _serve_app(monkeypatch, mode: str) -> MagicMock:
     from tradex_interfaces import fastapi_app
 

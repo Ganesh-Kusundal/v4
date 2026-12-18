@@ -353,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_cli(argv)
 
     from tradex_config.env import from_env
+    from tradex_runtime.rule_set_loader import RuleSetRefusal
     from tradex_runtime.startup import boot
 
     # via from_env: the operator's TRADEX_RISK_* policy has to reach boot, and
@@ -364,7 +365,11 @@ def main(argv: list[str] | None = None) -> int:
     # is the session ``tradex serve`` reuses in paper mode: cmd_serve skips
     # its own boot for a bound runtime, so a monitor built only there would
     # never exist for a paper server.
-    session = boot(from_env())
+    try:
+        session = boot(from_env())
+    except RuleSetRefusal as exc:  # TRADEX_RULE_SETS names a file boot refuses
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     runtime = types.SimpleNamespace(
         session=session,
         config=types.SimpleNamespace(environment=session.mode.upper()),

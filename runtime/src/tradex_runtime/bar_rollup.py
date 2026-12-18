@@ -11,6 +11,8 @@ The wrapper owns its analytics runtime: the engine's own view is built on the
 ``analytics`` is computed on the rolled bars only (as in a backtest on 5m data).
 ``Timeframe.M1`` is a one-slot bucket: the bar passes through, re-stamped to
 naive IST, which is what makes a wall-clock rule (square-off) mean IST.
+Live, a 1m rule set never sees 15:15-15:29 (the session grid ends at 15:14), while a
+backtest on lake days that hold those minutes does.
 """
 
 from __future__ import annotations
@@ -41,16 +43,23 @@ class BarRollup:
         #: Rolled bars emitted so far, across instruments (the engine's ``bar_count`` semantics).
         self._bar_count = 0
         self._open: dict[str, tuple[int, dict[int, Candle]]] = {}
+        #: Start of the last bucket emitted, per instrument: nothing at or before it re-emits.
+        self._emitted: dict[str, int] = {}
 
     def __getattr__(self, name: str) -> Any:
         if name == "_inner":  # unset during copy/unpickle: avoid recursion
             raise AttributeError(name)
         return getattr(self._inner, name)
 
+    def on_quote(self, context: Any, quote: Any) -> None:
+        return None  # the engine calls this per quote; the inner rule set sees bars only
+
     def on_bar(self, context: Any, candle: Candle) -> Any:
         wall = to_wall_seconds(candle.timestamp)
         start = bucket_wall_seconds(wall, self._seconds)
         key = str(candle.instrument.instrument_id)
+        if start <= self._emitted.get(key, -1):
+            return None  # a re-delivered bar of an emitted bucket
         held = self._open.get(key)
         if held is not None and start < held[0]:
             return None  # a late bar of a closed bucket must not evict the current one
@@ -63,6 +72,7 @@ class BarRollup:
         if not expected or wall != expected[-1] or not set(expected) <= held[1].keys():
             return None  # the inner strategy's "no signal"
         del self._open[key]
+        self._emitted[key] = start
         aggregate = aggregate_candles([held[1][slot] for slot in sorted(held[1])])
         rolled = Candle(
             instrument=candle.instrument,
