@@ -115,6 +115,7 @@ __all__ = [
     "count_round_trips",
     "oos_fills_in",
     "parameter_set_hash",
+    "rehydrate_report",
     "round_trips_from_fills",
 ]
 
@@ -239,6 +240,10 @@ class TradeValidationReport:
         """``passed`` or ``not_promoted``; ``not_evaluated`` is the store's
         answer for a strategy that has no report at all."""
         return "passed" if self.passed else "not_promoted"
+
+
+def rehydrate_report(kwargs: dict[str, Any]) -> TradeValidationReport:
+    return TradeValidationReport(**kwargs)
 
 
 #: Metric fields a report is built from, in declaration order. The verdict is

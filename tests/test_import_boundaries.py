@@ -127,6 +127,7 @@ _ALLOWED: dict[str, set[str]] = {
     },
     "runtime": {
         "tradex_domain",
+        "tradex_analytics",
         "tradex_brokers",
         "tradex_config",
         "tradex_execution",

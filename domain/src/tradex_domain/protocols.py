@@ -35,6 +35,7 @@ from tradex_domain.ports import (
 from tradex_domain.ports import TradingClock as TradingClock  # re-export (shim)
 from tradex_domain.research import ArtifactBytes, RunSpec, RunStatus
 from tradex_domain.value_objects import InstrumentId, OrderId, Price
+from tradex_domain.wire import InstrumentRegistry
 
 
 @runtime_checkable
@@ -73,6 +74,9 @@ class BrokerAdapter(Protocol):
     """Full adapter surface: lifecycle, orders, portfolio, market data, instruments."""
 
     capabilities: BrokerCapabilities
+
+    @property
+    def registry(self) -> InstrumentRegistry: ...
 
     def connect(self) -> None: ...
     def close(self) -> None: ...

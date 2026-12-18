@@ -333,11 +333,8 @@ def _compose_durability(
     persistence path is configured the idempotency guard, event log,
     risk-baseline store and validation-report store all share that file;
     paper still gets a durable guard under the runtime dir when no path is
-    configured. The validation-report store is built here (T19b) unless the
-    caller injected one — rejection of a second writer is structural: the
-    rehydrator is ``tradex_replay.validation.rehydrate_report``, the single
-    writer entry point, and ``tradex_runtime`` never names the report class
-    (it lives in ``tradex_analytics``, which this package may not import).
+    configured. An injected validation-report store takes precedence; otherwise
+    analytics reconstructs its stored reports and recomputes their verdicts.
     """
     # Task 20 item 3 / fix round 1: register each handle IMMEDIATELY after
     # its construction, in construction order (guard, event store, baseline
@@ -381,8 +378,8 @@ def _compose_durability(
         _register(baseline_store)
 
     if validation_report_store is None and effective_path:
+        from tradex_analytics.validation_report import rehydrate_report
         from tradex_execution.validation_report_store import ValidationReportStore
-        from tradex_replay.validation import rehydrate_report
 
         validation_report_store = ValidationReportStore(
             effective_path, rehydrate=rehydrate_report
@@ -515,10 +512,8 @@ def boot(
 
         **Injected wins; otherwise composer-built (T19b).**
         ``_compose_durability`` builds the store over ``persistence.path``
-        with ``tradex_replay.validation.rehydrate_report`` — the single
-        writer entry point — so this package never names the report class
-        (it lives in ``tradex_analytics``, which ``tradex_runtime`` may not
-        import; see ``tests/test_import_boundaries.py``). ``None`` with no
+        with ``tradex_analytics.validation_report.rehydrate_report`` to
+        recompute verdicts from stored metrics. ``None`` with no
         persistence path leaves the accessor ``None``, which the safety
         surface reports as *absent* rather than as "not promotable".
     reconciliation_monitor :

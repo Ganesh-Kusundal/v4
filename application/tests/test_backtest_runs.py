@@ -12,19 +12,40 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from tradex_domain import make_candle
-from tradex_domain.enums import Timeframe
-from tradex_domain.instruments import Equity
-
 from tradex_application.backtest_runs import (
     BacktestRunService,
     BacktestRunSpec,
 )
+from tradex_domain import make_candle
+from tradex_domain.enums import Timeframe
+from tradex_domain.instruments import Equity
 
 _INSTRUMENT = Equity.of("NSE", "TEST")
 _TF = Timeframe.M5
 _WARMUP_DAY = date(2026, 6, 1)
 _WINDOW_DAY = date(2026, 6, 2)
+
+
+@pytest.mark.parametrize("strategy_id, class_name", [
+    ("sma_cross", "SmaCrossStrategy"),
+    ("mean_reversion", "MeanReversionStrategy"),
+    ("bracket_breakout", "BracketBreakoutStrategy"),
+])
+def test_public_strategy_factory_builds_registered_strategies(strategy_id, class_name):
+    from tradex_application.backtest_runs import STRATEGY_DEFAULTS, default_strategy_factory
+
+    strategy = default_strategy_factory(
+        strategy_id, _INSTRUMENT, dict(STRATEGY_DEFAULTS[strategy_id])
+    )
+    assert type(strategy).__name__ == class_name
+    assert strategy.strategy_id == f"{strategy_id}_chart"
+
+
+def test_public_strategy_factory_rejects_unknown_strategy():
+    from tradex_application.backtest_runs import default_strategy_factory
+
+    with pytest.raises(ValueError, match="unknown strategy"):
+        default_strategy_factory("unknown", _INSTRUMENT, {})
 
 
 def _candle(
@@ -71,7 +92,9 @@ class _Loader:
         self.candles = candles
         self.calls: list[tuple[Any, Any, datetime, datetime]] = []
 
-    def __call__(self, instrument: Any, timeframe: Any, start: datetime, end: datetime) -> list[Any]:
+    def __call__(
+        self, instrument: Any, timeframe: Any, start: datetime, end: datetime
+    ) -> list[Any]:
         self.calls.append((instrument, timeframe, start, end))
         return list(self.candles)
 

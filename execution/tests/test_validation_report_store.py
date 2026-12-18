@@ -32,6 +32,7 @@ from tradex_analytics.validation_report import (
     PROMOTION_CRITERIA,
     REPORT_FIELDS,
     TradeValidationReport,
+    rehydrate_report,
 )
 from tradex_execution.validation_report_store import (
     REPORT_COLUMNS,
@@ -39,15 +40,6 @@ from tradex_execution.validation_report_store import (
     ValidationReportStore,
     ValidationReportStoreError,
 )
-
-
-def _rehydrate(kwargs: dict[str, Any]) -> TradeValidationReport:
-    """The composition root's wiring, verbatim from the store's docstring.
-
-    This one lambda is the whole reason a tampered row cannot promote a strategy.
-    """
-    return TradeValidationReport(**kwargs)
-
 
 # --------------------------------------------------------------------------- fixtures
 
@@ -113,7 +105,7 @@ class _Report:
 
 @pytest.fixture
 def store(tmp_path):
-    store = ValidationReportStore(tmp_path / "state.db", rehydrate=_rehydrate)
+    store = ValidationReportStore(tmp_path / "state.db", rehydrate=rehydrate_report)
     yield store
     store.close()
 
@@ -413,7 +405,7 @@ def test_the_report_shares_the_event_store_database_file(tmp_path):
 
     path = tmp_path / "state.db"
     events = SQLiteEventStore(path)
-    reports = ValidationReportStore(path, rehydrate=_rehydrate)
+    reports = ValidationReportStore(path, rehydrate=rehydrate_report)
     try:
         events.append(ErrorOccurred(error=ValueError("boom")))
         reports.save(_passing())
@@ -422,7 +414,7 @@ def test_the_report_shares_the_event_store_database_file(tmp_path):
         reports.close()
 
     events2 = SQLiteEventStore(path)
-    reports2 = ValidationReportStore(path, rehydrate=_rehydrate)
+    reports2 = ValidationReportStore(path, rehydrate=rehydrate_report)
     try:
         # ``ErrorOccurred`` is not an order event, so it lands in the "system"
         # stream; counting every stream is what proves the row is still there.
@@ -444,10 +436,10 @@ def test_the_table_is_not_recreated_with_a_different_shape(tmp_path):
     """Opening an existing database twice is the normal case, not a special
     one, so the DDL has to be idempotent."""
     path = tmp_path / "state.db"
-    first = ValidationReportStore(path, rehydrate=_rehydrate)
+    first = ValidationReportStore(path, rehydrate=rehydrate_report)
     first.save(_passing())
     first.close()
-    second = ValidationReportStore(path, rehydrate=_rehydrate)
+    second = ValidationReportStore(path, rehydrate=rehydrate_report)
     try:
         assert second.count() == 1
         second.save(_passing(report_id="report-2", parameter_set_hash="aaaa0000bbbb1111"))

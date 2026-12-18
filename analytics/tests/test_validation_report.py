@@ -75,6 +75,22 @@ def _report(**overrides: Any) -> TradeValidationReport:
     return TradeValidationReport(**{**_GENEROUS, **overrides})
 
 
+def test_analytics_rehydrates_report_with_a_recomputed_verdict():
+    from tradex_analytics.validation_report import rehydrate_report
+
+    assert rehydrate_report(_GENEROUS).passed is True
+    failed = rehydrate_report({**_GENEROUS, "oos_sharpe": 0.5})
+    assert failed.passed is False
+    assert "oos_sharpe" in failed.failed_fields
+
+
+def test_analytics_rehydration_cannot_accept_a_stored_verdict():
+    from tradex_analytics.validation_report import rehydrate_report
+
+    with pytest.raises(TypeError, match="passed"):
+        rehydrate_report({**_GENEROUS, "passed": True})
+
+
 def _candle(
     ts: datetime, *, symbol: str = "RELIANCE", price: float = 100.0
 ) -> Candle:

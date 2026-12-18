@@ -295,10 +295,7 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "runtime layer"
 type = "forbidden"
-# REF-14 sync: analytics is transitively reachable from runtime through the
-# sanctioned replay/strategy edges, so it cannot stay on a (transitive)
-# forbidden list here. The *direct* runtime -> analytics edge remains policed
-# by tests/test_import_boundaries.py::_ALLOWED, which does not admit it.
+# Runtime uses analytics to reconstruct stored validation reports.
 source_modules = ["tradex_runtime"]
 # W3A T15: runtime is the composition root and calls build_pipeline in
 # application (R7 sanctioned the application home on exactly this basis).

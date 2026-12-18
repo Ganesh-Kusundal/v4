@@ -12,46 +12,12 @@ import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any
 
-#: Kind -> the payload keys it may take; all of them, except ``start_run``, which needs
-#: only :data:`_START_RUN_NEEDS` (its values are checked again when the job runs). No
-#: ``capital`` or ``max_drawdown``: those rails are the owner's (code and CLI), not a
-#: browser's, so a job's run always has the defaults.
-JOB_INPUTS: Mapping[str, frozenset[str]] = {
-    "start_run": frozenset({
-        "strategy_id", "proposer", "symbols", "start", "end", "timeframe", "train_days",
-        "slice_days", "holdout_days", "min_round_trips", "max_proposals",
-    }),
-    "run_slice": frozenset(),
-    "test_proposal": frozenset({"proposal_id"}),
-    "final_validate": frozenset(),
-}
+from tradex_domain.brain_jobs import validate_job_inputs
+
 JOB_STATES = frozenset({"pending", "running", "done", "failed"})
-_START_RUN_NEEDS = frozenset({"strategy_id", "symbols", "start", "end"})
-
-
-def _check_start_run(payload: Mapping[str, Any]) -> None:
-    """The ``start_run`` values a route can refuse up front (422, not 202 then a failed job)."""
-    symbols = payload["symbols"]
-    if not isinstance(symbols, list) or not symbols or not all(
-        isinstance(x, str) and x for x in symbols
-    ):
-        raise ValueError(f"start_run: symbols must be a non-empty list of names, got {symbols!r}")
-    strategy_id = payload["strategy_id"]
-    if not isinstance(strategy_id, str) or not strategy_id:
-        raise ValueError(f"start_run: strategy_id must be a name, got {strategy_id!r}")
-    for key in ("start", "end"):
-        try:
-            date.fromisoformat(payload[key])
-        except (TypeError, ValueError):
-            raise ValueError(
-                f"start_run: {key} must be an ISO date, got {payload[key]!r}") from None
-    for key in ("train_days", "slice_days", "holdout_days", "min_round_trips", "max_proposals"):
-        value = payload.get(key, 1)
-        if type(value) is not int or value < (1 if key.endswith("_days") else 0):
-            raise ValueError(f"start_run: {key} must be a whole number, got {value!r}")
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS brain_job (
@@ -102,17 +68,7 @@ class JobQueue:
 
     def enqueue(self, kind: str, run_id: str | None, payload: Mapping[str, Any]) -> str:
         """A pending job; *payload* is its inputs only."""
-        if kind not in JOB_INPUTS:
-            raise ValueError(f"job kind {kind!r} is not one of {sorted(JOB_INPUTS)}")
-        if (run_id is None) != (kind == "start_run"):
-            raise ValueError(f"{kind}: {'takes no' if kind == 'start_run' else 'needs a'} run_id")
-        wanted, keys = JOB_INPUTS[kind], set(payload)
-        required = _START_RUN_NEEDS if kind == "start_run" else wanted
-        if not required <= keys <= wanted:
-            raise ValueError(f"{kind}: payload keys {sorted(keys)}; it needs {sorted(required)} "
-                             f"and takes only {sorted(wanted)}")
-        if kind == "start_run":
-            _check_start_run(payload)
+        validate_job_inputs(kind, run_id, payload)
         with self._tx() as conn:
             seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM brain_job").fetchone()[0]
             conn.execute(

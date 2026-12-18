@@ -860,13 +860,8 @@ def _constructs_a_report(source: str) -> bool:
     return "TradeValidationReport(" in "".join(kept)
 
 
-def test_the_only_writer_of_a_report_is_this_entry_point():
-    """One writer, by construction of the search: no other module names
-    ``TradeValidationReport(`` as a call.
-
-    A second writer anywhere in the workspace is a second promotion decision,
-    which is the thing the spec is removing.
-    """
+def test_reports_are_constructed_only_for_generation_or_rehydration():
+    """Only report generation and stored-metric reconstruction may construct a report."""
     writers: list[str] = []
     for path in sorted(_ROOT.rglob("*.py")):
         parts = path.parts
@@ -883,7 +878,19 @@ def test_the_only_writer_of_a_report_is_this_entry_point():
             continue
         if _constructs_a_report(source):
             writers.append(str(path.relative_to(_ROOT)))
-    assert writers == ["replay/src/tradex_replay/validation.py"], writers
+    assert writers == [
+        "analytics/src/tradex_analytics/validation_report.py",
+        "replay/src/tradex_replay/validation.py",
+    ], writers
+    report_module = _ROOT / "analytics/src/tradex_analytics/validation_report.py"
+    tree = ast.parse(report_module.read_text(encoding="utf-8"))
+    rehydrator = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "rehydrate_report"
+    )
+    assert _constructs_a_report(ast.unparse(rehydrator))
+    tree.body.remove(rehydrator)
+    assert not _constructs_a_report(ast.unparse(tree))
     # Negative control: the search still finds a writer when there is one, so the
     # single-writer result above is the search working rather than the search
     # finding nothing anywhere.

@@ -619,7 +619,7 @@ def _instrument(instrument_id: InstrumentId) -> Instrument:
     )
 
 
-class YahooRuntime(BrokerRuntime):
+class YahooRuntime(BrokerRuntime[YahooBroker]):
     """The Yahoo adapter as a router-orderable runtime; exclusive, see ``BrokerRuntime``."""
 
     exclusive = True

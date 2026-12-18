@@ -30,7 +30,8 @@ from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.risk_budget import REQUIRED_RISK_LIMITS, UNBOUNDED, RiskLimits
-from tradex_domain.timeframe import interval_seconds, normalize as normalize_timeframe
+from tradex_domain.timeframe import interval_seconds
+from tradex_domain.timeframe import normalize as normalize_timeframe
 from tradex_domain.timezones import IST_ZONE
 
 #: Strategy registry shared by the chart builder, research validation and the

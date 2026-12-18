@@ -14,9 +14,9 @@ import pandas as pd
 import pytest
 import tradex_agent.brain_cli as brain_cli
 from tradex_agent.brain_cli import _parser, default_brain_db, main
+from tradex_analytics.validation_report import rehydrate_report
 from tradex_domain.paths import default_runtime_dir
 from tradex_execution.validation_report_store import ValidationReportStore
-from tradex_replay.validation import rehydrate_report
 
 _DAYS = [date(2026, 9, 21) + timedelta(days=d) for d in range(5)]  # Mon..Fri
 

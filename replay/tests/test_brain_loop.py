@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 from tradex_analytics.research_validity import deflated_sharpe
+from tradex_analytics.validation_report import rehydrate_report
 from tradex_domain import OHLC, Candle, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleDiff, RuleSet
@@ -31,7 +32,6 @@ from tradex_replay.brain import (
 )
 from tradex_replay.brain_final import final_validation
 from tradex_replay.brain_worker import config_from_dict, recover_interrupted, run_job
-from tradex_replay.validation import rehydrate_report
 
 INST = Equity.of("NSE", "AAA")
 CAP = 1_000_000.0

@@ -2238,6 +2238,7 @@ version = "0.1.0"
 source = { editable = "runtime" }
 dependencies = [
     { name = "rx" },
+    { name = "tradex-analytics" },
     { name = "tradex-application" },
     { name = "tradex-brokers" },
     { name = "tradex-config" },
@@ -2253,6 +2254,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "rx", specifier = ">=3.2,<4" },
+    { name = "tradex-analytics", editable = "analytics" },
     { name = "tradex-application", editable = "application" },
     { name = "tradex-brokers", editable = "brokers" },
     { name = "tradex-config", editable = "config" },

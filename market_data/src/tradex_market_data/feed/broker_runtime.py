@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
+from tradex_config.schema import AppConfig
 from tradex_domain.instruments import Instrument, instrument_from_id
 from tradex_domain.rate_limiting import registered_limiter
 from tradex_domain.value_objects import InstrumentId
@@ -101,7 +102,35 @@ class BrokerHealth:
             }
 
 
-class BrokerRuntime:
+class RuntimeBroker(Protocol):
+    def close(self) -> None: ...
+
+
+class RuntimeRegistry(Protocol):
+    def resolve(self, name: str) -> InstrumentId | None: ...
+
+    def meta(self, instrument_id: InstrumentId) -> Mapping[str, object]: ...
+
+
+@runtime_checkable
+class RegisteredBroker(Protocol):
+    @property
+    def registry(self) -> RuntimeRegistry | None: ...
+
+
+@runtime_checkable
+class SearchableBroker(Protocol):
+    def search(self, query: str) -> Sequence[Instrument]: ...
+
+
+class RuntimeSession(Protocol):
+    @property
+    def broker(self) -> RuntimeBroker: ...
+
+    def stop(self) -> None: ...
+
+
+class BrokerRuntime[BrokerT: RuntimeBroker]:
     """One broker adapter plus its health and registry helpers.
 
     The adapter comes from a booted :class:`TradingSession` (``session.broker``),
@@ -112,9 +141,9 @@ class BrokerRuntime:
     def __init__(
         self,
         name: str,
-        broker: Any | None,
+        broker: BrokerT | None,
         *,
-        session: Any | None = None,
+        session: RuntimeSession | None = None,
         error: str | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -133,8 +162,12 @@ class BrokerRuntime:
         return self.broker is not None
 
     @property
-    def capabilities(self) -> Any | None:
+    def capabilities(self) -> object:
         return getattr(self.broker, "capabilities", None)
+
+    @property
+    def registry(self) -> RuntimeRegistry | None:
+        return self.broker.registry if isinstance(self.broker, RegisteredBroker) else None
 
     def serves(self, capability: str) -> bool:
         """Whether the adapter declares *capability* (unlisted means unknown, so yes)."""
@@ -144,7 +177,7 @@ class BrokerRuntime:
     def instrument(self, instrument_id: InstrumentId) -> Instrument | None:
         if self.broker is None:
             return None
-        registry = getattr(self.broker, "registry", None)
+        registry = self.registry
         resolved: InstrumentId | None = None
         if registry is not None:
             try:
@@ -157,7 +190,7 @@ class BrokerRuntime:
             return None
 
     def search(self, query: str) -> list[Instrument]:
-        if self.broker is None:
+        if not isinstance(self.broker, SearchableBroker):
             return []
         try:
             return list(self.broker.search(query))
@@ -167,7 +200,7 @@ class BrokerRuntime:
     def lot_size(self, instrument_id: InstrumentId) -> int | None:
         if self.broker is None:
             return None
-        registry = getattr(self.broker, "registry", None)
+        registry = self.registry
         if registry is None:
             return None
         try:
@@ -177,10 +210,11 @@ class BrokerRuntime:
             return None
 
     def tick_size(self, instrument_id: InstrumentId) -> float | None:
-        if self.broker is None:
+        registry = self.registry
+        if registry is None:
             return None
         try:
-            value = float(self.broker.registry.meta(instrument_id)["tick_size"])
+            value = float(str(registry.meta(instrument_id)["tick_size"]))
         except Exception:  # noqa: BLE001 - metadata is best effort
             return None
         return value if value > 0 else None
@@ -189,7 +223,7 @@ class BrokerRuntime:
         """Whether the broker's own registry has this instrument registered."""
         if self.broker is None:
             return False
-        registry = getattr(self.broker, "registry", None)
+        registry = self.registry
         if registry is None:
             return False
         try:
@@ -217,7 +251,7 @@ class BrokerRuntime:
             pass
 
 
-def _session_config(name: str):
+def _session_config(name: str) -> AppConfig:
     """Serve config with order operations forced off: the gateway is data-only,
     whatever TRADEX_LIVE_ORDERS_ENABLED says."""
     from tradex_config.env import from_env, serve_config
@@ -227,7 +261,9 @@ def _session_config(name: str):
     return replace(config, live_orders_enabled=False)
 
 
-def _boot_session(name: str, *, boot: Callable[[Any], Any] | None = None):
+def _boot_session(
+    name: str, *, boot: Callable[[AppConfig], RuntimeSession] | None = None,
+) -> RuntimeSession:
     """Boot one data-only session via an injected ``boot`` callable.
 
     The boot half (``tradex_runtime.data_only.boot_data_only``) is runtime
@@ -248,11 +284,11 @@ def _boot_session(name: str, *, boot: Callable[[Any], Any] | None = None):
 def build_runtimes(
     config: GatewayConfig,
     *,
-    session_factory: Callable[[str], Any] | None = None,
-    brokers: Any | None = None,
-    sessions: Any | None = None,
-    boot: Callable[[Any], Any] | None = None,
-) -> dict[str, BrokerRuntime]:
+    session_factory: Callable[[str], RuntimeSession] | None = None,
+    brokers: Mapping[str, RuntimeBroker | None] | None = None,
+    sessions: Mapping[str, RuntimeSession | None] | None = None,
+    boot: Callable[[AppConfig], RuntimeSession] | None = None,
+) -> dict[str, BrokerRuntime[RuntimeBroker]]:
     """Build runtimes from ONE already-booted session per broker (C10/T4).
 
     ``brokers``/``sessions`` reuse the core's adapter/session — no second
@@ -260,7 +296,7 @@ def build_runtimes(
     that own booting. A failure leaves that broker unavailable.
     """
     if brokers is not None or sessions is not None:
-        out: dict[str, BrokerRuntime] = {}
+        out: dict[str, BrokerRuntime[RuntimeBroker]] = {}
         for name in config.brokers:
             if sessions is not None and name in sessions:
                 session = sessions[name]
@@ -281,7 +317,7 @@ def build_runtimes(
         return out
     factory = session_factory or (lambda n: _boot_session(n, boot=boot))
 
-    def _boot_one(name: str) -> BrokerRuntime:
+    def _boot_one(name: str) -> BrokerRuntime[RuntimeBroker]:
         try:
             session = factory(name)
             return BrokerRuntime(name, session.broker, session=session)
