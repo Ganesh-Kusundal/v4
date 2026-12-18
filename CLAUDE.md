@@ -521,6 +521,19 @@ with elapsed-window pace; the sizer is fee-net and matches the Python fee legs;
 workspace state persists in the core blob store with a revision check; and bracket
 execution goes propose → confirm → core `POST /api/orders/bracket`.
 
+The desk's candidates are imported and measured server-side by
+`POST /api/desk/candidates/import` (`interfaces/src/tradex_interfaces/desk_evidence.py`
+gathers the inputs, `assemble_candidate` in
+`application/src/tradex_application/desk/candidate.py` measures them). Desk state is
+durable in `desk.sqlite` under the runtime dir (`TRADEX_DESK_DB` overrides;
+`interfaces/src/tradex_interfaces/desk_store.py`) behind a revision-checked
+`PUT /api/desk/state`. Circuit-prone, catalyst type, news freshness and
+corporate-action verification are user attestations applied by `effective_candidate`
+(`application/src/tradex_application/desk/workspace.py`). Index daily bars use the
+lake name `NIFTY` (`"NIFTY 50"` resolves to no bars). The 409/422 contract is the
+flattened error envelope; a 409 means re-GET the state and retry. Order proposals
+from the desk remain unwired.
+
 > **Correction (W5D, 2026-12-12).** This paragraph used to name the TypeScript
 > implementations (`marketData.ts`, `intradayIndicators.ts`, `intradayFees.ts`)
 > and a gateway service. The Node backend was deleted in wave 4c, so those files
