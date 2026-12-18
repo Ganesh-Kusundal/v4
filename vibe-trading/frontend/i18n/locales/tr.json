@@ -841,7 +841,7 @@
   },
   "options": {
     "title": "Opsiyon Laboratuvarı",
-    "subtitle": "Strateji oluşturucu, vade sonu kâr/zararı, spot × zımni oynaklık senaryoları, portföy Yunanları ve canlı ABD opsiyon zinciri.",
+    "subtitle": "NSE F&O için strateji oluşturucu, opsiyon zinciri kullanım fiyatı seçici, vade getirisi, senaryo matrisi ve portföy Greeks.",
     "disclaimer": "Yalnızca araştırma içindir. Teorik fiyatlar ve senaryo sonuçları model tahminleridir, yatırım tavsiyesi değildir.",
     "errorGeneric": "Analiz başarısız",
     "exportJson": "JSON dışa aktar",
@@ -988,7 +988,7 @@
       "tolerance": "Tolerans"
     },
     "chain": {
-      "title": "ABD opsiyon zinciri",
+      "title": "Opsiyon Zinciri",
       "ticker": "Sembol",
       "expiration": "Vade sonu",
       "load": "Yükle",
@@ -1065,7 +1065,7 @@
       "label": "Analiz görünümleri",
       "payoff": "Kâr/zarar eğrisi",
       "scenarios": "Senaryolar",
-      "greeks": "Yunanlar ve Yüzey"
+      "greeks": "Greeks ve Yüzey"
     }
   },
   "alphaZoo": {

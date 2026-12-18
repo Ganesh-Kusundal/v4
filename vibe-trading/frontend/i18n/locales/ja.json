@@ -869,7 +869,7 @@
   },
   "options": {
     "title": "オプションラボ",
-    "subtitle": "ストラテジービルダー、満期ペイオフ、原資産価格×IVシナリオ、ポートフォリオ・グリークス、米国オプションチェーン。",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "研究目的のみ。理論価格とシナリオ結果はモデルによる推定値であり、投資助言ではありません。",
     "errorGeneric": "分析に失敗しました",
     "exportJson": "JSONをエクスポート",
@@ -1016,7 +1016,7 @@
       "tolerance": "許容誤差"
     },
     "chain": {
-      "title": "米国オプションチェーン",
+      "title": "オプションチェーン",
       "ticker": "ティッカー",
       "expiration": "満期日",
       "load": "読み込み",

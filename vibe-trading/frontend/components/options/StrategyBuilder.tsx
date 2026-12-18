@@ -169,7 +169,10 @@ export function StrategyBuilder({
                 <td className="py-1.5 text-end">
                   <button
                     type="button"
-                    onClick={() => removeLeg(i)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      removeLeg(i);
+                    }}
                     disabled={legs.length <= 1}
                     className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-30"
                     aria-label={`${t("options.builder.removeLeg")} ${i + 1}`}

@@ -869,7 +869,7 @@
   },
   "options": {
     "title": "期权实验室",
-    "subtitle": "策略构建器、到期损益、标的价 × 隐含波动率情景、组合希腊值与美股实时期权链。",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "仅供研究参考。理论定价与情景结果为模型估算，不构成投资建议。",
     "errorGeneric": "分析失败",
     "exportJson": "导出 JSON",
@@ -1016,7 +1016,7 @@
       "tolerance": "容差"
     },
     "chain": {
-      "title": "美股期权链",
+      "title": "期权链",
       "ticker": "代码",
       "expiration": "到期日",
       "load": "加载",

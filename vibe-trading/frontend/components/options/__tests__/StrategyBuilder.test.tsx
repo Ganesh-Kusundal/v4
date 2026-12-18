@@ -81,6 +81,27 @@ it("reports the focused leg when a legs-table strike field is focused", () => {
   expect(onFocusLeg).toHaveBeenCalledWith(0);
 });
 
+it("does not report focus on the row when the remove button is clicked", () => {
+  const onFocusLeg = vi.fn();
+  render(
+    <StrategyBuilder
+      legs={[
+        { option_type: "call", strike: 100, qty: 1 },
+        { option_type: "put", strike: 100, qty: 1 },
+      ]}
+      params={DEFAULT_PARAMS}
+      activePresetId={null}
+      focusedLeg={null}
+      onFocusLeg={onFocusLeg}
+      onApplyPreset={() => {}}
+      onLegsChange={() => {}}
+      onParamsChange={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Remove leg 2/i }));
+  expect(onFocusLeg).not.toHaveBeenCalled();
+});
+
 it("keeps spot and days-to-expiry out of the builder and volatility inside assumptions", () => {
   render(<Builder />);
   expect(screen.queryByLabelText("Entry spot")).not.toBeInTheDocument();

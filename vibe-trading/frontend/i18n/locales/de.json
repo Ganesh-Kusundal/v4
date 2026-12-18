@@ -875,7 +875,7 @@
   },
   "options": {
     "title": "Options-Labor",
-    "subtitle": "Strategie-Builder, Verfalls-Payoff, Spot x IV-Szenarien, Portfolio-Griechen und eine Live-US-Options-Kette.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "Nur Forschung. Theoretische Preis- und Szenarioausgaben sind Modellschätzungen, keine Anlageberatung.",
     "errorGeneric": "Analyse fehlgeschlagen",
     "exportJson": "JSON exportieren",
@@ -1022,7 +1022,7 @@
       "tolerance": "Toleranz"
     },
     "chain": {
-      "title": "US-Options-Kette",
+      "title": "Optionskette",
       "ticker": "Ticker",
       "expiration": "Verfall",
       "load": "Laden",

@@ -875,7 +875,7 @@
   },
   "options": {
     "title": "Lab Opsi",
-    "subtitle": "Penyusun strategi, payoff saat kedaluwarsa, skenario spot x IV, Greeks portofolio, dan options chain AS live.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "Hanya untuk riset. Pricing teoretis dan output skenario merupakan estimasi model, bukan saran investasi.",
     "errorGeneric": "Analisis gagal",
     "exportJson": "Ekspor JSON",
@@ -1022,7 +1022,7 @@
       "tolerance": "Toleransi"
     },
     "chain": {
-      "title": "Options Chain AS",
+      "title": "Rantai Opsi",
       "ticker": "Ticker",
       "expiration": "Kedaluwarsa",
       "load": "Muat",

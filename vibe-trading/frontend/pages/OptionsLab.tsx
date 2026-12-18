@@ -8,6 +8,7 @@ import {
   buildPresetLegs,
   DEFAULT_PARAMS,
   daysToExpiry,
+  epochSecondsToIsoDate,
   isoDateToEpochSeconds,
   MAX_OPTION_LEGS,
   type OptionLeg,
@@ -158,15 +159,19 @@ export function OptionsLab() {
           setDraft((d) => ({ ...d, chain: null, chainSource: null, chainError: res.error ?? null }));
           return;
         }
-        const days = daysToExpiry(expiry);
+        const days = daysToExpiry(epochSecondsToIsoDate(data.expiration) ?? expiry);
+        const spot = data.underlying_price != null && data.underlying_price > 0
+          ? data.underlying_price
+          : null;
         setDraft((d) => ({
           ...d,
           chain: data,
           chainSource: res.source === "live" ? "live" : "core",
           chainError: null,
+          ...(spot !== null ? { activePresetId: null } : {}),
           params: {
             ...d.params,
-            ...(data.underlying_price != null ? { entry_spot: data.underlying_price } : {}),
+            ...(spot !== null ? { entry_spot: spot } : {}),
             ...(days != null ? { expiry_days: days } : {}),
           },
         }));
@@ -182,7 +187,9 @@ export function OptionsLab() {
   }, [draft.underlying, draft.expiryDate, chainNonce, setDraft]);
 
   const loadChain = (underlying: string) => {
-    setDraft((d) => ({ ...d, underlying, chainError: null }));
+    setDraft((d) => ({
+      ...d, underlying, chain: null, chainSource: null, chainError: null, showAllStrikes: false,
+    }));
     setChainNonce((n) => n + 1);
   };
   const changeExpiry = (expiryDate: string) => {
@@ -217,7 +224,12 @@ export function OptionsLab() {
     setDraft((d) => ({ ...d, activePresetId: presetId, legs: presetLegs, focusedLeg: null }));
   };
   const handleLegsChange = (next: OptionLeg[]) => {
-    setDraft((d) => ({ ...d, activePresetId: null, legs: next, focusedLeg: null }));
+    setDraft((d) => ({
+      ...d,
+      activePresetId: null,
+      legs: next,
+      focusedLeg: d.focusedLeg !== null && d.focusedLeg < next.length ? d.focusedLeg : null,
+    }));
   };
 
   const exportSnapshot = (format: "json" | "csv") => {
@@ -261,7 +273,10 @@ export function OptionsLab() {
         : t("options.metrics.none")
     : dash;
 
-  const manual = chain === null || chain.underlying_price == null;
+  const chainSpot = chain?.underlying_price != null && chain.underlying_price > 0
+    ? chain.underlying_price
+    : null;
+  const manual = chainSpot === null;
   const source: MarketSource = chain === null ? "manual" : (draft.chainSource ?? "core");
   const focusedLeg = focusedIndex !== null ? legs[focusedIndex] ?? null : null;
 

@@ -875,7 +875,7 @@
   },
   "options": {
     "title": "آزمایشگاه آپشن",
-    "subtitle": "سازنده استراتژی، بازده سررسید، ماتریس سناریوی قیمت×IV، گریک‌های پورتفولیو و زنجیره زنده آپشن آمریکا.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "فقط پژوهشی. قیمت‌گذاری نظری و خروجی سناریوها برآورد مدل‌اند، نه توصیه سرمایه‌گذاری.",
     "errorGeneric": "تحلیل ناموفق بود",
     "exportJson": "صادرات JSON",
@@ -1022,7 +1022,7 @@
       "tolerance": "رواداری"
     },
     "chain": {
-      "title": "زنجیره آپشن آمریکا",
+      "title": "زنجیره اختیار",
       "ticker": "نماد",
       "expiration": "سررسید",
       "load": "بارگذاری",

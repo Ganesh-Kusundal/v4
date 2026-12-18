@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { api } from "@/lib/api";
-import type { OptionsLabParams, OptionsPayoffResponse } from "@/lib/options";
+import type { OptionLeg, OptionsLabParams, OptionsPayoffResponse } from "@/lib/options";
 import { clearAnalysisState } from "@/hooks/useAnalysisState";
 import { OptionsLab } from "../OptionsLab";
 
@@ -8,11 +8,37 @@ vi.mock("@/lib/api", () => ({
   api: { analyzeOptionsPayoff: vi.fn(), compareOptionsStrategies: vi.fn(), getOptionsChain: vi.fn() },
 }));
 vi.mock("@/components/options/StrategyBuilder", () => ({
-  StrategyBuilder: ({ params, onParamsChange }: { params: OptionsLabParams; onParamsChange: (p: OptionsLabParams) => void }) => (
-    <button onClick={() => onParamsChange({ ...params, entry_spot: params.entry_spot + 10 })}>Edit spot</button>
+  StrategyBuilder: ({
+    params, legs, onFocusLeg, onLegsChange, onParamsChange,
+  }: {
+    params: OptionsLabParams;
+    legs: OptionLeg[];
+    onFocusLeg?: (index: number) => void;
+    onLegsChange: (legs: OptionLeg[]) => void;
+    onParamsChange: (p: OptionsLabParams) => void;
+  }) => (
+    <>
+      <button onClick={() => onParamsChange({ ...params, entry_spot: params.entry_spot + 10 })}>Edit spot</button>
+      <button onClick={() => onFocusLeg?.(0)}>Focus leg 1</button>
+      <button onClick={() => onLegsChange(legs.map((leg, i) => (i === 0 ? { ...leg, strike: 101 } : leg)))}>
+        Set strike 101
+      </button>
+    </>
   ),
 }));
-vi.mock("@/components/options/OptionChainPicker", () => ({ OptionChainPicker: () => <div>chain picker</div> }));
+vi.mock("@/components/options/OptionChainPicker", () => ({
+  OptionChainPicker: ({
+    onPick, onAddLeg,
+  }: {
+    onPick: (pick: { option_type: "call" | "put"; strike: number; premium?: number }) => void;
+    onAddLeg: (pick: { option_type: "call" | "put"; strike: number; premium?: number }) => void;
+  }) => (
+    <>
+      <button onClick={() => onPick({ option_type: "call", strike: 105, premium: 10 })}>Pick call 105</button>
+      <button onClick={() => onAddLeg({ option_type: "put", strike: 105, premium: 10 })}>Add put 105</button>
+    </>
+  ),
+}));
 vi.mock("@/components/options/GreeksCards", () => ({ GreeksCards: () => null }));
 vi.mock("@/components/charts/OptionsScenarioMatrix", () => ({ OptionsScenarioMatrix: () => null }));
 vi.mock("@/components/options/VolatilitySurfaceGrid", () => ({ VolatilitySurfaceGrid: () => <div>surface tool</div> }));
@@ -192,6 +218,38 @@ it("reports a chain error and keeps spot and days editable", async () => {
   await flush();
   expect(screen.getByLabelText("Spot")).not.toHaveAttribute("readonly");
   expect(screen.getAllByText("offline").length).toBeGreaterThan(0);
+});
+
+it("keeps a still-valid focused leg across a leg edit so the picker replaces instead of appending", async () => {
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
+  render(<OptionsLab />); await tick();
+  fireEvent.click(screen.getByText("Focus leg 1"));
+  fireEvent.click(screen.getByText("Set strike 101"));
+  fireEvent.click(screen.getByText("Pick call 105"));
+  await tick();
+  const sent = vi.mocked(api.analyzeOptionsPayoff).mock.lastCall![0];
+  expect(sent.legs).toHaveLength(1);
+  expect(sent.legs[0]).toMatchObject({ strike: 105, premium: 10 });
+});
+
+it("appends a picked leg when no leg is focused", async () => {
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
+  render(<OptionsLab />); await tick();
+  fireEvent.click(screen.getByText("Pick call 105"));
+  await tick();
+  const sent = vi.mocked(api.analyzeOptionsPayoff).mock.lastCall![0];
+  expect(sent.legs).toHaveLength(2);
+  expect(sent.legs[1]).toEqual({ option_type: "call", strike: 105, qty: 1, premium: 10 });
+});
+
+it("adds a picked leg with the plus action even without focus", async () => {
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
+  render(<OptionsLab />); await tick();
+  fireEvent.click(screen.getByText("Add put 105"));
+  await tick();
+  const sent = vi.mocked(api.analyzeOptionsPayoff).mock.lastCall![0];
+  expect(sent.legs).toHaveLength(2);
+  expect(sent.legs[1]).toEqual({ option_type: "put", strike: 105, qty: 1, premium: 10 });
 });
 
 it("shows one analysis view at a time", async () => {

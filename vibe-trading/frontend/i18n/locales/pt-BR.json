@@ -875,7 +875,7 @@
   },
   "options": {
     "title": "Laboratório de opções",
-    "subtitle": "Construtor de estratégia, retorno de vencimento, cenários spot x IV, portfólio grego e uma cadeia de opções ao vivo nos EUA.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "Apenas pesquisa. Os preços teóricos e os resultados dos cenários são estimativas de modelos e não conselhos de investimento.",
     "errorGeneric": "Falha na análise",
     "exportJson": "Exportar JSON",
@@ -1022,7 +1022,7 @@
       "tolerance": "Tolerância"
     },
     "chain": {
-      "title": "Cadeia de opções dos EUA",
+      "title": "Cadeia de opções",
       "ticker": "Ticker",
       "expiration": "Vencimento",
       "load": "Carregar",

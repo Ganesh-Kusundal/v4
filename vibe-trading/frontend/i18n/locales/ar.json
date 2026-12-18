@@ -869,7 +869,7 @@
   },
   "options": {
     "title": "مختبر الخيارات",
-    "subtitle": "منشئ الاستراتيجيات، العائد عند الانتهاء، سيناريوهات السعر × التقلب الضمني، إغريقيات المحفظة، وسلسلة الخيارات الأمريكية الحية.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "للأغراض البحثية فقط. التسعير النظري ونتائج السيناريوهات تقديرات نموذجية وليست نصيحة استثمارية.",
     "errorGeneric": "فشل التحليل",
     "exportJson": "تصدير JSON",
@@ -1016,7 +1016,7 @@
       "tolerance": "هامش التفاوت"
     },
     "chain": {
-      "title": "سلسلة الخيارات الأمريكية",
+      "title": "سلسلة الخيارات",
       "ticker": "الرمز",
       "expiration": "تاريخ الانتهاء",
       "load": "تحميل",

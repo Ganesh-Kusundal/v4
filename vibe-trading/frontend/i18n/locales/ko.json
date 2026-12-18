@@ -869,7 +869,7 @@
   },
   "options": {
     "title": "옵션 랩",
-    "subtitle": "전략 빌더, 만기 손익, 현물가 × IV 시나리오, 포트폴리오 그리스, 미국 실시간 옵션 체인.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "연구 목적 전용입니다. 이론 가격과 시나리오 결과는 모델 추정치이며 투자 조언이 아닙니다.",
     "errorGeneric": "분석에 실패했습니다",
     "exportJson": "Export JSON",
@@ -1016,7 +1016,7 @@
       "tolerance": "허용 오차"
     },
     "chain": {
-      "title": "미국 옵션 체인",
+      "title": "옵션 체인",
       "ticker": "티커",
       "expiration": "만기일",
       "load": "불러오기",
