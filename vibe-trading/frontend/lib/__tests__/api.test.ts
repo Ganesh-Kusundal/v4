@@ -270,3 +270,89 @@ describe("backtesting lab client", () => {
     expect(await api.getBacktestStrategies()).toEqual(backtestable);
   });
 });
+
+describe("options chain client", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", { getItem: vi.fn(() => ""), setItem: vi.fn(), removeItem: vi.fn() });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("maps the core expiries/pairs payload and sends the expiry as an ISO date", async () => {
+    const epoch = Date.UTC(2026, 11, 24) / 1000;
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      underlying: "IDX:NIFTY",
+      live: true,
+      expiries: [{
+        expiry: "2026-12-24",
+        reference_price: "25607.3",
+        atm_strike: "25600",
+        pairs: [{
+          strike: "25600",
+          call: "NFO:NIFTY-24DEC-25600-CE",
+          put: "NFO:NIFTY-24DEC-25600-PE",
+          call_live: { ltp: "120.5", oi: "1000", volume: "50", greeks: { delta: 0.55 } },
+          call_leg: { ltp: 118, bid: 119, ask: 121, iv: 0.14 },
+          put_live: null,
+          put_leg: { ltp: 95, iv: 0.16, greeks: { delta: -0.45 } },
+        }],
+      }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    const res = await api.getOptionsChain("NIFTY", epoch);
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/market/option-chain/NIFTY?expiry=2026-12-24");
+    expect(res.ok).toBe(true);
+    expect(res.source).toBe("live");
+    expect(res.data).toMatchObject({
+      ticker: "NIFTY",
+      underlying_price: 25607.3,
+      atm_strike: 25600,
+      expiration: epoch,
+      expirations: [epoch],
+      calls_count: 1,
+      puts_count: 1,
+    });
+    expect(res.data!.calls[0]).toMatchObject({
+      contract_symbol: "NFO:NIFTY-24DEC-25600-CE",
+      strike: 25600,
+      last_price: 120.5,
+      bid: 119,
+      ask: 121,
+      volume: 50,
+      open_interest: 1000,
+      implied_volatility: 0.14,
+      delta: 0.55,
+      expiration: epoch,
+    });
+    expect(res.data!.puts[0]).toMatchObject({
+      contract_symbol: "NFO:NIFTY-24DEC-25600-PE",
+      strike: 25600,
+      last_price: 95,
+      implied_volatility: 0.16,
+      delta: -0.45,
+    });
+  });
+
+  it("leaves spot and ATM null when the chain carries no reference price", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      underlying: "MCX:GOLD",
+      expiries: [{
+        expiry: "2026-12-30",
+        reference_price: null,
+        atm_strike: null,
+        pairs: [{ strike: "120000", call: "MCX:GOLD-CE", put: "MCX:GOLD-PE" }],
+      }],
+    })));
+    const { api } = await loadApiModule();
+    const res = await api.getOptionsChain("MCX:GOLD");
+
+    expect(res.source).toBe("core");
+    expect(res.data?.underlying_price).toBeNull();
+    expect(res.data?.atm_strike).toBeNull();
+    expect(res.data?.calls[0]).toMatchObject({ strike: 120000, last_price: null, delta: null });
+  });
+});

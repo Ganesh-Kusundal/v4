@@ -24,13 +24,16 @@ import {
   type Schemas,
 } from "./client";
 import { getStreamClient } from "./stream";
-import type {
-  OptionsPayoffRequest,
-  OptionsPayoffResponse,
-  OptionsStrategyCompareRequest,
-  OptionsStrategyCompareResponse,
-  VolatilitySurfaceRequest,
-  VolatilitySurfaceResponse,
+import {
+  epochSecondsToIsoDate,
+  isoDateToEpochSeconds,
+  type OptionsContractRow,
+  type OptionsPayoffRequest,
+  type OptionsPayoffResponse,
+  type OptionsStrategyCompareRequest,
+  type OptionsStrategyCompareResponse,
+  type VolatilitySurfaceRequest,
+  type VolatilitySurfaceResponse,
 } from "./options";
 import type { SurfaceDiagnosticsRequest, SurfaceDiagnosticsResponse } from "./surfaceDiagnostics";
 import type { ApiPath } from "./client";
@@ -1313,41 +1316,59 @@ export const api = {
 
   getOptionsChain: async (ticker: string, expiration?: number, _nearSpotCount?: number, signal?: AbortSignal) => {
     void _nearSpotCount;
+    const expiryIso = expiration === undefined ? undefined : epochSecondsToIsoDate(expiration);
     const wire = await getJson<S["OptionChainResponse"]>(
-      `/api/market/option-chain/${encodeURIComponent(ticker)}${qs({ expiry: expiration })}`,
+      `/api/market/option-chain/${encodeURIComponent(ticker)}${qs({ expiry: expiryIso ?? undefined })}`,
       { signal },
     );
-    // Core chain rows are broker-shaped; copy server fields into the table
-    // view without deriving any value.
-    const rows = (wire.strikes ?? []) as Array<Record<string, unknown>>;
-    const toRow = (raw: Record<string, unknown>, side: "call" | "put") => ({
-      contract_symbol: str(raw.contract_symbol ?? raw.symbol ?? raw.trading_symbol),
-      strike: Number(raw.strike ?? 0),
-      last_price: numOrNull(raw.last_price ?? raw.last),
-      bid: numOrNull(raw.bid),
-      ask: numOrNull(raw.ask),
-      volume: numOrNull(raw.volume),
-      open_interest: numOrNull(raw.open_interest ?? raw.oi),
-      implied_volatility: numOrNull(raw.implied_volatility ?? raw.iv),
-      in_the_money: raw.in_the_money === true,
-      expiration: Number(raw.expiration ?? expiration ?? 0),
-      _side: side,
-    });
-    const calls: Array<ReturnType<typeof toRow>> = [];
-    const puts: Array<ReturnType<typeof toRow>> = [];
-    for (const row of rows) {
-      const callRaw = row.call && typeof row.call === "object" ? (row.call as Record<string, unknown>) : null;
-      const putRaw = row.put && typeof row.put === "object" ? (row.put as Record<string, unknown>) : null;
-      if (callRaw) calls.push(toRow({ strike: row.strike, ...callRaw }, "call"));
-      if (putRaw) puts.push(toRow({ strike: row.strike, ...putRaw }, "put"));
-      if (!callRaw && !putRaw) {
-        const side = str(row.option_type ?? row.type).toLowerCase();
-        const mapped = toRow(row, side === "put" ? "put" : "call");
-        if (side === "put") puts.push(mapped);
-        else calls.push(mapped);
-      }
+    // Core chain payload: expiries[] -> pairs[] with call/put instrument ids and
+    // optional call_leg / put_leg / call_live / put_live dicts. Copy server
+    // values into the table view; nothing is derived here.
+    type LegWire = Record<string, unknown>;
+    type ExpiryWire = {
+      expiry?: string;
+      reference_price?: unknown;
+      atm_strike?: unknown;
+      pairs?: Array<Record<string, unknown>>;
+    };
+    const expiryEntries = (wire.expiries ?? []) as ExpiryWire[];
+    const selected =
+      expiryEntries.find((entry) => entry.expiry === expiryIso) ?? expiryEntries[0];
+    const toEpoch = (iso: string | undefined) => isoDateToEpochSeconds(iso ?? "") ?? 0;
+    const selectedEpoch = toEpoch(selected?.expiry ?? expiryIso ?? undefined);
+    const asObject = (raw: unknown): LegWire =>
+      raw && typeof raw === "object" ? (raw as LegWire) : {};
+    const toRow = (
+      pair: Record<string, unknown>,
+      side: "call" | "put",
+    ): OptionsContractRow => {
+      const base = asObject(pair[`${side}_leg`]);
+      const live = asObject(pair[`${side}_live`]);
+      const merged = { ...base, ...live };
+      const greeks = asObject(
+        live.greeks && typeof live.greeks === "object" ? live.greeks : base.greeks,
+      );
+      const instrumentId = pair[side];
+      return {
+        contract_symbol: str(merged.instrument_id ?? instrumentId),
+        strike: Number(pair.strike ?? 0),
+        last_price: numOrNull(merged.ltp ?? merged.last_price),
+        bid: numOrNull(merged.bid),
+        ask: numOrNull(merged.ask),
+        volume: numOrNull(merged.volume),
+        open_interest: numOrNull(merged.oi ?? merged.open_interest),
+        implied_volatility: numOrNull(merged.iv ?? merged.implied_volatility),
+        delta: numOrNull(greeks.delta ?? merged.delta),
+        in_the_money: merged.in_the_money === true,
+        expiration: selectedEpoch,
+      };
+    };
+    const calls: OptionsContractRow[] = [];
+    const puts: OptionsContractRow[] = [];
+    for (const pair of selected?.pairs ?? []) {
+      calls.push(toRow(pair, "call"));
+      puts.push(toRow(pair, "put"));
     }
-    const strip = ({ _side, ...rest }: ReturnType<typeof toRow>) => rest;
     return {
       ok: true,
       error: undefined as string | undefined,
@@ -1355,14 +1376,16 @@ export const api = {
       source: wire.live ? "live" : "core",
       data: {
         ticker,
-        underlying_price: null,
-        atm_strike: null,
-        expiration: expiration ?? 0,
-        expirations: (wire.expiries ?? []).map((e) => Number((e as Record<string, unknown>)?.expiration ?? e ?? 0)),
+        underlying_price: numOrNull(selected?.reference_price),
+        atm_strike: numOrNull(selected?.atm_strike),
+        expiration: selectedEpoch,
+        expirations: expiryEntries
+          .map((entry) => toEpoch(entry.expiry))
+          .filter((epoch) => epoch > 0),
         calls_count: calls.length,
         puts_count: puts.length,
-        calls: calls.map(strip),
-        puts: puts.map(strip),
+        calls,
+        puts,
       },
     };
   },
