@@ -16,6 +16,7 @@ from typing import Any, TextIO
 from tradex_agent import brain_tools
 from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
+    CHAT_TOOL_SPECS,
     MCP_ONLY_TOOL_NAMES,
     TOOL_ARG_MODELS,
     is_order_capable_name,
@@ -234,9 +235,13 @@ def _enforce_read_only_registry() -> None:
 _enforce_read_only_registry()
 
 
-def _dispatch(name: str, arguments: dict[str, Any], *, chat: bool = False) -> Any:
+def _dispatch(name: str, arguments: dict[str, Any], *, allow_mcp_only: bool = False) -> Any:
+    """Run one allowlisted tool. The write tools need ``allow_mcp_only``: only the
+    local stdio MCP server passes it, so HTTP and the chat loop are refused."""
     tool_name = str(name or "").strip()
-    if is_order_capable_name(tool_name) or (chat and tool_name in MCP_ONLY_TOOL_NAMES):
+    if is_order_capable_name(tool_name) or (
+        tool_name in MCP_ONLY_TOOL_NAMES and not allow_mcp_only
+    ):
         raise PermissionError(f"tool not allowed: {tool_name!r}")
     handler = TOOL_DISPATCH.get(tool_name)
     if handler is None:
@@ -244,8 +249,11 @@ def _dispatch(name: str, arguments: dict[str, Any], *, chat: bool = False) -> An
     return handler(arguments)
 
 
-def handle_request(request: dict[str, Any]) -> dict[str, Any]:
+def handle_request(request: dict[str, Any], *, allow_mcp_only: bool = False) -> dict[str, Any]:
     """Handle one JSON-RPC request object; return the response *body*.
+
+    ``allow_mcp_only`` lists and dispatches ``MCP_ONLY_TOOL_NAMES``; only the
+    stdio entry points pass it (``POST /api/mcp`` does not).
 
     The caller stamps ``jsonrpc``/``id`` and decides whether to write it (only
     for requests, not notifications).
@@ -262,7 +270,8 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any]:
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        return {"result": {"tools": tool_specs()}}
+        specs = tool_specs() if allow_mcp_only else [dict(t) for t in CHAT_TOOL_SPECS]
+        return {"result": {"tools": specs}}
     if method == "tools/call":
         # A client that sends a non-object `params` is making a bad request,
         # not killing the server. Both shapes become a tool error below.
@@ -277,7 +286,7 @@ def handle_request(request: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         arguments = params.get("arguments") or {}
         try:
-            result = _dispatch(str(name), dict(arguments))
+            result = _dispatch(str(name), dict(arguments), allow_mcp_only=allow_mcp_only)
         except Exception as exc:  # tool errors are reported, not raised to the client
             return {
                 "result": {
@@ -318,7 +327,8 @@ def serve(stdin: TextIO, stdout: TextIO) -> None:
         is_request = request.get("id") is not None
         if not is_request:
             continue  # notification: no response
-        body = handle_request(request)
+        # Local stdio: the write tools' only door.
+        body = handle_request(request, allow_mcp_only=True)
         response = {"jsonrpc": "2.0", "id": request.get("id"), **body}
         stdout.write(json.dumps(response) + "\n")
         stdout.flush()

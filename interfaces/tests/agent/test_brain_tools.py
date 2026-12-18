@@ -43,9 +43,11 @@ def runtime(tmp_path, monkeypatch):
 
 
 def call(tool: str, /, **arguments) -> tuple[bool, dict | str]:
+    """As the local stdio MCP server calls it (the write tools' only door)."""
     result = server.handle_request(
         {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-         "params": {"name": tool, "arguments": arguments}}
+         "params": {"name": tool, "arguments": arguments}},
+        allow_mcp_only=True,
     )["result"]
     text = result["content"][0]["text"]
     is_error = bool(result.get("isError"))
@@ -68,9 +70,31 @@ def _bars() -> list[Candle]:
 
 
 def test_tools_list_advertises_the_six_tools():
-    body = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    body = server.handle_request(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, allow_mcp_only=True
+    )
     assert set(SIX) <= {t["name"] for t in body["result"]["tools"]}
     assert set(SIX) <= set(ALLOWED_TOOL_NAMES) == set(TOOL_ARG_MODELS)
+
+
+def test_write_tools_are_refused_and_unlisted_unless_the_caller_opts_in(runtime):
+    listed = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert not {t["name"] for t in listed["result"]["tools"]} & MCP_ONLY_TOOL_NAMES
+    for name, args in (("rule_set_save", _SAVE), ("rule_set_validate", {"name": "x", **_WINDOW})):
+        with pytest.raises(PermissionError):
+            server._dispatch(name, dict(args))
+    assert list(runtime.rglob("*")) == []
+
+
+def test_the_stdio_server_saves_a_rule_set(runtime):
+    import io
+
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "rule_set_save", "arguments": _SAVE}})
+    out = io.StringIO()
+    server.serve(io.StringIO(line + "\n"), out)
+    assert "isError" not in json.loads(out.getvalue())["result"]
+    assert (runtime / "brain" / "rule_sets" / "tcs-trend-v1.json").is_file()
 
 
 def test_none_of_the_new_names_is_order_capable():

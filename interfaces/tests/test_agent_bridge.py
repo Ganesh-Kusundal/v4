@@ -416,3 +416,25 @@ def test_dispatch_bridged_request_backend_tool_without_id_sends_sentinel_and_han
             original, api_url="http://127.0.0.1:8000", client=accepted_client
         )
     assert accepted == {"result": {}}
+
+
+def test_bridge_saves_a_rule_set_locally_without_http(monkeypatch, tmp_path) -> None:
+    """``tradex-agent`` (the stdio server) is the write tools' only door; it never proxies them."""
+    monkeypatch.setenv("TRADEX_RUNTIME_DIR", str(tmp_path))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("rule_set_save must never reach the HTTP backend")
+
+    save = {
+        "name": "tcs-trend-v1",
+        "rule_set": {"strategy_id": "sma_cross", "params": {"fast": 5, "slow": 30}},
+        "symbols": ["TCS"],
+        "timeframe": "5m",
+    }
+    stdin = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 41, "method": "tools/call",
+                                    "params": {"name": "rule_set_save", "arguments": save}}) + "\n")
+    stdout = io.StringIO()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        serve_bridged(stdin, stdout, api_url="http://127.0.0.1:8000", client=client)
+    assert "isError" not in json.loads(stdout.getvalue())["result"]
+    assert (tmp_path / "brain" / "rule_sets" / "tcs-trend-v1.json").is_file()

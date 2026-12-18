@@ -362,7 +362,9 @@ promotion status from there, read-only (a missing store is `not_evaluated`).
 MCP tools (`agent/src/tradex_agent/brain_tools.py`): `brain_list_runs`,
 `brain_get_run`, `rule_set_list`, `rule_set_get`, plus the two that write,
 `rule_set_save` (a file) and `rule_set_validate` (a report row). Those two are
-MCP-only (`MCP_ONLY_TOOL_NAMES`), not offered to the in-app chat agent.
+MCP-only (`MCP_ONLY_TOOL_NAMES`): served only by the local stdio MCP server
+(`tradex-agent`, which runs them in-process), refused and unlisted over
+`POST /api/mcp`, and not offered to the in-app chat agent.
 
 `TRADEX_RULE_SETS=name1,name2` names the files a session trades; `boot()` loads them
 (`load_rule_set_strategies`) when wiring strategies. `tradex serve` wires strategies whenever rule sets are named, so a loader refusal stops the start. A session that names rule sets

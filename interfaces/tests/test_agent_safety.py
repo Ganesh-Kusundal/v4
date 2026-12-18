@@ -47,7 +47,7 @@ def test_allowlist_contains_only_read_only_tools() -> None:
 
 
 def test_tools_list_is_sourced_from_allowlist() -> None:
-    body = handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    body = handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, allow_mcp_only=True)
     names = {t["name"] for t in body["result"]["tools"]}
     assert names == set(ALLOWED_TOOL_NAMES)
 

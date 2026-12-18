@@ -202,7 +202,8 @@ def dispatch_bridged_request(
                 return _proxy_backend_request(request, api_url=api_url, client=client)
     from tradex_agent.server import handle_request
 
-    return handle_request(request)
+    # Local stdio: the only door to the MCP-only write tools (never proxied).
+    return handle_request(request, allow_mcp_only=True)
 
 
 def serve_bridged(

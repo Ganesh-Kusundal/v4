@@ -273,3 +273,50 @@ def test_mcp_endpoint_uninstalls_services_on_worker_thread_even_on_exception(
     worker_tid = worker_tids[0]
     assert worker_tid != threading.get_ident()
     assert (worker_tid, None, None, None) in install_events
+
+
+_SAVE_ARGS = {
+    "name": "tcs-trend-v1",
+    "rule_set": {"strategy_id": "sma_cross", "params": {"fast": 5, "slow": 30}},
+    "symbols": ["TCS"],
+    "timeframe": "5m",
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("rule_set_save", _SAVE_ARGS),
+        ("rule_set_validate", {"name": "tcs-trend-v1", "start": "2026-09-21", "end": "2026-09-25"}),
+    ],
+)
+def test_mcp_endpoint_refuses_the_write_tools_and_writes_nothing(
+    tool, arguments, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("TRADEX_RUNTIME_DIR", str(tmp_path))
+    client = TestClient(create_app())
+    resp = client.post(
+        "/api/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+              "params": {"name": tool, "arguments": arguments}},
+    )
+    result = resp.json()["result"]
+    assert result["isError"] is True
+    assert "not allowed" in result["content"][0]["text"]
+    assert not (tmp_path / "brain").exists()  # no rule-set file, no report row
+    listed = client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert tool not in {t["name"] for t in listed.json()["result"]["tools"]}
+
+
+def test_mcp_endpoint_refuses_a_text_plain_body(monkeypatch, tmp_path) -> None:
+    """A cross-site ``fetch`` may send text/plain without a preflight; it must not run."""
+    monkeypatch.setenv("TRADEX_RUNTIME_DIR", str(tmp_path))
+    client = TestClient(create_app())
+    resp = client.post(
+        "/api/mcp",
+        content=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": {"name": "rule_set_save", "arguments": _SAVE_ARGS}}),
+        headers={"Content-Type": "text/plain"},
+    )
+    assert resp.status_code == 415
+    assert not (tmp_path / "brain").exists()  # no rule-set file, no report row

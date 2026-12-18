@@ -23,6 +23,18 @@ async def mcp_rpc(request: Request) -> Response:
     if host not in _LOOPBACK_HOSTS:
         raise HTTPException(status_code=403, detail="mcp endpoint restricted to loopback")
 
+    # A cross-site form/text POST cannot set this type without a CORS preflight.
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type != "application/json":
+        return JSONResponse(
+            status_code=415,
+            content={
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "content type must be application/json"},
+            },
+        )
+
     try:
         payload = await request.json()
     except (ValueError, TypeError):
@@ -47,7 +59,7 @@ async def mcp_rpc(request: Request) -> Response:
         svc = install_from_state(request.app.state)
         svc.app, svc.loop = request.app, loop
         try:
-            return handle_request(payload)
+            return handle_request(payload)  # never allow_mcp_only: write tools are stdio-only
         finally:
             install(None)
 

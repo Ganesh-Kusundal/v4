@@ -119,7 +119,7 @@ def _dispatch_call(
     try:
         # `_dispatch` is the gate: it refuses an order-capable name before the
         # handler lookup, so the loop cannot reach past the read-only registry.
-        result: Any = _dispatch(call.name, dict(call.arguments), chat=True)
+        result: Any = _dispatch(call.name, dict(call.arguments))
         status, error = "ok", None
         if isinstance(result, dict) and result.get("ok") is False:
             # A tool that answers {"ok": false} failed; "ok" here told the UI

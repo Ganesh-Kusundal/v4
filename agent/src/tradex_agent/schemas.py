@@ -78,8 +78,9 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "search_instruments",
 )
 
-#: Tools only an MCP client may use. The in-app chat loop neither advertises them
-#: (``CHAT_TOOL_SPECS``) nor dispatches them (``server._dispatch(chat=True)``).
+#: Tools only the local stdio MCP server may use. The in-app chat loop and
+#: ``POST /api/mcp`` neither advertise them (``CHAT_TOOL_SPECS``) nor dispatch them
+#: (``server._dispatch`` refuses them unless the stdio server passes ``allow_mcp_only``).
 MCP_ONLY_TOOL_NAMES: frozenset[str] = frozenset({"rule_set_save", "rule_set_validate"})
 
 # Any tool name containing one of these tokens is treated as order-capable and

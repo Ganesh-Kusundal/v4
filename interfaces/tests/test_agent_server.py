@@ -18,7 +18,7 @@ def test_initialize_reports_server_info() -> None:
 
 
 def test_tools_list_advertises_specs() -> None:
-    body = handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    body = handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, allow_mcp_only=True)
     names = {t["name"] for t in body["result"]["tools"]}
     assert names == {spec["name"] for spec in TOOL_SPECS}
 
