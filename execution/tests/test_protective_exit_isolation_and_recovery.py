@@ -77,7 +77,12 @@ def _plan() -> PlanSpec:
     )
 
 
-def _build_test_pipeline(fill_source: object, clock: SimClock | None = None):
+def _build_test_pipeline(
+    fill_source: object,
+    clock: SimClock | None = None,
+    *,
+    allow_short: bool = False,
+):
     return build_pipeline(
         plan=_plan(),
         source=ListEventSource([]),
@@ -95,6 +100,7 @@ def _build_test_pipeline(fill_source: object, clock: SimClock | None = None):
         bus_threading="plain",
         corporate_actions=None,
         execution=ExecutionKnobs.backtest(),
+        allow_short=allow_short,
     )
 
 
@@ -483,5 +489,247 @@ def test_per_strategy_position_cap_prevents_cross_strategy_overexit() -> None:
         assert len(protective_exits) == 1
         assert protective_exits[0].strategy_id == "strat_a"
         assert protective_exits[0].quantity.value == Decimal("4")
+    finally:
+        pipe.close()
+
+
+def test_recover_from_events_multi_fill_entry_protects_all_fills_after_cache_recovery(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteEventStore(tmp_path / "multifill.db")
+    try:
+        oid = OrderId(value="ord-mf-1")
+        cid = CorrelationId(value="cid-mf-1")
+        tif = OrderRequest(
+            instrument=INST, side=OrderSide.BUY, order_type=OrderType.MARKET, quantity=_q("10"),
+        ).time_in_force
+        order = Order(
+            order_id=oid,
+            instrument=INST,
+            side=OrderSide.BUY,
+            order_type=OrderType.MARKET,
+            quantity=_q("10"),
+            price=_p("100"),
+            time_in_force=tif,
+            status=OrderStatus.ACK,
+            correlation_id=cid,
+            stop_loss_price=_p("95"),
+            target_price=_p("110"),
+            strategy_id="strat_mf",
+        )
+        store.append(OrderPlaced(order=order, correlation_id=cid, timestamp=T1))
+        store.append(
+            OrderFilled(
+                fill=Fill(
+                    order_id=oid, instrument=INST, side=OrderSide.BUY,
+                    quantity=_q("4"), price=_p("100"), timestamp=T1,
+                    fill_id="f1", correlation_id=cid, strategy_id="strat_mf",
+                ),
+                correlation_id=cid,
+                timestamp=T1,
+            )
+        )
+        store.append(
+            OrderFilled(
+                fill=Fill(
+                    order_id=oid, instrument=INST, side=OrderSide.BUY,
+                    quantity=_q("6"), price=_p("100"), timestamp=T1,
+                    fill_id="f2", correlation_id=cid, strategy_id="strat_mf",
+                ),
+                correlation_id=cid,
+                timestamp=T1,
+            )
+        )
+
+        # Post-restart sequence: recover_trading_cache() populates FILLED order first.
+        cache = TradingCache()
+        recover_trading_cache(store, cache)
+        cached = cache.get_order(oid.value)
+        assert cached is not None and cached.status is OrderStatus.FILLED
+
+        model = ProtectiveExitModel(
+            engine=SimpleNamespace(submit=lambda req: SimpleNamespace(order_id=OrderId(value="e"))),
+            cache=cache,
+            clock=SimClock(T2),
+            execution_policy="stress",
+            stop_gap_bps=Decimal("25"),
+            partial_fills=True,
+        )
+        recovered = model.recover_from_events(store.replay("*"))
+        assert recovered == 2
+        lots = model._active_brackets[("strat_mf", INST.instrument_id)]
+        assert sum((lot.quantity.value for lot in lots), Decimal("0")) == Decimal("10")
+        assert oid.value not in model._order_legs
+        assert oid.value not in model._order_strategy
+    finally:
+        store.close()
+
+
+def test_recover_from_events_replays_executed_exit_tag_without_resurrecting_closed_lot(
+    tmp_path: Path,
+) -> None:
+    store = SQLiteEventStore(tmp_path / "exit_replay.db")
+    try:
+        tif = OrderRequest(
+            instrument=INST, side=OrderSide.BUY, order_type=OrderType.MARKET, quantity=_q("10"),
+        ).time_in_force
+        # strat_a enters 10 (stop=95), strat_b enters 5 (stop=90),
+        # then strat_a stops out via EXIT_TAG while strat_b stays open.
+        for oid_s, sid, qty, stop in (
+            ("ent-a", "strat_a", "10", "95"),
+            ("ent-b", "strat_b", "5", "90"),
+        ):
+            oid = OrderId(value=oid_s)
+            cid = CorrelationId(value=f"cid-{oid_s}")
+            store.append(
+                OrderPlaced(
+                    order=Order(
+                        order_id=oid, instrument=INST, side=OrderSide.BUY,
+                        order_type=OrderType.MARKET, quantity=_q(qty), price=_p("100"),
+                        time_in_force=tif, status=OrderStatus.ACK, correlation_id=cid,
+                        stop_loss_price=_p(stop), target_price=_p("115"), strategy_id=sid,
+                    ),
+                    correlation_id=cid,
+                    timestamp=T1,
+                )
+            )
+            store.append(
+                OrderFilled(
+                    fill=Fill(
+                        order_id=oid, instrument=INST, side=OrderSide.BUY,
+                        quantity=_q(qty), price=_p("100"), timestamp=T1,
+                        fill_id=f"fill-{oid_s}", correlation_id=cid, strategy_id=sid,
+                    ),
+                    correlation_id=cid,
+                    timestamp=T1,
+                )
+            )
+
+        exit_oid = OrderId(value="exit-a")
+        exit_cid = CorrelationId(value="cid-exit-a")
+        store.append(
+            OrderPlaced(
+                order=Order(
+                    order_id=exit_oid, instrument=INST, side=OrderSide.SELL,
+                    order_type=OrderType.MARKET, quantity=_q("10"), price=_p("94"),
+                    time_in_force=tif, status=OrderStatus.ACK, correlation_id=exit_cid,
+                    tag=ProtectiveExitModel.EXIT_TAG, stop_loss_price=_p("95"),
+                    target_price=_p("115"), strategy_id="strat_a",
+                ),
+                correlation_id=exit_cid,
+                timestamp=T2,
+            )
+        )
+        # Intentionally omit strategy_id on the Fill to confirm EXIT_TAG
+        # OrderPlaced still provides strategy attribution during replay.
+        store.append(
+            OrderFilled(
+                fill=Fill(
+                    order_id=exit_oid, instrument=INST, side=OrderSide.SELL,
+                    quantity=_q("10"), price=_p("94"), timestamp=T2,
+                    fill_id="fill-exit-a", correlation_id=exit_cid, strategy_id=None,
+                ),
+                correlation_id=exit_cid,
+                timestamp=T2,
+            )
+        )
+
+        cache = TradingCache()
+        recover_trading_cache(store, cache)
+        model = ProtectiveExitModel(
+            engine=SimpleNamespace(submit=lambda req: SimpleNamespace(order_id=OrderId(value="e"))),
+            cache=cache,
+            clock=SimClock(T3),
+            execution_policy="stress",
+            stop_gap_bps=Decimal("25"),
+            partial_fills=False,
+        )
+        recovered = model.recover_from_events(store.replay("*"))
+        assert recovered == 1
+        assert ("strat_a", INST.instrument_id) not in model._active_brackets
+        strat_b_lots = model._active_brackets[("strat_b", INST.instrument_id)]
+        assert len(strat_b_lots) == 1
+        assert strat_b_lots[0].quantity.value == Decimal("5")
+        assert exit_oid.value not in model._order_strategy
+    finally:
+        store.close()
+
+
+def test_recover_from_events_prunes_order_legs_on_order_cancelled(tmp_path: Path) -> None:
+    store = SQLiteEventStore(tmp_path / "cancel_replay.db")
+    try:
+        oid = OrderId(value="ord-cancel-1")
+        cid = CorrelationId(value="cid-cancel-1")
+        tif = OrderRequest(
+            instrument=INST, side=OrderSide.BUY, order_type=OrderType.LIMIT,
+            quantity=_q("10"), price=_p("100"),
+        ).time_in_force
+        order = Order(
+            order_id=oid, instrument=INST, side=OrderSide.BUY,
+            order_type=OrderType.LIMIT, quantity=_q("10"), price=_p("100"),
+            time_in_force=tif, status=OrderStatus.ACK, correlation_id=cid,
+            stop_loss_price=_p("95"), target_price=_p("110"), strategy_id="strat_c",
+        )
+        store.append(OrderPlaced(order=order, correlation_id=cid, timestamp=T1))
+        store.append(
+            OrderCancelled(
+                order=order.transition_to(OrderStatus.CANCELLED),
+                correlation_id=cid,
+                timestamp=T2,
+            )
+        )
+
+        cache = TradingCache()
+        recover_trading_cache(store, cache)
+        model = ProtectiveExitModel(
+            engine=SimpleNamespace(submit=lambda req: SimpleNamespace(order_id=OrderId(value="e"))),
+            cache=cache,
+            clock=SimClock(T2),
+            execution_policy="stress",
+            stop_gap_bps=Decimal("25"),
+            partial_fills=False,
+        )
+        recovered = model.recover_from_events(store.replay("*"))
+        assert recovered == 0
+        assert oid.value not in model._order_legs
+        assert oid.value not in model._order_strategy
+    finally:
+        store.close()
+
+
+def test_maybe_exit_refuses_exit_against_opposite_net_account_position() -> None:
+    clock = SimClock(T1)
+    pipe = _build_test_pipeline(
+        SimulatedFillSource(clock=clock), clock=clock, allow_short=True,
+    )
+    try:
+        # strat_long buys 5 (stop=95); strat_short sells 10 (stop=115).
+        # Account net position is -5 (SHORT).
+        pipe.engine.submit(
+            OrderRequest(
+                instrument=INST, side=OrderSide.BUY, order_type=OrderType.MARKET,
+                quantity=_q("5"), price=_p("100"), stop_loss_price=_p("95"),
+                target_price=_p("115"), strategy_id="strat_long", reference_timestamp=T1,
+            )
+        )
+        pipe.engine.submit(
+            OrderRequest(
+                instrument=INST, side=OrderSide.SELL, order_type=OrderType.MARKET,
+                quantity=_q("10"), price=_p("100"), stop_loss_price=_p("115"),
+                target_price=_p("80"), strategy_id="strat_short", reference_timestamp=T1,
+            )
+        )
+        pos = pipe.cache.get_position(INST)
+        assert pos is not None and pos.quantity.value == Decimal("-5")
+
+        # Candle hits strat_long's stop (low=94 <= 95) without hitting strat_short's stop.
+        # Because the single net account position is already SHORT (-5), strat_long
+        # must NOT submit a SELL exit that would deepen the net short.
+        pipe.step(_candle(T2, 100, 101, 94, 96))
+
+        protective_exits = [
+            o for o in pipe.cache.all_orders() if o.tag == ProtectiveExitModel.EXIT_TAG
+        ]
+        assert protective_exits == []
     finally:
         pipe.close()

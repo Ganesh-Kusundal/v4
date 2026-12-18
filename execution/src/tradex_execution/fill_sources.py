@@ -892,14 +892,14 @@ class ProtectiveExitModel:
         self._order_strategy.pop(order_id, None)
         self._resting_orders.pop(order_id, None)
 
-    def _resolve_strategy_id(self, f: Any) -> str | None:
+    def _resolve_strategy_id(self, f: Any, *, use_cache: bool = True) -> str | None:
         strategy_id = getattr(f, "strategy_id", None)
         if strategy_id is not None:
             return strategy_id
         oid = getattr(getattr(f, "order_id", None), "value", None)
         if oid is not None and oid in self._order_strategy:
             return self._order_strategy[oid]
-        if oid is not None and self._cache is not None:
+        if use_cache and oid is not None and self._cache is not None:
             order = self._cache.get_order(oid)
             if order is not None:
                 return getattr(order, "strategy_id", None)
@@ -918,18 +918,18 @@ class ProtectiveExitModel:
             lot.stop = min(lot.stop, lot.low_water + jump)
 
     def on_placed(self, ev: OrderPlaced) -> None:
-        # Index the order's legs — except a protective exit's: those now
-        # describe the lot being exited, not a new position, and
-        # registering a bracket from the exit fill would resurrect the
-        # lot just settled (Finding 11).  The exit's levels ride the
-        # record through the pending registry instead.
-        if getattr(ev.order, "tag", None) == self.EXIT_TAG:
-            return
+        # Record strategy attribution for every order (including EXIT_TAG so
+        # event-log replay can attribute exit fills that omit strategy_id).
+        # Skip indexing protective legs for EXIT_TAG: those describe the lot
+        # being exited, not a new entry, and registering them would resurrect
+        # the lot just settled (Finding 11).
         oid = ev.order.order_id.value
-        self._order_legs[oid] = self.legs_of(ev.order)
         strategy_id = getattr(ev.order, "strategy_id", None)
         if strategy_id is not None:
             self._order_strategy[oid] = strategy_id
+        if getattr(ev.order, "tag", None) == self.EXIT_TAG:
+            return
+        self._order_legs[oid] = self.legs_of(ev.order)
 
     def register_bracket(
         self,
@@ -1139,8 +1139,21 @@ class ProtectiveExitModel:
             for cand_key in [k for k, rec in self._pending.items() if rec["order_id"] == oid]:
                 self._pending.pop(cand_key, None)
 
-    def on_fill(self, f: Any, *, prune_flat_cache: bool = True) -> None:
-        """Bracket bookkeeping for one fill (call AFTER recording it)."""
+    def on_fill(
+        self,
+        f: Any,
+        *,
+        prune_flat_cache: bool = True,
+        replay: bool = False,
+    ) -> None:
+        """Bracket bookkeeping for one fill (call AFTER recording it).
+
+        When *replay* is True, order lookup against ``self._cache`` is skipped
+        so event-log recovery is decoupled from the post-restart final order
+        snapshot: partial fills retain ``_order_legs``/``_order_strategy``
+        until the caller sees full fill/cancel/reject, and executed
+        ``EXIT_TAG`` fills FIFO-reduce their strategy's open lots.
+        """
         oid = f.order_id.value
         stop, target, trailing = self._order_legs.get(oid, (None, None, None))
         pending_legs = self._protective_legs_for_fill(
@@ -1149,7 +1162,7 @@ class ProtectiveExitModel:
         if pending_legs is not None:
             stop, target, trailing = pending_legs
         inst_id = f.instrument.instrument_id
-        strategy_id = self._resolve_strategy_id(f)
+        strategy_id = self._resolve_strategy_id(f, use_cache=not replay)
         bracket_key = self._bracket_key(strategy_id, inst_id)
         # Confirmed protective quantity shrinks its lot now — and only
         # now (Finding 11).  The protective branch registers the
@@ -1160,15 +1173,20 @@ class ProtectiveExitModel:
         # through its order legs instead (see ``flush_remainder``),
         # so settlement by correlation id covers it too.
         self._settle_protective_fill(f)
-        fill_order = self._cache.get_order(oid) if self._cache is not None else None
+        fill_order = (
+            None if replay or self._cache is None
+            else self._cache.get_order(oid)
+        )
         if (stop is not None or trailing is not None) and pending_legs is None:
             self.register_bracket(f, stop, target, trailing, strategy_id=strategy_id)
         else:
             # A reducing fill with no legs shrinks the oldest opposite
             # lots FIFO for that strategy; it must not pop the whole book
-            # or touch another strategy's lots. Protective-exit fills are
-            # tagged and settled against their pending lot by confirmed
-            # quantity above, so they never shrink a second lot here.
+            # or touch another strategy's lots. Live protective-exit fills
+            # are settled against their pending lot above so they never
+            # shrink a second lot here; during replay (_pending is empty),
+            # fill_order is None so EXIT_TAG fills reduce their strategy's
+            # open lots FIFO instead of resurrecting closed brackets.
             is_protective_exit = (
                 fill_order is not None
                 and getattr(fill_order, "tag", None) == self.EXIT_TAG
@@ -1189,6 +1207,8 @@ class ProtectiveExitModel:
                     self._active_brackets[bracket_key] = kept
                 else:
                     self._active_brackets.pop(bracket_key, None)
+        # TradingCache holds a single net aggregate Position per instrument_id;
+        # a zero net quantity means no account exposure remains to protect.
         pos = self._cache.get_position(f.instrument) if self._cache is not None else None
         if (pos is not None and pos.quantity.value == Decimal("0")) or (
             prune_flat_cache and pos is None
@@ -1220,8 +1240,11 @@ class ProtectiveExitModel:
 
         Folds ``OrderPlaced``, ``OrderFilled``, ``OrderCancelled``, and
         ``OrderRejected`` in sequence order so restarts keep every open
-        stop, target, and trailing stop intact. Returns the count of open
-        bracket lots held after replay.
+        stop, target, and trailing stop intact. Decoupled from post-restart
+        order state in ``self._cache``: order legs and strategy attribution
+        are pruned only once replayed fills reach the order's placed quantity
+        (or on cancel/reject). Returns the count of open bracket lots held
+        after replay.
         """
         order_totals: dict[str, Decimal] = {}
         cumulative: dict[str, Decimal] = {}
@@ -1233,7 +1256,7 @@ class ProtectiveExitModel:
             elif isinstance(ev, OrderFilled):
                 f = ev.fill
                 oid = f.order_id.value
-                self.on_fill(f, prune_flat_cache=False)
+                self.on_fill(f, prune_flat_cache=False, replay=True)
                 cumulative[oid] = cumulative.get(oid, Decimal("0")) + f.quantity.value
                 total = order_totals.get(oid)
                 if total is not None and cumulative[oid] >= total:
@@ -1259,6 +1282,8 @@ class ProtectiveExitModel:
             lots = self._active_brackets.get(key)
             if not lots:
                 continue
+            # TradingCache stores one net aggregate Position per instrument_id;
+            # a flat net position leaves no account exposure to close.
             pos = self._cache.get_position(candle.instrument)
             if pos is None or pos.quantity.value == Decimal("0"):
                 self._clear_instrument_brackets(inst_id)
@@ -1297,17 +1322,21 @@ class ProtectiveExitModel:
             ) and target_hit(
                 candle, Price(value=bracket.target), bracket.side
             )
-            # Cap by both the live account position and this strategy's net lot
-            # quantity so one strategy's bracketed reducing fill cannot exit
-            # another strategy's shares on the same instrument.
+            # Cap by both the live net account position and this strategy's
+            # net lot quantity. Because TradingCache holds a single net
+            # Position per instrument_id, require pos.quantity to share the
+            # bracket's direction (LONG > 0, SHORT < 0) so an opposing
+            # strategy cannot cause a LONG bracket to sell into a net SHORT
+            # book (or a SHORT bracket to buy into a net LONG book).
             net_strat_qty = sum(
                 (lot.quantity.value if lot.side is OrderSide.BUY else -lot.quantity.value)
                 for lot in lots
             )
-            if (bracket.side is OrderSide.BUY and net_strat_qty > 0) or (
-                bracket.side is OrderSide.SELL and net_strat_qty < 0
+            pos_qty = pos.quantity.value
+            if (bracket.side is OrderSide.BUY and net_strat_qty > 0 and pos_qty > 0) or (
+                bracket.side is OrderSide.SELL and net_strat_qty < 0 and pos_qty < 0
             ):
-                strat_cap = min(abs(pos.quantity.value), abs(net_strat_qty))
+                strat_cap = min(abs(pos_qty), abs(net_strat_qty))
             else:
                 strat_cap = Decimal("0")
             exit_qty = min(bracket.quantity.value, strat_cap)
