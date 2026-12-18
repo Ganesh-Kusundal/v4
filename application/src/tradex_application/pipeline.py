@@ -413,13 +413,9 @@ class Pipeline:
         clock/CA/flush/strategy/protection ordering matches :meth:`step`
         even when strategies are registered after :func:`build_pipeline`.
         """
-        if self._in_step:
+        if self._in_step or self.protection is None:
             return
         self._set_clock(candle.timestamp)
-        if self.analytics is not None:
-            self.analytics.ingest(candle)
-        if self.protection is None:
-            return
         self._apply_ca_for(candle.timestamp)
         self.protection.flush_remainder(candle)
         self.protection.maybe_exit(candle)
@@ -1003,6 +999,20 @@ def build_pipeline(
     ))
 
     stages_run.append("strategy")
+    # Pre-strategy Candle ingestion for legacy direct bus.publish(candle)
+    # callers when strategies=[...] are passed to build_pipeline(). Skipped
+    # during Pipeline.step() (which already ingests before publishing).
+    pipeline_ref: list[Pipeline] = []
+
+    def _ingest_candle_if_direct_bus(candle: Candle) -> None:
+        if pipeline_ref and pipeline_ref[0]._in_step:
+            return
+        target = pipeline_ref[0].analytics if pipeline_ref else analytics
+        if target is not None:
+            target.ingest(candle)
+
+    bus.of_type(Candle).subscribe(on_next=_ingest_candle_if_direct_bus)
+
     registered: list[Any] = []
     for strategy in strategies:
         spec = getattr(strategy, "spec", None)
@@ -1021,7 +1031,7 @@ def build_pipeline(
     stages_run.append("risk")
 
     opening_dec = opening_amount if opening_amount is not None else Decimal("0")
-    return Pipeline(
+    pipeline = Pipeline(
         plan=plan,
         source=source,
         order_events=order_events,
@@ -1055,6 +1065,8 @@ def build_pipeline(
         equity_curve_dec=[opening_dec],
         record_backtest_state=record_backtest_state,
     )
+    pipeline_ref.append(pipeline)
+    return pipeline
 
 
 __all__ = [

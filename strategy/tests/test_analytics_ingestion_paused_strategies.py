@@ -17,7 +17,7 @@ from tradex_application.pipeline import (
 from tradex_domain.clocks import SimClock
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType, Timeframe, TimeInForce
 from tradex_domain.events import OrderCancelled, OrderFilled, OrderRejected
-from tradex_domain.execution import Order
+from tradex_domain.execution import Fill, Order
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle
 from tradex_domain.plan import PlanSpec
@@ -346,3 +346,193 @@ def test_pipeline_preserves_recorded_fill_reason_and_prunes_after_terminal_event
         assert pipeline.strategy_engine._signal_reasons == {}  # noqa: SLF001
     finally:
         pipeline.close()
+
+
+def test_build_pipeline_with_strategies_and_direct_bus_publish_sees_current_bar_analytics() -> None:
+    class _PerBarAnalyticsRecorder:
+        def __init__(self) -> None:
+            self.strategy_id = "pre-registered"
+            self.version = "1.0.0"
+            self.lengths: list[int] = []
+            self.sma2_values: list[float | None] = []
+
+        def on_bar(self, context: Any, candle: Candle) -> None:
+            del candle
+            assert context.analytics is not None
+            sma = context.analytics.indicator("sma", period=2)["value"]
+            self.lengths.append(len(sma))
+            self.sma2_values.append(sma[-1])
+
+        def on_quote(self, context: Any, quote: Any) -> None:
+            del context, quote
+
+        def on_depth(self, context: Any, depth: Any) -> None:
+            del context, depth
+
+        def on_fill(self, context: Any, fill: Any) -> None:
+            del context, fill
+
+    strat = _PerBarAnalyticsRecorder()
+    plan = PlanSpec(
+        universe=(str(_INST.instrument_id),),
+        screen=None,
+        scan=None,
+        strategy=StrategySpec(id="direct-bus-test"),
+        risk=_LIMITS,
+        sizing={},
+        fill_model="simulated",
+    )
+    pipeline = build_pipeline(
+        plan=plan,
+        source=ListEventSource([]),
+        order_events=ListEventSource([]),
+        clock=SimClock(start=_T0),
+        fill_source=SimulatedFillSource(),
+        journal=InMemoryEventStore(),
+        limits=_LIMITS,
+        guards=Guards.memory(),
+        on_handler_error="abort",
+        opening_cash=Money(amount=Decimal("100000")),
+        cash_source=None,
+        fees=FeeCalculator(),
+        metrics=None,
+        bus_threading="plain",
+        corporate_actions=None,
+        execution=ExecutionKnobs.backtest(),
+        strategies=[strat],
+    )
+    try:
+        closes = ["100", "110", "120", "130", "140"]
+        for i, close in enumerate(closes):
+            pipeline.bus.publish(_candle(i, close))
+
+        # Bar N must be visible inside on_bar starting at bar 1, with no double-ingestion.
+        assert strat.lengths == [1, 2, 3, 4, 5]
+        assert strat.sma2_values == [None, 105.0, 115.0, 125.0, 135.0]
+        view = pipeline.analytics.view(_INST.instrument_id, Timeframe.M1)
+        assert len(view.indicator("sma", period=2)["value"]) == 5
+    finally:
+        pipeline.close()
+
+
+def test_standalone_signal_reason_readable_in_on_fill_and_survives_partial_fills() -> None:
+    sizer = account_sizer(
+        equity=Decimal("100000"),
+        max_order_value=Decimal("100000"),
+        risk_fraction=None,
+    )
+
+    class _FillReasonSpy:
+        def __init__(
+            self,
+            engine_ref: list[ReactiveStrategyEngine],
+            strategy_id: str,
+            reason: str | None,
+        ) -> None:
+            self.strategy_id = strategy_id
+            self.version = "1.0.0"
+            self._engine_ref = engine_ref
+            self._reason = reason
+            self._fired = False
+            self.seen_reasons: list[str] = []
+
+        def on_bar(self, context: Any, candle: Candle) -> Signal | None:
+            del context
+            if self._reason is not None and not self._fired:
+                self._fired = True
+                return Signal(
+                    instrument=candle.instrument,
+                    direction=OrderSide.BUY,
+                    strength=1.0,
+                    quantity=Quantity(value=Decimal("10")),
+                    reason=self._reason,
+                    timestamp=candle.timestamp,
+                )
+            return None
+
+        def on_quote(self, context: Any, quote: Any) -> None:
+            del context, quote
+
+        def on_depth(self, context: Any, depth: Any) -> None:
+            del context, depth
+
+        def on_fill(self, context: Any, fill: Any) -> None:
+            del context
+            self.seen_reasons.append(self._engine_ref[0].signal_reason(fill.correlation_id))
+
+    # 1. Multiple strategies: second-registered strategy still reads reason inside on_fill(),
+    #    and _signal_reasons is pruned immediately afterward.
+    bus = ReactiveBus()
+    exec_engine = _make_standalone_execution(bus)
+    engine_ref: list[ReactiveStrategyEngine] = []
+    strat_engine = ReactiveStrategyEngine(
+        bus,
+        exec_engine.submit,
+        fill_reference="signal_close",
+        sizer=sizer,
+    )
+    engine_ref.append(strat_engine)
+    s1 = _FillReasonSpy(engine_ref, "s1", None)
+    s2 = _FillReasonSpy(engine_ref, "s2", "s2-entry-reason")
+    strat_engine.register(s1)
+    strat_engine.register(s2)
+    try:
+        bus.publish(_candle(0, "100"))
+        assert s2.seen_reasons == ["s2-entry-reason"]
+        assert strat_engine._signal_reasons == {}  # noqa: SLF001
+    finally:
+        strat_engine.dispose_all()
+        exec_engine.shutdown()
+
+    # 2. Partial fills: reason stays readable across partial fills until full qty is filled.
+    bus_p = ReactiveBus()
+    submitted: list[Any] = []
+    engine_p_ref: list[ReactiveStrategyEngine] = []
+    strat_p = ReactiveStrategyEngine(
+        bus_p,
+        submitted.append,
+        fill_reference="signal_close",
+        sizer=sizer,
+    )
+    engine_p_ref.append(strat_p)
+    spy_p = _FillReasonSpy(engine_p_ref, "partial-strat", "partial-entry-reason")
+    strat_p.register(spy_p)
+    try:
+        bus_p.publish(_candle(0, "100"))
+        assert len(submitted) == 1
+        req = submitted[0]
+        total_qty = req.quantity.value
+        first_qty = total_qty / Decimal("2")
+        second_qty = total_qty - first_qty
+
+        bus_p.publish(OrderFilled(
+            fill=Fill(
+                order_id=OrderId(value="ord-partial"),
+                instrument=_INST,
+                side=OrderSide.BUY,
+                quantity=Quantity(value=first_qty),
+                price=Price(value=Decimal("100")),
+                strategy_id="partial-strat",
+                correlation_id=req.correlation_id,
+            ),
+            correlation_id=req.correlation_id,
+        ))
+        assert spy_p.seen_reasons == ["partial-entry-reason"]
+        assert strat_p.signal_reason(req.correlation_id) == "partial-entry-reason"
+
+        bus_p.publish(OrderFilled(
+            fill=Fill(
+                order_id=OrderId(value="ord-partial"),
+                instrument=_INST,
+                side=OrderSide.BUY,
+                quantity=Quantity(value=second_qty),
+                price=Price(value=Decimal("100")),
+                strategy_id="partial-strat",
+                correlation_id=req.correlation_id,
+            ),
+            correlation_id=req.correlation_id,
+        ))
+        assert spy_p.seen_reasons == ["partial-entry-reason", "partial-entry-reason"]
+        assert strat_p._signal_reasons == {}  # noqa: SLF001
+    finally:
+        strat_p.dispose_all()

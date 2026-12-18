@@ -173,6 +173,7 @@ class ReactiveStrategyEngine:
         self._sizer = sizer if sizer is not None else unconfigured_sizer()
         self._analytics = analytics
         self._analytics_managed_externally = analytics_managed_externally
+        self._signal_reasons_managed_externally = signal_reasons_managed_externally
         self._strategies: dict[str, Any] = {}
         # Per-symbol event routing (Phase 1). Built at register() from
         # each strategy's declared instruments; consulted by the wrapper
@@ -223,6 +224,7 @@ class ReactiveStrategyEngine:
         # Pruned when the order settles (OrderFilled/OrderCancelled/OrderRejected)
         # or when sizing/request building drops the signal before submission.
         self._signal_reasons: dict[str, str] = {}
+        self._signal_remaining_qty: dict[str, Decimal] = {}
         # 0 == no expiry (backward-compat). > 0 == cancel after N bars.
         self._pending_max_age_bars = pending_max_age_bars
         self._fill_delay_bars = fill_delay_bars
@@ -247,13 +249,17 @@ class ReactiveStrategyEngine:
         self._warmup = False
         # Engine-scoped cleanup subscriptions (kept separate from per-strategy
         # ``_disposables`` so unregistering strategies does not disable pruning).
+        # OrderFilled pruning is kept subscribed strictly after every strategy's
+        # ``_wrap_on_fill`` handler so ``signal_reason(cid)`` stays readable
+        # inside ``strategy.on_fill()`` and is pruned immediately afterward.
         self._engine_disposables: list = []
+        self._fill_prune_disposable: Any = None
         if not signal_reasons_managed_externally:
             self._engine_disposables.extend([
-                self._bus.of_type(OrderFilled).subscribe(self._on_terminal_order_event),
                 self._bus.of_type(OrderCancelled).subscribe(self._on_terminal_order_event),
                 self._bus.of_type(OrderRejected).subscribe(self._on_terminal_order_event),
             ])
+            self._refresh_fill_prune_subscription()
 
     def begin_warmup(self) -> None:
         """Enter warmup: ingest bars into strategies without publishing orders."""
@@ -379,18 +385,42 @@ class ReactiveStrategyEngine:
         """Forget the stored signal reason for *correlation_id* once settled."""
         if correlation_id is not None:
             self._signal_reasons.pop(correlation_id.value, None)
+            self._signal_remaining_qty.pop(correlation_id.value, None)
+
+    def _refresh_fill_prune_subscription(self) -> None:
+        """Keep standalone OrderFilled pruning subscribed after all strategy fills."""
+        if self._signal_reasons_managed_externally:
+            return
+        if self._fill_prune_disposable is not None:
+            try:
+                self._fill_prune_disposable.dispose()
+            except Exception:  # pragma: no cover
+                pass
+        self._fill_prune_disposable = self._bus.of_type(OrderFilled).subscribe(
+            self._on_order_filled_prune
+        )
+
+    def _on_order_filled_prune(self, event: Any) -> None:
+        fill = getattr(event, "fill", None)
+        cid = (
+            getattr(fill, "correlation_id", None)
+            or getattr(event, "correlation_id", None)
+        )
+        if cid is None:
+            return
+        qty = getattr(getattr(fill, "quantity", None), "value", None)
+        if cid.value in self._signal_remaining_qty and qty is not None:
+            remaining = self._signal_remaining_qty[cid.value] - qty
+            if remaining > 0:
+                self._signal_remaining_qty[cid.value] = remaining
+                return
+        self.prune_signal_reason(cid)
 
     def _on_terminal_order_event(self, event: Any) -> None:
-        if isinstance(event, OrderFilled):
-            cid = (
-                getattr(getattr(event, "fill", None), "correlation_id", None)
-                or getattr(event, "correlation_id", None)
-            )
-        else:
-            cid = (
-                getattr(event, "correlation_id", None)
-                or getattr(getattr(event, "order", None), "correlation_id", None)
-            )
+        cid = (
+            getattr(event, "correlation_id", None)
+            or getattr(getattr(event, "order", None), "correlation_id", None)
+        )
         self.prune_signal_reason(cid)
 
     def _first_sight_of_candle(self, candle: Any, inst_id: Any) -> bool:
@@ -513,9 +543,14 @@ class ReactiveStrategyEngine:
                 self._order_failures.get(strategy_id, 0) + 1
             )
             return
+        cid = request.correlation_id
+        if not self._signal_reasons_managed_externally and cid is not None:
+            self._signal_remaining_qty[cid.value] = request.quantity.value
         try:
             self._submit(request)
         except Exception as exc:  # noqa: BLE001 — surfaced as ErrorOccurred
+            if cid is not None:
+                self._signal_remaining_qty.pop(cid.value, None)
             log.error(
                 "%s: submit() raised for %s: %s",
                 strategy_id, request.instrument.instrument_id, exc,
@@ -934,6 +969,7 @@ class ReactiveStrategyEngine:
             self._bus.of_type(Depth).subscribe(self._wrap_on_depth(strategy)),
             self._bus.of_type(OrderFilled).subscribe(self._wrap_on_fill(strategy)),
         ])
+        self._refresh_fill_prune_subscription()
 
     def unregister(self, strategy_id: str) -> None:
         """Unregister a strategy by ID, disposing only its subscriptions.
@@ -961,6 +997,12 @@ class ReactiveStrategyEngine:
 
     def dispose_all(self) -> None:
         """Clean up all subscriptions and drop deferred orders."""
+        if self._fill_prune_disposable is not None:
+            try:
+                self._fill_prune_disposable.dispose()
+            except Exception:  # pragma: no cover
+                pass
+            self._fill_prune_disposable = None
         for disposable in self._engine_disposables:
             try:
                 disposable.dispose()
