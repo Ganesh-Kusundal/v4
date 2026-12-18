@@ -368,6 +368,7 @@ def test_record_backtest_state_false_keeps_recorded_fills_bounded() -> None:
 
         assert pipeline.recorded_fills == []
         assert pipeline.recorded_fill_objects == []
+        assert pipeline._seen_candles == {}
         assert pipeline.rejected_events == 1
         assert len(pipeline.equity_curve_dec) == 1
         positions = pipeline.cache.all_positions()
@@ -418,5 +419,32 @@ def test_per_strategy_claiming_still_prevents_mixed_mode_second_fill() -> None:
         assert len(pipeline.recorded_fills) == 1
         assert pipeline.recorded_fills[0]["side"] == "BUY"
         assert pipeline.recorded_fills[0]["price"] == 110.0
+    finally:
+        pipeline.close()
+
+
+def test_push_candle_under_signal_close_does_not_double_submit_returning_and_recording_strategy() -> None:
+    journal = InMemoryEventStore()
+    pipeline = _build(
+        journal=journal,
+        execution=ExecutionKnobs(fill_reference="signal_close"),
+    )
+    try:
+        # _ReturningStrategy both appends the signal to self._signals AND returns it.
+        pipeline.register_strategy(_ReturningStrategy(strategy_id="ret-and-rec"))
+        candles = [
+            _candle(0, "100", "102", "99", "101"),
+            _candle(1, "102", "104", "101", "103"),
+            _candle(2, "103", "105", "102", "104"),
+        ]
+        for candle in candles:
+            pipeline.push_candle(candle)
+
+        placed = [ev for ev in journal.replay("*") if isinstance(ev, OrderPlaced)]
+        assert len(placed) == 1
+        assert len(pipeline.recorded_fills) == 1
+        assert pipeline.recorded_fills[0]["side"] == "BUY"
+        assert pipeline.recorded_fills[0]["price"] == 101.0
+        assert pipeline.pending_count() == 0
     finally:
         pipeline.close()

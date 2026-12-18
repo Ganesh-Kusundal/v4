@@ -626,12 +626,14 @@ class Pipeline:
         previous = self._collecting
         self._collecting = collected
         self._in_step = True
+        use_bridge = self.execution_knobs.fill_reference != "signal_close"
         try:
             if isinstance(event, Candle):
                 self._set_clock(event.timestamp)
-                self._seen_candles.setdefault(
-                    event.instrument.instrument_id, []
-                ).append(event)
+                if self._record_backtest_state:
+                    self._seen_candles.setdefault(
+                        event.instrument.instrument_id, []
+                    ).append(event)
                 inst = event.instrument.instrument_id
                 self._bar_count_by_instrument[inst] = (
                     self._bar_count_by_instrument.get(inst, 0) + 1
@@ -644,23 +646,27 @@ class Pipeline:
                     finally:
                         self.strategy_engine.end_warmup()
                     return collected
-                self._flush_bridge_pending(event)
+                if use_bridge:
+                    self._flush_bridge_pending(event)
                 if self.protection is not None:
                     self.protection.flush_remainder(event)
                 self.bus.publish(event)
-                self._capture_claimed()
-                self._capture_recorded(inst)
+                if use_bridge:
+                    self._capture_claimed()
+                    self._capture_recorded(inst)
                 if self.protection is not None:
                     self.protection.maybe_exit(event)
                 self._record_mtm(event.timestamp)
             elif isinstance(event, Quote):
                 self._set_clock(event.timestamp)
                 self.bus.publish(event)
-                self._capture_claimed()
-                self._capture_recorded(event.instrument.instrument_id)
+                if use_bridge:
+                    self._capture_claimed()
+                    self._capture_recorded(event.instrument.instrument_id)
             elif isinstance(event, Fill):
                 self.bus.publish(OrderFilled(fill=event))
-                self._capture_claimed()
+                if use_bridge:
+                    self._capture_claimed()
             elif isinstance(event, DomainEvent):
                 self.bus.publish(event)
             else:
