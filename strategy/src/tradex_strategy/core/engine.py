@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from tradex_domain.enums import OrderStatus, OrderType, TimeInForce
-from tradex_domain.events import ErrorOccurred, OrderCancelled, OrderFilled
+from tradex_domain.events import ErrorOccurred, OrderCancelled, OrderFilled, OrderRejected
 from tradex_domain.execution import Order, OrderReceipt, OrderRequest, Position
 from tradex_domain.instruments import InstrumentId
 from tradex_domain.market import Candle, Depth, Quote
@@ -87,6 +87,8 @@ class ReactiveStrategyEngine:
         fill_delay_bars: int = 0,
         sizer: PositionSizer | None = None,
         analytics: AnalyticsRuntime | None = None,
+        analytics_managed_externally: bool = False,
+        signal_reasons_managed_externally: bool = False,
         positions_provider: Callable[[], Iterable[Position]] | None = None,
         balance_provider: Callable[[], Money] | None = None,
         run_id: str | None = None,
@@ -127,6 +129,15 @@ class ReactiveStrategyEngine:
                 registered strategy declares ``required_indicators`` — so
                 paper/live give strategies the same view as backtest, while an
                 analytics-free engine pays nothing (A3).
+            analytics_managed_externally: when ``True``, the caller (e.g.
+                ``Pipeline.step()``) owns ``analytics.ingest(candle)`` so
+                ``_wrap_on_bar`` skips ingestion to avoid double-appending
+                while still passing ``context.analytics`` views to strategies.
+            signal_reasons_managed_externally: when ``True``, the caller (e.g.
+                ``Pipeline``) calls :meth:`prune_signal_reason` after reading
+                a fill/reject/cancel reason, so this engine does not subscribe
+                an earlier cleanup handler that would pop before the caller
+                reads it.
             positions_provider: optional zero-arg callable returning the open
                 positions (e.g. ``cache.all_positions``). When wired, the
                 context carries the read-only ``position``/``portfolio`` views
@@ -161,6 +172,7 @@ class ReactiveStrategyEngine:
         self._bus = bus
         self._sizer = sizer if sizer is not None else unconfigured_sizer()
         self._analytics = analytics
+        self._analytics_managed_externally = analytics_managed_externally
         self._strategies: dict[str, Any] = {}
         # Per-symbol event routing (Phase 1). Built at register() from
         # each strategy's declared instruments; consulted by the wrapper
@@ -208,8 +220,8 @@ class ReactiveStrategyEngine:
         self._pending: dict[InstrumentId, list[dict]] = {}
         # Signal reason by CorrelationId value, so a fill (which carries the
         # id of the order it filled) can name the signal that produced it.
-        # shortcut: never pruned, one short string per signal; prune on
-        # session roll if a live run's signal count ever makes it matter.
+        # Pruned when the order settles (OrderFilled/OrderCancelled/OrderRejected)
+        # or when sizing/request building drops the signal before submission.
         self._signal_reasons: dict[str, str] = {}
         # 0 == no expiry (backward-compat). > 0 == cancel after N bars.
         self._pending_max_age_bars = pending_max_age_bars
@@ -233,6 +245,15 @@ class ReactiveStrategyEngine:
         # emit no orders and flush no pending queue. Set only around a
         # backtest warmup boundary (Pipeline.step(warmup=True)).
         self._warmup = False
+        # Engine-scoped cleanup subscriptions (kept separate from per-strategy
+        # ``_disposables`` so unregistering strategies does not disable pruning).
+        self._engine_disposables: list = []
+        if not signal_reasons_managed_externally:
+            self._engine_disposables.extend([
+                self._bus.of_type(OrderFilled).subscribe(self._on_terminal_order_event),
+                self._bus.of_type(OrderCancelled).subscribe(self._on_terminal_order_event),
+                self._bus.of_type(OrderRejected).subscribe(self._on_terminal_order_event),
+            ])
 
     def begin_warmup(self) -> None:
         """Enter warmup: ingest bars into strategies without publishing orders."""
@@ -354,6 +375,24 @@ class ReactiveStrategyEngine:
             return ""
         return self._signal_reasons.get(correlation_id.value, "")
 
+    def prune_signal_reason(self, correlation_id: CorrelationId | None) -> None:
+        """Forget the stored signal reason for *correlation_id* once settled."""
+        if correlation_id is not None:
+            self._signal_reasons.pop(correlation_id.value, None)
+
+    def _on_terminal_order_event(self, event: Any) -> None:
+        if isinstance(event, OrderFilled):
+            cid = (
+                getattr(getattr(event, "fill", None), "correlation_id", None)
+                or getattr(event, "correlation_id", None)
+            )
+        else:
+            cid = (
+                getattr(event, "correlation_id", None)
+                or getattr(getattr(event, "order", None), "correlation_id", None)
+            )
+        self.prune_signal_reason(cid)
+
     def _first_sight_of_candle(self, candle: Any, inst_id: Any) -> bool:
         """Whether *candle* still needs its once-per-bar bookkeeping.
 
@@ -386,7 +425,7 @@ class ReactiveStrategyEngine:
                 # thus ages 1 on bar N+1, 2 on bar N+2, ... Both counters
                 # advance here, once per candle — never per handler.
                 self._bar_count += 1
-                if self._analytics is not None:
+                if self._analytics is not None and not self._analytics_managed_externally:
                     # Once per published candle, not once per handler.
                     self._analytics.ingest(candle)
                 if inst_id is not None:
@@ -532,6 +571,7 @@ class ReactiveStrategyEngine:
                     reference_timestamp=getattr(candle, "timestamp", None),
                 )
                 if request is None:
+                    self.prune_signal_reason(pending.get("correlation_id"))
                     continue
                 self._place(request, pending["strategy_id"])
         # Sweep stale orders from every other instrument's queue (O(n_bars)
@@ -738,6 +778,7 @@ class ReactiveStrategyEngine:
             inst_id = result.instrument.instrument_id
             provisional = self._size(result, self._reference_price(event), strategy_id)
             if provisional is None:
+                self.prune_signal_reason(correlation_id)
                 return
             self._pending.setdefault(inst_id, []).append({
                 "strategy_id": strategy_id,
@@ -789,6 +830,7 @@ class ReactiveStrategyEngine:
             reference_timestamp=getattr(event, "timestamp", None),
         )
         if request is None:
+            self.prune_signal_reason(correlation_id)
             return
         # AC-17 / lane 5c, second link in the chain. This is where the id is
         # born: the strategy derives it from the triggering event and stamps it
@@ -919,6 +961,12 @@ class ReactiveStrategyEngine:
 
     def dispose_all(self) -> None:
         """Clean up all subscriptions and drop deferred orders."""
+        for disposable in self._engine_disposables:
+            try:
+                disposable.dispose()
+            except Exception:  # pragma: no cover
+                pass
+        self._engine_disposables.clear()
         for strategy_id in list(self._disposables):
             self._dispose_strategy(strategy_id)
             self._router.unsubscribe(strategy_id)

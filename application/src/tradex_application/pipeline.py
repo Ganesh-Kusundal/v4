@@ -25,9 +25,11 @@ from decimal import Decimal
 from typing import Any, Final, Literal, Protocol
 
 from tradex_domain.correlation_id import mint_correlation_id
+from tradex_domain.enums import OrderStatus
 from tradex_domain.events import (
     DomainEvent,
     ErrorOccurred,
+    OrderCancelled,
     OrderFilled,
     OrderPlaced,
     OrderRejected,
@@ -245,6 +247,7 @@ class Pipeline:
         self.position_accountant: PositionAccountant = kw["position_accountant"]
         self.mark_to_market: MarkToMarketService = kw["mark_to_market"]
         self.strategy_engine: ReactiveStrategyEngine = kw["strategy_engine"]
+        self.analytics: Any = kw.get("analytics")
         self.scanner_engine: ScannerEngine | None = kw["scanner_engine"]
         self.sizer: PositionSizer = kw["sizer"]
         self.protection: ProtectiveExitModel | None = kw["protection"]
@@ -315,6 +318,7 @@ class Pipeline:
             self.bus.of_type(OrderPlaced).subscribe(self.protection.on_placed)
             self.bus.of_type(OrderPlaced).subscribe(self.protection.track_resting)
         self.bus.of_type(OrderFilled).subscribe(self._on_fill)
+        self.bus.of_type(OrderCancelled).subscribe(self._on_cancelled)
         self.bus.of_type(OrderRejected).subscribe(self._on_rejected)
         # Legacy fallback for callers delivering Candle directly on the bus
         # without going through Pipeline.push_candle() (the canonical push
@@ -360,6 +364,22 @@ class Pipeline:
             })
         if protection is not None:
             protection.on_fill(f)
+        cid = getattr(f, "correlation_id", None) or getattr(ev, "correlation_id", None)
+        order = (
+            self.cache.get_order(f.order_id.value)
+            if getattr(f, "order_id", None) is not None
+            else None
+        )
+        if order is None or order.status in (
+            OrderStatus.FILLED,
+            OrderStatus.CANCELLED,
+            OrderStatus.REJECTED,
+        ):
+            self.strategy_engine.prune_signal_reason(cid)
+
+    def _on_cancelled(self, ev: OrderCancelled) -> None:
+        cid = getattr(ev, "correlation_id", None) or getattr(ev.order, "correlation_id", None)
+        self.strategy_engine.prune_signal_reason(cid)
 
     def _on_rejected(self, ev: OrderRejected) -> None:
         self.rejected_events += 1
@@ -383,6 +403,8 @@ class Pipeline:
                 "target": target,
                 "trailing_jump": trailing,
             })
+        cid = getattr(ev, "correlation_id", None) or getattr(ev.order, "correlation_id", None)
+        self.strategy_engine.prune_signal_reason(cid)
 
     def _on_candle_push(self, candle: Candle) -> None:
         """Guarded fallback for legacy callers feeding Candle directly to bus.
@@ -391,9 +413,13 @@ class Pipeline:
         clock/CA/flush/strategy/protection ordering matches :meth:`step`
         even when strategies are registered after :func:`build_pipeline`.
         """
-        if self._in_step or self.protection is None:
+        if self._in_step:
             return
         self._set_clock(candle.timestamp)
+        if self.analytics is not None:
+            self.analytics.ingest(candle)
+        if self.protection is None:
+            return
         self._apply_ca_for(candle.timestamp)
         self.protection.flush_remainder(candle)
         self.protection.maybe_exit(candle)
@@ -630,6 +656,8 @@ class Pipeline:
         try:
             if isinstance(event, Candle):
                 self._set_clock(event.timestamp)
+                if self.analytics is not None:
+                    self.analytics.ingest(event)
                 if self._record_backtest_state:
                     self._seen_candles.setdefault(
                         event.instrument.instrument_id, []
@@ -902,6 +930,8 @@ def build_pipeline(
         fill_delay_bars=execution.fill_delay_bars,
         sizer=sizer,
         analytics=analytics,
+        analytics_managed_externally=True,
+        signal_reasons_managed_externally=True,
         positions_provider=lambda: cache.all_positions(),
         balance_provider=lambda: Money(amount=engine.cash_snapshot().cash),
     )
@@ -1013,6 +1043,7 @@ def build_pipeline(
         position_accountant=position_accountant,
         mark_to_market=mark_to_market,
         strategy_engine=strategy_engine,
+        analytics=analytics,
         scanner_engine=scanner_engine,
         sizer=sizer,
         protection=protection,
