@@ -542,8 +542,11 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
                     raise RuntimeError("no data broker could be built from the environment")
             session = boot(
                 config,
+                # Named rule sets are wired in either mode (the loader's refusals
+                # must stop the start); strategy ids only gate a live session.
                 wire_strategies=(
-                    bool(config.execution.strategy_ids) if mode == "live" else False
+                    bool(config.execution.rule_sets)
+                    or (mode == "live" and bool(config.execution.strategy_ids))
                 ),
                 data_brokers=data_brokers or None,
             )

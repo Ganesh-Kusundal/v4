@@ -365,7 +365,7 @@ MCP tools (`agent/src/tradex_agent/brain_tools.py`): `brain_list_runs`,
 MCP-only (`MCP_ONLY_TOOL_NAMES`), not offered to the in-app chat agent.
 
 `TRADEX_RULE_SETS=name1,name2` names the files a session trades; `boot()` loads them
-(`load_rule_set_strategies`) when wiring strategies. A session that names rule sets
+(`load_rule_set_strategies`) when wiring strategies. `tradex serve` wires strategies whenever rule sets are named, so a loader refusal stops the start. A session that names rule sets
 trades only those (the examples are off, and live refuses to also name
 `TRADEX_STRATEGY_IDS`). Boot refuses, naming the file: a file that cannot be loaded
 (missing, malformed or unsafe); a symbol not in `TRADEX_FEED_INSTRUMENTS`; two rule
