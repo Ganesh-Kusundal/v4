@@ -149,3 +149,19 @@ def test_live_refuses_a_file_edited_after_validation():
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="passing validation report"):
         _load(["orb-one"], live=True)
+
+
+def test_live_refusal_leaves_a_ledger_only_brain_store_untouched():
+    from tradex_execution.brain_ledger import BrainLedger
+
+    file = _save()
+    path = brain_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    BrainLedger(path).close()  # the run ledger exists; no report table yet
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="passing validation report.*orb-one"):
+        _load(["orb-one"], live=True)
+    assert path.read_bytes() == before
+    assert not path.with_name(path.name + "-wal").exists()
+    assert not path.with_name(path.name + "-shm").exists()
+    assert file.identity  # (the file is valid; only the report is missing)

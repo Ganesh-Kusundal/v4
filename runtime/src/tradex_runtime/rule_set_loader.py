@@ -84,17 +84,22 @@ def load_rule_set_strategies(
 
 
 def _require_passing_report(name: str, identity: str, store_path: Path | None) -> None:
+    import sqlite3
+
     from tradex_analytics.validation_report import rehydrate_report
-    from tradex_execution.validation_report_store import ValidationReportStore
+    from tradex_execution.read_only import open_reports_read_only
 
     path = store_path or brain_store_path()
     refusal = (
         f"live mode requires a passing validation report for rule set {name!r} "
         f"({identity}); validate this exact file first (an edited file is a new identity)"
     )
-    if not path.exists():  # never create a brain store as a side effect of boot
+    try:  # read-only: boot never creates or alters the brain store
+        store = open_reports_read_only(path, rehydrate_report)
+    except sqlite3.Error as exc:
+        raise ValueError(f"{refusal}; the brain store {path} is unreadable: {exc}") from exc
+    if store is None:  # no file, or a ledger with no reports yet
         raise ValueError(refusal)
-    store = ValidationReportStore(path, rehydrate=rehydrate_report)
     try:
         if not store.is_promotable(identity):
             raise ValueError(refusal)
