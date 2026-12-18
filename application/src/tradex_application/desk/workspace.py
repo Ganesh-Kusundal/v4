@@ -575,7 +575,17 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
 # Intents-only PUT (W1C T2 behaviour, re-asserted in Python)
 # ---------------------------------------------------------------------------
 
-_CANDIDATE_STATUSES = ("RAW", "REJECTED", "FINAL_WATCHLIST", "ACTIVE_TRADE")
+_CLIENT_STATUSES = ("RAW", "REJECTED", "FINAL_WATCHLIST")
+MAX_WATCHLIST = 5
+CATALYST_TYPES = ("Quarterly Results", "Sector News", "Global Cues", "None")
+
+
+class WatchlistCapError(ValueError):
+    pass
+
+
+class ChasingNotConfirmedError(ValueError):
+    pass
 _GIFT_VALUES = ("Positive", "Flat", "Negative")
 _TREND_VALUES = ("Up", "Flat", "Down")
 _PLAN_INTENTS: tuple[tuple[str, str], ...] = (
@@ -690,16 +700,51 @@ def apply_intents(current: DeskState, body: Mapping[str, Any] | None) -> DeskSta
             if not cid and server is None:
                 continue
             rec = server if server is not None else _new_candidate_from_put(raw, cid)
+            before = rec.status
             status = raw.get("status")
-            if isinstance(status, str) and status in _CANDIDATE_STATUSES:
+            # ACTIVE_TRADE is server-owned: a client may neither set nor clear it.
+            if isinstance(status, str) and status in _CLIENT_STATUSES and before != "ACTIVE_TRADE":
                 rec = replace(rec, status=status)
             chasing = raw.get("chasingConfirmed")
             if isinstance(chasing, bool) and rec.candidate is not None:
                 rec = replace(rec, candidate=replace(rec.candidate, chasing_confirmed=chasing))
             rec = _apply_plan_intents(rec, raw)
+            rec = replace(rec, attest=_apply_attest(rec.attest, raw.get("attest")))
+            if (
+                rec.status == "FINAL_WATCHLIST"
+                and before != "FINAL_WATCHLIST"
+                and rec.market is not None
+                and rec.market.day_change_pct >= EXTENDED_DAY_CHANGE_PCT
+                and not (rec.candidate is not None and rec.candidate.chasing_confirmed)
+            ):
+                raise ChasingNotConfirmedError(
+                    f"{rec.symbol} is up 10% or more: confirm liquidity and setup "
+                    "before adding it to the watchlist."
+                )
             out.append(rec)
+        if sum(c.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE") for c in out) > MAX_WATCHLIST:
+            raise WatchlistCapError(f"Watchlist is capped at {MAX_WATCHLIST} active stocks.")
         next_state = replace(next_state, candidates=tuple(out))
     return next_state
+
+
+def _apply_attest(a: Attestations, raw: Any) -> Attestations:
+    """Only the five attestation keys, each type-checked; anything else is ignored."""
+    if not isinstance(raw, Mapping):
+        return a
+    ch: dict[str, Any] = {}
+    if "circuitProne" in raw and (raw["circuitProne"] is None or isinstance(raw["circuitProne"], bool)):
+        ch["circuit_prone"] = raw["circuitProne"]
+    ct = raw.get("catalystType")
+    if ct in CATALYST_TYPES:
+        ch["catalyst_type"] = None if ct == "None" else ct
+    if isinstance(raw.get("catalystDescription"), str):
+        ch["catalyst_description"] = raw["catalystDescription"]
+    for key, attr in (("freshNewsConfirmed", "fresh_news_confirmed"),
+                      ("corporateActionVerified", "corporate_action_verified")):
+        if isinstance(raw.get(key), bool):
+            ch[attr] = raw[key]
+    return replace(a, **ch)
 
 
 def _apply_plan_intents(rec: HydratableCandidate, raw: Mapping[str, Any]) -> HydratableCandidate:
@@ -745,7 +790,7 @@ def _new_candidate_from_put(raw: Mapping[str, Any], cid: str) -> HydratableCandi
         id=cid,
         symbol=str(symbol),
         sector=sector,
-        status=status if isinstance(status, str) and status in _CANDIDATE_STATUSES else "RAW",
+        status=status if isinstance(status, str) and status in _CLIENT_STATUSES else "RAW",
         candidate=candidate,
         market=MarketEvidence(
             price=price,
