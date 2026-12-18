@@ -63,6 +63,11 @@ class ThreadSafeReactiveBus:
         with self._lock:
             yield
 
+    def defer_after_drain(self, callback: Callable[[], None]) -> bool:
+        """Queue *callback* to run after the active drain while the lock is held."""
+        with self._lock:
+            return self._bus.defer_after_drain(callback)
+
     def publish(self, message: object) -> None:
         """Publish a message under a lock for thread safety."""
         with self._lock:

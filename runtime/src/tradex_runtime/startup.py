@@ -67,6 +67,9 @@ log = logging.getLogger(__name__)
 class ZeroFeeCalculator(FeeCalculator):
     """Explicit zero-cost calculator used when ``cfg.execution.fees_enabled`` is False."""
 
+    def __init__(self) -> None:
+        super().__init__()
+
     def calculate(self, fill: Any) -> Any:
         from tradex_domain.value_objects import Money
 

@@ -166,6 +166,11 @@ class ReactiveBus:
         self._metrics = metrics
         self._pending: deque[Any] = deque()
         self._draining = False
+        #: Callbacks scheduled via :meth:`defer_after_drain` while a drain is
+        #: active; executed FIFO right after ``_draining`` clears (and before
+        #: the outermost ``publish()`` returns).
+        self._post_drain: deque[Callable[[], None]] = deque()
+        self._running_post_drain = False
         #: Task 20 item 5: publish-time overflow drops report the
         #: drain-exceeded log/metric once per episode, not per message.
         self._overflow_reported = False
@@ -230,6 +235,34 @@ class ReactiveBus:
                 f"bus_overflow: pending queue at cap "
                 f"{_MAX_NESTED_DELIVERIES} during drain; nested publishes dropped"
             )
+
+    def defer_after_drain(self, callback: Callable[[], None]) -> bool:
+        """Schedule *callback* to run immediately after the active drain clears.
+
+        Returns ``True`` when a drain is currently active and *callback* was
+        queued (FIFO, executed before the outermost :meth:`publish` returns and,
+        under :class:`ThreadSafeReactiveBus`, while its lock is still held).
+        Returns ``False`` when no drain is active so callers run inline.
+        """
+        if not self._draining:
+            return False
+        self._post_drain.append(callback)
+        return True
+
+    def _run_post_drain(self) -> None:
+        """Run queued post-drain callbacks FIFO at the outermost boundary."""
+        if self._running_post_drain or not self._post_drain:
+            return
+        self._running_post_drain = True
+        try:
+            while self._post_drain:
+                callback = self._post_drain.popleft()
+                try:
+                    callback()
+                except Exception:  # noqa: BLE001 – match overflow callback isolation
+                    log.exception("Bus post-drain callback failed")
+        finally:
+            self._running_post_drain = False
 
     def _fire_overflow_notifications(self) -> None:
         """Invoke the overflow callback once per queued episode.
@@ -366,6 +399,7 @@ class ReactiveBus:
         # the at-cap queue — and never raises back into the handler whose
         # nested publish overflowed.
         self._fire_overflow_notifications()
+        self._run_post_drain()
 
     # ------------------------------------------------------------------
     # Subscribing
@@ -700,3 +734,4 @@ class ReactiveBus:
             self._subscriber_type.clear()
         self._pending.clear()
         self._pending_overflow_notifications.clear()
+        self._post_drain.clear()

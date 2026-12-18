@@ -18,7 +18,7 @@ from tradex_domain.clocks import SimClock
 from tradex_domain.enums import OrderSide, Timeframe
 from tradex_domain.execution import Fill
 from tradex_domain.instruments import Equity
-from tradex_domain.market import OHLC, Candle, Quote
+from tradex_domain.market import OHLC, Candle, Depth, Quote
 from tradex_domain.plan import PlanSpec
 from tradex_domain.risk_budget import UNBOUNDED, RiskLimits
 from tradex_domain.strategy import Signal, StrategySpec
@@ -63,6 +63,15 @@ def _quote(i: int, ltp: float) -> Quote:
     return Quote(
         instrument=_INST,
         ltp=Price(Decimal(str(ltp))),
+        timestamp=_T0 + timedelta(minutes=i),
+    )
+
+
+def _depth(i: int, bid: float, ask: float) -> Depth:
+    return Depth(
+        instrument=_INST,
+        bids=((Price(Decimal(str(bid))), Quantity(Decimal("100"))),),
+        asks=((Price(Decimal(str(ask))), Quantity(Decimal("100"))),),
         timestamp=_T0 + timedelta(minutes=i),
     )
 
@@ -233,6 +242,64 @@ def test_quote_and_fill_events_during_warmup_emit_zero_orders(
             pipeline.step(_candle(7, 112.0))
 
         assert len(pipeline.recorded_fill_objects) >= 1
+    finally:
+        pipeline.close()
+
+
+@pytest.mark.parametrize("fill_reference", ["next_open", "signal_close"])
+def test_depth_events_during_warmup_emit_zero_orders(fill_reference: str) -> None:
+    """Warmup Depth events must be gated identically to Quote events."""
+
+    class _DepthOrderStrategy:
+        strategy_id = "depth-warmup"
+        version = "1.0.0"
+
+        def __init__(self) -> None:
+            self.signals: list[Signal] = []
+
+        @property
+        def instruments(self) -> list[Any]:
+            return [_INST.instrument_id]
+
+        def on_bar(self, context: Any, bar: Candle) -> None:
+            return None
+
+        def on_quote(self, context: Any, quote: Any) -> None:
+            return None
+
+        def on_fill(self, context: Any, fill: Any) -> None:
+            return None
+
+        def on_depth(self, context: Any, depth: Depth) -> Signal | None:
+            sig = Signal(
+                instrument=_INST,
+                direction=OrderSide.BUY,
+                strength=1.0,
+                reason="depth-entry",
+                quantity=Quantity(Decimal("5")),
+                timestamp=depth.timestamp or _T0,
+            )
+            self.signals.append(sig)
+            return sig
+
+    pipeline = _build_test_pipeline(
+        fill_reference=fill_reference,
+        strategies=[_DepthOrderStrategy()],
+    )
+    try:
+        pipeline.step(_depth(0, 99.5, 100.5), warmup=True)
+        pipeline.step(_candle(1, 100.0), warmup=True)
+
+        assert pipeline.cache.all_orders() == []
+        assert pipeline.recorded_fill_objects == []
+        assert pipeline.pending_count() == 0
+        assert pipeline.engine.cash_snapshot().cash == _OPENING_CASH.amount
+
+        pipeline.end_warmup()
+        pipeline.step(_depth(2, 100.5, 101.5))
+        if fill_reference == "next_open":
+            pipeline.step(_candle(3, 102.0))
+        assert len(pipeline.recorded_fill_objects) == 1
     finally:
         pipeline.close()
 

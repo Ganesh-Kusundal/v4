@@ -139,6 +139,7 @@ def test_boot_honors_fees_enabled_false(tmp_path: Path) -> None:
         assert receipt.status == OrderStatus.FILLED
         assert session.engine.cache.all_positions()[0].quantity.value == Decimal("10")
         assert session.engine.cash_snapshot().total_fees == Decimal("0")
+        assert session.pipeline.fees.missing_product_type_count == 0
     finally:
         session.stop()
 

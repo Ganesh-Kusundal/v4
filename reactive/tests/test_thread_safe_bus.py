@@ -247,3 +247,81 @@ class TestDelegation:
         bus = ThreadSafeReactiveBus()
         bus.publish("hello")
         bus.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Post-drain deferral (re-entrant candle closes run after _draining clears)
+# ---------------------------------------------------------------------------
+
+class TestPostDrainDeferral:
+    def test_returns_false_when_idle_and_runs_fifo_after_drain(self) -> None:
+        from tradex_reactive.bus import ReactiveBus
+
+        for bus in (ReactiveBus(), ThreadSafeReactiveBus()):
+            assert bus.defer_after_drain(lambda: None) is False
+            trace: list[str] = []
+
+            def on_msg(msg: object, _bus: object = bus, _trace: list[str] = trace) -> None:
+                _trace.append(f"recv:{msg}")
+                if msg == "outer":
+                    assert (
+                        _bus.defer_after_drain(
+                            lambda: (_trace.append("cb1"), _bus.publish("sync1"))
+                        )
+                        is True
+                    )
+                    assert _bus.defer_after_drain(lambda: _trace.append("cb2")) is True
+                elif msg == "sync1":
+                    # Inside cb1's synchronous publish(), deferring cb3 must wait
+                    # until cb1 returns (not execute re-entrantly).
+                    assert _bus.defer_after_drain(lambda: _trace.append("cb3")) is True
+                    _trace.append("sync1_done")
+
+            bus.subscribe(on_msg)
+            bus.publish("outer")
+
+            assert trace == [
+                "recv:outer",
+                "cb1",
+                "recv:sync1",
+                "sync1_done",
+                "cb2",
+                "cb3",
+            ]
+
+    def test_post_drain_exception_is_isolated_and_lock_stays_held(self) -> None:
+        bus = ThreadSafeReactiveBus()
+        order: list[str] = []
+        entered_cb = threading.Event()
+        release_cb = threading.Event()
+
+        def on_msg(msg: object) -> None:
+            order.append(f"recv:{msg}")
+            if msg == "q":
+                def boom() -> None:
+                    entered_cb.set()
+                    release_cb.wait(timeout=2.0)
+                    order.append("boom")
+                    raise RuntimeError("boom")
+
+                assert bus.defer_after_drain(boom) is True
+                assert bus.defer_after_drain(lambda: order.append("after_boom")) is True
+
+        bus.subscribe(on_msg)
+
+        other = threading.Thread(target=lambda: bus.publish("other"))
+        def run_outer() -> None:
+            bus.publish("q")
+
+        outer = threading.Thread(target=run_outer)
+        outer.start()
+        assert entered_cb.wait(timeout=2.0)
+        other.start()
+        # Give `other` a brief moment to contend on the RLock held across post-drain.
+        other.join(timeout=0.05)
+        assert other.is_alive()
+        release_cb.set()
+        outer.join(timeout=2.0)
+        other.join(timeout=2.0)
+
+        assert order == ["recv:q", "boom", "after_boom", "recv:other"]

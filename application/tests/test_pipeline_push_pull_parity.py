@@ -448,3 +448,32 @@ def test_push_candle_under_signal_close_does_not_double_submit_returning_and_rec
         assert pipeline.pending_count() == 0
     finally:
         pipeline.close()
+
+
+def test_record_backtest_state_false_disables_recording_bridge_under_next_open() -> None:
+    journal = InMemoryEventStore()
+    pipeline = _build(
+        journal=journal,
+        record_backtest_state=False,
+        execution=ExecutionKnobs(fill_reference="next_open"),
+    )
+    try:
+        pipeline.register_strategy(_ReturningStrategy("returning"))
+        pipeline.register_strategy(_RecordingOnlyStrategy("recording-only"))
+
+        candles = [
+            _candle(0, "100", "101", "99", "100"),
+            _candle(1, "110", "111", "109", "110"),
+            _candle(2, "120", "121", "119", "120"),
+        ]
+        for candle in candles:
+            pipeline.step(candle)
+
+        assert pipeline._claimed_signal_ids == set()
+        assert pipeline._bridged_signal_refs == []
+        assert pipeline._bridge_pending == {}
+
+        placed = [ev for ev in journal.replay("*") if isinstance(ev, OrderPlaced)]
+        assert [ev.order.strategy_id for ev in placed] == ["returning"]
+    finally:
+        pipeline.close()

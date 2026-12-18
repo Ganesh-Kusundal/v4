@@ -39,7 +39,7 @@ from tradex_domain.events import (
 )
 from tradex_domain.execution import Fill
 from tradex_domain.instruments import Equity
-from tradex_domain.market import Candle, Quote
+from tradex_domain.market import Candle, Depth, Quote
 from tradex_domain.plan import PlanSpec
 from tradex_domain.risk_budget import RiskLimits, is_unbounded
 from tradex_domain.strategy import Signal
@@ -637,9 +637,22 @@ class Pipeline:
         present (``ThreadSafeReactiveBus.serialized()``) so quote-driven closes,
         session-close flushes, and recovery deliveries never interleave inside
         :meth:`step` or deadlock with ``bus.publish()``.
+        When invoked re-entrantly during an active bus drain (e.g., from
+        ``SessionBarAggregator`` inside ``bus.publish(quote)``), defers
+        :meth:`step` until immediately after the active drain clears so
+        ``bus.publish(candle)`` inside :meth:`step` runs synchronously
+        (preserving single ``analytics.ingest``, ``strategy.on_bar`` before
+        ``protection.maybe_exit``, and single ``protection.maybe_exit``).
         """
         serialized = getattr(self.bus, "serialized", None)
         with serialized() if callable(serialized) else nullcontext():
+            defer = getattr(self.bus, "defer_after_drain", None)
+            if callable(defer):
+                def _run_deferred() -> None:
+                    self.step(candle)
+
+                if defer(_run_deferred) is True:
+                    return []
             return self.step(candle)
 
     def step(self, event: Any, *, warmup: bool = False) -> list[DomainEvent]:
@@ -654,7 +667,10 @@ class Pipeline:
         previous = self._collecting
         self._collecting = collected
         self._in_step = True
-        use_bridge = self.execution_knobs.fill_reference != "signal_close"
+        use_bridge = (
+            self._record_backtest_state
+            and self.execution_knobs.fill_reference != "signal_close"
+        )
         try:
             if isinstance(event, Candle):
                 self._set_clock(event.timestamp)
@@ -689,6 +705,20 @@ class Pipeline:
                 self._record_mtm(event.timestamp)
             elif isinstance(event, Quote):
                 self._set_clock(event.timestamp)
+                if warmup:
+                    self.strategy_engine.begin_warmup()
+                    try:
+                        self.bus.publish(event)
+                    finally:
+                        self.strategy_engine.end_warmup()
+                    return collected
+                self.bus.publish(event)
+                if use_bridge:
+                    self._capture_claimed()
+                    self._capture_recorded(event.instrument.instrument_id)
+            elif isinstance(event, Depth):
+                if event.timestamp is not None:
+                    self._set_clock(event.timestamp)
                 if warmup:
                     self.strategy_engine.begin_warmup()
                     try:

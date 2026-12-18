@@ -837,3 +837,193 @@ def test_multi_strategy_pause_resume_and_bracket_isolation_parity(tmp_path: Path
     assert paused_fills == ref_fills
     assert paused_pos == {"strat_a": Decimal("0"), "strat_b": Decimal("0")}
     assert paused_pos == ref_pos
+
+
+class _TrailingIndicatorProbeStrategy:
+    """Probe with SMA indicator and trailing-stop bracket entry for quote-driven parity."""
+
+    def __init__(
+        self,
+        strategy_id: str,
+        entry_bar: int,
+        qty: str,
+        *,
+        trace: list[str] | None = None,
+    ) -> None:
+        self.strategy_id = strategy_id
+        self.version = "1.0.0"
+        self.instruments = [_INSTRUMENT.instrument_id]
+        self._entry_bar = entry_bar
+        self._qty = Decimal(qty)
+        self._trace = trace
+        self._seen = 0
+        self.signals: list[Signal] = []
+        self.sma_by_ts: dict[datetime, Any] = {}
+
+    @property
+    def spec(self) -> StrategySpec:
+        return StrategySpec(
+            id=self.strategy_id,
+            required_indicators=("sma:5",),
+            warmup_bars=5,
+            timeframes=(Timeframe.M1,),
+        )
+
+    def on_bar(self, context: Any, candle: Candle) -> Signal | None:
+        idx = self._seen
+        self._seen += 1
+        if self._trace is not None:
+            self._trace.append(f"on_bar:{idx}")
+        view = getattr(context, "analytics", None)
+        if view is not None:
+            values = view.indicator("sma", period=5).get("value", [])
+            self.sma_by_ts[candle.timestamp] = values[-1] if values else None
+        if idx == self._entry_bar:
+            close = candle.ohlc.close.value
+            sig = Signal(
+                instrument=_INSTRUMENT,
+                direction=OrderSide.BUY,
+                strength=1.0,
+                quantity=Quantity(value=self._qty),
+                reason="trailing_entry",
+                metadata={
+                    "stop_loss_price": float(close - Decimal("3")),
+                    "target_price": float(close + Decimal("20")),
+                    "trailing_jump": 3.0,
+                },
+                timestamp=candle.timestamp,
+            )
+            self.signals.append(sig)
+            return sig
+        return None
+
+    def on_quote(self, context: Any, quote: Quote) -> None:
+        return None
+
+    def on_depth(self, context: Any, depth: Any) -> None:
+        return None
+
+    def on_fill(self, context: Any, fill: Any) -> None:
+        return None
+
+
+def test_quote_driven_paper_bar_aggregator_matches_backtest_with_single_ingest_and_trailing_stop(
+    tmp_path: Path,
+) -> None:
+    bars = [
+        _candle(0, "100.00", "100.50", "99.50", "100.00"),
+        _candle(1, "100.00", "100.50", "99.50", "100.00"),
+        _candle(2, "100.00", "100.50", "99.50", "100.00"),
+        _candle(3, "100.00", "100.50", "99.50", "100.00"),
+        _candle(4, "100.00", "102.00", "100.00", "102.00"),  # entry signal (stop=99, trail=3)
+        _candle(5, "102.00", "102.50", "101.50", "102.00"),  # fills at open 102.00
+        _candle(6, "102.00", "107.00", "102.00", "106.00"),  # ratchets stop -> 104.00
+        _candle(7, "106.00", "106.50", "103.50", "104.50"),  # low 103.50 hits ratcheted stop 104.00
+        _candle(8, "104.50", "105.00", "104.00", "104.50"),  # settle flat
+    ]
+
+    # Reference uninterrupted BacktestEngine run.
+    bt_strat = _TrailingIndicatorProbeStrategy("trail_probe", entry_bar=4, qty="5")
+    bt_result = BacktestEngine(
+        fee_calculator=FeeCalculator(),
+        initial_capital=_INITIAL_CAPITAL,
+        max_order_value=_MAX_ORDER_VALUE,
+        risk_fraction=_RISK_FRACTION,
+    ).run(bt_strat, bars)
+    bt_fills = tuple(_fill_tuple(f) for f in bt_result.fill_records)
+    bt_cash = Decimal(str(bt_result.equity_curve[-1]))
+    assert len(bt_fills) == 2
+
+    # Paper mode with real SessionBarAggregator wired via feed_instruments,
+    # driven SOLELY via session.bus.publish(quote).
+    current_time = [bars[0].timestamp]
+    cfg = AppConfig(
+        mode=Mode.PAPER,
+        risk=_parity_risk_config(),
+        persistence=PersistenceConfig(path=str(tmp_path / "paper-quote-driven.db")),
+        execution=ExecutionConfig(
+            fees_enabled=True,
+            fill_path=SLIPPAGE_MODEL,
+            book_spread_bps=Decimal("0"),
+            fill_reference="next_open",
+            auto_register_examples=False,
+        ),
+        feed_instruments=(_INSTRUMENT,),
+    )
+    broker = PaperBroker(starting_cash=_INITIAL_CAPITAL, clock=lambda: current_time[0])
+    session = startup.boot(
+        cfg,
+        broker=broker,
+        paper_clock=lambda: current_time[0],
+        wire_strategies=True,
+    )
+    fills: list[Any] = []
+    trace: list[str] = []
+    ingest_calls = 0
+    maybe_exit_calls = 0
+    session.bus.of_type(OrderFilled).subscribe(lambda ev: fills.append(ev.fill))
+    try:
+        paper_strat = _TrailingIndicatorProbeStrategy(
+            "trail_probe", entry_bar=4, qty="5", trace=trace
+        )
+        session.pipeline.register_strategy(paper_strat)
+
+        assert session.pipeline.analytics is not None
+        orig_ingest = session.pipeline.analytics.ingest
+
+        def _counting_ingest(candle: Candle) -> Any:
+            nonlocal ingest_calls
+            ingest_calls += 1
+            return orig_ingest(candle)
+
+        session.pipeline.analytics.ingest = _counting_ingest  # type: ignore[method-assign]
+
+        assert session.pipeline.protection is not None
+        orig_maybe_exit = session.pipeline.protection.maybe_exit
+
+        def _tracing_maybe_exit(candle: Candle) -> Any:
+            nonlocal maybe_exit_calls
+            idx = maybe_exit_calls
+            maybe_exit_calls += 1
+            trace.append(f"maybe_exit:{idx}")
+            return orig_maybe_exit(candle)
+
+        session.pipeline.protection.maybe_exit = _tracing_maybe_exit  # type: ignore[method-assign]
+
+        for candle in bars:
+            for seconds, price in (
+                (0, candle.ohlc.open.value),
+                (15, candle.ohlc.high.value),
+                (30, candle.ohlc.low.value),
+                (45, candle.ohlc.close.value),
+            ):
+                ts = candle.timestamp + timedelta(seconds=seconds)
+                current_time[0] = ts
+                session.bus.publish(_quote(ts, price))
+
+        # Sentinel next-minute quote closes the final bar via SessionBarAggregator.
+        sentinel_ts = bars[-1].timestamp + timedelta(minutes=1)
+        current_time[0] = sentinel_ts
+        session.bus.publish(_quote(sentinel_ts, bars[-1].ohlc.close.value))
+
+        # Snapshot counts before session.stop() because the bar-aggregator
+        # after-stop hook flushes the sentinel quote's open forming bar.
+        ingest_before_stop = ingest_calls
+        maybe_exit_before_stop = maybe_exit_calls
+        trace_before_stop = list(trace)
+        paper_fills = tuple(_fill_tuple(f) for f in sorted(fills, key=lambda f: f.timestamp))
+        paper_positions = _positions_snapshot(session.engine.cache.all_positions())
+        paper_cash = session.engine.cash_snapshot().cash
+    finally:
+        session.stop()
+
+    assert ingest_before_stop == len(bars)
+    assert maybe_exit_before_stop == len(bars)
+    assert trace_before_stop == [
+        item for i in range(len(bars)) for item in (f"on_bar:{i}", f"maybe_exit:{i}")
+    ]
+    assert paper_strat.sma_by_ts == bt_strat.sma_by_ts
+    assert paper_strat.sma_by_ts[bars[4].timestamp] is not None
+    assert paper_fills == bt_fills
+    assert paper_positions == ()
+    assert abs(paper_cash - bt_cash) <= Decimal("1e-9")
