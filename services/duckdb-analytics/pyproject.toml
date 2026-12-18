@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "TradeX v4 — read-only DuckDB analytics service over the OHLCV parquet datalake, exposed via MCP"
 requires-python = ">=3.12"
 dependencies = [
-    "duckdb>=0.10,<2",
+    "duckdb>=0.10,<3",
     "pyarrow>=14",
     # screener.py imports tradex_domain.paths at module top level, so this is
     # a core dependency, not an [mcp]-only one.

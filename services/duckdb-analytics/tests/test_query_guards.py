@@ -312,7 +312,8 @@ class TestGuardBypassesRound2:
 
     def test_dollar_quoted_path_after_comma_rejected(self, service, lake):
         path = next(lake.rglob("data.parquet"))
-        with pytest.raises(QueryNotAllowedError, match="quoted-string"):
+        # DuckDB 2.x rejects a dollar-quoted table source in the parser itself.
+        with pytest.raises(QueryNotAllowedError, match="quoted-string|only SELECT/WITH"):
             service.execute(f"SELECT count(*) FROM ohlcv , $${path}$$")
 
     @pytest.mark.parametrize(

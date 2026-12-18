@@ -76,8 +76,9 @@ def _walk(n: object, ctes: frozenset[str]) -> None:
         # A CTE is visible to later CTEs and the body, and to itself only when
         # recursive; a body naming a real table of the same name is not shadowed.
         for entry in cte_map:
-            query = entry["value"]["query"]
-            recursive = query["node"].get("type") == "RECURSIVE_CTE_NODE"
+            # DuckDB 2.x renamed the CTE body key from "query" to "query_node".
+            query = entry["value"].get("query") or entry["value"]["query_node"]
+            recursive = (query.get("node") or query).get("type") == "RECURSIVE_CTE_NODE"
             _walk(query, ctes | {entry["key"]} if recursive else ctes)
             ctes = ctes | {entry["key"]}
     t = n.get("type")

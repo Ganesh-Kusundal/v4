@@ -33,7 +33,7 @@ dependencies = [
     # transitively through tradex-market-data, which is not a declaration
     # (test_dependency_coverage caught it). Same range as market_data and
     # services/duckdb-analytics.
-    "duckdb>=0.10,<2",
+    "duckdb>=0.10,<3",
     # cli_lake.py's audit builds a DataFrame. It always needed pandas (through
     # DuckDB's ``.df()``); the import is now explicit, so it is declared.
     "pandas>=2,<3",
