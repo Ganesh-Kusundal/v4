@@ -461,12 +461,16 @@ function deskCandidateToView(wire: DeskCandidateWire): StockCandidate {
 }
 
 let lastRevision = 0;
+/** Bumped whenever a response that is not one of our own saves moves
+ * `lastRevision` (read, import, refresh) or a save conflicts. A queued save
+ * built before that point holds a draft of a workspace that no longer exists. */
+let epoch = 0;
 
 const asRecord = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" ? (v as Record<string, unknown>) : {};
 
 /** The one wire -> view mapper; every desk read/write response goes through it. */
-function workspaceFromWire(wire: Record<string, unknown>): IntradayWorkspacePayload {
+function workspaceFromWire(wire: Record<string, unknown>, fromSave = false): IntradayWorkspacePayload {
   const candidatesWire = (Array.isArray(wire.candidates) ? wire.candidates : []) as DeskCandidateWire[];
   const sectorsWire = (Array.isArray(wire.sectors) ? wire.sectors : []) as Array<Record<string, unknown>>;
   const day = asRecord(wire.trading_day);
@@ -537,6 +541,7 @@ function workspaceFromWire(wire: Record<string, unknown>): IntradayWorkspacePayl
     lastLossSymbol: typeof wire.last_loss_symbol === "string" ? wire.last_loss_symbol : null,
   };
   lastRevision = wireNum(wire.revision);
+  if (!fromSave) epoch += 1;
   return {
     state,
     revision: lastRevision,
@@ -587,9 +592,15 @@ export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload
 let saveTail: Promise<unknown> = Promise.resolve();
 
 /** Saves run one at a time: each PUT reads `lastRevision` only after the
- * previous one settled, and a failed save does not block the next. */
+ * previous one settled, and a failed save does not block the next. A save
+ * queued before an import/refresh/read landed (or before a 409) is not sent:
+ * PUT replaces the candidate set, so it would delete what that response added. */
 export function saveIntradayWorkspace(state: IntradayEdgeState): Promise<IntradayWorkspacePayload> {
-  const run = saveTail.then(() => putWorkspace(state));
+  const base = epoch;
+  const run = saveTail.then(() => {
+    if (base !== epoch) throw new WorkspaceConflictError();
+    return putWorkspace(state);
+  });
   saveTail = run.catch(() => undefined);
   return run;
 }
@@ -618,9 +629,12 @@ async function putWorkspace(state: IntradayEdgeState): Promise<IntradayWorkspace
     })),
   };
   try {
-    return workspaceFromWire(await api.putDeskState({ revision: lastRevision, state: body }));
+    return workspaceFromWire(await api.putDeskState({ revision: lastRevision, state: body }), true);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) throw new WorkspaceConflictError();
+    if (err instanceof ApiError && err.status === 409) {
+      epoch += 1; // drafts queued behind this one were built on the stale view too
+      throw new WorkspaceConflictError();
+    }
     throw err;
   }
 }

@@ -13,6 +13,7 @@ from tradex_application.desk.workspace import (
     RoutineProgress,
     hydrate_workspace,
     roll_trading_day,
+    sync_heatmap,
 )
 from tradex_domain.risk_budget import RiskLimits
 
@@ -81,6 +82,13 @@ def test_next_trading_day_archives_and_resets():
     assert out.news_events == ()
     assert out.journal_entries == friday_state().journal_entries
     assert out.revenge_cooldown_active is True
+
+
+def test_earlier_heatmap_session_does_not_make_the_roll_wipe_the_watchlist():
+    synced = sync_heatmap(friday_state(), [], heatmap_as_of="2026-12-17")
+    assert synced.trading_day.date == "2026-12-18"
+    assert roll_trading_day(synced, FRI) is synced
+    assert [c.id for c in roll_trading_day(synced, FRI).candidates][:2] == ["W1", "W2"]
 
 
 def test_banner_waits_for_step_4():

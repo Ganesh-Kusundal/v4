@@ -119,7 +119,7 @@ def test_blank_fresh_day() -> None:
     assert state.sectors[0].liquid_peers == ("HDFCBANK", "ICICIBANK", "AXISBANK")
 
 
-def test_heatmap_sync_replaces_sectors_and_uses_heatmap_date() -> None:
+def test_heatmap_sync_replaces_sectors_and_leaves_the_date() -> None:
     from tradex_application.desk.workspace import HeatmapSector as HS
 
     state = build_blank_fresh_day("2026-12-01")
@@ -138,7 +138,7 @@ def test_heatmap_sync_replaces_sectors_and_uses_heatmap_date() -> None:
         ],
         heatmap_as_of="2026-12-04",
     )
-    assert synced.trading_day.date == "2026-12-04"
+    assert synced.trading_day.date == "2026-12-01"
     assert synced.sectors[0].change_pct == 1.25 and synced.sectors[0].status == "Strong"
     kept = sync_heatmap(state, [], heatmap_as_of=None)
     assert kept.trading_day.date == "2026-12-01" and kept.sectors == ()

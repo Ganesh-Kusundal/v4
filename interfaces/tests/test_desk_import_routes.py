@@ -73,17 +73,36 @@ def test_failed_news_is_stored_and_fails_gate_4():
     assert body["candidates"][0]["gate_result"]["catalyst_passed"] is False
 
 
-def test_symbol_no_source_recognises_is_not_stored(monkeypatch):
+def _typo_gather(monkeypatch, bad=("NOTREAL",)):
     real = desk_routes.gather_inputs
 
     def gather(symbol, *a, **kw):
         inputs, failed = real(symbol, *a, **kw)
-        return inputs, (SOURCE_NAMES if symbol == "NOTREAL" else failed)
+        # the shared index fetch still succeeds for an unknown symbol
+        return inputs, ([n for n in SOURCE_NAMES if n != "nifty_bars"] if symbol in bad else failed)
 
     monkeypatch.setattr(desk_routes, "gather_inputs", gather)
-    body = _post(_client(), ["NOTREAL", "RELIANCE"], source="Manual").json()
-    assert sorted(body["import_errors"]["NOTREAL"]) == sorted(SOURCE_NAMES)
+
+
+def test_symbol_no_source_recognises_is_not_stored(monkeypatch):
+    _typo_gather(monkeypatch)
+    c = _client()
+    rev = c.get("/api/desk/state").json()["revision"]
+    body = _post(c, ["NOTREAL", "RELIANCE"], source="Manual").json()
+    assert "nifty_bars" not in body["import_errors"]["NOTREAL"]
     assert list(_rows(body)) == ["RELIANCE"]
+    assert body["revision"] == rev + 1
+
+
+def test_import_of_only_unrecognised_symbols_stores_nothing_and_keeps_the_revision(monkeypatch):
+    _typo_gather(monkeypatch, bad=("NOTREAL", "RELAINCE"))
+    c = _client()
+    rev = c.get("/api/desk/state").json()["revision"]
+    r = _post(c, ["NOTREAL", "RELAINCE"], source="Manual")
+    body = r.json()
+    assert r.status_code == 200 and body["candidates"] == []
+    assert set(body["import_errors"]) == {"NOTREAL", "RELAINCE"}
+    assert body["revision"] == rev
 
 
 def test_second_import_keeps_answers_status_and_plan():

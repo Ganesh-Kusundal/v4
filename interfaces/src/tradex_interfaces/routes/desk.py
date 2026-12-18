@@ -362,7 +362,8 @@ def create_desk_router(
                 and req.catalyst_type != "None" else None,
                 orb_minutes=req.orb_minutes if req else 15,
             )
-            if set(failed) == set(SOURCE_NAMES):
+            # nifty_bars is the shared index fetch: it succeeds for any typo'd symbol
+            if set(failed) >= set(SOURCE_NAMES) - {"nifty_bars"}:
                 return None, list(failed)
             try:
                 return assemble_candidate(inputs, b.limits), list(failed)

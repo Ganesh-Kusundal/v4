@@ -473,8 +473,10 @@ def sync_heatmap(
     *,
     heatmap_as_of: str | None,
 ) -> DeskState:
-    """``syncServerHeatmapFromIndianMarket``: sectors replaced wholesale, the
-    trading-day date takes the heatmap's session day (never a wall-clock day)."""
+    """``syncServerHeatmapFromIndianMarket``: sectors replaced wholesale. The
+    trading-day date is owned by ``roll_trading_day``: the heatmap's session is
+    usually the previous day, and writing it back made the next roll wipe the
+    watchlist. ``heatmap_as_of`` is accepted for callers but not stored."""
     sectors = tuple(
         SectorPerformance(
             sector=s.sector,
@@ -487,9 +489,7 @@ def sync_heatmap(
         )
         for s in heatmap_sectors
     )
-    td = state.trading_day
-    new_td = replace(td, date=heatmap_as_of or td.date) if td is not None else None
-    return replace(state, sectors=sectors, trading_day=new_td)
+    return replace(state, sectors=sectors)
 
 
 # ---------------------------------------------------------------------------

@@ -131,6 +131,36 @@ describe("intraday workspace over the server desk", () => {
     await expect(saveIntradayWorkspace(ws.state)).rejects.toBeInstanceOf(WorkspaceConflictError);
   });
 
+  it("a save queued before an import landed is refused, not sent with the fresh revision", async () => {
+    vi.mocked(api.getDeskState).mockResolvedValue(WIRE);
+    const ws = await fetchIntradayWorkspace();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.mocked(api.putDeskState).mockImplementationOnce(async () => {
+      await gate;
+      throw new ApiError("stale revision", 409, "stale_revision");
+    });
+    vi.mocked(api.importDeskCandidates).mockResolvedValue({ ...WIRE, revision: 5, candidates: [RELIANCE_WIRE] });
+    const a = saveIntradayWorkspace(ws.state);
+    const b = saveIntradayWorkspace(ws.state); // draft built before the import
+    await importIndianCandidateFromMarket({ symbol: "RELIANCE" });
+    release();
+    await expect(a).rejects.toBeInstanceOf(WorkspaceConflictError);
+    await expect(b).rejects.toBeInstanceOf(WorkspaceConflictError);
+    expect(vi.mocked(api.putDeskState)).toHaveBeenCalledTimes(1);
+  });
+
+  it("a save queued behind a 409 is not sent on the stale view", async () => {
+    vi.mocked(api.getDeskState).mockResolvedValue(WIRE);
+    const ws = await fetchIntradayWorkspace();
+    vi.mocked(api.putDeskState).mockRejectedValueOnce(new ApiError("stale revision", 409, "stale_revision"));
+    const a = saveIntradayWorkspace(ws.state);
+    const b = saveIntradayWorkspace(ws.state);
+    await expect(a).rejects.toBeInstanceOf(WorkspaceConflictError);
+    await expect(b).rejects.toBeInstanceOf(WorkspaceConflictError);
+    expect(vi.mocked(api.putDeskState)).toHaveBeenCalledTimes(1);
+  });
+
   it("imports through the server and returns the measured candidate", async () => {
     vi.mocked(api.getDeskState).mockResolvedValue(WIRE);
     vi.mocked(api.importDeskCandidates).mockResolvedValue({ ...WIRE, revision: 5, candidates: [RELIANCE_WIRE] });
