@@ -436,3 +436,35 @@ def test_build_backtest_report_empty_series_returns_null_metadata_and_calendar()
         "best_month": None,
         "worst_month": None,
     }
+
+
+def test_build_backtest_report_includes_bar_zero_drawdown_from_capital() -> None:
+    times = [
+        datetime(2026, 1, 1, 15, 30, tzinfo=IST_ZONE),
+        datetime(2026, 1, 2, 15, 30, tzinfo=IST_ZONE),
+    ]
+    points = [
+        {"time": int(times[0].timestamp()), "value": 95_000.0},
+        {"time": int(times[1].timestamp()), "value": 105_000.0},
+    ]
+    res = SimpleNamespace(
+        fills=[],
+        total_return=0.05,
+        volatility=0.0,
+        sortino=0.0,
+        sharpe=0.0,
+        exposure=0.0,
+    )
+    report = build_backtest_report(
+        res,
+        equity_points=points,
+        bar_times=times,
+        closes=[100.0, 105.0],
+        capital=100_000.0,
+        to_epoch=lambda ts: int(ts.timestamp()),
+    )
+    m = report["metrics"]
+    assert m["net_profit"] == pytest.approx(5_000.0)
+    assert m["max_drawdown"] == pytest.approx(-0.05)
+    assert m["max_drawdown_amount"] == pytest.approx(5_000.0)
+    assert m["recovery_factor"] == pytest.approx(1.0)

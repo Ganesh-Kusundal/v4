@@ -519,6 +519,11 @@ def build_backtest_report(
     benchmark = [{"time": p["time"], "value": v} for p, v in zip(equity_points, held, strict=False)]
 
     equity_values = [p["value"] for p in equity_points]
+    dd_values = (
+        [float(capital), *equity_values]
+        if equity_values and math.isfinite(capital)
+        else equity_values
+    )
     net_profit = equity_points[-1]["value"] - capital if equity_points else None
     days = (bar_times[-1] - bar_times[0]).total_seconds() / 86400 if bar_times else 0
     if bar_times:
@@ -534,7 +539,7 @@ def build_backtest_report(
 
     cagr_val = None if intraday else cagr(float(result.total_return), days)
     raw_max_dd = getattr(result, "max_drawdown", None)
-    max_dd = max_drawdown(equity_values) if raw_max_dd is None else float(raw_max_dd)
+    max_dd = max_drawdown(dd_values) if raw_max_dd is None else float(raw_max_dd)
     raw_sharpe = getattr(result, "sharpe", None)
     sharpe_val = None if raw_sharpe is None else float(raw_sharpe)
     durations = drawdown_durations_days(equity_points)
@@ -553,9 +558,9 @@ def build_backtest_report(
             "benchmark_return": total_return(held) if held else None,
             "cagr": cagr_val,
             "max_drawdown": max_dd,
-            "max_drawdown_amount": max_drawdown_amount(equity_values) if equity_values else None,
+            "max_drawdown_amount": max_drawdown_amount(dd_values) if equity_values else None,
             "recovery_factor": (
-                recovery_factor(net_profit, equity_values) if net_profit is not None else None
+                recovery_factor(net_profit, dd_values) if net_profit is not None else None
             ),
             "sharpe": sharpe_val,
             "volatility": float(result.volatility),
