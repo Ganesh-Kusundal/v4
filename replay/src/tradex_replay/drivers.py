@@ -315,7 +315,12 @@ class ReplayRun:
     ) -> None:
         self.run_id = run_id
         self._factory = pipeline_factory
-        self._events = list(events)
+        event_list = list(events)
+        self._events = event_list
+        self._warmup_count = min(
+            max(int(getattr(events, "warmup_count", 0) or 0), 0),
+            len(event_list),
+        )
         self._sleep = sleep
         self.pipeline: Pipeline = pipeline_factory()
         self.cursor: int = 0
@@ -333,6 +338,14 @@ class ReplayRun:
         ):
             raise self.pipeline.pipeline_errors[0]
 
+    def _step_current(self) -> None:
+        is_warmup = self.cursor < self._warmup_count
+        self.pipeline.step(self._events[self.cursor], warmup=is_warmup)
+        self.cursor += 1
+        self._check_abort()
+        if is_warmup and self.cursor == self._warmup_count:
+            self.pipeline.end_warmup()
+
     def play(self) -> None:
         """Step from the cursor to the end of the tape (unless paused).
 
@@ -343,9 +356,7 @@ class ReplayRun:
         while self.cursor < len(self._events):
             if self.paused:
                 return
-            self.pipeline.step(self._events[self.cursor])
-            self.cursor += 1
-            self._check_abort()
+            self._step_current()
             if self._sleep is not None and self.cursor < len(self._events):
                 self._sleep(1.0 / self.speed)
 
@@ -361,9 +372,7 @@ class ReplayRun:
         """Advance one event. Returns False at the end of the tape."""
         if self.cursor >= len(self._events):
             return False
-        self.pipeline.step(self._events[self.cursor])
-        self.cursor += 1
-        self._check_abort()
+        self._step_current()
         return True
 
     def seek(self, ts: datetime) -> None:
@@ -376,9 +385,7 @@ class ReplayRun:
             event_ts = getattr(self._events[self.cursor], "timestamp", None)
             if event_ts is not None and event_ts > ts:
                 break
-            self.pipeline.step(self._events[self.cursor])
-            self.cursor += 1
-            self._check_abort()
+            self._step_current()
 
 
 __all__ = ["BacktestResult", "ReplayRun", "last_mark_per_timestamp", "run_backtest"]

@@ -310,6 +310,8 @@ class Pipeline:
         self._bridge_pending.clear()
         self._claimed_signal_ids.clear()
         self._claimed_strategy_ids.clear()
+        self.strategy_engine.reset_warmup_state()
+        self._bar_count_by_instrument.clear()
 
     # -- bus handlers (the one recording + protection wiring) ------------
 
@@ -683,11 +685,20 @@ class Pipeline:
                 self._record_mtm(event.timestamp)
             elif isinstance(event, Quote):
                 self._set_clock(event.timestamp)
+                if warmup:
+                    self.strategy_engine.begin_warmup()
+                    try:
+                        self.bus.publish(event)
+                    finally:
+                        self.strategy_engine.end_warmup()
+                    return collected
                 self.bus.publish(event)
                 if use_bridge:
                     self._capture_claimed()
                     self._capture_recorded(event.instrument.instrument_id)
             elif isinstance(event, Fill):
+                if warmup:
+                    return collected
                 self.bus.publish(OrderFilled(fill=event))
                 if use_bridge:
                     self._capture_claimed()

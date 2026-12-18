@@ -269,6 +269,12 @@ class ReactiveStrategyEngine:
         """Leave warmup; the next bar is a requested-window bar."""
         self._warmup = False
 
+    def reset_warmup_state(self) -> None:
+        """Reset bar counters and clear pending orders accumulated during warmup."""
+        self._bar_count = 0
+        self._bar_count_by_instrument.clear()
+        self._pending.clear()
+
     def _make_context(self, **overrides: Any) -> StrategyContext:
         """Create a StrategyContext with current engine state.
 
@@ -787,6 +793,8 @@ class ReactiveStrategyEngine:
         exactly which strategy version produced each order (parity review
         area #5: strategies are versioned artifacts).
         """
+        if self._warmup:
+            return
         if not isinstance(result, Signal):
             return
         strategy_id = strategy.strategy_id
