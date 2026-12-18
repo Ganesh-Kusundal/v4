@@ -367,10 +367,11 @@ MCP-only (`MCP_ONLY_TOOL_NAMES`), not offered to the in-app chat agent.
 `TRADEX_RULE_SETS=name1,name2` names the files a session trades; `boot()` loads them
 (`load_rule_set_strategies`) when wiring strategies. A session that names rule sets
 trades only those (the examples are off, and live refuses to also name
-`TRADEX_STRATEGY_IDS`). Boot refuses, naming the file: a symbol not in
-`TRADEX_FEED_INSTRUMENTS`; a file `risk_fraction` that differs from the session's
-(a file never changes sizing); and, in live, no passing validation report for the
-exact file (an edited file is a new identity).
+`TRADEX_STRATEGY_IDS`). Boot refuses, naming the file: a file that cannot be loaded
+(missing, malformed or unsafe); a symbol not in `TRADEX_FEED_INSTRUMENTS`; two rule
+sets on one symbol; a file `risk_fraction` that differs from the session's (a file
+never changes sizing); and, in live, no passing validation report for the exact file
+(an edited file is a new identity).
 
 Every rule set runs behind `BarRollup` (`runtime/src/tradex_runtime/bar_rollup.py`),
 1m included: it feeds the rule set only complete bars rolled up from the session's

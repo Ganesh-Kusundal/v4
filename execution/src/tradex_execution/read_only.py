@@ -40,9 +40,14 @@ def open_reports_read_only(
     if not path.exists():
         return None
     store = open_read_only(ValidationReportStore, path, _rehydrate=rehydrate, _path=str(path))
-    if store._conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE name = 'tradex_validation_report'"
-    ).fetchone():
+    try:
+        has_table = store._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'tradex_validation_report'"
+        ).fetchone()
+    except BaseException:
+        store.close()
+        raise
+    if has_table:
         return store
     store.close()
     return None

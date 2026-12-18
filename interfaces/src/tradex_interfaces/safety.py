@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -41,6 +43,10 @@ from tradex_execution.reconciliation import (  # noqa: F401 — lane-5e adoption
     position_instrument_id,
     read_venue_positions,
     unsettled_local_instruments,
+)
+from tradex_execution.validation_report_store import (
+    ValidationReportStore,
+    ValidationReportStoreError,
 )
 from tradex_runtime.reconciliation_monitor import (
     ReconciliationMonitorSeams,
@@ -323,23 +329,42 @@ def _registry_runtimes(registry: Any) -> list[Any]:
     return list(list_all())
 
 
-_RULE_SET_PREFIX = "ruleset:"
+# Only an identity the rule-set files mint reads the brain store; a plain id that
+# merely starts with ``ruleset:`` stays on the session store.
+_RULE_SET_ID = re.compile(r"ruleset:[a-z0-9][a-z0-9-]{2,39}@[0-9a-f]{12}")
+
+# A brain store that cannot be read is "not evaluated", never a failed response.
+_BRAIN_READ_ERRORS = (sqlite3.Error, OSError, ValueError, ValidationReportStoreError)
 
 
-def _rule_set_standing(strategy_id: str) -> tuple[str, Any | None]:
-    """``(store status, latest report)`` for a rule-set identity, from the brain store.
+def _open_brain_reports() -> ValidationReportStore | None:
+    """The brain store's reports, opened read-only: never created, ``None`` when unreadable.
 
     A rule set is validated by ``rule_set_validate`` into the brain store, not the
-    session's store. That file is opened read-only: a status read must not create it,
-    and a missing file or table is "not evaluated".
+    session's store. A missing file or table is "not evaluated"; so is a file that
+    cannot be read, which is logged.
     """
-    store = open_reports_read_only(brain_store_path(), rehydrate_report)
-    if store is None:
+    path = brain_store_path()
+    try:
+        return open_reports_read_only(path, rehydrate_report)
+    except _BRAIN_READ_ERRORS:
+        log.warning("brain store %s is unreadable; rule sets read as not evaluated", path,
+                    exc_info=True)
+        return None
+
+
+def _rule_set_standing(
+    brain: ValidationReportStore | None, strategy_id: str,
+) -> tuple[str, Any | None]:
+    """``(store status, latest report)`` for a rule-set identity, from the open brain store."""
+    if brain is None:
         return "not_evaluated", None
     try:
-        return store.promotion_status(strategy_id), store.latest(strategy_id)
-    finally:
-        store.close()
+        return brain.promotion_status(strategy_id), brain.latest(strategy_id)
+    except _BRAIN_READ_ERRORS:
+        log.warning("brain store report for %s is unreadable; reading as not evaluated",
+                    strategy_id, exc_info=True)
+        return "not_evaluated", None
 
 
 def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
@@ -360,12 +385,25 @@ def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
     # engine (no strategy wiring) degrades to zeros rather than failing the
     # whole report — the lifecycle columns below are still worth reading.
     engine = getattr(session, "strategy_engine", None)
+    ids = [str(getattr(getattr(r, "artifact", None), "strategy_id", "") or "") for r in runtimes]
+    # One open per report, and none at all when no rule set is registered.
+    brain = _open_brain_reports() if any(_RULE_SET_ID.fullmatch(i) for i in ids) else None
+    try:
+        return tuple(_rows_for(runtimes, ids, store, brain, engine))
+    finally:
+        if brain is not None:
+            brain.close()
+
+
+def _rows_for(
+    runtimes: list[Any], ids: list[str], store: Any, brain: ValidationReportStore | None,
+    engine: Any,
+) -> list[StrategySafety]:
     rows: list[StrategySafety] = []
-    for runtime in runtimes:
+    for runtime, strategy_id in zip(runtimes, ids, strict=True):
         artifact = getattr(runtime, "artifact", None)
-        strategy_id = str(getattr(artifact, "strategy_id", "") or "")
-        if strategy_id.startswith(_RULE_SET_PREFIX):
-            status, report = _rule_set_standing(strategy_id)
+        if _RULE_SET_ID.fullmatch(strategy_id):
+            status, report = _rule_set_standing(brain, strategy_id)
         elif store is not None:
             status, report = store.promotion_status(strategy_id), store.latest(strategy_id)
         else:

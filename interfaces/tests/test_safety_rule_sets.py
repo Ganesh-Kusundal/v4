@@ -19,10 +19,10 @@ def runtime(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _report(strategy_id: str) -> TradeValidationReport:
+def _report(strategy_id: str, oos_sharpe: float = 2.5) -> TradeValidationReport:
     return TradeValidationReport(
         report_id=f"rep-{strategy_id}", strategy_id=strategy_id, parameter_set_hash="h1",
-        oos_sharpe=2.5, oos_round_trips=140, oos_fills=190, oos_span_days=120.0,
+        oos_sharpe=oos_sharpe, oos_round_trips=140, oos_fills=190, oos_span_days=120.0,
         expectancy=25.0, profit_factor=1.9, max_drawdown_pct=-8.0, deflated_sharpe=1.2,
         param_stability_share_of_grid=0.7, net_pnl_at_2x_costs=500.0, bar_frequency="1d",
     )
@@ -43,11 +43,11 @@ def _rows(session):
     return {r.strategy_id: r for r in build_safety_report(session).strategies}
 
 
-def _save_in_brain_store(strategy_id: str) -> None:
+def _save_in_brain_store(strategy_id: str, oos_sharpe: float = 2.5) -> None:
     path = brain_store_path()
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     store = ValidationReportStore(path, rehydrate=rehydrate_report)
-    store.save(_report(strategy_id))
+    store.save(_report(strategy_id, oos_sharpe))
     store.close()
 
 
@@ -77,3 +77,48 @@ def test_other_ids_still_read_the_session_store():
     rows = _rows(_session("sma_cross", "rsi", store=session_store))
     assert rows["rsi"].promotion_status == "promotable"
     assert rows["sma_cross"].promotion_status == "not_evaluated"
+
+
+def test_a_stored_failing_report_is_not_promotable():
+    _save_in_brain_store(IDENTITY, oos_sharpe=0.1)
+    row = _rows(_session(IDENTITY))[IDENTITY]
+    assert row.promotion_status == "not_promotable"
+    assert row.promotion_failures
+
+
+def test_an_unreadable_brain_store_reads_not_evaluated_and_the_report_survives():
+    path = brain_store_path()
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"this is not a sqlite database" * 100)
+    report = build_safety_report(_session(IDENTITY, "sma_cross"))
+    rows = {r.strategy_id: r for r in report.strategies}
+    assert rows[IDENTITY].promotion_status == "not_evaluated"
+    assert set(rows) == {IDENTITY, "sma_cross"}
+    assert report.to_wire()["reconciliation"]["refusing_severities"]
+
+
+def test_a_id_that_only_starts_with_ruleset_reads_the_session_store():
+    odd = "ruleset:not-a-minted-identity"
+    _save_in_brain_store(odd)  # must not be consulted
+    session_store = ValidationReportStore(":memory:", rehydrate=rehydrate_report)
+    assert _rows(_session(odd, store=session_store))[odd].promotion_status == "not_evaluated"
+    session_store.save(_report(odd))
+    assert _rows(_session(odd, store=session_store))[odd].promotion_status == "promotable"
+
+
+def test_the_brain_store_is_opened_once_per_report(monkeypatch):
+    import tradex_interfaces.safety as safety
+
+    other = "ruleset:other-set-v1@ffffffffffff"
+    _save_in_brain_store(IDENTITY)
+    opens = []
+    real = safety.open_reports_read_only
+    monkeypatch.setattr(safety, "open_reports_read_only",
+                        lambda *a: opens.append(a) or real(*a))
+    rows = _rows(_session(IDENTITY, other, "sma_cross"))
+    assert len(opens) == 1
+    assert rows[IDENTITY].promotion_status == "promotable"
+    assert rows[other].promotion_status == "not_evaluated"
+    opens.clear()
+    _rows(_session("sma_cross"))
+    assert opens == []
