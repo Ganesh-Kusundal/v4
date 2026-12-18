@@ -183,3 +183,32 @@ def test_apply_fill_skips_rejected_order() -> None:
     bus.publish(OrderFilled(fill=fake_fill))
     # No crash; engine logs the unknown order.
     assert True
+
+
+def test_inbound_terminal_fill_releases_cid_side_table_entry() -> None:
+    """A filled order's _cid_for_order entry must not leak for the process life.
+
+    Cancel paths pop it; the fill paths never did, so a long live session
+    grew one entry per filled order. The inbound door (which completes
+    unknown orders as minimal FILLED) must release it too.
+    """
+    from tradex_domain.value_objects import CorrelationId
+
+    bus = ReactiveBus()
+    engine = ExecutionEngine(bus=bus, fill_source=SimulatedFillSource())
+    oid = OrderId(value="oid-cid")
+    engine._cid_for_order[oid] = CorrelationId("cid-1")  # noqa: SLF001
+
+    bus.publish(
+        OrderFilled(
+            fill=Fill(
+                order_id=oid,
+                instrument=Equity.of("NSE", "TEST"),
+                side=OrderSide.BUY,
+                quantity=Quantity(value=Decimal("1")),
+                price=Price(value=Decimal("100")),
+            )
+        )
+    )
+
+    assert oid not in engine._cid_for_order  # noqa: SLF001

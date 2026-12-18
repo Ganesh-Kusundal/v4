@@ -94,7 +94,7 @@ def _write_v1_rows(db: Path, n: int = 1) -> None:
     con = sqlite3.connect(db)
     previous = ses.GENESIS_HASH
     for i in range(n):
-        payload = ses._encode(OrderPlaced(order=_order(f"legacy-{i}")))
+        payload = ses._encode_pickle(OrderPlaced(order=_order(f"legacy-{i}")))
         digest = ses._row_hash(
             i + 1, "orders", "OrderPlaced", f"legacy-id-{i}", None,
             payload, f"2026-01-0{i + 1}T00:00:00+00:00", 1, previous,
@@ -348,13 +348,14 @@ def test_count_and_last_sequence_are_account_aware(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_current_version_is_two() -> None:
-    """The account-scope change is a version bump, not a silent relabelling.
+def test_the_current_version_is_three() -> None:
+    """The codec change is a version bump, not a silent relabelling.
 
-    ``SCHEMA_VERSION`` moving to 2 is what makes the decoder registry
-    load-bearing: the rows below were written under 1 and stay that way.
+    ``SCHEMA_VERSION`` moving to 3 (JSON payloads over the account-scoped
+    stream ids of version 2) is what makes the decoder registry load-bearing:
+    the rows below were written under 1 and stay that way.
     """
-    assert SCHEMA_VERSION == 2
+    assert SCHEMA_VERSION == 3
 
 
 def test_a_v1_log_replays_with_verification_passing(tmp_path: Path) -> None:
@@ -389,7 +390,7 @@ def test_v1_and_v2_rows_hash_differently_and_both_verify(tmp_path: Path) -> None
     """
     from tradex_execution import sqlite_event_store as ses
 
-    payload = ses._encode(OrderPlaced(order=_order("o-1")))
+    payload = ses._encode_pickle(OrderPlaced(order=_order("o-1")))
 
     legacy = ses._row_hash(
         1, "orders", "OrderPlaced", "id-1", None,

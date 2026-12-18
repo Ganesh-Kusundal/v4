@@ -16,7 +16,7 @@ events(
     event_type      TEXT    NOT NULL,        -- fully-qualified class name
     event_id        TEXT    NOT NULL UNIQUE, -- UUID4 minted on append
     correlation_id  TEXT,                    -- from DomainEvent.correlation_id
-    payload         TEXT    NOT NULL,        -- pickle+base64
+    payload         TEXT    NOT NULL,        -- JSON (v3+); pickle+base64 (v1-v2)
     created_at      TEXT    NOT NULL,        -- ISO-8601 UTC
     schema_version  INTEGER NOT NULL DEFAULT 1,
     prev_hash       TEXT,                    -- event_hash of the preceding row
@@ -88,6 +88,7 @@ from typing import cast
 from tradex_domain.errors import SDKError
 from tradex_domain.events import DomainEvent
 from tradex_domain.execution import Fill
+from tradex_domain.serialization import from_dict, to_dict
 
 from tradex_execution._sqlite import configure_sqlite
 
@@ -136,7 +137,13 @@ def _infer_stream(event: DomainEvent) -> str:
 #: row's hash, so the hash function is version-keyed too (see
 #: :func:`_row_hash`) and the v1 decoder registered below keeps the v1 rows
 #: verifiable as written.
-SCHEMA_VERSION = 2
+#:
+#: Version 3 changed the payload ENCODING from pickle+base64 to JSON via
+#: :func:`tradex_domain.serialization.to_dict`. Pickle decoders stay
+#: registered for versions 1 and 2 — history is read-only under them, never
+#: rewritten — so a class move or rename can no longer brick replay of rows
+#: written before this build.
+SCHEMA_VERSION = 3
 
 #: The ``prev_hash`` of the very first event in a log. Any other value at the
 #: head of a chain means the earliest rows were removed, which is a legitimate
@@ -254,15 +261,14 @@ def stream_suffix(stream_id: str) -> str:
 # ---------------------------------------------------------------------------
 # Schema-version decoder registry
 # ---------------------------------------------------------------------------
-# A decoder maps a stored payload (plus the row's schema_version) back to a
-# DomainEvent. The CURRENT version's decoder is the plain unpickle; older
-# versions register their own so a bump never invalidates history. The registry
-# is the mechanism that makes "old history still decodes" true by construction
-# rather than by hope.
-_DECODERS: dict[int, Callable[[bytes], DomainEvent]] = {}
+# A decoder maps the stored payload TEXT back to a DomainEvent. The current
+# version's decoder is the JSON codec; older versions register their own so a
+# bump never invalidates history. The registry is the mechanism that makes
+# "old history still decodes" true by construction rather than by hope.
+_DECODERS: dict[int, Callable[[str], DomainEvent]] = {}
 
 
-def register_decoder(version: int, decoder: Callable[[bytes], DomainEvent]) -> None:
+def register_decoder(version: int, decoder: Callable[[str], DomainEvent]) -> None:
     """Register *decoder* as the reader for events stored under *version*.
 
     Call this for EVERY version that exists in any log the platform must still
@@ -755,29 +761,46 @@ def _is_safe_identifier(text: str) -> bool:
 _DEDUP_COLUMNS = "fingerprint TEXT, seen_at TEXT"
 
 
-#: Version 1 is the retired format: bare stream names and no account columns.
-#: Its decoder is the plain unpickle, and its rows are verified with the v1
-#: hash function. Registered at import, and its entry is kept forever — a
-#: version bump retires a version, it does not delete it.
-register_decoder(1, _unpickle)
-
-#: Version 2 is the current format: account-scoped stream ids. Its decoder is
-#: the same pickle (the payload itself is unchanged — only ``stream_id``
-#: moved), but its rows are hashed over the scoped id, so the version is also
-#: marked scoped. A v1 row and a v2 row for the same order therefore hash to
-#: different digests, and both are honest — which is exactly why the hash
-#: function is keyed on the version rather than applied uniformly.
-register_decoder(SCHEMA_VERSION, _unpickle)
-mark_scoped_version(SCHEMA_VERSION)
-
-
 def _encode(event: DomainEvent) -> str:
-    """Pickle the event and base64-encode it for TEXT storage."""
+    """Serialize the event as JSON for TEXT storage (schema version 3+)."""
+    return json.dumps(to_dict(event), separators=(",", ":"), sort_keys=True)
+
+
+def _encode_pickle(event: DomainEvent) -> str:
+    """The retired v1/v2 encoding, kept for tests that fabricate legacy rows."""
     return base64.b64encode(pickle.dumps(event)).decode("ascii")
 
 
+def _pickle_payload(payload: str) -> DomainEvent:
+    """Decoder for versions 1 and 2: base64 text -> restricted unpickle."""
+    return _unpickle(base64.b64decode(payload))
+
+
+def _decode_json(payload: str) -> DomainEvent:
+    """Decoder for version 3+: JSON text -> domain object graph."""
+    return cast(DomainEvent, from_dict(DomainEvent, json.loads(payload)))
+
+
+#: Versions 1 and 2 are READ-ONLY: their decoders exist so history written
+#: before the JSON codec still replays, and nothing writes them any more.
+#: Version 1 is the retired format — bare stream names, no account columns,
+#: verified with the v1 hash; version 2 added account-scoped stream ids (and
+#: with them the scoped hash). A version bump retires a version, it does not
+#: delete its decoder: an entry kept here is what keeps old rows honest.
+register_decoder(1, _pickle_payload)
+register_decoder(2, _pickle_payload)
+mark_scoped_version(2)
+
+#: Version 3 is the current format: JSON payloads via the domain
+#: serialization codec, account-scoped stream ids. Same scoped hash scheme
+#: as version 2 — the scope did not move again, only the payload encoding
+#: did — so the version is marked scoped for the same reason.
+register_decoder(SCHEMA_VERSION, _decode_json)
+mark_scoped_version(SCHEMA_VERSION)
+
+
 def _decode(payload: str, schema_version: int = SCHEMA_VERSION) -> DomainEvent:
-    """Reverse of ``_encode``, routed through the decoder for *schema_version*.
+    """Decode *payload* through the decoder registered for *schema_version*.
 
     A version with a registered decoder is decoded by it, so history written
     before a version bump keeps working. A version with NO registered decoder
@@ -791,11 +814,7 @@ def _decode(payload: str, schema_version: int = SCHEMA_VERSION) -> DomainEvent:
             f"in this build (can read {registered_versions()})",
         )
     try:
-        raw = base64.b64decode(payload)
-    except Exception as exc:  # noqa: BLE001 — any decode failure is unrecoverable
-        raise EventDecodeError(f"corrupt event payload: {exc}") from exc
-    try:
-        return decoder(raw)
+        return decoder(payload)
     except EventDecodeError:
         raise
     except Exception as exc:  # noqa: BLE001 — any decode failure is unrecoverable

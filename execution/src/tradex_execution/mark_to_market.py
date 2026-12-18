@@ -83,10 +83,8 @@ class MarkToMarketService:
         two is overwritten by a mark computed from the pre-fill position, and
         the fill is silently lost (M-1).
         """
-        current_quote = self._cache.get_quote(quote.instrument)
-        if current_quote is not None and quote.timestamp < current_quote.timestamp:
+        if not self._cache.update_quote_unless_stale(quote):
             return None
-        self._cache.update_quote(quote)
 
         with self._cache.position_lock(quote.instrument):
             position = self._cache.get_position(quote.instrument)

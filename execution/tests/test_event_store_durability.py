@@ -19,6 +19,7 @@ Both properties are enforced on read. A check that cannot fail is not a check.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from decimal import Decimal
 from pathlib import Path
@@ -121,6 +122,25 @@ def test_the_current_version_has_a_registered_decoder() -> None:
     assert SCHEMA_VERSION in registered_versions()
 
 
+def test_current_rows_are_stored_as_json_not_pickle(tmp_path: Path) -> None:
+    """Version 3 payloads are plain JSON — inspectable, diffable, no pickle."""
+    store = _store(tmp_path)
+    store.append(OrderPlaced(order=_order("o-1")))
+    store.close()
+
+    con = sqlite3.connect(tmp_path / "events.db")
+    try:
+        payload, version = con.execute(
+            "SELECT payload, schema_version FROM events"
+        ).fetchone()
+    finally:
+        con.close()
+    assert version == 3
+    data = json.loads(payload)
+    assert data["__type__"] == "tradex_domain.events.OrderPlaced"
+    assert "order" in data
+
+
 def test_an_unregistered_version_is_still_refused(tmp_path: Path) -> None:
     """A shape with no decoder must not be guessed at.
 
@@ -162,7 +182,7 @@ def _write_v1_rows(db: Path, n: int = 1) -> None:
     con = sqlite3.connect(db)
     previous = ses.GENESIS_HASH
     for i in range(n):
-        payload = ses._encode(OrderPlaced(order=_order(f"legacy-{i}")))
+        payload = ses._encode_pickle(OrderPlaced(order=_order(f"legacy-{i}")))
         digest = ses._row_hash(
             i + 1, "orders", "OrderPlaced", f"legacy-id-{i}", None,
             payload, f"2026-01-0{i + 1}T00:00:00+00:00", 1, previous,
@@ -180,6 +200,65 @@ def _write_v1_rows(db: Path, n: int = 1) -> None:
         previous = digest
     con.commit()
     con.close()
+
+
+def _write_v2_rows(db: Path, n: int = 1) -> None:
+    """Write rows in the exact shape version 2 was written in.
+
+    Version 2 is the account-SCOPED pickle format: ``"{broker}:{account}:"``
+    stream ids and a pickle+base64 payload — the encoding version 3 retired.
+    The rows are chained by hand through the scoped hash, exactly as a
+    v2-era build wrote them.
+    """
+    from tradex_execution import sqlite_event_store as ses
+
+    store = ses.SQLiteEventStore(db)
+    store.close()
+
+    con = sqlite3.connect(db)
+    previous = ses.GENESIS_HASH
+    for i in range(n):
+        payload = ses._encode_pickle(OrderPlaced(order=_order(f"v2-{i}")))
+        digest = ses._row_hash(
+            i + 1, "DHAN:acc1:orders", "OrderPlaced", f"v2-id-{i}", None,
+            payload, f"2026-02-0{i + 1}T00:00:00+00:00", 2, previous,
+        )
+        con.execute(
+            "INSERT INTO events (sequence, stream_id, event_type, event_id, "
+            "correlation_id, payload, created_at, schema_version, "
+            "prev_hash, event_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                i + 1, "DHAN:acc1:orders", "OrderPlaced", f"v2-id-{i}", None,
+                payload, f"2026-02-0{i + 1}T00:00:00+00:00", 2,
+                previous, digest,
+            ),
+        )
+        previous = digest
+    con.commit()
+    con.close()
+
+
+def test_v2_pickle_rows_still_replay_after_the_json_bump(tmp_path: Path) -> None:
+    """THE codec-migration test: pickle is read-only, not gone.
+
+    Version 3 replaced the payload encoding, but every log written under
+    versions 1-2 is still on disk. Those rows must verify AND decode through
+    their own registered decoders — a bump that orphaned them would make the
+    durable log unreadable, which is the regression the registry exists to
+    prevent.
+    """
+    db = tmp_path / "events.db"
+    _write_v2_rows(db, n=2)
+
+    store = _store(tmp_path)
+    try:
+        events = list(store.replay("orders"))
+        assert [e.order.order_id.value for e in events] == ["v2-0", "v2-1"]  # type: ignore[union-attr]
+        # And new appends are JSON — the two encodings coexist in one chain.
+        store.append(OrderPlaced(order=_order("v3-new")))
+        assert len(list(store.replay("orders"))) == 3
+    finally:
+        store.close()
 
 
 def test_a_registered_legacy_decoder_reads_its_own_version(
@@ -200,9 +279,9 @@ def test_a_registered_legacy_decoder_reads_its_own_version(
 
     seen: list[bytes] = []
 
-    def _v1_decoder(raw: bytes):
-        seen.append(raw)
-        return ses._unpickle(raw)
+    def _v1_decoder(payload: str):
+        seen.append(payload)
+        return ses._pickle_payload(payload)
 
     ses.register_decoder(1, _v1_decoder)
     reopened = _store(tmp_path)
@@ -250,7 +329,7 @@ def test_a_v1_log_and_a_v2_log_hash_differently_and_both_verify(
     """
     from tradex_execution import sqlite_event_store as ses
 
-    payload = ses._encode(OrderPlaced(order=_order("o-1")))
+    payload = ses._encode_pickle(OrderPlaced(order=_order("o-1")))
 
     legacy = ses._row_hash(
         1, "orders", "OrderPlaced", "id-1", None,
@@ -290,8 +369,8 @@ def test_history_survives_a_version_bump(tmp_path: Path, preserved_registry) -> 
     """THE forward-compatibility test: a bump must not invalidate history.
 
     Rows are written under the current version, then the build is simulated as
-    having moved on: ``SCHEMA_VERSION`` is bumped to 3 and a decoder is
-    registered for the retired version. The version-2 rows must STILL decode.
+    having moved on: ``SCHEMA_VERSION`` is bumped to 4 and a decoder is
+    registered for the retired version. The version-3 rows must STILL decode.
 
     Before the registry this raised ``EventDecodeError`` on every old row, so a
     routine version bump made the entire durable log unreadable — precisely the
@@ -304,14 +383,14 @@ def test_history_survives_a_version_bump(tmp_path: Path, preserved_registry) -> 
     store.append(OrderFilled(fill=_fill("o-1")))
     store.close()
 
-    def _v2_decoder(raw: bytes):
-        return ses._unpickle(raw)
+    def _v2_decoder(payload: str):
+        return ses._pickle_payload(payload)
 
     # The retired version keeps its decoder — this is the whole point.
     ses.register_decoder(2, _v2_decoder)
     # ...and the build moves on to a new format.
-    ses.SCHEMA_VERSION = 3
-    ses.register_decoder(3, ses._unpickle)
+    ses.SCHEMA_VERSION = 4
+    ses.register_decoder(4, ses._decode_json)
 
     reopened = _store(tmp_path)
     try:
@@ -330,8 +409,8 @@ def test_a_new_row_after_a_bump_does_not_break_the_old_chain(
     """Old and new rows coexist: the bump is not a fork in the log.
 
     The rows are written under two different versions, which means two
-    different hash functions (version 2 hashes the account-scoped stream id,
-    version 3 the same scheme under a new number). Both verify, in one chain,
+    different hash functions (version 3 hashes the account-scoped stream id,
+    version 4 the same scheme under a new number). Both verify, in one chain,
     because the function is chosen by each row's own ``schema_version``.
     """
     ses = preserved_registry
@@ -340,8 +419,8 @@ def test_a_new_row_after_a_bump_does_not_break_the_old_chain(
     store.append(OrderPlaced(order=_order("o-1")))
     store.close()
 
-    ses.SCHEMA_VERSION = 3
-    ses.register_decoder(3, ses._unpickle)
+    ses.SCHEMA_VERSION = 4
+    ses.register_decoder(4, ses._decode_json)
     store = _store(tmp_path)
     store.append(OrderPlaced(order=_order("o-2")))
     store.close()
@@ -587,7 +666,7 @@ CREATE TABLE events (
 
 def _write_legacy_db(db: Path) -> None:
     """A database in the exact shape this store had BEFORE the chain existed."""
-    from tradex_execution.sqlite_event_store import _encode
+    from tradex_execution.sqlite_event_store import _encode_pickle
 
     con = sqlite3.connect(db)
     con.executescript(_LEGACY_DDL)
@@ -596,7 +675,7 @@ def _write_legacy_db(db: Path) -> None:
         event = OrderPlaced(order=_order(f"legacy-{i}"))
         rows.append((
             "orders", "OrderPlaced", f"legacy-id-{i}", None,
-            _encode(event), f"2026-01-0{i + 1}T00:00:00+00:00", 1,
+            _encode_pickle(event), f"2026-01-0{i + 1}T00:00:00+00:00", 1,
         ))
     con.executemany(
         "INSERT INTO events (stream_id, event_type, event_id, correlation_id, "

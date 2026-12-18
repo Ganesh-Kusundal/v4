@@ -200,6 +200,22 @@ class TradingCache(TradingCacheProtocol):
         with self._quotes_lock:
             return self._quotes.get(key)
 
+    def update_quote_unless_stale(self, quote: Quote) -> bool:
+        """Store *quote* only when it is not older than the cached one.
+
+        The staleness check and the write share one lock acquisition: a
+        ``get_quote`` followed by ``update_quote`` lets two concurrent quotes
+        both pass the check and lets the older one land last. Returns True
+        when the quote was stored.
+        """
+        key = self._instrument_key(quote.instrument)
+        with self._quotes_lock:
+            current = self._quotes.get(key)
+            if current is not None and quote.timestamp < current.timestamp:
+                return False
+            self._quotes[key] = quote
+            return True
+
     # ------------------------------------------------------------------
     # Snapshots
     # ------------------------------------------------------------------

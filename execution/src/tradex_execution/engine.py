@@ -1523,6 +1523,12 @@ class ExecutionEngine:
             raise RuntimeError("order_rejected_not_durable")
         self._order_manager.upsert(rejected)
         self._bus.publish(event)
+        # Terminal like a fill or a cancel: drop the cid side-table entry and
+        # release the reservation so the mapping does not outlive the order.
+        with self._cid_for_order_lock:
+            submit_cid = self._cid_for_order.pop(order.order_id, None)
+        if self._guard is not None and submit_cid is not None:
+            self._guard.release(submit_cid)
         if self._metrics is not None:
             self._metrics.counter("orders.rejected").inc()
 
@@ -1615,6 +1621,14 @@ class ExecutionEngine:
             # (which subscribes to OrderFilled) is short-circuited by the dedup
             # check in _apply_fill.
             self._record_applied_fill(fill)
+        # M3: drop the idempotency-side-table entry so the mapping does not
+        # outlive the book. Mirrors cancel()'s M2 step (line 2341-2344). The
+        # guard release must run AFTER record_result below: release() deletes
+        # only 'reserved' rows, so releasing first would delete the row that
+        # record_result then UPDATEs — the completed record would never be
+        # written and a retry would submit a second order.
+        with self._cid_for_order_lock:
+            submit_cid = self._cid_for_order.pop(fill.order_id, None)
         self._bus.publish(_filled_event)
         # The idempotency key is completed only here, once the money has
         # actually moved. Completing it before this point meant a mid-block
@@ -1630,6 +1644,8 @@ class ExecutionEngine:
                     correlation_id=cid,
                 ),
             )
+        if self._guard is not None and submit_cid is not None:
+            self._guard.release(submit_cid)
         return order
 
     def _require_cash_for_fill(self, fill: Fill, charged_fee: Decimal) -> None:
@@ -1967,6 +1983,12 @@ class ExecutionEngine:
                         self._order_manager.on_order_filled(latest, fill)
             # Order lock released before any deferred halt runs.
             self._drain_deferred(deferred)
+            # M3: drop the idempotency-side-table entry so the mapping does not
+            # outlive the order. The guard key itself is left alone: the submit
+            # pipeline owns completing it (record_result), and releasing a
+            # still-'reserved' row here could delete it before that lands.
+            with self._cid_for_order_lock:
+                self._cid_for_order.pop(fill.order_id, None)
             if outcome == "not_durable":
                 log.error(
                     "Inbound fill not durable; leaving the book unchanged for %s",

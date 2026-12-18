@@ -40,8 +40,15 @@ class FeeProcessor:
 
     @property
     def accrued(self) -> dict[str, Decimal]:
-        """Per-order brokerage accrual read surface (H2: replay cannot re-derive it)."""
-        return self._brokerage_accrued
+        """Per-order brokerage accrual read surface (H2: replay cannot re-derive it).
+
+        A copy, not the live dict: returning the internal mapping let any
+        holder zero an entry and reset the ₹20 cap mid-order. Retention is
+        deliberate (replay reads completed orders back) — one Decimal per
+        order is the accepted cost.
+        """
+        with self._brokerage_lock:
+            return dict(self._brokerage_accrued)
 
     def _order_id(self, fill: Fill) -> str:
         return fill.order_id.value if hasattr(fill.order_id, "value") else str(fill.order_id)

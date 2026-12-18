@@ -76,6 +76,30 @@ def _engine(store: InMemoryEventStore) -> ExecutionEngine:
     )
 
 
+def test_accrued_read_surface_is_a_copy_not_the_live_dict() -> None:
+    """Mutating the returned accrual dict must not reset the ₹20 cap.
+
+    `engine.accrued` re-exported the FeeProcessor's live dict, so any
+    holder could zero an entry mid-order and double-charge later partials
+    against a cap that looked unspent.
+    """
+    store = InMemoryEventStore()
+    engine = _engine(store)
+    try:
+        _seed_order(engine)
+        engine._apply_fill(OrderFilled(fill=_fill("f1")))  # noqa: SLF001
+        assert engine.accrued.get(OID.value) == Decimal("15")
+
+        snapshot = engine.accrued
+        snapshot[OID.value] = Decimal("0")
+        snapshot["injected"] = Decimal("999")
+
+        assert engine.accrued.get(OID.value) == Decimal("15")
+        assert "injected" not in engine.accrued
+    finally:
+        engine.shutdown()
+
+
 def test_duplicate_inbound_fill_does_not_advance_accrual() -> None:
     store = InMemoryEventStore()
     engine = _engine(store)

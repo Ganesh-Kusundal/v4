@@ -135,6 +135,14 @@ def to_dict(value: Any) -> Any:
         return str(value)
     if isinstance(value, Enum):
         return value.value
+    if isinstance(value, BaseException):
+        # Exceptions are not dataclasses but DO ride inside events
+        # (``ErrorOccurred.error``). They serialize as a marker plus their
+        # ``args``; ``_coerce`` rebuilds them on the way back.
+        return {
+            _TYPE_KEY: f"{type(value).__module__}.{type(value).__qualname__}",
+            "args": [to_dict(arg) for arg in value.args],
+        }
     if isinstance(value, tuple):
         return [to_dict(item) for item in value]
     if isinstance(value, list):
@@ -172,7 +180,21 @@ def _coerce(annotation: Any, value: Any) -> Any:
             except (TypeError, ValueError):
                 continue
         return value
-    if annotation is Any:
+    if annotation is Any or annotation is object:
+        return _revive_untyped(value)
+    if isinstance(annotation, type) and issubclass(annotation, BaseException):
+        revived = _revive_exception(value)
+        if revived is not None:
+            return revived
+        if isinstance(value, dict) and _TYPE_KEY in value:
+            # The class is gone from this build: keep the field an Exception
+            # (its declared contract) with the marker preserved in the text.
+            try:
+                return annotation(  # type: ignore[operator]
+                    f"{value.get(_TYPE_KEY)}: {value.get('args')}"
+                )
+            except Exception:  # noqa: BLE001 — fall through to the raw value
+                pass
         return value
     if annotation is Decimal:
         return Decimal(str(value))
@@ -208,6 +230,77 @@ def _resolve_type(marker: str) -> type | None:
         return obj if isinstance(obj, type) else None
     except (AttributeError, ImportError, ValueError):
         return None
+
+
+def _resolve_marker(marker: str) -> type | None:
+    """Resolve a ``__type__`` marker for codec-internal revival.
+
+    Wider than :func:`_resolve_type`: ``Any``-typed fields and exception-typed
+    fields carry markers for classes outside ``tradex_domain`` (``BarFrame``
+    lives in ``tradex_market_data``; ``ValueError`` is a builtin). Only
+    ``tradex_`` workspace modules and ``builtins`` are accepted, and the
+    caller still decides what may be instantiated (dataclass or exception).
+    """
+    module_name, _, qualname = marker.rpartition(".")
+    if not (module_name.startswith("tradex_") or module_name == "builtins"):
+        return None
+    try:
+        obj: object = importlib.import_module(module_name)
+        for part in qualname.split("."):
+            obj = getattr(obj, part)
+        return obj if isinstance(obj, type) else None
+    except (AttributeError, ImportError, ValueError):
+        return None
+
+
+def _marker_target(value: Any) -> type | None:
+    """Return the class a marker dict names, or ``None`` for plain data."""
+    if not isinstance(value, dict):
+        return None
+    marker = value.get(_TYPE_KEY)
+    if not isinstance(marker, str):
+        return None
+    return _resolve_marker(marker)
+
+
+def _build_exception(cls: type, data: dict[str, Any]) -> BaseException | None:
+    try:
+        return cls(*data.get("args", ()))  # type: ignore[operator]
+    except Exception:  # noqa: BLE001 — a bad payload must not brick the read
+        return None
+
+
+def _revive_untyped(value: Any) -> Any:
+    """Rebuild a marked value whose field gave no type to coerce against.
+
+    ``to_dict`` marks every dataclass it meets, so an ``Any``/``object`` field
+    round-trips as a marker dict. Resolving it here keeps ``from_dict``
+    symmetric with ``to_dict``; anything that does not resolve to an
+    instantiable dataclass or exception is returned untouched.
+    """
+    target = _marker_target(value)
+    if target is None:
+        return value
+    if is_dataclass(target):
+        return from_dict(target, value)
+    if issubclass(target, BaseException):
+        revived = _build_exception(target, value)
+        if revived is not None:
+            return revived
+    return value
+
+
+def _revive_exception(value: Any) -> BaseException | None:
+    """Rebuild an exception for an exception-typed field, or ``None``.
+
+    A marker that cannot be resolved or constructed degrades to ``None`` so
+    the caller can keep the raw value — a diagnostic field must not brick a
+    replay over a class this build no longer carries.
+    """
+    target = _marker_target(value)
+    if target is None or not issubclass(target, BaseException):
+        return None
+    return _build_exception(target, value)
 
 
 def from_dict(cls: type, data: dict[str, Any]) -> Any:
