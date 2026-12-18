@@ -228,6 +228,22 @@ def test_delegates_identity():
     )
 
 
+def test_aware_utc_bar_uses_ist_wall_clock_for_trigger():
+    # 09:35 UTC == 15:05 IST: past the 14:55 IST trigger, so an open long
+    # must square off. Reading the raw UTC clock (09:35) would pass the
+    # inner entry through and hold the position overnight.
+    from datetime import UTC
+
+    bar = SimpleNamespace(
+        timestamp=datetime(2026, 9, 24, 9, 35, tzinfo=UTC),
+        instrument=INSTRUMENT,
+    )
+    signal = _wrapper().on_bar(_ctx(bar, 10), bar)
+    assert signal is not None
+    assert signal.reason == "square_off"
+    assert signal.direction == OrderSide.SELL
+
+
 def test_parse_square_off():
     assert parse_square_off("15:00") == time(15, 0)
     for bad in ("25:00", "3pm", "09:00", "15:30"):

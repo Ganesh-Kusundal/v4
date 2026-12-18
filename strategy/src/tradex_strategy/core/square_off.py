@@ -16,6 +16,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from tradex_domain import OrderSide, Signal
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.strategy import StrategyContext
 
 from tradex_strategy.core.signal_builder import build_signal
@@ -157,7 +158,9 @@ class SquareOff:
     def on_bar(self, context: StrategyContext, candle: Any) -> Signal | None:
         # Feed the inner strategy every bar so its indicators stay warm.
         signal = self._inner.on_bar(context, candle)
-        timestamp = candle.timestamp
+        # Session clocks are IST wall time; an aware-UTC candle must be
+        # normalized first or the trigger compares against the wrong clock.
+        timestamp = to_ist_naive(candle.timestamp)
         day = timestamp.date()
         self._roll_day(day)
         clock = timestamp.time()
