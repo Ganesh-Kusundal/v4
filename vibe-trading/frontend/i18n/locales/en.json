@@ -875,7 +875,7 @@
   },
   "options": {
     "title": "Options Lab",
-    "subtitle": "Strategy builder, expiry payoff, spot x IV scenarios, portfolio Greeks and a live US options chain.",
+    "subtitle": "Strategy builder, option chain strike picker, expiry payoff, scenario matrix and portfolio Greeks for NSE F&O.",
     "disclaimer": "Research only. Theoretical pricing and scenario outputs are model estimates, not investment advice.",
     "errorGeneric": "Analysis failed",
     "exportJson": "Export JSON",
@@ -893,7 +893,12 @@
       "ironCondor": "Iron Condor",
       "ironButterfly": "Iron Butterfly",
       "callButterfly": "Call Butterfly",
-      "ratioCallSpread": "Ratio Call Spread"
+      "ratioCallSpread": "Ratio Call Spread",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "Strategy Builder",
@@ -1017,7 +1022,7 @@
       "tolerance": "Tolerance"
     },
     "chain": {
-      "title": "US Options Chain",
+      "title": "Option Chain",
       "ticker": "Ticker",
       "expiration": "Expiration",
       "load": "Load",
@@ -1036,7 +1041,16 @@
       "atm": "ATM",
       "noData": "No contracts returned for this selection.",
       "errorTitle": "Options chain unavailable",
-      "retry": "Retry"
+      "retry": "Retry",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "Expiry prices (optional, comma-separated)",
@@ -1065,6 +1079,27 @@
       "scenarioBasis": "Both strategies use the completed request and one shared spot × IV grid. Delta is strategy minus base, descriptive only.",
       "deltaGrid": "P&L delta",
       "gridCapped": "Comparison grids use at most {{count}} spot points."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

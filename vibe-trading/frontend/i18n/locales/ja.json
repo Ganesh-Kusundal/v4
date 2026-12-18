@@ -887,7 +887,12 @@
       "ironCondor": "アイアン・コンドル",
       "ironButterfly": "アイアン・バタフライ",
       "callButterfly": "コール・バタフライ",
-      "ratioCallSpread": "レシオ・コール・スプレッド"
+      "ratioCallSpread": "レシオ・コール・スプレッド",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "ストラテジービルダー",
@@ -1030,7 +1035,16 @@
       "atm": "ATM",
       "noData": "この選択に対するコントラクトは返されませんでした。",
       "errorTitle": "オプションチェーンを利用できません",
-      "retry": "再試行"
+      "retry": "再試行",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "満期価格（任意、カンマ区切り）",
@@ -1059,6 +1073,27 @@
       "scenarioBasis": "両方の戦略で完了済みリクエストと共通のスポット×IVグリッドを使用します。差分は戦略マイナス基準で、説明のみを目的とします。",
       "deltaGrid": "損益差分",
       "gridCapped": "比較グリッドは最大 {{count}} 個のスポット点を使用します。"
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

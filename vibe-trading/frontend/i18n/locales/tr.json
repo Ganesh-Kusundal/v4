@@ -859,7 +859,12 @@
       "ironCondor": "Demir kondor",
       "ironButterfly": "Demir kelebek",
       "callButterfly": "Alım opsiyonu kelebeği",
-      "ratioCallSpread": "Oranlı alım opsiyonu spreadi"
+      "ratioCallSpread": "Oranlı alım opsiyonu spreadi",
+      "categories": {
+        "buying": "Alım",
+        "spreads": "Spreadler",
+        "neutral": "Nötr"
+      }
     },
     "builder": {
       "title": "Strateji oluşturucu",
@@ -1002,7 +1007,16 @@
       "atm": "Başabaşta",
       "noData": "Bu seçim için sözleşme döndürülmedi.",
       "errorTitle": "Opsiyon zinciri alınamıyor",
-      "retry": "Tekrar Dene"
+      "retry": "Tekrar Dene",
+      "pickerHint": "Odaklanılan bacağı ayarlamak için bir kullanım fiyatına tıklayın; + yeni bir bacak ekler.",
+      "pickCall": "{{strike}} seviyesindeki alımı kullan",
+      "pickPut": "{{strike}} seviyesindeki satımı kullan",
+      "addCall": "{{strike}} seviyesinde alım ekle",
+      "addPut": "{{strike}} seviyesinde satım ekle",
+      "colCall": "Alım",
+      "colStrike": "Kullanım fiyatı",
+      "colPut": "Satım",
+      "pickExpiry": "Opsiyon zincirini yüklemek için bir vade tarihi seçin."
     },
     "expiryScenarios": {
       "input": "Vade sonu fiyatları (isteğe bağlı, virgülle ayrılmış)",
@@ -1031,6 +1045,27 @@
       "scenarioBasis": "İki strateji de tamamlanmış isteği ve aynı spot × oynaklık ızgarasını kullanır. Fark, strateji eksi temeldir ve yalnızca açıklayıcıdır.",
       "deltaGrid": "Kâr/zarar farkı",
       "gridCapped": "Karşılaştırma ızgaraları en fazla {{count}} spot noktası kullanır."
+    },
+    "context": {
+      "label": "Piyasa bağlamı",
+      "underlying": "Dayanak varlık",
+      "expiry": "Vade",
+      "spot": "Spot",
+      "daysToExpiry": "Vadeye kalan gün",
+      "load": "Zinciri yükle",
+      "loading": "Zincir yükleniyor…",
+      "manualHint": "Zincir fiyatı yok — spot fiyatı ve vadeye kalan günü düzenleyin.",
+      "source": {
+        "live": "Canlı zincir",
+        "core": "Zincir anlık görüntüsü",
+        "manual": "Manuel"
+      }
+    },
+    "views": {
+      "label": "Analiz görünümleri",
+      "payoff": "Kâr/zarar eğrisi",
+      "scenarios": "Senaryolar",
+      "greeks": "Yunanlar ve Yüzey"
     }
   },
   "alphaZoo": {

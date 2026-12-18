@@ -893,7 +893,12 @@
       "ironCondor": "Iron Condor",
       "ironButterfly": "Iron Butterfly",
       "callButterfly": "Butterfly de call",
-      "ratioCallSpread": "Ratio spread de call"
+      "ratioCallSpread": "Ratio spread de call",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "Construtor de Estratégia",
@@ -1036,7 +1041,16 @@
       "atm": "No dinheiro (ATM)",
       "noData": "Nenhum contrato retornado para esta seleção.",
       "errorTitle": "Cadeia de opções indisponível",
-      "retry": "Tentar novamente"
+      "retry": "Tentar novamente",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "Preços no vencimento (opcional, separados por vírgulas)",
@@ -1065,6 +1079,27 @@
       "scenarioBasis": "Ambas as estratégias usam a solicitação concluída e a mesma grade de preço × volatilidade. O delta é estratégia menos base, apenas descritivo.",
       "deltaGrid": "Diferença de P&L",
       "gridCapped": "As grades de comparação usam no máximo {{count}} pontos de preço."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

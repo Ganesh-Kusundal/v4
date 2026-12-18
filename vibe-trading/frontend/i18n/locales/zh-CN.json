@@ -887,7 +887,12 @@
       "ironCondor": "铁鹰式组合",
       "ironButterfly": "铁蝴蝶式组合",
       "callButterfly": "看涨蝴蝶式组合",
-      "ratioCallSpread": "看涨比率价差"
+      "ratioCallSpread": "看涨比率价差",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "策略构建器",
@@ -1030,7 +1035,16 @@
       "atm": "平值",
       "noData": "该选择下未返回合约。",
       "errorTitle": "期权链不可用",
-      "retry": "重试"
+      "retry": "重试",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "到期价格（可选，逗号分隔）",
@@ -1059,6 +1073,27 @@
       "scenarioBasis": "两个方案使用同一份已完成请求和统一的标的价 × 波动率网格。差值为备选方案减基准方案，仅作描述，不构成推荐。",
       "deltaGrid": "盈亏差值",
       "gridCapped": "比较网格最多使用 {{count}} 个标的价点。"
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

@@ -887,7 +887,12 @@
       "ironCondor": "الكوندور الحديدي",
       "ironButterfly": "الفراشة الحديدية",
       "callButterfly": "فراشة خيارات الشراء",
-      "ratioCallSpread": "فرق نسبي لخيارات الشراء"
+      "ratioCallSpread": "فرق نسبي لخيارات الشراء",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "منشئ الاستراتيجيات",
@@ -1030,7 +1035,16 @@
       "atm": "عند السعر",
       "noData": "لم تُرجع عقود لهذا الاختيار.",
       "errorTitle": "سلسلة الخيارات غير متاحة",
-      "retry": "إعادة المحاولة"
+      "retry": "إعادة المحاولة",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "أسعار الاستحقاق (اختياري، مفصولة بفواصل)",
@@ -1059,6 +1073,27 @@
       "scenarioBasis": "تستخدم كلتا الاستراتيجيتين الطلب المكتمل وشبكة واحدة مشتركة للسعر × التقلب. الفرق هو الاستراتيجية ناقص الأساس، للوصف فقط.",
       "deltaGrid": "فرق الربح والخسارة",
       "gridCapped": "تستخدم شبكات المقارنة {{count}} نقطة سعر كحد أقصى."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

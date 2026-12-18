@@ -887,7 +887,12 @@
       "ironCondor": "아이언 콘도르",
       "ironButterfly": "아이언 버터플라이",
       "callButterfly": "콜 버터플라이",
-      "ratioCallSpread": "레시오 콜 스프레드"
+      "ratioCallSpread": "레시오 콜 스프레드",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "전략 빌더",
@@ -1030,7 +1035,16 @@
       "atm": "ATM",
       "noData": "이 선택에 대한 계약이 반환되지 않았습니다.",
       "errorTitle": "옵션 체인을 사용할 수 없습니다",
-      "retry": "재시도"
+      "retry": "재시도",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "만기 가격 (선택, 쉼표 구분)",
@@ -1059,6 +1073,27 @@
       "scenarioBasis": "두 전략은 완료된 요청과 동일한 스팟×IV 그리드를 사용합니다. 차이는 전략에서 기준을 뺀 값이며 설명용입니다.",
       "deltaGrid": "손익 차이",
       "gridCapped": "비교 그리드는 최대 {{count}}개의 스팟 포인트를 사용합니다."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

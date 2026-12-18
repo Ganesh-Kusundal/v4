@@ -893,7 +893,12 @@
       "ironCondor": "آیرون کاندور",
       "ironButterfly": "آیرون باترفلای",
       "callButterfly": "باترفلای کال",
-      "ratioCallSpread": "اسپرد کال نسبتی"
+      "ratioCallSpread": "اسپرد کال نسبتی",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "سازنده استراتژی",
@@ -1036,7 +1041,16 @@
       "atm": "برابر",
       "noData": "برای این انتخاب قراردادی برنگشت.",
       "errorTitle": "زنجیره آپشن در دسترس نیست",
-      "retry": "تلاش دوباره"
+      "retry": "تلاش دوباره",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "قیمت‌های سررسید (اختیاری، جداشده با ویرگول)",
@@ -1065,6 +1079,27 @@
       "scenarioBasis": "هر دو راهبرد از درخواست تکمیل‌شده و شبکه مشترک قیمت × نوسان استفاده می‌کنند. اختلاف، راهبرد منهای مبنا و صرفاً توصیفی است.",
       "deltaGrid": "اختلاف سود و زیان",
       "gridCapped": "شبکه‌های مقایسه حداکثر از {{count}} نقطه قیمت استفاده می‌کنند."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

@@ -893,7 +893,12 @@
       "ironCondor": "Iron Condor",
       "ironButterfly": "Iron Butterfly",
       "callButterfly": "Call Butterfly",
-      "ratioCallSpread": "Ratio Call Spread"
+      "ratioCallSpread": "Ratio Call Spread",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "Penyusun Strategi",
@@ -1036,7 +1041,16 @@
       "atm": "ATM",
       "noData": "Tidak ada kontrak yang dikembalikan untuk pilihan ini.",
       "errorTitle": "Options chain tidak tersedia",
-      "retry": "Coba lagi"
+      "retry": "Coba lagi",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "Harga saat jatuh tempo (opsional, dipisahkan koma)",
@@ -1065,6 +1079,27 @@
       "scenarioBasis": "Kedua strategi memakai permintaan yang selesai dan grid harga × volatilitas yang sama. Delta adalah strategi dikurangi dasar, hanya deskriptif.",
       "deltaGrid": "Selisih P&L",
       "gridCapped": "Grid perbandingan memakai paling banyak {{count}} titik harga."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {

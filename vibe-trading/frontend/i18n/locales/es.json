@@ -893,7 +893,12 @@
       "ironCondor": "Cóndor de hierro",
       "ironButterfly": "Mariposa de hierro",
       "callButterfly": "Mariposa de calls",
-      "ratioCallSpread": "Spread ratio de calls"
+      "ratioCallSpread": "Spread ratio de calls",
+      "categories": {
+        "buying": "Buying",
+        "spreads": "Spreads",
+        "neutral": "Neutral"
+      }
     },
     "builder": {
       "title": "Constructor de estrategias",
@@ -1036,7 +1041,16 @@
       "atm": "ATM",
       "noData": "No se devolvieron contratos para esta selección.",
       "errorTitle": "Cadena de opciones no disponible",
-      "retry": "Reintentar"
+      "retry": "Reintentar",
+      "pickerHint": "Click a strike to set the focused leg; + adds a new leg.",
+      "pickCall": "Use call at {{strike}}",
+      "pickPut": "Use put at {{strike}}",
+      "addCall": "Add call at {{strike}}",
+      "addPut": "Add put at {{strike}}",
+      "colCall": "Call",
+      "colStrike": "Strike",
+      "colPut": "Put",
+      "pickExpiry": "Choose an expiry date to load the option chain."
     },
     "expiryScenarios": {
       "input": "Precios al vencimiento (opcional, separados por comas)",
@@ -1065,6 +1079,27 @@
       "scenarioBasis": "Ambas estrategias usan la solicitud completada y una cuadrícula compartida de precio × volatilidad. La diferencia es estrategia menos base, solo descriptiva.",
       "deltaGrid": "Diferencia de P&L",
       "gridCapped": "Las cuadrículas comparativas usan como máximo {{count}} puntos de precio."
+    },
+    "context": {
+      "label": "Market context",
+      "underlying": "Underlying",
+      "expiry": "Expiry",
+      "spot": "Spot",
+      "daysToExpiry": "Days to expiry",
+      "load": "Load chain",
+      "loading": "Loading chain…",
+      "manualHint": "No chain price — edit spot and days to expiry.",
+      "source": {
+        "live": "Live chain",
+        "core": "Chain snapshot",
+        "manual": "Manual"
+      }
+    },
+    "views": {
+      "label": "Analysis views",
+      "payoff": "Payoff",
+      "scenarios": "Scenarios",
+      "greeks": "Greeks & Surface"
     }
   },
   "alphaZoo": {
