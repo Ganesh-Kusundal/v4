@@ -61,7 +61,35 @@ def test_round_trips_from_fills_applies_per_fill_fees_to_net_pnl() -> None:
     stats = compute_statistics(trips)
     assert stats.expectancy == Decimal("-10.00")
     assert stats.win_rate == 0.0
+    assert stats.profit_factor == 0.0
     assert stats.total_costs == Decimal("30.00")
+
+
+def test_compute_statistics_profit_factor_is_net_of_fees() -> None:
+    # Trade 1: gross +50, fees 10 -> net +40.
+    # Trade 2: gross +20, fees 30 -> net -10 (gross winner flipped to net loser).
+    # Trade 3: gross -10, fees 30 -> net -40.
+    # Net wins = 40, net losses = 50 -> net profit_factor = 0.8 (gross would be 70/10 = 7.0).
+    fills = [
+        _fill(0, "BUY", 10.0, 100.0, order_id="e1", fee=5.0),
+        _fill(1, "SELL", 10.0, 105.0, order_id="x1", fee=5.0),
+        _fill(2, "BUY", 10.0, 100.0, order_id="e2", fee=15.0),
+        _fill(3, "SELL", 10.0, 102.0, order_id="x2", fee=15.0),
+        _fill(4, "BUY", 10.0, 100.0, order_id="e3", fee=15.0),
+        _fill(5, "SELL", 10.0, 99.0, order_id="x3", fee=15.0),
+    ]
+
+    trips = round_trips_from_fills(fills)
+    stats = compute_statistics(trips)
+
+    assert stats.expectancy == Decimal("-3.33")  # (40 - 10 - 40) / 3
+    assert stats.expectancy < 0
+    assert stats.win_rate == pytest.approx(1 / 3)
+    assert stats.profit_factor == pytest.approx(0.8)
+    assert stats.profit_factor < 1.0
+    # gross_profit / gross_loss keep their documented gross meanings.
+    assert stats.gross_profit == Decimal("70.00")
+    assert stats.gross_loss == Decimal("-10.00")
 
 
 def test_round_trips_from_fills_cost_by_order_no_double_counting_on_partial_fills() -> None:
@@ -262,7 +290,7 @@ def test_backtest_result_expectancy_matches_net_equity_change_with_fees() -> Non
     assert float(sum(t.net_pnl for t in trips)) == pytest.approx(net_equity_change, abs=0.05)
     assert res.expectancy == pytest.approx(net_equity_change, abs=0.05)
     assert res.expectancy < gross_expectancy
-    assert res.win_rate == 0.0 if net_equity_change < 0 else res.win_rate == 1.0
+    assert res.win_rate == (0.0 if net_equity_change <= 0 else 1.0)
 
 
 def test_pipeline_record_backtest_state_false_does_not_accumulate_cost_by_order() -> None:

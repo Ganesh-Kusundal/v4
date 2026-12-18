@@ -306,7 +306,8 @@ def compute_statistics(
     net_profit = q2(sum(net_pnls, Decimal(0)))
     total_costs = q2(sum((t.costs for t in trades), Decimal(0)))
 
-    abs_loss = abs(gross_loss)
+    net_wins_sum = sum(winners, Decimal(0))
+    net_losses_abs = abs(sum(losers, Decimal(0)))
     average_winner = _mean(winners)
     average_loser = _mean(losers)
 
@@ -334,7 +335,11 @@ def compute_statistics(
         # stored value match its declared type (and the JSON-ready contract)
         # instead of parking a Decimal in a float field. The all-winner branch
         # is already a float literal, so the whole expression is float.
-        profit_factor=float(gross_profit / abs_loss) if abs_loss > 0 else 0.0,
+        # Ratio of summed net winners to absolute summed net losers so
+        # profit_factor agrees with win_rate and expectancy after fees.
+        profit_factor=(
+            float(net_wins_sum / net_losses_abs) if net_losses_abs > 0 else 0.0
+        ),
         # Reuses the one shared win-rate definition rather than re-deriving it.
         win_rate=win_rate([float(p) for p in net_pnls]),
         loss_rate=(len(losers) / len(trades)) if trades else 0.0,

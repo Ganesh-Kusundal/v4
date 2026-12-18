@@ -7,7 +7,7 @@ from dataclasses import fields
 
 from tradex_replay.backtest import BacktestResult
 
-NET_METRICS = ("win_rate", "expectancy")
+NET_METRICS = ("win_rate", "profit_factor", "expectancy")
 
 
 def test_gross_metrics_is_empty_and_cost_by_order_exists():
@@ -28,4 +28,3 @@ def test_docs_reflect_fee_attribution_accurately():
 
     for name in NET_METRICS:
         assert "net of fees" in _doc_for(name), name
-    assert "gross_pnl" in _doc_for("profit_factor")

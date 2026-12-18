@@ -56,8 +56,8 @@ class BacktestResult:
     volatility: float = 0.0
     #: Fraction of closed round trips that were profitable, net of fees.
     win_rate: float = 0.0
-    #: Gross profit over gross loss across closed round trips (0 when no loss),
-    #: as computed by ``compute_statistics`` (uses per-trip ``gross_pnl``).
+    #: Ratio of summed net winners to absolute summed net losers across closed
+    #: round trips (0 when no loss), net of fees.
     profit_factor: float = 0.0
     #: Average net P&L per closed round trip, net of fees.
     expectancy: float = 0.0
