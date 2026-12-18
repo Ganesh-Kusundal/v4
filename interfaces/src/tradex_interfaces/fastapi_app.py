@@ -977,10 +977,12 @@ def serve_app() -> FastAPI:
     # below — including the uvicorn-spawn path for workers>1 and --reload —
     # carries a running monitor with no factory plumbing here.
     config = serve_config(from_env(), broker_id=BrokerId(broker), mode=mode)
-    wire = bool(config.execution.strategy_ids) if mode == "live" else False
+    wire = bool(config.execution.rule_sets) or (
+        mode == "live" and bool(config.execution.strategy_ids)
+    )
     if mode == "paper":
         session = boot(
-            config, wire_strategies=False,
+            config, wire_strategies=wire,
         )
     elif mode == "live":
         session = boot(
