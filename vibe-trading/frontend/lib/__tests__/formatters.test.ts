@@ -206,9 +206,10 @@ describe("lab metrics", () => {
     for (const keys of Object.values(LAB_METRIC_GROUPS)) {
       for (const k of keys) expect(getMetricLabel(k)).not.toBe(k);
     }
-    // The lab's trip figures are before fees; the chat/Reports win rate is not relabelled.
-    expect(getMetricLabel("win_rate", true)).toBe("Win Rate (gross)");
-    expect(getMetricLabel("profit_factor", true)).toBe("Profit Factor (gross)");
+    // Lab trip metrics are now net of fees, matching the standard labels.
+    expect(getMetricLabel("win_rate", true)).toBe("Win Rate");
+    expect(getMetricLabel("profit_factor", true)).toBe("Profit Factor");
+    expect(getMetricLabel("expectancy", true)).toBe("Expectancy");
     expect(getMetricLabel("win_rate")).toBe("Win Rate");
   });
 });

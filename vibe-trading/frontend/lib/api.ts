@@ -253,6 +253,17 @@ export interface EquityPoint {
   drawdown: string | number;
 }
 
+export interface CalendarPeriod {
+  period: string;
+  pnl: number;
+}
+
+export interface CalendarSummary {
+  best_year: CalendarPeriod | null;
+  best_month: CalendarPeriod | null;
+  worst_month: CalendarPeriod | null;
+}
+
 export interface BacktestMetrics {
   final_value: number;
   total_return: number;
@@ -262,8 +273,9 @@ export interface BacktestMetrics {
   win_rate: number;
   trade_count: number;
   // At runtime the server sends null for a metric it cannot define (no trades, no loss, intraday
-  // CAGR). The index stays `number` because Compare/runCards/StrategyResearchDashboard type their
-  // metrics as Record<string, number>; read these through formatMetricVal, which takes null.
+  // CAGR) and ISO date strings/null for period_start/period_end. The index stays `number` because
+  // Compare/runCards/StrategyResearchDashboard type their metrics as Record<string, number>; read
+  // report fields through BacktestSummaryMetrics / formatMetricVal, which accept string and null.
   [key: string]: number;
 }
 
@@ -503,6 +515,8 @@ export interface RunData {
   round_trips?: RoundTrip[];
   /** Equity-curve drawdown episodes (times are epoch seconds); not part of `risk_xray`. */
   drawdown_episodes?: RiskDrawdownEpisodes;
+  /** IST calendar-boundary best year, best month, and worst month P&L summary. */
+  calendar_summary?: CalendarSummary;
   /** Backtest result's `source` (e.g. "datalake"), in-window bar count and square-off flag. */
   source?: string;
   bars_used?: number;
@@ -962,6 +976,7 @@ function toRunData(wire: S["ResearchRunResponse"]): RunData {
     equity_curve,
     benchmark_curve: Array.isArray(result?.benchmark_curve) ? toCurve(result?.benchmark_curve) : undefined,
     drawdown_episodes: result?.drawdown_episodes as RiskDrawdownEpisodes | undefined,
+    calendar_summary: result?.calendar_summary as CalendarSummary | undefined,
     round_trips: Array.isArray(result?.round_trips) ? (result?.round_trips as RoundTrip[]) : undefined,
     source: result?.source as string | undefined,
     bars_used: result?.bars_used as number | undefined,

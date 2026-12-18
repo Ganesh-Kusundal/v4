@@ -42,7 +42,7 @@ export const METRIC_LABELS = METRIC_LABELS_EN;
 
 // Keys the server's standard backtest report adds. Kept apart from METRIC_LABELS so the
 // chat/Reports card order (DISPLAY_ORDER) is unchanged; getMetricLabel reads both.
-// The trip figures (win rate, profit factor, expectancy, win/loss sizes) are before fees, so the label says so.
+// Per-trip figures (win rate, profit factor, expectancy, win/loss sizes) are net of fees.
 const LAB_METRIC_LABELS: Record<string, string> = {
   net_profit: "Net P&L",
   cagr: "CAGR",
@@ -50,15 +50,22 @@ const LAB_METRIC_LABELS: Record<string, string> = {
   exposure: "Exposure",
   num_trades: "Fills",
   num_round_trips: "Round Trips",
-  win_rate: "Win Rate (gross)",
-  profit_factor: "Profit Factor (gross)",
-  expectancy: "Expectancy (gross)",
-  avg_win: "Avg Win (gross)",
-  avg_loss: "Avg Loss (gross)",
-  largest_win: "Largest Win (gross)",
-  largest_loss: "Largest Loss (gross)",
+  win_rate: "Win Rate",
+  profit_factor: "Profit Factor",
+  expectancy: "Expectancy",
+  avg_win: "Avg Win",
+  avg_loss: "Avg Loss",
+  avg_win_loss_ratio: "Avg Win/Loss Ratio",
+  largest_win: "Largest Win",
+  largest_loss: "Largest Loss",
   avg_holding_minutes: "Avg Hold",
   max_consecutive_losses: "Max Consec. Losses",
+  recovery_factor: "Recovery Factor",
+  avg_drawdown_duration_days: "Avg DD Duration",
+  max_drawdown_duration_days: "Max DD Duration",
+  max_drawdown_amount: "Max Drawdown Amount",
+  initial_capital: "Initial Capital",
+  total_days: "Total Days",
   total_fees: "Total Fees",
   num_rejected: "Rejected Orders",
   num_unfilled: "Unfilled Orders",
@@ -67,7 +74,7 @@ const LAB_METRIC_LABELS: Record<string, string> = {
   square_off_missing_bar: "Square-off No Bar",
 };
 
-/** `lab`: the research lab's labels win (its win rate is per round trip, gross of fees). */
+/** `lab`: the research lab's labels win (per-trip figures are net of fees). */
 export function getMetricLabel(k: string, lab = false): string {
   if (lab && LAB_METRIC_LABELS[k]) return LAB_METRIC_LABELS[k];
   const lang = i18n.language;
@@ -93,16 +100,33 @@ const PLAIN_PCT_KEYS = ["volatility", "exposure"]; // a level, not a gain or los
 const RATIO_KEYS = ["sharpe", "calmar", "sortino", "profit_loss_ratio", "information_ratio"];
 const INT_KEYS = [
   "trade_count", "max_consecutive_loss", "max_consecutive_losses", "num_trades", "num_round_trips",
-  "num_rejected", "num_unfilled", "open_at_day_end", "square_off_unfilled", "square_off_missing_bar",
+  "total_days", "num_rejected", "num_unfilled", "open_at_day_end", "square_off_unfilled", "square_off_missing_bar",
 ];
-const MONEY_KEYS = ["net_profit", "total_fees", "expectancy", "avg_win", "avg_loss", "largest_win", "largest_loss"];
+const MONEY_KEYS = [
+  "net_profit", "total_fees", "expectancy", "avg_win", "avg_loss", "largest_win", "largest_loss",
+  "max_drawdown_amount", "initial_capital",
+];
+const UNSIGNED_RATIO_KEYS = new Set(["profit_factor", "recovery_factor", "avg_win_loss_ratio"]);
+const DURATION_DAY_KEYS = new Set(["avg_drawdown_duration_days", "max_drawdown_duration_days"]);
 const NEUTRAL_KEYS = new Set([
   "trade_count", "avg_holding_days", "final_value", "num_trades", "num_round_trips", "num_rejected",
   "num_unfilled", "total_fees", "avg_holding_minutes", "volatility", "exposure", "open_at_day_end",
-  "square_off_unfilled", "square_off_missing_bar",
+  "square_off_unfilled", "square_off_missing_bar", "initial_capital", "total_days", "max_drawdown_amount",
 ]);
 
 const EM_DASH = "—";
+
+export type MetricTierLevel = "excellent" | "good" | "poor" | "neutral";
+
+export interface MetricTier {
+  label: string;
+  tier: MetricTierLevel;
+}
+
+export function formatDurationDays(days: number | null | undefined): string {
+  if (days == null || !Number.isFinite(days)) return EM_DASH;
+  return days >= 45 ? `${(days / 30).toFixed(1)} Months` : `${Math.round(days)} Days`;
+}
 
 function formatRupees(v: number): string {
   const body = Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -120,7 +144,8 @@ export function formatMetricVal(k: string, v: number | null | undefined): string
   if (v == null || !Number.isFinite(v)) return EM_DASH;
   if (MONEY_KEYS.includes(k)) return formatRupees(v);
   if (k === "avg_holding_minutes") return formatHolding(v);
-  if (k === "profit_factor") return v.toFixed(2);
+  if (DURATION_DAY_KEYS.has(k)) return formatDurationDays(v);
+  if (UNSIGNED_RATIO_KEYS.has(k)) return v.toFixed(2);
   if (PLAIN_PCT_KEYS.includes(k)) return `${(v * 100).toFixed(2)}%`;
   if (PCT_KEYS.includes(k)) {
     const sign = v > 0 ? "+" : "";
@@ -146,8 +171,69 @@ export function metricSentiment(k: string, v: number | null | undefined): "posit
   if (k === "win_rate") return v >= 0.5 ? "positive" : v >= 0.35 ? "neutral" : "negative";
   if (k === "sharpe" || k === "calmar" || k === "sortino") return v >= 1.0 ? "positive" : v >= 0.3 ? "neutral" : "negative";
   if (k === "profit_factor") return v > 1 ? "positive" : v === 1 ? "neutral" : "negative";
+  if (k === "recovery_factor") return v >= 4 ? "positive" : v >= 2 ? "neutral" : "negative";
+  if (k === "avg_win_loss_ratio") return v >= 1.5 ? "positive" : v >= 1 ? "neutral" : "negative";
+  if (k === "avg_drawdown_duration_days") return v < 90 ? "positive" : v <= 180 ? "neutral" : "negative";
   if (k === "information_ratio") return v >= 0.5 ? "positive" : v >= 0 ? "neutral" : "negative";
   return v > 0 ? "positive" : v === 0 ? "neutral" : "negative";
+}
+
+export function metricTier(key: string, value: number | null | undefined): MetricTier {
+  if (value == null || !Number.isFinite(value)) return { label: "N/A", tier: "neutral" };
+  switch (key) {
+    case "cagr":
+      if (value > 0.2) return { label: "Excellent (>20%)", tier: "excellent" };
+      if (value > 0.1) return { label: "Good (10% - 20%)", tier: "good" };
+      return { label: "Poor (<=10%)", tier: "poor" };
+    case "max_drawdown": {
+      const dd = Math.abs(value);
+      if (dd < 0.1) return { label: "Excellent (<10%)", tier: "excellent" };
+      if (dd < 0.2) return { label: "Good (10% - 20%)", tier: "good" };
+      return { label: "Poor (>=20%)", tier: "poor" };
+    }
+    case "calmar":
+      if (value > 2) return { label: "Excellent (>2.0)", tier: "excellent" };
+      if (value >= 1) return { label: "Good (1.0 - 2.0)", tier: "good" };
+      return { label: "Poor (<1.0)", tier: "poor" };
+    case "sharpe":
+      if (value > 1.5) return { label: "Excellent (>1.5)", tier: "excellent" };
+      if (value >= 1) return { label: "Good (1.0 - 1.5)", tier: "good" };
+      return { label: "Poor (<1.0)", tier: "poor" };
+    case "sortino":
+      if (value > 2) return { label: "Excellent (>2.0)", tier: "excellent" };
+      if (value >= 1) return { label: "Good (1.0 - 2.0)", tier: "good" };
+      return { label: "Poor (<1.0)", tier: "poor" };
+    case "profit_factor":
+      if (value > 1.7) return { label: "Excellent (>1.7)", tier: "excellent" };
+      if (value >= 1.2) return { label: "Good (1.2 - 1.7)", tier: "good" };
+      return { label: "Poor (<1.2)", tier: "poor" };
+    case "expectancy":
+      if (value > 0) return { label: "Positive (>0)", tier: "excellent" };
+      if (value === 0) return { label: "Breakeven (0)", tier: "neutral" };
+      return { label: "Negative (<0)", tier: "poor" };
+    case "recovery_factor":
+      if (value > 4) return { label: "Excellent (>4.0)", tier: "excellent" };
+      if (value >= 2) return { label: "Good (2.0 - 4.0)", tier: "good" };
+      return { label: "Poor (<2.0)", tier: "poor" };
+    case "win_rate":
+      if (value > 0.6) return { label: "Excellent (>60%)", tier: "excellent" };
+      if (value >= 0.5) return { label: "Good (50% - 60%)", tier: "good" };
+      return { label: "Poor (<50%)", tier: "poor" };
+    case "avg_win_loss_ratio":
+      if (value > 1.5) return { label: "Excellent (>1.5)", tier: "excellent" };
+      if (value >= 1) return { label: "Good (1.0 - 1.5)", tier: "good" };
+      return { label: "Poor (<1.0)", tier: "poor" };
+    case "max_consecutive_losses":
+      if (value < 5) return { label: "Excellent (<5)", tier: "excellent" };
+      if (value <= 8) return { label: "Good (5 - 8)", tier: "good" };
+      return { label: "Poor (>8)", tier: "poor" };
+    case "avg_drawdown_duration_days":
+      if (value < 90) return { label: "Excellent (<3 Months)", tier: "excellent" };
+      if (value <= 180) return { label: "Good (3 - 6 Months)", tier: "good" };
+      return { label: "Poor (>6 Months)", tier: "poor" };
+    default:
+      return { label: EM_DASH, tier: "neutral" };
+  }
 }
 
 export const DISPLAY_ORDER = [

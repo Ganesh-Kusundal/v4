@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { planFor, STYLE_PRESETS, tradingDaysOf, type LabStyle } from "@/lib/backtestStyles";
 import { formatIstTime, LAB_METRIC_GROUPS } from "@/lib/formatters";
+import { BacktestPerformanceSummary } from "@/components/backtest/BacktestPerformanceSummary";
 import { ReplayPanel } from "@/components/backtest/ReplayPanel";
 import { SetupBar, type SetupValues } from "@/components/backtest/SetupBar";
 import { MetricsCard } from "@/components/chat/MetricsCard";
@@ -367,14 +368,17 @@ export function BacktestingLab() {
       {done && run ? (
         <section className="space-y-4">
           {run.metrics ? (
-            <div className="grid gap-3 lg:grid-cols-2">
-              {(Object.keys(LAB_METRIC_GROUPS) as (keyof typeof LAB_METRIC_GROUPS)[]).map((group) => (
-                <section key={group} className="space-y-1">
-                  <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t(`backtestLab.groups.${group}`)}</h2>
-                  <MetricsCard metrics={run.metrics!} keys={LAB_METRIC_GROUPS[group]} lab />
-                </section>
-              ))}
-            </div>
+            <>
+              <BacktestPerformanceSummary metrics={run.metrics} calendarSummary={run.calendar_summary} />
+              <div className="grid gap-3 lg:grid-cols-2">
+                {(Object.keys(LAB_METRIC_GROUPS) as (keyof typeof LAB_METRIC_GROUPS)[]).map((group) => (
+                  <section key={group} className="space-y-1">
+                    <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t(`backtestLab.groups.${group}`)}</h2>
+                    <MetricsCard metrics={run.metrics!} keys={LAB_METRIC_GROUPS[group]} lab />
+                  </section>
+                ))}
+              </div>
+            </>
           ) : null}
 
           {catalogue.length ? (

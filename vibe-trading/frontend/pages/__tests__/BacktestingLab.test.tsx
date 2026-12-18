@@ -170,7 +170,8 @@ describe("BacktestingLab results", () => {
   it("renders grouped server metrics, null as a dash, and the status line", async () => {
     await runIt();
     expect(await screen.findByText("+4.06%")).toBeInTheDocument();
-    expect(screen.getByText("Win Rate (gross)").nextElementSibling).toHaveTextContent(/^—$/);
+    const tradesSection = screen.getByRole("heading", { name: "Trades" }).parentElement!;
+    expect(within(tradesSection).getByText("Win Rate").nextElementSibling).toHaveTextContent(/^—$/);
     expect(screen.getByRole("heading", { name: "Returns" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Costs" })).toBeInTheDocument();
     const status = screen.getByTestId("lab-status");
