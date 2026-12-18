@@ -289,12 +289,13 @@ def test_quote_maps_the_yahoo_payload():
         "ohlc": {"open": 224.7, "high": 225.2, "low": 224.4, "close": 224.8},
         "ts": _MARKET_TIME * 1000,
         "broker": "yahoo",
+        "change_pct": 0.762,
         "source": "yahoo",
         "stale": False,
     }
     assert list(payload) == [
         "instrument", "ltp", "bid", "ask", "volume", "oi", "prev_close", "ohlc", "ts",
-        "broker", "source", "stale",
+        "broker", "change_pct", "source", "stale",
     ]
     assert _urls(wired) == [_QUOTE_URL]
     headers = wired.http.calls[0][1]
@@ -1336,6 +1337,7 @@ def test_yahoo_quote_and_history_over_services():
         "ohlc": {"open": 224.7, "high": 225.2, "low": 224.4, "close": 224.8},
         "ts": _MARKET_TIME * 1000,
         "broker": "yahoo",
+        "change_pct": 0.762,
         "source": "yahoo",
         "stale": False,
     }
