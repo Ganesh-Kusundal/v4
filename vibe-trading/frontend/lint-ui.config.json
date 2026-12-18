@@ -78,10 +78,6 @@
       "reason": "journal form: sign of the user-typed P&L is normalized from the user-chosen result (Loss/Breakeven/Profit input construction, no market value)"
     },
     {
-      "file": "frontend/components/options/OptionsChainTable.tsx",
-      "reason": "nearest-strike row selection/truncation around the server ATM strike (ordering only)"
-    },
-    {
       "file": "frontend/components/options/OptionChainPicker.tsx",
       "reason": "nearest-strike row selection/truncation around the server ATM strike (ordering only)"
     },

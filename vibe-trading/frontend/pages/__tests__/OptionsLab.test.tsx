@@ -3,16 +3,64 @@ import { api } from "@/lib/api";
 import type { OptionsLabParams, OptionsPayoffResponse } from "@/lib/options";
 import { clearAnalysisState } from "@/hooks/useAnalysisState";
 import { OptionsLab } from "../OptionsLab";
-vi.mock("@/lib/api", () => ({ api: { analyzeOptionsPayoff: vi.fn(), compareOptionsStrategies: vi.fn() } }));
-vi.mock("@/components/options/StrategyBuilder", () => ({ StrategyBuilder: ({ params, onParamsChange }: { params: OptionsLabParams; onParamsChange: (p: OptionsLabParams) => void }) => <button onClick={() => onParamsChange({ ...params, entry_spot: params.entry_spot + 10 })}>Edit spot</button> }));
-vi.mock("@/components/options/OptionsChainTable", () => ({ OptionsChainTable: () => <div>chain loaded</div> }));
+
+vi.mock("@/lib/api", () => ({
+  api: { analyzeOptionsPayoff: vi.fn(), compareOptionsStrategies: vi.fn(), getOptionsChain: vi.fn() },
+}));
+vi.mock("@/components/options/StrategyBuilder", () => ({
+  StrategyBuilder: ({ params, onParamsChange }: { params: OptionsLabParams; onParamsChange: (p: OptionsLabParams) => void }) => (
+    <button onClick={() => onParamsChange({ ...params, entry_spot: params.entry_spot + 10 })}>Edit spot</button>
+  ),
+}));
+vi.mock("@/components/options/OptionChainPicker", () => ({ OptionChainPicker: () => <div>chain picker</div> }));
 vi.mock("@/components/options/GreeksCards", () => ({ GreeksCards: () => null }));
 vi.mock("@/components/charts/OptionsScenarioMatrix", () => ({ OptionsScenarioMatrix: () => null }));
-vi.mock("@/components/charts/OptionsPayoffChart", () => ({ OptionsPayoffChart: ({ entrySpot, curve, comparisonCurves }: { entrySpot: number; curve: { pnl: number[] }; comparisonCurves?: Array<{ label: string }> }) => <><div data-testid="payoff">{entrySpot}:{curve.pnl.join(",")}</div><div data-testid="comparison-curves">{comparisonCurves?.map((entry) => entry.label).join(",")}</div></> }));
-const output: OptionsPayoffResponse = { status: "ok", inputs: {}, summary: { net_premium: 10, entry_commission: 0, entry_cost: 10, entry_side: "debit", breakevens: [110], breakeven_intervals: [], max_profit: null, max_loss: -10, profit_unbounded: true, loss_unbounded: false }, greeks: { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }, expiry_curve: { spot: [100], pnl: [7] }, scenario_grid: { iv_values: [], spot: [], pnl: [] }, limitations: [] };
-beforeEach(() => { clearAnalysisState("options"); vi.clearAllMocks(); vi.useFakeTimers(); });
+vi.mock("@/components/options/VolatilitySurfaceGrid", () => ({ VolatilitySurfaceGrid: () => <div>surface tool</div> }));
+vi.mock("@/components/charts/OptionsPayoffChart", () => ({
+  OptionsPayoffChart: ({ entrySpot, curve, comparisonCurves }: { entrySpot: number; curve: { pnl: number[] }; comparisonCurves?: Array<{ label: string }> }) => (
+    <>
+      <div data-testid="payoff">{entrySpot}:{curve.pnl.join(",")}</div>
+      <div data-testid="comparison-curves">{comparisonCurves?.map((entry) => entry.label).join(",")}</div>
+    </>
+  ),
+}));
+
+const output: OptionsPayoffResponse = {
+  status: "ok", inputs: {},
+  summary: {
+    net_premium: 10, entry_commission: 0, entry_cost: 10, entry_side: "debit",
+    breakevens: [110], breakeven_intervals: [], max_profit: null, max_loss: -10,
+    profit_unbounded: true, loss_unbounded: false,
+  },
+  greeks: { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 },
+  expiry_curve: { spot: [100], pnl: [7] },
+  scenario_grid: { iv_values: [], spot: [], pnl: [] },
+  limitations: [],
+};
+const expiryEpoch = Date.UTC(2026, 11, 24) / 1000;
+const chainResponse = {
+  ok: true, market: "IN", source: "core",
+  data: {
+    ticker: "NIFTY", underlying_price: 25000, atm_strike: 25000,
+    expiration: expiryEpoch, expirations: [expiryEpoch],
+    calls_count: 0, puts_count: 0, calls: [], puts: [],
+  },
+};
+
+beforeEach(() => {
+  clearAnalysisState("options");
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+});
 afterEach(() => vi.useRealTimers());
-async function tick() { await act(async () => { await vi.advanceTimersByTimeAsync(260); }); }
+
+async function tick() {
+  await act(async () => { await vi.advanceTimersByTimeAsync(260); });
+}
+async function flush() {
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+}
+
 it("aborts the previous request immediately on edit, even before the debounce starts", async () => {
   let resolve!: (r: OptionsPayoffResponse) => void;
   vi.mocked(api.analyzeOptionsPayoff).mockReturnValueOnce(new Promise((r) => { resolve = r; }));
@@ -24,6 +72,7 @@ it("aborts the previous request immediately on edit, even before the debounce st
   expect(screen.getByTestId("payoff")).not.toHaveTextContent("999");
   await tick(); expect(screen.getByTestId("payoff")).toHaveTextContent("110:7");
 });
+
 it("keeps old chart parameters consistent and restores completed results without refetching", async () => {
   vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
   const page = render(<OptionsLab />); await tick();
@@ -33,8 +82,8 @@ it("keeps old chart parameters consistent and restores completed results without
   await tick(); page.unmount(); render(<OptionsLab />); await tick();
   expect(screen.getByTestId("payoff")).toHaveTextContent("110:7");
   expect(api.analyzeOptionsPayoff).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText("chain loaded")).not.toBeInTheDocument();
 });
+
 it("exports the completed request snapshot after parameters change", async () => {
   vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
   const createObjectURL = vi.fn(() => "blob:options-export");
@@ -60,10 +109,13 @@ it("exports the completed request snapshot after parameters change", async () =>
 });
 
 it("sends saved legs with the current strategy and displays server comparisons", async () => {
-  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue({ ...output, comparisons: [{
-    left_label: "Strategy 1", right_label: "Current strategy", status: "ok",
-    metrics: { max_profit_return: { left_decimal: .21, right_decimal: .18, relation: "higher", difference_percentage_points: 3 } },
-  }] });
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue({
+    ...output,
+    comparisons: [{
+      left_label: "Strategy 1", right_label: "Current strategy", status: "ok",
+      metrics: { max_profit_return: { left_decimal: 0.21, right_decimal: 0.18, relation: "higher", difference_percentage_points: 3 } },
+    }],
+  });
   render(<OptionsLab />); await tick();
   fireEvent.click(screen.getByText("Save legs for comparison")); await tick();
   const sent = vi.mocked(api.analyzeOptionsPayoff).mock.lastCall![0];
@@ -78,11 +130,7 @@ it("sends saved legs with the current strategy and displays server comparisons",
 it("passes backend alternative curves into the shared payoff chart", async () => {
   vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue({
     ...output,
-    alternatives: [{
-      ...output,
-      label: "Strategy 1",
-      expiry_curve: { spot: [100, 120], pnl: [5, 15] },
-    }],
+    alternatives: [{ ...output, label: "Strategy 1", expiry_curve: { spot: [100, 120], pnl: [5, 15] } }],
   });
   render(<OptionsLab />); await tick();
   expect(screen.getByTestId("comparison-curves")).toHaveTextContent("Strategy 1");
@@ -93,6 +141,7 @@ it("keeps scenario comparison on the completed request while the builder changes
   vi.mocked(api.compareOptionsStrategies).mockReturnValue(new Promise(() => {}));
   render(<OptionsLab />); await tick();
   fireEvent.click(screen.getByText("Save legs for comparison")); await tick();
+  fireEvent.click(screen.getByRole("tab", { name: "Scenarios" }));
   fireEvent.click(screen.getByRole("button", { name: /Spot x IV Scenario Matrix/ }));
   await act(async () => {});
   expect(api.compareOptionsStrategies).toHaveBeenCalledTimes(1);
@@ -101,4 +150,61 @@ it("keeps scenario comparison on the completed request while the builder changes
   fireEvent.click(screen.getByText("Edit spot")); await tick();
   expect(api.compareOptionsStrategies).toHaveBeenCalledTimes(2);
   expect(vi.mocked(api.compareOptionsStrategies).mock.calls[1][0].entry_spot).toBe(110);
+});
+
+it("loads the chain on an expiry date and adopts its server spot and days", async () => {
+  vi.setSystemTime(new Date("2026-12-18T09:00:00Z"));
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
+  vi.mocked(api.getOptionsChain).mockResolvedValue(chainResponse);
+  render(<OptionsLab />); await tick();
+  expect(api.getOptionsChain).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "2026-12-24" } });
+  await flush();
+  expect(api.getOptionsChain).toHaveBeenCalledWith("NIFTY", expiryEpoch, undefined, expect.any(AbortSignal));
+  await tick();
+  const sent = vi.mocked(api.analyzeOptionsPayoff).mock.lastCall![0];
+  expect(sent.entry_spot).toBe(25000);
+  expect(sent.expiry_days).toBe(6);
+  expect(screen.getByLabelText("Spot")).toHaveAttribute("readonly");
+  expect(screen.getByLabelText("Spot")).toHaveValue(25000);
+  expect(screen.getByLabelText("Days to expiry")).toHaveValue(6);
+});
+
+it("aborts a pending chain request when the expiry changes", async () => {
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
+  vi.mocked(api.getOptionsChain).mockReturnValue(new Promise(() => {}));
+  render(<OptionsLab />); await tick();
+  fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "2026-12-24" } });
+  await flush();
+  const signal = vi.mocked(api.getOptionsChain).mock.calls[0][3] as AbortSignal;
+  fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "2026-12-31" } });
+  expect(signal.aborted).toBe(true);
+  await flush();
+  expect(api.getOptionsChain).toHaveBeenCalledTimes(2);
+});
+
+it("reports a chain error and keeps spot and days editable", async () => {
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
+  vi.mocked(api.getOptionsChain).mockResolvedValue({ ok: false, error: "offline" });
+  render(<OptionsLab />); await tick();
+  fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "2026-12-24" } });
+  await flush();
+  expect(screen.getByLabelText("Spot")).not.toHaveAttribute("readonly");
+  expect(screen.getAllByText("offline").length).toBeGreaterThan(0);
+});
+
+it("shows one analysis view at a time", async () => {
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(output);
+  render(<OptionsLab />); await tick();
+  expect(screen.getByTestId("payoff")).toBeInTheDocument();
+  expect(screen.queryByText("surface tool")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Greeks & Surface" }));
+  expect(screen.getByText("surface tool")).toBeInTheDocument();
+  expect(screen.queryByTestId("payoff")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Scenarios" }));
+  expect(screen.getByText("Spot x IV Scenario Matrix")).toBeInTheDocument();
+  expect(screen.queryByText("surface tool")).not.toBeInTheDocument();
 });
