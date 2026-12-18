@@ -119,16 +119,27 @@ def datalake_loader(symbol: str, days: int) -> tuple[list[Bar], str]:
     return bars, ("yahoo" if bars else "unavailable")
 
 
+_OVERVIEW_CACHES: list[TTLCache] = []
+
+
+def invalidate_overview_cache() -> None:
+    """Clear all registered market overview caches after datalake writes."""
+    for cache in _OVERVIEW_CACHES:
+        cache.clear()
+
+
 def create_market_overview_router(
     *,
     loader: SeriesLoader | None = None,
     state_provider: StateProvider | None = None,
     state_sink: StateSink | None = None,
+    state_lock: asyncio.Lock | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/market", tags=["market-overview"])
     load: SeriesLoader = loader or datalake_loader
 
     overview_cache = TTLCache(maxsize=32)
+    _OVERVIEW_CACHES.append(overview_cache)
     overview_flights = SingleFlight()
     overview_ttl = 60.0
 
@@ -163,15 +174,25 @@ def create_market_overview_router(
     async def indian_heatmap() -> IndianHeatmapResponse:
         result = await asyncio.to_thread(compute_indian_heatmap, load)
         if state_provider is not None:
-            state = state_provider()
-            if state is not None:
-                synced = sync_heatmap(
-                    state,
-                    result.sectors,
-                    heatmap_as_of=result.payload["as_of"] or None,
-                )
-                if state_sink is not None:
-                    state_sink(synced)
+
+            async def _sync_state() -> None:
+                state = state_provider()
+                if state is not None:
+                    synced = sync_heatmap(
+                        state,
+                        result.sectors,
+                        heatmap_as_of=result.payload["as_of"] or None,
+                    )
+                    if state_sink is not None:
+                        state_sink(synced)
+
+            # The read-modify-write must hold the same lock PUT /desk/state
+            # uses, or a concurrent edit is overwritten by a stale snapshot.
+            if state_lock is not None:
+                async with state_lock:
+                    await _sync_state()
+            else:
+                await _sync_state()
         return IndianHeatmapResponse(**result.payload)
 
     return router

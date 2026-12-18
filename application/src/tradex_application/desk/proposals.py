@@ -10,6 +10,7 @@ original idempotency key. Submission goes through ``orders.submit_bracket_order`
 from __future__ import annotations
 
 import enum
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -109,6 +110,10 @@ class Desk:
         self._broker = broker
         self._source = source
         self._max_drift_pct = max_drift_pct  # required: no invented tolerance
+        # Confirm folds PROPOSED then submits; two concurrent confirms would
+        # both pass the state check and race the engine's idempotency guard.
+        # Order submission is rare — one lock for all proposals is fine.
+        self._confirm_lock = threading.Lock()
 
     # -- journal fold -------------------------------------------------------
     def _fold(self) -> dict[str, Proposal]:
@@ -179,6 +184,10 @@ class Desk:
             raise ConfirmRejectedError(reasons)
 
     def confirm(self, proposal_id: str) -> OrderReceipt:
+        with self._confirm_lock:
+            return self._confirm_locked(proposal_id)
+
+    def _confirm_locked(self, proposal_id: str) -> OrderReceipt:
         p = self.get(proposal_id)
         now = self._clock.now()
         if p.state in (ProposalState.CONFIRMED, ProposalState.EXPIRED):

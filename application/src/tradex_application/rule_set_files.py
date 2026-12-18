@@ -144,17 +144,20 @@ def save_rule_set_file(file: RuleSetFile) -> Path:
     folder = rule_sets_dir()
     path = folder / f"{file.name}.json"
     folder.mkdir(parents=True, exist_ok=True)
-    # shortcut: exists-then-replace races across processes; use os.link if two writers appear.
-    if path.exists():
-        raise RuleSetFileError(f"rule set {file.name!r} already exists")
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=f".{file.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(file.to_dict(), fh, indent=2, sort_keys=True)
-        os.replace(tmp, path)
+        try:
+            # os.link is an atomic no-clobber create: two processes racing the
+            # same name cannot both win, where exists()-then-replace could.
+            os.link(tmp, path)
+        except FileExistsError:
+            raise RuleSetFileError(f"rule set {file.name!r} already exists") from None
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    Path(tmp).unlink(missing_ok=True)
     return path
 
 

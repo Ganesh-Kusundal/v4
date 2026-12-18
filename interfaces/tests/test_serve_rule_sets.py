@@ -86,3 +86,20 @@ def test_serve_app_wires_strategies_for_rule_sets_in_paper_only_when_named(monke
     assert _serve_app(monkeypatch, "paper").call_args.kwargs["wire_strategies"] is False
     monkeypatch.setenv("TRADEX_RULE_SETS", "orb-one")
     assert _serve_app(monkeypatch, "paper").call_args.kwargs["wire_strategies"] is True
+
+
+def test_non_loopback_bind_requires_the_remote_bind_opt_in(monkeypatch):
+    """``tradex serve --host 0.0.0.0`` is refused unless explicitly opted in.
+
+    Regression: deploy/compose.yml ran ``--host 0.0.0.0`` with no way past
+    ``_require_loopback_bind``, so the container could never boot. The env
+    opt-in exists for containers; without it the refusal must stand.
+    """
+    from tradex_interfaces.fastapi_app import _require_loopback_bind
+
+    monkeypatch.delenv("TRADEX_SERVE_ALLOW_REMOTE_BIND", raising=False)
+    with pytest.raises(ValueError, match="non-loopback"):
+        _require_loopback_bind("PAPER", "paper", "0.0.0.0")
+
+    monkeypatch.setenv("TRADEX_SERVE_ALLOW_REMOTE_BIND", "1")
+    _require_loopback_bind("PAPER", "paper", "0.0.0.0")  # no raise

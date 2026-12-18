@@ -87,6 +87,57 @@ class _StateResolvedCORSMiddleware(CORSMiddleware):
         )
 
 
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+class _OriginGuardMiddleware:
+    """Reject cross-origin mutating HTTP requests (CSRF guard for no-cors POSTs).
+
+    CORS only governs reads a page is allowed to *see*; a hostile page can
+    still fire ``fetch(url, {method: 'POST', mode: 'no-cors'})`` at the
+    loopback API and the request lands — the browser always attaches an
+    ``Origin`` header to a cross-origin mutation. This middleware refuses
+    any mutating request whose Origin is present and not the UI origin,
+    mirroring the WebSocket check. A missing Origin means a non-browser
+    client (curl, tests, server-side callers), which is not the threat —
+    the app has no login, so Origin is the only browser gate.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http" or scope.get("method") not in _MUTATING_METHODS:
+            await self.app(scope, receive, send)
+            return
+        origin = next(
+            (
+                v.decode("latin-1")
+                for k, v in scope.get("headers", [])
+                if k.decode("latin-1").lower() == "origin"
+            ),
+            None,
+        )
+        state = getattr(scope.get("app"), "state", None)
+        if origin is not None and origin not in allowed_ui_origins(state):
+            body = json.dumps(
+                {"error": {"code": "origin_not_allowed", "message": "origin not allowed"}}
+            ).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 403,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
+
+
 class _BodySizeLimitMiddleware:
     """Reject oversized HTTP bodies with 413 before the app parses them.
 
@@ -483,6 +534,8 @@ def create_app(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", "testserver"],
     )
+    # CSRF guard for mutating HTTP: CORS governs reads, this governs writes.
+    app.add_middleware(_OriginGuardMiddleware)
     # Chart data plane (closed-bar history, indicator compute, strategy
     # backtests): one router the openalgo-charts frontend is built against.
     # Workspace persistence lives under runtime/ (gitignored state).
@@ -601,6 +654,7 @@ def create_app(
     app.include_router(create_market_overview_router(
             state_provider=(lambda: _desk_binding.get()[0]) if _desk_binding else None,
             state_sink=(lambda s: _desk_binding.set(s, bump=False)) if _desk_binding else None,
+            state_lock=_desk_binding.lock if _desk_binding else None,
         )
     )
     # The agent's `propose_order` tool reaches the same desk the routes do
@@ -720,10 +774,14 @@ def create_app(
     async def _metrics_endpoint(request: Request) -> Response:
         from fastapi import HTTPException
 
-        # Only loopback clients may read metrics.
+        # Only loopback clients may read metrics — unless the operator opted
+        # into a remote bind (container deploys), where the app is already
+        # reachable by the same clients and metrics carry no more than the
+        # anonymous API does.
         client = request.client
         host = client.host if client else None
-        if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        loopback_client = host in {"127.0.0.1", "::1", "localhost", "testclient"}
+        if not loopback_client and not _remote_bind_allowed():
             raise HTTPException(status_code=403, detail="metrics restricted to loopback")
         return Response(
             content=app.state.metrics.render_prometheus(),
@@ -780,6 +838,19 @@ def _normalize_bind_host(host: str) -> str:
     return host.strip().lower()
 
 
+#: Explicit opt-in for a non-loopback bind (container deployments). The app
+#: has no auth, so the default stays loopback-only; an operator running the
+#: API in compose — where the container must bind 0.0.0.0 for port publishing
+#: and the host-side publish is what keeps it off the LAN — sets this.
+REMOTE_BIND_ENV_VAR = "TRADEX_SERVE_ALLOW_REMOTE_BIND"
+
+
+def _remote_bind_allowed() -> bool:
+    return os.environ.get(REMOTE_BIND_ENV_VAR, "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 def _require_loopback_bind(
     broker: str | None,
     mode: str | None,
@@ -789,12 +860,21 @@ def _require_loopback_bind(
 
     The assert used to hold only for live mode; auth dependencies may be
     stripped in wave 4a and core auth is unconfigured by default (D10), so
-    no mode may rely on authentication to justify a remote bind.
+    no mode may rely on authentication to justify a remote bind. The single
+    escape is ``TRADEX_SERVE_ALLOW_REMOTE_BIND`` — an explicit operator
+    decision for container binds, never a default.
     """
     broker_id = (broker or "PAPER").strip().upper()
     normalized_mode = _normalize_session_mode(mode)
     normalized_host = _normalize_bind_host(host)
     if normalized_host not in {"127.0.0.1", "::1", "localhost"}:
+        if _remote_bind_allowed():
+            log.warning(
+                "non-loopback bind %r allowed by %s — the app is unauthenticated; "
+                "keep the host-side publish loopback-only",
+                host, REMOTE_BIND_ENV_VAR,
+            )
+            return
         raise ValueError(
             f"{normalized_mode} broker {broker_id!r} cannot bind to "
             f"non-loopback host {host!r}; use a loopback host such as "

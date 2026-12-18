@@ -18,8 +18,8 @@ not enough once ``check_same_thread=False`` is in play.
 
 from __future__ import annotations
 
-import contextlib
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -29,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 from tradex_agent.events import Event, event_from_stored
+
+log = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_sessions (
@@ -161,8 +163,14 @@ class AgentStore:
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         # The file now holds provider API keys: owner-only. shortcut: plaintext at
         # rest (no OS keychain/encryption), upgrade if the runtime dir is ever shared.
-        with contextlib.suppress(OSError):
+        try:
             os.chmod(self.path, 0o600)
+        except OSError:
+            log.warning(
+                "could not restrict %s to owner-only; it holds provider API keys",
+                self.path,
+                exc_info=True,
+            )
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")

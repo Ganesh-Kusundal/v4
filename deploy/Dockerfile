@@ -94,7 +94,12 @@ USER tradex
 EXPOSE 8080
 
 ENV TRADEX_RUNTIME_DIR=/app/runtime \
-    TRADEX_DATALAKE_ROOT=/app/data
+    TRADEX_DATALAKE_ROOT=/app/data \
+    # A container must bind 0.0.0.0 for port publishing to reach it, and
+    # `tradex serve` refuses non-loopback binds unless this is set. The app
+    # is anonymous by design; the host-side loopback publish in compose.yml
+    # is the exposure guard, not this flag.
+    TRADEX_SERVE_ALLOW_REMOTE_BIND=1
 
 # ---------------------------------------------------------------------------
 # The probe block (AC-17).
@@ -125,9 +130,9 @@ ENV TRADEX_RUNTIME_DIR=/app/runtime \
 #                  session is the pre-bind probe in start_fastapi_server, which
 #                  refuses to bind at all otherwise.
 #
-# Both endpoints are exempt from require_auth (only routes/chart.py opts in),
-# so the probe needs no credential. See the test
-# "test_auth_get_endpoints_require_key_except_probes".
+# The app is anonymous (no auth middleware), so both endpoints answer any
+# client that can reach the port — the loopback-only host publish in
+# compose.yml is the exposure guard.
 #
 # Timings, and the reason for each:
 #

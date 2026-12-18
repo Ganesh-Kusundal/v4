@@ -11,6 +11,38 @@ def test_foreign_host_header_is_refused() -> None:
     assert client.get("/health/live", headers={"Host": "evil.example"}).status_code == 400
 
 
+def test_cross_origin_mutation_is_refused() -> None:
+    """A no-cors POST from a hostile page carries an Origin the API rejects."""
+    client = TestClient(create_app())
+    response = client.post(
+        "/api/options/payoff",
+        json={},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "origin_not_allowed"
+
+
+def test_ui_origin_mutation_passes_the_origin_guard() -> None:
+    """The configured UI origin may mutate; a bad body still 422s downstream."""
+    client = TestClient(create_app())
+    response = client.post(
+        "/api/options/payoff",
+        json={},
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert response.status_code == 422
+
+
+def test_cross_origin_get_is_not_the_guards_business() -> None:
+    """Reads stay governed by CORS; the guard only refuses mutations."""
+    client = TestClient(create_app())
+    response = client.get(
+        "/health/live", headers={"Origin": "https://evil.example"}
+    )
+    assert response.status_code == 200
+
+
 def test_options_payoff_accepts_what_the_options_page_sends() -> None:
     # The page sends a display label and no dividend yield.
     body = {

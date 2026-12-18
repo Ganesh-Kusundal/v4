@@ -256,7 +256,9 @@ def create_desk_router(
     )
     async def confirm_proposal(proposal_id: str) -> Any:
         try:
-            receipt = _desk().confirm(proposal_id)
+            # Venue submit is synchronous and can block for seconds — keep it
+            # off the event loop so /ws/stream and other routes stay live.
+            receipt = await asyncio.to_thread(_desk().confirm, proposal_id)
         except ProposalNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ProposalExpiredError as exc:

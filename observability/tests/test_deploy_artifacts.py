@@ -1572,17 +1572,16 @@ def test_dockerignore_excludes_secrets_and_runtime_state() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 6. Remediation wiring: scrape auth, gateway boot, scrape-down alert
+# 6. Remediation wiring: remote-bind opt-in, scrape auth, scrape-down alert
 # ---------------------------------------------------------------------------
 #
 # The checks above prove the artifacts agree with each other. These prove the
-# stack can actually run as shipped: /metrics is auth-when-a-key-is-configured
-# and loopback-only-when-not, so a Prometheus on a bridge network can never
-# scrape an unkeyed API (403); the gateway profile previously defaulted to a
-# non-loopback bind with no key (validate() refuses → crash loop) and carried
-# no TRADEX_RISK_* or credentials (every broker degraded forever); and there
-# was no `up == 0` alert, so a dead scrape pipeline looked exactly like a
-# healthy quiet system.
+# stack can actually run as shipped: the app is anonymous by design
+# (--api-key was removed in 090ee38c), so the container bind is the explicit
+# TRADEX_SERVE_ALLOW_REMOTE_BIND opt-in and the host-side loopback publish is
+# the only exposure guard; /metrics follows the same policy, so a
+# bridge-network Prometheus scrape is served; and there was no `up == 0`
+# alert, so a dead scrape pipeline looked exactly like a healthy quiet system.
 
 
 def _service(name: str) -> dict:
@@ -1625,63 +1624,73 @@ def test_api_published_port_is_loopback_only() -> None:
     for published in ports:
         assert published.startswith("127.0.0.1:"), (
             f"api port {published!r} is not loopback-only on the host; use "
-            "'127.0.0.1:8080:8080' unless a key is required (see --api-key)"
+            "'127.0.0.1:8080:8080' — the app is anonymous, so this publish "
+            "is the only thing keeping it off the LAN"
         )
         assert published.rsplit(":", 1)[1] == "8080"
 
 
-def test_api_command_requires_the_key_from_the_environment() -> None:
-    """``tradex serve`` must be given ``--api-key`` from an env interpolation.
+def test_api_command_parses_and_allows_the_container_bind() -> None:
+    """The api command must be accepted by the real CLI parser, and the
+    container bind must be the explicit remote-bind opt-in.
 
-    Without a key, /metrics is loopback-only and Prometheus — scraping from a
-    bridge-network container IP — gets 403 forever. The `${...:?}` form makes
-    `docker compose up` fail loudly at interpolation time instead of booting
-    an API nothing can scrape. The value must be an interpolation, never a
-    literal secret in the compose file.
+    Regression: compose used to pass ``--api-key``, a flag ``tradex serve``
+    has never had since 090ee38c removed app auth — `docker compose up`
+    crash-looped on ``unrecognized arguments``. Parsing the command through
+    ``_build_parser`` is what proves the artifact and the CLI agree; the
+    ``0.0.0.0`` bind additionally needs ``TRADEX_SERVE_ALLOW_REMOTE_BIND``
+    or ``_require_loopback_bind`` refuses it.
     """
+    import sys
+
+    if str(INTERFACES_SRC) not in sys.path:
+        sys.path.insert(0, str(INTERFACES_SRC))
+    from tradex_interfaces.cli import _build_parser
+
     command = [str(c) for c in _service("api").get("command") or []]
-    assert "--api-key" in command, (
-        f"the api service does not pass --api-key: {command}; without a key "
-        "/metrics is loopback-only and the bridge-network scrape gets 403"
+    assert "--api-key" not in command, (
+        f"the api service passes --api-key: {command}; the flag does not "
+        "exist on `tradex serve` and the container exits on it"
     )
-    key_arg = command[command.index("--api-key") + 1]
-    assert "${TRADEX_API_KEY:?" in key_arg, (
-        f"--api-key is {key_arg!r}; it must be the required interpolation "
-        "'${TRADEX_API_KEY:?...}' so a missing key fails at compose time and "
-        "no secret is written into the repository"
+    # ENTRYPOINT is ["tradex", "serve"]; compose `command:` appends to it.
+    _build_parser().parse_args(["serve", *command])
+
+    env = _environment_map(_service("api"))
+    assert env.get("TRADEX_SERVE_ALLOW_REMOTE_BIND", "").lower() in {
+        "1", "true", "yes", "on",
+    }, (
+        "the api service binds 0.0.0.0 but does not set "
+        "TRADEX_SERVE_ALLOW_REMOTE_BIND; _require_loopback_bind refuses "
+        "the non-loopback bind and the container exits at boot"
     )
 
 
-def test_prometheus_scrape_sends_the_api_key_from_a_mounted_secret() -> None:
-    """Prometheus must present the same key the API requires, from a file.
+def test_prometheus_scrape_needs_no_credential() -> None:
+    """The tradex scrape job must not require a key the app cannot check.
 
-    The app checks the ``X-API-Key`` header (auth/deps.py), so the scrape
-    config uses ``http_headers`` with a ``files:`` entry — a header
-    Prometheus v3.5.0 (prometheus/common v0.65.0) actually supports — rather
-    than ``authorization:`` Bearer credentials, which the app never reads.
-    The file is a compose secret sourced from outside the repo
-    (``TRADEX_SCRAPE_KEY_FILE``), never a committed literal.
+    The app has no auth surface for /metrics to validate against — sending
+    X-API-Key headers and mounting secrets for a credential nothing reads
+    is decoration that also crash-looped the api service. The scrape is
+    plain HTTP; /metrics serves non-loopback clients because the api
+    service sets TRADEX_SERVE_ALLOW_REMOTE_BIND.
     """
     job = _tradex_scrape_job()
     headers = job.get("http_headers") or {}
-    api_key_header = headers.get("X-API-Key") or {}
-    files = [str(f) for f in api_key_header.get("files") or []]
-    assert files == ["/run/secrets/tradex_api_key"], (
-        f"the tradex scrape job sends X-API-Key from {files}; expected "
-        "['/run/secrets/tradex_api_key'] (the compose secret mount)"
+    assert not headers, (
+        f"the tradex scrape job sends headers {sorted(headers)}; the app "
+        "checks none of them — remove the dead credential plumbing"
     )
 
     compose = _compose_doc()
     prometheus = (compose.get("services") or {}).get("prometheus") or {}
     service_secrets = [str(s) for s in prometheus.get("secrets") or []]
-    assert "tradex_api_key" in service_secrets, (
-        f"the prometheus service mounts no tradex_api_key secret: {service_secrets}"
+    assert not service_secrets, (
+        f"the prometheus service mounts secrets {service_secrets}; nothing "
+        "consumes them"
     )
-    top_secrets = (compose.get("secrets") or {}).get("tradex_api_key") or {}
-    source = str(top_secrets.get("file") or "")
-    assert "TRADEX_SCRAPE_KEY_FILE" in source or "secrets/tradex_api_key" in source, (
-        f"the tradex_api_key secret is sourced from {source!r}; it must come "
-        "from an operator-supplied file outside git, never a literal here"
+    assert not (compose.get("secrets") or {}), (
+        "compose.yml still declares top-level secrets; the api-key "
+        "plumbing was removed with the auth surface"
     )
 
 

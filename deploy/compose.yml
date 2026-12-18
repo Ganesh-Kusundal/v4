@@ -72,16 +72,6 @@ services:
       - "8080"
       - "--broker"
       - "PAPER"
-      # The API key is required, not optional: without one, /metrics is
-      # loopback-only (fastapi_app's _metrics_endpoint rejects non-loopback
-      # clients with 403) and Prometheus — scraping from a bridge-network
-      # container IP — collects nothing. `${...:?}` fails `compose up` loudly
-      # at interpolation time instead of booting un-scrapeable. The value comes
-      # from the operator's gitignored deploy/.env; the SAME value must be in
-      # the scrape secret file (deploy/secrets/tradex_api_key, see `secrets:`
-      # at the bottom of this file) or Prometheus still gets 401.
-      - "--api-key"
-      - "${TRADEX_API_KEY:?TRADEX_API_KEY must be set in deploy/.env (same value as secrets/tradex_api_key)}"
     environment:
       # AC-10: from_env() refuses to build a config whose risk policy is
       # incomplete, so a container with no TRADEX_RISK_* set exits at boot
@@ -96,12 +86,18 @@ services:
       # Broker credentials are never written here. They come from the
       # operator's own gitignored .env, and lane 5d owns the permission check.
       TRADEX_ENV_FILE: "${TRADEX_ENV_FILE:-}"
+      # The container must bind 0.0.0.0 for port publishing to reach it, and
+      # `tradex serve` refuses non-loopback binds unless this is set (the app
+      # is anonymous by design — commit 090ee38c removed --api-key). The image
+      # sets it too; it is repeated here so the exposure decision is visible
+      # where the port publish is. What keeps this off the LAN is the
+      # loopback-only host publish below, not this flag.
+      TRADEX_SERVE_ALLOW_REMOTE_BIND: "1"
     ports:
       # Loopback only on the host. The container still binds 0.0.0.0 (Docker
       # publishing forwards to the container IP, so a container-loopback bind
       # would be unreachable through the published port); what keeps this off
-      # the LAN is the host-side publish. The required --api-key above is the
-      # second guard. Widening this is an operator decision, not a default.
+      # the LAN is the host-side publish — the app itself is anonymous.
       - "127.0.0.1:8080:8080"
     volumes:
       # The three pieces of state worth keeping across `down`/`up`:
@@ -147,7 +143,9 @@ services:
       # instead of booting a vibe container that immediately exits.
       BFF_TOKEN: "${BFF_TOKEN:?BFF_TOKEN must be set in deploy/.env for the vibe profile}"
       CORE_API_URL: "http://api:8080"
-      CORE_SERVICE_TOKEN: "${TRADEX_API_KEY:?TRADEX_API_KEY must be set in deploy/.env (same value the api service requires)}"
+      # The core app is anonymous (no --api-key exists); the BFF may still
+      # want a token for its own Increment-5 auth, so pass one through if set.
+      CORE_SERVICE_TOKEN: "${TRADEX_API_KEY:-}"
       ORDER_PROPOSAL_PATH: "/app/.data/order-proposals.json"
     volumes:
       - "../vibe-trading/.data:/app/.data"
@@ -264,11 +262,6 @@ services:
       - "./prometheus.yml:/etc/prometheus/prometheus.yml:ro"
       - "./prometheus-rules.yml:/etc/prometheus/prometheus-rules.yml:ro"
       - "prometheus-data:/prometheus"
-    # The API key the scrape presents as X-API-Key (see prometheus.yml),
-    # mounted at /run/secrets/tradex_api_key. The file must contain exactly
-    # the TRADEX_API_KEY the api service is started with.
-    secrets:
-      - tradex_api_key
     ports:
       - "127.0.0.1:9090:9090"
     restart: unless-stopped
@@ -286,15 +279,6 @@ services:
 networks:
   tradex:
     name: tradex
-
-# The scrape credential. The file is operator-supplied STATE, not code: it
-# holds one line — the same TRADEX_API_KEY as in deploy/.env — with 0600
-# permissions, and deploy/secrets/ is gitignored and dockerignored so it can
-# never be committed or baked into an image. Override the path with
-# TRADEX_SCRAPE_KEY_FILE if the key lives elsewhere.
-secrets:
-  tradex_api_key:
-    file: "${TRADEX_SCRAPE_KEY_FILE:-./secrets/tradex_api_key}"
 
 volumes:
   alertmanager-data:

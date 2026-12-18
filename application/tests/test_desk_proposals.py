@@ -14,6 +14,7 @@ from tradex_application.desk.proposals import (
     DeskCandidate,
     ProposalExpiredError,
     ProposalState,
+    ProposalStateError,
     ProposalUncertainError,
 )
 from tradex_application.orders import build_bracket_request
@@ -205,6 +206,34 @@ def test_state_replays_from_a_fresh_desk_over_the_same_journal() -> None:
         max_drift_pct=0.5,
     )
     assert fresh.get(p.proposal_id).state is ProposalState.CONFIRMED
+
+
+def test_concurrent_confirms_submit_once_and_second_gets_state_error() -> None:
+    """Two confirms racing the same proposal: the lock serializes them, the
+    loser folds CONFIRMED and gets ProposalStateError — never a 500."""
+    import threading
+
+    desk, _, _, engine, _ = _desk()
+    p = desk.propose("cand_1")
+    outcomes: list = []
+
+    def _go() -> None:
+        try:
+            outcomes.append(desk.confirm(p.proposal_id))
+        except Exception as exc:  # noqa: BLE001 - collecting, not handling
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=_go) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    receipts = [o for o in outcomes if not isinstance(o, Exception)]
+    errors = [o for o in outcomes if isinstance(o, ProposalStateError)]
+    assert len(receipts) == 1
+    assert len(errors) == 1
+    assert len(engine.submitted) == 1
 
 
 def test_cancel_goes_through_engine_cancel() -> None:
