@@ -15,7 +15,7 @@ wire-compat choice, not a default.
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from tradex_domain.constants import API_SCHEMA_VERSION
@@ -770,6 +770,19 @@ class DeskWorkspaceResponse(VersionedResponse):
     guardrails: list[dict[str, Any]] = Field(default_factory=list)
     journal_analytics: dict[str, Any] | None = None
     import_errors: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class DeskImportRequest(_Strict):
+    symbols: list[str] = Field(min_length=1, max_length=30)
+    source: str = Field(min_length=1)  # "Top Gainers" | "Top Losers" | "Volume Shockers" | "Manual" | ...
+    sector: str | None = None
+    catalyst_type: str | None = None  # one of CATALYST_TYPES
+    catalyst_description: str | None = None
+    orb_minutes: Literal[15, 30] = 15
+
+
+class DeskRefreshRequest(_Strict):
+    ids: list[str] | None = None  # None = every stored candidate
 
 
 class DeskStatePutRequest(_Strict):

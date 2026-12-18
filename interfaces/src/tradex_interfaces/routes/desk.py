@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
+from tradex_application.desk.candidate import ExistingCandidate, assemble_candidate
 from tradex_application.desk.gates import GateResult, evaluate_gates
 from tradex_application.desk.proposals import (
     ConfirmRejectedError,
@@ -30,11 +31,13 @@ from tradex_application.desk.proposals import (
     ProposalStateError,
     ProposalUncertainError,
 )
-from tradex_application.desk.types import Candidate, MarketEvidence
+from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
+    CATALYST_TYPES,
     ChasingNotConfirmedError,
     DeskState,
     HeatmapSector,
+    HydratableCandidate,
     HydratedWorkspace,
     WatchlistCapError,
     apply_intents,
@@ -51,7 +54,9 @@ from tradex_interfaces.contracts import (
     DeskCancelResponse,
     DeskConfirmResponse,
     DeskEvaluateRequest,
+    DeskImportRequest,
     DeskProposeRequest,
+    DeskRefreshRequest,
     DeskStatePutRequest,
     DeskWorkspaceResponse,
     GateResultResponse,
@@ -59,6 +64,7 @@ from tradex_interfaces.contracts import (
     HeatmapSyncResponse,
     ProposalResponse,
 )
+from tradex_interfaces.desk_evidence import SOURCE_NAMES, gather_inputs
 
 
 class DeskBinding(Protocol):
@@ -121,6 +127,70 @@ def _gate_wire(result: GateResult) -> GateResultResponse:
         warnings=list(result.warnings),
         all_passed=result.all_passed,
         fee_schedule=result.fee_schedule,
+    )
+
+
+_LOCKED_PLAN = ("FINAL_WATCHLIST", "ACTIVE_TRADE")
+
+
+def _clean_symbol(raw: str) -> str:
+    s = raw.strip().upper().removeprefix("NSE:")
+    for suffix in (".NS", ".BO"):
+        s = s.removesuffix(suffix)
+    return s
+
+
+def _evidence_wire(a: Any, failed: tuple[str, ...] | list[str]) -> dict[str, Any]:
+    return {
+        "name": a.name,
+        "session_day": a.session_day,
+        "gap_pct": a.gap_pct,
+        "nifty_change_pct": a.nifty_change_pct,
+        "near_52week_extreme": a.near_52week_extreme,
+        "metrics": dataclasses.asdict(a.metrics) if a.metrics is not None else None,
+        "news_headlines": [dataclasses.asdict(h) for h in a.news_headlines],
+        "restriction_source": a.restriction_source,
+        "failed_sources": list(failed),
+    }
+
+
+def _existing_of(rec: HydratableCandidate | None) -> ExistingCandidate | None:
+    c = rec.candidate if rec is not None else None
+    if c is None:
+        return None
+    return ExistingCandidate(
+        chasing_confirmed=c.chasing_confirmed, total_capital=c.total_capital,
+        max_risk_pct=c.max_risk_pct, planned_stop_loss=c.planned_stop_loss,
+        planned_target=c.planned_target, side=c.side, product_mode=c.product_mode,
+        key_levels_note=c.key_levels_note,
+    )
+
+
+def _merge(
+    rec: HydratableCandidate | None,
+    symbol: str,
+    a: Any,
+    failed: list[str],
+    req: DeskImportRequest | None,
+) -> HydratableCandidate:
+    cand = a.candidate
+    if rec is not None and rec.status in _LOCKED_PLAN and rec.candidate is not None:
+        cand = dataclasses.replace(cand, planned_entry=rec.candidate.planned_entry)
+    measured = {
+        "candidate": cand, "market": a.market, "current_price": a.current_price,
+        "day_change_pct": a.day_change_pct, "evidence": _evidence_wire(a, failed),
+    }
+    if rec is not None:
+        return dataclasses.replace(rec, **measured)
+    ct = req.catalyst_type if req and req.catalyst_type in CATALYST_TYPES else None
+    return HydratableCandidate(
+        id=symbol, symbol=symbol, sector=req.sector if req and req.sector else a.sector,
+        status="RAW", source=req.source if req else "",
+        attest=Attestations(
+            catalyst_type=None if ct == "None" else ct,
+            catalyst_description=(req.catalyst_description if req else None) or "",
+        ),
+        **measured,
     )
 
 
@@ -260,6 +330,76 @@ def create_desk_router(
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             rev = b.set(state, bump=True)
         return workspace_response(hydrate_workspace(state, b.limits), rev)
+
+    async def _measure_and_merge(
+        symbols: list[str], req: DeskImportRequest | None
+    ) -> DeskWorkspaceResponse:
+        b = _binding()
+        if evidence is None:
+            raise HTTPException(status_code=503, detail="desk evidence not bound")
+        async with b.lock:
+            snapshot, _ = _rolled(b)
+        stored = {r.id: r for r in snapshot.candidates}
+        now = datetime.combine(today(), datetime.now(IST).time())
+        gate = asyncio.Semaphore(8)
+
+        def work(symbol: str) -> tuple[Any, list[str]]:
+            rec = stored.get(symbol)
+            inputs, failed = gather_inputs(
+                symbol, evidence, now_ist=now,
+                sector=(req.sector if req else None) or (rec.sector if rec else None),
+                existing=_existing_of(rec),
+                catalyst_type=req.catalyst_type if req and req.catalyst_type in CATALYST_TYPES
+                and req.catalyst_type != "None" else None,
+                orb_minutes=req.orb_minutes if req else 15,
+            )
+            if set(failed) == set(SOURCE_NAMES):
+                return None, list(failed)
+            try:
+                return assemble_candidate(inputs, b.limits), list(failed)
+            except ValueError:
+                return None, ["assemble"]
+
+        async def one(symbol: str) -> tuple[str, Any, list[str]]:
+            async with gate:
+                a, failed = await asyncio.to_thread(work, symbol)
+            return symbol, a, failed
+
+        results = await asyncio.gather(*(one(s) for s in symbols))
+        errors: dict[str, list[str]] = {}
+        async with b.lock:
+            state, rev = _rolled(b)
+            current = {r.id: r for r in state.candidates}
+            added = False
+            for symbol, a, failed in results:
+                if failed:
+                    errors[symbol] = failed
+                if a is None:
+                    continue
+                rec = current.get(symbol)
+                if rec is None and req is None:
+                    continue  # refresh never adds
+                added = added or rec is None
+                current[symbol] = _merge(rec, symbol, a, failed, req)
+            state = dataclasses.replace(state, candidates=tuple(current.values()))
+            rev = b.set(state, bump=added)
+        return workspace_response(hydrate_workspace(state, b.limits), rev, import_errors=errors)
+
+    @router.post("/candidates/import", response_model=DeskWorkspaceResponse)
+    async def import_candidates(body: DeskImportRequest) -> DeskWorkspaceResponse:
+        symbols = list(dict.fromkeys(s for s in map(_clean_symbol, body.symbols) if s))
+        return await _measure_and_merge(symbols, body)
+
+    @router.post("/candidates/refresh", response_model=DeskWorkspaceResponse)
+    async def refresh_candidates(body: DeskRefreshRequest) -> DeskWorkspaceResponse:
+        b = _binding()
+        async with b.lock:
+            state, _ = _rolled(b)
+        ids = [r.id for r in state.candidates]
+        if body.ids is not None:
+            want = {_clean_symbol(i) for i in body.ids}
+            ids = [i for i in ids if i in want]
+        return await _measure_and_merge(ids, None)
 
     @router.post(
         "/workspace/heatmap",

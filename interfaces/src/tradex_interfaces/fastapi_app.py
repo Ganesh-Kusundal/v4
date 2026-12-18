@@ -656,7 +656,14 @@ def create_app(
             )
     except Exception:  # noqa: BLE001 - incomplete risk policy: desk state stays unbound
         pass
-    app.include_router(create_desk_router(_desk, binding=_desk_binding))
+    _desk_evidence = None
+    if _desk_binding is not None:
+        from tradex_interfaces.desk_evidence import build_sources
+
+        _desk_evidence = build_sources(app.state, session)
+    app.include_router(
+        create_desk_router(_desk, binding=_desk_binding, evidence=_desk_evidence)
+    )
     app.include_router(create_market_overview_router(
             state_provider=(lambda: _desk_binding.get()[0]) if _desk_binding else None,
             state_sink=(lambda s: _desk_binding.set(s, bump=False)) if _desk_binding else None,
