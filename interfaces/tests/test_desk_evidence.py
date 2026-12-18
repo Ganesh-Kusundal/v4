@@ -99,3 +99,31 @@ def test_depth_with_an_empty_side_fails_the_source():
         "RELIANCE", fake_sources(depth=lambda s: {"bids": [], "asks": [[1, 1]]}), now_ist=FRI_1000
     )
     assert failed == ("depth",)
+
+
+def test_a_payload_missing_a_key_fails_that_source_not_the_gather():
+    inputs, failed = gather_inputs(
+        "RELIANCE",
+        fake_sources(quote=lambda s: {"ltp": 1.0}, news=lambda s: [{"summary": "no heading"}]),
+        now_ist=FRI_1000,
+    )
+    assert failed == ("quote", "news")
+    assert inputs.quote is None and inputs.news == ()
+
+
+def test_naive_candle_timestamps_are_read_as_utc():
+    from types import SimpleNamespace as NS
+
+    from tradex_interfaces.desk_evidence import build_sources
+
+    def val(x):
+        return NS(value=x)
+
+    candle = NS(
+        timestamp=datetime(2026, 12, 18, 4, 0),  # naive 04:00 UTC = 09:30 IST
+        ohlc=NS(open=val(1), high=val(2), low=val(1), close=val(2)),
+        volume=val(5),
+    )
+    state = NS(history=NS(history=lambda *a: NS(candles=[candle])))
+    bars = build_sources(state, None).intraday_bars("RELIANCE", date(2026, 12, 18))
+    assert [b.time for b in bars] == ["2026-12-18T09:30:00"]

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from tradex_application.desk.candidate import (
@@ -65,9 +65,9 @@ def gather_inputs(
     daily = call("daily_bars", lambda: sources.daily_bars(symbol, 400))
     nifty = call("nifty_bars", lambda: sources.daily_bars(_NIFTY, 400))
     intraday = call("intraday_bars", lambda: sources.intraday_bars(symbol, now_ist.date()))
-    q = call("quote", lambda: sources.quote(symbol))
+    quote = call("quote", lambda: _quote(sources.quote(symbol)))
     d = call("depth", lambda: _depth(sources.depth(symbol)))
-    items = call("news", lambda: sources.news(symbol))
+    items = call("news", lambda: [_news_item(i) for i in sources.news(symbol)])
     restrictions = call("restrictions", lambda: sources.restrictions(symbol))
 
     session: list[Bar] = []
@@ -83,12 +83,6 @@ def gather_inputs(
             min(now_ist.hour * 60 + now_ist.minute, _CLOSE_MINUTES) if same_day else _CLOSE_MINUTES
         )
 
-    quote = None
-    if q:
-        quote = CandidateQuote(
-            ltp=q["ltp"], prev_close=q["prev_close"], ts=q["ts"],
-            open=(q.get("ohlc") or {}).get("open"),
-        )
     bid_price, bid_qty, ask_price = d or (None, None, None)
 
     inputs = CandidateInputs(
@@ -103,15 +97,7 @@ def gather_inputs(
         bid_price=bid_price,
         ask_price=ask_price,
         bid_depth_qty=bid_qty,
-        news=tuple(
-            NewsItem(
-                heading=i["heading"],
-                published_time=i.get("published_time"),
-                summary=i.get("summary") or "",
-                article_link=i.get("article_link"),
-            )
-            for i in items or ()
-        ),
+        news=tuple(items or ()),
         restrictions=restrictions,
         now_minutes_ist=now_minutes,
         orb_minutes=orb_minutes,
@@ -119,6 +105,22 @@ def gather_inputs(
         existing=existing,
     )
     return inputs, tuple(failed)
+
+
+def _quote(q: Mapping[str, Any]) -> CandidateQuote:
+    return CandidateQuote(
+        ltp=q["ltp"], prev_close=q["prev_close"], ts=q["ts"],
+        open=(q.get("ohlc") or {}).get("open"),
+    )
+
+
+def _news_item(i: Mapping[str, Any]) -> NewsItem:
+    return NewsItem(
+        heading=i["heading"],
+        published_time=i.get("published_time"),
+        summary=i.get("summary") or "",
+        article_link=i.get("article_link"),
+    )
 
 
 def _depth(payload: Mapping[str, Any]) -> tuple[float, float, float] | None:
@@ -150,7 +152,8 @@ def build_sources(app_state: Any, session: Any | None) -> EvidenceSources:
         )
         bars = []
         for c in series.candles:
-            t = c.timestamp.astimezone(IST).replace(tzinfo=None)
+            ts = c.timestamp if c.timestamp.tzinfo else c.timestamp.replace(tzinfo=UTC)  # naive = UTC, as history.py
+            t = ts.astimezone(IST).replace(tzinfo=None)
             if 9 * 60 + 15 <= t.hour * 60 + t.minute <= _CLOSE_MINUTES:
                 bars.append(Bar(
                     t.isoformat(timespec="seconds"),
