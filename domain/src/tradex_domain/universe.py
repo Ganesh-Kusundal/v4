@@ -124,6 +124,24 @@ def load_universe(
     return parse_universe_csv(csv_path.read_text(encoding="utf-8-sig"), str(csv_path))
 
 
+def universe_industries(
+    name: str = "nifty500",
+    csv_dir: Path | str | None = None,
+) -> dict[str, str]:
+    """Symbol (upper) -> Industry for cash-series rows; blank Industry omitted."""
+    csv_dir = Path(csv_dir) if csv_dir else _DEFAULT_CSV_DIR
+    csv_path = csv_dir / f"{name}_list.csv"
+    if not csv_path.exists():
+        raise FileNotFoundError(f"Universe CSV not found: {csv_path}")
+    out: dict[str, str] = {}
+    for row in _parse_rows(csv_path.read_text(encoding="utf-8-sig"), str(csv_path)):
+        symbol = normalize_symbol(str(row.get("Symbol") or ""))
+        industry = str(row.get("Industry") or "").strip()
+        if symbol and industry and str(row.get("Series") or "").strip().upper() in CASH_SERIES:
+            out[symbol] = industry
+    return out
+
+
 def available_universes(csv_dir: Path | str | None = None) -> list[str]:
     """Return the names of all universe CSVs available on disk."""
     csv_dir = Path(csv_dir) if csv_dir else _DEFAULT_CSV_DIR
