@@ -334,7 +334,9 @@ def _registry_runtimes(registry: Any) -> list[Any]:
 _RULE_SET_ID = re.compile(r"ruleset:[a-z0-9][a-z0-9-]{2,39}@[0-9a-f]{12}")
 
 # A brain store that cannot be read is "not evaluated", never a failed response.
-_BRAIN_READ_ERRORS = (sqlite3.Error, OSError, ValueError, ValidationReportStoreError)
+_BRAIN_READ_ERRORS = (
+    sqlite3.Error, OSError, ValueError, TypeError, KeyError, ValidationReportStoreError,
+)  # TypeError/KeyError: a row with a NULL metric or a missing column
 
 
 def _open_brain_reports() -> ValidationReportStore | None:

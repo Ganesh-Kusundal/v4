@@ -122,3 +122,17 @@ def test_the_brain_store_is_opened_once_per_report(monkeypatch):
     opens.clear()
     _rows(_session("sma_cross"))
     assert opens == []
+
+
+@pytest.mark.parametrize("error", [TypeError("float() argument: NoneType"), KeyError("oos_sharpe")])
+def test_a_brain_report_row_that_cannot_be_rehydrated_reads_not_evaluated(monkeypatch, error):
+    """A NULL metric (or a missing column) in one row must not sink the whole safety report."""
+    _save_in_brain_store(IDENTITY)
+
+    def broken(self, strategy_id):
+        raise error
+
+    monkeypatch.setattr(ValidationReportStore, "promotion_status", broken)
+    rows = _rows(_session(IDENTITY, "sma_cross"))
+    assert rows[IDENTITY].promotion_status == "not_evaluated"
+    assert set(rows) == {IDENTITY, "sma_cross"}
