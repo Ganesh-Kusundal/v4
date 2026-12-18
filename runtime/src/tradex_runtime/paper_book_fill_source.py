@@ -45,10 +45,10 @@ from typing import Any
 
 from tradex_brokers.paper.adapter import PaperBroker
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType
-from tradex_domain.execution import Fill, Order, OrderRequest
+from tradex_domain.execution import BracketOrderRequest, Fill, Order, OrderRequest
 from tradex_domain.instruments import Instrument
 from tradex_domain.value_objects import OrderId, Price, Quantity
-from tradex_execution.fill_sources import make_order
+from tradex_execution.fill_sources import ProtectiveExitModel, make_order
 
 
 @dataclass
@@ -242,6 +242,15 @@ class PaperBookFillSource:
         a price: a book seeded around a made-up number would agree with a
         slippage model for reasons that have nothing to do with either one.
         """
+        # Protective exits triggered by ProtectiveExitModel carry the exact
+        # simulated trigger price (stop_gap_price / limit target) on
+        # request.price; honor it instead of overriding with cached Quote.ltp.
+        if (
+            getattr(request, "tag", None) == ProtectiveExitModel.EXIT_TAG
+            and request.price is not None
+            and request.price.value > 0
+        ):
+            return request.price
         mid = self._mid.get(str(request.instrument.instrument_id))
         if mid is not None:
             return mid
@@ -381,6 +390,25 @@ class PaperBookFillSource:
         the spread — matches nothing at all. A MARKET order has no bound, so the
         reference price is dropped for it and kept for a genuine LIMIT.
         """
+        if isinstance(request, BracketOrderRequest):
+            # ProtectiveExitModel manages the bracket legs on the pipeline side;
+            # the internal PaperBroker only walks the simulated book for the fill.
+            return OrderRequest(
+                instrument=request.instrument,
+                side=request.side,
+                order_type=request.order_type,
+                quantity=request.quantity,
+                price=None if request.order_type is OrderType.MARKET else request.price,
+                trigger_price=request.trigger_price,
+                time_in_force=request.time_in_force,
+                product_type=request.product_type,
+                correlation_id=request.correlation_id,
+                tag=request.tag,
+                strategy_id=request.strategy_id,
+                reference_timestamp=request.reference_timestamp,
+                disclosed_quantity=request.disclosed_quantity,
+                market_protection=request.market_protection,
+            )
         if request.order_type is not OrderType.MARKET or request.price is None:
             return request
         return replace(request, price=None)

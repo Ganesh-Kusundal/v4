@@ -509,6 +509,15 @@ class LiveFillBridge:
         fill_id: str,
         timestamp: datetime,
     ) -> None:
+        cached = self._engine.cache.get_order(order_id)
+        strategy_id = (
+            getattr(cached, "strategy_id", None)
+            or getattr(order, "strategy_id", None)
+        )
+        correlation_id = (
+            getattr(cached, "correlation_id", None)
+            or getattr(order, "correlation_id", None)
+        )
         self._bus.publish(
             OrderFilled(
                 fill=Fill(
@@ -524,6 +533,8 @@ class LiveFillBridge:
                     # schedule, which is how a delivery trade booked live came
                     # to be priced as an intraday one.
                     product_type=order.product_type,
+                    strategy_id=strategy_id,
+                    correlation_id=correlation_id,
                 )
             )
         )
