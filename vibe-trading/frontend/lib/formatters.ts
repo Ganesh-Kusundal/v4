@@ -171,9 +171,11 @@ export function metricSentiment(k: string, v: number | null | undefined): "posit
   if (k === "win_rate") return v >= 0.5 ? "positive" : v >= 0.35 ? "neutral" : "negative";
   if (k === "sharpe" || k === "calmar" || k === "sortino") return v >= 1.0 ? "positive" : v >= 0.3 ? "neutral" : "negative";
   if (k === "profit_factor") return v > 1 ? "positive" : v === 1 ? "neutral" : "negative";
-  if (k === "recovery_factor") return v >= 4 ? "positive" : v >= 2 ? "neutral" : "negative";
-  if (k === "avg_win_loss_ratio") return v >= 1.5 ? "positive" : v >= 1 ? "neutral" : "negative";
-  if (k === "avg_drawdown_duration_days") return v < 90 ? "positive" : v <= 180 ? "neutral" : "negative";
+  if (k === "recovery_factor") return v > 4 ? "positive" : v >= 2 ? "neutral" : "negative";
+  if (k === "avg_win_loss_ratio") return v > 1.5 ? "positive" : v >= 1 ? "neutral" : "negative";
+  if (k === "avg_drawdown_duration_days" || k === "max_drawdown_duration_days") {
+    return v < 90 ? "positive" : v <= 180 ? "neutral" : "negative";
+  }
   if (k === "information_ratio") return v >= 0.5 ? "positive" : v >= 0 ? "neutral" : "negative";
   return v > 0 ? "positive" : v === 0 ? "neutral" : "negative";
 }

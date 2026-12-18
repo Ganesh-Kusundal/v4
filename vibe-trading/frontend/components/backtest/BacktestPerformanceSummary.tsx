@@ -178,7 +178,7 @@ const CARD_SPECS: readonly CardSpec[] = [
 
 function overallGrade(tiers: MetricTierLevel[]): { label: string; tier: MetricTierLevel; summary: string } {
   const scored = tiers.filter((t) => t !== "neutral");
-  if (scored.length === 0) return { label: "N/A", tier: "neutral", summary: "Insufficient metrics" };
+  if (scored.length < 4) return { label: "N/A", tier: "neutral", summary: "Insufficient metrics" };
   const points = scored.reduce((sum, t) => sum + (t === "excellent" ? 2 : t === "good" ? 1 : 0), 0);
   const ratio = points / (scored.length * 2);
   const excellentCount = scored.filter((t) => t === "excellent").length;

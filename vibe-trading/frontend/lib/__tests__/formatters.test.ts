@@ -119,6 +119,30 @@ describe("metricSentiment", () => {
     expect(metricSentiment("max_consecutive_loss", 8)).toBe("negative");
   });
 
+  // recovery_factor, avg_win_loss_ratio, drawdown duration boundaries
+  it("recovery_factor: > 4 positive, >= 2 neutral, < 2 negative", () => {
+    expect(metricSentiment("recovery_factor", 4.01)).toBe("positive");
+    expect(metricSentiment("recovery_factor", 4)).toBe("neutral");
+    expect(metricSentiment("recovery_factor", 2)).toBe("neutral");
+    expect(metricSentiment("recovery_factor", 1.99)).toBe("negative");
+  });
+
+  it("avg_win_loss_ratio: > 1.5 positive, >= 1 neutral, < 1 negative", () => {
+    expect(metricSentiment("avg_win_loss_ratio", 1.51)).toBe("positive");
+    expect(metricSentiment("avg_win_loss_ratio", 1.5)).toBe("neutral");
+    expect(metricSentiment("avg_win_loss_ratio", 1)).toBe("neutral");
+    expect(metricSentiment("avg_win_loss_ratio", 0.99)).toBe("negative");
+  });
+
+  it("drawdown durations: < 90 positive, <= 180 neutral, > 180 negative", () => {
+    expect(metricSentiment("avg_drawdown_duration_days", 89)).toBe("positive");
+    expect(metricSentiment("avg_drawdown_duration_days", 180)).toBe("neutral");
+    expect(metricSentiment("avg_drawdown_duration_days", 181)).toBe("negative");
+    expect(metricSentiment("max_drawdown_duration_days", 89)).toBe("positive");
+    expect(metricSentiment("max_drawdown_duration_days", 180)).toBe("neutral");
+    expect(metricSentiment("max_drawdown_duration_days", 181)).toBe("negative");
+  });
+
   // Generic fallback
   it("generic: positive > 0, neutral === 0, negative < 0", () => {
     expect(metricSentiment("total_return", 0.1)).toBe("positive");

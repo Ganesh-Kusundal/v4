@@ -6,7 +6,7 @@ import { BacktestPerformanceSummary } from "../BacktestPerformanceSummary";
 const FULL_METRICS = {
   cagr: 0.2648,
   max_drawdown: -0.0821,
-  max_drawdown_amount: -82100,
+  max_drawdown_amount: 82100,
   calmar: 3.23,
   sharpe: 1.85,
   sortino: 2.64,
@@ -148,9 +148,11 @@ describe("BacktestPerformanceSummary", () => {
     // Card values and non-color-only tier badges
     expect(screen.getByText("+26.48%")).toBeInTheDocument();
     expect(screen.getByText("-8.21%")).toBeInTheDocument();
+    expect(screen.getByText("Peak-to-trough: ₹82,100.00")).toBeInTheDocument();
     expect(screen.getByText("₹1,487.32")).toBeInTheDocument();
     expect(screen.getByText("6.72")).toBeInTheDocument();
     expect(screen.getByText("2.8 Months")).toBeInTheDocument();
+    expect(screen.getByText("Max: 4.4 Months")).toBeInTheDocument();
     expect(screen.getByText("Excellent (>20%)")).toBeInTheDocument();
     expect(screen.getByText("Good (50% - 60%)")).toBeInTheDocument();
 
@@ -207,6 +209,11 @@ describe("BacktestPerformanceSummary", () => {
     const ddDurCard = screen.getByRole("heading", { level: 3, name: "Avg Drawdown Duration" }).closest("[data-metric-key='avg_drawdown_duration_days']")!;
     expect(within(ddDurCard as HTMLElement).getByText("—")).toBeInTheDocument();
     expect(within(ddDurCard as HTMLElement).getByText("N/A")).toBeInTheDocument();
+
+    // Only max_drawdown: 0 is scored (< 4 scored metrics), so overall grade must stay N/A.
+    const footer = screen.getByTestId("perf-summary-footer");
+    expect(within(footer).getByText("N/A")).toBeInTheDocument();
+    expect(within(footer).getByText("Insufficient metrics")).toBeInTheDocument();
   });
 
   it("grades overall performance as POOR when metrics miss thresholds and N/A when all are undefined", () => {
