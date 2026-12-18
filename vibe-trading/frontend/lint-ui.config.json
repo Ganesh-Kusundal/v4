@@ -82,6 +82,10 @@
       "reason": "nearest-strike row selection/truncation around the server ATM strike (ordering only)"
     },
     {
+      "file": "frontend/components/options/OptionChainPicker.tsx",
+      "reason": "nearest-strike row selection/truncation around the server ATM strike (ordering only)"
+    },
+    {
       "file": "frontend/components/options/VolatilitySurfaceGrid.tsx",
       "reason": "heatmap cell color scale: (iv-min)/(max-min) is a display interpolation over server IVs, not a trading value"
     },
