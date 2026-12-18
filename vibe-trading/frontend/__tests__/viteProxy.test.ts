@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-// W4F: the Node backend is deleted. Dev is plain Vite, which proxies every
-// API/stream namespace to the Python core; production serving is the core's
-// static mount. These tests pin that decision.
+// W4F: the Node backend is deleted. The UI is plain Vite on its own port, dev
+// (`vite`) and built (`vite preview`), and both proxy the /api namespace to the
+// Python core, which serves no pages. These tests pin that decision.
 describe("Vite dev proxy to the Python core", () => {
   const root = path.resolve(__dirname, "../..");
   const config = fs.readFileSync(path.join(root, "vite.config.ts"), "utf8");
@@ -20,6 +20,12 @@ describe("Vite dev proxy to the Python core", () => {
     const proxy = config.slice(config.indexOf("proxy: {"), config.indexOf("build: {"));
     // One entry: every REST call and the stream live under /api.
     expect(proxy.match(/^\s+"[^"]+": \{$/gm)?.map((line) => line.trim())).toEqual(['"/api": {']);
+  });
+
+  it("the built UI is served by vite preview with the same host, port and proxy", () => {
+    expect(config).toContain("preview: ui,");
+    expect(config).toContain("server: { ...ui,");
+    expect(pkg.scripts.preview).toBe("vite preview");
   });
 
   it("dev script is plain vite (no Node server)", () => {

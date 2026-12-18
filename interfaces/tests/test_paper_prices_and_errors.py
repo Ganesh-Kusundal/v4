@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from tradex_brokers.paper.adapter import PaperBroker
 from tradex_domain import Equity
 from tradex_domain.enums import OrderSide, OrderType
@@ -13,7 +14,7 @@ from tradex_domain.errors import InstrumentNotFoundError
 from tradex_domain.execution import OrderRequest
 from tradex_domain.value_objects import Price, Quantity
 from tradex_interfaces.auth.origin import allowed_ui_origins
-from tradex_interfaces.fastapi_app import create_app, mount_ui_static
+from tradex_interfaces.fastapi_app import create_app
 from tradex_interfaces.routes.orders import _paper_priced
 
 _STAMP = datetime(2026, 12, 14, 15, 29, tzinfo=UTC)
@@ -75,9 +76,6 @@ def test_a_crash_and_a_bad_window_answer_in_the_error_envelope() -> None:
     async def _boom() -> None:
         raise RuntimeError("secret detail")
 
-    # Ahead of the built-UI catch-all, which create_app registers last.
-    app.router.routes.insert(0, app.router.routes.pop())
-
     client = TestClient(app, raise_server_exceptions=False)
     crash = client.get("/api/boom")
     assert crash.status_code == 500
@@ -104,15 +102,12 @@ def test_validation_errors_do_not_leak_server_source_paths() -> None:
     assert "place_order" not in error["message"]
 
 
-def test_the_built_ui_page_is_for_navigations_only(tmp_path) -> None:
-    (tmp_path / "index.html").write_text("<html></html>")
-    app = create_app()
-    assert mount_ui_static(app, tmp_path)
-    client = TestClient(app)
-    page = client.get("/portfolio", headers={"Accept": "text/html"})
-    assert page.status_code == 200
-    assert page.headers["cache-control"] == "no-cache"
-    direct = client.get("/index.html", headers={"Accept": "text/html"})
-    assert direct.status_code == 200
-    assert direct.headers["cache-control"] == "no-cache"
-    assert client.get("/sessions", headers={"Accept": "application/json"}).status_code == 404
+def test_the_api_port_serves_no_ui_and_refuses_its_own_origin() -> None:
+    client = TestClient(create_app())
+    # API only: a page route is a 404 here, the UI is its own server.
+    assert client.get("/portfolio", headers={"Accept": "text/html"}).status_code == 404
+    # The API's own address is not a UI origin; only the configured one is.
+    with pytest.raises(WebSocketDisconnect) as refused:
+        with client.websocket_connect("/api/stream", headers={"Origin": "http://testserver"}):
+            pass
+    assert refused.value.code == 1008

@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # Unified local stack supervisor for TradeX v4:
-#   - tradex_interfaces  on 127.0.0.1:8000
-#   - vibe-trading       on 127.0.0.1:3090 (HOST env overrides)
+#   - API  tradex_interfaces  on 127.0.0.1:8000 (serves no pages)
+#   - UI   vibe-trading       on 127.0.0.1:3090, proxies /api to the API
+#          TRADEX_UI_MODE=dev (default, Vite dev server) | built (build + vite preview)
 # Never touches port 3000.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,7 +86,12 @@ start_vibe() {
   (
     cd "${V4_ROOT}/vibe-trading"
     # Vite ignores PORT; the port is a flag, and strictPort fails loudly if taken.
-    nohup npm run dev -- --port 3090 --strictPort >"${LOG_DIR}/vibe-trading.log" 2>&1 </dev/null &
+    if [[ "${TRADEX_UI_MODE:-dev}" == "built" ]]; then
+      npm run build >"${LOG_DIR}/vibe-trading-build.log" 2>&1 || { echo "UI build failed (see .run-logs/vibe-trading-build.log)" >&2; exit 1; }
+      nohup npm run preview -- --port 3090 --strictPort >"${LOG_DIR}/vibe-trading.log" 2>&1 </dev/null &
+    else
+      nohup npm run dev -- --port 3090 --strictPort >"${LOG_DIR}/vibe-trading.log" 2>&1 </dev/null &
+    fi
   )
 }
 

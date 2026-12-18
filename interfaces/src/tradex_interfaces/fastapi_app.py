@@ -310,71 +310,6 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         )
 
 
-#: Paths/API namespaces that must never be answered with the SPA shell:
-#: an unmatched request under one of these is a real 404, not a client route.
-_UI_RESERVED_PREFIXES = ("/api/", "/health", "/metrics")
-
-
-def default_ui_dist_dir() -> Any:
-    """Built-UI directory: ``<repo>/vibe-trading/dist``, anchored at this file."""
-    from pathlib import Path
-
-    return Path(__file__).resolve().parents[3] / "vibe-trading" / "dist"
-
-
-def mount_ui_static(app: FastAPI, dist_dir: Any = None) -> bool:
-    """Serve the built UI from ``dist/`` with an SPA fallback (W4F T1).
-
-    Registered last on the app: API and stream routes added earlier win in
-    routing order. Existing files under ``dist/`` are served as-is; any other
-    extensionless GET outside the reserved API namespaces returns
-    ``index.html`` so deep links (``/runs/:id``, ``/options``, ...) load.
-    No-op (returns ``False``) when no built UI is present.
-    """
-    from pathlib import Path
-
-    from fastapi.responses import FileResponse
-
-    dist = Path(dist_dir) if dist_dir is not None else default_ui_dist_dir()
-    index = dist / "index.html"
-    if not index.is_file():
-        return False
-    dist_resolved = dist.resolve()
-
-    @app.get("/{full_path:path}", include_in_schema=False)
-    async def _ui_fallback(full_path: str, request: Request) -> Any:
-        path = "/" + full_path.lstrip("/")
-        if path.startswith(_UI_RESERVED_PREFIXES):
-            return JSONResponse(
-                status_code=404,
-                content={"error": {"code": "not_found", "message": "not found"}},
-            )
-        # Containment: resolve() collapses .. and follows symlinks, so a
-        # candidate escaping dist/ (plain, %2e%2e- or ..%2f-encoded — Starlette
-        # decodes before routing) never serves. Escapes fall through to the
-        # dotted-asset 404 below.
-        candidate = (dist / full_path).resolve()
-        if full_path and candidate.is_relative_to(dist_resolved) and candidate.is_file():
-            headers = {"Cache-Control": "no-cache"} if candidate == index.resolve() else None
-            return FileResponse(candidate, headers=headers)
-        # A page for navigations only. An API call to a path that does not
-        # exist used to get this page with 200, and the UI then failed on
-        # "expected JSON, got text/html" instead of on the missing route.
-        # The root always answers with the page (curl, health pokes).
-        if "." in full_path.rsplit("/", 1)[-1] or (
-            full_path and "text/html" not in request.headers.get("accept", "")
-        ):
-            return JSONResponse(
-                status_code=404,
-                content={"error": {"code": "not_found", "message": "not found"}},
-            )
-        # no-cache: the hashed assets it names change on every build, and a
-        # heuristically cached copy kept loading the previous build's files.
-        return FileResponse(index, headers={"Cache-Control": "no-cache"})
-
-    return True
-
-
 def create_app(
     session: Any | None = None,
     outbound_max: int = OUTBOUND_QUEUE_MAX,
@@ -527,10 +462,9 @@ def create_app(
             headers={"X-Correlation-Id": _cid},
         )
 
-    # CORS: lock to the served UI origin. When dist/ is mounted the UI and API
-    # share an origin (single-origin prod); in dev Vite proxies /api + /ws to
-    # 8000 so the browser origin is localhost:5173. Allow only that host set,
-    # never "*" now that signed API access exists.
+    # CORS: lock to the UI origin. The UI is a separate server (dev or built,
+    # port 3090) that proxies /api here, so the browser origin is the UI's.
+    # Allow only that origin, never "*".
     #
     # Registered first, exactly as before, so this stays the outermost user
     # middleware. The allow-list itself is resolved when Starlette builds the
@@ -748,10 +682,8 @@ def create_app(
         # rejected; non-browser clients without an Origin header are allowed
         # only when TRADEX_UI_ORIGIN is unset (dev/paper default).
         _origin = ws.headers.get("origin")
-        # Same-origin (the built UI this server serves itself) is allowed
-        # too: its Host has already passed the loopback Host check.
-        _own = {f"http://{ws.headers.get('host')}", f"https://{ws.headers.get('host')}"}
-        if _origin is not None and _origin not in {*allowed_ui_origins(app.state), *_own}:
+        # This server serves no pages, so its own origin is not a UI origin.
+        if _origin is not None and _origin not in allowed_ui_origins(app.state):
             await ws.close(code=1008, reason="origin not allowed")
             return
         if _origin is None and os.environ.get(UI_ORIGIN_ENV_VAR):
@@ -809,12 +741,11 @@ def create_app(
     if session is not None and getattr(session, "broker", None) is not None:
         _wire_compat(app, session)
 
-    # Built-UI serving (W4F T1): registered last so every API/stream route
-    # above wins; deep links fall back to dist/index.html.
+    # API only: the UI is its own server (vibe-trading, port 3090) and reaches
+    # this one through its /api proxy.
     from tradex_interfaces.routes.surface import router as surface_router
 
     app.include_router(surface_router)
-    mount_ui_static(app)
 
     return app
 

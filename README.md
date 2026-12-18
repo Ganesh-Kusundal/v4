@@ -158,6 +158,18 @@ tradex serve --port 9090 --broker UPSTOX   # live broker (needs credentials)
 Options: `--host`, `--port`, `--broker PAPER|DHAN|UPSTOX`,
 `--workers N`, `--reload`.
 
+**Ports** — the API and the UI are two servers. `tradex serve` is API-only
+(`/api/*`, `/api/stream`, health) and serves no pages. The UI (`vibe-trading/`)
+runs on its own port and reaches the API through its `/api` proxy, set by
+`VITE_CORE_URL` (default `http://127.0.0.1:8000`):
+
+```bash
+scripts/dev_stack.sh start                       # API :8000 + UI :3090 (Vite dev)
+TRADEX_UI_MODE=built scripts/dev_stack.sh start  # API :8000 + UI :3090 (build + vite preview)
+```
+
+Open the UI at `http://127.0.0.1:3090`; that origin is the only one the API allows.
+
 **Auth** — none. The app has no login and no API key; it binds loopback only
 (`127.0.0.1`, `::1`, `localhost`) and browsers are limited to the UI origin
 (`TRADEX_UI_ORIGIN`) by CORS and the WebSocket origin check.
