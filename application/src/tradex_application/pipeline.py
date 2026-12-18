@@ -259,6 +259,7 @@ class Pipeline:
         # Driver-visible run state (recorded by the bus handlers below).
         self.recorded_fills: list[dict[str, Any]] = []
         self.recorded_fill_objects: list[Fill] = []
+        self.cost_by_order: dict[str, Decimal] = {}
         self.rejected_events: int = 0
         self.pipeline_errors: list[BaseException] = []
         self.equity_curve_dec: list[Decimal] = kw["equity_curve_dec"]
@@ -340,6 +341,9 @@ class Pipeline:
         f = ev.fill
         protection = self.protection
         if self._record_backtest_state:
+            oid = str(f.order_id)
+            fee = ev.fee_amount if ev.fee_amount is not None else Decimal("0")
+            self.cost_by_order[oid] = self.cost_by_order.get(oid, Decimal("0")) + fee
             self.recorded_fill_objects.append(f)
             if protection is not None:
                 stop, target, trailing = protection.fill_legs(f)
@@ -351,9 +355,11 @@ class Pipeline:
             self.recorded_fills.append({
                 "time": f.timestamp,
                 "instrument": str(f.instrument.instrument_id),
+                "order_id": oid,
                 "side": str(getattr(f.side, "value", f.side)).upper(),
                 "price": float(f.price.value),
                 "qty": float(f.quantity.value),
+                "fee": float(fee),
                 "rejected": False,
                 # The reason of the signal behind the order that filled; a
                 # protective exit has none of its own (``exit_kind`` names it).

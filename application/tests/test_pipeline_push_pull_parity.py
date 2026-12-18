@@ -312,8 +312,12 @@ def test_push_candle_matches_step_ordering_even_when_strategy_registered_after_b
         assert pull_trace == expected_trace
         assert push_trace == expected_trace
 
-        # Identical order/fill log: entry fill at bar 1 open (101), protective stop exit on bar 2.
-        assert pull.recorded_fills == push.recorded_fills
+        # Identical order/fill log (order_id is a per-run UUID): entry fill at bar 1 open (101), protective stop exit on bar 2.
+        assert all(f.get("order_id") for f in pull.recorded_fills)
+        assert all(f.get("order_id") for f in push.recorded_fills)
+        assert [{k: v for k, v in f.items() if k != "order_id"} for f in pull.recorded_fills] == [
+            {k: v for k, v in f.items() if k != "order_id"} for f in push.recorded_fills
+        ]
         assert len(pull.recorded_fills) == 2
         entry_fill, exit_fill = pull.recorded_fills
         assert entry_fill["side"] == "BUY"

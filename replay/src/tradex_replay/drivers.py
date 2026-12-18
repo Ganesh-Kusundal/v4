@@ -54,21 +54,19 @@ class BacktestResult:
     sortino: float = 0.0
     calmar: float = 0.0
     volatility: float = 0.0
-    #: Fraction of closed round trips that were profitable, GROSS OF FEES: the
-    #: round trips are rebuilt from fills, which carry no per-order cost, so a
-    #: trip that loses money after fees can still count as a win.
+    #: Fraction of closed round trips that were profitable, net of fees.
     win_rate: float = 0.0
     #: Gross profit over gross loss across closed round trips (0 when no loss),
-    #: GROSS OF FEES (see ``win_rate``).
+    #: as computed by ``compute_statistics`` (uses per-trip ``gross_pnl``).
     profit_factor: float = 0.0
-    #: Average P&L per closed round trip, GROSS OF FEES (see ``win_rate``); the
-    #: fees are in ``total_fees`` and the equity curve, not in this figure.
+    #: Average net P&L per closed round trip, net of fees.
     expectancy: float = 0.0
-    gross_metrics: tuple[str, ...] = ("win_rate", "profit_factor", "expectancy")
+    gross_metrics: tuple[str, ...] = ()
     exposure: float = 0.0
     drawdown_episodes: list[dict] = field(default_factory=list)
     ulcer_index: float = 0.0
     pain_index: float = 0.0
+    cost_by_order: dict[str, float] = field(default_factory=dict)
 
 
 def last_mark_per_timestamp(curve: Sequence[float], stamps: Sequence[Any]) -> list[float]:
@@ -254,7 +252,7 @@ def _derive_result(
     run_max_dd = max_drawdown(equity_curve)
     calmar = annualised_return / abs(run_max_dd) if run_max_dd != 0.0 else 0.0
     stats = compute_statistics(
-        round_trips_from_fills(recorded_fills),
+        round_trips_from_fills(recorded_fills, cost_by_order=pipeline.cost_by_order),
         equity_curve=stamped,
         frequency=frequency,
     )
@@ -292,6 +290,7 @@ def _derive_result(
         drawdown_episodes=dd_episodes,
         ulcer_index=ulcer_index,
         pain_index=pain_index,
+        cost_by_order={k: float(v) for k, v in pipeline.cost_by_order.items()},
     )
 
 

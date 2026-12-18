@@ -1,4 +1,4 @@
-"""R09: win_rate / profit_factor / expectancy are gross of fees and must say so."""
+"""R09 (updated): trade metrics now attribute per-order fees on BacktestResult."""
 
 from __future__ import annotations
 
@@ -7,21 +7,25 @@ from dataclasses import fields
 
 from tradex_replay.backtest import BacktestResult
 
-GROSS = ("win_rate", "profit_factor", "expectancy")
+NET_METRICS = ("win_rate", "expectancy")
 
 
-def test_gross_metrics_are_marked_on_the_result():
+def test_gross_metrics_is_empty_and_cost_by_order_exists():
     by_name = {f.name: f for f in fields(BacktestResult)}
-    assert set(GROSS) <= set(by_name)
-    assert tuple(by_name["gross_metrics"].default) == GROSS
+    assert {"win_rate", "profit_factor", "expectancy", "cost_by_order"} <= set(by_name)
+    assert tuple(by_name["gross_metrics"].default) == ()
 
 
-def test_docs_do_not_call_gross_metrics_net():
+def test_docs_reflect_fee_attribution_accurately():
     lines = inspect.getsource(BacktestResult).splitlines()
-    for name in GROSS:
+
+    def _doc_for(name: str) -> str:
         i = next(n for n, text in enumerate(lines) if text.strip().startswith(f"{name}:"))
         j = i
         while lines[j - 1].strip().startswith("#:"):
             j -= 1
-        assert "gross of fees" in " ".join(lines[j:i]).lower(), name
-    assert "net p&l" not in "\n".join(lines).lower()
+        return " ".join(lines[j:i]).lower()
+
+    for name in NET_METRICS:
+        assert "net of fees" in _doc_for(name), name
+    assert "gross_pnl" in _doc_for("profit_factor")

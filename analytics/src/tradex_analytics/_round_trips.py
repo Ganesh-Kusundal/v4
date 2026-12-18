@@ -374,12 +374,25 @@ class _OpenLot:
     closed_qty: Decimal = Decimal(0)
     closed_notional: Decimal = Decimal(0)
     realized: Decimal = Decimal(0)
+    #: Accumulated unquantized fees belonging to this lifecycle (quantized on close).
+    fees: Decimal = Decimal(0)
+
+
+def _order_id_of(record: Any) -> str | None:
+    raw = _field(record, "order_id")
+    return None if raw is None else str(raw)
+
+
+def _record_fee(record: Any) -> Decimal:
+    raw = _field(record, "fee")
+    return Decimal(0) if raw is None else Decimal(str(raw))
 
 
 def round_trips_from_fills(
     records: Sequence[Any],
     *,
     bars: Sequence[Any] = (),
+    cost_by_order: Mapping[str, Decimal] | None = None,
 ) -> list[Trade]:
     """Pair *records* into closed round trips, one position per instrument.
 
@@ -391,23 +404,30 @@ def round_trips_from_fills(
     position.
 
     The reported row carries the entry, the quantity that was closed, the
-    quantity-weighted exit price, and the P&L summed over the closing fills.
+    quantity-weighted exit price, the gross P&L summed over the closing fills,
+    ``costs`` attributed from *cost_by_order* (when supplied and the record's
+    ``order_id`` is present in it) or else each record's ``"fee"``, and
+    ``net_pnl = gross_pnl - costs``. When an order spans multiple partial fill
+    records and *cost_by_order* is used, its order cost is allocated
+    proportionally by fill quantity (with the exact residual assigned to the
+    final fill of that order) so fees are never double-counted. Reversals split
+    the reversing fill's fee by ``matched / qty`` (closing) and the remainder
+    (opening the new opposite position).
 
     This is the pairing the results surface shows — one row per round trip, in
     ``frontend/src/backtest.ts``'s ``pairRoundTrips`` — and it differs from
     :func:`round_trip_trades` in one respect, stated because it matters at a
     ``>=`` floor: that function returns one row per matched FIFO **portion**, so
     a scale-in closed by one order is two rows there and one trip here.
-
-    The returned rows are ``Trade`` objects with ``costs`` at zero, because the
-    engine's fill records carry no per-order cost breakdown. So
-    ``compute_statistics`` over these rows reports per-trip P&L gross of fees,
-    while the P&L the bar gates on — ``net_pnl_at_2x_costs`` — is net, read off
-    the equity curves where the fees were actually debited.
     """
     index = _bar_instruments(bars)
+    cost_map = cost_by_order or {}
     lots: dict[str, _OpenLot] = {}
     trips: list[Trade] = []
+
+    accepted: list[tuple[Any, Decimal, Decimal, datetime, str | None]] = []
+    total_qty_by_order: dict[str, Decimal] = {}
+    remaining_by_order: dict[str, int] = {}
 
     for record in sorted(records, key=lambda r: (_time_of(r) is None, _time_of(r) or datetime.min)):
         if _field(record, "rejected"):
@@ -422,6 +442,27 @@ def round_trips_from_fills(
                 "a fill record carries no timestamp, so it cannot be paired "
                 "into a round trip."
             )
+        oid = _order_id_of(record)
+        accepted.append((record, qty, price, when, oid))
+        if cost_map and oid is not None and oid in cost_map:
+            total_qty_by_order[oid] = total_qty_by_order.get(oid, Decimal(0)) + qty
+            remaining_by_order[oid] = remaining_by_order.get(oid, 0) + 1
+
+    allocated_by_order: dict[str, Decimal] = {}
+
+    for record, qty, price, when, oid in accepted:
+        if cost_map and oid is not None and oid in cost_map:
+            order_cost = Decimal(str(cost_map[oid]))
+            remaining = remaining_by_order[oid]
+            if remaining == 1:
+                fill_fee = order_cost - allocated_by_order.get(oid, Decimal(0))
+            else:
+                fill_fee = order_cost * qty / total_qty_by_order[oid]
+                allocated_by_order[oid] = allocated_by_order.get(oid, Decimal(0)) + fill_fee
+            remaining_by_order[oid] = remaining - 1
+        else:
+            fill_fee = _record_fee(record)
+
         instrument = _instrument_of(record, when, index)
         is_buy = _is_buy(_field(record, "side"))
         signed = qty if is_buy else -qty
@@ -430,20 +471,25 @@ def round_trips_from_fills(
         if lot is None or (lot.signed_qty > 0) == (signed > 0):
             # Opening, or adding to an open position: one averaged entry.
             if lot is None:
-                lots[instrument] = _OpenLot(signed, price, when)
+                lots[instrument] = _OpenLot(signed, price, when, fees=fill_fee)
             else:
                 total = abs(lot.signed_qty) + qty
                 avg = q2(
                     (lot.avg_price * abs(lot.signed_qty) + price * qty) / total
                 )
                 lots[instrument] = replace(
-                    lot, signed_qty=lot.signed_qty + signed, avg_price=avg
+                    lot,
+                    signed_qty=lot.signed_qty + signed,
+                    avg_price=avg,
+                    fees=lot.fees + fill_fee,
                 )
             continue
 
         # An opposing fill: it closes what is open, and any remainder opens the
         # other side from this fill's own price.
         matched = min(abs(lot.signed_qty), qty)
+        remainder = qty - matched
+        closing_fee = fill_fee if remainder == 0 else fill_fee * matched / qty
         long_side = lot.signed_qty > 0
         realized = q2(
             (price - lot.avg_price) * matched
@@ -456,14 +502,17 @@ def round_trips_from_fills(
             closed_qty=lot.closed_qty + matched,
             closed_notional=lot.closed_notional + price * matched,
             realized=lot.realized + realized,
+            fees=lot.fees + closing_fee,
         )
-        remainder = qty - matched
         if remainder > 0:
             # Through zero: this trip is complete and the remainder is a new
             # position opened by this same fill.
             trips.append(_closed_trip(instrument, long_side, closed, when))
             lots[instrument] = _OpenLot(
-                remainder if is_buy else -remainder, price, when
+                remainder if is_buy else -remainder,
+                price,
+                when,
+                fees=fill_fee - closing_fee,
             )
         elif closed.signed_qty == 0:
             trips.append(_closed_trip(instrument, long_side, closed, when))
@@ -478,6 +527,8 @@ def _closed_trip(
     instrument: str, long_side: bool, lot: _OpenLot, exit_time: datetime
 ) -> Trade:
     """The ``Trade`` row for a position lifecycle that has just completed."""
+    gross = q2(lot.realized)
+    costs = q2(lot.fees)
     return RoundTrip(
         symbol=instrument,
         side="LONG" if long_side else "SHORT",
@@ -486,9 +537,9 @@ def _closed_trip(
         entry_price=lot.avg_price,
         exit_time=exit_time,
         exit_price=q2(lot.closed_notional / lot.closed_qty),
-        gross_pnl=q2(lot.realized),
-        costs=q2(Decimal(0)),
-        net_pnl=q2(lot.realized),
+        gross_pnl=gross,
+        costs=costs,
+        net_pnl=q2(gross - costs),
         holding_period=exit_time - lot.since,
     )
 

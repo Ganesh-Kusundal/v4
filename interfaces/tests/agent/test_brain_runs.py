@@ -68,7 +68,11 @@ def test_cost_multiplier_one_matches_the_engine_without_it():
     bars = _bars(_zigzag())
     plain, one = _run_engine(bars), _run_engine(bars, cost_multiplier=1.0)
     assert plain.fills
-    assert one.fills == plain.fills
+    assert all(f.get("order_id") for f in one.fills)
+    assert all(f.get("order_id") for f in plain.fills)
+    assert [{k: v for k, v in f.items() if k != "order_id"} for f in one.fills] == [
+        {k: v for k, v in f.items() if k != "order_id"} for f in plain.fills
+    ]
     assert one.total_fees == plain.total_fees
     assert one.equity_curve == plain.equity_curve
     engine = build_backtest_engine(cost_multiplier=1.0)
@@ -201,6 +205,11 @@ def test_no_look_ahead_a_run_cut_at_a_bar_agrees_with_the_full_run_up_to_it(rule
     for cut in (40, 100, 160, 230, 310):
         upto = bars[cut - 1].timestamp
         part = run(rules, bars[:cut])
-        assert [f for f in part.fills if f["time"] <= upto] == [
-            f for f in full.fills if f["time"] <= upto], cut
+        assert [
+            {k: v for k, v in f.items() if k != "order_id"}
+            for f in part.fills if f["time"] <= upto
+        ] == [
+            {k: v for k, v in f.items() if k != "order_id"}
+            for f in full.fills if f["time"] <= upto
+        ], cut
         assert part.skipped == [s for s in full.skipped if s.time <= upto], cut

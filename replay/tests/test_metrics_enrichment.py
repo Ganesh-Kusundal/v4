@@ -128,7 +128,7 @@ def test_mixed_win_and_loss_gives_a_profit_factor() -> None:
 
     assert result.win_rate == pytest.approx(0.5)
     assert result.profit_factor == pytest.approx(1.0)  # +100 / 100
-    assert result.expectancy == pytest.approx(0.0)
+    assert result.expectancy == pytest.approx(-result.total_fees / 2, abs=0.01)
 
 
 def test_no_trade_run_reports_zero_metrics() -> None:

@@ -390,7 +390,11 @@ def test_effective_spec_round_trips_and_reproduces_the_run() -> None:
     second = service.run(rebuilt)
     assert first.window_candles == second.window_candles
     assert first.result.equity_curve == second.result.equity_curve
-    assert first.result.fills == second.result.fills
+    assert all(f.get("rejected") or f.get("order_id") for f in first.result.fills)
+    assert all(f.get("rejected") or f.get("order_id") for f in second.result.fills)
+    assert [{k: v for k, v in f.items() if k != "order_id"} for f in first.result.fills] == [
+        {k: v for k, v in f.items() if k != "order_id"} for f in second.result.fills
+    ]
     assert first.result.trades == second.result.trades
 
 

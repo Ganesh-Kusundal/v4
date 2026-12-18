@@ -77,7 +77,12 @@ def _report(bars, symbols: int):
 
 def test_a_symbol_that_never_trades_does_not_move_the_sharpe():
     alone, pair = _run({}, _ALONE), _run({}, _PAIR)
-    assert alone.fills and pair.fills == alone.fills
+    assert alone.fills
+    assert all(f.get("order_id") for f in pair.fills)
+    assert all(f.get("order_id") for f in alone.fills)
+    assert [{k: v for k, v in f.items() if k != "order_id"} for f in pair.fills] == [
+        {k: v for k, v in f.items() if k != "order_id"} for f in alone.fills
+    ]
     assert pair.equity_curve[-1] == alone.equity_curve[-1]
     assert len(pair.equity_curve) == len(_PAIR) + 1  # one mark per event, as before
     assert pair.sharpe == _close(alone.sharpe)

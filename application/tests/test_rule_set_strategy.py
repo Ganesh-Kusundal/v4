@@ -87,7 +87,11 @@ def test_build_gated_strategy_matches_the_backtest_composition():
     assert fills == _PINNED_FILLS
     skipped = [(s.instrument_id, s.time.time(), s.reason) for s in gated.gate.skipped]
     assert skipped == _PINNED_SKIPPED
-    assert result.fills == reference.fills
+    assert all(f.get("order_id") for f in result.fills)
+    assert all(f.get("order_id") for f in reference.fills)
+    assert [{k: v for k, v in f.items() if k != "order_id"} for f in result.fills] == [
+        {k: v for k, v in f.items() if k != "order_id"} for f in reference.fills
+    ]
     assert gated.gate.skipped == reference.skipped
 
 
