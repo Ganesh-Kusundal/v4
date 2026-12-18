@@ -17,6 +17,7 @@ backtest on lake days that hold those minutes does.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from typing import Any
 
@@ -32,6 +33,8 @@ from tradex_domain.timeframe import (
 )
 from tradex_market_data.market_provider import bucket_slots
 
+log = logging.getLogger(__name__)
+
 
 class BarRollup:
     def __init__(self, inner: Any, timeframe: Timeframe) -> None:
@@ -45,6 +48,8 @@ class BarRollup:
         self._open: dict[str, tuple[int, dict[int, Candle]]] = {}
         #: Start of the last bucket emitted, per instrument: nothing at or before it re-emits.
         self._emitted: dict[str, int] = {}
+        #: Bars dropped for arriving after their bucket was emitted, per instrument.
+        self._dropped: dict[str, int] = {}
 
     def __getattr__(self, name: str) -> Any:
         if name == "_inner":  # unset during copy/unpickle: avoid recursion
@@ -59,7 +64,18 @@ class BarRollup:
         start = bucket_wall_seconds(wall, self._seconds)
         key = str(candle.instrument.instrument_id)
         if start <= self._emitted.get(key, -1):
-            return None  # a re-delivered bar of an emitted bucket
+            # A late or revised bar of an emitted bucket is dropped — counted
+            # and logged once per instrument, because a feed that revises
+            # history makes live behaviour diverge from the validated window.
+            dropped = self._dropped.get(key, 0) + 1
+            self._dropped[key] = dropped
+            if dropped == 1:
+                log.warning(
+                    "dropping late/revised %s bar for %s: bucket already emitted "
+                    "(%d dropped total)",
+                    self._timeframe, key, dropped,
+                )
+            return None
         held = self._open.get(key)
         if held is not None and start < held[0]:
             return None  # a late bar of a closed bucket must not evict the current one

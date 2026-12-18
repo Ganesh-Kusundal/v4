@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from tradex_application.rule_set_strategy import build_gated_strategy
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity, Instrument
 from tradex_domain.timeframe import interval_seconds
+from tradex_market_data.market_provider import SESSION_LAST_1M
 
 from tradex_runtime.bar_rollup import BarRollup
 
@@ -30,6 +32,47 @@ log = logging.getLogger(__name__)
 
 class RuleSetRefusal(ValueError):
     """Boot refused a named rule set; the message names the file and the fix."""
+
+
+_INTRADAY_TIMEFRAMES = frozenset(
+    {Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30, Timeframe.H1}
+)
+
+
+def _warn_if_validated_tail_is_unservable(file: Any, timeframe: Timeframe) -> None:
+    """Warn when the lake holds 1m bars live's session grid can never emit.
+
+    Live rolls up on ``SESSION_LAST_1M`` (15:14, the strictest venue ceiling),
+    while lake days captured from a tail-serving venue carry 15:15-15:29. A
+    rule set validated on those minutes trades bars that never arrive live —
+    the divergence is a venue ceiling, so this warns rather than refuses.
+    """
+    if timeframe not in _INTRADAY_TIMEFRAMES:
+        return
+    try:
+        from tradex_market_data.parquet_storage import ParquetStorage
+        from tradex_market_data.paths import datalake_root
+
+        store = ParquetStorage(datalake_root())
+        end = datetime.now()
+        start = end - timedelta(days=45)
+        for symbol in file.symbols:
+            frame = store.read(
+                symbols=[symbol], start=start, end=end, timeframe="1m"
+            )
+            if frame.empty:
+                continue
+            times = frame["timestamp"].dt.strftime("%H:%M")
+            if (times > SESSION_LAST_1M.strftime("%H:%M")).any():
+                log.warning(
+                    "rule set %r: lake data for %s contains 1m bars after %s "
+                    "that the live session grid never emits; live behaviour "
+                    "may diverge from the validated window",
+                    file.name, symbol, SESSION_LAST_1M.strftime("%H:%M"),
+                )
+                return
+    except Exception:  # noqa: BLE001 — a lake read must never block boot
+        log.debug("servable-tail check skipped for %r", file.name, exc_info=True)
 
 
 def load_rule_set_strategies(
@@ -75,6 +118,7 @@ def load_rule_set_strategies(
         if live:
             _require_passing_report(name, identity, report_store_path)
         timeframe = Timeframe(file.timeframe)
+        _warn_if_validated_tail_is_unservable(file, timeframe)
         gated = build_gated_strategy(
             file.rule_set,
             {iid: tape[iid] for iid in nse.values()},

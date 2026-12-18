@@ -72,6 +72,11 @@ class DuckDBCatalog:
                 con = duckdb.connect(":memory:")
                 con.execute(f"SET memory_limit='{self._config.memory_limit}'")
                 con.execute(f"SET threads={self._config.threads}")
+                # Agent SQL must never trigger an extension download: with
+                # autoload on, merely naming an unknown function makes DuckDB
+                # fetch and load a binary from the extension repository.
+                con.execute("SET autoinstall_known_extensions=false")
+                con.execute("SET autoload_known_extensions=false")
                 self._register_views(con)
                 self._con = con
             return self._con

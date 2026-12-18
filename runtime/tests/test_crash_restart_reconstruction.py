@@ -85,8 +85,14 @@ def _run_trades(session) -> None:
     mocked live venue cannot produce real fills. The recovery code under test
     (``recover_trading_cache``) is identical for every mode.
     """
+    from tradex_domain import Quote  # noqa: F401  (read-compat type)
     from tradex_domain.events import PlaceOrderCommand  # noqa: F401  (read-compat type)
 
+    # require_fresh_marks is boot-owned in paper: entries need a quote fresher
+    # than max_mark_age_seconds. One fresh quote covers the whole ladder.
+    session.bus.publish(
+        Quote(instrument=INSTRUMENT, ltp=Price(value=Decimal("105")))
+    )
     for side, qty, price in [
         (OrderSide.BUY, "10", "100"),
         (OrderSide.SELL, "4", "110"),

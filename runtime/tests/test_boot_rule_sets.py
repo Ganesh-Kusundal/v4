@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from tradex_application.rule_set_files import RuleSetFile, save_rule_set_file
-from tradex_domain import OHLC, Candle, Price, Quantity, Timeframe
+from tradex_domain import OHLC, Candle, Price, Quantity, Quote, Timeframe
 from tradex_domain.enums import OrderStatus
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
@@ -78,6 +78,12 @@ def _bar(instrument, minute: int, close: float, prev: float, *, utc=True, day=(2
 
 
 def _publish(session, instrument, closes, *, utc=True):
+    # require_fresh_marks is boot-owned in paper: a strategy's entry needs a
+    # quote fresher than max_mark_age_seconds, and bars alone are not quotes.
+    # Published first so it is already cached when a bar triggers the order.
+    session.bus.publish(
+        Quote(instrument=instrument, ltp=Price(value=Decimal(str(closes[-1]))))
+    )
     prev = closes[0]
     for minute, close in enumerate(closes):
         session.bus.publish(_bar(instrument, minute, close, prev, utc=utc))

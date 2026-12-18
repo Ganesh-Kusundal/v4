@@ -1479,10 +1479,11 @@ def _boot_tail(
             max_daily_loss_amt=UNBOUNDED,
             max_drawdown_pct=UNBOUNDED,
         )
-    if cfg.mode == Mode.LIVE:
-        # Fresh marks are boot-owned live (spec 0002): real money never opens
-        # exposure on an unverified snapshot. Paper keeps the config value —
-        # sim sessions may legitimately have no mark service.
+    if cfg.mode in (Mode.PAPER, Mode.LIVE):
+        # Fresh marks are boot-owned for every online mode (spec 0002): paper
+        # trades the same live feed live does, so it fails closed on the same
+        # unverified-snapshot exposure. Offline modes (backtest/replay) keep
+        # the config value — they have no quote stream to be fresh against.
         risk_limits = _dc_replace(
             risk_limits,
             require_fresh_marks=True,

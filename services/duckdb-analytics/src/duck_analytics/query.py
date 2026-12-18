@@ -6,11 +6,11 @@ Guards:
   ATTACH/COPY/PRAGMA/SET, multi-statement strings, table functions (file
   readers), quoted-path tables and host-leaking scalars are rejected before
   the catalog connection sees the SQL.
-- Server-side row cap: an extra ``LIMIT`` is appended when the user's SQL has
-  none; results beyond the cap are reported as ``truncated``.
+- Server-side row cap: an extra ``LIMIT cap+1`` is wrapped around the user's
+  SQL; the extra row is the truncation signal, so no second full scan is ever
+  needed and ``total_row_count`` reports unknown (None) on truncation.
 - Statement timeout: the query is interrupted after
-  ``AnalyticsConfig.statement_timeout_s`` seconds. The truncated-result
-  count re-run is bounded by the same timeout.
+  ``AnalyticsConfig.statement_timeout_s`` seconds.
 - Retry-once on read IO errors (backfills rewrite partition files in place;
   a concurrent reader can observe a torn file).
 """
@@ -80,7 +80,8 @@ class QueryService:
         """
         self._validate(sql)
         cap = min(limit or self._config.default_row_limit, self._config.max_row_limit)
-        limited_sql, _applied = self._apply_limit(sql, cap)
+        # cap+1: the extra row is the truncation signal — no count re-run.
+        limited_sql, _applied = self._apply_limit(sql, cap + 1)
 
         con = self._catalog.connection
         args: list[object] | dict[str, object] = params if params is not None else []
@@ -111,36 +112,19 @@ class QueryService:
                     timer.cancel()
 
             elapsed_ms = (time.perf_counter() - start) * 1000.0
-            truncated = len(rows) >= cap
-            total: int | None = None
-            if truncated:
-                # Best-effort true count so callers know what they missed.
-                # Runs inside the lock to avoid racing with schema changes.
-                # Re-arm the same interrupt timer (the first timer was
-                # cancelled above): an unbounded re-run of caller SQL inside
-                # the lock would outlive statement_timeout_s. On timeout the
-                # count is reported unknown (None).
-                count_timer: threading.Timer | None = None
-                try:
-                    if timeout_s and timeout_s > 0:
-                        count_timer = threading.Timer(timeout_s, con.interrupt)
-                        count_timer.daemon = True
-                        count_timer.start()
-                    count_sql = f"SELECT count(*) FROM ({sql.rstrip().rstrip(';')}\n) AS _q"
-                    total = int(con.execute(count_sql, args).fetchone()[0])  # type: ignore[index]
-                except Exception:
-                    total = None
-                finally:
-                    if count_timer is not None:
-                        count_timer.cancel()
+            truncated = len(rows) > cap
+            rows = rows[:cap]
             if truncated and require_complete:
                 raise QueryNotAllowedError(f"query result truncated at {cap} rows")
 
         return QueryResult(
             columns=col_names,
-            rows=rows[:cap],
+            rows=rows,
             row_count=len(rows),
-            total_row_count=total,
+            # Exact totals cost a second full scan of caller SQL inside the
+            # execution lock; cap+1 already proved truncation, so the count is
+            # reported unknown rather than doubling the hold time.
+            total_row_count=None,
             truncated=truncated,
             elapsed_ms=round(elapsed_ms, 2),
             point_in_time_safe=False,

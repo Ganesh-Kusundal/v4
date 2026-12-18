@@ -47,7 +47,9 @@ class TestCaps:
         res = service.execute("SELECT ts FROM ohlcv WHERE symbol='TCS'", limit=10)
         assert res.row_count == 10
         assert res.truncated is True
-        assert res.total_row_count == 180
+        # cap+1 proves truncation without a second full scan; the exact total
+        # is reported unknown (None) rather than doubling lock hold time.
+        assert res.total_row_count is None
 
     def test_limit_ceiling_enforced(self, service):
         res = service.execute("SELECT ts FROM ohlcv", limit=10**9)
@@ -479,6 +481,7 @@ class TestParserGuardFileReaders:
             "SELECT getenv('HOME')",
             "SELECT current_setting('home_directory')",
             "SELECT * FROM ohlcv WHERE symbol = getenv('SECRET')",
+            "SELECT write_log('forged log line')",
         ],
     )
     def test_rejected(self, service, sql):
@@ -554,6 +557,15 @@ class TestResourceCaps:
     def test_memory_limit_applied_to_connection(self, catalog):
         (val,) = catalog.connection.execute("SELECT current_setting('memory_limit')").fetchone()
         assert "GiB" in val or "MiB" in val  # not the host default (80% RAM)
+
+    def test_extension_autoload_and_autoinstall_disabled(self, catalog):
+        # Agent SQL naming an unknown function must error, not download an
+        # extension binary from the extension repository.
+        for setting in ("autoload_known_extensions", "autoinstall_known_extensions"):
+            (val,) = catalog.connection.execute(
+                f"SELECT current_setting('{setting}')"
+            ).fetchone()
+            assert val in (False, 0, "false", "0", "off"), (setting, val)
 
     def test_row_cap_applies_when_user_limit_is_larger(self, service):
         res = service.execute("SELECT ts FROM ohlcv LIMIT 100000", limit=3)

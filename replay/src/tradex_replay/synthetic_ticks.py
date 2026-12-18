@@ -21,10 +21,19 @@ Price-path methods (``method=``):
 Those two are reference-grade simulation, not production data: no order-book
 depth, no real volume profile. Validate any strategy built on them against
 real ticks before going live.
+
+**None of these paths is causal.** Every method generates ticks from the
+*completed* bar, so intra-bar prints know outcomes a live trader would not
+have yet — ``ohlc`` prints both extremes before the bar closes, and the
+walks are drifted toward the known close. ``iter_ticks`` (chart replay) is
+display-only and this is fine there; ``feed_bar`` puts ticks on the session
+bus where a strategy can act on them, so treat its output as simulation,
+never as evidence a strategy would have traded the same way live.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 import random
 from datetime import timedelta
@@ -36,6 +45,8 @@ from tradex_domain.constants import DEFAULT_TICK_SIZE
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import Candle, Depth, Quote
 from tradex_domain.value_objects import Price, Quantity
+
+log = logging.getLogger(__name__)
 
 #: Half-spread as a fraction of price (with a floor) for bid/ask.
 _SPREAD_FRACTION = Decimal("0.0005")
@@ -140,6 +151,15 @@ class SyntheticTickGenerator:
         Chart replay does not call this — it uses ``iter_ticks`` and feeds
         the run's aggregator directly, never the session bus.
         """
+        if self._method == "ohlc":
+            # The four-print path reveals both bar extremes at +20s/+40s,
+            # before the bar closes — lookahead a live feed never gives.
+            # Display replay is fine; strategy simulation is not.
+            log.warning(
+                "feed_bar with method='ohlc' publishes non-causal ticks "
+                "(both bar extremes print before bar close); use 'anchored' "
+                "or 'bridge' for strategy simulation"
+            )
         quotes = self.iter_ticks(candle)
         for quote in quotes:
             self._bus.publish(quote)

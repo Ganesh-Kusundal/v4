@@ -30,9 +30,12 @@ __all__ = ["quote_literal", "symbol_in_list"]
 #: that open files) is rejected.
 ALLOWED_TABLES = frozenset({"ohlcv", "ohlcv_raw"})
 MAX_SQL_CHARS = 100_000
-# Scalar functions that leak host state. Table functions are rejected wholesale
-# (every file reader, ``query``, ``duckdb_*``, ``range`` is a TABLE_FUNCTION).
-_DENIED_FUNCTIONS = frozenset({"getenv", "current_setting", "which_secret"})
+# Scalar functions that leak or mutate host state. Table functions are rejected
+# wholesale (every file reader, ``query``, ``duckdb_*``, ``range`` is a
+# TABLE_FUNCTION). ``write_log`` writes attacker text into the server log.
+_DENIED_FUNCTIONS = frozenset(
+    {"getenv", "current_setting", "which_secret", "write_log"}
+)
 _DENIED_TABLE_REFS = frozenset(
     {"TABLE_FUNCTION", "SHOW_REF", "COLUMN_DATA", "DELIM_GET", "INVALID", "CTE"}
 )
