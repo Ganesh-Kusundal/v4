@@ -9,12 +9,16 @@ import {
   DEFAULT_SURFACE_STRIKES,
   buildPresetLegs,
   DEFAULT_PARAMS,
+  daysToExpiry,
   downsampleIndices,
+  epochSecondsToIsoDate,
   expirationLabel,
   getPreset,
+  isoDateToEpochSeconds,
   ivLabel,
   nearestStrikeIndex,
   parsePositiveGrid,
+  PRESET_CATEGORIES,
   volatilitySurfaceIssue,
   STRATEGY_PRESETS,
   type OptionLeg,
@@ -368,4 +372,44 @@ it("passes exact expiry prices through without financial calculations", () => {
   for (const text of ["160,", "-1", "NaN", "Infinity", "bad"]) {
     expect(buildPayoffRequest(legs, { ...DEFAULT_PARAMS, expiry_spots_text: text })).toBeNull();
   }
+});
+
+describe("chain date helpers", () => {
+  it("round-trips a UTC calendar date", () => {
+    const epoch = Date.UTC(2026, 11, 24) / 1000;
+    expect(isoDateToEpochSeconds("2026-12-24")).toBe(epoch);
+    expect(epochSecondsToIsoDate(epoch)).toBe("2026-12-24");
+  });
+
+  it("rejects malformed dates and non-positive epochs", () => {
+    expect(isoDateToEpochSeconds("24-12-2026")).toBeNull();
+    expect(isoDateToEpochSeconds("")).toBeNull();
+    expect(epochSecondsToIsoDate(0)).toBeNull();
+    expect(epochSecondsToIsoDate(Number.NaN)).toBeNull();
+  });
+
+  it("counts calendar days to expiry with a floor of one", () => {
+    expect(daysToExpiry("2026-12-24", new Date("2026-12-18T09:00:00Z"))).toBe(6);
+    expect(daysToExpiry("2026-12-18", new Date("2026-12-18T09:00:00Z"))).toBe(1);
+    expect(daysToExpiry("2026-12-10", new Date("2026-12-18T09:00:00Z"))).toBe(1);
+    expect(daysToExpiry("bad", new Date("2026-12-18T09:00:00Z"))).toBeNull();
+  });
+});
+
+describe("strategy preset categories", () => {
+  it("assigns each preset to one of the three ordered categories", () => {
+    expect(PRESET_CATEGORIES).toEqual(["buying", "spreads", "neutral"]);
+    for (const preset of STRATEGY_PRESETS) {
+      expect(PRESET_CATEGORIES).toContain(preset.category);
+    }
+    expect(STRATEGY_PRESETS.filter((p) => p.category === "spreads").map((p) => p.id)).toEqual([
+      "bull_call_spread", "bear_put_spread", "bull_put_spread", "bear_call_spread",
+    ]);
+    expect(STRATEGY_PRESETS.filter((p) => p.category === "buying").map((p) => p.id)).toEqual([
+      "long_call", "long_put", "long_straddle", "long_strangle",
+    ]);
+    expect(STRATEGY_PRESETS.filter((p) => p.category === "neutral").map((p) => p.id)).toEqual([
+      "iron_condor", "iron_butterfly", "call_butterfly", "ratio_call_spread",
+    ]);
+  });
 });

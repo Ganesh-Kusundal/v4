@@ -210,6 +210,8 @@ export interface OptionsContractRow {
   volume: number | null;
   open_interest: number | null;
   implied_volatility: number | null;
+  /** Broker-supplied delta when the chain carries greeks. */
+  delta?: number | null;
   in_the_money: boolean;
   expiration: number;
 }
@@ -455,10 +457,15 @@ export function buildPayoffRequest(
 // Preset strategy catalog
 // ---------------------------------------------------------------------------
 
+export type PresetCategory = "buying" | "spreads" | "neutral";
+
+export const PRESET_CATEGORIES: readonly PresetCategory[] = ["buying", "spreads", "neutral"];
+
 export interface StrategyPreset {
   id: string;
   /** i18n key of the display name (options.presets.*). */
   nameKey: string;
+  category: PresetCategory;
   /** Generate legs parameterized by the underlying spot S. */
   buildLegs: (spot: number) => OptionLeg[];
 }
@@ -480,16 +487,19 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "long_call",
     nameKey: "options.presets.longCall",
+    category: "buying",
     buildLegs: (s) => [{ option_type: "call", strike: k(s, 0), qty: 1 }],
   },
   {
     id: "long_put",
     nameKey: "options.presets.longPut",
+    category: "buying",
     buildLegs: (s) => [{ option_type: "put", strike: k(s, 0), qty: 1 }],
   },
   {
     id: "bull_call_spread",
     nameKey: "options.presets.bullCallSpread",
+    category: "spreads",
     buildLegs: (s) => [
       { option_type: "call", strike: k(s, -1), qty: 1 },
       { option_type: "call", strike: k(s, 1), qty: -1 },
@@ -498,6 +508,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "bear_put_spread",
     nameKey: "options.presets.bearPutSpread",
+    category: "spreads",
     buildLegs: (s) => [
       { option_type: "put", strike: k(s, 1), qty: 1 },
       { option_type: "put", strike: k(s, -1), qty: -1 },
@@ -506,6 +517,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "bull_put_spread",
     nameKey: "options.presets.bullPutSpread",
+    category: "spreads",
     buildLegs: (s) => [
       { option_type: "put", strike: k(s, 1), qty: -1 },
       { option_type: "put", strike: k(s, -1), qty: 1 },
@@ -514,6 +526,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "bear_call_spread",
     nameKey: "options.presets.bearCallSpread",
+    category: "spreads",
     buildLegs: (s) => [
       { option_type: "call", strike: k(s, -1), qty: -1 },
       { option_type: "call", strike: k(s, 1), qty: 1 },
@@ -522,6 +535,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "long_straddle",
     nameKey: "options.presets.longStraddle",
+    category: "buying",
     buildLegs: (s) => [
       { option_type: "call", strike: k(s, 0), qty: 1 },
       { option_type: "put", strike: k(s, 0), qty: 1 },
@@ -530,6 +544,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "long_strangle",
     nameKey: "options.presets.longStrangle",
+    category: "buying",
     buildLegs: (s) => [
       { option_type: "call", strike: k(s, 1), qty: 1 },
       { option_type: "put", strike: k(s, -1), qty: 1 },
@@ -538,6 +553,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "iron_condor",
     nameKey: "options.presets.ironCondor",
+    category: "neutral",
     buildLegs: (s) => [
       { option_type: "put", strike: k(s, -2), qty: 1 },
       { option_type: "put", strike: k(s, -1), qty: -1 },
@@ -548,6 +564,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "iron_butterfly",
     nameKey: "options.presets.ironButterfly",
+    category: "neutral",
     buildLegs: (s) => [
       { option_type: "put", strike: k(s, 0), qty: -1 },
       { option_type: "call", strike: k(s, 0), qty: -1 },
@@ -558,6 +575,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "call_butterfly",
     nameKey: "options.presets.callButterfly",
+    category: "neutral",
     buildLegs: (s) => [
       { option_type: "call", strike: k(s, -2), qty: 1 },
       { option_type: "call", strike: k(s, 0), qty: -2 },
@@ -567,6 +585,7 @@ export const STRATEGY_PRESETS: StrategyPreset[] = [
   {
     id: "ratio_call_spread",
     nameKey: "options.presets.ratioCallSpread",
+    category: "neutral",
     buildLegs: (s) => [
       { option_type: "call", strike: k(s, 0), qty: 1 },
       { option_type: "call", strike: k(s, 2), qty: -2 },
@@ -629,6 +648,29 @@ export function expirationLabel(epochSeconds: number): string {
     day: "numeric",
     timeZone: "UTC",
   });
+}
+
+/** Epoch seconds of the UTC midnight of a `YYYY-MM-DD` date, or null when malformed. */
+export function isoDateToEpochSeconds(iso: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return null;
+  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isFinite(ms) ? Math.round(ms / 1000) : null;
+}
+
+/** `YYYY-MM-DD` UTC calendar date of epoch seconds, or null when non-positive. */
+export function epochSecondsToIsoDate(sec: number): string | null {
+  if (!Number.isFinite(sec) || sec <= 0) return null;
+  return new Date(sec * 1000).toISOString().slice(0, 10);
+}
+
+/** Calendar days from *now* (UTC date) to a `YYYY-MM-DD` expiry; floor of 1, null when malformed. */
+export function daysToExpiry(expiryIso: string, now: Date = new Date()): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiryIso.trim());
+  if (!match) return null;
+  const expiry = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.max(1, Math.round((expiry - today) / 86_400_000));
 }
 
 /** Format an IV fraction (0.30) as a percent label ("30%"). */
