@@ -23,6 +23,27 @@ class OrderManager:
     def on_order_created(self, order: Order) -> None:
         """Cache a newly created order (status NEW)."""
         log.info("Order %s: NEW (created)", order.order_id)
+        existing = self._cache.get_order(order.order_id.value)
+        if (
+            existing is not None
+            and existing.filled_quantity.value > order.filled_quantity.value
+        ):
+            # An inbound fill landed before submit cached its ACK snapshot
+            # (fast venue, slow local path). Never regress filled state:
+            # the fill is real execution history, the ACK snapshot is stale.
+            merged = replace(
+                order,
+                status=existing.status,
+                filled_quantity=existing.filled_quantity,
+            )
+            log.info(
+                "Order %s: created-cache kept inbound fill (filled=%s, status=%s)",
+                order.order_id,
+                existing.filled_quantity.value,
+                existing.status,
+            )
+            self._cache.update_order(merged)
+            return
         self._cache.update_order(order)
 
     def on_order_ack(self, order: Order) -> None:

@@ -54,7 +54,7 @@ from tradex_domain.execution import (
     Position,
 )
 from tradex_domain.order_factory import create_order
-from tradex_domain.value_objects import CorrelationId, Money, OrderId, Price
+from tradex_domain.value_objects import CorrelationId, Money, OrderId, Price, Quantity
 from tradex_observability.tracing import (
     reset_correlation_id,
     set_correlation_id,
@@ -1823,6 +1823,34 @@ class ExecutionEngine:
                 # Re-published fingerprint. Skip silently — before any
                 # fee is quoted, so the skip leaves no accrual trace.
                 return
+            # Clamp once at the door, before quote/append/book: an overfill
+            # (venue reports more than the order's remaining quantity) must
+            # not book in full here while the OMS clamps it below — the two
+            # would disagree permanently, and recovery folds this same fill.
+            # shortcut: concurrent same-order fills both read remaining
+            # before either books; the ledger lock + serialized bus make
+            # that unreachable in live/paper wiring today.
+            _clamp_order = self._cache.get_order(fill.order_id.value)
+            if _clamp_order is not None:
+                _remaining = (
+                    _clamp_order.quantity.value - _clamp_order.filled_quantity.value
+                )
+                # Remaining == 0 is NOT clamped: for an unknown order the
+                # cached minimal FILLED placeholder carries quantity == the
+                # first fill, so a genuine second partial would clamp to 0.
+                # Overfill against a known remaining quantity is the case
+                # that must clamp before quote/append/book.
+                if _remaining > 0 and fill.quantity.value > _remaining:
+                    log.warning(
+                        "inbound overfill clamped %s -> %s for %s",
+                        fill.quantity.value,
+                        max(_remaining, Decimal(0)),
+                        fill.order_id,
+                    )
+                    fill = replace(
+                        fill,
+                        quantity=Quantity(value=max(_remaining, Decimal(0))),
+                    )
             if charged_fee is None:
                 # Quote pure against the current accrual; the advance is
                 # committed only after the append and booking below land.

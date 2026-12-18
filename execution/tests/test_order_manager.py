@@ -115,6 +115,24 @@ class TestOrderManagerPartialFills:
 class TestOrderManagerStateTransitions:
     """Order state transitions via OrderManager."""
 
+    def test_on_order_created_never_regresses_a_fill_that_already_landed(self) -> None:
+        """Inbound fill before submit caches its ACK order must not clobber filled state."""
+        cache = TradingCache()
+        mgr = OrderManager(cache)
+        order = _make_order(quantity=Decimal("100"))
+        mgr.on_order_created(order)
+        mgr.on_order_filled(order, _make_fill(quantity=Decimal("30")))
+        cached = cache.get_order("test-order-1")
+        assert cached is not None and cached.filled_quantity.value == Decimal("30")
+
+        # Submit now caches its ACK snapshot for the same order id.
+        mgr.on_order_created(_make_order(quantity=Decimal("100")))
+
+        cached = cache.get_order("test-order-1")
+        assert cached is not None
+        assert cached.filled_quantity.value == Decimal("30")
+        assert cached.status == OrderStatus.PARTIALLY_FILLED
+
     def test_on_order_created_caches_order(self) -> None:
         cache = TradingCache()
         mgr = OrderManager(cache)
