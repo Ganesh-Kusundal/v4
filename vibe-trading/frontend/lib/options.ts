@@ -650,27 +650,44 @@ export function expirationLabel(epochSeconds: number): string {
   });
 }
 
-/** Epoch seconds of the UTC midnight of a `YYYY-MM-DD` date, or null when malformed. */
+/** Epoch seconds of the UTC midnight of a `YYYY-MM-DD` date, or null when malformed or not a real calendar date. */
 export function isoDateToEpochSeconds(iso: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
   if (!match) return null;
-  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isFinite(ms) ? Math.round(ms / 1000) : null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  if (!Number.isFinite(ms)) return null;
+  const date = new Date(ms);
+  if (
+    date.getUTCFullYear() !== year
+    || date.getUTCMonth() + 1 !== month
+    || date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return Math.round(ms / 1000);
 }
 
-/** `YYYY-MM-DD` UTC calendar date of epoch seconds, or null when non-positive. */
+/** `YYYY-MM-DD` UTC calendar date of epoch seconds, or null when non-positive or out of range. */
 export function epochSecondsToIsoDate(sec: number): string | null {
-  if (!Number.isFinite(sec) || sec <= 0) return null;
-  return new Date(sec * 1000).toISOString().slice(0, 10);
+  if (!Number.isFinite(sec) || sec <= 0 || sec > 8.64e12) return null;
+  const date = new Date(sec * 1000);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 10);
 }
 
 /** Calendar days from *now* (UTC date) to a `YYYY-MM-DD` expiry; floor of 1, null when malformed. */
 export function daysToExpiry(expiryIso: string, now: Date = new Date()): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiryIso.trim());
-  if (!match) return null;
-  const expiry = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  return Math.max(1, Math.round((expiry - today) / 86_400_000));
+  const expiry = isoDateToEpochSeconds(expiryIso);
+  if (expiry === null) return null;
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+  const today = Date.UTC(year, month, day);
+  return Math.max(1, Math.round((expiry * 1000 - today) / 86_400_000));
 }
 
 /** Format an IV fraction (0.30) as a percent label ("30%"). */

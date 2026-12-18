@@ -388,6 +388,14 @@ describe("chain date helpers", () => {
     expect(epochSecondsToIsoDate(Number.NaN)).toBeNull();
   });
 
+  it("rejects rolled-over calendar dates and out-of-range inputs", () => {
+    expect(isoDateToEpochSeconds("2026-02-31")).toBeNull();
+    expect(isoDateToEpochSeconds("2026-13-01")).toBeNull();
+    expect(daysToExpiry("2026-02-31", new Date("2026-12-18T09:00:00Z"))).toBeNull();
+    expect(epochSecondsToIsoDate(9e15)).toBeNull();
+    expect(daysToExpiry("2026-12-24", new Date("nope"))).toBeNull();
+  });
+
   it("counts calendar days to expiry with a floor of one", () => {
     expect(daysToExpiry("2026-12-24", new Date("2026-12-18T09:00:00Z"))).toBe(6);
     expect(daysToExpiry("2026-12-18", new Date("2026-12-18T09:00:00Z"))).toBe(1);
