@@ -97,6 +97,64 @@ class TestPaperFillSource:
 class TestBrokerFillSource:
     """BrokerFillSource delegates to broker adapter's submit_order."""
 
+    def test_concurrent_submits_are_serialized_so_the_latch_is_per_attempt(self) -> None:
+        """The submission-boundary latch is instance state the engine reads
+        after a failed submit. Two concurrent submits interleaving the latch
+        can make an unknown-outcome failure read as a plain rejection (or
+        vice versa). Submits must therefore not overlap inside the broker.
+        """
+        import threading
+        import time
+
+        entered_a = threading.Event()
+        release_a = threading.Event()
+        entered_b = threading.Event()
+        calls: list[str] = []
+
+        class _Broker:
+            def submit_order(self, request):  # noqa: ANN001 - stub shape
+                tag = request.correlation_id.value if request.correlation_id else "?"
+                calls.append(f"enter:{tag}")
+                if tag == "a":
+                    entered_a.set()
+                    assert release_a.wait(timeout=5)
+                else:
+                    entered_b.set()
+                calls.append(f"exit:{tag}")
+                return f"oid-{tag}"
+
+        from dataclasses import replace as _replace
+
+        from tradex_domain.value_objects import CorrelationId
+
+        fill_source = BrokerFillSource(_Broker())  # type: ignore[arg-type]
+        req_a = _replace(
+            _make_request(price=Decimal("2500.00")), correlation_id=CorrelationId("a")
+        )
+        req_b = _replace(
+            _make_request(price=Decimal("2500.00")), correlation_id=CorrelationId("b")
+        )
+
+        def _run(req) -> None:  # noqa: ANN001
+            try:
+                fill_source.submit(req)
+            except Exception:
+                pass
+
+        thread_a = threading.Thread(target=_run, args=(req_a,), daemon=True)
+        thread_b = threading.Thread(target=_run, args=(req_b,), daemon=True)
+        thread_a.start()
+        assert entered_a.wait(timeout=5)
+        thread_b.start()
+        time.sleep(0.3)
+        # B must still be waiting: entering the broker now would interleave
+        # the latch with A's in-flight attempt.
+        assert not entered_b.is_set(), f"submits overlapped: {calls}"
+        release_a.set()
+        thread_a.join(timeout=5)
+        thread_b.join(timeout=5)
+        assert calls[0] == "enter:a" and calls[1] == "exit:a", calls
+
     def test_calls_submit_order(self) -> None:
         mock_broker = MagicMock()
         mock_broker.submit_order.return_value = "order-123"

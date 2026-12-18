@@ -10,6 +10,7 @@ HIGH-6b).
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -486,6 +487,10 @@ class BrokerFillSource(FillModel):
         super().__init__()
         self._broker = broker
         self._submission_boundary_crossed = False
+        # Serializes submit attempts: the latch above is instance state the
+        # engine reads after a failed submit, so overlapping submits would
+        # interleave it and misfile an unknown outcome as a plain rejection.
+        self._submit_lock = threading.Lock()
 
     #: A submit can leave this process and be accepted by the venue, so a
     #: failure here is failed toward UNKNOWN unless the adapter proves the
@@ -511,6 +516,10 @@ class BrokerFillSource(FillModel):
         return self._broker.trading_cache
 
     def submit(self, request: OrderRequest) -> tuple[Order, Fill | None]:
+        with self._submit_lock:
+            return self._submit_once(request)
+
+    def _submit_once(self, request: OrderRequest) -> tuple[Order, Fill | None]:
         from tradex_domain.execution import BracketOrderRequest
 
         # The flag describes *this* attempt, so it is cleared here: it is a
