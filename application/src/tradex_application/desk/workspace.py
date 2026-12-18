@@ -14,8 +14,10 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 
+from tradex_domain.market_calendar import is_trading_day
 from tradex_domain.risk_budget import RiskLimits
 
 from tradex_application.desk._num import to_fixed
@@ -433,6 +435,27 @@ def build_blank_fresh_day(
     )
 
 
+def roll_trading_day(state: DeskState, today: date) -> DeskState:
+    """Start *today* on first use; on the next trading day archive the old
+    watchlist and drop its unordered candidates and news. Else ``state`` itself."""
+    td = state.trading_day
+    if td is None:
+        return replace(state, trading_day=DeskDay(date=today.isoformat()))
+    if today.isoformat() <= td.date or not is_trading_day(today):
+        return state
+    symbols = tuple(
+        c.symbol for c in state.candidates if c.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE")
+    )
+    archived = state.archived_days + ((ArchivedDay(td.date, symbols),) if symbols else ())
+    return replace(
+        state,
+        trading_day=DeskDay(date=today.isoformat()),
+        archived_days=archived,
+        candidates=tuple(c for c in state.candidates if c.order_id is not None),
+        news_events=(),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class HeatmapSector:
     sector: str
@@ -488,6 +511,7 @@ class HydratedWorkspace:
     passing_count: int
     watchlist_count: int
     is_no_trade_day: bool
+    no_trade_banner: bool
     guardrails: tuple[GuardrailAlert, ...]
     journal_analytics: JournalAnalytics
     candidates: tuple[HydratedCandidate, ...]
@@ -565,6 +589,8 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
             1 for h in hydrated if h.record.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE")
         ),
         is_no_trade_day=is_no_trade,
+        no_trade_banner=is_no_trade
+        and (td.routine_progress.five_point_filter_done or td.manual_no_trade_override),
         guardrails=compute_watchlist_guardrails(views),
         journal_analytics=compute_journal_analytics(state.journal_entries),
         candidates=tuple(hydrated),
