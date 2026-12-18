@@ -194,6 +194,8 @@ export interface StockCandidate {
   positionPlan: PositionPlan;
   intradaySnapshot?: IntradayCandidateSnapshot;
   orderId?: string;
+  /** What the user vouches for, layered over measured evidence (server `record.attest`). */
+  attest?: Record<string, unknown>;
 }
 
 export interface JournalEntry {
@@ -287,6 +289,10 @@ export interface IntradayComputedPayload {
 export interface IntradayWorkspacePayload {
   state: IntradayEdgeState;
   computed: IntradayComputedPayload;
+  /** Server intent revision this payload was read at; PUT must send it back. */
+  revision: number;
+  /** Per-symbol reasons an import could not be measured. */
+  importErrors: Record<string, string[]>;
   /** True only for payloads produced from the canned demo scenario. */
   demo?: boolean;
 }
@@ -348,10 +354,8 @@ export function formatIndianNumber(value: number): string {
   return value.toLocaleString("en-IN");
 }
 
-/* Desk workspace projection (W4E T2): GET /desk/state is server-owned and
- * read-only in the core schema — there is no PUT-state route. Local edits
- * are in-memory drafts (view state) until a desk command (evaluate /
- * propose / confirm / cancel) sends them. */
+/* Desk workspace projection: server-owned. Edits are intents PUT at the last
+ * revision read (saveIntradayWorkspace); a stale revision is a 409. */
 
 interface DeskCandidateWire {
   record?: Record<string, unknown>;
@@ -374,6 +378,9 @@ function deskCandidateToView(wire: DeskCandidateWire): StockCandidate {
   const market = (record.market && typeof record.market === "object" ? record.market : {}) as Record<string, unknown>;
   const plan = (wire.plan && typeof wire.plan === "object" ? wire.plan : {}) as Record<string, unknown>;
   const gate = (wire.gate_result && typeof wire.gate_result === "object" ? wire.gate_result : {}) as Record<string, unknown>;
+  const attest = (record.attest && typeof record.attest === "object" ? record.attest : {}) as Record<string, unknown>;
+  const evidence = (record.evidence && typeof record.evidence === "object" ? record.evidence : {}) as Record<string, unknown>;
+  const evMetrics = (evidence.metrics && typeof evidence.metrics === "object" ? evidence.metrics : {}) as Record<string, unknown>;
   const filters: CandidateFilters = {
     liquidity: {
       avgDailyVolume: wireNum(market.avg_daily_volume),
@@ -382,7 +389,7 @@ function deskCandidateToView(wire: DeskCandidateWire): StockCandidate {
       spread: wireNum(gate.spread),
       bookObserved: market.book_observed === true,
       bidDepthQty: market.bid_depth_qty === null || market.bid_depth_qty === undefined ? null : wireNum(market.bid_depth_qty),
-      volumePaceRatio: null,
+      volumePaceRatio: typeof evMetrics.volume_pace_ratio === "number" ? evMetrics.volume_pace_ratio : null,
       passed: gate.liquidity_passed === true,
     },
     volatility: {
@@ -401,7 +408,7 @@ function deskCandidateToView(wire: DeskCandidateWire): StockCandidate {
     },
     catalyst: {
       type: (wireStr(cand.catalyst_type) || "None") as CatalystType,
-      description: "",
+      description: wireStr(attest.catalyst_description),
       isFreshNews: cand.is_fresh_news === true,
       passed: gate.catalyst_passed === true,
     },
@@ -436,53 +443,66 @@ function deskCandidateToView(wire: DeskCandidateWire): StockCandidate {
   return {
     id: wireStr(record.id),
     symbol: wireStr(record.symbol),
-    name: wireStr(record.symbol),
+    name: wireStr(evidence.name) || wireStr(record.symbol),
     sector: wireStr(record.sector),
-    source: "Sector Peer",
+    source: (wireStr(record.source) || "Sector Peer") as CandidateSource,
     currentPrice: wireNum(record.current_price),
-    gapPct: 0,
+    gapPct: wireNum(evidence.gap_pct),
     dayChangePct: wireNum(record.day_change_pct),
-    niftyChangePct: 0,
-    near52WeekExtreme: false,
+    niftyChangePct: wireNum(evidence.nifty_change_pct),
+    near52WeekExtreme: evidence.near_52week_extreme === true,
     chasingConfirmed: cand.chasing_confirmed === true,
     filters,
     status: (wireStr(record.status) || "RAW") as CandidateStatus,
     positionPlan,
     orderId: typeof record.order_id === "string" ? record.order_id : undefined,
+    attest: record.attest && typeof record.attest === "object" ? (record.attest as Record<string, unknown>) : undefined,
   };
 }
 
-export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload> {
-  const wire = await api.getDeskState();
+let lastRevision = 0;
+
+const asRecord = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+
+/** The one wire -> view mapper; every desk read/write response goes through it. */
+function workspaceFromWire(wire: Record<string, unknown>): IntradayWorkspacePayload {
   const candidatesWire = (Array.isArray(wire.candidates) ? wire.candidates : []) as DeskCandidateWire[];
   const sectorsWire = (Array.isArray(wire.sectors) ? wire.sectors : []) as Array<Record<string, unknown>>;
-  const candidates = candidatesWire.map(deskCandidateToView);
-  const passingCount = typeof wire.passing_count === "number" ? wire.passing_count : 0;
-  const watchlistCount = typeof wire.watchlist_count === "number" ? wire.watchlist_count : 0;
-  const isNoTradeDay = wire.is_no_trade_day === true;
+  const day = asRecord(wire.trading_day);
+  const mc = asRecord(day.macro_context);
+  const rp = asRecord(day.routine_progress);
+  const isNoTradeDay = wire.no_trade_banner === true;
+  const arr = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? (v as Array<Record<string, unknown>>) : []);
   const state: IntradayEdgeState = {
     activeDemo: "custom",
     tradingDay: {
-      date: getTodayIso(),
+      date: wireStr(day.date) || getTodayIso(),
       macroContext: {
-        usMarketsChangePct: 0,
-        giftNiftyBias: "Flat",
-        crudeOilTrend: "Flat",
-        dollarIndexTrend: "Flat",
-        overallSentiment: "Flat",
+        usMarketsChangePct: wireNum(mc.us_markets_change_pct),
+        giftNiftyBias: (wireStr(mc.gift_nifty_bias) || "Flat") as GiftNiftyBias,
+        crudeOilTrend: (wireStr(mc.crude_oil_trend) || "Flat") as TrendDirection,
+        dollarIndexTrend: (wireStr(mc.dollar_index_trend) || "Flat") as TrendDirection,
+        overallSentiment: (wireStr(mc.overall_sentiment) || "Flat") as MacroSentiment,
       },
       routineProgress: {
-        preMarketPrepDone: false,
-        newsScanDone: false,
-        postOpenScanDone: false,
-        fivePointFilterDone: false,
-        watchlistFinalized: false,
-        positionSizingDone: false,
+        preMarketPrepDone: rp.pre_market_prep_done === true,
+        newsScanDone: rp.news_scan_done === true,
+        postOpenScanDone: rp.post_open_scan_done === true,
+        fivePointFilterDone: rp.five_point_filter_done === true,
+        watchlistFinalized: rp.watchlist_finalized === true,
+        positionSizingDone: rp.position_sizing_done === true,
       },
       isNoTradeDay,
-      manualNoTradeOverride: false,
+      manualNoTradeOverride: day.manual_no_trade_override === true,
     },
-    newsEvents: [],
+    newsEvents: arr(wire.news_events).map((n) => ({
+      id: wireStr(n.id),
+      category: (wireStr(n.category) || "Sector News") as NewsEventItem["category"],
+      headline: wireStr(n.headline),
+      impactedSector: wireStr(n.impactedSector ?? n.impacted_sector),
+      loggedAt: wireStr(n.loggedAt ?? n.logged_at),
+    })),
     sectors: sectorsWire.map((s) => ({
       sector: wireStr(s.sector),
       indexSymbol: wireStr(s.index_symbol ?? s.indexSymbol),
@@ -492,18 +512,41 @@ export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload
       source: wireStr(s.source) || undefined,
       liquidPeers: Array.isArray(s.liquid_peers) ? (s.liquid_peers as string[]) : [],
     })),
-    candidates,
-    journalEntries: [],
-    archivedDays: [],
-    revengeCooldownActive: false,
-    lastLossSymbol: null,
+    candidates: candidatesWire.map(deskCandidateToView),
+    journalEntries: arr(wire.journal_entries).map((j) => ({
+      id: wireStr(j.id),
+      date: wireStr(j.date),
+      symbol: wireStr(j.symbol),
+      sector: wireStr(j.sector),
+      catalystType: (wireStr(j.catalyst_type) || "None") as CatalystType,
+      marketSentiment: (wireStr(j.market_sentiment) || "Flat") as MacroSentiment,
+      selectionReason: wireStr(j.selection_reason),
+      criteriaScore: wireStr(j.criteria_score),
+      entry: wireNum(j.entry),
+      stopLoss: wireNum(j.stop_loss),
+      result: (wireStr(j.result) || "No-Trade") as JournalEntry["result"],
+      pnl: wireNum(j.pnl),
+      processFollowed: j.process_followed === true,
+      notes: wireStr(j.notes),
+    })),
+    archivedDays: arr(wire.archived_days).map((a) => ({
+      date: wireStr(a.date),
+      symbols: Array.isArray(a.symbols) ? (a.symbols as unknown[]).map(String) : [],
+    })),
+    revengeCooldownActive: wire.revenge_cooldown_active === true,
+    lastLossSymbol: typeof wire.last_loss_symbol === "string" ? wire.last_loss_symbol : null,
   };
+  lastRevision = wireNum(wire.revision);
   return {
     state,
+    revision: lastRevision,
+    importErrors: Object.fromEntries(
+      Object.entries(asRecord(wire.import_errors)).map(([k, v]) => [k, Array.isArray(v) ? v.map(String) : [String(v)]]),
+    ),
     computed: {
       isNoTradeDay,
-      passingCount,
-      watchlistCount,
+      passingCount: wireNum(wire.passing_count),
+      watchlistCount: wireNum(wire.watchlist_count),
       evaluations: {},
       guardrails: [],
       journalAnalytics: {
@@ -528,12 +571,50 @@ export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload
   };
 }
 
-/** No core PUT-state route exists: the draft stays in-memory (view state)
- * and the server desk projection remains the source of truth on refetch. */
+export class WorkspaceConflictError extends Error {
+  constructor() {
+    super("Workspace changed elsewhere");
+    this.name = "WorkspaceConflictError";
+  }
+}
+
+export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload> {
+  return workspaceFromWire(await api.getDeskState());
+}
+
+/** PUT the user's intents at the last revision this module saw. A 409 means
+ * someone else wrote first: WorkspaceConflictError, caller refetches. */
 export async function saveIntradayWorkspace(
   state: IntradayEdgeState,
 ): Promise<IntradayWorkspacePayload> {
-  return { state, computed: (await fetchIntradayWorkspace()).computed };
+  const { tradingDay: td } = state;
+  const body = {
+    tradingDay: {
+      macroContext: td.macroContext,
+      routineProgress: td.routineProgress,
+      manualNoTradeOverride: td.manualNoTradeOverride,
+    },
+    newsEvents: state.newsEvents,
+    journalEntries: state.journalEntries,
+    archivedDays: state.archivedDays,
+    revengeCooldownActive: state.revengeCooldownActive,
+    lastLossSymbol: state.lastLossSymbol,
+    candidates: state.candidates.map((c) => ({
+      id: c.id,
+      symbol: c.symbol,
+      sector: c.sector,
+      status: c.status,
+      chasingConfirmed: c.chasingConfirmed,
+      positionPlan: c.positionPlan,
+      attest: c.attest,
+    })),
+  };
+  try {
+    return workspaceFromWire(await api.putDeskState({ revision: lastRevision, state: body }));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) throw new WorkspaceConflictError();
+    throw err;
+  }
 }
 
 
@@ -735,71 +816,46 @@ export async function importIndianCandidateFromMarket(params: {
   candidate: StockCandidate;
   alreadyExists: boolean;
 }> {
-  // No core candidates/from-symbol route exists in the schema: the import
-  // is a local draft candidate (in-memory view state) over the server
-  // workspace. Desk commands against it will 404 until INT adds the route.
-  void params;
-  const workspace = await fetchIntradayWorkspace();
-  const existing = workspace.state.candidates.find((c) => c.symbol === params.symbol);
-  if (existing) return { workspace, candidate: existing, alreadyExists: true };
-  const candidate: StockCandidate = {
-    id: params.symbol,
-    symbol: params.symbol,
-    name: params.symbol,
-    sector: params.sector ?? "",
-    source: params.source ?? "Sector Peer",
-    currentPrice: 0,
-    gapPct: 0,
-    dayChangePct: 0,
-    niftyChangePct: 0,
-    near52WeekExtreme: false,
-    chasingConfirmed: false,
-    filters: {
-      liquidity: { avgDailyVolume: 0, bidPrice: 0, askPrice: 0, spread: 0, passed: false },
-      volatility: { atr14: 0, atrTimeframe: "Daily", atrPctOfPrice: 0, beta: null, passed: false },
-      restrictions: { isCircuitProne: null, isT2T: null, isLowFreeFloat: null, corporateActionVerified: null, passed: false },
-      catalyst: { type: params.catalystType ?? "None", description: params.catalystDescription ?? "", isFreshNews: false, passed: false },
-      technicalSetup: { vwapStatus: "Choppy Around VWAP", orbTimeframe: params.orbMinutes === 30 ? "30m" : "15m", orbBreakoutWithVolume: false, relativeStrengthVsNifty: "In-Line / Weak", passed: false },
-    },
-    status: "RAW",
-    positionPlan: {
-      totalCapital: 0,
-      maxRiskPct: 0,
-      maxRiskAmount: 0,
-      plannedEntry: 0,
-      plannedStopLoss: 0,
-      riskPerShare: 0,
-      calculatedQuantity: 0,
-      capitalDeployed: 0,
-      capitalAllocationPct: 0,
-      keyLevelsNote: "",
-    },
-  };
-  return {
-    workspace: { ...workspace, state: { ...workspace.state, candidates: [...workspace.state.candidates, candidate] } },
-    candidate,
-    alreadyExists: false,
-  };
+  const before = await fetchIntradayWorkspace();
+  const alreadyExists = before.state.candidates.some((c) => c.symbol === params.symbol);
+  const workspace = workspaceFromWire(
+    await api.importDeskCandidates({
+      symbols: [params.symbol],
+      source: params.source ?? "Manual",
+      sector: params.sector,
+      catalyst_type: params.catalystType,
+      catalyst_description: params.catalystDescription,
+      orb_minutes: params.orbMinutes ?? 15,
+    }),
+  );
+  const candidate = workspace.state.candidates.find((c) => c.symbol === params.symbol);
+  if (!candidate) {
+    const why = workspace.importErrors[params.symbol]?.join("; ") ?? "no data";
+    throw new ApiError(`could not import ${params.symbol}: ${why}`, 422, "import_failed");
+  }
+  return { workspace, candidate, alreadyExists };
 }
 
 export async function refreshIndianCandidate(id: string): Promise<{
   workspace: IntradayWorkspacePayload;
   candidate: StockCandidate;
 }> {
-  const workspace = await fetchIntradayWorkspace();
+  const workspace = workspaceFromWire(await api.refreshDeskCandidates({ ids: [id] }));
   const candidate = workspace.state.candidates.find((c) => c.id === id);
   if (!candidate) throw new ApiError(`candidate ${id} not found on desk`, 404, "not_found");
   return { workspace, candidate };
 }
 
-/** Bulk refresh: re-read the server desk projection. */
+/** Bulk refresh: re-measure on the server (all stored candidates when no ids). */
 export async function refreshIndianCandidates(candidateIds?: string[]): Promise<{
   workspace: IntradayWorkspacePayload;
   errors: Record<string, string>;
 }> {
-  void candidateIds;
-  const workspace = await fetchIntradayWorkspace();
-  return { workspace, errors: {} };
+  const workspace = workspaceFromWire(await api.refreshDeskCandidates(candidateIds ? { ids: candidateIds } : {}));
+  return {
+    workspace,
+    errors: Object.fromEntries(Object.entries(workspace.importErrors).map(([k, v]) => [k, v.join("; ")])),
+  };
 }
 
 export interface IntradayOrderProposal {

@@ -1411,6 +1411,11 @@ export const api = {
   /* intraday desk + lake reads. Raw wire rows: lib/intradayEdge.ts maps them
      to its view types and is the only caller. */
   getDeskState: () => getJson<Record<string, unknown>>("/api/desk/state"),
+  putDeskState: (body: S["DeskStatePutRequest"]) => putJson<Record<string, unknown>>("/api/desk/state", body),
+  importDeskCandidates: (body: S["DeskImportRequest"]) =>
+    postJson<Record<string, unknown>>("/api/desk/candidates/import", body),
+  refreshDeskCandidates: (body: S["DeskRefreshRequest"]) =>
+    postJson<Record<string, unknown>>("/api/desk/candidates/refresh", body),
   saveDeskHeatmap: (body: S["HeatmapSyncRequest"]) => postJson<unknown>("/api/desk/workspace/heatmap", body),
   proposeDeskOrder: (candidateId: string) =>
     postJson<Record<string, unknown>>("/api/desk/propose", { candidate_id: candidateId }),
