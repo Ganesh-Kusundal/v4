@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Protocol
 
 from tradex_domain.enums import Timeframe
-from tradex_domain.errors import CapabilityNotSupportedError
+from tradex_domain.errors import CapabilityNotSupportedError, SDKError
 from tradex_domain.instruments import Instrument, Option
 from tradex_domain.market import OHLC, Candle, Depth, HistoricalSeries, Quote
 from tradex_domain.market_calendar import IST
@@ -19,15 +20,17 @@ if TYPE_CHECKING:
     from tradex_brokers.upstox._facade import UptoxFacade
 
 
-from tradex_brokers.common.client_shared import parse_timestamp_fallback
 from tradex_brokers.common.option_legs import greeks_block, opt_float, option_leg
 from tradex_brokers.common.provider_common import (
     as_price,
     parse_date,
+    parse_timestamp,
     provider_key,
     require_success,
     unwrap_data,
 )
+
+log = logging.getLogger(__name__)
 
 _UPSTOX_MAX_BATCH_SIZE = 500
 
@@ -67,24 +70,47 @@ def _candles_from_rows(
     start: datetime,
     end: datetime,
 ) -> list[Candle]:
-    """Parse Upstox candle rows (``[ts, o, h, l, c, v, oi]``) into ``Candle``s."""
+    """Parse Upstox candle rows (``[ts, o, h, l, c, v, oi]``) into ``Candle``s.
+
+    A row that cannot produce a real candle — wrong shape, missing OHLCV,
+    unparseable timestamp — is skipped and counted, never zero-filled: a
+    fabricated 0-OHLCV bar passes timestamp-only coverage checks downstream
+    and lands in the lake indistinguishable from a real session.
+    """
     from tradex_domain import make_candle
 
     candles: list[Candle] = []
+    skipped = 0
     for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, list):
+        # [ts, o, h, l, c, v, (oi)]: all six leading fields are required.
+        if (
+            not isinstance(row, list)
+            or len(row) < 6
+            or any(row[i] is None for i in range(1, 6))
+        ):
+            skipped += 1
+            continue
+        try:
+            timestamp = parse_timestamp(row[0])
+        except SDKError:
+            skipped += 1
             continue
         candles.append(
             make_candle(
                 instrument,
                 timeframe,
-                open=row[1] if len(row) > 1 else 0,
-                high=row[2] if len(row) > 2 else 0,
-                low=row[3] if len(row) > 3 else 0,
-                close=row[4] if len(row) > 4 else 0,
-                volume=row[5] if len(row) > 5 else 0,
-                timestamp=parse_timestamp_fallback(row[0] if row else None, start),
+                open=row[1],
+                high=row[2],
+                low=row[3],
+                close=row[4],
+                volume=row[5],
+                timestamp=timestamp,
             )
+        )
+    if skipped:
+        log.warning(
+            "upstox history: skipped %d malformed candle row(s) for %s",
+            skipped, instrument.instrument_id,
         )
     return candles
 
@@ -196,10 +222,9 @@ class MarketDataMixin(Protocol):
     def quote_batch(
         self: UptoxFacade, instruments: Sequence[Instrument]
     ) -> dict[InstrumentId, Quote]:
-        """Native multi-key quote via GET /market-quote/quotes (chunked <=500).
+        """Native multi-key quote via V3 GET /market-quote/quotes (chunked <=500).
 
-        Batch quotes stay on V2, which has no previous-close field, so they
-        carry no ``prev_close``.
+        Uses V3 so ``prev_close_price`` is included alongside LTP, OHLC, and volume.
         """
         keys, key_map = self._resolve_batch_keys(instruments)
         result: dict[InstrumentId, Quote] = {}
@@ -208,6 +233,7 @@ class MarketDataMixin(Protocol):
             body = self._request(
                 "GET",
                 "/market-quote/quotes",
+                host="v3",
                 cache_read=True,
                 params={"instrument_key": ",".join(chunk)})
             raw = unwrap_data(_validated(body))

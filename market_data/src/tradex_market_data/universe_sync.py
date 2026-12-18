@@ -387,17 +387,29 @@ class UniverseSyncManager:
             if total_rows == 0:
                 raise RuntimeError("No rows migrated — parquet files may be corrupted")
 
-            # Delete old directory only after successful copy
-            shutil.rmtree(old_dir)
-
-            # Log the rename
+            # Log the rename BEFORE deleting the old tree: if logging fails,
+            # the rollback below still has both copies to work with.
             self._log_rename(old_symbol, new_symbol, isin, total_rows)
+
+            # Delete old directory only after the copy is verified and logged.
+            # rmtree can fail partway through, so it gets its own handler:
+            # new_dir is then the only COMPLETE copy and must be kept.
+            try:
+                shutil.rmtree(old_dir)
+            except Exception as exc:
+                log.error(
+                    "Migration failed for %s → %s: old tree removal failed "
+                    "(%s) — keeping %s alongside partial %s",
+                    old_symbol, new_symbol, exc, new_dir, old_dir,
+                )
+                return MigrationResult(success=False, error=str(exc))
 
             log.info("Lake migration: %s → %s (%d rows)", old_symbol, new_symbol, total_rows)
             return MigrationResult(success=True, rows_migrated=total_rows)
 
         except Exception as exc:
-            # Rollback: delete partial copy if it exists
+            # Rollback: every failure reaching here happened before old_dir
+            # was touched, so the old tree is intact and the copy can go.
             if new_dir.exists():
                 shutil.rmtree(new_dir)
             log.error("Migration failed for %s → %s: %s — rolled back", old_symbol, new_symbol, exc)

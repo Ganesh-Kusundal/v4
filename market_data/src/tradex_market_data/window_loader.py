@@ -49,6 +49,8 @@ produces no bar at all, which is the rule the December fixtures still pin.
 
 from __future__ import annotations
 
+import logging
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -76,6 +78,8 @@ from tradex_market_data.market_provider import (
 )
 from tradex_market_data.paths import datalake_root
 
+log = logging.getLogger(__name__)
+
 #: Price adjustment of the datalake read: raw, unadjusted. The lake stores
 #: what the venue sent; nothing in this path adjusts it. The value is part of
 #: the decision cache identity, so a future adjusted read cannot be served
@@ -94,6 +98,10 @@ ADJUSTMENT_POLICY = "unadjusted"
 #: that the recorded minutes be exactly the served grid, which discarded every
 #: complete session that carried a closing print.
 COMPLETION_POLICY = "qualified-closed-buckets/v2"
+
+#: Bound on ``MarketWindowLoader._as_of_cache`` (LRU). One operator, one
+#: process: a few hundred qualified windows is generous headroom.
+_AS_OF_CACHE_MAX = 512
 
 
 class MarketSource(StrEnum):
@@ -123,6 +131,9 @@ class MarketWindow:
     end: datetime
     candles: tuple[Candle, ...]
     source: MarketSource
+    # Set when a broker fallback was attempted and raised: an outage must not
+    # be indistinguishable from a genuinely empty lake on the result.
+    broker_error: str | None = None
 
     @property
     def empty(self) -> bool:
@@ -244,8 +255,9 @@ class MarketWindowLoader:
         # ``history_as_of``): the snapshot, the instrument, the timeframe, the
         # cutoff, the adjustment policy and the completion policy. Keyed by
         # less than that, a window computed for one decision could be served
-        # to another.
-        self._as_of_cache: dict[tuple, MarketWindow] = {}
+        # to another. Bounded LRU: the decision instant is part of the key, so
+        # an unbounded dict grows once per decision forever.
+        self._as_of_cache: OrderedDict[tuple, MarketWindow] = OrderedDict()
 
     @property
     def provider(self) -> ParquetMarketProvider:
@@ -276,11 +288,18 @@ class MarketWindowLoader:
                 candles=candles,
                 source=MarketSource.DATALAKE,
             )
+        broker_error: str | None = None
         if allow_broker and self._broker_history is not None:
             try:
                 broker_candles = tuple(self._broker_history(instrument, timeframe, start, end))
-            except Exception:
+            except Exception as exc:
+                log.exception(
+                    "broker history fallback failed for %s %s",
+                    getattr(instrument, "id", instrument),
+                    timeframe,
+                )
                 broker_candles = ()
+                broker_error = f"{type(exc).__name__}: {exc}"
             if broker_candles:
                 return MarketWindow(
                     instrument=instrument,
@@ -297,6 +316,7 @@ class MarketWindowLoader:
             end=end,
             candles=(),
             source=MarketSource.NONE,
+            broker_error=broker_error,
         )
 
     def history_as_of(
@@ -388,6 +408,7 @@ class MarketWindowLoader:
         )
         cached = self._as_of_cache.get(key)
         if cached is not None:
+            self._as_of_cache.move_to_end(key)
             return cached
 
         observations = self._provider.read_observations(
@@ -413,6 +434,9 @@ class MarketWindowLoader:
             source=MarketSource.DATALAKE if candles else MarketSource.NONE,
         )
         self._as_of_cache[key] = window
+        self._as_of_cache.move_to_end(key)
+        while len(self._as_of_cache) > _AS_OF_CACHE_MAX:
+            self._as_of_cache.popitem(last=False)
         return window
 
     def history(

@@ -216,6 +216,9 @@ def test_broker_exception_degrades_to_empty_not_to_raise(tmp_path) -> None:
 
     assert window.source is MarketSource.NONE
     assert window.candles == ()
+    # An outage is not an empty lake: the failure rides on the result.
+    assert window.broker_error is not None
+    assert "venue unreachable" in window.broker_error
 
 
 # ---------------------------------------------------------------------------

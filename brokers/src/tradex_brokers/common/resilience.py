@@ -542,7 +542,14 @@ class RetryableHttpClient:
 
     # -- public API ---------------------------------------------------------
 
-    def send(self, method: str, url: str, **kwargs: Any) -> Any:
+    def send(
+        self,
+        method: str,
+        url: str,
+        *,
+        before_attempt: Callable[[], None] | None = None,
+        **kwargs: Any,
+    ) -> Any:
         """Send an HTTP request with retries on transient failures.
 
         Parameters
@@ -576,6 +583,10 @@ class RetryableHttpClient:
         for attempt in range(self._config.max_attempts):
             retryable_status: int | None = None
             last_result = None
+            # Runs outside the try: a gate refusal (rate limit, budget) is a
+            # pipeline decision, not a transport failure to retry.
+            if before_attempt is not None:
+                before_attempt()
             try:
                 result = _normalize_transport_result(
                     transport(method, url, **kwargs)
@@ -753,25 +764,30 @@ class ResiliencePipeline:
         kwargs.pop("rate_limit_timeout", None)
         # Classify the URL into its rate-limit bucket (orders/quotes/...).
         bucket = bucket_for_path(url, method)
-        outcome = self._rate_limiter.acquire_detail(
-            bucket, timeout=rl_timeout, max_window_wait=self._max_window_wait
-        )
-        if not outcome.admitted:
-            if outcome.reason == "cooldown":
-                raise RateLimitError(
-                    f"Rate limiter could not provide a token within {rl_timeout}s for {url}"
-                )
-            raise BudgetExhaustedError(
-                f"Local rate budget for {bucket} is exhausted; "
-                f"retry in {outcome.retry_after:.1f}s",
-                retry_after=outcome.retry_after,
+
+        def _gate() -> None:
+            # One token per ATTEMPT, not per call: the retry loop below can
+            # issue up to max_attempts transport calls, and each is a real
+            # request against the venue's budget.
+            outcome = self._rate_limiter.acquire_detail(
+                bucket, timeout=rl_timeout, max_window_wait=self._max_window_wait
             )
+            if not outcome.admitted:
+                if outcome.reason == "cooldown":
+                    raise RateLimitError(
+                        f"Rate limiter could not provide a token within {rl_timeout}s for {url}"
+                    )
+                raise BudgetExhaustedError(
+                    f"Local rate budget for {bucket} is exhausted; "
+                    f"retry in {outcome.retry_after:.1f}s",
+                    retry_after=outcome.retry_after,
+                )
 
         # 2+3. Circuit breaker wraps the retry client call — the breaker for
         # this URL's bucket when per-bucket breakers are wired (T6), so a
         # tripped historical breaker never blocks order mutations.
         def _call() -> Any:
-            return self._retry.send(method, url, **kwargs)
+            return self._retry.send(method, url, before_attempt=_gate, **kwargs)
 
         result = self._breaker_for(bucket).request(_call)
 

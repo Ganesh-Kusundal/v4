@@ -661,6 +661,12 @@ class ParquetStorage:
                     len(group), reason, ",".join(sorted(group["symbol"].unique())),
                 )
 
+        # Phase 1: merge every partition in memory. No writes happen here —
+        # under CONFLICT_REJECT a single conflict must leave the lake
+        # untouched, which is impossible once earlier partitions are on disk.
+        # lake_lock is held for the whole call, so no other writer can
+        # interleave between this scan and the write phase.
+        pending: list[tuple[str, int, int, Path, str, _MergeOutcome]] = []
         for symbol in accepted["symbol"].unique():
             symbols.add(str(symbol))
             sub = accepted[accepted["symbol"] == symbol]
@@ -677,7 +683,6 @@ class ParquetStorage:
                     / f"year={year}"
                     / f"month={int(month):02d}"
                 )
-                partition_dir.mkdir(parents=True, exist_ok=True)
                 parquet_file = partition_dir / "data.parquet"
 
                 partition_key = f"{symbol}/{year}/{int(month):02d}"
@@ -692,36 +697,71 @@ class ParquetStorage:
                     outcome = self._merge_partition(
                         existing, grp, conflict=conflict, symbol=str(symbol)
                     )
-                    duplicates += outcome.duplicates
-                    conflicts += outcome.conflicts
-                    written += outcome.written
-                    if outcome.duplicates:
-                        duplicate_counts[str(symbol)] = (
-                            duplicate_counts.get(str(symbol), 0) + outcome.duplicates
-                        )
-                    if outcome.conflicts:
-                        conflict_symbols.add(str(symbol))
-                        conflict_counts[str(symbol)] = (
-                            conflict_counts.get(str(symbol), 0) + outcome.conflicts
-                        )
-                        reasons[REASON_CONFLICT] = (
-                            reasons.get(REASON_CONFLICT, 0) + outcome.conflicts
-                        )
-                        # The refused observation is evidence of what the vendor
-                        # sent, so it is kept — with its reason — in the
-                        # quarantine instead of being dropped on the floor.
-                        name = self._quarantine_refused(
-                            outcome.refused, REASON_CONFLICT
-                        )
-                        if name:
-                            quarantined.append(name)
+                duplicates += outcome.duplicates
+                conflicts += outcome.conflicts
+                if outcome.duplicates:
+                    duplicate_counts[str(symbol)] = (
+                        duplicate_counts.get(str(symbol), 0) + outcome.duplicates
+                    )
+                if outcome.conflicts:
+                    conflict_symbols.add(str(symbol))
+                    conflict_counts[str(symbol)] = (
+                        conflict_counts.get(str(symbol), 0) + outcome.conflicts
+                    )
+                    reasons[REASON_CONFLICT] = (
+                        reasons.get(REASON_CONFLICT, 0) + outcome.conflicts
+                    )
+                    # The refused observation is evidence of what the vendor
+                    # sent, so it is kept — with its reason — in the
+                    # quarantine instead of being dropped on the floor.
+                    name = self._quarantine_refused(
+                        outcome.refused, REASON_CONFLICT
+                    )
+                    if name:
+                        quarantined.append(name)
+                pending.append(
+                    (partition_key, year, int(month), parquet_file, str(symbol), outcome)
+                )
 
-                    if not outcome.merged.empty and outcome.written:
-                        self._write_atomic(outcome.merged, parquet_file)
-                        log.info(
-                            "upsert: symbol=%s %d-%02d — %d new rows",
-                            symbol, year, int(month), outcome.written,
-                        )
+        if conflicts and conflict == CONFLICT_REJECT:
+            # Nothing has been written yet, so "stored rows unchanged" is
+            # literally true — including for partitions merged above.
+            report = IngestReport(
+                rows_in=rows_in,
+                rows_written=0,
+                duplicates=duplicates,
+                conflicts=conflicts,
+                rejected=len(refused),
+                dropped_non_session=dropped_non_session,
+                reasons=tuple(sorted(reasons.items())),
+                symbols=tuple(sorted(symbols)),
+                conflict_symbols=tuple(sorted(conflict_symbols)),
+                quarantined=tuple(quarantined),
+            )
+            self.last_ingest_report = report
+            for symbol, count in sorted(duplicate_counts.items()):
+                self._count(_INGEST_DUPLICATE_METRIC, int(count), symbol=symbol)
+            for symbol, count in sorted(conflict_counts.items()):
+                self._count(_INGEST_CONFLICT_METRIC, int(count), symbol=symbol)
+            raise ConflictingObservationError(
+                f"{conflicts} conflicting observation(s) refused "
+                f"({', '.join(sorted(conflict_symbols))}); stored rows unchanged",
+                report,
+            )
+
+        # Phase 2: write. Only reached when every partition merged cleanly
+        # (or the policy is REPLACE, where conflicts were merged in).
+        for partition_key, year, month, parquet_file, symbol, outcome in pending:
+            if not outcome.merged.empty and outcome.written:
+                parquet_file.parent.mkdir(parents=True, exist_ok=True)
+                lock = self._get_partition_lock(partition_key)
+                with lock:
+                    self._write_atomic(outcome.merged, parquet_file)
+                written += outcome.written
+                log.info(
+                    "upsert: symbol=%s %d-%02d — %d new rows",
+                    symbol, year, month, outcome.written,
+                )
 
         for symbol, count in sorted(duplicate_counts.items()):
             self._count(_INGEST_DUPLICATE_METRIC, int(count), symbol=symbol)
@@ -741,13 +781,6 @@ class ParquetStorage:
             quarantined=tuple(quarantined),
         )
         self.last_ingest_report = report
-
-        if conflicts and conflict == CONFLICT_REJECT:
-            raise ConflictingObservationError(
-                f"{conflicts} conflicting observation(s) refused "
-                f"({', '.join(sorted(conflict_symbols))}); stored rows unchanged",
-                report,
-            )
         return written
 
     # -------------------------------------------------------------- ingestion

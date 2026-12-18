@@ -22,6 +22,7 @@ from tradex_domain.errors import CapabilityNotSupportedError, RateLimitError, SD
 from tradex_domain.execution import Order, OrderRequest, Position
 from tradex_domain.instruments import Equity, Future, Index, Instrument, Option
 from tradex_domain.market import Depth, HistoricalSeries, Quote
+from tradex_domain.market_calendar import IST
 from tradex_domain.value_objects import (
     AccountId,
     CorrelationId,
@@ -640,6 +641,16 @@ class TestMarketData:
         # A missing vendor field must stay None, not collapse to Price(0).
         assert client.get_quote(_equity()).prev_close is None
 
+    def test_get_quote_missing_volume_stays_none_and_zero_stays_zero(self):
+        client, _, _ = _make_client([
+            {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0}}}},
+            {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0, "volume": 0}}}},
+        ])
+        missing = client.get_quote(_equity())
+        zero = client.get_quote(_equity())
+        assert missing.volume is None
+        assert zero.volume is not None and zero.volume.value == 0
+
     def test_quote_batch_prev_close(self):
         response = {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0, "prev_close": 2480.5}}}}
         client, _, _ = _make_client([response])
@@ -706,8 +717,8 @@ class TestMarketData:
 
         monkeypatch.setattr(_marketdata, "datetime", FrozenDateTime)
         client, fake, _ = _make_client([{"data": {}}])
-        start = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
-        end = datetime(2026, 8, 5, 15, 30, tzinfo=UTC)
+        start = datetime(2026, 8, 5, 9, 15, tzinfo=IST)
+        end = datetime(2026, 8, 5, 15, 30, tzinfo=IST)
 
         client.history(_equity(), Timeframe.M1, start, end)
 
@@ -722,8 +733,8 @@ class TestMarketData:
         bar *before* the session open.
         """
         client, fake, _ = _make_client([{"data": {}}])
-        start = datetime(2026, 8, 5, 9, 15, tzinfo=UTC)
-        end = datetime(2026, 8, 5, 15, 30, tzinfo=UTC)
+        start = datetime(2026, 8, 5, 9, 15, tzinfo=IST)
+        end = datetime(2026, 8, 5, 15, 30, tzinfo=IST)
 
         client.history(_equity(), Timeframe.M1, start, end)
 
@@ -732,6 +743,50 @@ class TestMarketData:
         assert payload["toDate"] == "2026-08-05 15:31:00"
         assert payload["interval"] == "1"
 
+    def test_history_intraday_utc_bounds_are_sent_as_ist(self):
+        """Dhan reads fromDate/toDate as IST wall clock, not UTC.
+
+        Regression: history.py hands the broker UTC-aware bounds and the
+        adapter used to strftime them verbatim, so every gateway history
+        call asked for a window shifted by 5h30m (09:30 IST requested as
+        "04:00"). Aware bounds must be converted; naive bounds are already
+        IST by the domain convention and pass through.
+        """
+        client, fake, _ = _make_client([{"data": {}}])
+        # 09:15-15:30 IST expressed in UTC.
+        start = datetime(2026, 8, 5, 3, 45, tzinfo=UTC)
+        end = datetime(2026, 8, 5, 10, 0, tzinfo=UTC)
+
+        client.history(_equity(), Timeframe.M1, start, end)
+
+        payload = fake.last_payload("json")
+        # One-bar (60s) lead/trail around the IST window, formatted as IST.
+        assert payload["fromDate"] == "2026-08-05 09:14:00"
+        assert payload["toDate"] == "2026-08-05 15:31:00"
+
+    def test_history_intraday_column_length_mismatch_raises(self):
+        """Mismatched candle arrays are a corrupt payload, not a shorter day.
+
+        Regression: the parser truncated to ``min(len(...))``, so a response
+        with one short column stored a partial day with no signal.
+        """
+        response = {
+            "data": {
+                "open": [100.0, 101.0],
+                "high": [101.0, 102.0],
+                "low": [99.0, 100.0],
+                "close": [100.5, 101.5],
+                "volume": [1000],  # one short — used to silently drop a bar
+                "timestamp": ["2026-08-05T09:15:00", "2026-08-05T09:16:00"],
+            }
+        }
+        client, _, _ = _make_client([response])
+        start = datetime(2026, 8, 5, 9, 15, tzinfo=IST)
+        end = datetime(2026, 8, 5, 15, 30, tzinfo=IST)
+
+        with pytest.raises(SDKError, match="length mismatch"):
+            client.history(_equity(), Timeframe.M1, start, end)
+
     def test_history_intraday_partial_window_is_not_widened_to_the_session(self):
         """A hole request stays a hole request.
 
@@ -739,8 +794,8 @@ class TestMarketData:
         overwrite the whole session.
         """
         client, fake, _ = _make_client([{"data": {}}])
-        start = datetime(2026, 8, 5, 10, 0, tzinfo=UTC)
-        end = datetime(2026, 8, 5, 10, 5, tzinfo=UTC)
+        start = datetime(2026, 8, 5, 10, 0, tzinfo=IST)
+        end = datetime(2026, 8, 5, 10, 5, tzinfo=IST)
 
         client.history(_equity(), Timeframe.M1, start, end)
 

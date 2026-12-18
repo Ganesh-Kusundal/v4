@@ -558,6 +558,19 @@ class TestMarketData:
         # A missing vendor field must stay None, not collapse to Price(0).
         assert client.get_quote(_equity()).prev_close is None
 
+    def test_get_quote_missing_volume_stays_none_and_zero_stays_zero(self):
+        missing_row = dict(self._V3_QUOTE_ROW)
+        missing_row.pop("volume")
+        zero_row = dict(self._V3_QUOTE_ROW, volume=0)
+        client, _, _ = _make_client([
+            {"data": {"NSE_EQ:RELIANCE": missing_row}},
+            {"data": {"NSE_EQ:RELIANCE": zero_row}},
+        ])
+        missing = client.get_quote(_equity())
+        zero = client.get_quote(_equity())
+        assert missing.volume is None
+        assert zero.volume is not None and zero.volume.value == 0
+
     def test_get_quote_finds_its_row_in_a_multi_key_v3_payload(self):
         # V3 keys ``data`` by "<EXCHANGE>:<SYMBOL>", so the requested
         # instrument_key matches nothing: only the row's own token identifies it.
@@ -650,8 +663,9 @@ class TestMarketData:
         key = "NSE_EQ|INE002A01018"
         response = {
             "data": {
-                key: {
+                "NSE_EQ:RELIANCE": {
                     "last_price": 2500.0,
+                    "prev_close_price": 2490.5,
                     "volume": 0,
                     "instrument_token": key,
                     "ohlc": {"open": 0, "high": 0, "low": 0, "close": 0},
@@ -662,8 +676,8 @@ class TestMarketData:
         result = client.quote_batch([_equity()])
         iid = InstrumentId.equity("NSE", "RELIANCE")
         assert iid in result
-        # Batch quotes stay on V2, which has no previous-close field.
-        assert fake.last_call()["url"].startswith("https://api.upstox.com/v2/")
+        assert result[iid].prev_close.value == Decimal("2490.5")
+        assert fake.last_call()["url"].startswith("https://api.upstox.com/v3/")
 
     def test_history_daily(self):
         response = {
@@ -738,6 +752,31 @@ class TestMarketData:
         assert series.start == start
         assert series.end == end
         assert all(start <= c.timestamp <= end for c in series.candles)
+
+    def test_history_skips_malformed_rows_instead_of_fabricating_zeros(self):
+        """Short/empty rows must not become zero-OHLCV candles.
+
+        Regression: ``row[1] if len(row) > 1 else 0`` turned a truncated
+        vendor row into a 0-price bar that passes timestamp-only coverage
+        checks and lands in the lake as if it were a real session.
+        """
+        good = "2026-08-03T09:15:00+05:30"
+        response = {
+            "data": {
+                "candles": [
+                    [good, 100.0, 101.0, 99.0, 100.5, 1000, 0],
+                    [good, 100.0],  # truncated — no OHLCV
+                    ["not-a-date", 1, 2, 3, 4, 5, 0],  # bad timestamp
+                    "junk",
+                ]
+            }
+        }
+        client, _, _ = _make_client([response])
+        start = datetime(2026, 8, 3, tzinfo=UTC)
+        end = datetime(2026, 8, 5, tzinfo=UTC)
+        series = client.history(_equity(), Timeframe.D1, start, end)
+        assert len(series.candles) == 1
+        assert series.candles[0].ohlc.close.value == 100.5
 
     def test_history_merge_clips_intraday_candles_after_end(self):
         """The multi-day merge path clips today's intraday leg to the window too."""

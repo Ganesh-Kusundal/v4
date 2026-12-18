@@ -13,16 +13,18 @@ from typing import TYPE_CHECKING, Protocol
 
 from tradex_domain.datetime_formats import DASHED_DATE, DASHED_DATETIME
 from tradex_domain.enums import Timeframe
+from tradex_domain.errors import SDKError
 from tradex_domain.instruments import Instrument, Option
 from tradex_domain.market import Depth, HistoricalSeries, Quote
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.options import Expiry, OptionChain, OptionPair
 from tradex_domain.value_objects import InstrumentId, Price
 
-from tradex_brokers.common.client_shared import parse_timestamp_fallback
 from tradex_brokers.common.option_legs import greeks_block, opt_float, option_leg
 from tradex_brokers.common.provider_common import (
     as_price,
     parse_date,
+    parse_timestamp,
     require_success,
     unwrap_data,
 )
@@ -222,13 +224,17 @@ class MarketDataMixin(Protocol):
             now = datetime.now(to_dt.tzinfo) if to_dt.tzinfo else datetime.now()
             if to_dt.date() == now.date() and to_dt > now:
                 to_dt = now
+            # Dhan reads fromDate/toDate as IST wall clock; callers hand us
+            # UTC-aware bounds (history.py) or naive IST (sync/backfill), so
+            # normalize here rather than trusting the caller's zone.
+            from_ist, to_ist = to_ist_naive(from_dt), to_ist_naive(to_dt)
             params: dict[str, object] = {
                 "securityId": security_id,
                 "exchangeSegment": segment,
                 "instrument": native_type,
                 "interval": dhan_int,
-                "fromDate": from_dt.strftime(DASHED_DATETIME),
-                "toDate": to_dt.strftime(DASHED_DATETIME),
+                "fromDate": from_ist.strftime(DASHED_DATETIME),
+                "toDate": to_ist.strftime(DASHED_DATETIME),
             }
         else:
             path = "/charts/historical"
@@ -237,8 +243,8 @@ class MarketDataMixin(Protocol):
                 "exchangeSegment": segment,
                 "instrument": native_type,
                 "expiryCode": 0,
-                "fromDate": start.strftime(DASHED_DATE),
-                "toDate": end.strftime(DASHED_DATE),
+                "fromDate": to_ist_naive(start).strftime(DASHED_DATE),
+                "toDate": to_ist_naive(end).strftime(DASHED_DATE),
             }
         body = self._validated(
             self._request("POST", path, json=params, cache_read=True)
@@ -254,9 +260,16 @@ class MarketDataMixin(Protocol):
         lows = raw.get("low", []) if isinstance(raw.get("low", []), list) else []
         closes = raw.get("close", []) if isinstance(raw.get("close", []), list) else []
         volumes = raw.get("volume", []) if isinstance(raw.get("volume", []), list) else []
-        row_count = min(
+        # The six column arrays must align row-for-row. Truncating to the
+        # shortest used to store a 374-bar day from a 375-bar response with
+        # no signal; a mismatch is a corrupt payload, so fail loudly.
+        lengths = {
             len(opens), len(timestamps), len(highs),
-            len(lows), len(closes), len(volumes))
+            len(lows), len(closes), len(volumes)}
+        if len(lengths) != 1:
+            raise SDKError(
+                f"dhan history: candle column length mismatch {sorted(lengths)}"
+            )
         from tradex_domain import make_candle
 
         candles = [
@@ -268,9 +281,11 @@ class MarketDataMixin(Protocol):
                 low=lows[i],
                 close=closes[i],
                 volume=volumes[i],
-                timestamp=parse_timestamp_fallback(timestamps[i], start),
+                # Strict: an unparseable stamp must not become the window
+                # start — that fabricated a bar at a time that never traded.
+                timestamp=parse_timestamp(timestamps[i]),
             )
-            for i in range(row_count)
+            for i in range(len(opens))
         ]
         return HistoricalSeries(
             instrument=instrument,

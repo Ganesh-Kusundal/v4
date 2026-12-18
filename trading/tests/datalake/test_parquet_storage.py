@@ -461,6 +461,34 @@ def test_a_conflicting_same_key_observation_is_refused_and_the_stored_one_surviv
     )
 
 
+def test_a_reject_conflict_writes_no_partition_at_all(tmp_path):
+    """CONFLICT_REJECT must raise before the first partition write.
+
+    Regression: the merge used to write each partition inside the loop and
+    raise only after the last one, so a conflict in a later month left
+    earlier months persisted while the error claimed "stored rows
+    unchanged". A batch spanning two partitions — a clean new row in July
+    and a conflicting row in August — must store neither.
+    """
+    store = ParquetStorage(tmp_path)
+    store.upsert(pd.DataFrame([_ingest_row("2026-08-03 09:15:00", close=100.0)]))
+
+    batch = pd.DataFrame([
+        _ingest_row("2026-07-01 09:15:00", close=100.0),
+        _ingest_row(
+            "2026-08-03 09:15:00", open=250.0, high=251.0, low=249.0, close=250.0,
+        ),
+    ])
+    with pytest.raises(ConflictingObservationError):
+        store.upsert(batch, conflict=CONFLICT_REJECT)
+
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1, "only the pre-existing August row may remain"
+    assert str(stored.iloc[0]["timestamp"]).startswith("2026-08-03")
+    july_dir = tmp_path / "ohlcv" / "symbol=RELIANCE" / "year=2026" / "month=07"
+    assert not july_dir.exists(), "the clean July partition must not be written"
+
+
 def test_a_conflicting_same_key_observation_is_replaced_under_the_repair_policy(
     tmp_path, caplog
 ):
