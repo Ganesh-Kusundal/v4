@@ -259,9 +259,11 @@ class Pipeline:
         self.rejected_events: int = 0
         self.pipeline_errors: list[BaseException] = []
         self.equity_curve_dec: list[Decimal] = kw["equity_curve_dec"]
+        self._record_backtest_state: bool = bool(kw.get("record_backtest_state", True))
         self._seen_candles: dict[Any, list[Candle]] = {}
         self._applied_actions: dict[str, set[str]] = {}
         self._claimed_signal_ids: set[int] = set()
+        self._claimed_strategy_ids: set[str] = set()
         self._bridged_signal_ids: set[int] = set()
         self._bridged_signal_refs: list[Signal] = []
         self._bridge_pending: dict[Any, list[tuple[int, Signal]]] = {}
@@ -304,6 +306,7 @@ class Pipeline:
             state.seen_by_instrument.clear()
         self._bridge_pending.clear()
         self._claimed_signal_ids.clear()
+        self._claimed_strategy_ids.clear()
 
     # -- bus handlers (the one recording + protection wiring) ------------
 
@@ -313,11 +316,9 @@ class Pipeline:
             self.bus.of_type(OrderPlaced).subscribe(self.protection.track_resting)
         self.bus.of_type(OrderFilled).subscribe(self._on_fill)
         self.bus.of_type(OrderRejected).subscribe(self._on_rejected)
-        # Push mode (paper/live): candles arrive on the bus from the feed,
-        # never through step(). The protective model must still advance.
-        # Subscribed after strategy registration (build order), so a bar has
-        # been seen by strategies before maybe_exit tests it — the same
-        # ordering step() guarantees explicitly.
+        # Legacy fallback for callers delivering Candle directly on the bus
+        # without going through Pipeline.push_candle() (the canonical push
+        # sink wired by startup.py in Task 5).
         self.bus.of_type(Candle).subscribe(on_next=self._on_candle_push)
         self.bus.of_type(ErrorOccurred).subscribe(self._on_pipeline_error)
         try:
@@ -331,31 +332,32 @@ class Pipeline:
 
     def _on_fill(self, ev: OrderFilled) -> None:
         f = ev.fill
-        self.recorded_fill_objects.append(f)
         protection = self.protection
-        if protection is not None:
-            stop, target, trailing = protection.fill_legs(f)
-            exit_kind = protection.exit_field(f, "kind", None)
-            dual_hit = protection.exit_field(f, "dual_hit", False)
-        else:
-            stop = target = trailing = None
-            exit_kind, dual_hit = None, False
-        self.recorded_fills.append({
-            "time": f.timestamp,
-            "instrument": str(f.instrument.instrument_id),
-            "side": str(getattr(f.side, "value", f.side)).upper(),
-            "price": float(f.price.value),
-            "qty": float(f.quantity.value),
-            "rejected": False,
-            # The reason of the signal behind the order that filled; a
-            # protective exit has none of its own (``exit_kind`` names it).
-            "reason": self.strategy_engine.signal_reason(getattr(f, "correlation_id", None)),
-            "exit_kind": exit_kind,
-            "dual_hit": dual_hit,
-            "stop": stop,
-            "target": target,
-            "trailing_jump": trailing,
-        })
+        if self._record_backtest_state:
+            self.recorded_fill_objects.append(f)
+            if protection is not None:
+                stop, target, trailing = protection.fill_legs(f)
+                exit_kind = protection.exit_field(f, "kind", None)
+                dual_hit = protection.exit_field(f, "dual_hit", False)
+            else:
+                stop = target = trailing = None
+                exit_kind, dual_hit = None, False
+            self.recorded_fills.append({
+                "time": f.timestamp,
+                "instrument": str(f.instrument.instrument_id),
+                "side": str(getattr(f.side, "value", f.side)).upper(),
+                "price": float(f.price.value),
+                "qty": float(f.quantity.value),
+                "rejected": False,
+                # The reason of the signal behind the order that filled; a
+                # protective exit has none of its own (``exit_kind`` names it).
+                "reason": self.strategy_engine.signal_reason(getattr(f, "correlation_id", None)),
+                "exit_kind": exit_kind,
+                "dual_hit": dual_hit,
+                "stop": stop,
+                "target": target,
+                "trailing_jump": trailing,
+            })
         if protection is not None:
             protection.on_fill(f)
 
@@ -367,21 +369,28 @@ class Pipeline:
             protection.restore(ev.correlation_id, ev.order)
         else:
             stop = target = trailing = None
-        ts = getattr(ev.order, "reference_timestamp", None)
-        self.recorded_fills.append({
-            "time": ts or self._now(),
-            "instrument": str(ev.order.instrument.instrument_id),
-            "side": str(getattr(ev.order.side, "value", ev.order.side)).upper(),
-            "price": 0.0,
-            "qty": float(ev.order.quantity.value),
-            "rejected": True,
-            "reason": ev.reason,
-            "stop": stop,
-            "target": target,
-            "trailing_jump": trailing,
-        })
+        if self._record_backtest_state:
+            ts = getattr(ev.order, "reference_timestamp", None)
+            self.recorded_fills.append({
+                "time": ts or self._now(),
+                "instrument": str(ev.order.instrument.instrument_id),
+                "side": str(getattr(ev.order.side, "value", ev.order.side)).upper(),
+                "price": 0.0,
+                "qty": float(ev.order.quantity.value),
+                "rejected": True,
+                "reason": ev.reason,
+                "stop": stop,
+                "target": target,
+                "trailing_jump": trailing,
+            })
 
     def _on_candle_push(self, candle: Candle) -> None:
+        """Guarded fallback for legacy callers feeding Candle directly to bus.
+
+        Canonical push callers should use :meth:`push_candle` instead so
+        clock/CA/flush/strategy/protection ordering matches :meth:`step`
+        even when strategies are registered after :func:`build_pipeline`.
+        """
         if self._in_step or self.protection is None:
             return
         self._set_clock(candle.timestamp)
@@ -480,6 +489,8 @@ class Pipeline:
                 existing = self.position_accountant._cache.get_position(instrument)
 
     def _record_mtm(self, as_of: datetime) -> None:
+        if not self._record_backtest_state:
+            return
         mtm = Decimal("0")
         for pos in self.cache.all_positions():
             qty = pos.quantity.value
@@ -508,11 +519,15 @@ class Pipeline:
     def _capture_claimed(self) -> None:
         for pending in self.strategy_engine.pending_snapshot():
             self._claimed_signal_ids.add(id(pending["signal"]))
+            sid = pending.get("strategy_id")
+            if sid:
+                self._claimed_strategy_ids.add(str(sid))
 
     def _capture_recorded(self, inst_id: Any) -> None:
-        if self._claimed_signal_ids:
-            return
         for strategy in list(self.strategy_instances):
+            sid = str(getattr(strategy, "strategy_id", ""))
+            if sid and sid in self._claimed_strategy_ids:
+                continue
             state = self._bridge_state.setdefault(id(strategy), _BridgeStrategyState())
             signals = getattr(strategy, "signals", []) or []
             if len(signals) < state.cursor or (
@@ -564,6 +579,7 @@ class Pipeline:
             quantity=decision.quantity,
             correlation_id=correlation_id,
             tag=f"{sid}@{version}",
+            strategy_id=sid,
             reference_timestamp=candle.timestamp,
         )
         self.engine.submit(request)
@@ -587,6 +603,16 @@ class Pipeline:
         return len(self.strategy_engine.pending_snapshot()) + sum(
             len(q) for q in self._bridge_pending.values()
         )
+
+    def push_candle(self, candle: Candle) -> list[DomainEvent]:
+        """Canonical push sink for completed candles (wired by ``startup.py``).
+
+        Delegates directly to :meth:`step` so push and pull modes execute the
+        identical ``clock -> CA -> flush_remainder -> bus.publish(candle) ->
+        protection.maybe_exit`` sequence regardless of when strategies were
+        registered relative to :func:`build_pipeline`.
+        """
+        return self.step(candle)
 
     def step(self, event: Any, *, warmup: bool = False) -> list[DomainEvent]:
         """Advance the pipeline by one event; returns domain events emitted.
@@ -717,6 +743,7 @@ def build_pipeline(
     scanner_as_of: Callable[[], datetime] | None = None,
     analytics: Any = None,
     anchor_opening_cash: bool = True,
+    record_backtest_state: bool = True,
 ) -> Pipeline:
     """Construct the one pipeline (W3A T1). See module docstring."""
     if fees is None:
@@ -989,6 +1016,7 @@ def build_pipeline(
         scanned_instruments=scanned,
         strategy_instances=registered,
         equity_curve_dec=[opening_dec],
+        record_backtest_state=record_backtest_state,
     )
 
 
