@@ -9,6 +9,8 @@ from enum import StrEnum
 from logging import getLogger
 from typing import Any
 
+from tradex_analytics.validation_report import rehydrate_report
+from tradex_application.rule_set_files import brain_store_path
 from tradex_application.safety import (
     BOOT_REFUSING_SEVERITIES,
     DriftFact,
@@ -16,6 +18,7 @@ from tradex_application.safety import (
     refuses_boot,
     severity_totals,
 )
+from tradex_execution.read_only import open_reports_read_only
 from tradex_execution.reconciliation import (  # noqa: F401 — lane-5e adoption surface (REF-12: logic lives in execution, re-exported here for the safety surface and its tests)  # noqa: F401 — REF-13: canonical metric names live in tradex_observability.metrics; reconciliation re-exports them so interfaces (which may not import observability) stays legal
     METRIC_ADOPTED,
     METRIC_CLEARED,
@@ -320,6 +323,25 @@ def _registry_runtimes(registry: Any) -> list[Any]:
     return list(list_all())
 
 
+_RULE_SET_PREFIX = "ruleset:"
+
+
+def _rule_set_standing(strategy_id: str) -> tuple[str, Any | None]:
+    """``(store status, latest report)`` for a rule-set identity, from the brain store.
+
+    A rule set is validated by ``rule_set_validate`` into the brain store, not the
+    session's store. That file is opened read-only: a status read must not create it,
+    and a missing file or table is "not evaluated".
+    """
+    store = open_reports_read_only(brain_store_path(), rehydrate_report)
+    if store is None:
+        return "not_evaluated", None
+    try:
+        return store.promotion_status(strategy_id), store.latest(strategy_id)
+    finally:
+        store.close()
+
+
 def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
     """Each registered strategy's lifecycle and promotion standing.
 
@@ -342,7 +364,12 @@ def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
     for runtime in runtimes:
         artifact = getattr(runtime, "artifact", None)
         strategy_id = str(getattr(artifact, "strategy_id", "") or "")
-        report = store.latest(strategy_id) if store is not None else None
+        if strategy_id.startswith(_RULE_SET_PREFIX):
+            status, report = _rule_set_standing(strategy_id)
+        elif store is not None:
+            status, report = store.promotion_status(strategy_id), store.latest(strategy_id)
+        else:
+            status, report = "not_evaluated", None
         stats = (
             engine.order_stats(strategy_id)
             if engine is not None and hasattr(engine, "order_stats")
@@ -353,11 +380,7 @@ def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
                 strategy_id=strategy_id,
                 version=str(getattr(artifact, "version", "") or ""),
                 lifecycle_state=_lifecycle_value(runtime),
-                promotion_status=(
-                    promotion_status(store.promotion_status(strategy_id))
-                    if store is not None
-                    else PromotionStatus.NOT_EVALUATED.value
-                ),
+                promotion_status=promotion_status(status),
                 report_id=str(getattr(report, "report_id", "") or "") or None,
                 promotion_failures=tuple(getattr(report, "failures", ()) or ()),
                 order_failures=int(stats.get("order_failures", 0) or 0),

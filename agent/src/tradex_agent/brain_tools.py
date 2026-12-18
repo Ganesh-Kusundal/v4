@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 from tradex_analytics.validation_report import rehydrate_report
@@ -24,7 +22,7 @@ from tradex_application.rule_set_files import (
     save_rule_set_file,
 )
 from tradex_execution.brain_ledger import BrainLedger
-from tradex_execution.validation_report_store import ValidationReportStore
+from tradex_execution.read_only import open_read_only, open_reports_read_only
 
 from tradex_agent.brain_validate import NoVerdict, validate_rules
 
@@ -41,31 +39,11 @@ def _plain(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str, allow_nan=False))
 
 
-def _read_only(cls: Any, path: Path, **attrs: Any) -> Any:
-    """*cls* (the ledger or the report store) over a read-only connection to *path*.
-
-    Their constructors run DDL, an ALTER and ``journal_mode=WAL`` on the user's file,
-    which a read tool must not do; their read methods only need ``_conn``.
-    """
-    obj = cls.__new__(cls)  # shortcut: skips __init__ on purpose; revisit if it grows state
-    # A WAL file is open somewhere (a worker) when -wal exists: read through it. Without
-    # one nobody has the file open, and a plain read-only open would still create empty
-    # -wal/-shm files, so open it immutable instead.
-    # shortcut: a writer opening in the gap is not seen; fine for a read tool.
-    flags = "mode=ro" if Path(f"{path}-wal").exists() else "mode=ro&immutable=1"
-    obj._conn = sqlite3.connect(f"{path.resolve().as_uri()}?{flags}", uri=True,
-                                check_same_thread=False)
-    obj._conn.row_factory = sqlite3.Row
-    for key, value in attrs.items():
-        setattr(obj, key, value)
-    return obj
-
-
 def brain_list_runs() -> dict[str, Any]:
     path = brain_store_path()
     if not path.exists():
         return {"runs": []}
-    ledger = _read_only(BrainLedger, path)
+    ledger = open_read_only(BrainLedger, path)
     try:
         return {"runs": _plain(ledger.list_runs())}
     finally:
@@ -74,7 +52,7 @@ def brain_list_runs() -> dict[str, Any]:
 
 def brain_get_run(run_id: str) -> dict[str, Any]:
     path = brain_store_path()
-    ledger = _read_only(BrainLedger, path) if path.exists() else None
+    ledger = open_read_only(BrainLedger, path) if path.exists() else None
     try:
         run = ledger.get_run(run_id) if ledger else None
         if ledger is None or run is None:
@@ -92,18 +70,14 @@ def brain_get_run(run_id: str) -> dict[str, Any]:
 
 
 def _statuses(identities: list[str]) -> dict[str, str]:
-    path = brain_store_path()
-    store = _read_only(ValidationReportStore, path, _rehydrate=rehydrate_report,
-                       _path=str(path)) if path.exists() else None
+    store = open_reports_read_only(brain_store_path(), rehydrate_report)
     try:
-        # The ledger can exist before any report: no table means nothing evaluated.
-        has_table = store is not None and store._conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE name = 'tradex_validation_report'"
-        ).fetchone()
-        return {i: store.promotion_status(i) if has_table else "not_evaluated"
-                for i in identities}
+        return {
+            i: store.promotion_status(i) if store is not None else "not_evaluated"
+            for i in identities
+        }
     finally:
-        if store:
+        if store is not None:
             store.close()
 
 
