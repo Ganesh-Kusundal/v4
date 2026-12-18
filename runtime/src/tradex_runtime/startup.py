@@ -14,7 +14,7 @@ from __future__ import annotations
 import atexit
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _dc_replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -1479,6 +1479,14 @@ def _boot_tail(
             max_daily_loss_amt=UNBOUNDED,
             max_drawdown_pct=UNBOUNDED,
         )
+    if cfg.mode == Mode.LIVE:
+        # Fresh marks are boot-owned live (spec 0002): real money never opens
+        # exposure on an unverified snapshot. Paper keeps the config value —
+        # sim sessions may legitimately have no mark service.
+        risk_limits = _dc_replace(
+            risk_limits,
+            require_fresh_marks=True,
+        )
     live_fail_closed = cfg.mode == Mode.LIVE
     _ = live_fail_closed  # require_risk is a Guards field now (always on)
     durable_mode = cfg.mode in (Mode.PAPER, Mode.LIVE) and event_store is not None
@@ -1573,7 +1581,11 @@ def _boot_tail(
         live_orders_enabled=(cfg.live_orders_enabled or cfg.mode != Mode.LIVE),
         allow_short=cfg.risk.allow_short,
         budgets=cfg.risk.budgets,
-        reject_unknown_market_value=cfg.risk.reject_unknown_market_value,
+        # Boot-owned fail-closed gate (spec 0002): an unpriced order must not
+        # skip the notional cap in paper or live, whatever config says.
+        reject_unknown_market_value=(
+            cfg.risk.reject_unknown_market_value or cfg.mode in (Mode.PAPER, Mode.LIVE)
+        ),
         scanner_market=scanner_parts[0] if scanner_parts else None,
         scanner_call_interval=scanner_parts[1] if scanner_parts else 0.0,
         scanner_as_of=scanner_parts[2] if scanner_parts else None,
