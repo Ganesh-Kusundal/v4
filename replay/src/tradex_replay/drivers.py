@@ -19,6 +19,8 @@ from decimal import Decimal
 from typing import Any
 
 from tradex_analytics.reports import (
+    cagr,
+    calmar_ratio,
     drawdown_episodes,
     max_drawdown,
     periods_per_year,
@@ -207,9 +209,8 @@ def _derive_result(
     equity_curve = [float(v) for v in pipeline.equity_curve_dec]
     # Sharpe-type figures annualise per bar, so they read one mark per bar time.
     warmup = int(getattr(data, "warmup_count", 0) or 0)
-    stamped = last_mark_per_timestamp(
-        equity_curve, [e.timestamp for e in data[warmup:] if isinstance(e, Candle)]
-    )
+    candle_times = [e.timestamp for e in data[warmup:] if isinstance(e, Candle)]
+    stamped = last_mark_per_timestamp(equity_curve, candle_times)
     returns: list[float] = []
     for i in range(1, len(stamped)):
         prev = stamped[i - 1]
@@ -245,12 +246,19 @@ def _derive_result(
             volatility = (var_r ** 0.5) * (periods ** 0.5)
         else:
             volatility = 0.0
-        annualised_return = mean_r * periods
     else:
         volatility = 0.0
-        annualised_return = 0.0
+    days = (
+        (candle_times[-1] - candle_times[0]).total_seconds() / 86400.0
+        if len(candle_times) >= 2
+        and candle_times[0] is not None
+        and candle_times[-1] is not None
+        else 0.0
+    )
+    total_ret = total_return(equity_curve)
     run_max_dd = max_drawdown(equity_curve)
-    calmar = annualised_return / abs(run_max_dd) if run_max_dd != 0.0 else 0.0
+    run_cagr = cagr(total_ret, days)
+    calmar = calmar_ratio(run_cagr, run_max_dd) or 0.0
     stats = compute_statistics(
         round_trips_from_fills(recorded_fills, cost_by_order=pipeline.cost_by_order),
         equity_curve=stamped,
@@ -268,7 +276,7 @@ def _derive_result(
         pain_index = 0.0
 
     return BacktestResult(
-        total_return=total_return(equity_curve),
+        total_return=total_ret,
         sharpe=sharpe_ratio(returns, frequency=frequency),
         max_drawdown=run_max_dd,
         num_trades=num_trades,

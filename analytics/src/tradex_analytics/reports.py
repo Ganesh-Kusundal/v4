@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -21,7 +22,11 @@ SESSION_MINUTES_PER_DAY: int = 375
 __all__ = [
     "SESSION_MINUTES_PER_DAY",
     "TRADING_DAYS_PER_YEAR",
+    "calmar_ratio",
+    "drawdown_durations_days",
     "max_drawdown",
+    "max_drawdown_amount",
+    "recovery_factor",
     "sharpe_ratio",
     "sortino_ratio",
     "tearsheet",
@@ -199,6 +204,111 @@ def max_drawdown(equity_curve: list) -> float:
             max_dd = drawdown
 
     return max_dd
+
+
+def max_drawdown_amount(equity_curve: Sequence[NumericValue]) -> float:
+    """Calculate the largest peak-to-trough decline in currency units (>= 0.0)."""
+    if len(equity_curve) < 2:
+        return 0.0
+
+    floats = [float(_to_float(e)) for e in equity_curve]
+    peak = floats[0]
+    max_drop = 0.0
+    for value in floats:
+        if value > peak:
+            peak = value
+        drop = peak - value
+        if drop > max_drop:
+            max_drop = drop
+    return max_drop
+
+
+def recovery_factor(
+    net_profit: NumericValue,
+    equity_curve: Sequence[NumericValue],
+) -> float | None:
+    """Return net profit divided by currency max drawdown, or ``None`` if undefined."""
+    dd_amt = max_drawdown_amount(equity_curve)
+    if dd_amt <= 0.0 or not math.isfinite(dd_amt):
+        return None
+    profit = float(net_profit)
+    if not math.isfinite(profit):
+        return None
+    return profit / dd_amt
+
+
+def calmar_ratio(cagr_value: float | None, max_dd: float) -> float | None:
+    """Return CAGR divided by ``abs(max_dd)``, or ``None`` when undefined."""
+    if cagr_value is None or not math.isfinite(cagr_value):
+        return None
+    dd = abs(float(max_dd))
+    if dd == 0.0 or not math.isfinite(dd):
+        return None
+    return float(cagr_value) / dd
+
+
+def _delta_days(start: Any, end: Any) -> float:
+    if isinstance(start, datetime) and isinstance(end, datetime):
+        return (end - start).total_seconds() / 86400.0
+    start_s = start.timestamp() if isinstance(start, datetime) else float(start)
+    end_s = end.timestamp() if isinstance(end, datetime) else float(end)
+    return (end_s - start_s) / 86400.0
+
+
+def drawdown_durations_days(
+    points: Sequence[Mapping[str, Any]],
+) -> dict[str, float | None]:
+    """Compute average and max drawdown episode durations in calendar days.
+
+    Accepts equity points ``[{"time": epoch_sec_or_datetime, "value": float}, ...]``.
+    ``avg_drawdown_duration_days`` averages recovered episodes only (``None`` if
+    none recovered); ``max_drawdown_duration_days`` covers all episodes including
+    an open trailing episode measured to ``points[-1]["time"]`` (``None`` if no
+    episodes). Returns both ``None`` for empty, single-point, non-positive, or
+    non-finite inputs.
+    """
+    empty: dict[str, float | None] = {
+        "avg_drawdown_duration_days": None,
+        "max_drawdown_duration_days": None,
+    }
+    if len(points) < 2:
+        return empty
+
+    values: list[float] = []
+    times: list[Any] = []
+    for p in points:
+        val = float(_to_float(p["value"]))
+        t = p["time"]
+        if not math.isfinite(val) or val <= 0.0:
+            return empty
+        if isinstance(t, bool) or not isinstance(t, (int, float, datetime)):
+            return empty
+        if isinstance(t, (int, float)) and not math.isfinite(float(t)):
+            return empty
+        values.append(val)
+        times.append(t)
+
+    episodes = drawdown_episodes(values)["episodes"]
+    if not episodes:
+        return empty
+
+    recovered_days: list[float] = []
+    all_days: list[float] = []
+    for ep in episodes:
+        end_time = times[ep["recovery_index"]] if ep["recovered"] else times[-1]
+        dur = _delta_days(times[ep["peak_index"]], end_time)
+        if not math.isfinite(dur):
+            return empty
+        all_days.append(dur)
+        if ep["recovered"]:
+            recovered_days.append(dur)
+
+    return {
+        "avg_drawdown_duration_days": (
+            sum(recovered_days) / len(recovered_days) if recovered_days else None
+        ),
+        "max_drawdown_duration_days": max(all_days),
+    }
 
 
 def drawdown_episodes(equity_curve: Sequence[float]) -> dict[str, Any]:
