@@ -39,6 +39,7 @@ from typing import Any, Final, TypedDict
 
 from tradex_domain.enums import OrderSide, OrderType
 from tradex_domain.execution import BracketOrderRequest, OrderRequest
+from tradex_domain.protective import is_valid_bracket as _domain_is_valid_bracket
 from tradex_domain.value_objects import CorrelationId, Price, Quantity
 
 log = logging.getLogger(__name__)
@@ -120,16 +121,11 @@ def signal_levels(signal: Any) -> tuple[Price | None, Price | None]:
 def is_valid_bracket(side: OrderSide, entry: Price, stop: Price, target: Price) -> bool:
     """Whether the pair protects *entry* on the side being traded.
 
-    Public (REF-14): the replay backtest engine consumes this cross-package,
-    so it must not be reachable only under an underscore-private name.
-
-    The domain's ``BracketOrderRequest`` enforces this too; checking here makes
-    an invalid pair a logged drop instead of an exception thrown from a
-    constructor in the middle of a stream.
+    The definition lives in ``tradex_domain.protective`` (the one rule every
+    reader shares — execution's fill model included); this name stays public
+    (REF-14) because existing callers import it from here.
     """
-    if side is OrderSide.BUY:
-        return stop.value < entry.value < target.value
-    return target.value < entry.value < stop.value
+    return _domain_is_valid_bracket(side, entry, stop, target)
 
 
 def protective_request(

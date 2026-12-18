@@ -155,22 +155,22 @@ class TestTheGapModelIsBoundByTheBar:
 
     def test_a_long_stop_fills_at_the_worse_of_the_gap_and_the_bar_low(self) -> None:
         # stop 1000, gap 25bps -> 997.50; bar low 998.50 is the better of the two.
-        assert _stop_gap_price("stop", OrderSide.BUY, 1000.0, 998.5, 1010.0) == 997.50
+        assert _stop_gap_price("stop", OrderSide.BUY, 1000.0, 998.5, 1010.0) == Decimal("997.50")
 
     def test_a_bar_that_gapped_through_wins_over_the_gap(self) -> None:
         # bar low 980.00 is worse than the modelled 997.50 and is what the
         # venue could actually have given.
-        assert _stop_gap_price("stop", OrderSide.BUY, 1000.0, 980.0, 1010.0) == 980.00
+        assert _stop_gap_price("stop", OrderSide.BUY, 1000.0, 980.0, 1010.0) == Decimal("980.00")
 
     def test_a_short_stop_fills_at_the_worse_of_the_gap_and_the_bar_high(self) -> None:
         # stop 1020, gap 25bps -> 1022.55; bar high 1021.50 is the better of the two.
-        assert _stop_gap_price("stop", OrderSide.SELL, 1020.0, 1005.0, 1021.5) == 1022.55
+        assert _stop_gap_price("stop", OrderSide.SELL, 1020.0, 1005.0, 1021.5) == Decimal("1022.55")
 
     def test_a_target_is_a_limit_order_and_does_not_gap(self) -> None:
-        assert _stop_gap_price("target", OrderSide.BUY, 1100.0, 1005.0, 1200.0) == 1100.0
+        assert _stop_gap_price("target", OrderSide.BUY, 1100.0, 1005.0, 1200.0) == Decimal("1100.0")
 
     def test_a_short_target_is_also_left_alone(self) -> None:
-        assert _stop_gap_price("target", OrderSide.SELL, 900.0, 880.0, 950.0) == 900.0
+        assert _stop_gap_price("target", OrderSide.SELL, 900.0, 880.0, 950.0) == Decimal("900.0")
 
     def test_a_negative_gap_is_refused_rather_than_optimised(self) -> None:
         """A negative gap would be a request to fill *better* than the stop.
@@ -182,8 +182,8 @@ class TestTheGapModelIsBoundByTheBar:
             BacktestEngine(stop_gap_bps=-1)
 
     def test_a_zero_gap_is_legal_and_still_cannot_beat_the_bar(self) -> None:
-        assert _stop_gap_price("stop", OrderSide.BUY, 1000.0, 998.5, 1010.0, 0) == 998.5
-        assert _stop_gap_price("stop", OrderSide.SELL, 1020.0, 1005.0, 1021.5, 0) == 1021.5
+        assert _stop_gap_price("stop", OrderSide.BUY, 1000.0, 998.5, 1010.0, 0) == Decimal("998.5")
+        assert _stop_gap_price("stop", OrderSide.SELL, 1020.0, 1005.0, 1021.5, 0) == Decimal("1021.5")
 
     @pytest.mark.parametrize(
         ("stop", "bar_low"),
@@ -337,7 +337,7 @@ class TestShortSideAndTheTarget:
             bars, side=OrderSide.SELL, stop=SHORT_STOP, target=SHORT_TARGET,
             stop_gap_bps=0,
         )
-        assert result.fills[-1]["price"] == 1021.50
+        assert result.fills[-1]["price"] == Decimal("1021.50")
         assert result.equity_curve[-1] == pytest.approx(99885.0 - result.total_fees)
 
     def test_a_target_fills_at_the_target_because_a_limit_does_not_gap(self) -> None:

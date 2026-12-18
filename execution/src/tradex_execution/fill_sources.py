@@ -23,7 +23,7 @@ from tradex_domain.errors import OrderSubmissionUnknownError
 from tradex_domain.events import OrderPlaced
 from tradex_domain.execution import Fill, Order, OrderRequest
 from tradex_domain.market import Candle
-from tradex_domain.protective import stop_hit, target_hit
+from tradex_domain.protective import is_valid_bracket, stop_hit, target_hit
 from tradex_domain.protocols import BrokerAdapter, TradingCacheProtocol
 from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
 from tradex_observability.tracing import trace_id_of
@@ -636,6 +636,11 @@ DEFAULT_STOP_GAP_BPS: Final = Decimal("25")
 #: corrupts every downstream P&L number and is refused by the fill model.
 _MIN_FILL_PRICE: Final = Decimal("0.01")
 
+
+def _dec(value: Any) -> Decimal:
+    """Boundary normalizer: Decimal passes through, anything else via str."""
+    return value if isinstance(value, Decimal) else Decimal(str(value))
+
 @dataclass(slots=True)
 class OpenBracket:
     """Engine-managed protective exit for one open entry fill.
@@ -649,21 +654,21 @@ class OpenBracket:
     instrument: Any
     side: OrderSide
     quantity: Quantity
-    stop: float
-    target: float | None
-    trailing_jump: float | None = None
-    high_water: float = 0.0
-    low_water: float = 0.0
+    stop: Decimal
+    target: Decimal | None
+    trailing_jump: Decimal | None = None
+    high_water: Decimal = Decimal("0")
+    low_water: Decimal = Decimal("0")
 
 
 def stop_gap_price(
     kind: str,
     entry_side: OrderSide,
-    level: float,
-    bar_low: float,
-    bar_high: float,
+    level: Decimal,
+    bar_low: Decimal,
+    bar_high: Decimal,
     gap_bps: Decimal = DEFAULT_STOP_GAP_BPS,
-) -> float:
+) -> Decimal:
     """Price a triggered protective leg actually fills at (AC-19).
 
     *gap_bps* is in the same unit as :data:`DEFAULT_STOP_GAP_BPS` — basis
@@ -697,17 +702,17 @@ def stop_gap_price(
     "target"`` returns the level untouched. When both legs pierce one bar the
     caller's stop-first convention still decides which leg this prices.
     """
+    level_d = _dec(level)
     if kind != "stop":
-        return level
-    gap = Decimal(str(gap_bps)) / Decimal("10000")
-    level_d = Decimal(str(level))
+        return level_d
+    gap = _dec(gap_bps) / Decimal("10000")
     if entry_side is OrderSide.BUY:
         # Long: the exit sells, so the adverse direction is down.
-        adverse = min(level_d * (Decimal(1) - gap), Decimal(str(bar_low)))
+        adverse = min(level_d * (Decimal(1) - gap), _dec(bar_low))
     else:
         # Short: the exit buys back, so the adverse direction is up.
-        adverse = max(level_d * (Decimal(1) + gap), Decimal(str(bar_high)))
-    return float(max(adverse, _MIN_FILL_PRICE))
+        adverse = max(level_d * (Decimal(1) + gap), _dec(bar_high))
+    return max(adverse, _MIN_FILL_PRICE)
 
 
 #: ``stress``: a triggered stop fills at the worse of the modelled gap and the bar's
@@ -721,35 +726,36 @@ def protective_fill_price(
     policy: str,
     kind: str,
     entry_side: OrderSide,
-    level: float,
+    level: Decimal,
     candle: Candle,
     gap_bps: Decimal,
-) -> float:
+) -> Decimal:
     """Price a triggered protective leg under the declared execution *policy*."""
-    low = float(candle.ohlc.low.value)
-    high = float(candle.ohlc.high.value)
+    level_d = _dec(level)
+    low = candle.ohlc.low.value
+    high = candle.ohlc.high.value
     if policy == "stress":
-        return stop_gap_price(kind, entry_side, level, low, high, gap_bps)
-    open_ = float(candle.ohlc.open.value)
+        return stop_gap_price(kind, entry_side, level_d, low, high, gap_bps)
+    open_ = candle.ohlc.open.value
     long = entry_side is OrderSide.BUY
     if kind == "stop":
-        if (long and open_ <= level) or (not long and open_ >= level):
+        if (long and open_ <= level_d) or (not long and open_ >= level_d):
             return open_  # gapped through: the first price available
-        gap = float(gap_bps) / 10_000.0
-        slipped = level * (1 - gap) if long else level * (1 + gap)
+        gap = _dec(gap_bps) / Decimal("10000")
+        slipped = level_d * (Decimal(1) - gap) if long else level_d * (Decimal(1) + gap)
         return max(slipped, low) if long else min(slipped, high)
     # target: a limit, filled at its level or at the open when that is better
-    if (long and open_ >= level) or (not long and open_ <= level):
+    if (long and open_ >= level_d) or (not long and open_ <= level_d):
         return open_
-    return level
+    return level_d
 
 
 def protective_trigger(
     candle: Candle,
     side: OrderSide,
-    stop: float,
-    target: float | None,
-) -> tuple[str | None, float | None]:
+    stop: Decimal,
+    target: Decimal | None,
+) -> tuple[str | None, Decimal | None]:
     """Return ``(kind, level)`` when the candle pierces a declared leg.
 
     ``level`` is the declared level the bar reached, **not** the price the leg
@@ -762,15 +768,17 @@ def protective_trigger(
     *target* may be ``None`` (a trailing-only protection with no take-profit),
     in which case only the stop is tested.
     """
-    stop_hit_result = stop_hit(candle, Price(value=Decimal(str(stop))), side)
-    if target is None:
-        return ("stop", stop) if stop_hit_result else (None, None)
-    target_hit_result = target_hit(candle, Price(value=Decimal(str(target))), side)
+    stop_d = _dec(stop)
+    target_d = _dec(target) if target is not None else None
+    stop_hit_result = stop_hit(candle, Price(value=stop_d), side)
+    if target_d is None:
+        return ("stop", stop_d) if stop_hit_result else (None, None)
+    target_hit_result = target_hit(candle, Price(value=target_d), side)
     if not stop_hit_result and not target_hit_result:
         return (None, None)
     if stop_hit_result:
-        return ("stop", stop)
-    return ("target", target)
+        return ("stop", stop_d)
+    return ("target", target_d)
 
 
 
@@ -811,7 +819,7 @@ class ProtectiveExitModel:
         # its order_id — so the legs are indexed as orders are placed and read
         # back when their fills arrive. `OrderPlaced` is published before the
         # `OrderFilled` of the same submit, so the entry is always there first.
-        self._order_legs: dict[str, tuple[float | None, float | None, float | None]] = {}
+        self._order_legs: dict[str, tuple[Decimal | None, Decimal | None, Decimal | None]] = {}
         # FIFO lots per instrument (Task 20 item 1): keying by instrument
         # alone meant a second bracketed entry overwrote the first lot's
         # stop/target and qty, erasing its protection entirely.
@@ -836,14 +844,14 @@ class ProtectiveExitModel:
         return list(self._resting_orders)
 
     @staticmethod
-    def legs_of(order: Any) -> tuple[float | None, float | None, float | None]:
+    def legs_of(order: Any) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
         stop = getattr(order, "stop_loss_price", None)
         target = getattr(order, "target_price", None)
         trailing = getattr(order, "trailing_jump", None)
         return (
-            float(stop.value) if stop is not None else None,
-            float(target.value) if target is not None else None,
-            float(trailing.value) if trailing is not None else None,
+            stop.value if stop is not None else None,
+            target.value if target is not None else None,
+            trailing.value if trailing is not None else None,
         )
 
     def on_placed(self, ev: OrderPlaced) -> None:
@@ -859,11 +867,11 @@ class ProtectiveExitModel:
     def register_bracket(
         self,
         f: Any,
-        stop: float | None,
-        target: float | None,
-        trailing: float | None,
+        stop: Decimal | None,
+        target: Decimal | None,
+        trailing: Decimal | None,
     ) -> None:
-        entry = float(f.price.value)
+        entry = f.price.value
         # A trailing-only protection carries no initial stop: seed one at
         # entry ∓ jump so the ratchet has a level to move from.
         if stop is None and trailing is not None:
@@ -871,13 +879,10 @@ class ProtectiveExitModel:
         if stop is None:
             return
         if target is not None:
-            # shortcut: same 3-line check as tradex_strategy.core.brackets.is_valid_bracket
-            # (execution may not import strategy); share it once it lives in domain.
-            if f.side is OrderSide.BUY:
-                valid = stop < entry < target
-            else:
-                valid = target < entry < stop
-            if not valid:
+            # The one validity rule, shared with strategy declaration.
+            if not is_valid_bracket(
+                f.side, Price(value=entry), Price(value=stop), Price(value=target)
+            ):
                 return
         self._active_brackets.setdefault(f.instrument.instrument_id, []).append(
             OpenBracket(
@@ -910,12 +915,12 @@ class ProtectiveExitModel:
         lots = self._active_brackets.get(inst_id)
         if not lots or ratio <= 0:
             return
-        r = float(ratio)
+        r = _dec(ratio)
         self._active_brackets[inst_id] = [
             OpenBracket(
                 instrument=bracket.instrument,
                 side=bracket.side,
-                quantity=Quantity(value=bracket.quantity.value * ratio),
+                quantity=Quantity(value=bracket.quantity.value * r),
                 stop=bracket.stop / r,
                 target=None if bracket.target is None else bracket.target / r,
                 trailing_jump=(
@@ -934,7 +939,7 @@ class ProtectiveExitModel:
 
     def _protective_legs_for_fill(
         self, order_id: str, correlation_id: Any = None
-    ) -> tuple[float | None, float | None, float | None] | None:
+    ) -> tuple[Decimal | None, Decimal | None, Decimal | None] | None:
         """Bracket levels still owed by this fill's pending exit, if any.
 
         Joins on correlation id first — the fill settles synchronously
@@ -963,7 +968,7 @@ class ProtectiveExitModel:
 
     def fill_legs(
         self, f: Any
-    ) -> tuple[float | None, float | None, float | None]:
+    ) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
         """The levels the fill's order carried (a protective exit's come from
         the pending registry, so a record shows what the exit executed against)."""
         stop, target, trailing = self._order_legs.get(
@@ -1108,8 +1113,8 @@ class ProtectiveExitModel:
         if pos is None or pos.quantity.value == Decimal("0"):
             self._active_brackets.pop(inst_id, None)
             return
-        high = float(candle.ohlc.high.value)
-        low = float(candle.ohlc.low.value)
+        high = candle.ohlc.high.value
+        low = candle.ohlc.low.value
         # Test each lot FIFO against the stop as it stood at the bar's
         # open (i.e. ratcheted by *prior* bars), THEN ratchet trailing
         # stops using this bar's extreme for subsequent bars. Ratcheting
@@ -1120,7 +1125,7 @@ class ProtectiveExitModel:
         # whose leg pierces exits; other lots stay protected.
         bracket: OpenBracket | None = None
         kind: str | None = None
-        level: float | None = None
+        level: Decimal | None = None
         for lot in lots:
             # A stop-out on an already-submitted exit waits: its outcome
             # (fill/reject/zero-fill) is still being settled, and a second
@@ -1155,9 +1160,9 @@ class ProtectiveExitModel:
         # Stop-first on a bar that pierces both legs is a convention, not an
         # observation: record that the bar was ambiguous.
         dual_hit = bracket.target is not None and stop_hit(
-            candle, Price(value=Decimal(str(bracket.stop))), bracket.side
+            candle, Price(value=bracket.stop), bracket.side
         ) and target_hit(
-            candle, Price(value=Decimal(str(bracket.target))), bracket.side
+            candle, Price(value=bracket.target), bracket.side
         )
         # Size from the lot's remaining qty, capped by the live position:
         # the lot book alone can overstate the position (e.g. a bracketed
@@ -1193,18 +1198,18 @@ class ProtectiveExitModel:
             side=exit_side,
             order_type=OrderType.MARKET,
             quantity=Quantity(value=exit_qty),
-            price=Price(value=Decimal(str(exit_price))),
+            price=Price(value=exit_price),
             correlation_id=correlation_id,
             tag=self.EXIT_TAG,
             reference_timestamp=candle.timestamp,
-            stop_loss_price=Price(value=Decimal(str(bracket.stop))),
+            stop_loss_price=Price(value=bracket.stop),
             target_price=(
                 None if bracket.target is None
-                else Price(value=Decimal(str(bracket.target)))
+                else Price(value=bracket.target)
             ),
             trailing_jump=(
                 None if bracket.trailing_jump is None
-                else Price(value=Decimal(str(bracket.trailing_jump)))
+                else Price(value=bracket.trailing_jump)
             ),
         )
         # Straight to the engine (AC-22) — the bus is not an order door.
@@ -1241,7 +1246,7 @@ class ProtectiveExitModel:
         so one bar's volume cap is spent at most once.
         """
         inst_id = candle.instrument.instrument_id
-        open_price = Price(value=Decimal(str(candle.ohlc.open.value)))
+        open_price = Price(value=candle.ohlc.open.value)
         for oid, rec in list(self._resting_orders.items()):
             if rec["instrument_id"] != inst_id or candle.timestamp <= rec["since"]:
                 continue
