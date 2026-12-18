@@ -18,7 +18,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
 from tradex_execution.validation_report_store import ValidationReportStore
 from tradex_runtime.bar_rollup import BarRollup
-from tradex_runtime.rule_set_loader import load_rule_set_strategies
+from tradex_runtime.rule_set_loader import RuleSetRefusal, load_rule_set_strategies
 
 TAPE = (Equity.of("NSE", "RELIANCE"), Equity.of("NSE", "TCS"))
 RISK = Decimal("0.01")
@@ -117,7 +117,8 @@ def test_a_symbol_on_the_tape_twice_trades_the_nse_instrument():
 
 def test_a_symbol_only_on_another_exchange_refuses():
     _save()
-    with pytest.raises(ValueError, match=r"orb-one.*RELIANCE.*TRADEX_FEED_INSTRUMENTS"):
+    # names the NSE id: the operator can see RELIANCE on the tape, on BSE
+    with pytest.raises(RuleSetRefusal, match=r"orb-one.*NSE:RELIANCE.*TRADEX_FEED_INSTRUMENTS"):
         _load_tape((Equity.of("BSE", "RELIANCE"),))
 
 
@@ -185,3 +186,14 @@ def test_live_refusal_leaves_a_ledger_only_brain_store_untouched():
     assert not path.with_name(path.name + "-wal").exists()
     assert not path.with_name(path.name + "-shm").exists()
     assert file.identity  # (the file is valid; only the report is missing)
+
+
+@pytest.mark.parametrize("error", [TypeError("NULL"), KeyError("oos_sharpe"), OSError("gone")])
+def test_live_with_an_unreadable_brain_store_refuses_cleanly(monkeypatch, error):
+    def unreadable(*_a, **_k):
+        raise error
+
+    _save()
+    monkeypatch.setattr("tradex_execution.read_only.open_reports_read_only", unreadable)
+    with pytest.raises(RuleSetRefusal, match="passing validation report.*orb-one.*unreadable"):
+        _load(["orb-one"], live=True)

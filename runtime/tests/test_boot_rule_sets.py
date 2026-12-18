@@ -21,6 +21,7 @@ from tradex_domain.enums import OrderStatus
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
 from tradex_domain.timezones import IST_ZONE
+from tradex_runtime.rule_set_loader import RuleSetRefusal
 from tradex_runtime.startup import boot
 
 from trading.tests.risk_support import app_config, permissive_risk
@@ -112,7 +113,7 @@ def test_live_boot_refuses_rule_sets_together_with_strategy_ids(named_tape, monk
     )
     cfg = replace(cfg, execution=replace(
         cfg.execution, rule_sets=("orb-one",), strategy_ids=("test_strategy",)))
-    with pytest.raises(ValueError, match="rule sets or strategies, not both"):
+    with pytest.raises(RuleSetRefusal, match="rule sets or strategies, not both"):
         boot(cfg)
 
 

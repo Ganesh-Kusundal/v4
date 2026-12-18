@@ -411,14 +411,16 @@ def _select_strategies(
     corrupt it).
     """
     if cfg.execution.rule_sets:
+        from tradex_runtime.rule_set_loader import RuleSetRefusal  # the CLI prints these
+
         if cfg.mode == Mode.LIVE:
             if cfg.execution.auto_register_examples:
-                raise ValueError(
+                raise RuleSetRefusal(
                     "auto_register_examples is not allowed in live mode; name the "
                     "rule sets to trade with TRADEX_RULE_SETS"
                 )
             if cfg.execution.strategy_ids:
-                raise ValueError(
+                raise RuleSetRefusal(
                     "name rule sets or strategies, not both: unset TRADEX_RULE_SETS "
                     "or TRADEX_STRATEGY_IDS"
                 )

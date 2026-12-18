@@ -52,7 +52,7 @@ def load_rule_set_strategies(
         except ValueError as exc:  # RuleSetFileError names the file
             raise RuleSetRefusal(f"rule set {name!r} cannot be loaded: {exc}") from exc
         nse = {s: Equity.of("NSE", s).instrument_id for s in file.symbols}
-        outside = [s for s, iid in nse.items() if iid not in tape]
+        outside = [str(iid) for iid in nse.values() if iid not in tape]
         if outside:
             raise RuleSetRefusal(
                 f"rule set {name!r} trades {', '.join(outside)}, which "
@@ -93,22 +93,26 @@ def _require_passing_report(name: str, identity: str, store_path: Path | None) -
 
     from tradex_analytics.validation_report import rehydrate_report
     from tradex_execution.read_only import open_reports_read_only
+    from tradex_execution.validation_report_store import ValidationReportStoreError
 
     path = store_path or brain_store_path()
     refusal = (
         f"live mode requires a passing validation report for rule set {name!r} "
         f"({identity}); validate this exact file first (an edited file is a new identity)"
     )
+    # A store that cannot be read is no passing report: refuse with the message,
+    # not a traceback. RuleSetRefusal is a ValueError, so ValueError is not caught.
+    unreadable = (sqlite3.Error, OSError, TypeError, KeyError, ValidationReportStoreError)
     try:  # read-only: boot never creates or alters the brain store
         store = open_reports_read_only(path, rehydrate_report)
-    except sqlite3.Error as exc:
-        raise RuleSetRefusal(f"{refusal}; the brain store {path} is unreadable: {exc}") from exc
-    if store is None:  # no file, or a ledger with no reports yet
-        raise RuleSetRefusal(refusal)
-    try:
-        if not store.is_promotable(identity):
+        if store is None:  # no file, or a ledger with no reports yet
             raise RuleSetRefusal(refusal)
-        rows = store.stored_rows(identity)
-        log.info("rule set %s passed validation on %s", identity, rows[0].created_at)
-    finally:
-        store.close()
+        try:
+            if not store.is_promotable(identity):
+                raise RuleSetRefusal(refusal)
+            rows = store.stored_rows(identity)
+            log.info("rule set %s passed validation on %s", identity, rows[0].created_at)
+        finally:
+            store.close()
+    except unreadable as exc:
+        raise RuleSetRefusal(f"{refusal}; the brain store {path} is unreadable: {exc}") from exc
