@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import rx
@@ -55,6 +56,12 @@ class ThreadSafeReactiveBus:
     # ------------------------------------------------------------------
     # Publishing (serialised)
     # ------------------------------------------------------------------
+
+    @contextmanager
+    def serialized(self) -> Iterator[None]:
+        """Hold the bus RLock across a multi-step dispatch sequence."""
+        with self._lock:
+            yield
 
     def publish(self, message: object) -> None:
         """Publish a message under a lock for thread safety."""

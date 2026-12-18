@@ -516,3 +516,97 @@ def test_boot_tail_hydrates_live_fill_bridge_from_recovered_orders(
         assert session._fill_bridge.order_index[cid] == oid.value
     finally:
         session.stop()
+
+
+def test_push_candle_serializes_with_thread_safe_bus_without_deadlock(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Feed bus.publish(Quote) and concurrent push_candle()/flush() never overlap in step()."""
+    import threading
+    import time
+
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.market import OHLC
+    from tradex_reactive.thread_safe_bus import ThreadSafeReactiveBus
+
+    bus = ThreadSafeReactiveBus()
+    cfg = _paper_cfg(tmp_path, feed_instruments=(_INSTRUMENT,))
+    session = boot(
+        cfg,
+        bus=bus,
+        broker=PaperBroker(starting_cash=Decimal("100000"), clock=_paper_clock),
+        paper_clock=_paper_clock,
+        wire_strategies=True,
+    )
+    strategy = _NoopStrategy()
+    session.strategy_engine.register(strategy)
+
+    # Seed open bucket 0 on the feed path (does not close or call step yet).
+    bus.publish(_quote(0, Decimal("100")))
+
+    state_lock = threading.Lock()
+    active = 0
+    max_active = 0
+    first_in_step = threading.Event()
+    errors: list[BaseException] = []
+    orig_step = session.pipeline.step
+
+    def _tracked_step(event: Any, *, warmup: bool = False) -> list[Any]:
+        nonlocal active, max_active
+        with state_lock:
+            active += 1
+            if active > max_active:
+                max_active = active
+            is_first = not first_in_step.is_set()
+        if is_first:
+            first_in_step.set()
+            time.sleep(0.08)
+        try:
+            return orig_step(event, warmup=warmup)
+        finally:
+            with state_lock:
+                active -= 1
+
+    monkeypatch.setattr(session.pipeline, "step", _tracked_step)
+
+    flush_candle = Candle(
+        instrument=_INSTRUMENT,
+        timeframe=Timeframe.M1,
+        ohlc=OHLC(
+            open=Price(value=Decimal("101")),
+            high=Price(value=Decimal("102")),
+            low=Price(value=Decimal("100")),
+            close=Price(value=Decimal("101")),
+        ),
+        volume=Quantity(value=Decimal("50")),
+        timestamp=(_SESSION_START + timedelta(minutes=2)).astimezone(UTC),
+    )
+
+    def _feed_worker() -> None:
+        try:
+            # Closing quote for bucket 0 triggers bus._lock -> bar_aggregator -> push_candle -> step.
+            bus.publish(_quote(1, Decimal("101")))
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    def _flush_worker() -> None:
+        try:
+            assert first_in_step.wait(timeout=2.0)
+            session.pipeline.push_candle(flush_candle)
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    t_feed = threading.Thread(target=_feed_worker, name="test-feed")
+    t_flush = threading.Thread(target=_flush_worker, name="test-flush")
+    try:
+        t_feed.start()
+        t_flush.start()
+        t_feed.join(timeout=5.0)
+        t_flush.join(timeout=5.0)
+        assert not t_feed.is_alive(), "feed thread deadlocked"
+        assert not t_flush.is_alive(), "flush thread deadlocked"
+        assert errors == []
+        assert max_active == 1, f"Pipeline.step overlapped across threads (max_active={max_active})"
+        assert len(strategy.bars) == 2
+    finally:
+        session.stop()

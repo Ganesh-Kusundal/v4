@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import pickle
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -632,12 +633,14 @@ class Pipeline:
     def push_candle(self, candle: Candle) -> list[DomainEvent]:
         """Canonical push sink for completed candles (wired by ``startup.py``).
 
-        Delegates directly to :meth:`step` so push and pull modes execute the
-        identical ``clock -> CA -> flush_remainder -> bus.publish(candle) ->
-        protection.maybe_exit`` sequence regardless of when strategies were
-        registered relative to :func:`build_pipeline`.
+        Delegates directly to :meth:`step` under the bus's re-entrant lock when
+        present (``ThreadSafeReactiveBus.serialized()``) so quote-driven closes,
+        session-close flushes, and recovery deliveries never interleave inside
+        :meth:`step` or deadlock with ``bus.publish()``.
         """
-        return self.step(candle)
+        serialized = getattr(self.bus, "serialized", None)
+        with serialized() if callable(serialized) else nullcontext():
+            return self.step(candle)
 
     def step(self, event: Any, *, warmup: bool = False) -> list[DomainEvent]:
         """Advance the pipeline by one event; returns domain events emitted.
