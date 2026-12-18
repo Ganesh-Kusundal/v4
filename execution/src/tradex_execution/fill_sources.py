@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
@@ -20,7 +21,13 @@ from typing import Any, Final, Protocol, runtime_checkable
 from tradex_domain.correlation_id import mint_correlation_id
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType
 from tradex_domain.errors import OrderSubmissionUnknownError
-from tradex_domain.events import OrderPlaced
+from tradex_domain.events import (
+    DomainEvent,
+    OrderCancelled,
+    OrderFilled,
+    OrderPlaced,
+    OrderRejected,
+)
 from tradex_domain.execution import Fill, Order, OrderRequest
 from tradex_domain.market import Candle
 from tradex_domain.protective import is_valid_bracket, stop_hit, target_hit
@@ -61,6 +68,11 @@ class FillSource(Protocol):
     #: Whether the current submit attempt crossed into the venue. Meaningful
     #: only when ``reaches_venue`` is True.
     submission_boundary_crossed: bool
+
+    #: True when the execution venue itself holds and executes bracket
+    #: stop/target/trailing legs. Offline sources declare False so the
+    #: pipeline attaches ``ProtectiveExitModel``.
+    manages_brackets_on_venue: bool
 
     def submit(self, request: OrderRequest) -> tuple[Order, Fill | None]: ...
 
@@ -144,6 +156,9 @@ class SimulatedFillSource(FillModel):
     reaches_venue = False
     #: Owns no OMS projection, so the engine applies position and cash itself.
     position_projection_owned = False
+    #: Simulated venue does not execute bracket legs itself; pipeline attaches
+    #: ProtectiveExitModel.
+    manages_brackets_on_venue = False
     #: The label every fill from this source carries (W3G T2).
     fill_model_name = "simulated"
 
@@ -407,6 +422,9 @@ class PaperFillSource(FillModel):
     reaches_venue = False
     #: Owns no OMS projection, so the engine applies position and cash itself.
     position_projection_owned = False
+    #: Paper venue does not execute bracket legs itself; pipeline attaches
+    #: ProtectiveExitModel.
+    manages_brackets_on_venue = False
     #: The label every fill from this source carries (W3G T2).
     fill_model_name = "paper"
 
@@ -497,6 +515,8 @@ class BrokerFillSource(FillModel):
     #: request never crossed. Declared on the class (not the instance) because
     #: it is a property of the source, not of one attempt.
     reaches_venue = True
+    #: Live brokers manage composite bracket (super-order) legs at the venue.
+    manages_brackets_on_venue = True
     #: The label every fill the venue reports carries (W3G T2).
     fill_model_name = "broker"
 
@@ -659,6 +679,7 @@ class OpenBracket:
     trailing_jump: Decimal | None = None
     high_water: Decimal = Decimal("0")
     low_water: Decimal = Decimal("0")
+    strategy_id: str | None = None
 
 
 def stop_gap_price(
@@ -820,10 +841,12 @@ class ProtectiveExitModel:
         # back when their fills arrive. `OrderPlaced` is published before the
         # `OrderFilled` of the same submit, so the entry is always there first.
         self._order_legs: dict[str, tuple[Decimal | None, Decimal | None, Decimal | None]] = {}
-        # FIFO lots per instrument (Task 20 item 1): keying by instrument
-        # alone meant a second bracketed entry overwrote the first lot's
-        # stop/target and qty, erasing its protection entirely.
-        self._active_brackets: dict[Any, list[OpenBracket]] = {}
+        # Strategy attribution per live order, so fills lacking strategy_id
+        # (including during event-log recovery) still map to their bracket key.
+        self._order_strategy: dict[str, str] = {}
+        # FIFO lots per (strategy_id, instrument_id) so multiple strategies on
+        # one instrument never collide, overwrite, or cross-settle brackets.
+        self._active_brackets: dict[tuple[str | None, Any], list[OpenBracket]] = {}
         self._protective_seq = 0
         #: Bar each instrument's current lot was opened on, so a corporate
         #: action is applied only to the lots that existed at its ex-date.
@@ -854,6 +877,46 @@ class ProtectiveExitModel:
             trailing.value if trailing is not None else None,
         )
 
+    @staticmethod
+    def _bracket_key(strategy_id: str | None, inst_id: Any) -> tuple[str | None, Any]:
+        return (strategy_id, inst_id)
+
+    def _clear_instrument_brackets(self, inst_id: Any) -> None:
+        for key in [k for k in self._active_brackets if k[1] == inst_id]:
+            self._active_brackets.pop(key, None)
+
+    def _prune_order(self, order_id: str | None) -> None:
+        if not order_id:
+            return
+        self._order_legs.pop(order_id, None)
+        self._order_strategy.pop(order_id, None)
+        self._resting_orders.pop(order_id, None)
+
+    def _resolve_strategy_id(self, f: Any) -> str | None:
+        strategy_id = getattr(f, "strategy_id", None)
+        if strategy_id is not None:
+            return strategy_id
+        oid = getattr(getattr(f, "order_id", None), "value", None)
+        if oid is not None and oid in self._order_strategy:
+            return self._order_strategy[oid]
+        if oid is not None and self._cache is not None:
+            order = self._cache.get_order(oid)
+            if order is not None:
+                return getattr(order, "strategy_id", None)
+        return None
+
+    @staticmethod
+    def _ratchet_lot(lot: OpenBracket, high: Decimal, low: Decimal) -> None:
+        if lot.trailing_jump is None:
+            return
+        jump = lot.trailing_jump
+        if lot.side is OrderSide.BUY:
+            lot.high_water = max(lot.high_water, high)
+            lot.stop = max(lot.stop, lot.high_water - jump)
+        else:
+            lot.low_water = min(lot.low_water, low)
+            lot.stop = min(lot.stop, lot.low_water + jump)
+
     def on_placed(self, ev: OrderPlaced) -> None:
         # Index the order's legs — except a protective exit's: those now
         # describe the lot being exited, not a new position, and
@@ -862,7 +925,11 @@ class ProtectiveExitModel:
         # record through the pending registry instead.
         if getattr(ev.order, "tag", None) == self.EXIT_TAG:
             return
-        self._order_legs[ev.order.order_id.value] = self.legs_of(ev.order)
+        oid = ev.order.order_id.value
+        self._order_legs[oid] = self.legs_of(ev.order)
+        strategy_id = getattr(ev.order, "strategy_id", None)
+        if strategy_id is not None:
+            self._order_strategy[oid] = strategy_id
 
     def register_bracket(
         self,
@@ -870,6 +937,8 @@ class ProtectiveExitModel:
         stop: Decimal | None,
         target: Decimal | None,
         trailing: Decimal | None,
+        *,
+        strategy_id: str | None = None,
     ) -> None:
         entry = f.price.value
         # A trailing-only protection carries no initial stop: seed one at
@@ -884,7 +953,9 @@ class ProtectiveExitModel:
                 f.side, Price(value=entry), Price(value=stop), Price(value=target)
             ):
                 return
-        self._active_brackets.setdefault(f.instrument.instrument_id, []).append(
+        sid = strategy_id if strategy_id is not None else self._resolve_strategy_id(f)
+        key = self._bracket_key(sid, f.instrument.instrument_id)
+        self._active_brackets.setdefault(key, []).append(
             OpenBracket(
                 instrument=f.instrument,
                 side=f.side,
@@ -894,11 +965,12 @@ class ProtectiveExitModel:
                 trailing_jump=trailing,
                 high_water=entry,
                 low_water=entry,
+                strategy_id=sid,
             )
         )
 
     def rebase_bracket(self, inst_id: Any, ratio: Decimal) -> None:
-        """Re-scale an open bracket's legs and size by a split/bonus ratio.
+        """Re-scale open bracket legs and size by a split/bonus ratio across all strategies.
 
         A split re-bases the *position* (qty x ratio, avg / ratio) and the
         declared stop and target are prices in the same pre-split scale, so
@@ -912,26 +984,30 @@ class ProtectiveExitModel:
         same pre-split scale, so they re-base by the same ratio; leaving the
         trail unscaled would make the stop jump on the next bar.
         """
-        lots = self._active_brackets.get(inst_id)
-        if not lots or ratio <= 0:
+        if ratio <= 0:
             return
         r = _dec(ratio)
-        self._active_brackets[inst_id] = [
-            OpenBracket(
-                instrument=bracket.instrument,
-                side=bracket.side,
-                quantity=Quantity(value=bracket.quantity.value * r),
-                stop=bracket.stop / r,
-                target=None if bracket.target is None else bracket.target / r,
-                trailing_jump=(
-                    None if bracket.trailing_jump is None
-                    else bracket.trailing_jump / r
-                ),
-                high_water=bracket.high_water / r,
-                low_water=bracket.low_water / r,
-            )
-            for bracket in lots
-        ]
+        for key in [k for k in self._active_brackets if k[1] == inst_id]:
+            lots = self._active_brackets.get(key)
+            if not lots:
+                continue
+            self._active_brackets[key] = [
+                OpenBracket(
+                    instrument=bracket.instrument,
+                    side=bracket.side,
+                    quantity=Quantity(value=bracket.quantity.value * r),
+                    stop=bracket.stop / r,
+                    target=None if bracket.target is None else bracket.target / r,
+                    trailing_jump=(
+                        None if bracket.trailing_jump is None
+                        else bracket.trailing_jump / r
+                    ),
+                    high_water=bracket.high_water / r,
+                    low_water=bracket.low_water / r,
+                    strategy_id=bracket.strategy_id,
+                )
+                for bracket in lots
+            ]
 
     @staticmethod
     def _pending_key(correlation_id: Any) -> str | None:
@@ -996,12 +1072,14 @@ class ProtectiveExitModel:
         if rec is None:
             # A remainder-chase fill of a protective exit carries its
             # own correlation id; join it to the pending lot by
-            # instrument + opposite side instead.
+            # instrument + strategy + opposite side instead.
+            fill_strategy = self._resolve_strategy_id(f)
             for cand_key, cand in self._pending.items():
                 lot_side = cand["lot"].side
                 fill_side = getattr(f, "side", None)
                 if (
                     cand["inst_id"] == f.instrument.instrument_id
+                    and cand["lot"].strategy_id == fill_strategy
                     and lot_side is not None
                     and fill_side is not None
                     and lot_side is not fill_side
@@ -1011,7 +1089,7 @@ class ProtectiveExitModel:
         if rec is None:
             return
         lot = rec["lot"]
-        inst_id = rec["inst_id"]
+        bracket_key = rec["bracket_key"]
         filled = f.quantity.value
         if filled <= 0:
             return
@@ -1019,12 +1097,12 @@ class ProtectiveExitModel:
         if remaining_lot > 0:
             lot.quantity = Quantity(value=remaining_lot)
         else:
-            lots = self._active_brackets.get(inst_id, [])
+            lots = self._active_brackets.get(bracket_key, [])
             kept = [other for other in lots if other is not lot]
             if kept:
-                self._active_brackets[inst_id] = kept
+                self._active_brackets[bracket_key] = kept
             else:
-                self._active_brackets.pop(inst_id, None)
+                self._active_brackets.pop(bracket_key, None)
             self._pending.pop(key, None)
 
     def restore(self, correlation_id: Any, order: Any) -> None:
@@ -1035,25 +1113,44 @@ class ProtectiveExitModel:
         pending record with the lot exactly as it stood: full size,
         original stop/target, re-armed for the next pierce.  The
         tag check keeps a plain order's rejection from touching the
-        registry.
+        pending registry, while still pruning its order legs.
         """
+        oid = getattr(getattr(order, "order_id", None), "value", None)
+        self._prune_order(oid)
         if getattr(order, "tag", None) != self.EXIT_TAG:
             return
         key = self._pending_key(correlation_id)
         if key is not None:
             self._pending.pop(key, None)
 
-    def on_fill(self, f: Any) -> None:
-        """Bracket bookkeeping for one fill (call AFTER recording it)."""
-        stop, target, trailing = self._order_legs.get(
-            f.order_id.value, (None, None, None)
+    def on_cancelled(self, ev: OrderCancelled | Any) -> None:
+        """Prune order legs and resting state when an order is cancelled."""
+        order = getattr(ev, "order", ev)
+        oid = getattr(getattr(order, "order_id", None), "value", None)
+        self._prune_order(oid)
+        if getattr(order, "tag", None) != self.EXIT_TAG:
+            return
+        key = self._pending_key(
+            getattr(ev, "correlation_id", None) or getattr(order, "correlation_id", None)
         )
+        if key is not None:
+            self._pending.pop(key, None)
+        if oid is not None:
+            for cand_key in [k for k, rec in self._pending.items() if rec["order_id"] == oid]:
+                self._pending.pop(cand_key, None)
+
+    def on_fill(self, f: Any, *, prune_flat_cache: bool = True) -> None:
+        """Bracket bookkeeping for one fill (call AFTER recording it)."""
+        oid = f.order_id.value
+        stop, target, trailing = self._order_legs.get(oid, (None, None, None))
         pending_legs = self._protective_legs_for_fill(
-            f.order_id.value, getattr(f, "correlation_id", None)
+            oid, getattr(f, "correlation_id", None)
         )
         if pending_legs is not None:
             stop, target, trailing = pending_legs
         inst_id = f.instrument.instrument_id
+        strategy_id = self._resolve_strategy_id(f)
+        bracket_key = self._bracket_key(strategy_id, inst_id)
         # Confirmed protective quantity shrinks its lot now — and only
         # now (Finding 11).  The protective branch registers the
         # pending exit before submit; this fill is the first proof any
@@ -1063,20 +1160,20 @@ class ProtectiveExitModel:
         # through its order legs instead (see ``flush_remainder``),
         # so settlement by correlation id covers it too.
         self._settle_protective_fill(f)
+        fill_order = self._cache.get_order(oid) if self._cache is not None else None
         if (stop is not None or trailing is not None) and pending_legs is None:
-            self.register_bracket(f, stop, target, trailing)
+            self.register_bracket(f, stop, target, trailing, strategy_id=strategy_id)
         else:
             # A reducing fill with no legs shrinks the oldest opposite
-            # lots FIFO; it must not pop the whole book and leave the
-            # remainder unprotected. Protective-exit fills are tagged
-            # and settled against their pending lot by confirmed
+            # lots FIFO for that strategy; it must not pop the whole book
+            # or touch another strategy's lots. Protective-exit fills are
+            # tagged and settled against their pending lot by confirmed
             # quantity above, so they never shrink a second lot here.
-            fill_order = self._cache.get_order(f.order_id.value)
             is_protective_exit = (
                 fill_order is not None
                 and getattr(fill_order, "tag", None) == self.EXIT_TAG
             ) or pending_legs is not None
-            lots = self._active_brackets.get(inst_id)
+            lots = self._active_brackets.get(bracket_key)
             if lots and not is_protective_exit:
                 remaining = f.quantity.value
                 kept: list[OpenBracket] = []
@@ -1089,12 +1186,18 @@ class ProtectiveExitModel:
                         remaining = Decimal("0")
                     kept.append(lot)
                 if kept:
-                    self._active_brackets[inst_id] = kept
+                    self._active_brackets[bracket_key] = kept
                 else:
-                    self._active_brackets.pop(inst_id, None)
-        pos = self._cache.get_position(f.instrument)
-        if pos is None or pos.quantity.value == Decimal("0"):
-            self._active_brackets.pop(inst_id, None)
+                    self._active_brackets.pop(bracket_key, None)
+        pos = self._cache.get_position(f.instrument) if self._cache is not None else None
+        if (pos is not None and pos.quantity.value == Decimal("0")) or (
+            prune_flat_cache and pos is None
+        ):
+            self._clear_instrument_brackets(inst_id)
+            self.lot_opened_at.pop(inst_id, None)
+        elif not prune_flat_cache and pos is None and not any(
+            k[1] == inst_id for k in self._active_brackets
+        ):
             self.lot_opened_at.pop(inst_id, None)
         elif inst_id not in self.lot_opened_at:
             # When the CURRENT lot opened. A corporate action is owed only
@@ -1103,131 +1206,174 @@ class ProtectiveExitModel:
             # invented a gain (AC-19). Cleared above when the lot goes flat,
             # so a later lot gets its own stamp.
             self.lot_opened_at[inst_id] = f.timestamp
+        if fill_order is not None and (
+            fill_order.status in (
+                OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
+            )
+            or fill_order.filled_quantity.value >= fill_order.quantity.value
+        ):
+            self._order_legs.pop(oid, None)
+            self._order_strategy.pop(oid, None)
+
+    def recover_from_events(self, events: Iterable[DomainEvent]) -> int:
+        """Rebuild open brackets by replaying order lifecycle events.
+
+        Folds ``OrderPlaced``, ``OrderFilled``, ``OrderCancelled``, and
+        ``OrderRejected`` in sequence order so restarts keep every open
+        stop, target, and trailing stop intact. Returns the count of open
+        bracket lots held after replay.
+        """
+        order_totals: dict[str, Decimal] = {}
+        cumulative: dict[str, Decimal] = {}
+        for ev in events:
+            if isinstance(ev, OrderPlaced):
+                self.on_placed(ev)
+                oid = ev.order.order_id.value
+                order_totals.setdefault(oid, ev.order.quantity.value)
+            elif isinstance(ev, OrderFilled):
+                f = ev.fill
+                oid = f.order_id.value
+                self.on_fill(f, prune_flat_cache=False)
+                cumulative[oid] = cumulative.get(oid, Decimal("0")) + f.quantity.value
+                total = order_totals.get(oid)
+                if total is not None and cumulative[oid] >= total:
+                    self._prune_order(oid)
+            elif isinstance(ev, OrderCancelled):
+                self.on_cancelled(ev)
+            elif isinstance(ev, OrderRejected):
+                self.restore(ev.correlation_id, ev.order)
+        return sum(len(lots) for lots in self._active_brackets.values())
 
     def maybe_exit(self, candle: Candle) -> None:
         inst_id = candle.instrument.instrument_id
-        lots = self._active_brackets.get(inst_id)
-        if not lots:
-            return
-        pos = self._cache.get_position(candle.instrument)
-        if pos is None or pos.quantity.value == Decimal("0"):
-            self._active_brackets.pop(inst_id, None)
+        inst_keys = [k for k in self._active_brackets if k[1] == inst_id]
+        if not inst_keys:
             return
         high = candle.ohlc.high.value
         low = candle.ohlc.low.value
-        # Test each lot FIFO against the stop as it stood at the bar's
-        # open (i.e. ratcheted by *prior* bars), THEN ratchet trailing
-        # stops using this bar's extreme for subsequent bars. Ratcheting
-        # first would stop a long out on the very bar that made the new
-        # high, because the same bar's low is compared against a stop
-        # derived from that same bar's high — an intrabar impossibility.
-        # One exit per bar (the pre-existing throttle): the first lot
-        # whose leg pierces exits; other lots stay protected.
-        bracket: OpenBracket | None = None
-        kind: str | None = None
-        level: Decimal | None = None
-        for lot in lots:
-            # A stop-out on an already-submitted exit waits: its outcome
-            # (fill/reject/zero-fill) is still being settled, and a second
-            # submit against the same lot would double-exit the remainder.
-            if any(rec["lot"] is lot for rec in self._pending.values()):
+        # Test each (strategy_id, instrument_id) bucket independently on the
+        # same bar, checking its lots FIFO against the stop as it stood at the
+        # bar's open (ratcheted by *prior* bars), THEN ratchet trailing stops
+        # on every surviving non-triggered lot using this bar's extreme.
+        for key in inst_keys:
+            lots = self._active_brackets.get(key)
+            if not lots:
                 continue
-            lot_kind, lot_level = protective_trigger(
-                candle, lot.side, lot.stop, lot.target,
-            )
-            if lot_level is not None and lot_kind is not None:
-                bracket, kind, level = lot, lot_kind, lot_level
-                break
-        if bracket is None or level is None or kind is None:
-            # Not triggered: advance every lot's trailing stop.
+            pos = self._cache.get_position(candle.instrument)
+            if pos is None or pos.quantity.value == Decimal("0"):
+                self._clear_instrument_brackets(inst_id)
+                return
+            bracket: OpenBracket | None = None
+            kind: str | None = None
+            level: Decimal | None = None
             for lot in lots:
-                if lot.trailing_jump is not None:
-                    jump = lot.trailing_jump
-                    if lot.side is OrderSide.BUY:
-                        lot.high_water = max(lot.high_water, high)
-                        lot.stop = max(lot.stop, lot.high_water - jump)
-                    else:
-                        lot.low_water = min(lot.low_water, low)
-                        lot.stop = min(lot.stop, lot.low_water + jump)
-            return
-        # A triggered stop does not fill at its own level: it fills at the
-        # worse of the modelled slippage past the trigger and the worst
-        # price the bar actually printed (AC-19). A take-profit is a limit
-        # order and is left alone — see `stop_gap_price`.
-        exit_price = protective_fill_price(
-            self._policy, kind, bracket.side, level, candle, self._stop_gap_bps,
-        )
-        # Stop-first on a bar that pierces both legs is a convention, not an
-        # observation: record that the bar was ambiguous.
-        dual_hit = bracket.target is not None and stop_hit(
-            candle, Price(value=bracket.stop), bracket.side
-        ) and target_hit(
-            candle, Price(value=bracket.target), bracket.side
-        )
-        # Size from the lot's remaining qty, capped by the live position:
-        # the lot book alone can overstate the position (e.g. a bracketed
-        # reducing fill registered its own lot), and submitting the raw
-        # lot qty would oversell/flip the book.
-        exit_qty = min(bracket.quantity.value, abs(pos.quantity.value))
-        if exit_qty <= 0:
-            return
-        # Register the pending exit BEFORE submitting (Finding 11):
-        # the fill settles synchronously inside submit, so the record
-        # must exist first or there is nothing to settle against.
-        # The lot keeps its full size and levels until a fill confirms
-        # quantity, a rejection restores it whole, and a zero-fill ACK
-        # leaves it armed for the next pierce.  Nothing shrinks here.
-        self._protective_seq += 1
-        correlation_id = CorrelationId(
-            value=mint_correlation_id("backtest-protect", self._protective_seq),
-        )
-        pending_key = self._pending_key(correlation_id) or ""
-        self._pending[pending_key] = {
-            "lot": bracket,
-            "inst_id": inst_id,
-            "order_id": None,
-            "stop": bracket.stop,
-            "target": bracket.target,
-            "trailing_jump": bracket.trailing_jump,
-            "kind": kind,
-            "dual_hit": dual_hit,
-        }
-        exit_side = OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
-        request = OrderRequest(
-            instrument=bracket.instrument,
-            side=exit_side,
-            order_type=OrderType.MARKET,
-            quantity=Quantity(value=exit_qty),
-            price=Price(value=exit_price),
-            correlation_id=correlation_id,
-            tag=self.EXIT_TAG,
-            reference_timestamp=candle.timestamp,
-            stop_loss_price=Price(value=bracket.stop),
-            target_price=(
-                None if bracket.target is None
-                else Price(value=bracket.target)
-            ),
-            trailing_jump=(
-                None if bracket.trailing_jump is None
-                else Price(value=bracket.trailing_jump)
-            ),
-        )
-        # Straight to the engine (AC-22) — the bus is not an order door.
-        # Fills settle synchronously inside this call (the pending record
-        # above is what they settle against); rejections restore via
-        # ``restore``.  What remains is the zero-fill ACK and the
-        # order-id join for remainder legs.
-        receipt = self._engine.submit(request)
-        rec = self._pending.get(pending_key)
-        if rec is not None:
-            rec["order_id"] = str(receipt.order_id.value)
-        confirmed = self._cache.get_order(receipt.order_id.value)
-        if confirmed is not None and confirmed.filled_quantity.value <= 0:
-            # Zero-fill ACK (no liquidity this bar): nothing executed,
-            # so the lot stays whole and armed; the next pierce bar
-            # re-submits.  Dropping the pending record here is the
-            # restore — the lot was never shrunk.
-            self._pending.pop(pending_key, None)
+                # A stop-out on an already-submitted exit waits: its outcome
+                # (fill/reject/zero-fill) is still being settled, and a second
+                # submit against the same lot would double-exit the remainder.
+                if any(rec["lot"] is lot for rec in self._pending.values()):
+                    continue
+                lot_kind, lot_level = protective_trigger(
+                    candle, lot.side, lot.stop, lot.target,
+                )
+                if lot_level is not None and lot_kind is not None:
+                    bracket, kind, level = lot, lot_kind, lot_level
+                    break
+            if bracket is None or level is None or kind is None:
+                for lot in lots:
+                    if not any(rec["lot"] is lot for rec in self._pending.values()):
+                        self._ratchet_lot(lot, high, low)
+                continue
+            # A triggered stop does not fill at its own level: it fills at the
+            # worse of the modelled slippage past the trigger and the worst
+            # price the bar actually printed (AC-19). A take-profit is a limit
+            # order and is left alone — see `stop_gap_price`.
+            exit_price = protective_fill_price(
+                self._policy, kind, bracket.side, level, candle, self._stop_gap_bps,
+            )
+            # Stop-first on a bar that pierces both legs is a convention, not an
+            # observation: record that the bar was ambiguous.
+            dual_hit = bracket.target is not None and stop_hit(
+                candle, Price(value=bracket.stop), bracket.side
+            ) and target_hit(
+                candle, Price(value=bracket.target), bracket.side
+            )
+            # Cap by both the live account position and this strategy's net lot
+            # quantity so one strategy's bracketed reducing fill cannot exit
+            # another strategy's shares on the same instrument.
+            net_strat_qty = sum(
+                (lot.quantity.value if lot.side is OrderSide.BUY else -lot.quantity.value)
+                for lot in lots
+            )
+            if (bracket.side is OrderSide.BUY and net_strat_qty > 0) or (
+                bracket.side is OrderSide.SELL and net_strat_qty < 0
+            ):
+                strat_cap = min(abs(pos.quantity.value), abs(net_strat_qty))
+            else:
+                strat_cap = Decimal("0")
+            exit_qty = min(bracket.quantity.value, strat_cap)
+            if exit_qty <= 0:
+                for lot in lots:
+                    if lot is not bracket and not any(
+                        rec["lot"] is lot for rec in self._pending.values()
+                    ):
+                        self._ratchet_lot(lot, high, low)
+                continue
+            # Register the pending exit BEFORE submitting (Finding 11):
+            # the fill settles synchronously inside submit, so the record
+            # must exist first or there is nothing to settle against.
+            self._protective_seq += 1
+            correlation_id = CorrelationId(
+                value=mint_correlation_id("backtest-protect", self._protective_seq),
+            )
+            pending_key = self._pending_key(correlation_id) or ""
+            self._pending[pending_key] = {
+                "lot": bracket,
+                "bracket_key": key,
+                "inst_id": inst_id,
+                "order_id": None,
+                "stop": bracket.stop,
+                "target": bracket.target,
+                "trailing_jump": bracket.trailing_jump,
+                "kind": kind,
+                "dual_hit": dual_hit,
+            }
+            exit_side = OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
+            request = OrderRequest(
+                instrument=bracket.instrument,
+                side=exit_side,
+                order_type=OrderType.MARKET,
+                quantity=Quantity(value=exit_qty),
+                price=Price(value=exit_price),
+                correlation_id=correlation_id,
+                tag=self.EXIT_TAG,
+                strategy_id=bracket.strategy_id,
+                reference_timestamp=candle.timestamp,
+                stop_loss_price=Price(value=bracket.stop),
+                target_price=(
+                    None if bracket.target is None
+                    else Price(value=bracket.target)
+                ),
+                trailing_jump=(
+                    None if bracket.trailing_jump is None
+                    else Price(value=bracket.trailing_jump)
+                ),
+            )
+            # Straight to the engine (AC-22) — the bus is not an order door.
+            receipt = self._engine.submit(request)
+            rec = self._pending.get(pending_key)
+            if rec is not None:
+                rec["order_id"] = str(receipt.order_id.value)
+            confirmed = self._cache.get_order(receipt.order_id.value)
+            if confirmed is not None and confirmed.filled_quantity.value <= 0:
+                # Zero-fill ACK (no liquidity this bar): nothing executed,
+                # so the lot stays whole and armed; the next pierce bar
+                # re-submits.
+                self._pending.pop(pending_key, None)
+            for lot in self._active_brackets.get(key, ()):
+                if lot is not bracket and not any(
+                    rec["lot"] is lot for rec in self._pending.values()
+                ):
+                    self._ratchet_lot(lot, high, low)
 
     def track_resting(self, ev: OrderPlaced) -> None:
         if self._partial_fills and ev.order.order_type is OrderType.MARKET:

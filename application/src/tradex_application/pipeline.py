@@ -49,7 +49,6 @@ from tradex_execution.fill_sources import (
     DEFAULT_STOP_GAP_BPS,
     FillSource,
     ProtectiveExitModel,
-    SimulatedFillSource,
 )
 from tradex_execution.idempotency import FillDedup, MemoryIdempotencyGuard
 from tradex_execution.mark_to_market import MarkToMarketService
@@ -380,6 +379,8 @@ class Pipeline:
             self.strategy_engine.prune_signal_reason(cid)
 
     def _on_cancelled(self, ev: OrderCancelled) -> None:
+        if self.protection is not None:
+            self.protection.on_cancelled(ev)
         cid = getattr(ev, "correlation_id", None) or getattr(ev.order, "correlation_id", None)
         self.strategy_engine.prune_signal_reason(cid)
 
@@ -886,12 +887,12 @@ def build_pipeline(
     # 4. Mark-to-market (the survivor: MarkToMarketService).
     mark_to_market = MarkToMarketService(cache, bus, metrics=metrics)
 
-    # 5. Protective model: ONE construction, next to the simulated source.
-    #    Paper and backtest both arrive here with SimulatedFillSource, so
-    #    both get the identical stop/target/resting-order model (G1 concern:
-    #    the standalone model is only ever built in this one place).
+    # 5. Protective model: ONE construction, capability-gated on the fill
+    #    source. Any source that does not manage bracket legs at a venue
+    #    (SimulatedFillSource, PaperFillSource, PaperBookFillSource, etc.)
+    #    gets the identical stop/target/resting-order model.
     protection: ProtectiveExitModel | None = None
-    if isinstance(fill_source, SimulatedFillSource):
+    if not getattr(fill_source, "manages_brackets_on_venue", False):
         protection = ProtectiveExitModel(
             engine=engine,
             cache=cache,

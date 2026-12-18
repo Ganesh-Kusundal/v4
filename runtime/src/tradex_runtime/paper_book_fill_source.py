@@ -141,6 +141,9 @@ class PaperBookFillSource:
     position_projection_owned = False
     #: Book matching is a local simulation, so no submit crosses a boundary.
     submission_boundary_crossed = False
+    #: Book matching does not hold bracket legs at a venue; pipeline attaches
+    #: ProtectiveExitModel.
+    manages_brackets_on_venue = False
 
     def __init__(
         self,
@@ -347,6 +350,8 @@ class PaperBookFillSource:
             price=price,
             timestamp=self._resolve_fill_timestamp(request),
             product_type=order.product_type,
+            strategy_id=order.strategy_id,
+            correlation_id=order.correlation_id,
         )
         # How many price levels the walk touched, inferred from the fill's own
         # price rather than by reading the consumed book: ``PaperBroker.depth()``
