@@ -107,6 +107,9 @@ def from_env() -> AppConfig:
     - TRADEX_STRATEGY_IDS: Strategies this session may run, comma separated.
       Surrounding whitespace and empty slots are dropped and duplicates are
       proven once; paper/backtest ignore it.
+    - TRADEX_RULE_SETS: Rule-set file names this session trades, comma
+      separated (``brain/rule_sets/<name>.json`` under the runtime dir); same
+      trimming and de-duplication. Naming any turns the example strategies off.
     - TRADEX_KILL_SWITCH: Kill switch default (true/false)
     - TRADEX_RISK_MAX_ORDER_VALUE: Max order value
     - TRADEX_RISK_MAX_POSITION_VALUE: Max position value
@@ -155,6 +158,13 @@ def from_env() -> AppConfig:
             if part.strip()
         )
     )
+    rule_sets = tuple(
+        dict.fromkeys(
+            part.strip()
+            for part in os.environ.get("TRADEX_RULE_SETS", "").split(",")
+            if part.strip()
+        )
+    )
     live_enabled = _parse_bool(os.environ.get("TRADEX_LIVE_ENABLED", "false"))
     live_orders_enabled = _parse_bool(
         os.environ.get("TRADEX_LIVE_ORDERS_ENABLED", "false")
@@ -165,6 +175,7 @@ def from_env() -> AppConfig:
         slippage_bps=slippage_bps,
         fill_reference=os.environ.get("TRADEX_FILL_REFERENCE", "next_open"),
         strategy_ids=strategy_ids,
+        rule_sets=rule_sets,
     )
 
     return AppConfig(

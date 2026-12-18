@@ -404,7 +404,25 @@ def _select_strategies(
     Discovery is not consent. Live mode wires exactly the ids the operator
     named, and refuses the example auto-register switch outright. Paper and
     backtest keep the historical switch.
+
+    A session that names rule sets trades only those: the examples are off, and
+    the instances come from ``load_rule_set_strategies`` instead (the gate reads
+    the account's position per symbol, so a second strategy on a symbol would
+    corrupt it).
     """
+    if cfg.execution.rule_sets:
+        if cfg.mode == Mode.LIVE:
+            if cfg.execution.auto_register_examples:
+                raise ValueError(
+                    "auto_register_examples is not allowed in live mode; name the "
+                    "rule sets to trade with TRADEX_RULE_SETS"
+                )
+            if cfg.execution.strategy_ids:
+                raise ValueError(
+                    "name rule sets or strategies, not both: unset TRADEX_RULE_SETS "
+                    "or TRADEX_STRATEGY_IDS"
+                )
+        return (), ()
     if cfg.mode == Mode.LIVE:
         if cfg.execution.auto_register_examples:
             raise ValueError(
@@ -898,6 +916,17 @@ def _select_strategy_instances(
                 )
 
     instances: list[Any] = []
+    if cfg.execution.rule_sets:
+        from tradex_runtime.rule_set_loader import load_rule_set_strategies
+
+        instances.extend(
+            load_rule_set_strategies(
+                cfg.execution.rule_sets,
+                feed_instruments=universe,
+                session_risk_fraction=cfg.risk.risk_fraction,
+                live=cfg.mode == Mode.LIVE,
+            )
+        )
     for strategy in strategies:
         if strategy.strategy_id in suppressed_strategy_ids:
             log.info(

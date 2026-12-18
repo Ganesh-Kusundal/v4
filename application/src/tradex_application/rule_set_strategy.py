@@ -34,6 +34,8 @@ class PerInstrument:
     def __init__(self, strategy_id: str, by_instrument: dict[Any, Any]) -> None:
         self.strategy_id = strategy_id
         self._by_instrument = by_instrument
+        #: Read by the strategy engine's router, so only these symbols' bars arrive.
+        self.instruments = tuple(by_instrument)
 
     def on_bar(self, context: Any, candle: Any) -> Any:
         return self._by_instrument[candle.instrument.instrument_id].on_bar(context, candle)

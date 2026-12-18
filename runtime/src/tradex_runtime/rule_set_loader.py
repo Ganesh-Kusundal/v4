@@ -1,0 +1,104 @@
+"""Boot-time loader: named rule-set files become strategy instances.
+
+Every refusal is a ``ValueError`` (boot's own refusal type) that names the file,
+so an operator reads which rule set to fix. Live additionally requires a passing
+validation report under the file's content-hashed identity, so a file edited by
+hand after validation (new hash, no report) is refused.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from tradex_application.rule_set_files import (
+    brain_store_path,
+    load_rule_set_file,
+)
+from tradex_application.rule_set_strategy import build_gated_strategy
+from tradex_domain.enums import Timeframe
+from tradex_domain.instruments import Instrument
+from tradex_domain.timeframe import interval_seconds
+
+from tradex_runtime.bar_rollup import BarRollup
+
+log = logging.getLogger(__name__)
+
+
+def load_rule_set_strategies(
+    names: Sequence[str],
+    *,
+    feed_instruments: Sequence[Instrument],
+    session_risk_fraction: Decimal | None,
+    live: bool,
+    report_store_path: Path | None = None,
+) -> list[Any]:
+    """One strategy instance per rule-set file, each reporting its identity as id."""
+    by_symbol = {str(i.symbol).upper(): i for i in feed_instruments}
+    claimed: dict[str, str] = {}
+    strategies: list[Any] = []
+    for name in names:
+        try:
+            file = load_rule_set_file(name)
+        except ValueError as exc:  # RuleSetFileError names the file
+            raise ValueError(f"rule set {name!r} cannot be loaded: {exc}") from exc
+        outside = [s for s in file.symbols if s not in by_symbol]
+        if outside:
+            raise ValueError(
+                f"rule set {name!r} trades {', '.join(outside)}, which "
+                "TRADEX_FEED_INSTRUMENTS does not name; add them to the tape"
+            )
+        for symbol in file.symbols:
+            if symbol in claimed:
+                raise ValueError(
+                    f"rule set {name!r} and {claimed[symbol]!r} both trade {symbol}; "
+                    "one symbol takes one rule set"
+                )
+            claimed[symbol] = name
+        if session_risk_fraction is None or file.rule_set.risk_fraction != session_risk_fraction:
+            raise ValueError(
+                f"rule set {name!r} sizes with risk_fraction "
+                f"{file.rule_set.risk_fraction} but the session is configured with "
+                f"{session_risk_fraction}; the file never changes the session's sizing"
+            )
+        identity = file.identity
+        if live:
+            _require_passing_report(name, identity, report_store_path)
+        timeframe = Timeframe(file.timeframe)
+        gated = build_gated_strategy(
+            file.rule_set,
+            {
+                by_symbol[s].instrument_id: by_symbol[s] for s in file.symbols
+            },
+            interval_seconds=interval_seconds(timeframe),
+            strategy_id=identity,
+        )
+        # Every timeframe, 1m included: the roll-up stamps naive IST, which is what
+        # makes the 15:00 square-off mean 15:00 IST on UTC-stamped live bars.
+        strategies.append(BarRollup(gated.strategy, timeframe))
+        log.info("loaded rule set %s as %s", name, identity)
+    return strategies
+
+
+def _require_passing_report(name: str, identity: str, store_path: Path | None) -> None:
+    from tradex_analytics.validation_report import rehydrate_report
+    from tradex_execution.validation_report_store import ValidationReportStore
+
+    path = store_path or brain_store_path()
+    refusal = (
+        f"live mode requires a passing validation report for rule set {name!r} "
+        f"({identity}); validate this exact file first (an edited file is a new identity)"
+    )
+    if not path.exists():  # never create a brain store as a side effect of boot
+        raise ValueError(refusal)
+    store = ValidationReportStore(path, rehydrate=rehydrate_report)
+    try:
+        if not store.is_promotable(identity):
+            raise ValueError(refusal)
+        rows = store.stored_rows(identity)
+        log.info("rule set %s passed validation on %s", identity, rows[0].created_at)
+    finally:
+        store.close()
