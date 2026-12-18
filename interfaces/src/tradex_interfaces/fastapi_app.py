@@ -695,6 +695,9 @@ def create_app(
         market_data as _market_data_route,
     )
     from tradex_interfaces.routes import (
+        mcp as _mcp_route,
+    )
+    from tradex_interfaces.routes import (
         orders as _orders_route,
     )
     from tradex_interfaces.routes import (
@@ -711,6 +714,7 @@ def create_app(
         # Agent sessions + SSE turns. Its store is created lazily on
         # app.state, so tests can point it at a tmp database.
         _agent_route.router,
+        _mcp_route.router,
     ):
         app.include_router(_r)
 

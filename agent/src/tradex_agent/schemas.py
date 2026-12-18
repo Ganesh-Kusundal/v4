@@ -12,7 +12,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from tradex_domain.enums import ExchangeId
 from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.timeframe import INTERVAL_TO_TIMEFRAME
@@ -47,10 +47,12 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "brain_list_runs",
     "compute_indicator",
     "data_coverage",
+    "get_broker_status",
     "get_correlation",
     "get_fundamentals",
     "get_futures_contracts",
     "get_market_breadth",
+    "get_market_depth",
     "get_market_news",
     "get_market_overview",
     "get_options_chain",
@@ -401,6 +403,13 @@ class GetQuoteArgs(_ToolArgs):
     broker: str | None = None
 
 
+class GetMarketDepthArgs(_ToolArgs):
+    symbol: str
+    exchange: str = "NSE"
+    levels: StrictInt = Field(default=5, ge=1, le=30)
+    broker: str | None = None
+
+
 class GetFundamentalsArgs(_ToolArgs):
     symbols: list[str]
     fields: list[str] | None = None
@@ -575,9 +584,11 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "backtest": BacktestArgs,
     "backtest_intraday_screener": BacktestIntradayScreenerArgs,
     "data_coverage": DataCoverageArgs,
+    "get_broker_status": NoArgs,
     "get_fundamentals": GetFundamentalsArgs,
     "get_futures_contracts": GetFuturesContractsArgs,
     "get_market_breadth": GetMarketBreadthArgs,
+    "get_market_depth": GetMarketDepthArgs,
     "get_market_news": GetMarketNewsArgs,
     "get_market_overview": GetMarketOverviewArgs,
     "get_options_chain": GetOptionsChainArgs,
@@ -757,6 +768,35 @@ TOOL_SPECS: list[dict[str, Any]] = [
             },
             "required": ["symbol"],
         },
+    },
+    {
+        "name": "get_market_depth",
+        "description": (
+            "Order book market depth (bid/ask levels) for one instrument, via "
+            "the wired DepthService. Returns up to `levels` "
+            "levels (1-30) and the broker or source that answered."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "exchange": {"type": "string", "default": "NSE"},
+                "levels": {"type": "integer", "default": 5, "minimum": 1, "maximum": 30},
+                "broker": {
+                    "type": "string",
+                    "description": "Optional broker to pin; default is the routed one.",
+                },
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "name": "get_broker_status",
+        "description": (
+            "Connected brokers, per-broker capabilities, health, rate-limit budgets, "
+            "configured primaries, and feed status from the running app."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "get_fundamentals",

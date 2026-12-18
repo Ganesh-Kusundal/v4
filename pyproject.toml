@@ -509,5 +509,5 @@ dev = [
     # Read-only DuckDB analytics service over the parquet datalake (MCP too).
     # In the dev group so `uv sync` installs it and services/duckdb-analytics/tests
     # is runnable from the root suite rather than only from its own directory.
-    "tradex-duckdb",
+    "tradex-duckdb[mcp]",
 ]

@@ -80,14 +80,14 @@ def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
 
     With *graph* (the session's ``MarketGraph``) its router and directory are
     reused; without one they are built here. Only what a route or the
-    assistant reads is wired; history, depth and expired services have no
-    reader in the app (tests build their own in ``gateway_support``).
+    assistant reads is wired; history and expired services have no reader in
+    the app (tests build their own in ``gateway_support``).
     """
     from tradex_market_data.directory import InstrumentDirectory
     from tradex_market_data.feed.router import MarketDataRouter
     from tradex_market_data.feed.snapshots import QuoteSnapshots
     from tradex_market_data.news import NewsService
-    from tradex_market_data.quotes import ChainService, QuoteService
+    from tradex_market_data.quotes import ChainService, DepthService, QuoteService
     from tradex_runtime.broker_portfolio import PortfolioService
 
     runtimes: dict[str, Any] = app.state.runtimes or {}
@@ -113,9 +113,11 @@ def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
         router = MarketDataRouter(cfg, runtimes, on_event=metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
     quotes = QuoteService(directory, router, cfg.quote_fallback_cap, snapshots=snapshots)
+    depth = DepthService(directory, router)
     app.state.directory = directory
     app.state.router = router
     app.state.quotes = quotes
+    app.state.depth = depth
     app.state.chains = ChainService(directory, router, quotes)
     app.state.news = NewsService(directory, router)
     # Holdings are the order venue's. When data comes from a separate broker

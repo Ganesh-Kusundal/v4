@@ -528,6 +528,23 @@ def instrument_quote(
     return dict(payload)
 
 
+def get_market_depth(
+    *,
+    symbol: str,
+    exchange: str = "NSE",
+    levels: int = 5,
+    broker: str | None = None,
+) -> dict[str, Any]:
+    """MCP tool: order-book depth for one instrument from DepthService."""
+    depth = _service("depth")
+    payload = _with_index_fallback(
+        lambda iid: depth.depth(iid, int(levels), broker),
+        _canonical_id(symbol, exchange),
+        symbol,
+    )
+    return dict(payload)
+
+
 def get_fundamentals(
     *,
     symbols: list[str],
@@ -605,6 +622,11 @@ def get_system_health() -> dict[str, Any]:
     from tradex_agent.services import bound, current
 
     return dict(bound("readiness")(current().session).model_dump(exclude_none=True))
+
+
+def get_broker_status() -> dict[str, Any]:
+    """MCP tool: connected brokers, capabilities, health, budgets, and feed state."""
+    return dict(_api("GET", "/api/system/status"))
 
 
 def screen_universe_momentum(

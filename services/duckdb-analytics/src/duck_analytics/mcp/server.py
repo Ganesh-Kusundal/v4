@@ -6,15 +6,15 @@ file's location):
     python -m duck_analytics.mcp.server
 
 Tools:
-    query            raw read-only SQL against ohlcv/ohlcv_raw views
-    schema           column list for a view
-    list_symbols     distinct symbols in the lake
-    date_range       min/max timestamp per symbol
-    resample         canonical OHLCV aggregation to a higher timeframe
-    scan_technical   SMA cross / RSI screen
-    scan_volume      volume-spike screen
-    scan_gap_vol     overnight gap / range screen
-    breadth          % above N-DMA + advances/declines per day
+    query                  raw read-only SQL against ohlcv/ohlcv_raw views
+    schema                 column list for a view
+    list_symbols           distinct symbols in the lake
+    date_range             min/max timestamp per symbol
+    resample               canonical OHLCV aggregation to a higher timeframe
+    run_screener           top-gainer screener at the 09:45 decision point
+    run_breadth            % above N-DMA + advances/declines per day
+    run_rs_score           relative strength score per symbol at a point in time
+    find_similar_patterns  DTW nearest-neighbors of a symbol's close pattern
 """
 
 from __future__ import annotations
@@ -129,7 +129,7 @@ def date_range(symbol: str) -> str:
 def resample(timeframe: str, start: str, end: str, symbols_json: str | None = None) -> str:
     """Canonical OHLCV aggregation from M1 bars.
 
-    timeframe: one of 1m/5m/15m/30m/1h/1d. start/end inclusive 'YYYY-MM-DD[ HH:MM:SS]'.
+    timeframe: one of 1m/5m/15m/30m/1h/1d/1w. start/end inclusive 'YYYY-MM-DD[ HH:MM:SS]'.
     symbols_json: optional JSON array of symbols; omit for all.
     """
     if timeframe not in TF_TO_INTERVAL:

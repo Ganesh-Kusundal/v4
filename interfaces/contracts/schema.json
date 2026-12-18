@@ -10914,6 +10914,26 @@
         ]
       }
     },
+    "/api/mcp": {
+      "post": {
+        "description": "Handle one JSON-RPC 2.0 MCP request or notification over loopback HTTP.",
+        "operationId": "mcp_rpc_api_mcp_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Mcp Rpc",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/api/options/payoff": {
       "post": {
         "operationId": "options_payoff_api_options_payoff_post",

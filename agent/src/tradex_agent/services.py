@@ -15,6 +15,7 @@ still answer there.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +26,7 @@ class AgentServices:
 
     directory: Any = None
     quotes: Any = None
+    depth: Any = None
     chains: Any = None
     news: Any = None
     portfolio: Any = None
@@ -46,14 +48,13 @@ class AgentServices:
         return value
 
 
-#: The graph installed by the app for the current turn (see :func:`install`).
-_installed: AgentServices | None = None
+#: The graph installed by the app for the current context (see :func:`install`).
+_installed: ContextVar[AgentServices | None] = ContextVar("tradex_agent_services", default=None)
 
 
 def install(services: AgentServices | None) -> None:
     """Bind the service graph the tools read; ``None`` unbinds it."""
-    global _installed
-    _installed = services
+    _installed.set(services)
 
 
 def install_from_state(state: Any) -> AgentServices:
@@ -61,6 +62,7 @@ def install_from_state(state: Any) -> AgentServices:
     services = AgentServices(
         directory=getattr(state, "directory", None),
         quotes=getattr(state, "quotes", None),
+        depth=getattr(state, "depth", None),
         chains=getattr(state, "chains", None),
         news=getattr(state, "news", None),
         portfolio=getattr(state, "portfolio", None),
@@ -127,7 +129,7 @@ def bound(name: str) -> Any:
 
 def current() -> AgentServices:
     """The installed graph, or an empty one (every service access then refuses)."""
-    return _installed or AgentServices()
+    return _installed.get() or AgentServices()
 
 
 def require(name: str) -> Any:

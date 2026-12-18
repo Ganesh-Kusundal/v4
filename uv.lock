@@ -47,7 +47,7 @@ dev = [
     { name = "tradex-brokers", extras = ["upstox"], editable = "brokers" },
     { name = "tradex-config", editable = "config" },
     { name = "tradex-domain", editable = "domain" },
-    { name = "tradex-duckdb", editable = "services/duckdb-analytics" },
+    { name = "tradex-duckdb", extras = ["mcp"], editable = "services/duckdb-analytics" },
     { name = "tradex-execution", editable = "execution" },
     { name = "tradex-interfaces", editable = "interfaces" },
     { name = "tradex-market-data", editable = "market_data" },
