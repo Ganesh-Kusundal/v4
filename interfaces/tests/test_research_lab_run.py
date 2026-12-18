@@ -178,7 +178,8 @@ def test_a_protective_exit_is_named_by_its_leg(client, symbol, reason):
     assert trips[0]["exit_reason"] == reason
     assert {
         "entry_time", "exit_time", "side", "qty", "entry_price", "exit_price",
-        "gross_pnl", "return_pct", "holding_minutes", "exit_reason", "instrument",
+        "gross_pnl", "costs", "net_pnl", "return_pct", "holding_minutes", "exit_reason",
+        "instrument",
     } == trips[0].keys()
     assert trips[0]["instrument"] == f"NSE:{symbol}"
 

@@ -21,6 +21,7 @@ from decimal import Decimal
 from typing import Any
 
 from tradex_domain.execution import Fill, Position
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.utils import q2
 
 from tradex_analytics._round_trips import (
@@ -37,8 +38,13 @@ from tradex_analytics.reports import (
     NumericValue,
     buy_and_hold,
     cagr,
+    calendar_pnl_breakdown,
+    calmar_ratio,
+    drawdown_durations_days,
     drawdown_episodes,
     max_drawdown,
+    max_drawdown_amount,
+    recovery_factor,
     sharpe_ratio,
     sortino_ratio,
     total_return,
@@ -238,7 +244,8 @@ def trade_summary(trades: Sequence[Trade]) -> dict[str, float | int | None]:
 
     Figures that are undefined rather than zero come back ``None``: everything
     with no trades; ``profit_factor``, ``avg_loss`` and ``largest_loss`` with no
-    losing trade; ``avg_win`` and ``largest_win`` with no winner.
+    losing trade; ``avg_win`` and ``largest_win`` with no winner; and
+    ``avg_win_loss_ratio`` without both a winner and a loser.
     """
     stats = compute_statistics(trades)
     has_trades = stats.total_trades > 0
@@ -250,6 +257,7 @@ def trade_summary(trades: Sequence[Trade]) -> dict[str, float | int | None]:
         "expectancy": float(stats.expectancy) if has_trades else None,
         "avg_win": float(stats.average_winner) if has_wins else None,
         "avg_loss": float(stats.average_loser) if has_losses else None,
+        "avg_win_loss_ratio": stats.risk_reward if (has_wins and has_losses) else None,
         "largest_win": float(stats.largest_win) if has_wins else None,
         "largest_loss": float(stats.largest_loss) if has_losses else None,
         "avg_holding_minutes": average_holding_minutes(trades) if has_trades else None,
@@ -381,12 +389,18 @@ def _with_drawdown(points: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _drawdown_report(points: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _drawdown_report(
+    points: Sequence[Mapping[str, Any]],
+    *,
+    durations_days: Mapping[str, float | None] | None = None,
+) -> dict[str, Any]:
     """Drawdown episodes of the equity series, in the ``RiskDrawdownPanel`` shape.
 
     ``depth`` is a positive fraction; ``peak``/``trough``/``recovery`` are the
     points' ``time`` (``recovery`` ``None`` while unrecovered); items run
     deepest first and ``current`` is the still-open episode, if any.
+    ``avg_duration_days`` and ``max_duration_days`` report calendar-day
+    durations alongside the bar-counted episode rows.
     """
     base: dict[str, Any] = {"basis": "equity_curve", "duration_unit": "bars", "recovery_rtol": 0.0}
     values = [p["value"] for p in points]
@@ -400,6 +414,7 @@ def _drawdown_report(points: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         return {
             **base, "available": False, "reason": reason,
             "total": None, "items": [], "current": None,
+            "avg_duration_days": None, "max_duration_days": None,
         }
 
     def at(index: int | None) -> Any:
@@ -420,9 +435,12 @@ def _drawdown_report(points: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     ]
     items = sorted((row for _, row in rows), key=lambda row: -row["depth"])
     current = next((row for recovered, row in rows if not recovered), None)
+    dur = durations_days if durations_days is not None else drawdown_durations_days(points)
     return {
         **base, "available": True, "reason": None,
         "total": len(items), "items": items, "current": current,
+        "avg_duration_days": dur["avg_drawdown_duration_days"],
+        "max_duration_days": dur["max_drawdown_duration_days"],
     }
 
 
@@ -440,23 +458,36 @@ def build_backtest_report(
 ) -> dict[str, Any]:
     """Everything a research run reports beyond the chart payload, in one place.
 
-    *result* is the engine's ``BacktestResult`` (read: ``fills``,
-    ``total_return``, ``volatility``, ``sortino``, ``calmar``).
-    *equity_points* are ``{time, value}`` marks (epoch seconds), tail-aligned to
-    the last candles; *bar_times* / *closes* are every candle's time and close.
-    *to_epoch* turns a fill or bar datetime into the same epoch seconds.
+    *result* is the engine's ``BacktestResult`` (read: ``fills``, optional
+    ``cost_by_order``, ``total_return``, optional ``max_drawdown`` / ``sharpe``,
+    ``volatility``, ``sortino``). *equity_points* are ``{time, value}`` marks
+    (epoch seconds), tail-aligned to the last candles; *bar_times* / *closes*
+    are every candle's time and close. *to_epoch* turns a fill or bar datetime
+    into the same epoch seconds.
 
-    Definitions, stated once: per-trip P&L is gross of fees (fees are the run's
-    ``total_fees``); ``exposure`` is the share of the run's bars during which a
-    position was open (``None`` with no bars); ``cagr`` is ``None`` for an
-    *intraday* run, where annualising a few sessions would mislead.
+    Definitions, stated once: per-trip P&L is net of fees — each round-trip row
+    carries ``gross_pnl``, ``costs`` (attributed from ``result.cost_by_order``
+    when present, else per-fill ``"fee"``), and ``net_pnl``, and ``return_pct``
+    is computed from ``net_pnl``. ``exposure`` is the share of the run's bars
+    during which a position was open (``None`` with no bars); ``cagr`` is
+    ``None`` for an *intraday* run or under 30 days; ``calmar`` is
+    ``cagr / abs(max_drawdown)`` (``None`` when ``cagr`` is ``None`` or drawdown
+    is zero).
 
     Returns ``metrics`` (to merge over the chart's), ``round_trips`` (one row
     per instrument per position lifecycle), ``equity_curve`` and
-    ``benchmark_curve`` (both with ``drawdown``) and ``drawdown_episodes``.
+    ``benchmark_curve`` (both with ``drawdown``), ``drawdown_episodes`` (with
+    ``avg_duration_days`` and ``max_duration_days``), and ``calendar_summary``
+    (``best_year``, ``best_month``, ``worst_month`` on IST calendar boundaries).
     A benchmark that cannot be aligned to the equity series is omitted, not guessed.
     """
-    trips = round_trips_from_fills(result.fills)
+    raw_costs = getattr(result, "cost_by_order", None)
+    cost_by_order = (
+        {str(k): Decimal(str(v)) for k, v in raw_costs.items()}
+        if raw_costs
+        else None
+    )
+    trips = round_trips_from_fills(result.fills, cost_by_order=cost_by_order)
     reasons = exit_reasons(result.fills)
     round_trips = [
         {
@@ -468,7 +499,9 @@ def build_backtest_report(
             "entry_price": float(t.entry_price),
             "exit_price": float(t.exit_price),
             "gross_pnl": float(t.gross_pnl),
-            "return_pct": float(t.gross_pnl / (t.entry_price * t.quantity)) * 100,
+            "costs": float(t.costs),
+            "net_pnl": float(t.net_pnl),
+            "return_pct": float(t.net_pnl / (t.entry_price * t.quantity)) * 100,
             "holding_minutes": t.holding_period.total_seconds() / 60,
             "exit_reason": reasons.get((t.symbol, t.exit_time)),
         }
@@ -485,7 +518,27 @@ def build_backtest_report(
         held = buy_and_hold(closes[len(closes) - len(equity_points):], capital)
     benchmark = [{"time": p["time"], "value": v} for p, v in zip(equity_points, held, strict=False)]
 
+    equity_values = [p["value"] for p in equity_points]
+    net_profit = equity_points[-1]["value"] - capital if equity_points else None
     days = (bar_times[-1] - bar_times[0]).total_seconds() / 86400 if bar_times else 0
+    if bar_times:
+        start_date = to_ist_naive(bar_times[0]).date()
+        end_date = to_ist_naive(bar_times[-1]).date()
+        period_start: str | None = start_date.isoformat()
+        period_end: str | None = end_date.isoformat()
+        total_days = (end_date - start_date).days + 1
+    else:
+        period_start = None
+        period_end = None
+        total_days = 0
+
+    cagr_val = None if intraday else cagr(float(result.total_return), days)
+    raw_max_dd = getattr(result, "max_drawdown", None)
+    max_dd = max_drawdown(equity_values) if raw_max_dd is None else float(raw_max_dd)
+    raw_sharpe = getattr(result, "sharpe", None)
+    sharpe_val = None if raw_sharpe is None else float(raw_sharpe)
+    durations = drawdown_durations_days(equity_points)
+
     if square_off:
         status = square_off_end_of_day(result.fills, bar_times, square_off_trigger or time(0, 0))
     else:
@@ -496,12 +549,24 @@ def build_backtest_report(
     return {
         "metrics": {
             **trade_summary(trips),
-            "net_profit": equity_points[-1]["value"] - capital if equity_points else None,
+            "net_profit": net_profit,
             "benchmark_return": total_return(held) if held else None,
-            "cagr": None if intraday else cagr(float(result.total_return), days),
+            "cagr": cagr_val,
+            "max_drawdown": max_dd,
+            "max_drawdown_amount": max_drawdown_amount(equity_values) if equity_values else None,
+            "recovery_factor": (
+                recovery_factor(net_profit, equity_values) if net_profit is not None else None
+            ),
+            "sharpe": sharpe_val,
             "volatility": float(result.volatility),
             "sortino": float(result.sortino),
-            "calmar": float(result.calmar),
+            "calmar": calmar_ratio(cagr_val, max_dd),
+            "avg_drawdown_duration_days": durations["avg_drawdown_duration_days"],
+            "max_drawdown_duration_days": durations["max_drawdown_duration_days"],
+            "period_start": period_start,
+            "period_end": period_end,
+            "total_days": total_days,
+            "initial_capital": float(capital),
             "exposure": (
                 bars_in_position(result.fills, bar_times) / len(bar_times) if bar_times else None
             ),
@@ -510,5 +575,6 @@ def build_backtest_report(
         "round_trips": round_trips,
         "equity_curve": _with_drawdown(equity_points),
         "benchmark_curve": _with_drawdown(benchmark),
-        "drawdown_episodes": _drawdown_report(equity_points),
+        "drawdown_episodes": _drawdown_report(equity_points, durations_days=durations),
+        "calendar_summary": calendar_pnl_breakdown(equity_points, initial_capital=capital),
     }

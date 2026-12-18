@@ -8,6 +8,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+from tradex_domain.timezones import IST_ZONE
+
 NumericValue = float | Decimal
 
 # Annualisation basis. Every Sharpe, volatility, Sortino, Calmar and
@@ -22,6 +24,7 @@ SESSION_MINUTES_PER_DAY: int = 375
 __all__ = [
     "SESSION_MINUTES_PER_DAY",
     "TRADING_DAYS_PER_YEAR",
+    "calendar_pnl_breakdown",
     "calmar_ratio",
     "drawdown_durations_days",
     "max_drawdown",
@@ -396,6 +399,74 @@ def drawdown_episodes(equity_curve: Sequence[float]) -> dict[str, Any]:
         "pain_index": sum(dd) / n,
         "episode_count": len(episodes),
         "episodes": episodes,
+    }
+
+
+def _to_ist_datetime(raw: Any) -> datetime | None:
+    """Convert epoch seconds or a datetime into an IST-aware datetime."""
+    if isinstance(raw, datetime):
+        if raw.tzinfo is None:
+            return raw.replace(tzinfo=IST_ZONE)
+        return raw.astimezone(IST_ZONE)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    ts = float(raw)
+    if not math.isfinite(ts):
+        return None
+    return datetime.fromtimestamp(ts, tz=IST_ZONE)
+
+
+def calendar_pnl_breakdown(
+    equity_points: Sequence[Mapping[str, Any]],
+    *,
+    initial_capital: float,
+) -> dict[str, dict[str, Any] | None]:
+    """Identify best year, best month, and worst month P&L on IST calendar boundaries.
+
+    Each period's P&L is ``period_end_equity - equity_entering_period``, using
+    ``initial_capital`` for the first period and the preceding observed period's
+    closing equity thereafter. Returns all ``None`` values when
+    *equity_points* is empty or contains non-finite / invalid entries.
+    """
+    empty: dict[str, dict[str, Any] | None] = {
+        "best_year": None,
+        "best_month": None,
+        "worst_month": None,
+    }
+    start_equity = float(_to_float(initial_capital))
+    if not equity_points or not math.isfinite(start_equity):
+        return empty
+
+    parsed: list[tuple[datetime, float]] = []
+    for p in equity_points:
+        dt = _to_ist_datetime(p["time"])
+        value = float(_to_float(p["value"]))
+        if dt is None or not math.isfinite(value):
+            return empty
+        parsed.append((dt, value))
+
+    parsed.sort(key=lambda item: item[0])
+
+    year_ends: dict[str, float] = {}
+    month_ends: dict[str, float] = {}
+    for dt, value in parsed:
+        year_ends[f"{dt.year:04d}"] = value
+        month_ends[f"{dt.year:04d}-{dt.month:02d}"] = value
+
+    def _period_deltas(ends: dict[str, float]) -> list[dict[str, Any]]:
+        prev = start_equity
+        deltas: list[dict[str, Any]] = []
+        for period, end_equity in ends.items():
+            deltas.append({"period": period, "pnl": end_equity - prev})
+            prev = end_equity
+        return deltas
+
+    year_deltas = _period_deltas(year_ends)
+    month_deltas = _period_deltas(month_ends)
+    return {
+        "best_year": max(year_deltas, key=lambda b: b["pnl"]),
+        "best_month": max(month_deltas, key=lambda b: b["pnl"]),
+        "worst_month": min(month_deltas, key=lambda b: b["pnl"]),
     }
 
 

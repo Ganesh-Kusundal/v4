@@ -308,9 +308,9 @@ def _backtest_driver_payload(
 
     ``report=True`` merges in ``tradex_analytics.build_backtest_report`` (research
     runs only: ``BacktestResponse`` forbids extra top-level keys): the standard
-    metrics, ``round_trips``, ``benchmark_curve``, ``drawdown_episodes``, and
-    ``drawdown`` on each equity point. ``initial_capital`` defaults to the
-    curve's seed.
+    metrics, ``round_trips``, ``benchmark_curve``, ``drawdown_episodes``,
+    ``calendar_summary``, and ``drawdown`` on each equity point.
+    ``initial_capital`` defaults to the curve's seed.
     """
     # The engine's curve is the initial-capital seed followed by one
     # mark per candle; drop the seed so point i rides candle i's time.
