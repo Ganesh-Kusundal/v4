@@ -22,7 +22,7 @@ from tradex_application.desk._num import to_fixed
 from tradex_application.desk.candidate import format_inr
 from tradex_application.desk.gates import GateResult, classify_macro_sentiment, evaluate_gates
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Candidate, MarketEvidence
+from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 
 # Thresholds (each pinned on both sides by test_desk_workspace.py).
 LOW_PRICE_PCT_LABEL = 50.0
@@ -162,6 +162,24 @@ class HydratableCandidate:
     order_id: str | None = None
     cancel_idempotency_key: str | None = None
     submission_uncertain: bool | None = None
+    attest: Attestations = Attestations()
+    source: str = ""  # e.g. "Top Gainers", "Manual"
+    evidence: Mapping[str, Any] | None = None  # display only; gates never read it
+
+
+def effective_candidate(rec: HydratableCandidate) -> Candidate | None:
+    """Measured candidate with the user's attestations overlaid; idempotent."""
+    c = rec.candidate
+    if c is None:
+        return None
+    a = rec.attest
+    return replace(
+        c,
+        is_circuit_prone=a.circuit_prone,
+        is_fresh_news=c.is_fresh_news and a.fresh_news_confirmed,
+        corporate_action_verified=c.corporate_action_verified or a.corporate_action_verified,
+        catalyst_type=a.catalyst_type or c.catalyst_type,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,14 +510,15 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
         gate: GateResult | None = None
         plan: PositionPlan | None = None
         new_rec = rec
-        if rec.candidate is not None and rec.market is not None:
-            gate = evaluate_gates(rec.candidate, rec.market)
+        eff = effective_candidate(rec)
+        if eff is not None and rec.market is not None:
+            gate = evaluate_gates(eff, rec.market)
             evaluations.append((rec.id, gate))
-            pairs.append((rec.candidate, rec.market))
+            pairs.append((eff, rec.market))
             status = reconcile_status(
                 rec.status, auto_rejected=gate.auto_rejected, all_passed=gate.all_passed
             )
-            c = rec.candidate
+            c = eff
             plan_input = replace(
                 c,
                 planned_entry=c.planned_entry if c.planned_entry > 0 else rec.current_price,
@@ -508,7 +527,7 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
                 else max(1.0, rec.current_price * 0.99),
             )
             plan = plan_position(plan_input, limits)
-            new_rec = replace(rec, status=status, position_plan=plan)
+            new_rec = replace(rec, candidate=eff, status=status, position_plan=plan)
         hydrated.append(HydratedCandidate(new_rec, gate, plan))
 
     from tradex_application.desk.gates import compute_no_trade_day_verdict

@@ -22,7 +22,7 @@ from tradex_application.desk.gates import (
 )
 from tradex_application.desk.proposals import Desk, DeskCandidate, Proposal
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Candidate, MarketEvidence
+from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
     ArchivedDay,
     CancelResult,
@@ -41,6 +41,7 @@ from tradex_application.desk.workspace import (
     cancel_candidate_order,
     compute_journal_analytics,
     compute_watchlist_guardrails,
+    effective_candidate,
     hydrate_workspace,
     reconcile_status,
     sync_heatmap,
@@ -48,6 +49,7 @@ from tradex_application.desk.workspace import (
 
 __all__ = [
     "ArchivedDay",
+    "Attestations",
     "AssembledCandidate",
     "CancelResult",
     "Candidate",
@@ -74,6 +76,7 @@ __all__ = [
     "SessionMetrics",
     "DeskDay",
     "apply_intents",
+    "effective_candidate",
     "assemble_candidate",
     "build_blank_fresh_day",
     "cancel_candidate_order",
