@@ -584,9 +584,17 @@ export async function fetchIntradayWorkspace(): Promise<IntradayWorkspacePayload
 
 /** PUT the user's intents at the last revision this module saw. A 409 means
  * someone else wrote first: WorkspaceConflictError, caller refetches. */
-export async function saveIntradayWorkspace(
-  state: IntradayEdgeState,
-): Promise<IntradayWorkspacePayload> {
+let saveTail: Promise<unknown> = Promise.resolve();
+
+/** Saves run one at a time: each PUT reads `lastRevision` only after the
+ * previous one settled, and a failed save does not block the next. */
+export function saveIntradayWorkspace(state: IntradayEdgeState): Promise<IntradayWorkspacePayload> {
+  const run = saveTail.then(() => putWorkspace(state));
+  saveTail = run.catch(() => undefined);
+  return run;
+}
+
+async function putWorkspace(state: IntradayEdgeState): Promise<IntradayWorkspacePayload> {
   const { tradingDay: td } = state;
   const body = {
     tradingDay: {

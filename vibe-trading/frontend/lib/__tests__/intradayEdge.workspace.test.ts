@@ -92,6 +92,38 @@ describe("intraday workspace over the server desk", () => {
     expect(saved.revision).toBe(5);
   });
 
+  it("serialises back-to-back saves: revisions N then N+1, no 409", async () => {
+    vi.mocked(api.getDeskState).mockResolvedValue(WIRE);
+    const ws = await fetchIntradayWorkspace();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.mocked(api.putDeskState)
+      .mockImplementationOnce(async () => {
+        await gate;
+        return { ...WIRE, revision: 5 };
+      })
+      .mockResolvedValueOnce({ ...WIRE, revision: 6 });
+    const first = saveIntradayWorkspace(ws.state);
+    const second = saveIntradayWorkspace(ws.state);
+    await Promise.resolve();
+    expect(vi.mocked(api.putDeskState)).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, second]);
+    expect(vi.mocked(api.putDeskState).mock.calls.map((c) => c[0].revision)).toEqual([4, 5]);
+  });
+
+  it("a failed save does not block the next one", async () => {
+    vi.mocked(api.getDeskState).mockResolvedValue(WIRE);
+    const ws = await fetchIntradayWorkspace();
+    vi.mocked(api.putDeskState)
+      .mockRejectedValueOnce(new ApiError("boom", 500))
+      .mockResolvedValueOnce({ ...WIRE, revision: 5 });
+    const bad = saveIntradayWorkspace(ws.state);
+    const good = saveIntradayWorkspace(ws.state);
+    await expect(bad).rejects.toBeInstanceOf(ApiError);
+    expect((await good).revision).toBe(5);
+  });
+
   it("turns a 409 into WorkspaceConflictError", async () => {
     vi.mocked(api.getDeskState).mockResolvedValue(WIRE);
     const ws = await fetchIntradayWorkspace();
