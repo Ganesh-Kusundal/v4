@@ -25,7 +25,7 @@ from tradex_application.desk.indicators import Bar
 SOURCE_NAMES = (
     "daily_bars", "nifty_bars", "intraday_bars", "quote", "depth", "news", "restrictions",
 )
-_NIFTY = "NIFTY 50"
+_NIFTY = "NIFTY"  # the lake partition; "NIFTY 50" resolves to no bars
 _CLOSE_MINUTES = 930  # 15:30
 
 
