@@ -383,3 +383,48 @@ def test_dead_socket_is_closed_before_reconnect_opens():
             assert opened[0].closed, f"{name}: dead socket was not closed before reopen"
         finally:
             backend.close()
+
+
+def test_a_socket_refused_right_after_open_backs_off_at_once(caplog):
+    """Closed within seconds of opening = refused by the venue: no flat-cadence hammering."""
+    import logging
+
+    from tradex_brokers.common.ws_reconnect import AutoReconnectMixin
+
+    class Feed(AutoReconnectMixin):
+        _log_prefix = "fake"
+
+        def __init__(self) -> None:
+            self._state_lock = threading.Lock()
+            self._connect_lock = threading.Lock()
+            self._closing = False
+            self._ws = None
+            self._init_reconnect(max_retries=10, base_delay=5.0, max_delay=300.0)
+            self.delays: list[float] = []
+
+        def _reconnect_worker(self, delay: float) -> None:  # record, never sleep or open
+            self.delays.append(delay)
+            self._reconnect_thread = None
+
+    def drop(feed: Feed, lived: float) -> None:
+        feed._last_success_at = time.monotonic() - lived  # the socket opened `lived` seconds ago
+        feed._schedule_reconnect()
+        while feed._reconnect_thread is not None:
+            time.sleep(0.001)
+
+    refused = Feed()
+    with caplog.at_level(logging.WARNING):
+        for _ in range(4):
+            drop(refused, lived=0.3)
+    # jitter is +-25%, so compare against the un-jittered 5, 10, 20, 40
+    for delay, nominal in zip(refused.delays, (5, 10, 20, 40), strict=True):
+        assert 0.75 <= delay / nominal <= 1.25
+    assert "fake_ws_refused" in caplog.text
+
+    dropped = Feed()  # a socket that lived a while keeps the flat base cadence, unlabelled
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        for _ in range(4):
+            drop(dropped, lived=10.0)
+    assert all(d <= 5 * 1.25 for d in dropped.delays)
+    assert "refused" not in caplog.text
