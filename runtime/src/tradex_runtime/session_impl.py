@@ -105,6 +105,7 @@ class TradingSession:
         event_store: object | None = None,
         validation_report_store: object | None = None,
         day_machine: object | None = None,
+        pipeline: Any = None,
     ) -> None:
         self._broker = broker
         self._bus = bus
@@ -200,6 +201,7 @@ class TradingSession:
         #: gate (entries need OPEN; cancels/reductions always pass, R13).
         #: ``None`` keeps the legacy direct-construction behaviour below.
         self._day_machine = day_machine
+        self._pipeline = pipeline
         if day_machine is not None and engine is not None:
             bind_day_gate = getattr(engine, "bind_day_gate", None)
             if callable(bind_day_gate):
@@ -341,7 +343,17 @@ class TradingSession:
                     self._mark_to_market.close()  # type: ignore[attr-defined]
                 except Exception:  # pragma: no cover – defensive teardown
                     log.warning("mark-to-market stop failed", exc_info=True)
-            self._shutdown_engine()
+            if self._pipeline is not None:
+                close_pipeline = getattr(self._pipeline, "close", None)
+                if callable(close_pipeline):
+                    try:
+                        close_pipeline()
+                    except Exception:  # pragma: no cover – defensive teardown
+                        log.warning("pipeline close failed", exc_info=True)
+                else:
+                    self._shutdown_engine()
+            else:
+                self._shutdown_engine()
             # The bus is disposed in the ``finally`` below, after the ``after``
             # stop hooks. It used to be disposed here, which made the hook that
             # flushes a session's open bar publish onto a disposed bus: the
@@ -457,6 +469,11 @@ class TradingSession:
     def day_machine(self) -> object | None:
         """The trading-day machine owning this session's monitors, if wired."""
         return self._day_machine
+
+    @property
+    def pipeline(self) -> Any:
+        """The session's constructed Pipeline, or ``None`` when not wired."""
+        return self._pipeline
 
     def order_allowed(self, *, risk_increasing: bool) -> bool:
         """R13 day gate: entries need OPEN; cancels/reductions always pass.

@@ -14,7 +14,7 @@ from __future__ import annotations
 import atexit
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace as _dc_replace
+from dataclasses import dataclass, fields as _dc_fields, replace as _dc_replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -62,6 +62,22 @@ from tradex_runtime.logging_config import setup_structured_logging
 from tradex_runtime.metrics import MetricsRegistry
 
 log = logging.getLogger(__name__)
+
+
+class ZeroFeeCalculator(FeeCalculator):
+    """Explicit zero-cost calculator used when ``cfg.execution.fees_enabled`` is False."""
+
+    def calculate(self, fill: Any) -> Any:
+        from tradex_domain.value_objects import Money
+
+        return Money(amount=Decimal("0"))
+
+    def calculate_capped(
+        self, fill: Any, accrued_brokerage: Decimal
+    ) -> tuple[Any, Decimal]:
+        from tradex_domain.value_objects import Money
+
+        return Money(amount=Decimal("0")), accrued_brokerage
 
 
 def _broker_available_cash(broker: Any) -> Decimal | None:
@@ -293,9 +309,10 @@ def _compose_fill_source(
         if cfg.execution.fill_path == BOOK_MATCHING:
             from tradex_runtime.paper_book_fill_source import PaperBookFillSource
 
+            book_clock = clock if (clock is None or callable(clock)) else clock.now
             return PaperBookFillSource(
                 spread_bps=cfg.execution.book_spread_bps,
-                clock=clock,
+                clock=book_clock,
             )
         return SimulatedFillSource(slippage_model=slippage_model, clock=clock)
     if cfg.mode == Mode.BACKTEST:
@@ -1196,6 +1213,7 @@ def _wire_bar_aggregation(
     feed_recovery: FeedRecoveryCoordinator | None,
     market_feed: Any,
     metrics: MetricsRegistry,
+    pipeline: Any = None,
     strategy_engine: Any,
     tape: Any,
 ) -> Any:
@@ -1234,6 +1252,7 @@ def _wire_bar_aggregation(
                     if feed_recovery is not None
                     else None
                 ),
+                on_candle=pipeline.push_candle if pipeline is not None else None,
             )
             if market_feed is not None:
                 market_feed.bind_bar_aggregator(bar_aggregator)
@@ -1548,6 +1567,12 @@ def _boot_tail(
         ),
         fill_model="broker" if cfg.mode == Mode.LIVE else "simulated",
     )
+    extra_execution_knobs = {
+        f.name: val
+        for f in _dc_fields(ExecutionKnobs)
+        if f.name not in ("fill_reference", "pending_max_age_bars")
+        and (val := getattr(cfg.execution, f.name, None)) is not None
+    }
     pipeline = build_pipeline(
         plan=plan,
         source=ListEventSource([]),
@@ -1569,13 +1594,14 @@ def _boot_tail(
         on_handler_error="count_and_continue",
         opening_cash=None,
         cash_source=cash_provider,
-        fees=FeeCalculator(),
+        fees=fee_calculator or ZeroFeeCalculator(),
         metrics=metrics,
         bus_threading="serialized" if isinstance(bus, ThreadSafeReactiveBus) else "plain",
         corporate_actions=None,
         execution=ExecutionKnobs(
             fill_reference=cfg.execution.fill_reference,
             pending_max_age_bars=cfg.execution.pending_max_age_bars,
+            **extra_execution_knobs,
         ),
         bus=bus,
         strategies=instances,
@@ -1591,6 +1617,7 @@ def _boot_tail(
         scanner_call_interval=scanner_parts[1] if scanner_parts else 0.0,
         scanner_as_of=scanner_parts[2] if scanner_parts else None,
         anchor_opening_cash=False,
+        record_backtest_state=cfg.mode not in (Mode.PAPER, Mode.LIVE),
     )
     engine = pipeline.engine
     mark_to_market = pipeline.mark_to_market
@@ -1654,6 +1681,8 @@ def _boot_tail(
     # before broker reconciliation and before the session can enter.
     if event_store is not None:
         _recover_oms_from_events(event_store, engine.cache, engine)
+        if pipeline.protection is not None:
+            pipeline.protection.recover_from_events(event_store.replay("*"))
 
 
     # 7. Connect broker (loads instruments/registry for live brokers)
@@ -1722,6 +1751,8 @@ def _boot_tail(
         feed_readiness=feed_readiness,
         metrics=metrics,
     )
+    if fill_bridge is not None:
+        fill_bridge.hydrate_from_orders(engine.cache.all_orders())
 
     # scanner_engine was built by build_pipeline above (scan stage).
 
@@ -1808,6 +1839,7 @@ def _boot_tail(
         # else built over persistence.path with replay's rehydrator). See
         # ``boot``'s docstring.
         validation_report_store=validation_report_store,
+        pipeline=pipeline,
     # AC-10 / lane 2f: bind the documented "one config flip stops all
     # order flow" control. ``AppConfig.live_orders_enabled`` is read by
     # ``from_dict`` and was read by nothing else, so the gate that
@@ -1834,6 +1866,7 @@ def _boot_tail(
         feed_recovery=feed_recovery,
         market_feed=market_feed,
         metrics=metrics,
+        pipeline=pipeline,
         strategy_engine=strategy_engine,
         tape=tape,
     )

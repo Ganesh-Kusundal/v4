@@ -1128,6 +1128,7 @@ class SessionBarAggregator:
         now: Callable[[], float] = time.monotonic,
         publish_forming: bool = False,
         on_bar_frame: Callable[[Any], None] | None = None,
+        on_candle: Callable[[Candle], Any] | None = None,
     ) -> None:
         """
         Args:
@@ -1159,6 +1160,7 @@ class SessionBarAggregator:
         self._timeframe = timeframe
         self._publish_forming = publish_forming
         self._on_bar_frame = on_bar_frame
+        self._on_candle = on_candle
         self._instruments: dict[str, Any] = {}
         self._aggregators: dict[InstrumentId | str, BarAggregator] = {}
 
@@ -1210,7 +1212,11 @@ class SessionBarAggregator:
 
                 self._bus.publish(BarRevised(frame=revised, reason=frame.reason))
                 return
-            self._bus.publish(self._candle(revised))
+            candle = self._candle(revised)
+            if revised.closed and self._on_candle is not None:
+                self._on_candle(candle)
+                return
+            self._bus.publish(candle)
         return publish
 
     def _candle(self, frame: BarFrame) -> Candle:

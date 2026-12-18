@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -64,6 +64,11 @@ from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
 log = logging.getLogger(__name__)
 
 _FILL_STATUSES = frozenset({OrderStatus.FILLED, OrderStatus.PARTIALLY_FILLED})
+_TERMINAL_STATUSES = frozenset({
+    OrderStatus.FILLED,
+    OrderStatus.CANCELLED,
+    OrderStatus.REJECTED,
+})
 
 #: Venue trade timestamps are converted to IST before they are stored, the
 #: platform's convention (see CLAUDE.md). The tzinfo is kept rather than
@@ -354,6 +359,7 @@ class LiveFillBridge:
             self._index_subscriptions = (
                 of_type(OrderPlaced).subscribe(self._on_order_placed),
                 of_type(OrderCancelled).subscribe(self._on_order_cancelled),
+                of_type(OrderFilled).subscribe(self._on_order_filled),
             )
         self._subscription = subscribe_orders(self._on_order)
 
@@ -387,6 +393,20 @@ class LiveFillBridge:
         wired."""
         return self._avg_price_fallback_fills
 
+    def hydrate_from_orders(self, orders: Iterable[Order]) -> int:
+        """Populate the index with active pre-restart orders from the OMS cache."""
+        hydrated = 0
+        with self._index_lock:
+            for order in orders:
+                if order.status in _TERMINAL_STATUSES:
+                    continue
+                cid = getattr(order, "correlation_id", None)
+                if cid is None:
+                    continue
+                self._engine_order_index[cid] = order.order_id.value
+                hydrated += 1
+        return hydrated
+
     def _on_order_placed(self, event: OrderPlaced) -> None:
         """Populate the index when the engine publishes a new order."""
         cid = getattr(event.order, "correlation_id", None)
@@ -398,6 +418,22 @@ class LiveFillBridge:
     def _on_order_cancelled(self, event: OrderCancelled) -> None:
         """Drop the index entry when an order is cancelled (post-state)."""
         cid = getattr(event.order, "correlation_id", None)
+        if cid is None:
+            return
+        with self._index_lock:
+            self._engine_order_index.pop(cid, None)
+
+    def _on_order_filled(self, event: OrderFilled) -> None:
+        """Drop the index entry once an order reaches a terminal state."""
+        fill = event.fill
+        cached = self._engine.cache.get_order(fill.order_id.value)
+        if cached is None or cached.status not in _TERMINAL_STATUSES:
+            return
+        cid = (
+            getattr(cached, "correlation_id", None)
+            or getattr(fill, "correlation_id", None)
+            or getattr(event, "correlation_id", None)
+        )
         if cid is None:
             return
         with self._index_lock:
