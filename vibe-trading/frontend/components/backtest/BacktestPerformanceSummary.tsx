@@ -194,8 +194,9 @@ function overallGrade(tiers: MetricTierLevel[]): { label: string; tier: MetricTi
 function PnlValue({ value, className }: { value: number | null; className?: string }) {
   const formatted = formatMetricVal("net_profit", value);
   if (value == null) return <span className={cn("font-mono tabular-nums text-muted-foreground", className)}>—</span>;
-  const positive = value > 0;
-  const negative = value < 0;
+  const rounded = Math.round(value * 100) / 100;
+  const positive = rounded > 0;
+  const negative = rounded < 0;
   return (
     <span
       className={cn(

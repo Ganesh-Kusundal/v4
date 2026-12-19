@@ -2046,7 +2046,7 @@
       "held": "Tutma süresi",
       "exitReason": "Çıkış nedeni",
       "none": "Kapanan işlem yok.",
-      "pnlNote": "K/Z ücretler öncesidir"
+      "pnlNote": "K/Z ücretler sonrasıdır"
     },
     "capitalInvalid": "Pozitif bir tutar girin.",
     "errors": {

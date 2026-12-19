@@ -2046,7 +2046,7 @@
       "held": "Duración",
       "exitReason": "Motivo de salida",
       "none": "No hay operaciones cerradas.",
-      "pnlNote": "P&G antes de comisiones"
+      "pnlNote": "P&G después de comisiones"
     },
     "capitalInvalid": "Introduce un importe positivo.",
     "errors": {

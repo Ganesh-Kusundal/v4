@@ -238,7 +238,7 @@ describe("BacktestingLab results", () => {
   it("trades tab lists round trips with exit reasons and opens the trip's day", async () => {
     await runIt();
     fireEvent.click(await screen.findByRole("tab", { name: "Trades" }));
-    expect(screen.getByText("P&L is before fees")).toBeInTheDocument();
+    expect(screen.getByText("P&L is net of fees")).toBeInTheDocument();
     const table = screen.getByRole("table", { name: "Round trips" });
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
@@ -249,6 +249,27 @@ describe("BacktestingLab results", () => {
     // ...and opens it in the Replay tab
     expect(screen.getByRole("tab", { name: "Replay" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("Day")).toHaveValue("2026-09-23");
+  });
+
+  it("trades tab renders net_pnl when fees flip a gross winner into a net loss", async () => {
+    apiMock.getRun.mockResolvedValue({
+      ...completed,
+      round_trips: [
+        {
+          instrument: "NSE:RELIANCE", entry_time: ENTRY, exit_time: ENTRY + 600, side: "LONG", qty: 10,
+          entry_price: 100, exit_price: 102, gross_pnl: 20, costs: 30, net_pnl: -10,
+          return_pct: -1, holding_minutes: 10, exit_reason: "target",
+        },
+      ],
+    });
+    await runIt();
+    fireEvent.click(await screen.findByRole("tab", { name: "Trades" }));
+    const table = screen.getByRole("table", { name: "Round trips" });
+    const [row] = within(table).getAllByRole("row").slice(1);
+    const pnlCell = within(row).getByText("-₹10.00");
+    expect(pnlCell).toBeInTheDocument();
+    expect(pnlCell).toHaveClass("text-danger");
+    expect(within(row).queryByText("₹20.00")).not.toBeInTheDocument();
   });
 
   it("has no bare replay buttons outside the Replay tab", async () => {

@@ -276,8 +276,8 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
       ...(onDay(trip.exit_time) && revealAt(trip.exit_time) <= clock ? [{ time: trip.exit_time, exit: true, trip }] : []),
     ])
     .sort((a, b) => a.time - b.time);
-  // Display filtering of server rows: the day's round trips closed by the clock, their own gross_pnl added up. Nothing else is derived.
-  const dayPnl = events.reduce((sum, e) => (e.exit ? sum + e.trip.gross_pnl : sum), 0);
+  // Display filtering of server rows: the day's round trips closed by the clock, their net_pnl (falling back to gross_pnl) added up. Nothing else is derived.
+  const dayPnl = events.reduce((sum, e) => (e.exit ? sum + (e.trip.net_pnl ?? e.trip.gross_pnl) : sum), 0);
 
   const total = slots?.length ?? 0;
   const position = t("backtestLab.replay.positionValue", { shown: shown.length, total });
@@ -370,7 +370,7 @@ export function ReplayPanel({ run, bars, indicatorSeries, selectedDay, onSelectD
                   <td>{e.exit ? t("backtestLab.replay.exit") : t("backtestLab.replay.entry", { side: t(`backtestLab.replay.sides.${e.trip.side}`) })}</td>
                   <td className="text-right font-mono tabular-nums">{e.exit ? e.trip.exit_price : e.trip.entry_price}</td>
                   <td>{e.exit ? e.trip.exit_reason ?? "—" : ""}</td>
-                  <td className="text-right font-mono tabular-nums">{e.exit ? formatMetricVal("net_profit", e.trip.gross_pnl) : ""}</td>
+                  <td className="text-right font-mono tabular-nums">{e.exit ? formatMetricVal("net_profit", e.trip.net_pnl ?? e.trip.gross_pnl) : ""}</td>
                 </tr>
               ))}
             </tbody>

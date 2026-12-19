@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from tradex_analytics import build_backtest_report, trade_summary
 from tradex_analytics.reports import (
+    _to_ist_datetime,
     cagr,
     calendar_pnl_breakdown,
     calmar_ratio,
@@ -117,6 +118,21 @@ def test_calendar_pnl_breakdown_empty_and_invalid_inputs() -> None:
         )
         == empty
     )
+
+
+def test_calendar_pnl_breakdown_quantizes_fractional_rupees_and_guards_epoch_overflow() -> None:
+    points = [{"time": _ist_epoch(2026, 3, 10), "value": 100_100.30}]
+    result = calendar_pnl_breakdown(points, initial_capital=100_000.10)
+    assert result == {
+        "best_year": {"period": "2026", "pnl": 100.2},
+        "best_month": {"period": "2026-03", "pnl": 100.2},
+        "worst_month": {"period": "2026-03", "pnl": 100.2},
+    }
+    assert _to_ist_datetime(1e20) is None
+    assert calendar_pnl_breakdown(
+        [{"time": 1e20, "value": 100_100.0}],
+        initial_capital=100_000.0,
+    ) == {"best_year": None, "best_month": None, "worst_month": None}
 
 
 def test_calendar_pnl_breakdown_supports_datetime_and_unsorted_points() -> None:

@@ -20,7 +20,7 @@ interface Props {
   compact?: boolean;
   /** Show exactly these keys, in order, a null one as "—"; default DISPLAY_ORDER keys that have a value. */
   keys?: string[];
-  /** Use the research lab's labels (its trip figures are gross of fees). */
+  /** Use the research lab's labels (its trip figures are net of fees). */
   lab?: boolean;
 }
 

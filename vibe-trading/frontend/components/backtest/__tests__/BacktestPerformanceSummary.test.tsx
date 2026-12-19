@@ -240,4 +240,14 @@ describe("BacktestPerformanceSummary", () => {
     rerender(<BacktestPerformanceSummary metrics={{}} />);
     expect(within(screen.getByTestId("perf-summary-footer")).getByText("N/A")).toBeInTheDocument();
   });
+
+  it("treats sub-paisa rounding dust as neutral rather than a loss", () => {
+    render(<BacktestPerformanceSummary metrics={{ net_profit: -0.001 }} />);
+    const footer = screen.getByTestId("perf-summary-footer");
+    const valueEl = within(footer).getByText("₹0.00");
+    expect(valueEl).toBeInTheDocument();
+    expect(footer.textContent).not.toContain("(loss)");
+    expect(valueEl.parentElement).toHaveClass("text-foreground");
+    expect(valueEl.parentElement).not.toHaveClass("text-danger");
+  });
 });

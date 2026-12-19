@@ -2046,7 +2046,7 @@
       "held": "보유 시간",
       "exitReason": "청산 사유",
       "none": "청산된 거래가 없습니다.",
-      "pnlNote": "손익은 수수료 차감 전입니다"
+      "pnlNote": "손익은 수수료 차감 후입니다"
     },
     "capitalInvalid": "양수 금액을 입력하세요.",
     "errors": {

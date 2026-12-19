@@ -233,7 +233,29 @@ describe("ReplayPanel", () => {
     expect(screen.getByTestId("replay-day-pnl")).toHaveTextContent(formatMetricVal("net_profit", 120));
     await barFrame("r1", T0 + 1500);
     expect(screen.getByTestId("replay-day-pnl")).toHaveTextContent(formatMetricVal("net_profit", 70));
-    expect(screen.getByText("P&L is before fees")).toBeInTheDocument();
+    expect(screen.getByText("P&L is net of fees")).toBeInTheDocument();
+  });
+
+  it("renders net_pnl instead of gross_pnl when fees flip a trip negative", async () => {
+    const feeFlippedRun: RunData = {
+      ...RUN,
+      round_trips: [
+        {
+          instrument: "NSE:RELIANCE", entry_time: T0 + 300, exit_time: T0 + 900, side: "LONG",
+          qty: 10, entry_price: 100, exit_price: 102, gross_pnl: 20, costs: 30, net_pnl: -10,
+          return_pct: -1, holding_minutes: 10, exit_reason: "target",
+        },
+      ],
+    };
+    await mount({ run: feeFlippedRun });
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    started("r1");
+    for (let i = 0; i < 4; i++) await barFrame("r1", T0 + i * 300);
+    expect(screen.getByTestId("replay-day-pnl")).toHaveTextContent("-₹10.00");
+    expect(screen.getByTestId("replay-day-pnl")).not.toHaveTextContent("₹20.00");
+    const events = screen.getByRole("table", { name: "Replay events" });
+    expect(within(events).getByText("-₹10.00")).toBeInTheDocument();
+    expect(within(events).queryByText("₹20.00")).not.toBeInTheDocument();
   });
 
   it("stops the server replay once the day's last bar has arrived", async () => {

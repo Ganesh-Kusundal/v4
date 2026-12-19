@@ -2046,7 +2046,7 @@
       "held": "保有時間",
       "exitReason": "エグジット理由",
       "none": "決済済み取引はありません。",
-      "pnlNote": "損益は手数料控除前です"
+      "pnlNote": "損益は手数料控除後です"
     },
     "capitalInvalid": "正の金額を入力してください。",
     "errors": {

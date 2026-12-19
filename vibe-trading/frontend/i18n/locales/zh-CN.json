@@ -2046,7 +2046,7 @@
       "held": "持仓时长",
       "exitReason": "平仓原因",
       "none": "没有已平仓交易。",
-      "pnlNote": "盈亏未扣除费用"
+      "pnlNote": "盈亏已扣除费用"
     },
     "capitalInvalid": "请输入正数金额。",
     "errors": {

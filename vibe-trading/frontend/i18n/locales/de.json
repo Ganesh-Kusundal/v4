@@ -2046,7 +2046,7 @@
       "held": "Haltedauer",
       "exitReason": "Ausstiegsgrund",
       "none": "Keine abgeschlossenen Trades.",
-      "pnlNote": "G&V vor Gebühren"
+      "pnlNote": "G&V nach Gebühren"
     },
     "capitalInvalid": "Geben Sie einen positiven Betrag ein.",
     "errors": {

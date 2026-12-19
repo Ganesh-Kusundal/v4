@@ -2046,7 +2046,7 @@
       "held": "Duração",
       "exitReason": "Motivo da saída",
       "none": "Nenhuma operação fechada.",
-      "pnlNote": "L/P antes das taxas"
+      "pnlNote": "L/P líquido de taxas"
     },
     "capitalInvalid": "Informe um valor positivo.",
     "errors": {

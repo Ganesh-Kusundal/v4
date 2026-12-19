@@ -37,30 +37,33 @@ export function TradesTab({ trips, onOpenDay }: { trips: RoundTrip[]; onOpenDay?
             </tr>
           </thead>
           <tbody>
-            {trips.map((trip, i) => (
-              <tr
-                key={`${trip.instrument}-${trip.entry_time}-${i}`}
-                onClick={onOpenDay ? () => onOpenDay(tradingDaysOf([trip.entry_time])[0]) : undefined}
-                className={cn("border-b last:border-0 hover:bg-muted/40", onOpenDay && "cursor-pointer")}
-              >
-                <td className="py-2 ps-4 pr-4 font-mono text-xs">
-                  {/* The button makes the row reachable by keyboard; its click bubbles to the row. */}
-                  {onOpenDay ? <button type="button" className="hover:underline">{formatIstTime(trip.entry_time)}</button> : formatIstTime(trip.entry_time)}
-                </td>
-                <td className="py-2 pr-4 font-mono text-xs">{formatIstTime(trip.exit_time)}</td>
-                <td className={cn("py-2 pr-4", trip.side === "LONG" ? "text-success" : "text-danger")}>{trip.side}</td>
-                <td className="py-2 pr-4 text-right font-mono tabular-nums">{trip.qty}</td>
-                <td className="py-2 pr-4 text-right font-mono tabular-nums">{trip.entry_price}</td>
-                <td className="py-2 pr-4 text-right font-mono tabular-nums">{trip.exit_price}</td>
-                {/* net_profit / avg_holding_minutes are the rupee and duration formats; the values are the trip's own. */}
-                <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedClass(trip.gross_pnl))}>{formatMetricVal("net_profit", trip.gross_pnl)}</td>
-                <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedClass(trip.return_pct))}>
-                  {trip.return_pct > 0 ? "+" : ""}{trip.return_pct.toFixed(2)}%
-                </td>
-                <td className="py-2 pr-4 text-right font-mono tabular-nums">{formatMetricVal("avg_holding_minutes", trip.holding_minutes)}</td>
-                <td className="py-2 pr-4 text-xs text-muted-foreground">{trip.exit_reason ?? "—"}</td>
-              </tr>
-            ))}
+            {trips.map((trip, i) => {
+              const pnl = trip.net_pnl ?? trip.gross_pnl;
+              return (
+                <tr
+                  key={`${trip.instrument}-${trip.entry_time}-${i}`}
+                  onClick={onOpenDay ? () => onOpenDay(tradingDaysOf([trip.entry_time])[0]) : undefined}
+                  className={cn("border-b last:border-0 hover:bg-muted/40", onOpenDay && "cursor-pointer")}
+                >
+                  <td className="py-2 ps-4 pr-4 font-mono text-xs">
+                    {/* The button makes the row reachable by keyboard; its click bubbles to the row. */}
+                    {onOpenDay ? <button type="button" className="hover:underline">{formatIstTime(trip.entry_time)}</button> : formatIstTime(trip.entry_time)}
+                  </td>
+                  <td className="py-2 pr-4 font-mono text-xs">{formatIstTime(trip.exit_time)}</td>
+                  <td className={cn("py-2 pr-4", trip.side === "LONG" ? "text-success" : "text-danger")}>{trip.side}</td>
+                  <td className="py-2 pr-4 text-right font-mono tabular-nums">{trip.qty}</td>
+                  <td className="py-2 pr-4 text-right font-mono tabular-nums">{trip.entry_price}</td>
+                  <td className="py-2 pr-4 text-right font-mono tabular-nums">{trip.exit_price}</td>
+                  {/* net_profit / avg_holding_minutes are the rupee and duration formats; the values are the trip's own. */}
+                  <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedClass(pnl))}>{formatMetricVal("net_profit", pnl)}</td>
+                  <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedClass(trip.return_pct))}>
+                    {trip.return_pct > 0 ? "+" : ""}{trip.return_pct.toFixed(2)}%
+                  </td>
+                  <td className="py-2 pr-4 text-right font-mono tabular-nums">{formatMetricVal("avg_holding_minutes", trip.holding_minutes)}</td>
+                  <td className="py-2 pr-4 text-xs text-muted-foreground">{trip.exit_reason ?? "—"}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

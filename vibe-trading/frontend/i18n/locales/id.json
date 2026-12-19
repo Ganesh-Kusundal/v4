@@ -2046,7 +2046,7 @@
       "held": "Lama tahan",
       "exitReason": "Alasan keluar",
       "none": "Tidak ada transaksi tertutup.",
-      "pnlNote": "L/R sebelum biaya"
+      "pnlNote": "L/R setelah biaya"
     },
     "capitalInvalid": "Masukkan jumlah positif.",
     "errors": {

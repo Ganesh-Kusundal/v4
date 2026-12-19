@@ -2046,7 +2046,7 @@
       "held": "Held",
       "exitReason": "Exit reason",
       "none": "No round trips.",
-      "pnlNote": "P&L is before fees"
+      "pnlNote": "P&L is net of fees"
     },
     "capitalInvalid": "Enter a positive amount.",
     "errors": {

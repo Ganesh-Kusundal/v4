@@ -214,7 +214,7 @@ export interface TradeMarker {
   rejected?: boolean;
 }
 
-/** One closed position, straight from the server. P&L is before fees; times are epoch seconds. */
+/** One closed position, straight from the server. Net-of-fees P&L (`net_pnl` / `costs`) sits alongside `gross_pnl`; times are epoch seconds. */
 export interface RoundTrip {
   instrument: string;
   entry_time: number;
@@ -224,6 +224,8 @@ export interface RoundTrip {
   entry_price: number;
   exit_price: number;
   gross_pnl: number;
+  costs?: number;
+  net_pnl?: number;
   return_pct: number;
   holding_minutes: number;
   exit_reason: string | null;

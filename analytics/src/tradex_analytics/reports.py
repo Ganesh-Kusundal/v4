@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from tradex_domain.timezones import IST_ZONE
+from tradex_domain.utils import q2
 
 NumericValue = float | Decimal
 
@@ -402,6 +403,23 @@ def drawdown_episodes(equity_curve: Sequence[float]) -> dict[str, Any]:
     }
 
 
+def _to_finite_decimal(raw: Any) -> Decimal | None:
+    """Convert a finite numeric value (int, float, Decimal) to Decimal."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, Decimal):
+        return raw if raw.is_finite() else None
+    if not isinstance(raw, (int, float)):
+        return None
+    if isinstance(raw, float) and not math.isfinite(raw):
+        return None
+    try:
+        value = Decimal(str(raw))
+    except InvalidOperation:
+        return None
+    return value if value.is_finite() else None
+
+
 def _to_ist_datetime(raw: Any) -> datetime | None:
     """Convert epoch seconds or a datetime into an IST-aware datetime."""
     if isinstance(raw, datetime):
@@ -413,7 +431,10 @@ def _to_ist_datetime(raw: Any) -> datetime | None:
     ts = float(raw)
     if not math.isfinite(ts):
         return None
-    return datetime.fromtimestamp(ts, tz=IST_ZONE)
+    try:
+        return datetime.fromtimestamp(ts, tz=IST_ZONE)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def calendar_pnl_breakdown(
@@ -433,31 +454,32 @@ def calendar_pnl_breakdown(
         "best_month": None,
         "worst_month": None,
     }
-    start_equity = float(_to_float(initial_capital))
-    if not equity_points or not math.isfinite(start_equity):
+    start_equity = _to_finite_decimal(initial_capital)
+    if not equity_points or start_equity is None:
         return empty
 
-    parsed: list[tuple[datetime, float]] = []
+    parsed: list[tuple[datetime, Decimal]] = []
     for p in equity_points:
         dt = _to_ist_datetime(p["time"])
-        value = float(_to_float(p["value"]))
-        if dt is None or not math.isfinite(value):
+        value = _to_finite_decimal(p["value"])
+        if dt is None or value is None:
             return empty
         parsed.append((dt, value))
 
     parsed.sort(key=lambda item: item[0])
 
-    year_ends: dict[str, float] = {}
-    month_ends: dict[str, float] = {}
+    year_ends: dict[str, Decimal] = {}
+    month_ends: dict[str, Decimal] = {}
     for dt, value in parsed:
         year_ends[f"{dt.year:04d}"] = value
         month_ends[f"{dt.year:04d}-{dt.month:02d}"] = value
 
-    def _period_deltas(ends: dict[str, float]) -> list[dict[str, Any]]:
+    def _period_deltas(ends: dict[str, Decimal]) -> list[dict[str, Any]]:
         prev = start_equity
         deltas: list[dict[str, Any]] = []
         for period, end_equity in ends.items():
-            deltas.append({"period": period, "pnl": end_equity - prev})
+            delta = q2(end_equity - prev)
+            deltas.append({"period": period, "pnl": float(delta)})
             prev = end_equity
         return deltas
 
