@@ -25,6 +25,7 @@ from tradex_domain import OrderSide, Signal
 from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.rule_set import RuleSet
 from tradex_domain.strategy import StrategyContext
+from tradex_domain.timeframe import TIMEFRAMES, normalize
 
 from tradex_strategy.core.brackets import REDUCE_ONLY_KEY
 from tradex_strategy.core.components import LossCooldown, RegimeFilter, TimeExit
@@ -221,7 +222,15 @@ class RuleGate:
             vwap = st.price_volume / st.volume if st.volume else None
             if vwap is None or not (close > vwap if direction > 0 else close < vwap):
                 return "vwap_side"
-        if not self._window[0] <= now.time() <= self._window[1]:
+        tf = getattr(candle, "timeframe", None)
+        is_intraday = True
+        if tf is not None:
+            try:
+                raw_tf, _ = normalize(tf)
+                is_intraday = bool(TIMEFRAMES[raw_tf]["intraday"])
+            except ValueError:
+                is_intraday = True
+        if is_intraday and not self._window[0] <= now.time() <= self._window[1]:
             return "entry_window"
         if r.gap_max_pct is not None and st.gap_pct is not None and st.gap_pct > r.gap_max_pct:
             return "gap_max_pct"

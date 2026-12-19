@@ -279,3 +279,13 @@ def test_an_inner_without_the_hook_is_dropped_from_as_before():
     gate = _gate({bars[0].timestamp: SELL}, side="long")
     assert _run(gate, bars) == [None]
     assert [s.reason for s in gate.skipped] == ["side"]
+
+
+def test_entry_window_is_skipped_for_daily_bars():
+    from tradex_domain import Timeframe
+
+    d1_bar = _bar(D1, 0, 0)
+    d1_bar.timeframe = Timeframe.D1
+    gate = _gate({d1_bar.timestamp: BUY}, entry_window=("09:20", "14:45"))
+    assert _run(gate, [d1_bar])[0] is not None
+    assert gate.skipped == []

@@ -26,6 +26,7 @@ from tradex_analytics import (
 )
 from tradex_analytics.validation_report import rehydrate_report
 from tradex_domain import Candle
+from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.paths import default_runtime_dir
 from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
 from tradex_execution.brain_ledger import BrainLedger
@@ -95,6 +96,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--replay", metavar="RUN_ID", default=None,
                      help="re-parse the stored replies of this run in --db instead of "
                      "proposing (pass the same arguments as the original run)")
+    run.add_argument("--no-square-off", action="store_true",
+                     help="disable the 15:00 intraday square-off for swing/daily runs")
     run.add_argument("--db", type=Path, default=None,
                      help="ledger and report store (default: the brain's own file)")
     worker = commands.add_parser("worker", help="run the jobs Brain Lab queues")
@@ -197,8 +200,11 @@ def run(args: argparse.Namespace) -> int:
         timeframe=args.timeframe, start=args.start, end=args.end,
     )
     seed = RuleSet(strategy_id=args.strategy, params=full_params(args.strategy))
-    run_fn = make_run_fn(capital=config.capital)
-    stress_fn = make_run_fn(capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER)
+    square_off = None if args.no_square_off else DEFAULT_SQUARE_OFF
+    run_fn = make_run_fn(capital=config.capital, square_off=square_off)
+    stress_fn = make_run_fn(
+        capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER, square_off=square_off
+    )
     load = _lake_before(holdout(config)[0])
     db = args.db or default_brain_db()
     db.parent.mkdir(parents=True, exist_ok=True)

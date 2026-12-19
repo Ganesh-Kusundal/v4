@@ -80,7 +80,7 @@ def make_run_fn(
     *,
     capital: Decimal = Decimal("1000000"),
     cost_multiplier: float = 1.0,
-    square_off: str = DEFAULT_SQUARE_OFF,
+    square_off: str | None = DEFAULT_SQUARE_OFF,
 ) -> RunFn:
     """A run function with the hard rails fixed: capital, costs and the square-off."""
 

@@ -61,7 +61,7 @@ class PerInstrument:
 
 @dataclass(frozen=True)
 class GatedStrategy:
-    strategy: SquareOff
+    strategy: SquareOff | RuleGate
     gate: RuleGate
 
 
@@ -70,11 +70,14 @@ def build_gated_strategy(
     instruments: Mapping[str, Any],
     *,
     interval_seconds: int,
-    square_off: str = DEFAULT_SQUARE_OFF,
+    square_off: str | None = DEFAULT_SQUARE_OFF,
     strategy_id: str | None = None,
 ) -> GatedStrategy:
     """``instruments`` maps instrument id to instrument; ``strategy_id`` is the id
-    the outer strategy reports (default ``rule_set.strategy_id``)."""
+    the outer strategy reports (default ``rule_set.strategy_id``).
+
+    Pass ``square_off=None`` for swing/daily runs that hold across sessions.
+    """
     params = full_params(rule_set.strategy_id, rule_set.params)
     inner = PerInstrument(
         strategy_id or rule_set.strategy_id,
@@ -84,4 +87,6 @@ def build_gated_strategy(
         },
     )
     gate = RuleGate(inner, rule_set)
+    if square_off is None:
+        return GatedStrategy(gate, gate)
     return GatedStrategy(SquareOff(gate, parse_square_off(square_off), interval_seconds), gate)

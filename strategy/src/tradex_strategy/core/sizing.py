@@ -344,13 +344,45 @@ class HeldClampSizer:
         self._held = held
 
     def size(self, signal: Signal, *, reference_price: Any) -> SizingDecision:
-        decision = self._inner.size(signal, reference_price=reference_price)
-        if decision.quantity is None:
-            return decision
         held = self._held(signal.instrument)
         sell = signal.direction == OrderSide.SELL
         reducing = held > 0 if sell else held < 0
         reduce_only = bool((getattr(signal, "metadata", None) or {}).get(REDUCE_ONLY_KEY))
+        if reduce_only:
+            if not reducing:
+                return SizingDecision.refused(
+                    f"reduce-only {signal.direction} has nothing to reduce (held {held})"
+                )
+            price = _positive(reference_price)
+            if price is not None:
+                units = abs(held)
+                target = units
+                clamped_by: str | None = None
+                ceiling = _positive(getattr(self._inner, "max_order_value", None))
+                if ceiling is not None:
+                    cap = (ceiling / price).to_integral_value(rounding=ROUND_FLOOR)
+                    if cap < target:
+                        target = cap
+                        clamped_by = CLAMP_HELD_POSITION
+                contract_fn = getattr(self._inner, "contract", None)
+                spec = contract_fn(signal.instrument) if callable(contract_fn) else None
+                lot = spec.lot_size if spec is not None else None
+                target, lot_clamped = _whole_lots(target, lot)
+                if lot_clamped is not None:
+                    clamped_by = lot_clamped
+                if target > 0:
+                    return SizingDecision(
+                        quantity=Quantity(target),
+                        source=CLAMP_HELD_POSITION,
+                        reason=f"reduce-only exit sized to held {target}",
+                        lots=target / lot if lot is not None else None,
+                        notional=target * price,
+                        clamped_by=clamped_by,
+                        tick_size=spec.tick_size if spec is not None else None,
+                    )
+        decision = self._inner.size(signal, reference_price=reference_price)
+        if decision.quantity is None:
+            return decision
         if not reducing and reduce_only:
             return SizingDecision.refused(
                 f"reduce-only {signal.direction} has nothing to reduce (held {held})"

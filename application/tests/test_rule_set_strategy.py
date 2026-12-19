@@ -107,3 +107,15 @@ def test_strategy_id_override():
 
 def test_full_params_puts_overrides_on_the_defaults():
     assert full_params("sma_cross", {"fast": 8}) == {"fast": 8, "slow": 20}
+
+
+def test_build_gated_strategy_without_square_off_returns_gate_directly():
+    from tradex_domain.instruments import Equity
+    from tradex_strategy.core.rule_gate import RuleGate
+
+    inst = Equity.of("NSE", "RELIANCE")
+    gated = build_gated_strategy(
+        _RULES, {inst.instrument_id: inst}, interval_seconds=86400, square_off=None
+    )
+    assert isinstance(gated.strategy, RuleGate)
+    assert gated.strategy is gated.gate

@@ -63,3 +63,23 @@ def test_reduce_only_exit_flattens_a_position_larger_than_its_notional_size() ->
 def test_an_ordinary_partial_exit_keeps_its_own_size() -> None:
     decision = _size(OrderSide.SELL, held=150, reduce_only=False)
     assert decision.quantity is not None and decision.quantity.value == Decimal("100")
+
+
+def test_reduce_only_exit_does_not_call_inner_sizer_or_warn(caplog) -> None:
+    """Reduce-only exits have no stop declared; they must not trigger fallback warnings."""
+    class _SpySizer:
+        max_order_value = Decimal("100000")
+
+        def contract(self, _instrument):
+            return None
+
+        def size(self, _signal, *, reference_price):
+            raise AssertionError("inner.size must not be called for reduce-only exits")
+
+    signal = build_signal(INSTRUMENT, OrderSide.SELL, "exit", reduce_only=True)
+    with caplog.at_level("WARNING"):
+        flat = HeldClampSizer(_SpySizer(), lambda _i: Decimal(0)).size(signal, reference_price=PRICE)
+        open_pos = HeldClampSizer(_SpySizer(), lambda _i: Decimal(10)).size(signal, reference_price=PRICE)
+    assert flat.quantity is None
+    assert open_pos.quantity is not None and open_pos.quantity.value == Decimal("10")
+    assert caplog.records == []

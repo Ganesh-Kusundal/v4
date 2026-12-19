@@ -114,6 +114,12 @@ def test_run_defaults_to_the_neighbour_proposer_and_refuses_an_unknown_one():
         "--to", "2026-12-17",
     ])
     assert (args.timeframe, args.proposer, args.db) == ("5m", "neighbour", None)
+    assert args.no_square_off is False
+    swing_args = _parser().parse_args([
+        "run", "--strategy", "ema_cross_long", "--symbols", "A", "--timeframe", "1d",
+        "--from", "2024-01-01", "--to", "2026-12-17", "--no-square-off",
+    ])
+    assert swing_args.no_square_off is True
     with pytest.raises(SystemExit):
         _parser().parse_args([
             "run", "--strategy", "sma_cross", "--symbols", "A", "--from", "2024-01-01",
