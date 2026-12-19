@@ -89,8 +89,12 @@ def test_history_empty_response() -> None:
     assert len(series.candles) == 0
 
 
-def test_history_mismatched_column_lengths_truncates() -> None:
-    """When columns have different lengths, row_count = min, so no IndexError."""
+def test_history_mismatched_column_lengths_raises() -> None:
+    """Mismatched column lengths are a corrupt payload, not a truncation."""
+    import pytest
+
+    from tradex_domain.errors import SDKError
+
     response = {
         "data": {
             "open": [100.0, 101.0, 102.0],
@@ -104,6 +108,5 @@ def test_history_mismatched_column_lengths_truncates() -> None:
     client, _, _ = _make_client([response])
     start = datetime(2026, 8, 1, tzinfo=UTC)
     end = datetime(2026, 8, 5, tzinfo=UTC)
-    series = client.history(_equity(), Timeframe.D1, start, end)
-    # min(3, 2, 2, 2, 2, 2) = 2
-    assert len(series.candles) == 2
+    with pytest.raises(SDKError, match="column length mismatch"):
+        client.history(_equity(), Timeframe.D1, start, end)

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from tradex_domain import AuthenticationError, RateLimitError
+from tradex_domain.constants import REDIRECT_URI
 
 from tradex_brokers.common.auth import (
     _extract_message,
@@ -27,7 +28,7 @@ from tradex_brokers.common.token_lifecycle import MintStrategy, TokenMintResult
 
 _AuthFetch = Callable[[str, str, dict[str, str] | None, dict[str, str] | None], tuple[int, Any]]
 
-_DEFAULT_REDIRECT_URI = "http://127.0.0.1:18080/callback"
+_DEFAULT_REDIRECT_URI = REDIRECT_URI
 
 
 def dhan_totp_mint(

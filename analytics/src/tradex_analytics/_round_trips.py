@@ -30,7 +30,7 @@ from datetime import datetime, time
 from decimal import Decimal
 from typing import Any
 
-from tradex_domain.enums import OrderSide
+from tradex_domain.enums import OrderSide, PositionSide
 from tradex_domain.execution import Fill
 from tradex_domain.market import Candle
 from tradex_domain.market_calendar import to_ist_naive
@@ -211,7 +211,7 @@ def round_trip_trades(
             trades.append(
                 RoundTrip(
                     symbol=symbol,
-                    side="LONG" if is_long else "SHORT",
+                    side=PositionSide.LONG if is_long else PositionSide.SHORT,
                     quantity=matched,
                     entry_time=lot.time,
                     entry_price=lot.price,
@@ -531,7 +531,7 @@ def _closed_trip(
     costs = q2(lot.fees)
     return RoundTrip(
         symbol=instrument,
-        side="LONG" if long_side else "SHORT",
+        side=PositionSide.LONG if long_side else PositionSide.SHORT,
         quantity=lot.closed_qty,
         entry_time=lot.since,
         entry_price=lot.avg_price,

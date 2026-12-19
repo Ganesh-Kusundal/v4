@@ -29,6 +29,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from tradex_analytics import PROMOTION_CRITERIA
+from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.market_calendar import IST
 from tradex_domain.paths import default_runtime_dir
 from tradex_domain.rule_set import MENU, STRATEGY_PARAM_GRIDS
@@ -363,7 +364,7 @@ def get_run(run_id: str, brain: _Brain | None = Depends(get_brain)) -> RunDetail
         wall_seconds=run["wall_seconds"], error=run["error"],
         config=RunConfigDto.model_validate({k: config[k] for k in RunConfigDto.model_fields}),
         hard_rails=HardRailsDto(capital=capital, max_drawdown=float(config["max_drawdown"]),
-                                costs="fees + slippage on", square_off="15:00"),
+                                costs="fees + slippage on", square_off=DEFAULT_SQUARE_OFF),
         versions=[VersionDto(version=v.version, rule_hash=v.rule_hash,
                              rule_set=RuleSetDto.model_validate(v.to_dict()))
                   for v in brain.ledger.versions(run_id)],

@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Literal
 
+from tradex_domain.enums import PositionSide
 from tradex_domain.risk_budget import RiskLimits
 
 from tradex_application.desk._num import round_to_tick, to_fixed
@@ -717,7 +718,7 @@ def assemble_candidate(inputs: CandidateInputs, limits: RiskLimits) -> Assembled
         total_capital=ex.total_capital if ex and ex.total_capital is not None else 100_000.0,
         max_risk_pct=ex.max_risk_pct if ex and ex.max_risk_pct is not None else 1.0,
         planned_target=ex.planned_target if ex and ex.planned_target is not None else est_target,
-        side=ex.side if ex and ex.side else "LONG",
+        side=ex.side if ex and ex.side else PositionSide.LONG,
         product_mode=ex.product_mode if ex and ex.product_mode else "MIS",
         tick_size=tick,
         key_levels_note=ex.key_levels_note

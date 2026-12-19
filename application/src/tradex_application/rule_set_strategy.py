@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.rule_set import RuleSet
 from tradex_strategy.core.rule_gate import RuleGate
 from tradex_strategy.core.square_off import SquareOff, parse_square_off
@@ -69,7 +70,7 @@ def build_gated_strategy(
     instruments: Mapping[str, Any],
     *,
     interval_seconds: int,
-    square_off: str = "15:00",
+    square_off: str = DEFAULT_SQUARE_OFF,
     strategy_id: str | None = None,
 ) -> GatedStrategy:
     """``instruments`` maps instrument id to instrument; ``strategy_id`` is the id

@@ -19,6 +19,7 @@ from tradex_application.backtest_runs import BacktestTape
 from tradex_application.rule_set_strategy import build_gated_strategy
 from tradex_application.rule_set_strategy import full_params as full_params  # re-export
 from tradex_domain import Candle, Money, Timeframe
+from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
 from tradex_domain.timeframe import interval_seconds
@@ -79,7 +80,7 @@ def make_run_fn(
     *,
     capital: Decimal = Decimal("1000000"),
     cost_multiplier: float = 1.0,
-    square_off: str = "15:00",
+    square_off: str = DEFAULT_SQUARE_OFF,
 ) -> RunFn:
     """A run function with the hard rails fixed: capital, costs and the square-off."""
 

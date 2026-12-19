@@ -21,6 +21,7 @@ from datetime import date, time
 from decimal import Decimal
 from typing import Any
 
+from tradex_domain.enums import PositionSide
 from tradex_domain.market import Candle
 from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.utils import q2
@@ -215,7 +216,7 @@ def build_diagnostics(result: Any, bars: Sequence[Candle]) -> Diagnostics:
         span = series[first : bisect_right(times, exit_)]
         if not span:
             raise ValueError(f"round trip in {name} ({entry} to {exit_}) has no bars in the window")
-        if trip.side == "LONG":
+        if trip.side == PositionSide.LONG:
             adverse = trip.entry_price - min(b.ohlc.low.value for b in span)
         else:
             adverse = max(b.ohlc.high.value for b in span) - trip.entry_price

@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass
 from decimal import Decimal
 
-from tradex_domain.enums import OrderSide, ProductType
+from tradex_domain.enums import OrderSide, PositionSide, ProductType
 from tradex_domain.risk_budget import RiskLimits
 from tradex_execution.fees import schedule_for
 
@@ -49,7 +49,9 @@ def round_trip_fees(side: str, entry: float, exit_: float, qty: int, product: st
     """Entry leg + exit leg from the one schedule table (Node ``priceRoundTrip``)."""
     sched = schedule_for(ProductType.DELIVERY if product == "CNC" else ProductType.INTRADAY)
     entry_side, exit_side = (
-        (OrderSide.BUY, OrderSide.SELL) if side == "LONG" else (OrderSide.SELL, OrderSide.BUY)
+        (OrderSide.BUY, OrderSide.SELL)
+        if side == PositionSide.LONG
+        else (OrderSide.SELL, OrderSide.BUY)
     )
     total = Decimal(0)
     for s, px in ((entry_side, entry), (exit_side, exit_)):
@@ -84,7 +86,7 @@ def plan_position(candidate: Candidate, limits: RiskLimits) -> PositionPlan:
     )
     product = "CNC" if candidate.product_mode == "CNC" else "MIS"
     margin_multiple = 5 if product == "MIS" else 1
-    side = "SHORT" if candidate.side == "SHORT" else "LONG"
+    side = PositionSide.SHORT if candidate.side == PositionSide.SHORT else PositionSide.LONG
     t = candidate.planned_target
     target = round_to_tick(t, tick) if t is not None and math.isfinite(t) and t > 0 else None
 
@@ -124,7 +126,9 @@ def plan_position(candidate: Candidate, limits: RiskLimits) -> PositionPlan:
     be_price = None
     if qty > 0:
         per_share = (f_target if f_target is not None else f_stop) / qty
-        be_price = to_fixed(entry + per_share if side == "LONG" else entry - per_share, 2)
+        be_price = to_fixed(
+            entry + per_share if side == PositionSide.LONG else entry - per_share, 2
+        )
 
     nrr = None
     if target is not None and rps > 0 and qty > 0:

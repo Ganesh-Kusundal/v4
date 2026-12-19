@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from tradex_domain.enums import OrderSide
+from tradex_domain.enums import OrderSide, PositionSide
 from tradex_domain.execution import Fill
 
 
@@ -30,7 +30,7 @@ class Trade:
     """One closed round trip."""
 
     symbol: str
-    side: str  # "LONG" | "SHORT"
+    side: PositionSide  # LONG | SHORT
     quantity: Decimal
     entry_time: datetime
     entry_price: Decimal
@@ -116,7 +116,7 @@ def pair_round_trips(fills: Iterable[Fill]) -> list[Trade]:
 def _trade(symbol: str, long_side: bool, lot: _Open, exit_time: datetime) -> Trade:
     return Trade(
         symbol=symbol,
-        side="LONG" if long_side else "SHORT",
+        side=PositionSide.LONG if long_side else PositionSide.SHORT,
         quantity=lot.closed_qty,
         entry_time=lot.since,
         entry_price=lot.avg,

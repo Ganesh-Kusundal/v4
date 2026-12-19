@@ -83,7 +83,7 @@ class TradingSession:
         engine: ExecutionEngine | None,
         cache: TradingCache | None,
         broker_id: BrokerId,
-        mode: str = "paper",
+        mode: Mode = Mode.PAPER,
         scanner_engine: object | None = None,
         scanner_definitions: Sequence[ScannerDefinition] | None = None,
         strategy_engine: object | None = None,
@@ -112,7 +112,7 @@ class TradingSession:
         self._engine = engine
         self._cache = cache
         self._broker_id = broker_id
-        self._mode = mode
+        self._mode = Mode(mode)
         self._metrics = metrics
         self._state = SessionState.NEW
         self._subscriptions: list[StreamSubscription] = []
@@ -598,7 +598,7 @@ class TradingSession:
         return self._strategy_engine
 
     @property
-    def mode(self) -> str:
+    def mode(self) -> Mode:
         """Execution mode."""
         return self._mode
 

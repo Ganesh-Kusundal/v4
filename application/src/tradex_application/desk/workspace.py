@@ -24,7 +24,12 @@ from tradex_application.desk._num import to_fixed
 from tradex_application.desk.candidate import format_inr
 from tradex_application.desk.gates import GateResult, classify_macro_sentiment, evaluate_gates
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
+from tradex_application.desk.types import (
+    Attestations,
+    Candidate,
+    CandidateStatus,
+    MarketEvidence,
+)
 
 # Thresholds (each pinned on both sides by test_desk_workspace.py).
 LOW_PRICE_PCT_LABEL = 50.0
@@ -41,14 +46,14 @@ def reconcile_status(status: str, *, auto_rejected: bool, all_passed: bool) -> s
     position on reload; gate failures on an active trade belong to a risk action,
     not to a display refresh.
     """
-    if status == "ACTIVE_TRADE":
+    if status == CandidateStatus.ACTIVE_TRADE:
         return status
     if auto_rejected:
-        return "REJECTED"
-    if not all_passed and status == "FINAL_WATCHLIST":
-        return "RAW"
-    if status == "REJECTED":
-        return "RAW"
+        return CandidateStatus.REJECTED
+    if not all_passed and status == CandidateStatus.FINAL_WATCHLIST:
+        return CandidateStatus.RAW
+    if status == CandidateStatus.REJECTED:
+        return CandidateStatus.RAW
     return status
 
 
@@ -155,7 +160,7 @@ class HydratableCandidate:
     id: str
     symbol: str
     sector: str
-    status: str = "RAW"
+    status: str = CandidateStatus.RAW
     candidate: Candidate | None = None
     market: MarketEvidence | None = None
     current_price: float = 0.0
@@ -231,7 +236,7 @@ def _format_inr_server(amount: float) -> str:
 
 def compute_watchlist_guardrails(candidates: Sequence[GuardrailView]) -> tuple[GuardrailAlert, ...]:
     alerts: list[GuardrailAlert] = []
-    watchlist = [c for c in candidates if c.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE")]
+    watchlist = [c for c in candidates if c.status in _WATCHLIST_STATUSES]
 
     if len(watchlist) >= 2:
         sectors = {c.sector for c in watchlist}
@@ -444,7 +449,7 @@ def roll_trading_day(state: DeskState, today: date) -> DeskState:
     if today.isoformat() <= td.date or not is_trading_day(today):
         return state
     symbols = tuple(
-        c.symbol for c in state.candidates if c.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE")
+        c.symbol for c in state.candidates if c.status in _WATCHLIST_STATUSES
     )
     archived = state.archived_days + ((ArchivedDay(td.date, symbols),) if symbols else ())
     return replace(
@@ -586,7 +591,7 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
         evaluations=tuple(evaluations),
         passing_count=sum(1 for _, g in evaluations if g.all_passed),
         watchlist_count=sum(
-            1 for h in hydrated if h.record.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE")
+            1 for h in hydrated if h.record.status in _WATCHLIST_STATUSES
         ),
         is_no_trade_day=is_no_trade,
         no_trade_banner=is_no_trade
@@ -601,7 +606,12 @@ def hydrate_workspace(state: DeskState, limits: RiskLimits) -> HydratedWorkspace
 # Intents-only PUT (W1C T2 behaviour, re-asserted in Python)
 # ---------------------------------------------------------------------------
 
-_CLIENT_STATUSES = ("RAW", "REJECTED", "FINAL_WATCHLIST")
+_CLIENT_STATUSES = (
+    CandidateStatus.RAW,
+    CandidateStatus.REJECTED,
+    CandidateStatus.FINAL_WATCHLIST,
+)
+_WATCHLIST_STATUSES = (CandidateStatus.FINAL_WATCHLIST, CandidateStatus.ACTIVE_TRADE)
 MAX_WATCHLIST = 5
 CATALYST_TYPES = ("Quarterly Results", "Sector News", "Global Cues", "None")
 
@@ -729,7 +739,11 @@ def apply_intents(current: DeskState, body: Mapping[str, Any] | None) -> DeskSta
             before = rec.status
             status = raw.get("status")
             # ACTIVE_TRADE is server-owned: a client may neither set nor clear it.
-            if isinstance(status, str) and status in _CLIENT_STATUSES and before != "ACTIVE_TRADE":
+            if (
+                isinstance(status, str)
+                and status in _CLIENT_STATUSES
+                and before != CandidateStatus.ACTIVE_TRADE
+            ):
                 rec = replace(rec, status=status)
             chasing = raw.get("chasingConfirmed")
             if isinstance(chasing, bool) and rec.candidate is not None:
@@ -737,8 +751,8 @@ def apply_intents(current: DeskState, body: Mapping[str, Any] | None) -> DeskSta
             rec = _apply_plan_intents(rec, raw)
             rec = replace(rec, attest=_apply_attest(rec.attest, raw.get("attest")))
             if (
-                rec.status == "FINAL_WATCHLIST"
-                and before != "FINAL_WATCHLIST"
+                rec.status == CandidateStatus.FINAL_WATCHLIST
+                and before != CandidateStatus.FINAL_WATCHLIST
                 and rec.market is not None
                 and rec.market.day_change_pct >= EXTENDED_DAY_CHANGE_PCT
                 and not (rec.candidate is not None and rec.candidate.chasing_confirmed)
@@ -748,7 +762,7 @@ def apply_intents(current: DeskState, body: Mapping[str, Any] | None) -> DeskSta
                     "before adding it to the watchlist."
                 )
             out.append(rec)
-        if sum(c.status in ("FINAL_WATCHLIST", "ACTIVE_TRADE") for c in out) > MAX_WATCHLIST:
+        if sum(c.status in _WATCHLIST_STATUSES for c in out) > MAX_WATCHLIST:
             raise WatchlistCapError(f"Watchlist is capped at {MAX_WATCHLIST} active stocks.")
         next_state = replace(next_state, candidates=tuple(out))
     return next_state
@@ -816,7 +830,11 @@ def _new_candidate_from_put(raw: Mapping[str, Any], cid: str) -> HydratableCandi
         id=cid,
         symbol=str(symbol),
         sector=sector,
-        status=status if isinstance(status, str) and status in _CLIENT_STATUSES else "RAW",
+        status=(
+            status
+            if isinstance(status, str) and status in _CLIENT_STATUSES
+            else CandidateStatus.RAW
+        ),
         candidate=candidate,
         market=MarketEvidence(
             price=price,
@@ -903,7 +921,7 @@ def cancel_candidate_order(
         candidates=tuple(
             replace(
                 c,
-                status="FINAL_WATCHLIST",
+                status=CandidateStatus.FINAL_WATCHLIST,
                 order_id=None,
                 cancel_idempotency_key=None,
                 submission_uncertain=False,

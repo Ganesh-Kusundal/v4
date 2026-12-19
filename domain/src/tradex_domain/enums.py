@@ -110,6 +110,13 @@ class Mode(StrEnum):
     LIVE = "live"
 
 
+class PositionSide(StrEnum):
+    """Direction of an open position or closed round trip ("LONG" | "SHORT")."""
+
+    LONG = "LONG"
+    SHORT = "SHORT"
+
+
 class Timeframe(StrEnum):
     """Single canonical timeframe type."""
 
@@ -199,6 +206,7 @@ __all__ = [
     "OrderSide",
     "OrderStatus",
     "OrderType",
+    "PositionSide",
     "ProductType",
     "TimeInForce",
     "Timeframe",

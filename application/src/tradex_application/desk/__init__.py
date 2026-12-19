@@ -22,7 +22,12 @@ from tradex_application.desk.gates import (
 )
 from tradex_application.desk.proposals import Desk, DeskCandidate, Proposal
 from tradex_application.desk.sizing import PositionPlan, plan_position
-from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
+from tradex_application.desk.types import (
+    Attestations,
+    Candidate,
+    CandidateStatus,
+    MarketEvidence,
+)
 from tradex_application.desk.workspace import (
     ArchivedDay,
     CancelResult,
@@ -54,6 +59,7 @@ __all__ = [
     "CancelResult",
     "Candidate",
     "CandidateInputs",
+    "CandidateStatus",
     "Desk",
     "DeskCandidate",
     "DeskState",

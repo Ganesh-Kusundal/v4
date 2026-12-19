@@ -3,6 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
+
+from tradex_domain.enums import PositionSide
+
+
+class CandidateStatus(StrEnum):
+    """Desk workspace candidate lifecycle; values are the persisted wire strings."""
+
+    RAW = "RAW"
+    ACTIVE_TRADE = "ACTIVE_TRADE"
+    FINAL_WATCHLIST = "FINAL_WATCHLIST"
+    REJECTED = "REJECTED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,7 +28,7 @@ class Candidate:
     total_capital: float = 0.0
     max_risk_pct: float = 1.0
     planned_target: float | None = None
-    side: str = "LONG"  # LONG | SHORT
+    side: str = PositionSide.LONG  # PositionSide.LONG | PositionSide.SHORT
     product_mode: str = "MIS"  # MIS | CNC
     tick_size: float = 0.05
     key_levels_note: str = ""

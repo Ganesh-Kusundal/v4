@@ -31,7 +31,12 @@ from tradex_application.desk.proposals import (
     ProposalStateError,
     ProposalUncertainError,
 )
-from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
+from tradex_application.desk.types import (
+    Attestations,
+    Candidate,
+    CandidateStatus,
+    MarketEvidence,
+)
 from tradex_application.desk.workspace import (
     CATALYST_TYPES,
     ChasingNotConfirmedError,
@@ -130,7 +135,7 @@ def _gate_wire(result: GateResult) -> GateResultResponse:
     )
 
 
-_LOCKED_PLAN = ("FINAL_WATCHLIST", "ACTIVE_TRADE")
+_LOCKED_PLAN = (CandidateStatus.FINAL_WATCHLIST, CandidateStatus.ACTIVE_TRADE)
 
 
 def _clean_symbol(raw: str) -> str:
@@ -194,7 +199,7 @@ def _merge(
     ct = req.catalyst_type if req and req.catalyst_type in CATALYST_TYPES else None
     return HydratableCandidate(
         id=symbol, symbol=symbol, sector=req.sector if req and req.sector else a.sector,
-        status="RAW", source=req.source if req else "",
+        status=CandidateStatus.RAW, source=req.source if req else "",
         attest=Attestations(
             catalyst_type=None if ct == "None" else ct,
             catalyst_description=(req.catalyst_description if req else None) or "",
