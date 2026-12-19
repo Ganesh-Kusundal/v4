@@ -180,8 +180,10 @@ def run_screener(
 def run_breadth(as_of: str, dma: int = 20, timeframe: str = "1d") -> str:
     """Per-day market breadth: % of symbols above N-bar DMA, advances/declines."""
     q = breadth(as_of, dma=dma, timeframe=timeframe)
+    # One row per trading day: the default 1000-row cap is under four years of
+    # history, so ask for the service maximum (execute clamps it).
     out = _rows_payload(
-        _get_service().execute(q.sql, None, require_complete=True)
+        _get_service().execute(q.sql, None, limit=50_000, require_complete=True)
     )
     out["scan"] = q.description
     out["point_in_time_safe"] = True

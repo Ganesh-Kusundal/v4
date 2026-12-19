@@ -98,3 +98,27 @@ def test_mcp_resample_and_breadth(bound_mcp):
     assert breadth_payload["point_in_time_safe"] is True
     assert "bucket" in breadth_payload["columns"]
     assert breadth_payload["row_count"] == 6
+
+
+def test_breadth_and_pattern_load_are_not_cut_by_the_default_row_cap(lake):
+    """Both failed on the real lake: breadth errored past 1000 days, and the
+    pattern load was silently truncated to the alphabetically-first symbols."""
+    from duck_analytics.catalog import DuckDBCatalog
+    from duck_analytics.config import AnalyticsConfig
+    from duck_analytics.patterns import load_daily_closes
+    from duck_analytics.query import QueryService
+
+    cfg = AnalyticsConfig(base_path=lake, default_row_limit=2, max_row_limit=6)
+    catalog = DuckDBCatalog(cfg)
+    try:
+        svc = QueryService(catalog, cfg)
+        set_service(svc, catalog)
+        payload = json.loads(run_breadth(as_of="2026-08-12 23:59:59", dma=2, timeframe="1d"))
+        assert payload["row_count"] == 6  # six days, default cap is 2
+
+        df, dates = load_daily_closes(svc, end="2026-08-12", min_history=1)
+        assert len(df) == 12 and len(dates) == 6  # 12 symbol-days, max cap is 6
+        assert sorted(df["symbol"].unique()) == ["RELIANCE", "TCS"]
+    finally:
+        set_service(None, None)
+        catalog.close()

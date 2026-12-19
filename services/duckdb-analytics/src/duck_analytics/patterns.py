@@ -91,18 +91,30 @@ def load_daily_closes(
     if symbols is not None:
         quoted = ", ".join(quote_literal(s) for s in symbols)
         sym_clause = f"AND symbol IN ({quoted})"
+    # One row per symbol (its days and closes as lists): a row per symbol-day
+    # overran the row cap on the real lake and was cut off alphabetically, so
+    # only the first symbols were ever searched. require_complete makes any
+    # future overrun an error instead of a silently partial search.
     res = svc.execute(
         f"""
-        SELECT symbol, ts::DATE AS d,
-            last(close ORDER BY timestamp) AS close
-        FROM ohlcv
-        WHERE ts::DATE <= DATE '{end}' {sym_clause}
-        GROUP BY symbol, d
-        ORDER BY symbol, d
+        SELECT symbol, list(d ORDER BY d) AS ds, list(close ORDER BY d) AS closes
+        FROM (
+            SELECT symbol, ts::DATE AS d,
+                last(close ORDER BY timestamp) AS close
+            FROM ohlcv
+            WHERE ts::DATE <= DATE '{end}' {sym_clause}
+            GROUP BY symbol, d
+        )
+        GROUP BY symbol
+        ORDER BY symbol
         """,
         limit=50_000,
+        require_complete=True,
     )
-    df = pd.DataFrame(res.rows, columns=["symbol", "d", "close"])
+    df = pd.DataFrame(
+        [(sym, d, c) for sym, ds, closes in res.rows for d, c in zip(ds, closes, strict=True)],
+        columns=["symbol", "d", "close"],
+    )
     dates = sorted(df["d"].unique())
     if len(dates) < min_history:
         raise ValueError(f"only {len(dates)} distinct dates — need {min_history}")
