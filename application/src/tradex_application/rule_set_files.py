@@ -27,8 +27,9 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9-]{2,39}")
 TIMEFRAMES = ("1m", "5m", "15m")
 MAX_SYMBOLS = 10
 MAX_NOTE_CHARS = 2000
-_KEYS = frozenset({"name", "rule_set", "symbols", "timeframe", "note", "source"})
-_REQUIRED = ("name", "rule_set", "symbols", "timeframe")
+_KEYS = frozenset({"name", "rule_set", "symbols", "timeframe", "note", "source", "universe"})
+_REQUIRED = ("name", "rule_set", "timeframe")
+_UNIVERSES = frozenset({"nifty500"})
 
 
 class RuleSetFileError(ValueError):
@@ -43,19 +44,22 @@ class RuleSetFile:
     timeframe: str
     note: str = ""
     source: Mapping[str, Any] | None = None
+    universe: str | None = None
 
     @property
     def identity(self) -> str:
-        body = {
+        body: dict[str, Any] = {
             "rule_set": self.rule_set.to_dict(),
             "symbols": list(self.symbols),
             "timeframe": self.timeframe,
         }
+        if self.universe is not None:
+            body["universe"] = self.universe
         canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
         return f"ruleset:{self.name}@{hashlib.sha256(canonical.encode()).hexdigest()[:12]}"
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "name": self.name,
             "rule_set": self.rule_set.to_dict(),
             "symbols": list(self.symbols),
@@ -63,6 +67,9 @@ class RuleSetFile:
             "note": self.note,
             "source": None if self.source is None else dict(self.source),
         }
+        if self.universe is not None:
+            out["universe"] = self.universe
+        return out
 
 
 def rule_sets_dir() -> Path:
@@ -124,7 +131,19 @@ def parse_rule_set_file(data: Mapping[str, Any]) -> RuleSetFile:
         rule_set = RuleSet.from_dict(data["rule_set"])
     except (RuleSetError, TypeError) as exc:
         raise RuleSetFileError(f"rule_set: {exc}") from exc
-    symbols = _check_symbols(data["symbols"])
+    universe = data.get("universe")
+    if universe is not None and (not isinstance(universe, str) or universe not in _UNIVERSES):
+        raise RuleSetFileError(f"universe: expected null or one of {sorted(_UNIVERSES)}, got {universe!r}")
+    if universe is None:
+        if "symbols" not in data:
+            raise RuleSetFileError("missing key(s): ['symbols']")
+        symbols = _check_symbols(data["symbols"])
+    else:
+        raw_symbols = data.get("symbols", ())
+        if isinstance(raw_symbols, (list, tuple)) and len(raw_symbols) == 0:
+            symbols = ()
+        else:
+            symbols = _check_symbols(raw_symbols)
     if data["timeframe"] not in TIMEFRAMES:
         raise RuleSetFileError(f"timeframe: one of {TIMEFRAMES}, got {data['timeframe']!r}")
     note = data.get("note", "")
@@ -134,7 +153,13 @@ def parse_rule_set_file(data: Mapping[str, Any]) -> RuleSetFile:
     if source is not None:
         _check_source(source)
     return RuleSetFile(
-        name, rule_set, symbols, data["timeframe"], note, None if source is None else dict(source)
+        name,
+        rule_set,
+        symbols,
+        data["timeframe"],
+        note,
+        None if source is None else dict(source),
+        universe,
     )
 
 

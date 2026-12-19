@@ -9,10 +9,11 @@ keeps its state per instrument) and one ``SquareOff``, sized at the rule set's
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields, replace
-from datetime import datetime
+from datetime import date, datetime, time
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Protocol
 
 from tradex_application.backtest_runs import BacktestTape
@@ -22,12 +23,16 @@ from tradex_domain import Candle, Money, Timeframe
 from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.instruments import Equity
 from tradex_domain.rule_set import RuleSet
+from tradex_domain.selector import DailyWatchlist, SelectorSpec
 from tradex_domain.timeframe import interval_seconds
 from tradex_execution.fee_processor import FeeProcessor
 from tradex_execution.fees import FeeCalculator
+from tradex_market_data.intraday_selector import select_intraday_watchlists
+from tradex_market_data.paths import datalake_root
 from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_replay.backtest import BacktestResult
 from tradex_strategy.core.rule_gate import SkippedSetup
+from tradex_strategy.core.square_off import parse_square_off
 
 from tradex_agent.tools import build_backtest_engine
 
@@ -81,17 +86,62 @@ def make_run_fn(
     capital: Decimal = Decimal("1000000"),
     cost_multiplier: float = 1.0,
     square_off: str | None = DEFAULT_SQUARE_OFF,
+    lake_root: Path | None = None,
+    universe_symbols: Sequence[str] | None = None,
 ) -> RunFn:
     """A run function with the hard rails fixed: capital, costs and the square-off."""
+    watchlist_cache: dict[
+        tuple[str, date, date, tuple[str, ...] | None], dict[date, DailyWatchlist]
+    ] = {}
+
+    def watchlists_for(
+        spec: SelectorSpec,
+        start: date,
+        end: date,
+        pool: tuple[str, ...] | None,
+    ) -> dict[date, DailyWatchlist]:
+        key = (spec.selector_hash, start, end, pool)
+        if key not in watchlist_cache:
+            root = lake_root if lake_root is not None else datalake_root()
+            watchlist_cache[key] = select_intraday_watchlists(
+                root, spec, start, end, symbols=pool
+            )
+        return watchlist_cache[key]
 
     def run(
         rule_set: RuleSet, bars: Sequence[Candle], warmup: Sequence[Candle] = ()
     ) -> BrainResult:
         events = [*warmup, *bars]
+        watchlist_fn: Callable[[date], frozenset[str] | None] | None = None
+        scan_time: time | None = None
+        warmup_count = len(warmup)
+        if rule_set.selector is not None and events:
+            start = events[0].timestamp.date()
+            end = events[-1].timestamp.date()
+            pool = (
+                tuple(universe_symbols)
+                if universe_symbols is not None
+                else tuple(sorted({bar.instrument.symbol for bar in events}))
+            )
+            watchlists = watchlists_for(rule_set.selector, start, end, pool)
+            union_symbols = frozenset(s for wl in watchlists.values() for s in wl.picks)
+            events = [bar for bar in events if bar.instrument.symbol in union_symbols]
+            warmup_count = sum(1 for bar in warmup if bar.instrument.symbol in union_symbols)
+            watchlist_fn = lambda d: (  # noqa: E731
+                frozenset(str(Equity.of("NSE", s).instrument_id) for s in watchlists[d].picks)
+                if d in watchlists
+                else frozenset()
+            )
+            scan_time = parse_square_off(rule_set.selector.scan_time)
         instruments = {bar.instrument.instrument_id: bar.instrument for bar in events}
         seconds = interval_seconds(events[0].timeframe) if events else 60
         gated = build_gated_strategy(
-            rule_set, instruments, interval_seconds=seconds, square_off=square_off
+            rule_set,
+            instruments,
+            interval_seconds=seconds,
+            square_off=square_off,
+            watchlist=watchlist_fn,
+            scan_time=scan_time,
         )
         gate, strategy = gated.gate, gated.strategy
         engine = build_backtest_engine(
@@ -102,7 +152,7 @@ def make_run_fn(
         )
         tape = BacktestTape(
             events,
-            warmup_count=len(warmup),
+            warmup_count=warmup_count,
             window_start=bars[0].timestamp if bars else None,
         )
         result = engine.run(strategy, tape)

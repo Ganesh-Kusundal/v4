@@ -28,6 +28,7 @@ from tradex_domain import Candle, Timeframe
 from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.rule_set import (
     MENU,
+    SELECTOR_MENU,
     STRATEGY_PARAM_GRIDS,
     FieldSpec,
     RuleDiff,
@@ -60,6 +61,7 @@ class BrainConfig:
     min_round_trips: int = 30
     max_proposals: int = 2
     square_off: str | None = DEFAULT_SQUARE_OFF
+    universe: str | None = None
 
 
 @dataclass(frozen=True)
@@ -160,9 +162,12 @@ def adopts(
     return True, f"net P&L {pnl:g} beats {now:g}; every adoption rule holds"
 
 
-def _menu(strategy_id: str) -> Mapping[str, FieldSpec]:
+def _menu(strategy_id: str, *, has_selector: bool = False) -> Mapping[str, FieldSpec]:
     drop = {"strategy_id"} | (set() if strategy_id in SIZES_BY_RISK else {"risk_fraction"})
-    return {k: v for k, v in MENU.items() if k not in drop}
+    base = {k: v for k, v in MENU.items() if k not in drop}
+    if has_selector:
+        return {**base, **SELECTOR_MENU}
+    return base
 
 
 def neighbour_proposer(context: ProposalContext) -> Sequence[Proposal]:
@@ -280,8 +285,13 @@ def run_slice(
 
     tried = ledger.tried(run_id)
     seen = {t["rule_hash"] for t in tried}
-    context = ProposalContext(rule_set, diagnostics, tuple(tried), _menu(rule_set.strategy_id),
-                              config.max_proposals)
+    context = ProposalContext(
+        rule_set,
+        diagnostics,
+        tuple(tried),
+        _menu(rule_set.strategy_id, has_selector=rule_set.selector is not None),
+        config.max_proposals,
+    )
     for n, proposal in enumerate(proposer(context)):
         record = dict(
             source=getattr(proposer, "__name__", "proposer"), prompt=proposal.prompt,

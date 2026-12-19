@@ -29,6 +29,8 @@ from tradex_domain import Candle
 from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.paths import default_runtime_dir
 from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
+from tradex_domain.selector import SelectorSpec
+from tradex_domain.universe import load_universe
 from tradex_execution.brain_ledger import BrainLedger
 from tradex_execution.validation_report_store import ValidationReportStore
 from tradex_replay.brain import (
@@ -87,7 +89,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     run = commands.add_parser("run", help="walk the evolution loop, then validate on the holdout")
     run.add_argument("--strategy", required=True, choices=sorted(STRATEGY_PARAM_GRIDS))
-    run.add_argument("--symbols", required=True, help="comma separated NSE symbols")
+    run.add_argument("--symbols", default=None, help="comma separated NSE symbols")
+    run.add_argument("--universe", choices=["nifty500"], default=None,
+                     help="named symbol universe (requires --selector)")
+    run.add_argument("--selector", action="store_true",
+                     help="enable dynamic intraday candidate selector")
     run.add_argument("--timeframe", default="5m")
     run.add_argument("--from", dest="start", required=True, type=date.fromisoformat)
     run.add_argument("--to", dest="end", required=True, type=date.fromisoformat)
@@ -183,6 +189,15 @@ def _print_cycle(c: CycleOutcome) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.symbols and args.universe:
+        print("cannot combine --symbols and --universe")
+        return 1
+    if not args.symbols and not args.universe:
+        print("provide --symbols or --universe nifty500 --selector")
+        return 1
+    if args.universe and not args.selector:
+        print("--universe requires --selector")
+        return 1
     started = clock.monotonic()
     proposer = neighbour_proposer
     if args.proposer == "model" and not args.replay:
@@ -196,12 +211,21 @@ def run(args: argparse.Namespace) -> int:
             print(f"--proposer model: {exc}")
             return 1
     square_off = None if args.no_square_off else DEFAULT_SQUARE_OFF
-    config = BrainConfig(
-        symbols=tuple(s.strip() for s in args.symbols.split(",") if s.strip()),
-        timeframe=args.timeframe, start=args.start, end=args.end,
-        square_off=square_off,
+    symbols = (
+        tuple(e.symbol for e in load_universe(args.universe))
+        if args.universe
+        else tuple(s.strip() for s in args.symbols.split(",") if s.strip())
     )
-    seed = RuleSet(strategy_id=args.strategy, params=full_params(args.strategy))
+    config = BrainConfig(
+        symbols=symbols,
+        timeframe=args.timeframe, start=args.start, end=args.end,
+        square_off=square_off, universe=args.universe,
+    )
+    seed = RuleSet(
+        strategy_id=args.strategy,
+        params=full_params(args.strategy),
+        selector=SelectorSpec() if args.selector else None,
+    )
     run_fn = make_run_fn(capital=config.capital, square_off=square_off)
     stress_fn = make_run_fn(
         capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER, square_off=square_off
@@ -258,6 +282,7 @@ def _replay_mismatch(
     """Why a replay of *original* with these arguments would not re-parse its replies."""
     stored = dict(original["config"])
     stored.setdefault("square_off", DEFAULT_SQUARE_OFF)
+    stored.setdefault("universe", None)
     name = stored.pop("proposer", None) or next(  # runs from before the name was stored
         (p["source"] for p in ledger.proposals(original["run_id"])), "").removesuffix("_proposer")
     if name != "model":
