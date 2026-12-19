@@ -193,7 +193,7 @@ def test_reported_equity_is_only_the_in_force_versions_results(ledger):
 def test_every_tested_candidate_is_a_trial(ledger):
     run, _, _, _ = _run(ledger, ADOPT_8)
     ran = [p for p in ledger.proposals(run) if p["status"] in ("tested", "adopted", "rejected")]
-    assert len(ran) == 4  # 2 on slice 0, 2 on slice 1, slice 2 has no untried neighbour
+    assert len(ran) == 6  # 2 on slice 0, 2 on slice 1, 2 menu switches on slice 2
     assert len(ledger.trial_sharpes(run)) == len(ran)
 
 
@@ -256,7 +256,7 @@ def test_final_validation_uses_all_trials_for_the_deflated_sharpe_and_only_holdo
     )]
     holdout_sharpe = 2.5  # the warm run over the holdout bars only (not the walk's own run)
     trials = ledger.trial_sharpes(run)
-    assert len(trials) == 4
+    assert len(trials) == 6
     expected = deflated_sharpe([*trials, holdout_sharpe], observed=holdout_sharpe)
     assert report.deflated_sharpe == pytest.approx(expected.value)
     assert ledger.get_run(run)["state"] == "validated"

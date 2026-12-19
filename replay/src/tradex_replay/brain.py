@@ -229,6 +229,8 @@ def _try_propose(
     hypothesis: str,
     out: list[Proposal],
 ) -> None:
+    if "risk_fraction" in diff.changes and rule_set.strategy_id not in SIZES_BY_RISK:
+        return
     if not all(k in menu or (k.startswith("params.") and "params" in menu) for k in diff.changes):
         return
     try:
@@ -247,6 +249,8 @@ def neighbour_proposer(context: ProposalContext) -> Sequence[Proposal]:
     seen = {t["rule_hash"] for t in context.tried}
     out: list[Proposal] = []
     limit = context.max_proposals
+    if limit <= 0:
+        return []
     scorecard_pnl = context.diagnostics.get("scorecard", {}).get("net_pnl", 0)
 
     bad_rows = sorted(

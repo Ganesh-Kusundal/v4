@@ -115,6 +115,29 @@ def test_neighbour_proposer_respects_risk_fraction_only_when_in_menu():
     assert len(proposals) == 2
     assert all("risk_fraction" in p.diff.changes for p in proposals)
 
+    # Even if a caller passes risk_fraction in menu for a strategy not in SIZES_BY_RISK, skip it
+    sma = RuleSet(strategy_id="sma_cross", params={"fast": 5, "slow": 20})
+    ctx_sma = ProposalContext(
+        rule_set=sma,
+        diagnostics=_diag(net_pnl=10.0),
+        tried=[{"rule_hash": sma.rule_hash}],
+        menu={"risk_fraction": MENU["risk_fraction"]},
+        max_proposals=2,
+    )
+    assert list(neighbour_proposer(ctx_sma)) == []
+
+
+def test_neighbour_proposer_returns_empty_when_max_proposals_non_positive():
+    seed = RuleSet(strategy_id="sma_cross", params={"fast": 5, "slow": 20})
+    ctx = ProposalContext(
+        rule_set=seed,
+        diagnostics=_diag(net_pnl=10.0),
+        tried=[{"rule_hash": seed.rule_hash}],
+        menu=_menu("sma_cross"),
+        max_proposals=0,
+    )
+    assert list(neighbour_proposer(ctx)) == []
+
 
 def test_neighbour_proposer_is_deterministic_and_skips_tried_hashes():
     seed = RuleSet(strategy_id="sma_cross", params={"fast": 5, "slow": 20})
