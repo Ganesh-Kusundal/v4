@@ -38,7 +38,7 @@ from tradex_execution.brain_ledger import BrainLedger
 
 #: Strategies that declare a stop, so ``risk_fraction`` sizes them; the rest
 #: size without it and the proposer is not offered it.
-SIZES_BY_RISK = frozenset({"bracket_breakout"})
+SIZES_BY_RISK = frozenset({"bracket_breakout", "ema_cross_long"})
 
 LoadBars = Callable[[Sequence[str], str, datetime, datetime], list[Candle]]
 #: ``run_fn(rule_set, bars, warmup=())`` -> a ``BacktestResult``.
