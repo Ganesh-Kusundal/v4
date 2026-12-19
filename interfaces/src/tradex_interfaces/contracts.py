@@ -417,6 +417,28 @@ class LakeQueryResponse(_LakeEnvelope):
     point_in_time_safe: bool
 
 
+class LakeSchemaResponse(_LakeEnvelope):
+    """``GET /api/lake/schema`` success envelope."""
+
+    view: str
+    columns: list[dict[str, str]]
+
+
+class LakeSymbolsResponse(_LakeEnvelope):
+    """``GET /api/lake/symbols`` success envelope."""
+
+    symbols: list[str]
+    count: int
+
+
+class LakeDateRangeResponse(_LakeEnvelope):
+    """``GET /api/lake/date-range/{symbol}`` success envelope."""
+
+    symbol: str
+    start: str
+    end: str
+
+
 class LakeBreadthResponse(_LakeEnvelope):
     """``POST /api/lake/breadth`` success envelope."""
 

@@ -2827,6 +2827,42 @@
         "title": "LakeBacktestIntradayScreenerResponse",
         "type": "object"
       },
+      "LakeBarsRequest": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "limit": {
+            "default": 5000,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "timeframe": {
+            "default": "1d",
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "symbols"
+        ],
+        "title": "LakeBarsRequest",
+        "type": "object"
+      },
       "LakeBreadthRequest": {
         "properties": {
           "days": {
@@ -2993,6 +3029,53 @@
           "via"
         ],
         "title": "LakeCorrelationResponse",
+        "type": "object"
+      },
+      "LakeDateRangeResponse": {
+        "additionalProperties": true,
+        "description": "``GET /api/lake/date-range/{symbol}`` success envelope.",
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "start",
+          "end"
+        ],
+        "title": "LakeDateRangeResponse",
         "type": "object"
       },
       "LakeGapSyncRequest": {
@@ -3867,6 +3950,54 @@
         "title": "LakeRunIntradayScreenerResponse",
         "type": "object"
       },
+      "LakeSchemaResponse": {
+        "additionalProperties": true,
+        "description": "``GET /api/lake/schema`` success envelope.",
+        "properties": {
+          "columns": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "columns"
+        ],
+        "title": "LakeSchemaResponse",
+        "type": "object"
+      },
       "LakeSimulatePortfolioResponse": {
         "additionalProperties": true,
         "description": "``POST /api/lake/simulate-portfolio`` success envelope.",
@@ -4071,6 +4202,51 @@
           "via"
         ],
         "title": "LakeSimulateResponse",
+        "type": "object"
+      },
+      "LakeSymbolsResponse": {
+        "additionalProperties": true,
+        "description": "``GET /api/lake/symbols`` success envelope.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbols",
+          "count"
+        ],
+        "title": "LakeSymbolsResponse",
         "type": "object"
       },
       "LiveOrdersRequest": {
@@ -7189,91 +7365,7 @@
         "type": "object"
       },
       "RuleSetDto": {
-        "additionalProperties": false,
-        "description": "``RuleSet.to_dict()``: its decimals travel as strings, as the ledger stores them.",
-        "properties": {
-          "entry_window": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Entry Window",
-            "type": "array"
-          },
-          "gap_max_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gap Max Pct"
-          },
-          "loss_cooldown_bars": {
-            "title": "Loss Cooldown Bars",
-            "type": "integer"
-          },
-          "min_rel_volume": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Min Rel Volume"
-          },
-          "params": {
-            "additionalProperties": true,
-            "title": "Params",
-            "type": "object"
-          },
-          "regime_filter": {
-            "title": "Regime Filter",
-            "type": "string"
-          },
-          "risk_fraction": {
-            "title": "Risk Fraction",
-            "type": "string"
-          },
-          "side": {
-            "title": "Side",
-            "type": "string"
-          },
-          "strategy_id": {
-            "title": "Strategy Id",
-            "type": "string"
-          },
-          "time_exit_bars": {
-            "title": "Time Exit Bars",
-            "type": "integer"
-          },
-          "version": {
-            "title": "Version",
-            "type": "integer"
-          },
-          "vwap_side": {
-            "title": "Vwap Side",
-            "type": "string"
-          }
-        },
-        "required": [
-          "strategy_id",
-          "params",
-          "side",
-          "regime_filter",
-          "vwap_side",
-          "entry_window",
-          "gap_max_pct",
-          "min_rel_volume",
-          "loss_cooldown_bars",
-          "time_exit_bars",
-          "risk_fraction",
-          "version"
-        ],
-        "title": "RuleSetDto",
+        "additionalProperties": true,
         "type": "object"
       },
       "RunConfigDto": {
@@ -11293,6 +11385,48 @@
         ]
       }
     },
+    "/api/lake/bars": {
+      "post": {
+        "description": "OHLCV bars for up to 50 symbols, rolled up from 1-minute bars to ``timeframe``.",
+        "operationId": "lake_bars_api_lake_bars_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LakeBarsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakeQueryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lake Bars",
+        "tags": [
+          "lake"
+        ]
+      }
+    },
     "/api/lake/breadth": {
       "post": {
         "operationId": "lake_breadth_api_lake_breadth_post",
@@ -11370,6 +11504,49 @@
           }
         },
         "summary": "Lake Correlation",
+        "tags": [
+          "lake"
+        ]
+      }
+    },
+    "/api/lake/date-range/{symbol}": {
+      "get": {
+        "description": "First and last stored bar for one symbol.",
+        "operationId": "lake_date_range_api_lake_date_range__symbol__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakeDateRangeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lake Date Range",
         "tags": [
           "lake"
         ]
@@ -11642,6 +11819,50 @@
         ]
       }
     },
+    "/api/lake/schema": {
+      "get": {
+        "description": "Columns of a lake view: ``ohlcv`` (session bars) or ``ohlcv_raw`` (everything stored).",
+        "operationId": "lake_schema_api_lake_schema_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "ohlcv",
+              "title": "View",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakeSchemaResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lake Schema",
+        "tags": [
+          "lake"
+        ]
+      }
+    },
     "/api/lake/simulate": {
       "post": {
         "operationId": "lake_simulate_api_lake_simulate_post",
@@ -11719,6 +11940,28 @@
           }
         },
         "summary": "Lake Simulate Portfolio",
+        "tags": [
+          "lake"
+        ]
+      }
+    },
+    "/api/lake/symbols": {
+      "get": {
+        "description": "Every symbol the lake holds.",
+        "operationId": "lake_symbols_api_lake_symbols_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakeSymbolsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Lake Symbols",
         "tags": [
           "lake"
         ]
