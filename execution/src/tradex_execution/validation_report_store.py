@@ -83,6 +83,7 @@ REPORT_COLUMNS: tuple[str, ...] = (
     "param_stability_share_of_grid",
     "net_pnl_at_2x_costs",
     "bar_frequency",
+    "profile",
     "survives_2x_costs",
     "passed",
     "failures",
@@ -157,9 +158,10 @@ class ValidationReportRow:
     stored_passed: bool
     stored_failures: tuple[str, ...]
     created_at: str
+    profile: str = "intraday"
 
     #: What a report is rebuilt from: identity and metrics, never the verdict.
-    METRIC_FIELDS: ClassVar[tuple[str, ...]] = _METRIC_ATTRIBUTES
+    METRIC_FIELDS: ClassVar[tuple[str, ...]] = (*_METRIC_ATTRIBUTES, "profile")
 
     def as_report_kwargs(self) -> dict[str, Any]:
         """Constructor arguments for a report rebuilt from this row.
@@ -215,6 +217,7 @@ class ValidationReportStore:
         param_stability_share_of_grid REAL    NOT NULL,
         net_pnl_at_2x_costs           REAL    NOT NULL,
         bar_frequency                 TEXT    NOT NULL,
+        profile                       TEXT    NOT NULL DEFAULT 'intraday',
         survives_2x_costs             INTEGER NOT NULL,
         passed                        INTEGER NOT NULL,
         failures                      TEXT    NOT NULL,
@@ -248,6 +251,17 @@ class ValidationReportStore:
         self._conn.row_factory = sqlite3.Row
         configure_sqlite(self._conn)
         self._conn.executescript(self._DDL)
+        cols = {
+            row["name"]
+            for row in self._conn.execute(
+                "PRAGMA table_info(tradex_validation_report)"
+            ).fetchall()
+        }
+        if "profile" not in cols:
+            self._conn.execute(
+                "ALTER TABLE tradex_validation_report "
+                "ADD COLUMN profile TEXT NOT NULL DEFAULT 'intraday'"
+            )
         self._conn.commit()
         self._lock = threading.Lock()
 
@@ -292,6 +306,8 @@ class ValidationReportStore:
                 "carries no value. Every field the row holds is a field the "
                 "promotion bar reads, so a report missing one is not a report."
             )
+        profile = getattr(report, "profile", None)
+        values["profile"] = str(profile) if profile is not None else "intraday"
         return values
 
     # ------------------------------------------------------------------- reads
@@ -340,18 +356,28 @@ class ValidationReportStore:
         ).fetchone()
         return self._report(row) if row else None
 
-    def latest(self, strategy_id: str) -> Any | None:
+    def latest(
+        self, strategy_id: str, *, profile: str | None = None
+    ) -> Any | None:
         """The most recently written report for a strategy, or ``None``.
 
         A strategy is judged on the parameter set it was last evaluated with, so
         this is what a promotion question resolves to.  Rehydrated, like
         :meth:`get`.
         """
-        row = self._conn.execute(
-            "SELECT * FROM tradex_validation_report WHERE strategy_id = ? "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            (strategy_id,),
-        ).fetchone()
+        if profile is not None:
+            row = self._conn.execute(
+                "SELECT * FROM tradex_validation_report "
+                "WHERE strategy_id = ? AND profile = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (strategy_id, profile),
+            ).fetchone()
+        else:
+            row = self._conn.execute(
+                "SELECT * FROM tradex_validation_report WHERE strategy_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (strategy_id,),
+            ).fetchone()
         return self._report(row) if row else None
 
     def all_for(self, strategy_id: str) -> list[Any]:
@@ -395,23 +421,30 @@ class ValidationReportStore:
         ).fetchone()
         return int(row[0]) if row else 0
 
-    def promotion_status(self, strategy_id: str) -> str:
+    def promotion_status(
+        self, strategy_id: str, profile: str = "intraday"
+    ) -> str:
         """``passed``, ``not_promoted`` or ``not_evaluated``.
 
         Reads the **rehydrated** report, so the answer is the promotion bar
         applied to the stored metrics rather than the verdict column someone
         wrote.  ``not_evaluated`` is a first class answer, not a missing one: a
         strategy nobody has run has no report, and the safety surface shows it
-        as not promotable rather than as a gap.
+        as not promotable rather than as a gap.  Defaults to ``"intraday"`` so
+        swing reports never satisfy intraday live promotion.
         """
-        report = self.latest(strategy_id)
+        report = self.latest(strategy_id, profile=profile)
         if report is None:
+            return "not_evaluated"
+        if getattr(report, "profile", "intraday") != profile:
             return "not_evaluated"
         return "passed" if bool(getattr(report, "passed", False)) else "not_promoted"
 
-    def is_promotable(self, strategy_id: str) -> bool:
-        """Whether this store holds a passing report for *strategy_id*."""
-        return self.promotion_status(strategy_id) == "passed"
+    def is_promotable(
+        self, strategy_id: str, profile: str = "intraday"
+    ) -> bool:
+        """Whether this store holds a passing report for *strategy_id* under *profile*."""
+        return self.promotion_status(strategy_id, profile=profile) == "passed"
 
     def connection(self) -> sqlite3.Connection:
         """The underlying connection — diagnostics and integrity checks only."""
@@ -459,4 +492,5 @@ def _to_row(row: sqlite3.Row) -> ValidationReportRow:
         stored_passed=bool(record["passed"]),
         stored_failures=tuple(json.loads(record["failures"])),
         created_at=str(record["created_at"]),
+        profile=str(record["profile"]) if record.get("profile") is not None else "intraday",
     )

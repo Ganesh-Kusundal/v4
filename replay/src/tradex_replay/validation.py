@@ -111,6 +111,7 @@ def generate_validation_report(
     warmup_bars: int = DEFAULT_WARMUP_BARS,
     report_id: str | None = None,
     store: ValidationReportStore | None = None,
+    profile: str = "intraday",
 ) -> TradeValidationReport:
     """Walk forward over bar-indexed windows and produce the promotion report.
 
@@ -152,6 +153,7 @@ def generate_validation_report(
         param_stability_share_of_grid=param_stability_share_of_grid,
         report_id=report_id,
         store=store,
+        profile=profile,
     )
 
 
@@ -171,6 +173,7 @@ def generate_validation_report_by_date(
     warmup_bars: int = DEFAULT_WARMUP_BARS,
     report_id: str | None = None,
     store: ValidationReportStore | None = None,
+    profile: str = "intraday",
 ) -> TradeValidationReport:
     """Walk forward over calendar-date windows and produce the promotion report.
 
@@ -245,6 +248,7 @@ def generate_validation_report_by_date(
         param_stability_share_of_grid=param_stability_share_of_grid,
         report_id=report_id,
         store=store,
+        profile=profile,
     )
 
 
@@ -296,6 +300,7 @@ def _build(
     param_stability_share_of_grid: float,
     report_id: str | None,
     store: ValidationReportStore | None,
+    profile: str = "intraday",
 ) -> TradeValidationReport:
     """Assemble the report from a walk-forward run and the same windows."""
     windows = [segment for _train_data, segment in segments]
@@ -346,6 +351,7 @@ def _build(
             param_stability_share_of_grid=float(param_stability_share_of_grid),
             net_pnl_at_2x_costs=net_pnl_at_2x_costs,
             bar_frequency=walk.bar_frequency,
+            profile=profile,
             **report_statistics(
                 trips, equity_curve=curve, frequency=walk.bar_frequency
             ),
