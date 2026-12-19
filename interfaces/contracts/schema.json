@@ -210,6 +210,368 @@
         "title": "BacktestResponse",
         "type": "object"
       },
+      "BatchFundamentalsRequest": {
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "instruments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Instruments",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "instruments"
+        ],
+        "title": "BatchFundamentalsRequest",
+        "type": "object"
+      },
+      "BatchFundamentalsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FundamentalsBatchItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BatchFundamentalsResponse",
+        "type": "object"
+      },
+      "BatchHistoryItem": {
+        "additionalProperties": true,
+        "properties": {
+          "bars": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bars"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "cached": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage"
+          },
+          "degraded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "instrument": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          }
+        },
+        "title": "BatchHistoryItem",
+        "type": "object"
+      },
+      "BatchHistoryItemRequest": {
+        "properties": {
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "fill_gaps": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Gaps"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "instrument": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "source": {
+            "default": "auto",
+            "title": "Source",
+            "type": "string"
+          },
+          "timeframe": {
+            "default": "1m",
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "title": "BatchHistoryItemRequest",
+        "type": "object"
+      },
+      "BatchHistoryRequest": {
+        "properties": {
+          "fill_gaps": {
+            "default": false,
+            "title": "Fill Gaps",
+            "type": "boolean"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/BatchHistoryItemRequest"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Requests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests"
+        ],
+        "title": "BatchHistoryRequest",
+        "type": "object"
+      },
+      "BatchQuotesRequest": {
+        "description": "Batch quote request for up to 500 instruments.",
+        "properties": {
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "instruments": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Instruments",
+            "type": "array"
+          },
+          "max_age_seconds": {
+            "default": 4.0,
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Max Age Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "instruments"
+        ],
+        "title": "BatchQuotesRequest",
+        "type": "object"
+      },
+      "BatchQuotesResponse": {
+        "additionalProperties": true,
+        "description": "Batch quote response mapping instrument id -> MarketQuote.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "errors": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "quotes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MarketQuote"
+            },
+            "title": "Quotes",
+            "type": "object"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quotes",
+          "errors",
+          "count",
+          "ts"
+        ],
+        "title": "BatchQuotesResponse",
+        "type": "object"
+      },
       "BracketOrderRequestDto": {
         "additionalProperties": false,
         "properties": {
@@ -862,6 +1224,73 @@
         "title": "DeskEvaluateRequest",
         "type": "object"
       },
+      "DeskImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "catalyst_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalyst Description"
+          },
+          "catalyst_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalyst Type"
+          },
+          "orb_minutes": {
+            "default": 15,
+            "enum": [
+              15,
+              30
+            ],
+            "title": "Orb Minutes",
+            "type": "integer"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "source": {
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbols",
+          "source"
+        ],
+        "title": "DeskImportRequest",
+        "type": "object"
+      },
       "DeskProposeRequest": {
         "additionalProperties": false,
         "properties": {
@@ -876,10 +1305,59 @@
         "title": "DeskProposeRequest",
         "type": "object"
       },
+      "DeskRefreshRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids"
+          }
+        },
+        "title": "DeskRefreshRequest",
+        "type": "object"
+      },
+      "DeskStatePutRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "additionalProperties": true,
+            "title": "State",
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision",
+          "state"
+        ],
+        "title": "DeskStatePutRequest",
+        "type": "object"
+      },
       "DeskWorkspaceResponse": {
         "additionalProperties": true,
         "description": "Hydrated desk workspace (state + re-evaluated candidates).",
         "properties": {
+          "archived_days": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Archived Days",
+            "type": "array"
+          },
           "candidates": {
             "items": {
               "additionalProperties": true,
@@ -887,6 +1365,24 @@
             },
             "title": "Candidates",
             "type": "array"
+          },
+          "guardrails": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Guardrails",
+            "type": "array"
+          },
+          "import_errors": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Import Errors",
+            "type": "object"
           },
           "is_no_trade_day": {
             "anyOf": [
@@ -899,6 +1395,47 @@
             ],
             "title": "Is No Trade Day"
           },
+          "journal_analytics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journal Analytics"
+          },
+          "journal_entries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Journal Entries",
+            "type": "array"
+          },
+          "last_loss_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Loss Symbol"
+          },
+          "news_events": {
+            "items": {},
+            "title": "News Events",
+            "type": "array"
+          },
+          "no_trade_banner": {
+            "default": false,
+            "title": "No Trade Banner",
+            "type": "boolean"
+          },
           "passing_count": {
             "anyOf": [
               {
@@ -909,6 +1446,16 @@
               }
             ],
             "title": "Passing Count"
+          },
+          "revenge_cooldown_active": {
+            "default": false,
+            "title": "Revenge Cooldown Active",
+            "type": "boolean"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
           },
           "schema_version": {
             "default": "1.0.0",
@@ -922,6 +1469,18 @@
             },
             "title": "Sectors",
             "type": "array"
+          },
+          "trading_day": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trading Day"
           },
           "watchlist_count": {
             "anyOf": [
@@ -1148,6 +1707,87 @@
         "title": "EquityPoint",
         "type": "object"
       },
+      "ExpiredCandlesResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "broker": {
+            "title": "Broker",
+            "type": "string"
+          },
+          "candles": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Candles",
+            "type": "array"
+          },
+          "from": {
+            "title": "From",
+            "type": "string"
+          },
+          "interval": {
+            "title": "Interval",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "interval",
+          "from",
+          "to",
+          "candles",
+          "broker"
+        ],
+        "title": "ExpiredCandlesResponse",
+        "type": "object"
+      },
+      "ExpiredContractsResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "broker": {
+            "title": "Broker",
+            "type": "string"
+          },
+          "contracts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Contracts",
+            "type": "array"
+          },
+          "expiry": {
+            "title": "Expiry",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "underlying": {
+            "title": "Underlying",
+            "type": "string"
+          }
+        },
+        "required": [
+          "underlying",
+          "expiry",
+          "kind",
+          "contracts",
+          "broker"
+        ],
+        "title": "ExpiredContractsResponse",
+        "type": "object"
+      },
       "FinalReportDto": {
         "additionalProperties": false,
         "properties": {
@@ -1168,6 +1808,98 @@
           "criteria"
         ],
         "title": "FinalReportDto",
+        "type": "object"
+      },
+      "FundamentalsBatchItem": {
+        "additionalProperties": true,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument"
+        ],
+        "title": "FundamentalsBatchItem",
+        "type": "object"
+      },
+      "FundamentalsResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "derived": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument",
+          "fields"
+        ],
+        "title": "FundamentalsResponse",
         "type": "object"
       },
       "FutureChainResponse": {
@@ -3359,6 +4091,204 @@
         "title": "LiveOrdersRequest",
         "type": "object"
       },
+      "LiveSyncStatusResponse": {
+        "additionalProperties": true,
+        "description": "Status of startup catch-up and live 1-minute incremental sync.",
+        "properties": {
+          "bars_pending": {
+            "default": 0,
+            "title": "Bars Pending",
+            "type": "integer"
+          },
+          "bars_rejected": {
+            "default": 0,
+            "title": "Bars Rejected",
+            "type": "integer"
+          },
+          "bars_skipped_incomplete": {
+            "default": 0,
+            "title": "Bars Skipped Incomplete",
+            "type": "integer"
+          },
+          "bars_written_total": {
+            "default": 0,
+            "title": "Bars Written Total",
+            "type": "integer"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "catchup_cutoff_ist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catchup Cutoff Ist"
+          },
+          "catchup_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catchup Error"
+          },
+          "catchup_finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catchup Finished At"
+          },
+          "catchup_in_progress": {
+            "default": false,
+            "title": "Catchup In Progress",
+            "type": "boolean"
+          },
+          "catchup_report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catchup Report"
+          },
+          "catchup_retry_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catchup Retry At"
+          },
+          "catchup_started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catchup Started At"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "last_bar_minute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Bar Minute"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_quote_count": {
+            "default": 0,
+            "title": "Last Quote Count",
+            "type": "integer"
+          },
+          "last_quote_error_count": {
+            "default": 0,
+            "title": "Last Quote Error Count",
+            "type": "integer"
+          },
+          "last_quote_poll_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Quote Poll At"
+          },
+          "poll_interval_s": {
+            "default": 5.0,
+            "title": "Poll Interval S",
+            "type": "number"
+          },
+          "quote_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Error"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "universe_count": {
+            "default": 0,
+            "title": "Universe Count",
+            "type": "integer"
+          },
+          "write_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Error"
+          }
+        },
+        "required": [
+          "enabled",
+          "state"
+        ],
+        "title": "LiveSyncStatusResponse",
+        "type": "object"
+      },
       "LlmSettingsIn": {
         "properties": {
           "api_key": {
@@ -3450,6 +4380,97 @@
           "ok"
         ],
         "title": "LlmTestOut",
+        "type": "object"
+      },
+      "MarketDepthResponse": {
+        "properties": {
+          "asks": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Asks",
+            "type": "array"
+          },
+          "bids": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Bids",
+            "type": "array"
+          },
+          "broker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "delivered_levels": {
+            "title": "Delivered Levels",
+            "type": "integer"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "requested_levels": {
+            "title": "Requested Levels",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          }
+        },
+        "required": [
+          "instrument",
+          "requested_levels",
+          "delivered_levels",
+          "bids",
+          "asks",
+          "source"
+        ],
+        "title": "MarketDepthResponse",
         "type": "object"
       },
       "MarketHistory": {
@@ -5179,6 +6200,49 @@
         "title": "ProviderModelsOut",
         "type": "object"
       },
+      "QuotesRequest": {
+        "properties": {
+          "instruments": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Instruments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "instruments"
+        ],
+        "title": "QuotesRequest",
+        "type": "object"
+      },
+      "QuotesResponse": {
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "quotes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MarketQuote"
+            },
+            "title": "Quotes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "quotes",
+          "errors"
+        ],
+        "title": "QuotesResponse",
+        "type": "object"
+      },
       "ReportCreatedOut": {
         "properties": {
           "markdown": {
@@ -5908,6 +6972,123 @@
           "spec_hash"
         ],
         "title": "ResearchRunSubmitResponse",
+        "type": "object"
+      },
+      "ResolvedInstrumentResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "brokers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Brokers",
+            "type": "array"
+          },
+          "exchange": {
+            "title": "Exchange",
+            "type": "string"
+          },
+          "expiry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "string"
+          },
+          "lot_sizes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Sizes"
+          },
+          "per_broker": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Per Broker",
+            "type": "object"
+          },
+          "right": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right"
+          },
+          "strike": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strike"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "tick_size": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick Size"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "symbol",
+          "exchange",
+          "asset_class",
+          "brokers",
+          "per_broker"
+        ],
+        "title": "ResolvedInstrumentResponse",
         "type": "object"
       },
       "RestrictionsResponse": {
@@ -9711,6 +10892,88 @@
         ]
       }
     },
+    "/api/desk/candidates/import": {
+      "post": {
+        "operationId": "import_candidates_api_desk_candidates_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Candidates",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/candidates/refresh": {
+      "post": {
+        "operationId": "refresh_candidates_api_desk_candidates_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Candidates",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
     "/api/desk/evaluate": {
       "post": {
         "operationId": "evaluate_api_desk_evaluate_post",
@@ -9945,6 +11208,45 @@
           }
         },
         "summary": "Desk State",
+        "tags": [
+          "desk"
+        ]
+      },
+      "put": {
+        "operationId": "put_desk_state_api_desk_state_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskStatePutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskWorkspaceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Desk State",
         "tags": [
           "desk"
         ]
@@ -10422,6 +11724,439 @@
         ]
       }
     },
+    "/api/market/depth/{instrument}": {
+      "get": {
+        "description": "Order book depth (1-30 levels; serves live cache for >5 levels when active).",
+        "operationId": "market_depth_api_market_depth__instrument__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument",
+            "required": true,
+            "schema": {
+              "title": "Instrument",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "levels",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "title": "Levels",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketDepthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Depth",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/expired/candles": {
+      "get": {
+        "description": "Historical candles for an expired contract key.",
+        "operationId": "market_expired_candles_api_market_expired_candles_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "default": "day",
+              "title": "Interval",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiredCandlesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Expired Candles",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/expired/futures/{underlying}": {
+      "get": {
+        "description": "Expired future contracts for an underlying and expiry date (YYYY-MM-DD).",
+        "operationId": "market_expired_futures_api_market_expired_futures__underlying__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "underlying",
+            "required": true,
+            "schema": {
+              "title": "Underlying",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expiry",
+            "required": true,
+            "schema": {
+              "title": "Expiry",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiredContractsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Expired Futures",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/expired/options/{underlying}": {
+      "get": {
+        "description": "Expired option contracts for an underlying and expiry date (YYYY-MM-DD).",
+        "operationId": "market_expired_options_api_market_expired_options__underlying__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "underlying",
+            "required": true,
+            "schema": {
+              "title": "Underlying",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expiry",
+            "required": true,
+            "schema": {
+              "title": "Expiry",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiredContractsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Expired Options",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/fundamentals/batch": {
+      "post": {
+        "description": "Batch fundamentals with upfront field/size checks and per-instrument errors.",
+        "operationId": "market_fundamentals_batch_api_market_fundamentals_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchFundamentalsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchFundamentalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Fundamentals Batch",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/fundamentals/{instrument}": {
+      "get": {
+        "description": "Company fundamentals with store-first caching and live LTP derivation.",
+        "operationId": "market_fundamentals_single_api_market_fundamentals__instrument__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument",
+            "required": true,
+            "schema": {
+              "title": "Instrument",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fields"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundamentalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Fundamentals Single",
+        "tags": [
+          "market"
+        ]
+      }
+    },
     "/api/market/future-chain/{underlying}": {
       "get": {
         "description": "Future contracts on an underlying, derived from the loaded master.",
@@ -10480,6 +12215,52 @@
         "summary": "Indian Heatmap",
         "tags": [
           "market-overview"
+        ]
+      }
+    },
+    "/api/market/history/batch": {
+      "post": {
+        "description": "Batch historical bars (up to 200 items) with per-item partial failure.",
+        "operationId": "market_history_batch_api_market_history_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchHistoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BatchHistoryItem"
+                  },
+                  "title": "Response Market History Batch Api Market History Batch Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market History Batch",
+        "tags": [
+          "market"
         ]
       }
     },
@@ -10551,6 +12332,32 @@
               "default": "auto",
               "title": "Source",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fill_gaps",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Fill Gaps",
+              "type": "boolean"
             }
           }
         ],
@@ -10624,6 +12431,87 @@
           }
         },
         "summary": "Search Instruments"
+      }
+    },
+    "/api/market/instruments/resolve": {
+      "get": {
+        "description": "Resolve a symbol or canonical instrument ID across configured brokers.",
+        "operationId": "market_instrument_resolve_api_market_instruments_resolve_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset_class",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Class"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedInstrumentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Instrument Resolve",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/live-sync/status": {
+      "get": {
+        "description": "Status of startup historical catch-up and live 1-minute incremental sync.",
+        "operationId": "live_sync_status_api_market_live_sync_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveSyncStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Live Sync Status",
+        "tags": [
+          "market"
+        ]
       }
     },
     "/api/market/news": {
@@ -10819,6 +12707,108 @@
         ]
       }
     },
+    "/api/market/quotes": {
+      "post": {
+        "description": "Batch quotes for up to 500 instruments with per-instrument partial errors.",
+        "operationId": "market_quotes_api_market_quotes_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Quotes",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/quotes/batch": {
+      "post": {
+        "description": "Batch quotes for up to 500 instruments, reusing fresh snapshots when available.",
+        "operationId": "market_quotes_batch_api_market_quotes_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchQuotesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchQuotesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Market Quotes Batch",
+        "tags": [
+          "market"
+        ]
+      }
+    },
     "/api/market/quotes/{instrument}": {
       "get": {
         "description": "One quote: 1 s cache, single flight, broker failover.",
@@ -10831,6 +12821,32 @@
             "schema": {
               "title": "Instrument",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Broker"
+            }
+          },
+          {
+            "in": "query",
+            "name": "allow_stale",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Allow Stale",
+              "type": "boolean"
             }
           }
         ],

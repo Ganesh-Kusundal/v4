@@ -249,11 +249,22 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
     covers the ``workers>1`` and ``reload`` child sessions, which
     ``serve_app`` builds and nothing stopped.
     """
+    syncer = getattr(app.state, "live_syncer", None)
+    if syncer is not None:
+        syncer.start()
     try:
         yield
     finally:
+        if syncer is not None:
+            syncer.stop()
         # Compat-router teardown (W3B T10): shut its executors; the broker
         # session itself is stopped by _stop_bound_session below.
+        _depth_sub = getattr(app.state, "depth_subscription", None)
+        if _depth_sub is not None and callable(getattr(_depth_sub, "dispose", None)):
+            try:
+                _depth_sub.dispose()
+            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
+                pass
         for _name in ("batch_executor", "history_executor", "executor"):
             _ex = getattr(app.state, _name, None)
             if _ex is not None:
@@ -288,6 +299,112 @@ def _request_correlation_id(request: Request) -> str:
     return cid
 
 
+def _wire_live_syncer(app: FastAPI, session: Any) -> None:
+    """Attach :class:`LiveMarketSyncer` when a live market data broker is wired."""
+    import logging
+    import os
+
+    if os.getenv("TRADEX_LIVE_SYNC_ENABLED", "1").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return
+    quotes = getattr(app.state, "quotes", None)
+    if quotes is None:
+        return
+    try:
+        from tradex_domain.universe import load_universe
+        from tradex_market_data.live_sync import LiveMarketSyncer
+        from tradex_market_data.parquet_storage import ParquetStorage
+        from tradex_market_data.paths import BENCHMARK_SYMBOLS
+
+        from tradex_interfaces.routes.deps import data_broker
+        from tradex_interfaces.routes.lake_query import (
+            _data_root,
+            _invalidate_lake_cache,
+            _ohlcv_base_path,
+        )
+        from tradex_interfaces.routes.market_overview import invalidate_overview_cache
+
+        broker = None
+        broker_name = ""
+        runtimes = getattr(app.state, "runtimes", None) or {}
+        if isinstance(runtimes, dict):
+            for candidate in ("upstox", "dhan"):
+                rt = runtimes.get(candidate)
+                if (
+                    rt is not None
+                    and getattr(rt, "available", False)
+                    and getattr(rt, "broker", None) is not None
+                ):
+                    broker = rt.broker
+                    broker_name = candidate
+                    break
+        if broker is None:
+            broker = data_broker(session)
+            raw_name = str(
+                getattr(broker, "broker_id", None)
+                or getattr(broker, "name", None)
+                or type(broker).__name__
+            ).lower()
+            broker_name = (
+                "upstox" if "upstox" in raw_name else "dhan" if "dhan" in raw_name else ""
+            )
+        if not broker_name or not getattr(broker, "is_connected", True):
+            return
+
+        benchmark_broker = broker
+        benchmark_broker_name = broker_name
+        if isinstance(runtimes, dict):
+            dhan_rt = runtimes.get("dhan")
+            if (
+                dhan_rt is not None
+                and getattr(dhan_rt, "available", False)
+                and getattr(dhan_rt, "broker", None) is not None
+            ):
+                benchmark_broker = dhan_rt.broker
+                benchmark_broker_name = "dhan"
+
+        ohlcv_dir = _ohlcv_base_path()
+        existing_syms = {
+            p.name.split("=", 1)[1].upper()
+            for p in ohlcv_dir.glob("symbol=*")
+            if p.is_dir() and "=" in p.name
+        }
+        universe_by_sym = {
+            inst.symbol.upper(): inst for inst in load_universe("nifty500")
+        }
+        instruments = [
+            universe_by_sym[sym]
+            for sym in sorted(existing_syms)
+            if sym in universe_by_sym
+        ]
+        if not instruments:
+            return
+
+        def _invalidate_caches() -> None:
+            _invalidate_lake_cache()
+            invalidate_overview_cache()
+
+        app.state.live_syncer = LiveMarketSyncer(
+            broker=broker,
+            broker_name=broker_name,
+            quote_service=quotes,
+            store=ParquetStorage(_data_root()),
+            instruments=instruments,
+            benchmark_broker=benchmark_broker,
+            benchmark_broker_name=benchmark_broker_name,
+            benchmark_symbols=BENCHMARK_SYMBOLS,
+            on_bars_written=_invalidate_caches,
+        )
+    except Exception:  # noqa: BLE001 - optional background sync must not block boot
+        logging.getLogger(__name__).warning(
+            "live market syncer wiring failed", exc_info=True
+        )
+
+
 def _wire_compat(app: FastAPI, session: Any) -> None:
     """Wire gateway-compat state from the core's already-booted broker (W3B T10/T4).
 
@@ -305,6 +422,7 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
 
         from tradex_interfaces.routes._compat_v1 import (
             _run,
+            _run_history,
             wire_compat_state,
         )
         from tradex_interfaces.routes.deps import data_broker, session_own
@@ -345,8 +463,39 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         app.state.executor = ThreadPoolExecutor(
             max_workers=cfg.broker_workers, thread_name_prefix="compat-broker"
         )
+        app.state.batch_executor = ThreadPoolExecutor(
+            max_workers=cfg.broker_workers, thread_name_prefix="compat-batch"
+        )
+        app.state.history_executor = ThreadPoolExecutor(
+            max_workers=max(2, cfg.broker_workers // 2), thread_name_prefix="compat-history"
+        )
         app.state.run = partial(_run, app.state)
-        wire_compat_state(app, graph)
+        app.state.run_history = partial(_run_history, app.state)
+        live_depth = None
+        bus = session_own(session, "bus") or getattr(session, "bus", None)
+        if bus is not None and callable(getattr(bus, "of_type", None)):
+            from datetime import UTC, datetime
+
+            from tradex_domain.market import Depth
+            from tradex_market_data.quotes import CachedDepth
+
+            depth_cache: dict[str, CachedDepth] = {}
+            feed_obj = session_own(session, "market_feed") or getattr(session, "market_feed", None)
+            raw_source = getattr(feed_obj, "source", None) or getattr(
+                session, "broker_id", "paper"
+            )
+            depth_broker = str(getattr(raw_source, "value", raw_source)).lower()
+
+            def _record_depth(depth: Any) -> None:
+                depth_cache[str(depth.instrument.instrument_id)] = CachedDepth(
+                    depth=depth,
+                    broker=depth_broker,
+                    received_at=datetime.now(UTC),
+                )
+
+            app.state.depth_subscription = bus.of_type(Depth).subscribe(_record_depth)
+            live_depth = depth_cache.get
+        wire_compat_state(app, graph, live_depth=live_depth)
         # One Yahoo client: the overview loader uses the graph's, so its
         # history cache is shared with /v1/news and YH: quotes.
         from tradex_interfaces.routes.market_overview import bind_yahoo
@@ -798,6 +947,7 @@ def create_app(
     app.include_router(compat_v1_router)
     if session is not None and getattr(session, "broker", None) is not None:
         _wire_compat(app, session)
+        _wire_live_syncer(app, session)
 
     # API only: the UI is its own server (vibe-trading, port 3090) and reaches
     # this one through its /api proxy.

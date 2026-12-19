@@ -385,6 +385,19 @@ def test_lake_query_not_allowed_is_not_200(_patch_query_service):
     assert resp.json()["error"] == "query_not_allowed"
 
 
+def test_lake_query_with_a_sql_mistake_is_the_callers_error(_patch_query_service):
+    import duckdb
+    from tradex_interfaces.fastapi_app import create_app
+
+    _patch_query_service(duckdb.BinderException('Referenced column "nope" not found'))
+    resp = TestClient(create_app(session=None)).post(
+        "/api/lake/query", json={"sql": "SELECT nope FROM ohlcv", "limit": 5}
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"] == "invalid_sql"
+    assert "nope" in resp.json()["detail"]
+
+
 def test_lake_query_failed_is_not_200(_patch_query_service):
     from tradex_interfaces.fastapi_app import create_app
 

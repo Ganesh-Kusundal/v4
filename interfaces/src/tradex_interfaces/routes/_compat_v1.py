@@ -75,17 +75,19 @@ async def _run_history(state: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
     return await _run_in_executor(state, executor, fn, *args, **kwargs)
 
 
-def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
+def wire_compat_state(
+    app: FastAPI, graph: Any = None, *, live_depth: Any = None
+) -> None:
     """Populate ``app.state`` services from ``app.state.runtimes``/``config``.
 
-    With *graph* (the session's ``MarketGraph``) its router and directory are
-    reused; without one they are built here. Only what a route or the
-    assistant reads is wired; history and expired services have no reader in
-    the app (tests build their own in ``gateway_support``).
+    With *graph* (the session's ``MarketGraph``) its router, directory and
+    history service are reused; without one they are built here.
     """
     from tradex_market_data.directory import InstrumentDirectory
+    from tradex_market_data.expired import ExpiredService
     from tradex_market_data.feed.router import MarketDataRouter
     from tradex_market_data.feed.snapshots import QuoteSnapshots
+    from tradex_market_data.history import HistoryService
     from tradex_market_data.news import NewsService
     from tradex_market_data.quotes import ChainService, DepthService, QuoteService
     from tradex_runtime.broker_portfolio import PortfolioService
@@ -113,12 +115,27 @@ def wire_compat_state(app: FastAPI, graph: Any = None) -> None:
         router = MarketDataRouter(cfg, runtimes, on_event=metrics.inc)
     snapshots = QuoteSnapshots(ttl=cfg.quote_ttl_seconds, max_stale=cfg.stale_if_error_seconds)
     quotes = QuoteService(directory, router, cfg.quote_fallback_cap, snapshots=snapshots)
-    depth = DepthService(directory, router)
     app.state.directory = directory
     app.state.router = router
     app.state.quotes = quotes
-    app.state.depth = depth
+    batch_executor = getattr(app.state, "batch_executor", None)
+    history_timeout = cfg.request_timeout * 0.9
+    if graph is not None:
+        history_svc = graph.history
+        if getattr(history_svc, "_executor", None) is None and batch_executor is not None:
+            history_svc._executor = batch_executor
+            history_svc._timeout = history_timeout
+        app.state.history = history_svc
+    else:
+        app.state.history = HistoryService(
+            directory,
+            router,
+            executor=batch_executor,
+            timeout=history_timeout,
+        )
+    app.state.depth = DepthService(directory, router, live_depth=live_depth)
     app.state.chains = ChainService(directory, router, quotes)
+    app.state.expired = ExpiredService(directory, router)
     app.state.news = NewsService(directory, router)
     # Holdings are the order venue's. When data comes from a separate broker
     # (paper orders, live prices) its real account must not show up as the book.
@@ -161,4 +178,4 @@ async def news(
     return CompatNewsResponse.model_validate(payload)
 
 
-__all__ = ["router", "wire_compat_state", "_Metrics"]
+__all__ = ["router", "wire_compat_state", "_Metrics", "_run", "_run_history"]

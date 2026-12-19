@@ -122,6 +122,7 @@ class LakeGapSyncRequest(BaseModel):
 _FAILURE_STATUS: dict[str, int] = {
     "sql_required": 422,
     "query_not_allowed": 422,
+    "invalid_sql": 422,
     "query_failed": 500,
     "invalid_rank_by": 422,
     "look_ahead_bias": 422,
@@ -1910,6 +1911,7 @@ def _run_query(
     symbols: tuple[str, ...] = (),
     months: tuple[tuple[int, int], ...] = (),
 ) -> dict[str, Any]:
+    import duckdb
     from duck_analytics.query import QueryNotAllowedError
 
     try:
@@ -1934,6 +1936,10 @@ def _run_query(
         }
     except QueryNotAllowedError as exc:
         return {"ok": False, "error": "query_not_allowed", "detail": str(exc)}
+    except (duckdb.ProgrammingError, duckdb.DataError) as exc:
+        # The caller's SQL is wrong (unknown column, bad cast, syntax): theirs
+        # to fix, so not a 500 that reads as "the server broke" and gets retried.
+        return {"ok": False, "error": "invalid_sql", "detail": str(exc)}
     except Exception as exc:
         return {"ok": False, "error": "query_failed", "detail": str(exc)}
     finally:

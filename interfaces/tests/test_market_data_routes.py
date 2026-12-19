@@ -49,3 +49,50 @@ def test_stream_module_imports():
     import tradex_interfaces.routes.stream as stream
 
     assert callable(stream.ws_stream)
+
+
+def test_batch_quotes_and_live_sync_status_routes():
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from tradex_interfaces.fastapi_app import create_app
+
+    app = create_app()
+    fake_quotes = SimpleNamespace(
+        quotes=lambda ids, broker=None, max_age_seconds=4.0: {
+            "quotes": {
+                iid: {"instrument": iid, "ltp": 2500.0, "prev_close": 2480.0, "change_pct": 0.8065}
+                for iid in ids
+            },
+            "errors": {},
+        }
+    )
+    app.state.quotes = fake_quotes
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/market/quotes/batch",
+        json={"instruments": ["NSE:RELIANCE", "NSE:TCS"], "max_age_seconds": 4.0},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["count"] == 2
+    assert body["quotes"]["NSE:RELIANCE"]["ltp"] == 2500.0
+
+    status_resp = client.get("/api/market/live-sync/status")
+    assert status_resp.status_code == 200
+    assert status_resp.json()["enabled"] is False
+
+
+def test_live_sync_status_response_defaults_new_fields():
+    from tradex_interfaces.routes.surface import LiveSyncStatusResponse
+
+    model = LiveSyncStatusResponse(enabled=False, state="idle")
+    assert model.catchup_retry_at is None
+    assert model.catchup_in_progress is False
+    assert model.catchup_error is None
+    assert model.write_error is None
+    assert model.quote_error is None
+    assert model.bars_pending == 0
+    assert model.bars_skipped_incomplete == 0
+    assert model.bars_rejected == 0
+    assert model.last_quote_error_count == 0

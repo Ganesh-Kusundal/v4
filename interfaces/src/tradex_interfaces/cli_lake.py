@@ -41,7 +41,7 @@ import io
 import json
 import logging
 import sys
-from datetime import datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,7 @@ from tradex_brokers.dhan.master import parse_dhan_master
 from tradex_brokers.upstox.adapter import UpstoxBroker
 from tradex_brokers.upstox.master import parse_upstox_master
 from tradex_domain.instruments import Equity
+from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN
 from tradex_market_data.lake_writer import LakeWriter
 from tradex_market_data.paths import datalake_root
 
@@ -489,14 +490,23 @@ def _cmd_rename(args: argparse.Namespace) -> int:
     return 0
 
 
+def _reconcile_bound(value: str | None, edge: time) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.combine(date.fromisoformat(value), edge)
+    except ValueError:
+        return datetime.fromisoformat(value)
+
+
 def _cmd_reconcile(args: argparse.Namespace) -> int:
     from tradex_market_data import reconcile as reconcile_mod
 
     writer = _writer(args)
     broker = _build_broker(args.broker)
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
-    start = datetime.fromisoformat(args.start) if args.start else None
-    end = datetime.fromisoformat(args.end) if args.end else None
+    start = _reconcile_bound(args.start, MARKET_OPEN)
+    end = _reconcile_bound(args.end, MARKET_CLOSE)
     report = writer.reconcile(
         symbols, broker=broker, start=start, end=end,
         tol=args.tol, min_coverage=args.min_coverage,
