@@ -45,6 +45,8 @@ SIZES_BY_RISK = frozenset({"bracket_breakout", "ema_cross_long"})
 LoadBars = Callable[[Sequence[str], str, datetime, datetime], list[Candle]]
 #: ``run_fn(rule_set, bars, warmup=())`` -> a ``BacktestResult``.
 RunFn = Callable[..., Any]
+#: ``select_symbols(rule_set, pool, start, end)`` -> symbols needed for that window.
+SelectSymbols = Callable[[RuleSet, Sequence[str], date, date], Sequence[str]]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -231,6 +233,17 @@ def _try_propose(
 ) -> None:
     if "risk_fraction" in diff.changes and rule_set.strategy_id not in SIZES_BY_RISK:
         return
+    if (
+        rule_set.selector is not None
+        and "entry_window" in diff.changes
+        and len(diff.changes) == 1
+    ):
+        scan = rule_set.selector.scan_time
+        old_eff = (max(rule_set.entry_window[0], scan), rule_set.entry_window[1])
+        new_w = diff.changes["entry_window"]
+        new_eff = (max(new_w[0], scan), new_w[1])
+        if new_eff == old_eff:
+            return
     if not all(k in menu or (k.startswith("params.") and "params" in menu) for k in diff.changes):
         return
     try:
@@ -319,16 +332,28 @@ def _scorecard(result: Any, bars: Sequence[Candle]) -> dict[str, Any]:
 
 
 def _slice_bars(
-    config: BrainConfig, rule_set: RuleSet, index: int, load_bars: LoadBars
+    config: BrainConfig,
+    rule_set: RuleSet,
+    index: int,
+    load_bars: LoadBars,
+    *,
+    select_symbols: SelectSymbols | None = None,
 ) -> tuple[list[Candle], list[Candle]]:
     """``(warm, bars)`` of slice *index*: one read of the slice plus a warm-up pad."""
     start, end = slices(config)[index]
+    active = (
+        tuple(select_symbols(rule_set, config.symbols, start, end))
+        if select_symbols is not None and rule_set.selector is not None
+        else config.symbols
+    )
+    if not active:
+        return [], []
     grid_max = {k: max(v) for k, v in STRATEGY_PARAM_GRIDS[rule_set.strategy_id].items()}
     pad = warmup_for(rule_set.strategy_id, {**rule_set.params, **grid_max},
                      Timeframe(config.timeframe))
-    loaded = load_bars(config.symbols, config.timeframe, *_window(start - pad, end))
+    loaded = load_bars(active, config.timeframe, *_window(start - pad, end))
     split = next((i for i, b in enumerate(loaded) if b.timestamp.date() >= start), len(loaded))
-    count = warmup_bar_count(rule_set.strategy_id, rule_set.params, len(config.symbols))
+    count = warmup_bar_count(rule_set.strategy_id, rule_set.params, len(active))
     return loaded[max(0, split - count):split], loaded[split:]
 
 
@@ -356,6 +381,7 @@ def run_slice(
     load_bars: LoadBars,
     run_fn: RunFn,
     proposer: Proposer,
+    select_symbols: SelectSymbols | None = None,
 ) -> CycleOutcome:
     """The next slice (spec 8.2): adopt the previous slice's best tested proposal, trade
     the version in force on this slice (the reported performance), check the stitched
@@ -371,7 +397,9 @@ def run_slice(
     _discard_untested(ledger, run_id, "not tested before the next slice")
     rule_set = ledger.versions(run_id)[-1]
     start, end = slices(config)[index]
-    warm, bars = _slice_bars(config, rule_set, index, load_bars)
+    warm, bars = _slice_bars(
+        config, rule_set, index, load_bars, select_symbols=select_symbols
+    )
     if not bars or not warm:
         # Trading nothing would "test" and reject proposals on nothing, then burn the holdout.
         error = (f"no bars for {', '.join(config.symbols)} "
@@ -461,6 +489,7 @@ def test_proposal(
     load_bars: LoadBars,
     run_fn: RunFn,
     stress_run_fn: RunFn,
+    select_symbols: SelectSymbols | None = None,
 ) -> None:
     """One ``proposed`` candidate of the latest slice on that slice at 1x and 2x costs:
     a test and a trial; status ``tested`` until :func:`adopt_tested` decides it."""
@@ -474,9 +503,10 @@ def test_proposal(
     cycle = ledger.cycles(run_id)[-1]
     if proposal["cycle_id"] != cycle["cycle_id"] or _state(ledger, run_id) != "running":
         raise ValueError(f"proposal {proposal_id}: its slice is no longer the one being decided")
-    in_force = ledger.versions(run_id)[cycle["version"] - 1]
     candidate = _candidate(ledger, run_id, proposal, cycle["version"])
-    warm, bars = _slice_bars(config, in_force, cycle["index"], load_bars)
+    warm, bars = _slice_bars(
+        config, candidate, cycle["index"], load_bars, select_symbols=select_symbols
+    )
     at_1x = run_fn(candidate, bars, warmup=warm)
     card_2x = _scorecard(stress_run_fn(candidate, bars, warmup=warm), bars)
     ledger.record_tested(proposal_id, _scorecard(at_1x, bars), at_1x.sharpe,
@@ -549,6 +579,7 @@ def run_brain(
     proposer: Proposer,
     proposer_label: str | None = None,
     on_cycle: Callable[[CycleOutcome], None] | None = None,
+    select_symbols: SelectSymbols | None = None,
 ) -> str:
     """Every step of a run in order, the same functions the worker calls one job at a
     time: each slice, each of its proposals tested, the adoption. Ends ``finished``,
@@ -559,14 +590,16 @@ def run_brain(
     try:
         for _ in slices(config):
             outcome = run_slice(ledger, run_id, config=config, load_bars=load_bars,
-                                run_fn=run_fn, proposer=proposer)
+                                run_fn=run_fn, proposer=proposer,
+                                select_symbols=select_symbols)
             if not outcome.out:
                 proposed = [p["proposal_id"] for p in ledger.proposals(run_id)
                             if p["cycle_id"] == outcome.cycle_id and p["status"] == "proposed"]
                 for proposal_id in proposed:
                     test_proposal(ledger, run_id, proposal_id, config=config,
                                   load_bars=load_bars, run_fn=run_fn,
-                                  stress_run_fn=stress_run_fn)
+                                  stress_run_fn=stress_run_fn,
+                                  select_symbols=select_symbols)
                 outcome = replace(outcome, tested=len(proposed),
                                   adopted=adopt_tested(ledger, run_id, config=config))
             if on_cycle is not None:

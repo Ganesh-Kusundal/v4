@@ -422,3 +422,98 @@ def test_replay_mismatch_defaults_legacy_missing_square_off(tmp_path):
                       start=date(2024, 1, 1), end=date(2026, 1, 1))
     assert brain_cli._replay_mismatch(ledger, original, cfg, seed) is None
     ledger.close()
+
+
+def test_lake_before_caches_per_symbol_across_subsets(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def fake_load(symbols, timeframe, start, end):
+        calls.append((tuple(symbols), start.date(), end.date()))
+        return [
+            SimpleNamespace(
+                instrument=SimpleNamespace(symbol=sym),
+                timestamp=datetime(2025, 1, 2, 9, 30),
+            )
+            for sym in symbols
+        ]
+
+    monkeypatch.setattr(brain_cli, "load_bars", fake_load)
+    loader = brain_cli._lake_before(date(2025, 6, 1))
+    s1 = datetime(2025, 1, 1, 0, 0)
+    e1 = datetime(2025, 1, 10, 23, 59)
+    out1 = loader(["AAA", "BBB"], "15m", s1, e1)
+    assert {b.instrument.symbol for b in out1} == {"AAA", "BBB"}
+    assert calls == [(("AAA", "BBB"), date(2025, 1, 1), date(2025, 1, 10))]
+
+    out2 = loader(["AAA", "CCC"], "15m", s1, e1)
+    assert {b.instrument.symbol for b in out2} == {"AAA", "CCC"}
+    # Only CCC is fetched; AAA is served from per-symbol cache
+    assert calls[-1] == (("CCC",), date(2025, 1, 1), date(2025, 1, 10))
+
+
+def test_select_symbols_prunes_load_bars_universe_in_brain_slice(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from decimal import Decimal
+    from tradex_domain import OHLC, Candle, Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.rule_set import RuleSet
+    from tradex_domain.selector import SelectorSpec
+    from tradex_domain.value_objects import Price, Quantity
+    from tradex_execution.brain_ledger import BrainLedger
+    from tradex_replay.backtest import BacktestResult
+    from tradex_replay.brain import BrainConfig, run_slice
+
+    start, end = date(2024, 1, 1), date(2025, 10, 1)
+    cfg = BrainConfig(
+        symbols=("AAA", "BBB", "CCC", "DDD"),
+        timeframe="15m",
+        start=start,
+        end=end,
+    )
+    seed = RuleSet(
+        strategy_id="bracket_breakout",
+        params={"lookback": 10, "stop_atr": 1.5, "reward": 2.0, "atr_period": 14},
+        selector=SelectorSpec(),
+    )
+    seen_symbols = []
+    px = Price(Decimal("100"))
+
+    def fake_load(symbols, timeframe, lo, hi):
+        seen_symbols.append(tuple(symbols))
+        bars = []
+        d = lo.date()
+        while d <= hi.date():
+            for sym in symbols:
+                bars.append(
+                    Candle(
+                        instrument=Equity.of("NSE", sym),
+                        timeframe=Timeframe.M15,
+                        ohlc=OHLC(open=px, high=px, low=px, close=px),
+                        volume=Quantity(Decimal(100)),
+                        timestamp=datetime.combine(d, datetime.min.time()) + timedelta(hours=9, minutes=30),
+                    )
+                )
+            d += timedelta(days=1)
+        return bars
+
+    def fake_run(_rs, bars, warmup=()):
+        return BacktestResult(
+            total_return=0.0, sharpe=0.0, max_drawdown=0.0,
+            num_trades=0, equity_curve=[1_000_000.0] * (len(bars) + 1),
+        )
+
+    ledger = BrainLedger(tmp_path / "b.sqlite")
+    run_id = ledger.create_run({"proposer": "neighbour", "symbols": list(cfg.symbols), "timeframe": "15m", "start": start.isoformat(), "end": end.isoformat(), "train_days": 365, "slice_days": 95, "holdout_days": 180, "capital": "1000000", "max_drawdown": "0.20", "min_round_trips": 30, "max_proposals": 2}, seed)
+    run_slice(
+        ledger,
+        run_id,
+        config=cfg,
+        load_bars=fake_load,
+        run_fn=fake_run,
+        proposer=lambda _ctx: [],
+        select_symbols=lambda _rs, _pool, _s, _e: ["AAA", "CCC"],
+    )
+    ledger.close()
+    assert seen_symbols == [("AAA", "CCC")]

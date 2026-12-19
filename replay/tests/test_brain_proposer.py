@@ -163,3 +163,27 @@ def test_neighbour_proposer_is_deterministic_and_skips_tried_hashes():
     )
     after = neighbour_proposer(ctx_next)
     assert after[0].diff.changes == first[1].diff.changes
+
+
+def test_neighbour_proposer_skips_redundant_entry_window_under_selector_scan_time():
+    from tradex_domain.selector import SelectorSpec
+
+    seed = RuleSet(
+        strategy_id="bracket_breakout",
+        params={"lookback": 20, "stop_atr": 1.5, "reward": 2.0},
+        selector=SelectorSpec(scan_time="09:45"),
+    )
+    rows = (
+        {"dimension": "time", "bucket": "open", "n": 20, "wins": 5, "net_pnl": -20000.0},
+        {"dimension": "time", "bucket": "close", "n": 15, "wins": 4, "net_pnl": -10000.0},
+    )
+    ctx = ProposalContext(
+        rule_set=seed,
+        diagnostics=_diag(*rows, net_pnl=-30000.0),
+        tried=[{"rule_hash": seed.rule_hash}],
+        menu=_menu("bracket_breakout", has_selector=True),
+        max_proposals=2,
+    )
+    proposed_diffs = [p.diff.changes for p in neighbour_proposer(ctx)]
+    assert {"entry_window": ("09:45", "14:45")} not in proposed_diffs
+    assert {"entry_window": ("09:20", "14:00")} in proposed_diffs

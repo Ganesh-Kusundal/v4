@@ -88,11 +88,12 @@ def make_run_fn(
     square_off: str | None = DEFAULT_SQUARE_OFF,
     lake_root: Path | None = None,
     universe_symbols: Sequence[str] | None = None,
-) -> RunFn:
-    """A run function with the hard rails fixed: capital, costs and the square-off."""
     watchlist_cache: dict[
         tuple[str, date, date, tuple[str, ...] | None], dict[date, DailyWatchlist]
-    ] = {}
+    ] | None = None,
+) -> RunFn:
+    """A run function with the hard rails fixed: capital, costs and the square-off."""
+    cache = watchlist_cache if watchlist_cache is not None else {}
 
     def watchlists_for(
         spec: SelectorSpec,
@@ -101,12 +102,12 @@ def make_run_fn(
         pool: tuple[str, ...] | None,
     ) -> dict[date, DailyWatchlist]:
         key = (spec.selector_hash, start, end, pool)
-        if key not in watchlist_cache:
+        if key not in cache:
             root = lake_root if lake_root is not None else datalake_root()
-            watchlist_cache[key] = select_intraday_watchlists(
+            cache[key] = select_intraday_watchlists(
                 root, spec, start, end, symbols=pool
             )
-        return watchlist_cache[key]
+        return cache[key]
 
     def run(
         rule_set: RuleSet, bars: Sequence[Candle], warmup: Sequence[Candle] = ()
@@ -116,8 +117,8 @@ def make_run_fn(
         scan_time: time | None = None
         warmup_count = len(warmup)
         if rule_set.selector is not None and events:
-            start = events[0].timestamp.date()
-            end = events[-1].timestamp.date()
+            start = bars[0].timestamp.date() if bars else events[0].timestamp.date()
+            end = bars[-1].timestamp.date() if bars else events[-1].timestamp.date()
             pool = (
                 tuple(universe_symbols)
                 if universe_symbols is not None

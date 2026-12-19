@@ -21,7 +21,9 @@ from tradex_execution.validation_report_store import ValidationReportStore
 from tradex_replay.brain import (
     BrainConfig,
     LoadBars,
+    Proposer,
     RunFn,
+    SelectSymbols,
     _state,
     _window,
     finish_slices,
@@ -57,6 +59,7 @@ def final_validation(
     stress_run_fn: RunFn,
     store: ValidationReportStore,
     max_workers: int = 1,
+    select_symbols: SelectSymbols | None = None,
 ) -> TradeValidationReport:
     """The version in force, once, through the six-criterion gate on the holdout.
 
@@ -79,12 +82,17 @@ def final_validation(
     ledger.mark_holdout_used(run_id)  # before any holdout bar is read
     rule_set = ledger.versions(run_id)[-1]
     h_start, h_end = holdout(config)
-    data = load_bars(config.symbols, config.timeframe,
+    active = (
+        tuple(select_symbols(rule_set, config.symbols, h_start - timedelta(days=config.train_days), h_end))
+        if select_symbols is not None and rule_set.selector is not None
+        else config.symbols
+    )
+    data = load_bars(active, config.timeframe,
                      *_window(h_start - timedelta(days=config.train_days), h_end))
     by_date, dates = group_by_date(data)
     train_days = sum(1 for d in dates if d < h_start)
     test_days = len(dates) - train_days
-    warm = warmup_bar_count(rule_set.strategy_id, rule_set.params, len(config.symbols))
+    warm = warmup_bar_count(rule_set.strategy_id, rule_set.params, len(active))
     run, stress = params_runner(run_fn, rule_set), params_runner(stress_run_fn, rule_set)
 
     train = [bar for d in dates[:train_days] for bar in by_date[d]]

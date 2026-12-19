@@ -29,10 +29,12 @@ from tradex_domain import Candle
 from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.paths import default_runtime_dir
 from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
-from tradex_domain.selector import SelectorSpec
+from tradex_domain.selector import DailyWatchlist, SelectorSpec
 from tradex_domain.universe import load_universe
 from tradex_execution.brain_ledger import BrainLedger
 from tradex_execution.validation_report_store import ValidationReportStore
+from tradex_market_data.intraday_selector import select_intraday_watchlists
+from tradex_market_data.paths import datalake_root
 from tradex_replay.brain import (
     BrainConfig,
     CycleOutcome,
@@ -143,34 +145,54 @@ def validate(args: argparse.Namespace) -> int:
 
 
 def _lake_before(cutoff: date) -> LoadBars:
-    """``load_bars`` that reads each day before *cutoff* (the holdout) from the lake
-    once and serves repeats from memory; days from *cutoff* on are read when asked.
-
-    shortcut: holds every bar read before the holdout in memory; prune behind the
-    loop if a run is ever too large for that.
+    """``load_bars`` that reads each day before *cutoff* (the holdout) per symbol
+    from the lake once and serves repeats from memory; days from *cutoff* on
+    are read when asked.
     """
-    held: list[Candle] = []
-    span: list[date] = []  # [first, last] day held
+    held_by_sym: dict[str, list[Candle]] = {}
+    span_by_sym: dict[str, list[date]] = {}  # symbol -> [first, last] day held
 
-    def fetch(symbols: Sequence[str], timeframe: str, lo: date, hi: date) -> list[Candle]:
-        return load_bars(symbols, timeframe, datetime.combine(lo, time.min),
-                         datetime.combine(hi, time.max))
+    def fetch(symbols: Sequence[str], timeframe: str, lo: date, hi: date) -> None:
+        loaded = load_bars(
+            symbols, timeframe, datetime.combine(lo, time.min), datetime.combine(hi, time.max)
+        )
+        for bar in loaded:
+            held_by_sym.setdefault(bar.instrument.symbol, []).append(bar)
 
     def load(
         symbols: Sequence[str], timeframe: str, start: datetime, end: datetime
     ) -> list[Candle]:
         lo, hi = start.date(), min(end.date(), cutoff - timedelta(days=1))
         if lo <= hi:
-            if not span:
-                held.extend(fetch(symbols, timeframe, lo, hi))
-                span[:] = [lo, hi]
-            if lo < span[0]:
-                held[:0] = fetch(symbols, timeframe, lo, span[0] - timedelta(days=1))
-                span[0] = lo
-            if hi > span[1]:
-                held.extend(fetch(symbols, timeframe, span[1] + timedelta(days=1), hi))
-                span[1] = hi
-        bars = [b for b in held if start <= b.timestamp <= end]
+            # Batch symbols that share the exact same missing [fetch_lo, fetch_hi] range.
+            missing_before: dict[tuple[date, date], list[str]] = {}
+            missing_after: dict[tuple[date, date], list[str]] = {}
+            for sym in symbols:
+                span = span_by_sym.get(sym)
+                if span is None:
+                    missing_before.setdefault((lo, hi), []).append(sym)
+                    span_by_sym[sym] = [lo, hi]
+                else:
+                    if lo < span[0]:
+                        missing_before.setdefault((lo, span[0] - timedelta(days=1)), []).append(sym)
+                        span[0] = lo
+                    if hi > span[1]:
+                        missing_after.setdefault((span[1] + timedelta(days=1), hi), []).append(sym)
+                        span[1] = hi
+            for (f_lo, f_hi), batch in missing_before.items():
+                fetch(batch, timeframe, f_lo, f_hi)
+            for (f_lo, f_hi), batch in missing_after.items():
+                fetch(batch, timeframe, f_lo, f_hi)
+            for sym in symbols:
+                if sym in held_by_sym and (missing_before or missing_after):
+                    held_by_sym[sym].sort(key=lambda b: b.timestamp)
+        bars = [
+            b
+            for sym in symbols
+            for b in held_by_sym.get(sym, ())
+            if start <= b.timestamp <= end
+        ]
+        bars.sort(key=lambda b: b.timestamp)
         if end.date() >= cutoff:
             bars += load_bars(symbols, timeframe, max(start, datetime.combine(cutoff, time.min)),
                               end)
@@ -226,10 +248,36 @@ def run(args: argparse.Namespace) -> int:
         params=full_params(args.strategy),
         selector=SelectorSpec() if args.selector else None,
     )
-    run_fn = make_run_fn(capital=config.capital, square_off=square_off)
-    stress_fn = make_run_fn(
-        capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER, square_off=square_off
+    watchlist_cache: dict[
+        tuple[str, date, date, tuple[str, ...] | None], dict[date, DailyWatchlist]
+    ] = {}
+    run_fn = make_run_fn(
+        capital=config.capital,
+        square_off=square_off,
+        universe_symbols=config.symbols if args.selector else None,
+        watchlist_cache=watchlist_cache,
     )
+    stress_fn = make_run_fn(
+        capital=config.capital,
+        cost_multiplier=COST_STRESS_MULTIPLIER,
+        square_off=square_off,
+        universe_symbols=config.symbols if args.selector else None,
+        watchlist_cache=watchlist_cache,
+    )
+
+    def select_symbols(
+        rule_set: RuleSet, pool: Sequence[str], start: date, end: date
+    ) -> Sequence[str]:
+        assert rule_set.selector is not None
+        pool_key = tuple(pool)
+        key = (rule_set.selector.selector_hash, start, end, pool_key)
+        if key not in watchlist_cache:
+            watchlist_cache[key] = select_intraday_watchlists(
+                datalake_root(), rule_set.selector, start, end, symbols=pool_key
+            )
+        return sorted({s for wl in watchlist_cache[key].values() for s in wl.picks})
+
+    selector_cb = select_symbols if args.selector else None
     load = _lake_before(holdout(config)[0])
     db = args.db or default_brain_db()
     db.parent.mkdir(parents=True, exist_ok=True)
@@ -254,14 +302,16 @@ def run(args: argparse.Namespace) -> int:
         run_id = run_brain(ledger, config, seed, load_bars=load, run_fn=run_fn,
                            stress_run_fn=stress_fn, proposer=proposer,
                            proposer_label="replay" if args.replay else None,
-                           on_cycle=_print_cycle)
+                           on_cycle=_print_cycle,
+                           select_symbols=selector_cb)
         print(f"run {run_id} in {db}")
         if (ledger.get_run(run_id) or {}).get("state") == "out":
             print(f"out: the reported equity fell {config.max_drawdown:.0%} or more from its peak; "
                   "no final validation")
         else:
             report = final_validation(ledger, run_id, config=config, load_bars=load,
-                                      run_fn=run_fn, stress_run_fn=stress_fn, store=store)
+                                      run_fn=run_fn, stress_run_fn=stress_fn, store=store,
+                                      select_symbols=selector_cb)
             _print_report(report)
     except (ValidationRunError, WalkForwardFoldError) as exc:
         print(f"no verdict: {exc}")
