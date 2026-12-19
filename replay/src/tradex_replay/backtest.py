@@ -235,6 +235,7 @@ class BacktestEngine:
         journal: Any = None,
         result_store: Any = None,
         experiment_manifest: Any = None,
+        strict_brackets: bool = False,
     ) -> None:
         """Fees are mandatory through the pipeline (wave-3 ruling): a caller
         that passes no ``fee_calculator`` gets the schedule calculator.
@@ -283,6 +284,7 @@ class BacktestEngine:
         self._journal = journal
         self._result_store = result_store
         self._experiment_manifest = experiment_manifest
+        self._strict_brackets = strict_brackets
 
     def _resolve_sizer(
         self, cash_source: Callable[[], Decimal | None] | None = None,
@@ -388,6 +390,7 @@ class BacktestEngine:
                 stop_gap_bps=self._stop_gap_bps,
                 execution_policy=self._execution_policy,
                 partial_fills=self._partial_fills,
+                strict_brackets=self._strict_brackets,
             ),
             sizer=self._resolve_sizer(
                 lambda: ledger[0].engine.cash_snapshot().cash if ledger else None

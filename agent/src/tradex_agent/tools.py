@@ -154,6 +154,7 @@ def build_backtest_engine(
     max_order_value: Any = None,
     risk_fraction: Any = None,
     cost_multiplier: float = 1.0,
+    strict_brackets: bool = False,
 ) -> Any:
     """Build the one ``BacktestEngine`` every backtest entry runs on (W1E T4).
 
@@ -201,6 +202,7 @@ def build_backtest_engine(
         fee_calculator=fees,
         risk_manager=risk,
         slippage_model=PercentageSlippageModel(slippage),
+        strict_brackets=strict_brackets,
         **cfg.model_dump(exclude_none=True),
     )
 

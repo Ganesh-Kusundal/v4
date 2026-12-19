@@ -98,6 +98,7 @@ def make_run_fn(
             {"initial_capital": capital},
             risk_fraction=rule_set.risk_fraction,
             cost_multiplier=cost_multiplier,
+            strict_brackets=True,
         )
         tape = BacktestTape(
             events,
