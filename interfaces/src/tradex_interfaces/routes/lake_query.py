@@ -668,79 +668,17 @@ def _build_intraday_screener_ctes(
         ret_dir = "ASC" if direction == "short" else "DESC"
         order_expr = f"{rank_col} DESC, pre_ret_pct {ret_dir}, symbol ASC"
 
-    return f"""
-        WITH raw_bars AS (
-            SELECT
-                symbol,
-                timestamp,
-                timestamp::DATE AS dt,
-                timestamp::TIME AS tm,
-                open,
-                high,
-                low,
-                close,
-                volume
-            FROM ohlcv_raw
-            WHERE timestamp::TIME >= TIME '09:15:00'
-              AND timestamp::TIME <= TIME '15:30:00'
-        ),
-        daily_ref AS (
-            SELECT
-                symbol,
-                dt,
-                last(close ORDER BY timestamp) AS day_close,
-                sum(volume) AS day_vol
-            FROM raw_bars
-            GROUP BY symbol, dt
-        ),
-        daily_lag AS (
-            SELECT
-                symbol,
-                dt,
-                lag(day_close, 1) OVER (
-                    PARTITION BY symbol ORDER BY dt
-                ) AS prev_day_close,
-                avg(day_close) OVER (
-                    PARTITION BY symbol ORDER BY dt
-                    ROWS BETWEEN {sma_len} PRECEDING AND 1 PRECEDING
-                ) AS prev_sma
-            FROM daily_ref
-        ),
-        scan_agg AS (
-            SELECT
-                symbol,
-                dt,
-                first(open ORDER BY timestamp) AS open_px,
-                max(high) AS hi_scan,
-                min(low) AS lo_scan,
-                last(close ORDER BY timestamp) AS scan_px,
-                sum(volume) AS vol_scan
-            FROM raw_bars
-            WHERE tm <= TIME '{scan_time}:00'
-            GROUP BY symbol, dt
-        ),
-        scan_hist AS (
-            SELECT
-                s.symbol,
-                s.dt,
-                s.open_px,
-                s.hi_scan,
-                s.lo_scan,
-                s.scan_px,
-                s.vol_scan,
-                d.prev_day_close,
-                d.prev_sma,
-                avg(s.vol_scan) OVER (
-                    PARTITION BY s.symbol ORDER BY s.dt
-                    ROWS BETWEEN {vol_lb} PRECEDING AND 1 PRECEDING
-                ) AS avg_vol_scan,
-                count(s.vol_scan) OVER (
-                    PARTITION BY s.symbol ORDER BY s.dt
-                    ROWS BETWEEN {vol_lb} PRECEDING AND 1 PRECEDING
-                ) AS hist_vol_count
-            FROM scan_agg s
-            JOIN daily_lag d USING (symbol, dt)
-        ),
+    from tradex_market_data.intraday_selector import build_intraday_feature_ctes
+
+    feature_ctes = build_intraday_feature_ctes(
+        scan_time=scan_time,
+        vol_lookback_days=vol_lb,
+        above_sma_days=sma_len,
+        source_table="ohlcv_raw",
+        include_kind_filter=False,
+    )
+
+    return f"""{feature_ctes},
         features AS (
             SELECT
                 symbol,
