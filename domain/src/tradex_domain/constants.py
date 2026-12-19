@@ -603,11 +603,13 @@ STRATEGY_DEFAULTS = {
     "sma_cross": {"fast": 5, "slow": 20},
     "mean_reversion": {"period": 14, "lookback": 20},
     "bracket_breakout": {"atr_period": 14, "stop_atr": 1.5, "reward": 2.0},
+    "ema_cross_long": {"fast": 20, "slow": 50, "atr_period": 14, "stop_atr": 2.5},
 }
 STRATEGY_FACTORIES = {
     "sma_cross": "sma_cross.SmaCrossStrategy",
     "mean_reversion": "mean_reversion.MeanReversionStrategy",
     "bracket_breakout": "bracket_breakout.BracketBreakoutStrategy",
+    "ema_cross_long": "ema_cross_long.EmaCrossLongStrategy",
 }
 PROFILE_IDS = {"seasonality": "seasonality"}
 SEASONALITY_PARAMS = {

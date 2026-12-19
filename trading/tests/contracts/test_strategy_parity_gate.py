@@ -124,21 +124,51 @@ def _fresh(strategy: Strategy) -> Any:
     return cls(**kwargs)
 
 
+def _candles_for(strategy: Strategy) -> list[Candle]:
+    """Parity fixture for *strategy*, extending with a recovery leg if needed.
+
+    The 300-bar analytics golden fixture starts in an uptrend and rolls over
+    without a second bull cross, so a long-only EMA(20,50) cross needs a
+    deterministic rebound appended to verify non-vacuous parity.
+    """
+    if not strategy.strategy_id.startswith("ema_cross_long"):
+        return list(_CANDLES)
+    last_ts = _CANDLES[-1].timestamp
+    last_close = float(_CANDLES[-1].ohlc.close.value)
+    rebound = [
+        Candle(
+            instrument=_INSTRUMENT,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(
+                open=Price(value=Decimal(str(round(last_close + 0.4 * i, 2)))),
+                high=Price(value=Decimal(str(round(last_close + 0.4 * i + 1.0, 2)))),
+                low=Price(value=Decimal(str(round(last_close + 0.4 * i - 1.0, 2)))),
+                close=Price(value=Decimal(str(round(last_close + 0.4 * (i + 1), 2)))),
+            ),
+            volume=Quantity(value=Decimal("1000")),
+            timestamp=last_ts + timedelta(minutes=i + 1),
+        )
+        for i in range(60)
+    ]
+    return [*_CANDLES, *rebound]
+
+
 def _direct_signals(strategy: Any) -> list[str]:
     """Signal reasons from feeding the bars to the strategy directly."""
     context = StrategyContext()
-    for candle in _CANDLES:
+    for candle in _candles_for(strategy):
         strategy.on_bar(context, candle)
     return [signal.reason for signal in strategy.signals]
 
 
 def _reactive_signals(strategy: Any) -> list[str]:
     """Signal reasons from feeding the bars through the reactive engine."""
+    candles = _candles_for(strategy)
     bus = ReactiveBus()
     engine = ReactiveStrategyEngine(bus=bus, submit=lambda request: None)
     engine.register(strategy)
     try:
-        for candle in _CANDLES:
+        for candle in candles:
             bus.publish(candle)
     finally:
         engine.dispose_all()
@@ -163,7 +193,7 @@ def _run_backtest(strategy: Any) -> list[tuple[str, str, str]]:
         fill_source=None,
         initial_capital=_INITIAL_CAPITAL,
         max_order_value=_MAX_ORDER_VALUE,
-    ).run(strategy, list(_CANDLES))
+    ).run(strategy, _candles_for(strategy))
     return _economic_fills(result)
 
 

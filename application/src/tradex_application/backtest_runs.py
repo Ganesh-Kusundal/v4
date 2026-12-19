@@ -56,18 +56,26 @@ STRATEGY_DEFAULTS: dict[str, dict[str, Any]] = {
         "stop_atr": 1.5,
         "reward": 2.0,
     },
+    "ema_cross_long": {
+        "fast": 20,
+        "slow": 50,
+        "atr_period": 14,
+        "stop_atr": 2.5,
+    },
 }
 
 STRATEGY_FACTORIES: dict[str, str] = {
     "sma_cross": "sma_cross.SmaCrossStrategy",
     "mean_reversion": "mean_reversion.MeanReversionStrategy",
     "bracket_breakout": "bracket_breakout.BracketBreakoutStrategy",
+    "ema_cross_long": "ema_cross_long.EmaCrossLongStrategy",
 }
 
 _STRATEGIES: dict[str, tuple[str, str]] = {
     "sma_cross": ("sma_cross", "SmaCrossStrategy"),
     "mean_reversion": ("mean_reversion", "MeanReversionStrategy"),
     "bracket_breakout": ("bracket_breakout", "BracketBreakoutStrategy"),
+    "ema_cross_long": ("ema_cross_long", "EmaCrossLongStrategy"),
 }
 
 _RISK_DECIMAL_FIELDS = {

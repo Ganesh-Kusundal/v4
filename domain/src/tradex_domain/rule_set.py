@@ -30,10 +30,18 @@ STRATEGY_PARAM_GRIDS: Mapping[str, Mapping[str, tuple[Any, ...]]] = {
         "stop_atr": (1.0, 1.5, 2.0),
         "reward": (1.5, 2.0, 3.0),
     },
+    "ema_cross_long": {
+        "fast": (10, 15, 20),
+        "slow": (40, 50, 100),
+        "stop_atr": (2.0, 2.5, 3.0),
+    },
 }
 
 #: Params a strategy accepts but a diff may never change.
-_FIXED_PARAMS: Mapping[str, Mapping[str, int]] = {"bracket_breakout": {"atr_period": 14}}
+_FIXED_PARAMS: Mapping[str, Mapping[str, int]] = {
+    "bracket_breakout": {"atr_period": 14},
+    "ema_cross_long": {"atr_period": 14},
+}
 
 _INT_FIELDS = frozenset({"loss_cooldown_bars", "time_exit_bars"})
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
