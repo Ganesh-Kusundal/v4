@@ -149,6 +149,9 @@ class RuleSetDto(_Dto):
     loss_cooldown_bars: int
     time_exit_bars: int
     risk_fraction: str
+    vix_max: str | None = None
+    index_trend_filter: str = "off"
+    min_breadth_pct: str | None = None
     version: int
     selector: dict[str, Any] | None = None
 

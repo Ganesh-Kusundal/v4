@@ -278,3 +278,102 @@ def test_a_trip_outside_the_supplied_bars_names_the_instrument() -> None:
     ]
     with pytest.raises(ValueError, match="AAA"):
         build_diagnostics(_result(fills), bars)
+
+
+def test_build_diagnostics_emits_exit_reason_symbol_and_vix_regime() -> None:
+    from tradex_domain.regime import MarketRegimePoint
+
+    bars, result = _scenario()
+    fake_regime = lambda ts: MarketRegimePoint(
+        timestamp=ts,
+        index_trend="up" if ts.date() == D1.date() else "down",
+        vix_level=Decimal("12") if ts.date() == D1.date() else Decimal("20"),
+        vix_bucket="low" if ts.date() == D1.date() else "high",
+        breadth_pct=Decimal("65"),
+        source="indices",
+    )
+    diag = build_diagnostics(result, bars, regime_at=fake_regime)
+    dims = {r.dimension for r in diag.rows}
+    assert {"exit_reason", "symbol", "vix_regime", "index_trend"} <= dims
+    vix_buckets = {r.bucket for r in diag.rows if r.dimension == "vix_regime"}
+    assert vix_buckets == {"low", "high"}
+    trend_buckets = {r.bucket for r in diag.rows if r.dimension == "index_trend"}
+    assert trend_buckets == {"up", "down"}
+
+
+def test_build_diagnostics_normalizes_exit_reasons() -> None:
+    bars = [
+        _bar(A, _at(D1, "09:15"), 100),
+        _bar(A, _at(D1, "09:16"), 100),
+        _bar(A, _at(D1, "09:17"), 100),
+        _bar(A, _at(D1, "09:18"), 100),
+        _bar(A, _at(D1, "09:19"), 100),
+        _bar(A, _at(D1, "09:20"), 100),
+        _bar(A, _at(D1, "09:21"), 100),
+        _bar(A, _at(D1, "09:22"), 100),
+        _bar(A, _at(D1, "09:23"), 100),
+        _bar(A, _at(D1, "09:24"), 100),
+    ]
+    fills = [
+        (A, "BUY", 10, 100, _at(D1, "09:15"), 0),
+        (A, "SELL", 10, 99, _at(D1, "09:16"), 0),
+        (A, "BUY", 10, 100, _at(D1, "09:17"), 0),
+        (A, "SELL", 10, 102, _at(D1, "09:18"), 0),
+        (A, "BUY", 10, 100, _at(D1, "09:19"), 0),
+        (A, "SELL", 10, 101, _at(D1, "09:20"), 0),
+        (A, "BUY", 10, 100, _at(D1, "09:21"), 0),
+        (A, "SELL", 10, 100, _at(D1, "09:22"), 0),
+        (A, "BUY", 10, 100, _at(D1, "09:23"), 0),
+        (A, "SELL", 10, 103, _at(D1, "09:24"), 0),
+    ]
+    res = _result(fills)
+    res.fills[1]["exit_kind"] = "stop"
+    res.fills[3]["exit_kind"] = "target"
+    res.fills[5]["reason"] = "square_off"
+    res.fills[7]["reason"] = "time_exit"
+    # res.fills[9] has neither -> "signal"
+    diag = build_diagnostics(res, bars)
+    by_reason = {r.bucket: r for r in diag.rows if r.dimension == "exit_reason"}
+    assert set(by_reason) == {"stop_loss", "target", "square_off", "time_exit", "signal"}
+
+
+def test_build_diagnostics_caps_symbol_rows_to_10_worst_and_best() -> None:
+    instruments = [Equity.of("NSE", f"S{i:02d}") for i in range(12)]
+    bars = []
+    fills = []
+    for i, inst in enumerate(instruments):
+        bars.append(_bar(inst, _at(D1, "09:15"), 100))
+        bars.append(_bar(inst, _at(D1, "09:16"), 100 + i - 5))
+        fills.append((inst, "BUY", 1, 100, _at(D1, "09:15"), 0))
+        fills.append((inst, "SELL", 1, 100 + i - 5, _at(D1, "09:16"), 0))
+    diag = build_diagnostics(_result(fills), bars)
+    sym_rows = [r for r in diag.rows if r.dimension == "symbol"]
+    assert len(sym_rows) == 10
+    buckets = {r.bucket for r in sym_rows}
+    # 5 worst: S00..S04 (-5..-1), 5 best: S07..S11 (+2..+6); S05, S06 omitted
+    assert buckets == {f"NSE:S{i:02d}" for i in (*range(5), *range(7, 12))}
+
+
+def test_build_diagnostics_emits_selector_rank_when_watchlists_supplied() -> None:
+    from tradex_domain.selector import DailyWatchlist
+
+    bars, result = _scenario()
+    watchlists = {
+        D1.date(): DailyWatchlist(
+            day=D1.date(),
+            scan_time="09:20",
+            picks=("NSE:AAA", "NSE:BBB"),
+            scores={"NSE:AAA": Decimal("2"), "NSE:BBB": Decimal("1")},
+        ),
+        D2.date(): DailyWatchlist(
+            day=D2.date(),
+            scan_time="09:20",
+            picks=("NSE:OTHER",),
+            scores={"NSE:OTHER": Decimal("1")},
+        ),
+    }
+    diag = build_diagnostics(result, bars, watchlists=watchlists)
+    rank_rows = {r.bucket: r for r in diag.rows if r.dimension == "selector_rank"}
+    assert set(rank_rows) == {"rank_1", "rank_2", "unranked"}
+    assert sum(r.n for r in rank_rows.values()) == 3
+

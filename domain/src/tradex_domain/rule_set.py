@@ -46,6 +46,11 @@ _FIXED_PARAMS: Mapping[str, Mapping[str, int]] = {
 }
 
 _INT_FIELDS = frozenset({"loss_cooldown_bars", "time_exit_bars", "selector.top_k"})
+_REGIME_DEFAULTS: Mapping[str, Any] = {
+    "vix_max": None,
+    "index_trend_filter": "off",
+    "min_breadth_pct": None,
+}
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _WINDOW_LOW, _WINDOW_HIGH = 9 * 60 + 15, 15 * 60  # 09:15 .. 15:00
 
@@ -77,6 +82,9 @@ MENU: Mapping[str, FieldSpec] = {
     "loss_cooldown_bars": FieldSpec("number", low=Decimal(0), high=Decimal(30)),
     "time_exit_bars": FieldSpec("number", low=Decimal(0), high=Decimal(75)),
     "risk_fraction": FieldSpec("number", low=Decimal("0.0025"), high=Decimal("0.02")),
+    "vix_max": FieldSpec("number", low=Decimal("10"), high=Decimal("40"), off_allowed=True),
+    "index_trend_filter": FieldSpec("choice", choices=("off", "with")),
+    "min_breadth_pct": FieldSpec("number", low=Decimal("10"), high=Decimal("90"), off_allowed=True),
 }
 
 SELECTOR_MENU: Mapping[str, FieldSpec] = {
@@ -205,6 +213,9 @@ class RuleSet:
     loss_cooldown_bars: int = 0
     time_exit_bars: int = 0
     risk_fraction: Decimal = Decimal("0.01")
+    vix_max: Decimal | None = None
+    index_trend_filter: str = "off"
+    min_breadth_pct: Decimal | None = None
     version: int = 1
     selector: SelectorSpec | None = None
 
@@ -224,7 +235,12 @@ class RuleSet:
 
     @property
     def rule_hash(self) -> str:
-        body = {k: v for k, v in self.to_dict().items() if k != "version"}
+        body = {
+            k: v
+            for k, v in self.to_dict().items()
+            if k != "version"
+            and not (k in _REGIME_DEFAULTS and getattr(self, k) == _REGIME_DEFAULTS[k])
+        }
         canonical = json.dumps(body, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()
 

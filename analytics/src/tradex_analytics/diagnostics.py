@@ -15,18 +15,19 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
 from tradex_domain.enums import PositionSide
 from tradex_domain.market import Candle
 from tradex_domain.market_calendar import to_ist_naive
+from tradex_domain.regime import MarketRegimePoint, classify_vix
 from tradex_domain.utils import q2
 
-from tradex_analytics._round_trips import round_trips_from_fills
+from tradex_analytics._round_trips import exit_reasons, round_trips_from_fills
 
 #: Closes averaged for the trend label; fewer available closes means ``chop``.
 TREND_WINDOW = 20
@@ -194,7 +195,44 @@ def _fees_by_trip(result: Any, trips: Sequence[Any]) -> list[Decimal]:
     return out
 
 
-def build_diagnostics(result: Any, bars: Sequence[Candle]) -> Diagnostics:
+def _normalize_exit_reason(raw: str | None) -> str:
+    if not raw:
+        return "signal"
+    text = raw.strip().lower()
+    if "stop" in text or text == "sl":
+        return "stop_loss"
+    if "target" in text or text in {"tp", "take_profit"}:
+        return "target"
+    if "square_off" in text or "squareoff" in text or "eod" in text:
+        return "square_off"
+    if "time_exit" in text:
+        return "time_exit"
+    return "signal"
+
+
+def _selector_rank_bucket(symbol: str, day: date, watchlists: Mapping[date, Any]) -> str:
+    wl = watchlists.get(day)
+    if wl is None:
+        return "unranked"
+    picks = getattr(wl, "picks", wl)
+    try:
+        idx = list(picks).index(symbol) + 1
+    except ValueError:
+        return "unranked"
+    if idx <= 3:
+        return f"rank_{idx}"
+    if idx <= 5:
+        return "rank_4_5"
+    return "rank_6_plus"
+
+
+def build_diagnostics(
+    result: Any,
+    bars: Sequence[Candle],
+    *,
+    regime_at: Callable[[datetime], MarketRegimePoint | None] | None = None,
+    watchlists: Mapping[date, Any] | None = None,
+) -> Diagnostics:
     """Tabulate *result*'s round trips by context, using *bars* (any instruments) for labels."""
     by_instrument: dict[str, list[Candle]] = {}
     for bar in bars:
@@ -203,6 +241,7 @@ def build_diagnostics(result: Any, bars: Sequence[Candle]) -> Diagnostics:
 
     trips = round_trips_from_fills(result.fills)
     fees = _fees_by_trip(result, trips)
+    reasons_by_exit = exit_reasons(result.fills)
 
     labelled: list[tuple[Mapping[str, str], _Figures]] = []
     for trip, trip_fees in zip(trips, fees, strict=True):
@@ -222,18 +261,48 @@ def build_diagnostics(result: Any, bars: Sequence[Candle]) -> Diagnostics:
             adverse = max(b.ohlc.high.value for b in span) - trip.entry_price
         mae = max(adverse, Decimal(0)) * trip.quantity
 
-        label = label_context(series, max(first - 1, 0))
+        signal_bar = series[max(first - 1, 0)]
+        label = dict(label_context(series, max(first - 1, 0)))
+        raw_reason = reasons_by_exit.get((name, trip.exit_time))
+        if raw_reason is None:
+            raw_reason = reasons_by_exit.get((None, trip.exit_time))
+        label["exit_reason"] = _normalize_exit_reason(raw_reason)
+        label["symbol"] = name
+        if regime_at is not None:
+            regime = regime_at(signal_bar.timestamp)
+            vix_bucket = (
+                (regime.vix_bucket or classify_vix(regime.vix_level)) if regime is not None else None
+            )
+            label["vix_regime"] = vix_bucket or "unavailable"
+            label["index_trend"] = (
+                regime.index_trend if regime is not None and regime.index_trend else "unavailable"
+            )
+        if watchlists is not None:
+            label["selector_rank"] = _selector_rank_bucket(
+                name, to_ist_naive(signal_bar.timestamp).date(), watchlists
+            )
         labelled.append((label, (trip.gross_pnl - trip_fees, trip_fees, mae)))
 
+    extra_dims: list[str] = []
+    if labelled:
+        extra_dims.extend(("exit_reason", "symbol"))
+        if regime_at is not None:
+            extra_dims.extend(("vix_regime", "index_trend"))
+        if watchlists is not None:
+            extra_dims.append("selector_rank")
+
     rows: list[DiagnosticRow] = []
-    for dimension in DIMENSIONS:
+    for dimension in (*DIMENSIONS, *extra_dims):
         buckets: dict[str, list[_Figures]] = {}
         for label, figures in labelled:
             buckets.setdefault(label[dimension], []).append(figures)
-        rows.extend(sorted(
+        dim_rows = sorted(
             (_row(dimension, bucket, held) for bucket, held in buckets.items()),
             key=lambda r: r.net_pnl,
-        ))
+        )
+        if dimension == "symbol" and len(dim_rows) > 10:
+            dim_rows = dim_rows[:5] + dim_rows[-5:]
+        rows.extend(dim_rows)
 
     nets = [figures[0] for _, figures in labelled]
     net_pnl = sum(nets, Decimal(0))
