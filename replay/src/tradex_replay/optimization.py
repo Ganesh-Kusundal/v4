@@ -104,7 +104,9 @@ def grid_search(
         Sharpe (see ``_default_score``).
     max_workers : int
         Parallelism for evaluating combinations (default 1 = sequential).
-        ``run_fn`` must be thread-safe when set > 1.
+        When > 1 and there are multiple combinations, runs via
+        ``ProcessPoolExecutor`` if ``run_fn`` and ``score_fn`` are picklable,
+        falling back to sequential execution otherwise.
 
     Returns
     -------

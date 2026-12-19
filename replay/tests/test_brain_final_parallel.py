@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pickle
 import sqlite3
 import sys
 from datetime import date, datetime, time, timedelta
@@ -9,6 +10,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+
+import pytest
 
 # Ensure spawned ProcessPoolExecutor workers can import this test module under --import-mode=importlib
 for _parent in (Path(__file__).resolve().parents[1], Path(__file__).resolve().parents[2]):
@@ -92,7 +95,9 @@ def _top_level_run_fn(
     )
 
 
-def _make_daily_bars(start_day: date, end_day: date) -> list[Candle]:
+def _make_daily_bars(
+    start_day: date, end_day: date, *, timeframe: Timeframe = Timeframe.D1
+) -> list[Candle]:
     bars: list[Candle] = []
     day = start_day
     while day <= end_day:
@@ -100,7 +105,7 @@ def _make_daily_bars(start_day: date, end_day: date) -> list[Candle]:
         bars.append(
             Candle(
                 instrument=INST,
-                timeframe=Timeframe.D1,
+                timeframe=timeframe,
                 ohlc=OHLC(open=px, high=px, low=px, close=px),
                 volume=Quantity(value=Decimal(1000)),
                 timestamp=datetime.combine(day, time(9, 15)),
@@ -269,17 +274,18 @@ def test_sqlite_migration_adds_profile_column_defaulting_to_intraday(tmp_path) -
         store.close()
 
 
+@pytest.mark.parametrize("timeframe", ["1d", "1w"])
 def test_final_validation_tags_swing_profile_only_for_daily_weekly_without_square_off(
-    tmp_path,
+    tmp_path, timeframe: str
 ) -> None:
-    bars = _make_daily_bars(date(2023, 1, 1), date(2024, 9, 1))
+    bars = _make_daily_bars(date(2023, 1, 1), date(2024, 9, 1), timeframe=Timeframe(timeframe))
 
-    def load_bars(symbols, timeframe, start, end):
+    def load_bars(symbols, tf, start, end):
         return [b for b in bars if start <= b.timestamp <= end]
 
     swing_config = BrainConfig(
         symbols=("AAA",),
-        timeframe="1d",
+        timeframe=timeframe,
         start=date(2023, 6, 1),
         end=date(2024, 8, 1),
         train_days=90,
@@ -311,9 +317,77 @@ def test_final_validation_tags_swing_profile_only_for_daily_weekly_without_squar
             max_workers=2,
         )
         assert report.profile == "swing"
-        assert report.bar_frequency == "1d"
+        assert report.bar_frequency == timeframe
         assert report.criteria == SWING_PROMOTION_CRITERIA
         assert not store.is_promotable("sma_cross")
+    finally:
+        store.close()
+        ledger.close()
+
+
+def test_final_validation_parallel_actually_invokes_process_pool(tmp_path) -> None:
+    import tradex_replay.optimization as opt_mod
+
+    payload = SEED.to_dict()
+    assert pickle.loads(pickle.dumps(payload)) == payload
+    assert RuleSet.from_dict(payload) == SEED
+
+    bars = _make_daily_bars(date(2023, 1, 1), date(2024, 9, 1))
+
+    def load_bars(symbols, timeframe, start, end):
+        return [b for b in bars if start <= b.timestamp <= end]
+
+    config = BrainConfig(
+        symbols=("AAA",),
+        timeframe="1d",
+        start=date(2023, 6, 1),
+        end=date(2024, 8, 1),
+        train_days=90,
+        slice_days=90,
+        holdout_days=200,
+        min_round_trips=3,
+        square_off=None,
+    )
+    ledger = BrainLedger(tmp_path / "brain.db")
+    store = ValidationReportStore(tmp_path / "reports.db", rehydrate=rehydrate_report)
+    calls = 0
+    real_executor = opt_mod.ProcessPoolExecutor
+
+    class SpyExecutor:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            nonlocal calls
+            calls += 1
+            self._inner = real_executor(*args, **kwargs)
+
+        def __enter__(self) -> Any:
+            return self._inner.__enter__()
+
+        def __exit__(self, *args: Any) -> Any:
+            return self._inner.__exit__(*args)
+
+    try:
+        run_id = run_brain(
+            ledger,
+            config,
+            SEED,
+            load_bars=load_bars,
+            run_fn=_top_level_run_fn,
+            stress_run_fn=_top_level_run_fn,
+            proposer=neighbour_proposer,
+        )
+        with patch.object(opt_mod, "ProcessPoolExecutor", SpyExecutor):
+            report = final_validation(
+                ledger,
+                run_id,
+                config=config,
+                load_bars=load_bars,
+                run_fn=_top_level_run_fn,
+                stress_run_fn=_top_level_run_fn,
+                store=store,
+                max_workers=2,
+            )
+        assert calls == 1
+        assert report.param_stability_share_of_grid > 0.0
     finally:
         store.close()
         ledger.close()

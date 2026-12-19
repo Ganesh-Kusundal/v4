@@ -39,10 +39,11 @@ def _evaluate_grid_params(
     params: dict[str, Any],
     *,
     run_fn: RunFn,
-    base: RuleSet,
+    base_dict: dict[str, Any],
     train: Sequence[Any],
 ) -> Any:
     """Top-level picklable evaluator for parallel ``grid_search`` in :func:`final_validation`."""
+    base = RuleSet.from_dict(base_dict)
     return run_fn(replace(base, params={**base.params, **params}), train)
 
 
@@ -90,7 +91,7 @@ def final_validation(
     grid = {k: list(v) for k, v in STRATEGY_PARAM_GRIDS[rule_set.strategy_id].items()}
     trials = grid_search(
         grid,
-        partial(_evaluate_grid_params, run_fn=run_fn, base=rule_set, train=train),
+        partial(_evaluate_grid_params, run_fn=run_fn, base_dict=rule_set.to_dict(), train=train),
         max_workers=max_workers,
     )
     stability = param_stability_share_of_grid(

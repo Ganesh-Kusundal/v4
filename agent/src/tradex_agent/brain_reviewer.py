@@ -33,13 +33,6 @@ from tradex_agent.llm import ChatMessage, ChatModel
 #: Longest reply parsed or stored; a longer one is rejected and kept truncated to this.
 MAX_REPLY = 50_000
 
-SYSTEM = (
-    "You review one slice of an intraday equity strategy's backtest and suggest changes to "
-    "its rule set. You may only change fields listed in the menu, to the values the menu "
-    "allows; you cannot add new rules or change anything else. "
-    "Answer with a single JSON object and nothing else."
-)
-
 
 @dataclass(frozen=True)
 class Rejected:
