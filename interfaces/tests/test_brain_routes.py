@@ -441,3 +441,12 @@ def test_a_failed_run_shows_its_error_in_both_run_dtos(client: TestClient, db: P
     assert (detail["state"], detail["error"]) == ("failed", "RuntimeError: no bars")
     assert listed[ids["other"]]["error"] == "RuntimeError: no bars"
     assert listed[ids["run"]]["error"] is None
+
+
+def test_get_run_renders_none_square_off_as_off(client: TestClient, db: Path) -> None:
+    ledger = BrainLedger(db)
+    seed = RuleSet(strategy_id="sma_cross", params={"fast": 5, "slow": 20})
+    run_id = ledger.create_run({**_CONFIG, "timeframe": "1d", "square_off": None}, seed)
+    ledger.close()
+    body = client.get(f"/api/brain/runs/{run_id}").json()
+    assert body["hard_rails"]["square_off"] == "off"

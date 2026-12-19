@@ -195,12 +195,13 @@ def run(args: argparse.Namespace) -> int:
         except AgentConfigError as exc:
             print(f"--proposer model: {exc}")
             return 1
+    square_off = None if args.no_square_off else DEFAULT_SQUARE_OFF
     config = BrainConfig(
         symbols=tuple(s.strip() for s in args.symbols.split(",") if s.strip()),
         timeframe=args.timeframe, start=args.start, end=args.end,
+        square_off=square_off,
     )
     seed = RuleSet(strategy_id=args.strategy, params=full_params(args.strategy))
-    square_off = None if args.no_square_off else DEFAULT_SQUARE_OFF
     run_fn = make_run_fn(capital=config.capital, square_off=square_off)
     stress_fn = make_run_fn(
         capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER, square_off=square_off
@@ -256,6 +257,7 @@ def _replay_mismatch(
 ) -> str | None:
     """Why a replay of *original* with these arguments would not re-parse its replies."""
     stored = dict(original["config"])
+    stored.setdefault("square_off", DEFAULT_SQUARE_OFF)
     name = stored.pop("proposer", None) or next(  # runs from before the name was stored
         (p["source"] for p in ledger.proposals(original["run_id"])), "").removesuffix("_proposer")
     if name != "model":
@@ -287,8 +289,9 @@ def _proposer_for(name: str) -> Proposer:
 
 
 def _runs_for(config: BrainConfig) -> tuple[RunFn, RunFn]:
-    return (make_run_fn(capital=config.capital),
-            make_run_fn(capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER))
+    return (make_run_fn(capital=config.capital, square_off=config.square_off),
+            make_run_fn(capital=config.capital, cost_multiplier=COST_STRESS_MULTIPLIER,
+                        square_off=config.square_off))
 
 
 def _take_worker_lock(db: Path) -> TextIO | None:

@@ -25,6 +25,7 @@ from typing import Any
 from tradex_analytics.diagnostics import build_diagnostics
 from tradex_application.backtest_runs import warmup_for
 from tradex_domain import Candle, Timeframe
+from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.rule_set import (
     MENU,
     STRATEGY_PARAM_GRIDS,
@@ -58,6 +59,7 @@ class BrainConfig:
     max_drawdown: Decimal = Decimal("0.20")
     min_round_trips: int = 30
     max_proposals: int = 2
+    square_off: str | None = DEFAULT_SQUARE_OFF
 
 
 @dataclass(frozen=True)

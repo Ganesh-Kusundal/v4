@@ -594,3 +594,15 @@ def test_a_run_slice_job_with_no_bars_fails_the_run(ledger):
     assert "no bars for AAA" in ledger.get_job(job).error
     assert ledger.get_run(run)["state"] == "failed"
     assert ledger.cycles(run) == [] and runs.calls == []
+
+
+def test_config_from_dict_preserves_none_square_off_and_defaults_legacy():
+    from tradex_domain.constants import DEFAULT_SQUARE_OFF
+
+    legacy = {
+        "symbols": ["RELIANCE"], "timeframe": "5m",
+        "start": "2024-01-01", "end": "2026-01-01",
+    }
+    assert config_from_dict(legacy).square_off == DEFAULT_SQUARE_OFF
+    swing = {**legacy, "timeframe": "1d", "square_off": None}
+    assert config_from_dict(swing).square_off is None

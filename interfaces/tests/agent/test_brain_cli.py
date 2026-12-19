@@ -384,3 +384,41 @@ def test_a_replay_run_is_stored_as_replay_and_no_worker_resumes_it(tmp_path, mon
     assert main(["worker", "--once", "--db", str(db)]) == 1
     assert "cannot be resumed by a worker" in ledger.get_job(job).error
     ledger.close()
+
+
+def test_runs_for_forwards_config_square_off(monkeypatch):
+    from tradex_replay.brain import BrainConfig
+
+    captured = []
+    monkeypatch.setattr(brain_cli, "make_run_fn", lambda **kw: captured.append(kw) or kw)
+    cfg = BrainConfig(
+        symbols=("RELIANCE",), timeframe="1d",
+        start=date(2024, 1, 1), end=date(2026, 1, 1), square_off=None,
+    )
+    brain_cli._runs_for(cfg)
+    assert len(captured) == 2
+    assert all(c["square_off"] is None for c in captured)
+
+
+def test_replay_mismatch_defaults_legacy_missing_square_off(tmp_path):
+    from tradex_domain.rule_set import RuleSet
+    from tradex_execution.brain_ledger import BrainLedger
+    from tradex_replay.brain import BrainConfig
+
+    db = tmp_path / "b.sqlite"
+    ledger = BrainLedger(db)
+    seed = RuleSet(strategy_id="sma_cross", params={"fast": 5, "slow": 20})
+    legacy_cfg = {
+        "symbols": ["RELIANCE"], "timeframe": "5m",
+        "start": "2024-01-01", "end": "2026-01-01",
+        "train_days": 365, "slice_days": 95, "holdout_days": 180,
+        "capital": "1000000", "max_drawdown": "0.20",
+        "min_round_trips": 30, "max_proposals": 2,
+        "proposer": "model",
+    }
+    run_id = ledger.create_run(legacy_cfg, seed)
+    original = ledger.get_run(run_id)
+    cfg = BrainConfig(symbols=("RELIANCE",), timeframe="5m",
+                      start=date(2024, 1, 1), end=date(2026, 1, 1))
+    assert brain_cli._replay_mismatch(ledger, original, cfg, seed) is None
+    ledger.close()

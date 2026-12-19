@@ -357,6 +357,7 @@ def get_run(run_id: str, brain: _Brain | None = Depends(get_brain)) -> RunDetail
     equity = [EquityPoint(time=_ist_midnight(first), value=capital)]
     equity += [EquityPoint(time=_ist_midnight(c["window"][1]), value=c["equity_end"])
                for c in cycles]
+    raw_sq = config.get("square_off", DEFAULT_SQUARE_OFF)
     return RunDetail(
         run_id=run_id, strategy_id=run["rule_set"]["strategy_id"], state=run["state"],
         started_at=_epoch(run["created_at"]),
@@ -364,7 +365,8 @@ def get_run(run_id: str, brain: _Brain | None = Depends(get_brain)) -> RunDetail
         wall_seconds=run["wall_seconds"], error=run["error"],
         config=RunConfigDto.model_validate({k: config[k] for k in RunConfigDto.model_fields}),
         hard_rails=HardRailsDto(capital=capital, max_drawdown=float(config["max_drawdown"]),
-                                costs="fees + slippage on", square_off=DEFAULT_SQUARE_OFF),
+                                costs="fees + slippage on",
+                                square_off="off" if raw_sq is None else str(raw_sq)),
         versions=[VersionDto(version=v.version, rule_hash=v.rule_hash,
                              rule_set=RuleSetDto.model_validate(v.to_dict()))
                   for v in brain.ledger.versions(run_id)],
